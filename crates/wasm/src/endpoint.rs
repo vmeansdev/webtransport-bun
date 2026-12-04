@@ -1717,6 +1717,7 @@ impl WtEndpoint {
             "rateLimitedDatagramIngressCount": rate_limit_snapshot.rate_limited_datagram_ingress_count,
             "rateLimitedByPrefixCount": rate_limit_snapshot.rate_limited_by_prefix_count,
             "limitExceededCount": snapshot.limit_exceeded_count,
+            "datagramsDroppedCount": snapshot.datagrams_dropped_count,
             "handshakeTimeoutMs": self.handshake_timeout_ms,
             "idleTimeoutMs": self.idle_timeout_ms,
             "wtSessionsActive": wt_sessions_active,
@@ -3952,7 +3953,7 @@ impl WtEndpoint {
                     if rate_limited {
                         continue;
                     }
-                    self.close_conn(id, 0, b"rate limiter unavailable", now);
+                    self.close_conn_protocol_error(h, 0, b"rate limiter unavailable");
                     break;
                 }
             }
@@ -3961,9 +3962,12 @@ impl WtEndpoint {
                 session_id,
                 data: payload,
             }) {
+                // Does not fit the queued-byte budget (the event-slot cap is
+                // checked at the top of the loop, so it cannot be the cause):
+                // drop and count it, like native; the connection and its
+                // sessions stay up.
                 self.set_last_error(err);
-                self.close_conn(id, 0, b"inbound datagram budget exhausted", now);
-                break;
+                self.governor.count_datagram_dropped();
             }
         }
     }

@@ -5215,7 +5215,7 @@ fn parse_pending_qpack_blocked_waits_when_max_blocked_nonzero() {
 }
 
 #[test]
-fn server_datagram_ingress_rate_limit_and_event_budget_close() {
+fn server_datagram_ingress_rate_limit_and_event_budget_drop_keeps_the_connection() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let limits = WasmLimits {
@@ -5262,17 +5262,28 @@ fn server_datagram_ingress_rate_limit_and_event_budget_close() {
             .rate_limiter
             .check_connection(now, server_conn, RateLimitDimension::DatagramIngress);
     assert!(client.send_datagram(cid, 0, b"rate-me"));
+    let mut closed = false;
     for _ in 0..80 {
         let _ = relay_client_to_server(&mut client, &mut server);
         let _ = relay_server_to_client(&mut server, &mut client);
-        while server.poll_event().is_some() {}
-        while client.poll_event().is_some() {}
+        while let Some(ev) = server.poll_event() {
+            closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
+        }
+        while let Some(ev) = client.poll_event() {
+            closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
+        }
     }
     let err = server.take_last_error().unwrap_or_default();
     assert!(
         err.contains("E_RATE_LIMITED") || err.contains("budget") || err.contains("E_QUEUE_FULL"),
         "ingress datagram must hit rate-limit or budget arm, got {err}"
     );
+    // Was: the budget arm closed the connection. M2: drop, keep the connection.
+    assert!(
+        !closed,
+        "an over-limit datagram must not close the connection"
+    );
+    assert_eq!(server.conns.len(), 1);
 }
 
 // Native drops a datagram over the per-IP ingress rate and counts it; the
@@ -5365,6 +5376,146 @@ fn server_datagram_ingress_rate_limit_drops_and_keeps_the_connection() {
     let (datagrams, client_closed) = pump(&mut client, &mut server);
     assert_eq!(datagrams, vec![b"after-refill".to_vec()]);
     assert!(!client_closed);
+}
+
+// M2: a datagram that does not fit the byte budget is dropped and counted; the
+// connection and every session on it survive, and delivery resumes once the
+// application releases budget.
+#[test]
+fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let limits = WasmLimits {
+        max_queued_bytes_global: 1500,
+        max_queued_bytes_per_session: 1500,
+        max_queued_bytes_per_stream: 1500,
+        max_datagram_size: 1200,
+        ..WasmLimits::default()
+    };
+    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, limits.clone()).unwrap();
+    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
+    server.set_wt_max_sessions(2);
+    client.set_wt_max_sessions(2);
+    let cid = client.connect("localhost") as u32;
+    let mut client_est = 0;
+    let mut secondary: Option<i64> = None;
+    let mut client_closed = false;
+    let mut server_events: Vec<WtEvent> = Vec::new();
+    for _ in 0..800 {
+        let moved = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => client_est += 1,
+                WtEvent::ConnectionClosed { .. } => client_closed = true,
+                _ => {}
+            }
+        }
+        while let Some(ev) = server.poll_event() {
+            server_events.push(ev);
+        }
+        if client_est == 1 && secondary.is_none() {
+            let sid = client.open_wt_session(cid);
+            assert!(
+                sid >= 0,
+                "secondary session: {:?}",
+                client.take_last_error()
+            );
+            secondary = Some(sid);
+        }
+        if client_est >= 2 {
+            break;
+        }
+        if !moved {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert!(client_est >= 2, "both sessions must establish");
+    let secondary = secondary.expect("secondary session") as u64;
+    server_events.clear();
+
+    let one = vec![1u8; 1000];
+    let two = vec![2u8; 1000];
+    assert!(client.send_datagram(cid, 0, &one));
+    assert!(client.send_datagram(cid, 0, &two));
+    for _ in 0..80 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            client_closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
+        }
+    }
+    // The application has not polled yet: exactly one fit, one was dropped.
+    let queued: Vec<&WtEvent> = server
+        .events
+        .iter()
+        .filter(|e| matches!(e, WtEvent::Datagram { .. }))
+        .collect();
+    assert_eq!(
+        queued.len(),
+        1,
+        "exactly one datagram fits the 1500 B budget"
+    );
+    assert!(
+        !server
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })),
+        "overflow must not close the connection"
+    );
+    assert!(!client_closed, "peer must not see a connection close");
+    assert_eq!(server.conns.len(), 1);
+    assert!(server
+        .governor_snapshot_json()
+        .contains("\"datagramsDroppedCount\":1"));
+
+    // The app releases the first datagram; a later one on the primary session
+    // and one on the sibling session both arrive.
+    while let Some(ev) = server.poll_event() {
+        server_events.push(ev);
+    }
+    let first: Vec<&WtEvent> = server_events
+        .iter()
+        .filter(|e| matches!(e, WtEvent::Datagram { .. }))
+        .collect();
+    assert_eq!(first.len(), 1);
+    server_events.clear();
+    assert!(client.send_datagram(cid, 0, b"later-primary"));
+    assert!(client.send_datagram(cid, secondary, b"later-sibling"));
+    for _ in 0..80 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            server_events.push(ev);
+        }
+        while let Some(ev) = client.poll_event() {
+            client_closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
+        }
+    }
+    let mut got: Vec<(u64, Vec<u8>)> = server_events
+        .iter()
+        .filter_map(|e| match e {
+            WtEvent::Datagram {
+                session_id, data, ..
+            } => Some((*session_id, data.clone())),
+            _ => None,
+        })
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![
+            (0, b"later-primary".to_vec()),
+            (secondary, b"later-sibling".to_vec())
+        ]
+    );
+    assert!(!client_closed);
+    assert_eq!(server.conns.len(), 1);
+    assert!(server
+        .governor_snapshot_json()
+        .contains("\"datagramsDroppedCount\":1"));
 }
 
 #[test]

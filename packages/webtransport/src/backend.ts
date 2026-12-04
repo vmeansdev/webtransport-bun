@@ -1842,10 +1842,13 @@ export class WasmTransportManager {
 			streamsActive: this.streams.size,
 			datagramsIn: this.datagramsIn,
 			datagramsOut: this.datagramsOut,
-			// The endpoint drops over-rate datagrams before they reach the
-			// host, so they are counted there, not in this.datagramsDropped.
+			// The endpoint drops over-rate and over-budget datagrams before
+			// they reach the host, so they are counted there (manager-level,
+			// not per session), not in this.datagramsDropped.
 			datagramsDropped:
-				this.datagramsDropped + (rust.rateLimitedDatagramIngressCount ?? 0),
+				this.datagramsDropped +
+				(rust.rateLimitedDatagramIngressCount ?? 0) +
+				(rust.datagramsDroppedCount ?? 0),
 			queuedBytesGlobal: this.hostQueuedBytesGlobal,
 			backpressureWaitCount: this.backpressureWaitCount,
 			backpressureTimeoutCount: this.backpressureTimeoutCount,

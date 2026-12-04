@@ -665,6 +665,9 @@ pub struct GovernorSnapshot {
     /// Admissions refused at a handshake, session or stream cap (native's
     /// `limitExceededCount`).
     pub limit_exceeded_count: u64,
+    /// Inbound datagrams dropped because they did not fit the queued-byte
+    /// budget or the event queue (the connection stays up).
+    pub datagrams_dropped_count: u64,
 }
 
 #[derive(Clone)]
@@ -714,6 +717,7 @@ struct GovernorInner {
     host_token_ceiling: u32,
     host_tokens: HashMap<u32, HostToken>,
     limit_exceeded_count: u64,
+    datagrams_dropped_count: u64,
 }
 
 impl Governor {
@@ -734,6 +738,7 @@ impl Governor {
                 host_token_ceiling: u32::MAX,
                 host_tokens: HashMap::new(),
                 limit_exceeded_count: 0,
+                datagrams_dropped_count: 0,
             })),
         })
     }
@@ -997,7 +1002,14 @@ impl Governor {
                 .unwrap_or(0),
             host_tokens_active: inner.host_tokens.len(),
             limit_exceeded_count: inner.limit_exceeded_count,
+            datagrams_dropped_count: inner.datagrams_dropped_count,
         }
+    }
+
+    /// Count one inbound datagram dropped for lack of queue budget.
+    pub fn count_datagram_dropped(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.datagrams_dropped_count = inner.datagrams_dropped_count.saturating_add(1);
     }
 }
 
