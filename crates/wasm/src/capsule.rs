@@ -196,6 +196,8 @@ pub struct CapsuleAssembler {
     start: usize,
     /// Capsules handled since the last `push`.
     handled: usize,
+    /// Set once a `WT_DRAIN_SESSION` has been surfaced for this session.
+    drain_reported: bool,
     /// Test-only: bytes memmoved by buffer compaction, so a test can assert the
     /// work done is linear without timing anything.
     #[cfg(test)]
@@ -226,6 +228,12 @@ impl CapsuleAssembler {
         }
         self.buf.drain(..self.start);
         self.start = 0;
+    }
+
+    /// Record a `WT_DRAIN_SESSION` and report whether it is the first one. The
+    /// session is draining or it is not, so only the first is worth an event.
+    pub fn note_drain(&mut self) -> bool {
+        !std::mem::replace(&mut self.drain_reported, true)
     }
 
     /// Bytes currently buffered awaiting more input.
@@ -508,6 +516,14 @@ mod tests {
         assert_eq!(asm.next().unwrap(), None);
         asm.push(&close);
         assert!(matches!(asm.next(), Ok(Some(Capsule::Close { .. }))));
+    }
+
+    #[test]
+    fn only_the_first_drain_is_reported() {
+        let mut asm = CapsuleAssembler::new();
+        assert!(asm.note_drain());
+        assert!(!asm.note_drain());
+        assert!(!asm.note_drain());
     }
 
     #[test]

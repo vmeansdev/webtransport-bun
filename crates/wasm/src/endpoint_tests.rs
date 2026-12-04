@@ -6563,13 +6563,10 @@ mod reclaim {
         let mut off = 0;
         for _ in 0..4000 {
             if off < bytes.len() {
-                if let Ok(n) = client
-                    .conns
-                    .get_mut(&ch)
-                    .unwrap()
-                    .send_stream(connect)
-                    .write(&bytes[off..])
-                {
+                let Some(conn) = client.conns.get_mut(&ch) else {
+                    return; // the connection was torn down; callers assert on events
+                };
+                if let Ok(n) = conn.send_stream(connect).write(&bytes[off..]) {
                     off += n;
                 }
             }
@@ -6622,5 +6619,50 @@ mod reclaim {
             server.take_last_error().as_deref(),
             Some("E_PROTOCOL: malformed WebTransport capsule")
         );
+    }
+
+    #[test]
+    fn repeated_drain_capsules_emit_one_session_draining_and_leave_the_queue_free() {
+        let (mut server, _client, _cid) = establish_pair(2);
+        server_events(&mut server);
+        let h = *server.id_to_handle.values().next().unwrap();
+        let sid = server.sessions[&h].connect_stream.unwrap();
+        // 80 frames x 1000 drain capsules: 80,000 events if each one is queued,
+        // more than the 65,536 event queue.
+        let frame = crate::capsule::encode_drain().repeat(1000);
+        for _ in 0..80 {
+            server.feed_session_capsules(h, sid, &frame);
+        }
+        // Another connection's close arriving now must not be dropped.
+        server.push_event(WtEvent::ConnectionClosed {
+            conn: 4242,
+            code: 0,
+        });
+        assert_eq!(server.take_last_error(), None);
+        let events = server_events(&mut server);
+        let draining = events
+            .iter()
+            .filter(|ev| matches!(ev, WtEvent::SessionDraining { .. }))
+            .count();
+        assert_eq!(draining, 1);
+        assert!(events
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { conn: 4242, .. })));
+    }
+
+    #[test]
+    fn one_mib_of_drain_capsules_end_to_end_yields_one_session_draining() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        let payload = crate::capsule::encode_drain().repeat(200_000); // 5 bytes each, ~1 MB, under the frame cap
+        let frame = crate::capsule::into_data_frame(&payload);
+        send_on_connect_stream(&mut client, &mut server, cid, &frame);
+        let err = server.take_last_error();
+        let events = server_events(&mut server);
+        let draining = events
+            .iter()
+            .filter(|ev| matches!(ev, WtEvent::SessionDraining { .. }))
+            .count();
+        assert_eq!(draining, 1, "events: {events:?} err: {err:?}");
     }
 }

@@ -2617,7 +2617,12 @@ impl WtEndpoint {
                     return;
                 }
                 Ok(Some(crate::capsule::Capsule::Drain)) => {
-                    if let Some(&conn) = self.handle_to_id.get(&h) {
+                    let first = self
+                        .sessions
+                        .get_mut(&h)
+                        .and_then(|s| s.capsules.get_mut(&sid))
+                        .is_some_and(|asm| asm.note_drain());
+                    if let Some(&conn) = self.handle_to_id.get(&h).filter(|_| first) {
                         self.push_event(WtEvent::SessionDraining {
                             conn,
                             session_id: u64::from(sid),
