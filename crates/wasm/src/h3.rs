@@ -473,13 +473,17 @@ impl QpackEncoder {
         self.known_received_count
     }
 
-    /// Peer Insert Count Increment (RFC 9204 §4.4.3).
-    pub fn note_peer_ici(&mut self, delta: u64) {
-        self.known_received_count = self.known_received_count.saturating_add(delta);
-        if self.known_received_count > self.table.insert_count() {
-            self.known_received_count = self.table.insert_count();
-        }
+    /// Peer Insert Count Increment (RFC 9204 §4.4.3). An increment that
+    /// acknowledges more inserts than were sent is a decoder stream error.
+    pub fn note_peer_ici(&mut self, delta: u64) -> Result<(), QpackError> {
+        let known = self
+            .known_received_count
+            .checked_add(delta)
+            .filter(|known| *known <= self.table.insert_count())
+            .ok_or(QpackError::Invalid)?;
+        self.known_received_count = known;
         self.prune_blocking();
+        Ok(())
     }
 
     /// Peer Section Acknowledgement: raise KRC to at least `ric`.
@@ -781,109 +785,111 @@ fn decode_required_insert_count(
 /// front instead of waiting for bytes that will never be buffered.
 const MAX_QPACK_STRING_LEN: u64 = 1 << 20;
 
-/// Reject a string literal whose declared length exceeds the buffer cap.
-/// `buf` starts at the string's Huffman-flag/length byte. A length prefix that
-/// is not fully received yet is not an error.
-fn check_qpack_string_len(buf: &[u8]) -> Result<(), QpackError> {
-    match qpack_int_decode(buf, 7) {
-        Some((len, _)) if len > MAX_QPACK_STRING_LEN => Err(QpackError::Invalid),
-        _ => Ok(()),
-    }
-}
-
 /// Apply complete encoder-stream instructions (RFC 9204 §4.3). Returns the
 /// number of bytes consumed; trailing partial instructions are left unconsumed.
+///
+/// An instruction is only decoded once all of its length-prefixed parts are
+/// buffered, so a partial one costs a length check per packet, not a re-decode.
+/// Bytes that can never form a valid instruction (overlong integers, invalid
+/// Huffman or UTF-8) are an error rather than a wait for more input.
 pub fn feed_encoder_stream(decoder: &mut QpackDecoder, data: &[u8]) -> Result<usize, QpackError> {
     let mut offset = 0usize;
     while offset < data.len() {
-        let buf = &data[offset..];
-        let first = buf[0];
-        let consumed = if first & 0x80 != 0 {
-            // Insert With Name Reference: 1 T index(6+) + value.
-            let static_table = first & 0x40 != 0;
-            let Some((idx, n)) = qpack_int_decode(buf, 6) else {
-                break;
-            };
-            let mut rest = match buf.get(n..) {
-                Some(r) => r,
-                None => break,
-            };
-            let name = if static_table {
-                qpack_static(idx).ok_or(QpackError::Invalid)?.0.to_string()
-            } else {
-                let abs = decoder
-                    .table
-                    .insert_count()
-                    .checked_sub(idx)
-                    .ok_or(QpackError::Invalid)?;
-                decoder
-                    .table
-                    .get_absolute(abs)
-                    .ok_or(QpackError::Invalid)?
-                    .0
-                    .to_string()
-            };
-            check_qpack_string_len(rest)?;
-            let Some(value) = read_qpack_string(&mut rest) else {
-                break;
-            };
-            decoder.table.insert(name, value)?;
-            let value_len = buf.len() - n - rest.len();
-            n.checked_add(value_len).ok_or(QpackError::Invalid)?
-        } else if first & 0x40 != 0 {
-            // Insert With Literal Name: 01 H nameLen(5+) name value.
-            let huffman = first & 0x20 != 0;
-            let Some((nlen, n1)) = qpack_int_decode(buf, 5) else {
-                break;
-            };
-            if nlen > MAX_QPACK_STRING_LEN {
-                return Err(QpackError::Invalid);
-            }
-            let nlen_us = usize::try_from(nlen).map_err(|_| QpackError::Invalid)?;
-            let after_name = n1.checked_add(nlen_us).ok_or(QpackError::Invalid)?;
-            let Some(raw) = buf.get(n1..after_name) else {
-                break;
-            };
-            let mut rest = &buf[after_name..];
-            let name = decode_qpack_bytes(raw, huffman).ok_or(QpackError::Invalid)?;
-            check_qpack_string_len(rest)?;
-            let Some(value) = read_qpack_string(&mut rest) else {
-                break;
-            };
-            decoder.table.insert(name, value)?;
-            let value_len = buf.len() - after_name - rest.len();
-            after_name
-                .checked_add(value_len)
-                .ok_or(QpackError::Invalid)?
-        } else if first & 0x20 != 0 {
-            // Set Dynamic Table Capacity: 001 capacity(5+).
-            let Some((cap, n)) = qpack_int_decode(buf, 5) else {
-                break;
-            };
-            let cap_us = usize::try_from(cap).map_err(|_| QpackError::Invalid)?;
-            decoder.table.set_capacity(cap_us)?;
-            n
+        let Some(consumed) = apply_encoder_instruction(decoder, &data[offset..])? else {
+            break;
+        };
+        offset = offset.checked_add(consumed).ok_or(QpackError::Invalid)?;
+    }
+    Ok(offset)
+}
+
+/// Apply the instruction at the start of `buf`. `Ok(None)` means more bytes
+/// could still complete it.
+fn apply_encoder_instruction(
+    decoder: &mut QpackDecoder,
+    buf: &[u8],
+) -> Result<Option<usize>, QpackError> {
+    let first = buf[0];
+    if first & 0x80 != 0 {
+        // Insert With Name Reference: 1 T index(6+) + value.
+        let static_table = first & 0x40 != 0;
+        let Some((idx, n)) = qpack_int_parse(buf, 6)? else {
+            return Ok(None);
+        };
+        let name = if static_table {
+            qpack_static(idx).ok_or(QpackError::Invalid)?.0.to_string()
         } else {
-            // Duplicate: 000 index(5+).
-            let Some((idx, n)) = qpack_int_decode(buf, 5) else {
-                break;
-            };
             let abs = decoder
                 .table
                 .insert_count()
                 .checked_sub(idx)
                 .ok_or(QpackError::Invalid)?;
-            let (name, value) = decoder
+            decoder
                 .table
                 .get_absolute(abs)
-                .ok_or(QpackError::Invalid)
-                .map(|(n, v)| (n.to_string(), v.to_string()))?;
-            decoder.table.insert(name, value)?;
-            n
+                .ok_or(QpackError::Invalid)?
+                .0
+                .to_string()
         };
-        offset = offset.checked_add(consumed).ok_or(QpackError::Invalid)?;
+        let Some((huffman, start, end)) = qpack_string_span(&buf[n..], MAX_QPACK_STRING_LEN)?
+        else {
+            return Ok(None);
+        };
+        let value =
+            decode_qpack_bytes(&buf[n + start..n + end], huffman).ok_or(QpackError::Invalid)?;
+        decoder.table.insert(name, value)?;
+        Ok(Some(n + end))
+    } else if first & 0x40 != 0 {
+        // Insert With Literal Name: 01 H nameLen(5+) name value.
+        let huffman = first & 0x20 != 0;
+        let Some((nlen, n1)) = qpack_int_parse(buf, 5)? else {
+            return Ok(None);
+        };
+        if nlen > MAX_QPACK_STRING_LEN {
+            return Err(QpackError::Invalid);
+        }
+        let name_end = n1
+            .checked_add(usize::try_from(nlen).map_err(|_| QpackError::Invalid)?)
+            .ok_or(QpackError::Invalid)?;
+        if buf.len() < name_end {
+            return Ok(None);
+        }
+        let Some((value_huffman, start, end)) =
+            qpack_string_span(&buf[name_end..], MAX_QPACK_STRING_LEN)?
+        else {
+            return Ok(None);
+        };
+        let name = decode_qpack_bytes(&buf[n1..name_end], huffman).ok_or(QpackError::Invalid)?;
+        let value = decode_qpack_bytes(&buf[name_end + start..name_end + end], value_huffman)
+            .ok_or(QpackError::Invalid)?;
+        decoder.table.insert(name, value)?;
+        Ok(Some(name_end + end))
+    } else if first & 0x20 != 0 {
+        // Set Dynamic Table Capacity: 001 capacity(5+).
+        let Some((cap, n)) = qpack_int_parse(buf, 5)? else {
+            return Ok(None);
+        };
+        let cap_us = usize::try_from(cap).map_err(|_| QpackError::Invalid)?;
+        decoder.table.set_capacity(cap_us)?;
+        Ok(Some(n))
+    } else {
+        // Duplicate: 000 index(5+).
+        let Some((idx, n)) = qpack_int_parse(buf, 5)? else {
+            return Ok(None);
+        };
+        let abs = decoder
+            .table
+            .insert_count()
+            .checked_sub(idx)
+            .ok_or(QpackError::Invalid)?;
+        let (name, value) = decoder
+            .table
+            .get_absolute(abs)
+            .ok_or(QpackError::Invalid)
+            .map(|(n, v)| (n.to_string(), v.to_string()))?;
+        decoder.table.insert(name, value)?;
+        Ok(Some(n))
     }
-    Ok(offset)
 }
 
 /// Encode a Section Acknowledgement decoder instruction (RFC 9204 §4.4.1).
@@ -921,23 +927,27 @@ pub fn feed_decoder_stream(
         let first = buf[0];
         let consumed = if first & 0x80 != 0 {
             // Section Acknowledgement: 1 stream_id(7+)
-            let Some((sid, n)) = qpack_int_decode(buf, 7) else {
+            let Some((sid, n)) = qpack_int_parse(buf, 7)? else {
                 break;
             };
             section_acks.push(sid);
             n
         } else if first & 0x40 != 0 {
             // Stream Cancellation: 01 stream_id(6+)
-            let Some((_sid, n)) = qpack_int_decode(buf, 6) else {
+            let Some((_sid, n)) = qpack_int_parse(buf, 6)? else {
                 break;
             };
             n
         } else {
-            // Insert Count Increment: 00 delta(6+)
-            let Some((delta, n)) = qpack_int_decode(buf, 6) else {
+            // Insert Count Increment: 00 delta(6+). RFC 9204 §4.4.3: a zero
+            // increment is a decoder stream error.
+            let Some((delta, n)) = qpack_int_parse(buf, 6)? else {
                 break;
             };
-            ici_total = ici_total.saturating_add(delta);
+            if delta == 0 {
+                return Err(QpackError::Invalid);
+            }
+            ici_total = ici_total.checked_add(delta).ok_or(QpackError::Invalid)?;
             n
         };
         offset += consumed;
@@ -1332,21 +1342,49 @@ fn decode_field_section_into(
     Ok(ric)
 }
 
-/// Read a QPACK string literal: 1-bit Huffman flag + 7-bit length prefix + bytes.
-/// Decodes HPACK Huffman when the flag is set.
+/// Locate a string literal at the start of `buf` (1-bit Huffman flag, 7-bit
+/// length prefix, bytes) without decoding it. Returns `(huffman, start, end)`
+/// of the payload, `Ok(None)` while more bytes could complete it, and an error
+/// for an overflowing length or one above `max_len`.
+fn qpack_string_span(buf: &[u8], max_len: u64) -> Result<Option<(bool, usize, usize)>, QpackError> {
+    let Some(&first) = buf.first() else {
+        return Ok(None);
+    };
+    let Some((len, start)) = qpack_int_parse(buf, 7)? else {
+        return Ok(None);
+    };
+    if len > max_len {
+        return Err(QpackError::Invalid);
+    }
+    let end = start
+        .checked_add(usize::try_from(len).map_err(|_| QpackError::Invalid)?)
+        .ok_or(QpackError::Invalid)?;
+    if buf.len() < end {
+        return Ok(None);
+    }
+    Ok(Some((first & 0x80 != 0, start, end)))
+}
+
+/// Read a complete QPACK string literal from a field section and advance past
+/// it. Decodes HPACK Huffman when the flag is set.
 fn read_qpack_string(buf: &mut &[u8]) -> Option<String> {
-    let huffman = (*buf.first()?) & 0x80 != 0;
-    let (len, n) = qpack_int_decode(buf, 7)?;
-    *buf = &buf[n..];
-    let len_us = usize::try_from(len).ok()?;
-    let raw = buf.get(..len_us)?;
-    *buf = &buf[len_us..];
+    let (huffman, start, end) = qpack_string_span(buf, u64::MAX).ok()??;
+    let raw = &buf[start..end];
+    *buf = &buf[end..];
     decode_qpack_bytes(raw, huffman)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Huffman decodes performed on this thread, to prove a partial instruction is not re-decoded.
+    static HUFFMAN_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Decode QPACK string bytes, applying HPACK Huffman decoding when `huffman` is set.
 fn decode_qpack_bytes(raw: &[u8], huffman: bool) -> Option<String> {
     if huffman {
+        #[cfg(test)]
+        HUFFMAN_DECODES.with(|c| c.set(c.get() + 1));
         let mut out = Vec::new();
         httlib_huffman::decode(raw, &mut out, httlib_huffman::DecoderSpeed::ThreeBits).ok()?;
         String::from_utf8(out).ok()
@@ -1355,32 +1393,46 @@ fn decode_qpack_bytes(raw: &[u8], huffman: bool) -> Option<String> {
     }
 }
 
-fn qpack_int_decode(buf: &[u8], n: u8) -> Option<(u64, usize)> {
+/// Decode an N-bit-prefix integer (RFC 7541 §5.1). `Ok(None)` means the
+/// continuation bytes seen so far are all valid but the integer is not
+/// finished; an integer that cannot fit in a u64 is an error at the byte that
+/// proves it, so it can never be mistaken for one still arriving.
+fn qpack_int_parse(buf: &[u8], n: u8) -> Result<Option<(u64, usize)>, QpackError> {
     let max = (1u64 << n) - 1;
-    let first = (*buf.first()?) as u64 & max;
+    let Some(&b0) = buf.first() else {
+        return Ok(None);
+    };
+    let first = u64::from(b0) & max;
     if first < max {
-        return Some((first, 1));
+        return Ok(Some((first, 1)));
     }
     let mut value = max;
-    let mut m = 0u32;
+    let mut shift = 0u32;
     let mut i = 1usize;
     loop {
-        let b = *buf.get(i)? as u64;
-        // Reject an over-long / malicious varint instead of panicking on a
-        // shift >= 64 (UB in debug, wraps in release) or wrapping on add.
-        // `checked_shl` guards the shift width; `checked_add` guards the sum.
-        let shifted = (b & 0x7f).checked_shl(m)?;
-        value = value.checked_add(shifted)?;
+        let Some(&b) = buf.get(i) else {
+            return Ok(None);
+        };
+        let low = u64::from(b & 0x7f);
+        // The tenth byte sits at shift 63, where only one bit is left.
+        if shift == 63 && low > 1 {
+            return Err(QpackError::Invalid);
+        }
+        value = value.checked_add(low << shift).ok_or(QpackError::Invalid)?;
         i += 1;
         if b & 0x80 == 0 {
-            break;
+            return Ok(Some((value, i)));
         }
-        m += 7;
-        if m >= 64 {
-            return None;
+        shift += 7;
+        if shift > 63 {
+            return Err(QpackError::Invalid);
         }
     }
-    Some((value, i))
+}
+
+/// [`qpack_int_parse`] for complete input: incomplete and invalid both give `None`.
+fn qpack_int_decode(buf: &[u8], n: u8) -> Option<(u64, usize)> {
+    qpack_int_parse(buf, n).ok().flatten()
 }
 
 /// Bytes `wrap_datagram` prepends for this session — the quarter-session-id
@@ -1659,10 +1711,15 @@ mod tests {
         enc.insert_literal_instruction(":method", "CONNECT")
             .unwrap();
         assert_eq!(enc.known_received_count(), 0);
-        enc.note_peer_ici(1);
+        enc.note_peer_ici(1).unwrap();
         assert_eq!(enc.known_received_count(), 1);
-        // Cap at insert_count.
-        enc.note_peer_ici(99);
+        // More than was inserted is an error and changes nothing.
+        assert_eq!(enc.note_peer_ici(99), Err(QpackError::Invalid));
+        assert_eq!(enc.known_received_count(), 1);
+        assert_eq!(enc.note_peer_ici(u64::MAX), Err(QpackError::Invalid));
+        assert_eq!(enc.known_received_count(), 1);
+        enc.insert_literal_instruction("x", "y").unwrap();
+        enc.note_peer_ici(1).unwrap();
         assert_eq!(enc.known_received_count(), enc.table.insert_count());
         enc.note_section_ack(enc.table.insert_count());
         assert_eq!(enc.known_received_count(), enc.table.insert_count());
@@ -1860,7 +1917,7 @@ mod tests {
         assert_eq!(second.ric, 0);
         assert!(second.encoder_stream.is_empty());
         assert_eq!(enc.table().insert_count(), inserts);
-        enc.note_peer_ici(inserts);
+        enc.note_peer_ici(inserts).unwrap();
         let third = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
         assert!(third.ric > 0 && third.ric <= inserts);
         assert!(
@@ -1925,7 +1982,7 @@ mod tests {
             enc.insert_literal_instruction("c", "d"),
             Err(QpackError::Invalid)
         );
-        enc.note_peer_ici(1);
+        enc.note_peer_ici(1).unwrap();
         enc.insert_literal_instruction("c", "d").unwrap();
         assert_eq!(enc.table().get_absolute(1), None);
         assert_eq!(enc.table().get_absolute(2), Some(("c", "d")));
@@ -2628,5 +2685,257 @@ mod tests {
         // RIC 2, Base 1 (S=1 delta 0 => base = ric - 1), post-base 0 is absolute 2.
         let (fields, _) = decode_field_section(&[3, 0x80, 0x10], &dec).unwrap();
         assert_eq!(fields, vec![("n1".into(), "v".into())]);
+    }
+
+    fn string_literal(huffman: bool, bytes: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        qpack_int(
+            if huffman { 0x80 } else { 0 },
+            7,
+            bytes.len() as u64,
+            &mut out,
+        );
+        out.extend_from_slice(bytes);
+        out
+    }
+
+    fn huffman_bytes(plain: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        httlib_huffman::encode(plain, &mut out).unwrap();
+        out
+    }
+
+    fn insert_literal_name_wire(name: &[u8], name_huffman: bool, value: Vec<u8>) -> Vec<u8> {
+        let mut out = Vec::new();
+        qpack_int(
+            if name_huffman { 0x60 } else { 0x40 },
+            5,
+            name.len() as u64,
+            &mut out,
+        );
+        out.extend_from_slice(name);
+        out.extend(value);
+        out
+    }
+
+    fn insert_name_ref_wire(static_table: bool, index: u64, value: Vec<u8>) -> Vec<u8> {
+        let mut out = Vec::new();
+        qpack_int(if static_table { 0xc0 } else { 0x80 }, 6, index, &mut out);
+        out.extend(value);
+        out
+    }
+
+    /// Bytes that start an integer at `first` (prefix all ones) and then keep
+    /// asking for more than a u64 can hold.
+    fn overlong_int(first: u8) -> Vec<u8> {
+        let mut out = vec![first];
+        out.extend(std::iter::repeat_n(0x80, 12));
+        out
+    }
+
+    #[test]
+    fn invalid_value_bytes_on_the_encoder_stream_are_errors() {
+        // 0xff x4 spells the EOS symbol: not valid Huffman.
+        let bad_huffman = string_literal(true, &[0xff, 0xff, 0xff, 0xff]);
+        let bad_utf8 = string_literal(false, &[0xff, 0xfe]);
+        for value in [bad_huffman, bad_utf8] {
+            let mut dec = qpack_test_decoder();
+            dec.table_mut().set_capacity(4096).unwrap();
+            let wire = insert_name_ref_wire(true, 1, value.clone());
+            assert_eq!(
+                feed_encoder_stream(&mut dec, &wire),
+                Err(QpackError::Invalid)
+            );
+            let wire = insert_literal_name_wire(b"a", false, value.clone());
+            assert_eq!(
+                feed_encoder_stream(&mut dec, &wire),
+                Err(QpackError::Invalid)
+            );
+            // A dynamic-table name reference reads the value the same way.
+            dec.table_mut().insert("x".into(), "y".into()).unwrap();
+            let wire = insert_name_ref_wire(false, 1, value);
+            assert_eq!(
+                feed_encoder_stream(&mut dec, &wire),
+                Err(QpackError::Invalid)
+            );
+        }
+        // An invalid name was already an error and stays one.
+        let mut dec = qpack_test_decoder();
+        dec.table_mut().set_capacity(4096).unwrap();
+        let wire =
+            insert_literal_name_wire(&[0xff, 0xff, 0xff, 0xff], true, string_literal(false, b"v"));
+        assert_eq!(
+            feed_encoder_stream(&mut dec, &wire),
+            Err(QpackError::Invalid)
+        );
+    }
+
+    #[test]
+    fn overflowing_integers_are_invalid_not_incomplete() {
+        // The tenth byte sits at shift 63 and may only carry one bit.
+        let mut high_bits = vec![0x3f];
+        high_bits.extend(std::iter::repeat_n(0xff, 9));
+        high_bits.push(0x7f);
+        assert_eq!(qpack_int_parse(&high_bits, 6), Err(QpackError::Invalid));
+        assert_eq!(qpack_int_decode(&high_bits, 6), None);
+        // Endless continuation bytes never become "incomplete".
+        assert_eq!(
+            qpack_int_parse(&overlong_int(0x3f), 6),
+            Err(QpackError::Invalid)
+        );
+        // A genuinely short continuation run is incomplete.
+        assert_eq!(qpack_int_parse(&[0x3f, 0x80, 0x80], 6), Ok(None));
+        assert_eq!(qpack_int_parse(&[], 6), Ok(None));
+        // The largest representable value still decodes.
+        let mut max = Vec::new();
+        qpack_int(0x00, 6, u64::MAX, &mut max);
+        assert_eq!(qpack_int_parse(&max, 6), Ok(Some((u64::MAX, max.len()))));
+    }
+
+    #[test]
+    fn overlong_integers_on_the_encoder_stream_are_errors() {
+        // Set Capacity, Duplicate, Name Reference index, Literal Name length,
+        // and the value length of both insert forms.
+        let mut cases = vec![
+            overlong_int(0x3f),
+            overlong_int(0x1f),
+            overlong_int(0xff),
+            overlong_int(0x5f),
+        ];
+        let mut value_len = vec![0xc1];
+        value_len.extend(overlong_int(0x7f));
+        cases.push(value_len);
+        let mut literal_value_len = vec![0x41, b'a'];
+        literal_value_len.extend(overlong_int(0x7f));
+        cases.push(literal_value_len);
+        for wire in cases {
+            let mut dec = qpack_test_decoder();
+            assert_eq!(
+                feed_encoder_stream(&mut dec, &wire),
+                Err(QpackError::Invalid),
+                "{wire:02x?}"
+            );
+        }
+    }
+
+    #[test]
+    fn overlong_integers_on_the_decoder_stream_are_errors() {
+        for first in [0xff, 0x7f, 0x3f] {
+            assert_eq!(
+                feed_decoder_stream(&overlong_int(first)),
+                Err(QpackError::Invalid),
+                "{first:#x}"
+            );
+        }
+        // A complete instruction ahead of the bad one does not hide it.
+        let mut wire = vec![0x81];
+        wire.extend(overlong_int(0x3f));
+        assert_eq!(feed_decoder_stream(&wire), Err(QpackError::Invalid));
+    }
+
+    #[test]
+    fn zero_insert_count_increment_is_a_decoder_stream_error() {
+        // RFC 9204 §4.4.3: an increment of zero is a connection error.
+        assert_eq!(feed_decoder_stream(&[0x00]), Err(QpackError::Invalid));
+        assert_eq!(feed_decoder_stream(&[0x81, 0x00]), Err(QpackError::Invalid));
+        assert_eq!(feed_decoder_stream(&[0x01]).unwrap(), (1, 1, vec![]));
+    }
+
+    fn table_snapshot(dec: &QpackDecoder) -> (u64, usize, Vec<(String, String)>) {
+        let t = dec.table();
+        let entries = (1..=t.insert_count())
+            .filter_map(|abs| t.get_absolute(abs))
+            .map(|(n, v)| (n.to_string(), v.to_string()))
+            .collect();
+        (t.insert_count(), t.capacity(), entries)
+    }
+
+    /// Every instruction type, fed one byte at a time, stays unconsumed until
+    /// its last byte arrives and then ends in the state a whole feed produces.
+    #[test]
+    fn valid_instructions_fed_byte_by_byte_match_a_whole_feed() {
+        let mut capacity = Vec::new();
+        qpack_int(0x20, 5, 4096, &mut capacity);
+        let long_value = vec![b'z'; 200];
+        let instructions: Vec<Vec<u8>> = vec![
+            capacity,
+            insert_name_ref_wire(true, 1, string_literal(false, b"/index")),
+            insert_name_ref_wire(
+                true,
+                1,
+                string_literal(true, &huffman_bytes(b"www.example.com")),
+            ),
+            insert_literal_name_wire(b"x-name", false, string_literal(false, b"value")),
+            insert_literal_name_wire(
+                &huffman_bytes(b"custom-key"),
+                true,
+                string_literal(true, &huffman_bytes(b"custom-value")),
+            ),
+            insert_literal_name_wire(b"x-long", false, string_literal(false, &long_value)),
+            insert_name_ref_wire(false, 1, string_literal(false, b"dynamic-ref")),
+            // Duplicate of the newest entry.
+            vec![0x00],
+        ];
+        let whole: Vec<u8> = instructions.iter().flatten().copied().collect();
+        let mut expected = qpack_test_decoder();
+        assert_eq!(feed_encoder_stream(&mut expected, &whole), Ok(whole.len()));
+        assert!(expected.table().insert_count() >= 6);
+
+        let mut dec = qpack_test_decoder();
+        for instruction in &instructions {
+            let mut pending = Vec::new();
+            for (i, byte) in instruction.iter().enumerate() {
+                pending.push(*byte);
+                let consumed = feed_encoder_stream(&mut dec, &pending).unwrap();
+                if i + 1 < instruction.len() {
+                    assert_eq!(consumed, 0, "{instruction:02x?} prefix {}", i + 1);
+                } else {
+                    assert_eq!(consumed, instruction.len());
+                }
+            }
+        }
+        assert_eq!(table_snapshot(&dec), table_snapshot(&expected));
+    }
+
+    #[test]
+    fn decoder_stream_instructions_fed_byte_by_byte_match_a_whole_feed() {
+        let mut ack = Vec::new();
+        qpack_int(0x80, 7, 1000, &mut ack);
+        let mut cancel = Vec::new();
+        qpack_int(0x40, 6, 1000, &mut cancel);
+        let mut ici = Vec::new();
+        qpack_int(0x00, 6, 1000, &mut ici);
+        for instruction in [ack, cancel, ici] {
+            let whole = feed_decoder_stream(&instruction).unwrap();
+            assert_eq!(whole.0, instruction.len());
+            for cut in 1..instruction.len() {
+                assert_eq!(feed_decoder_stream(&instruction[..cut]).unwrap().0, 0);
+            }
+        }
+    }
+
+    /// A large Huffman name must not be decoded again for every packet that
+    /// extends the still-incomplete instruction after it.
+    #[test]
+    fn incomplete_instructions_are_not_huffman_decoded() {
+        let name = huffman_bytes(&vec![b'a'; 2000]);
+        let value = string_literal(true, &huffman_bytes(b"value"));
+        let wire = insert_literal_name_wire(&name, true, value.clone());
+        let mut dec = qpack_test_decoder();
+        dec.table_mut().set_capacity(4096).unwrap();
+        HUFFMAN_DECODES.with(|c| c.set(0));
+        // Everything except the last byte of the value, fed in packets.
+        let mut sent = 0usize;
+        for chunk in wire[..wire.len() - 1].chunks(97) {
+            sent += chunk.len();
+            assert_eq!(feed_encoder_stream(&mut dec, &wire[..sent]), Ok(0));
+        }
+        assert_eq!(HUFFMAN_DECODES.with(|c| c.get()), 0);
+        assert_eq!(feed_encoder_stream(&mut dec, &wire), Ok(wire.len()));
+        assert_eq!(
+            HUFFMAN_DECODES.with(|c| c.get()),
+            2,
+            "name and value once each"
+        );
     }
 }

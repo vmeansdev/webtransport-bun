@@ -3362,15 +3362,19 @@ impl WtEndpoint {
                 match h3::feed_decoder_stream(&s.qpack_decoder_rx) {
                     Ok((n, ici_delta, section_acks)) => {
                         s.qpack_decoder_rx.drain(..n);
-                        if ici_delta > 0 {
-                            s.qpack_encoder.note_peer_ici(ici_delta);
-                        }
-                        for sid in section_acks {
-                            if let Some(ric) = s.pending_section_ric.remove(&sid) {
-                                s.qpack_encoder.note_section_ack(ric);
+                        if ici_delta > 0 && s.qpack_encoder.note_peer_ici(ici_delta).is_err() {
+                            Some((
+                                QPACK_DECODER_STREAM_ERROR,
+                                b"QPACK insert count increment exceeds inserts".as_slice(),
+                            ))
+                        } else {
+                            for sid in section_acks {
+                                if let Some(ric) = s.pending_section_ric.remove(&sid) {
+                                    s.qpack_encoder.note_section_ack(ric);
+                                }
                             }
+                            None
                         }
-                        None
                     }
                     Err(_) => Some((
                         QPACK_DECODER_STREAM_ERROR,

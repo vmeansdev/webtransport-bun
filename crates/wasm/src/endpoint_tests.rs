@@ -5745,6 +5745,51 @@ fn parse_qpack_decoder_oversized_buffer_fails_closed() {
 }
 
 #[test]
+fn invalid_decoder_stream_instructions_close_with_decoder_stream_error() {
+    use quinn_proto::{Dir, Side};
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut overlong = vec![0x3f];
+    overlong.extend(std::iter::repeat_n(0x80u8, 12));
+    // Zero increment, increment past the (empty) table, overflowing integer.
+    for instruction in [vec![0x00], vec![0x05], overlong] {
+        let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+        let h = ConnectionHandle(0);
+        server.handle_to_id.insert(h, 3);
+        server.id_to_handle.insert(3, h);
+        let qdec = StreamId::new(Side::Client, Dir::Uni, 2);
+        let mut sess = Session::default();
+        sess.in_streams.insert(
+            qdec,
+            InStream {
+                kind: None,
+                is_bidi: false,
+                sid_read: false,
+                wt_session_id: None,
+                handle: None,
+                connect_admitted: false,
+                buf: Vec::new(),
+            },
+        );
+        server.sessions.insert(h, sess);
+        let mut bytes = Vec::new();
+        crate::varint::encode(h3::stream_type::QPACK_DECODER, &mut bytes);
+        bytes.extend(&instruction);
+        server.process_in_stream(h, qdec, &bytes, false, Instant::now());
+        assert!(
+            server.events.iter().any(|e| matches!(
+                e,
+                WtEvent::ConnectionClosed {
+                    code: QPACK_DECODER_STREAM_ERROR,
+                    ..
+                }
+            )),
+            "{instruction:02x?}"
+        );
+    }
+}
+
+#[test]
 fn tls_server_name_from_authority_strips_port_and_brackets() {
     assert_eq!(
         tls_server_name_from_authority("localhost:443").as_deref(),
