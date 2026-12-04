@@ -6663,6 +6663,90 @@ mod reclaim {
             .iter()
             .filter(|ev| matches!(ev, WtEvent::SessionDraining { .. }))
             .count();
-        assert_eq!(draining, 1, "events: {events:?} err: {err:?}");
+        assert_eq!(draining, 1, "{} events, err: {err:?}", events.len());
+    }
+
+    #[test]
+    fn drain_capsule_with_a_payload_is_malformed() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        // WT_DRAIN_SESSION (0x78ae) carrying one byte; the draft gives it none.
+        let mut capsule = Vec::new();
+        crate::varint::encode(crate::capsule::CAPSULE_DRAIN_WT_SESSION, &mut capsule);
+        crate::varint::encode(1, &mut capsule);
+        capsule.push(0);
+        send_on_connect_stream(
+            &mut client,
+            &mut server,
+            cid,
+            &crate::capsule::into_data_frame(&capsule),
+        );
+        let events = server_events(&mut server);
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, WtEvent::SessionDraining { .. })),
+            "{events:?}"
+        );
+        let closed: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed { code, .. } => Some(*code),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![H3_MESSAGE_ERROR], "{events:?}");
+        assert_eq!(server.conns.len(), 1);
+    }
+
+    #[test]
+    fn unknown_capsule_then_split_close_capsule_still_closes_the_session() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        let mut capsules = crate::capsule::encode_drain();
+        let mut grease = Vec::new();
+        crate::varint::encode(0x29 * 7 + 0x17, &mut grease);
+        crate::varint::encode(3, &mut grease);
+        grease.extend_from_slice(b"abc");
+        capsules.extend_from_slice(&grease);
+        let close = crate::capsule::encode_close(77, b"bye");
+        let (first, rest) = close.split_at(3);
+        // The close capsule is split over two DATA frames, so two packets.
+        let mut first_payload = capsules.clone();
+        first_payload.extend_from_slice(first);
+        send_on_connect_stream(
+            &mut client,
+            &mut server,
+            cid,
+            &crate::capsule::into_data_frame(&first_payload),
+        );
+        let early = server_events(&mut server);
+        assert!(
+            !early
+                .iter()
+                .any(|ev| matches!(ev, WtEvent::SessionClosed { .. })),
+            "{early:?}"
+        );
+        send_on_connect_stream(
+            &mut client,
+            &mut server,
+            cid,
+            &crate::capsule::into_data_frame(rest),
+        );
+        let mut events = early;
+        events.extend(server_events(&mut server));
+        let draining = events
+            .iter()
+            .filter(|ev| matches!(ev, WtEvent::SessionDraining { .. }))
+            .count();
+        assert_eq!(draining, 1);
+        let closed: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed { code, reason, .. } => Some((*code, reason.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![(77, "bye".to_string())], "{events:?}");
     }
 }

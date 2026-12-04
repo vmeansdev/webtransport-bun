@@ -61,6 +61,8 @@ pub enum CapsuleError {
     TooLarge,
     /// One DATA frame carried more than [`MAX_CAPSULES_PER_PUSH`] capsules.
     TooMany,
+    /// A `WT_DRAIN_SESSION` capsule carried a payload; the draft defines none.
+    DrainPayload,
 }
 
 /// Truncate `reason` to at most [`MAX_REASON_LEN`] bytes on a UTF-8 character
@@ -164,6 +166,9 @@ pub fn parse_capsule(buf: &[u8]) -> CapsuleParse {
             },
             Err(e) => CapsuleParse::Error(e),
         },
+        CAPSULE_DRAIN_WT_SESSION if !value.is_empty() => {
+            CapsuleParse::Error(CapsuleError::DrainPayload)
+        }
         CAPSULE_DRAIN_WT_SESSION => CapsuleParse::Parsed {
             capsule: Capsule::Drain,
             consumed: total,
@@ -524,6 +529,15 @@ mod tests {
         assert!(asm.note_drain());
         assert!(!asm.note_drain());
         assert!(!asm.note_drain());
+    }
+
+    #[test]
+    fn drain_with_a_payload_is_rejected() {
+        let bytes = encode_capsule(CAPSULE_DRAIN_WT_SESSION, b"x");
+        assert_eq!(
+            parse_capsule(&bytes),
+            CapsuleParse::Error(CapsuleError::DrainPayload)
+        );
     }
 
     #[test]
