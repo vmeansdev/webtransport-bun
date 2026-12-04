@@ -407,6 +407,9 @@ pub struct PeerRateLimiter {
     rate_limited_stream_open_count: u64,
     rate_limited_datagram_ingress_count: u64,
     rate_limited_by_prefix_count: u64,
+    /// Entries visited by eviction passes (tests assert the hot path is 0).
+    #[cfg(test)]
+    eviction_visits: usize,
 }
 
 impl PeerRateLimiter {
@@ -424,6 +427,8 @@ impl PeerRateLimiter {
             rate_limited_stream_open_count: 0,
             rate_limited_datagram_ingress_count: 0,
             rate_limited_by_prefix_count: 0,
+            #[cfg(test)]
+            eviction_visits: 0,
         })
     }
 
@@ -569,8 +574,16 @@ impl PeerRateLimiter {
         peer: PeerKey,
         dimension: RateLimitDimension,
     ) -> Result<&mut PeerBucket, String> {
-        self.evict_idle_zero_owner(now);
-        if !self.buckets.contains_key(&peer) && self.buckets.len() >= self.max_buckets {
+        if !self.buckets.contains_key(&peer)
+            && !Self::make_room(
+                &mut self.buckets,
+                now,
+                self.idle_ttl,
+                self.max_buckets,
+                #[cfg(test)]
+                &mut self.eviction_visits,
+            )
+        {
             self.bump_counter(dimension);
             return Err("E_RATE_LIMITED: peer rate limit bucket capacity reached".to_string());
         }
@@ -590,7 +603,14 @@ impl PeerRateLimiter {
         dimension: RateLimitDimension,
     ) -> Result<(), String> {
         if !self.prefix_buckets.contains_key(&prefix)
-            && self.prefix_buckets.len() >= self.max_buckets
+            && !Self::make_room(
+                &mut self.prefix_buckets,
+                now,
+                self.idle_ttl,
+                self.max_buckets,
+                #[cfg(test)]
+                &mut self.eviction_visits,
+            )
         {
             self.bump_counter(dimension);
             self.rate_limited_by_prefix_count = self.rate_limited_by_prefix_count.saturating_add(1);
@@ -613,20 +633,54 @@ impl PeerRateLimiter {
             bucket.owner_count = bucket.owner_count.saturating_sub(1);
             bucket.last_touched = now;
         }
-        self.evict_idle_zero_owner(now);
     }
 
-    fn evict_idle_zero_owner(&mut self, now: Instant) {
-        let idle_ttl = self.idle_ttl;
-        let live = |bucket: &PeerBucket| {
-            bucket.owner_count > 0
-                || now
-                    .checked_duration_since(bucket.last_touched)
-                    .unwrap_or_default()
-                    < idle_ttl
-        };
-        self.buckets.retain(|_, bucket| live(bucket));
-        self.prefix_buckets.retain(|_, bucket| live(bucket));
+    /// Make space for one new entry. Below the cap this does nothing (the hot
+    /// path never scans). At the cap one pass drops every idle zero-owner
+    /// entry and, if the table is still full, the least recently used
+    /// zero-owner entry. Owned entries are never evicted, and they number at
+    /// most `maxSessions`, below the cap, so a victim exists unless the table
+    /// is genuinely all owned. Returns whether an insert now fits.
+    fn make_room<K: Copy + Eq + std::hash::Hash>(
+        map: &mut HashMap<K, PeerBucket>,
+        now: Instant,
+        idle_ttl: Duration,
+        cap: usize,
+        #[cfg(test)] visits: &mut usize,
+    ) -> bool {
+        if map.len() < cap {
+            return true;
+        }
+        #[cfg(test)]
+        {
+            *visits += map.len();
+        }
+        let mut lru: Option<(K, Instant)> = None;
+        map.retain(|key, bucket| {
+            if bucket.owner_count > 0 {
+                return true;
+            }
+            let idle = now
+                .checked_duration_since(bucket.last_touched)
+                .unwrap_or_default();
+            if idle >= idle_ttl {
+                return false;
+            }
+            if lru.is_none_or(|(_, oldest)| bucket.last_touched < oldest) {
+                lru = Some((*key, bucket.last_touched));
+            }
+            true
+        });
+        if map.len() < cap {
+            return true;
+        }
+        match lru {
+            Some((key, _)) => {
+                map.remove(&key);
+                true
+            }
+            None => false,
+        }
     }
 
     fn bump_counter(&mut self, dimension: RateLimitDimension) {
@@ -1342,9 +1396,11 @@ mod tests {
                     RateLimitDimension::Handshake
                 )
                 .is_ok(),
-            "idle zero-owner buckets should be evicted before admitting a new peer"
+            "a new peer is admitted below capacity"
         );
-        assert_eq!(limiter.snapshot().bucket_count, 1);
+        // Idle zero-owner buckets are reclaimed only when the table is full
+        // (see the full_bucket_table_* tests), never on a below-cap check.
+        assert_eq!(limiter.snapshot().bucket_count, 3);
 
         limiter.clear();
         assert_eq!(limiter.snapshot().bucket_count, 0);
@@ -2071,6 +2127,10 @@ mod tests {
         assert!(limiter
             .check(now, v6_b, RateLimitDimension::Handshake)
             .is_ok());
+        // Every bucket is pinned by a live connection, so none may be evicted
+        // to admit a newcomer (idle zero-owner buckets would be).
+        limiter.attach_connection(1000, v6_a, now).expect("attach");
+        limiter.attach_connection(1001, v6_b, now).expect("attach");
 
         // max_buckets = max(1*2, 1*2, 64) = 64; fill remaining capacity then trip.
         // One address per /24 so this exercises the per-IP bucket cap rather
@@ -2083,6 +2143,9 @@ mod tests {
                     .is_ok(),
                 "peer {i} should fit under bucket cap"
             );
+            limiter
+                .attach_connection(2000 + u32::from(i), peer, now)
+                .expect("attach");
         }
         let overflow = SocketAddr::from((Ipv4Addr::new(10, 1, 0, 1), 4000));
         assert_eq!(
@@ -2093,6 +2156,138 @@ mod tests {
             Some("E_RATE_LIMITED: peer rate limit bucket capacity reached")
         );
         assert!(limiter.snapshot().rate_limited_datagram_ingress_count > 0);
+    }
+
+    fn distinct_source(i: u32) -> SocketAddr {
+        // One address per /24 so per-IP and prefix tables fill at the same rate.
+        SocketAddr::from((Ipv4Addr::new(10, (i >> 8) as u8, (i & 0xff) as u8, 1), 4000))
+    }
+
+    fn lru_limiter() -> PeerRateLimiter {
+        PeerRateLimiter::new(
+            WasmRateLimits {
+                handshakes_per_sec: 1,
+                handshakes_burst: 1,
+                ..WasmRateLimits::default()
+            },
+            &WasmLimits::default(),
+        )
+        .expect("rate limiter")
+    }
+
+    #[test]
+    fn full_bucket_table_admits_a_new_peer_by_evicting_the_lru_idle_bucket() {
+        let now = Instant::now();
+        let mut limiter = lru_limiter();
+        let cap = limiter.max_buckets;
+        assert_eq!(cap, 4000);
+        for i in 0..cap as u32 {
+            let at = now + Duration::from_micros(u64::from(i));
+            assert!(limiter
+                .check(at, distinct_source(i), RateLimitDimension::Handshake)
+                .is_ok());
+        }
+        assert_eq!(limiter.snapshot().bucket_count, cap);
+        assert_eq!(limiter.snapshot().prefix_bucket_count, cap);
+
+        let later = now + Duration::from_millis(10);
+        assert!(
+            limiter
+                .check(
+                    later,
+                    distinct_source(cap as u32),
+                    RateLimitDimension::Handshake
+                )
+                .is_ok(),
+            "a new peer must be admitted when the table is full"
+        );
+        let snapshot = limiter.snapshot();
+        assert_eq!(snapshot.bucket_count, cap);
+        assert_eq!(snapshot.prefix_bucket_count, cap);
+        // The least recently used bucket (source 0) was the one evicted.
+        let evicted = PeerKey::from_socket_addr(distinct_source(0));
+        let newest = PeerKey::from_socket_addr(distinct_source(cap as u32 - 1));
+        assert!(!limiter.buckets.contains_key(&evicted));
+        assert!(limiter.buckets.contains_key(&newest));
+    }
+
+    #[test]
+    fn full_bucket_table_sweeps_all_idle_buckets_in_one_pass() {
+        let now = Instant::now();
+        let mut limiter = lru_limiter();
+        let cap = limiter.max_buckets as u32;
+        for i in 0..cap {
+            let _ = limiter.check(now, distinct_source(i), RateLimitDimension::Handshake);
+        }
+        let after_ttl = now + Duration::from_secs(61);
+        assert!(limiter
+            .check(
+                after_ttl,
+                distinct_source(cap),
+                RateLimitDimension::Handshake
+            )
+            .is_ok());
+        assert_eq!(limiter.snapshot().bucket_count, 1);
+        assert_eq!(limiter.snapshot().prefix_bucket_count, 1);
+        assert!(limiter.eviction_visits > 0, "the counter must see the pass");
+    }
+
+    #[test]
+    fn full_bucket_table_never_evicts_an_owned_bucket() {
+        let now = Instant::now();
+        let mut limiter = lru_limiter();
+        let cap = limiter.max_buckets as u32;
+        // The oldest source owns a live connection.
+        limiter
+            .attach_connection(1, distinct_source(0), now)
+            .expect("attach");
+        for i in 1..cap {
+            let at = now + Duration::from_micros(u64::from(i));
+            assert!(limiter
+                .check(at, distinct_source(i), RateLimitDimension::Handshake)
+                .is_ok());
+        }
+        let later = now + Duration::from_millis(10);
+        for extra in 0..10 {
+            assert!(limiter
+                .check(
+                    later,
+                    distinct_source(cap + extra),
+                    RateLimitDimension::Handshake
+                )
+                .is_ok());
+        }
+        let owned = PeerKey::from_socket_addr(distinct_source(0));
+        assert_eq!(limiter.buckets.get(&owned).map(|b| b.owner_count), Some(1));
+        assert!(limiter.prefix_buckets.contains_key(&owned.aggregate()));
+        assert_eq!(limiter.snapshot().bucket_count, cap as usize);
+    }
+
+    #[test]
+    fn bucket_checks_below_capacity_scan_nothing_and_a_staying_source_stays_limited() {
+        let now = Instant::now();
+        let mut limiter = lru_limiter();
+        let stay = distinct_source(7);
+        for i in 0..100 {
+            let _ = limiter.check(now, distinct_source(i), RateLimitDimension::Handshake);
+        }
+        assert_eq!(
+            limiter.eviction_visits, 0,
+            "no table scan below the capacity"
+        );
+        // Burst 1: the stay-source spent its token above, so it is limited.
+        assert!(limiter
+            .check(now, stay, RateLimitDimension::Handshake)
+            .is_err());
+        // Even long after the idle TTL, a check below capacity scans nothing.
+        let much_later = now + Duration::from_secs(3600);
+        assert!(limiter
+            .check(much_later, stay, RateLimitDimension::Handshake)
+            .is_ok());
+        assert!(limiter
+            .check(much_later, stay, RateLimitDimension::Handshake)
+            .is_err());
+        assert_eq!(limiter.eviction_visits, 0);
     }
 
     #[test]
