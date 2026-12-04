@@ -691,6 +691,22 @@ fn decode_required_insert_count(
     Ok(ric)
 }
 
+/// Upper bound on a QPACK name or value literal in an encoder-stream
+/// instruction. Matches the 1 MiB cap the endpoint applies to its encoder-stream
+/// receive buffer, so a longer literal can never complete and is rejected up
+/// front instead of waiting for bytes that will never be buffered.
+const MAX_QPACK_STRING_LEN: u64 = 1 << 20;
+
+/// Reject a string literal whose declared length exceeds the buffer cap.
+/// `buf` starts at the string's Huffman-flag/length byte. A length prefix that
+/// is not fully received yet is not an error.
+fn check_qpack_string_len(buf: &[u8]) -> Result<(), QpackError> {
+    match qpack_int_decode(buf, 7) {
+        Some((len, _)) if len > MAX_QPACK_STRING_LEN => Err(QpackError::Invalid),
+        _ => Ok(()),
+    }
+}
+
 /// Apply complete encoder-stream instructions (RFC 9204 §4.3). Returns the
 /// number of bytes consumed; trailing partial instructions are left unconsumed.
 pub fn feed_encoder_stream(decoder: &mut QpackDecoder, data: &[u8]) -> Result<usize, QpackError> {
@@ -723,6 +739,7 @@ pub fn feed_encoder_stream(decoder: &mut QpackDecoder, data: &[u8]) -> Result<us
                     .0
                     .to_string()
             };
+            check_qpack_string_len(rest)?;
             let Some(value) = read_qpack_string(&mut rest) else {
                 break;
             };
@@ -735,18 +752,21 @@ pub fn feed_encoder_stream(decoder: &mut QpackDecoder, data: &[u8]) -> Result<us
             let Some((nlen, n1)) = qpack_int_decode(buf, 5) else {
                 break;
             };
-            let nlen_us = usize::try_from(nlen).map_err(|_| QpackError::Invalid)?;
-            if buf.len() < n1 + nlen_us {
-                break;
+            if nlen > MAX_QPACK_STRING_LEN {
+                return Err(QpackError::Invalid);
             }
-            let raw = &buf[n1..n1 + nlen_us];
-            let mut rest = &buf[n1 + nlen_us..];
+            let nlen_us = usize::try_from(nlen).map_err(|_| QpackError::Invalid)?;
+            let after_name = n1.checked_add(nlen_us).ok_or(QpackError::Invalid)?;
+            let Some(raw) = buf.get(n1..after_name) else {
+                break;
+            };
+            let mut rest = &buf[after_name..];
             let name = decode_qpack_bytes(raw, huffman).ok_or(QpackError::Invalid)?;
+            check_qpack_string_len(rest)?;
             let Some(value) = read_qpack_string(&mut rest) else {
                 break;
             };
             decoder.table.insert(name, value)?;
-            let after_name = n1 + nlen_us;
             let value_len = buf.len() - after_name - rest.len();
             after_name
                 .checked_add(value_len)
@@ -777,7 +797,7 @@ pub fn feed_encoder_stream(decoder: &mut QpackDecoder, data: &[u8]) -> Result<us
             decoder.table.insert(name, value)?;
             n
         };
-        offset += consumed;
+        offset = offset.checked_add(consumed).ok_or(QpackError::Invalid)?;
     }
     Ok(offset)
 }
@@ -1393,6 +1413,63 @@ mod tests {
         let dec_dyn = QpackDecoder::new(&settings);
         assert_eq!(s_dyn.qpack_max_table_capacity, dec_dyn.max_table_capacity());
         assert_eq!(s_dyn.qpack_blocked_streams, dec_dyn.max_blocked_streams());
+    }
+
+    fn qpack_test_decoder() -> QpackDecoder {
+        QpackDecoder::new(&QpackLocalSettings {
+            max_table_capacity: 4096,
+            max_blocked_streams: 16,
+        })
+    }
+
+    #[test]
+    fn encoder_stream_literal_name_overlong_length_is_invalid() {
+        // 01 H=0 nameLen prefix 31 + continuation: declares a ~4 GiB name.
+        let mut dec = qpack_test_decoder();
+        let data = [0x5f, 0xff, 0xff, 0xff, 0xff, 0x0f];
+        assert!(matches!(
+            feed_encoder_stream(&mut dec, &data),
+            Err(QpackError::Invalid)
+        ));
+    }
+
+    #[test]
+    fn encoder_stream_literal_name_value_overlong_length_is_invalid() {
+        // Name "a" is complete; the value declares a ~4 GiB length.
+        let mut dec = qpack_test_decoder();
+        let data = [0x41, b'a', 0x7f, 0xff, 0xff, 0xff, 0xff, 0x0f];
+        assert!(matches!(
+            feed_encoder_stream(&mut dec, &data),
+            Err(QpackError::Invalid)
+        ));
+    }
+
+    #[test]
+    fn encoder_stream_name_ref_overlong_value_length_is_invalid() {
+        // Insert With Name Reference, static index 1, value declares ~4 GiB.
+        let mut dec = qpack_test_decoder();
+        let data = [0xc1, 0x7f, 0xff, 0xff, 0xff, 0xff, 0x0f];
+        assert!(matches!(
+            feed_encoder_stream(&mut dec, &data),
+            Err(QpackError::Invalid)
+        ));
+    }
+
+    #[test]
+    fn encoder_stream_in_range_incomplete_instruction_waits() {
+        let mut dec = qpack_test_decoder();
+        // Literal name declares 10 bytes but only 2 arrive.
+        assert_eq!(
+            feed_encoder_stream(&mut dec, &[0x4a, b'a', b'b']).unwrap(),
+            0
+        );
+        // Name-reference value declares 10 bytes but none arrive.
+        assert_eq!(feed_encoder_stream(&mut dec, &[0xc1, 0x0a]).unwrap(), 0);
+        // Literal name complete, value length present but bytes missing.
+        assert_eq!(
+            feed_encoder_stream(&mut dec, &[0x41, b'a', 0x05, b'x']).unwrap(),
+            0
+        );
     }
 
     #[test]
