@@ -6825,3 +6825,149 @@ fn unattributed_datagram_does_not_drive_any_connection() {
     let _late = establish_client_at(&mut server, late, saddr);
     assert_eq!(server.conns.len(), 51);
 }
+
+/// Fill the server's send window with bulk uni streams nobody relays yet.
+fn exhaust_send_window(server: &mut WtEndpoint, sconn: u32) -> Vec<u32> {
+    let chunk = vec![0xabu8; 64 * 1024];
+    let mut bulk = Vec::new();
+    for _ in 0..12 {
+        let s = server.open_stream(sconn, server_primary_session(server), false);
+        assert!(s > 0);
+        loop {
+            let n = server.stream_write(s as u32, &chunk);
+            assert!(n >= 0);
+            if n == 0 {
+                break;
+            }
+        }
+        bulk.push(s as u32);
+    }
+    bulk
+}
+
+fn server_primary_session(server: &WtEndpoint) -> u64 {
+    let sess = server.sessions.values().next().unwrap();
+    u64::from(sess.connect_stream.unwrap())
+}
+
+fn has_pending_out(ep: &WtEndpoint) -> bool {
+    ep.sessions.values().any(|s| !s.pending_out.is_empty())
+}
+
+#[test]
+fn stream_header_opened_under_backpressure_reaches_peer_before_payload() {
+    let (mut server, mut client, _cid) = establish_pair(2);
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let sid = server_primary_session(&server);
+    let bulk = exhaust_send_window(&mut server, sconn);
+
+    let victim = server.open_stream(sconn, sid, false);
+    assert!(
+        victim > 0,
+        "open must succeed or fail, never lose the header"
+    );
+    assert!(
+        has_pending_out(&server),
+        "the stream-type header must be queued, not dropped"
+    );
+    let victim = victim as u32;
+    // Payload must not overtake the queued header.
+    assert_eq!(server.stream_write(victim, b"IMPORTANT"), 0);
+
+    let mut accepted = false;
+    let mut opened = 0usize;
+    let mut per_stream: HashMap<u32, Vec<u8>> = HashMap::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut quiet = 0;
+    while std::time::Instant::now() < deadline {
+        let a = relay_server_to_client(&mut server, &mut client);
+        let b = relay_client_to_server(&mut client, &mut server);
+        if !accepted && server.stream_write(victim, b"IMPORTANT") > 0 {
+            accepted = true;
+            server.stream_finish(victim);
+        }
+        for s in &bulk {
+            let _ = server.stream_write(*s, &[]);
+        }
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::StreamOpened { .. } => opened += 1,
+                WtEvent::StreamData { stream, data, .. } => {
+                    per_stream.entry(stream).or_default().extend(data);
+                }
+                _ => {}
+            }
+        }
+        while server.poll_event().is_some() {}
+        if !a && !b && accepted {
+            quiet += 1;
+            if quiet > 50 {
+                break;
+            }
+        } else {
+            quiet = 0;
+        }
+    }
+    assert!(
+        accepted,
+        "payload write must be accepted once the window opens"
+    );
+    assert_eq!(opened, bulk.len() + 1, "peer must see every opened stream");
+    assert_eq!(
+        per_stream
+            .values()
+            .filter(|d| d.as_slice() == b"IMPORTANT")
+            .count(),
+        1,
+        "exactly the payload, intact, on the late stream"
+    );
+    assert!(!has_pending_out(&server), "queued prefix fully flushed");
+}
+
+#[test]
+fn session_close_under_backpressure_delivers_code_and_reason() {
+    let (mut server, mut client, _cid) = establish_pair(2);
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let sid = server_primary_session(&server);
+    let _bulk = exhaust_send_window(&mut server, sconn);
+
+    assert!(server.close_wt_session(sconn, sid, 77, b"going away"));
+    assert!(
+        has_pending_out(&server),
+        "close capsule must be queued while the window is closed"
+    );
+
+    let mut closed = None;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while closed.is_none() && std::time::Instant::now() < deadline {
+        relay_server_to_client(&mut server, &mut client);
+        relay_client_to_server(&mut client, &mut server);
+        while let Some(ev) = client.poll_event() {
+            if let WtEvent::SessionClosed { code, reason, .. } = ev {
+                closed = Some((code, reason));
+            }
+        }
+        while server.poll_event().is_some() {}
+    }
+    assert_eq!(closed, Some((77, "going away".to_string())));
+    assert!(!has_pending_out(&server));
+}
+
+#[test]
+fn pending_protocol_prefix_is_discarded_on_reset() {
+    let (mut server, _client, _cid) = establish_pair(2);
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let sid = server_primary_session(&server);
+    let _bulk = exhaust_send_window(&mut server, sconn);
+    let pending_count = |ep: &WtEndpoint| {
+        ep.sessions
+            .values()
+            .map(|s| s.pending_out.len())
+            .sum::<usize>()
+    };
+    let before = pending_count(&server);
+    let victim = server.open_stream(sconn, sid, false) as u32;
+    assert_eq!(pending_count(&server), before + 1);
+    server.stream_reset(victim, 5);
+    assert_eq!(pending_count(&server), before);
+}

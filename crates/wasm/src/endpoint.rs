@@ -126,6 +126,19 @@ struct InStream {
     buf: Vec<u8>,
 }
 
+/// Protocol bytes (and an optional trailing FIN) that did not fit in the
+/// send window when written. They go out ahead of any later byte on the same
+/// stream, so a blocked protocol write is delayed, never truncated.
+#[derive(Default)]
+struct PendingOut {
+    buf: Vec<u8>,
+    fin: bool,
+}
+
+/// Cap on queued protocol bytes per stream. Protocol writes are a few bytes
+/// each; a connection that stays blocked past this is peer-induced load.
+const MAX_PENDING_PROTOCOL_BYTES: usize = 64 * 1024;
+
 /// Client secondary CONNECT awaiting a 200 response.
 struct PendingClientConnect {
     rx: Vec<u8>,
@@ -134,6 +147,8 @@ struct PendingClientConnect {
 
 #[derive(Default)]
 struct Session {
+    /// Protocol bytes waiting for send credit, per QUIC send stream.
+    pending_out: HashMap<StreamId, PendingOut>,
     authority: String,
     peer_settings: Option<h3::PeerSettings>,
     control_send_stream: Option<StreamId>,
@@ -1800,6 +1815,110 @@ impl WtEndpoint {
         }
     }
 
+    /// Write protocol-level bytes (never application payload) to a send stream.
+    /// Whatever the send window does not take is queued and flushed ahead of any
+    /// later byte on that stream; `fin` is applied only once everything queued
+    /// has been written.
+    fn write_protocol(&mut self, h: ConnectionHandle, sid: StreamId, bytes: &[u8], fin: bool) {
+        let queued = self
+            .sessions
+            .get(&h)
+            .is_some_and(|s| s.pending_out.contains_key(&sid));
+        let mut written = 0;
+        if !queued {
+            let Some(conn) = self.conns.get_mut(&h) else {
+                return;
+            };
+            let mut send = conn.send_stream(sid);
+            match send.write(bytes) {
+                Ok(n) => written = n,
+                Err(quinn_proto::WriteError::Blocked) => {}
+                Err(_) => return,
+            }
+            if written == bytes.len() {
+                if fin {
+                    let _ = send.finish();
+                }
+                return;
+            }
+        }
+        let Some(session) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        let pending = session.pending_out.entry(sid).or_default();
+        pending.buf.extend_from_slice(&bytes[written..]);
+        pending.fin |= fin;
+        if pending.buf.len() > MAX_PENDING_PROTOCOL_BYTES {
+            session.pending_out.remove(&sid);
+            self.set_last_error("E_LIMIT_EXCEEDED: protocol write backlog");
+            self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b"protocol write backlog");
+            return;
+        }
+        if queued {
+            self.flush_pending(h, sid);
+        }
+    }
+
+    /// FIN a send stream, after any queued protocol bytes.
+    fn finish_protocol(&mut self, h: ConnectionHandle, sid: StreamId) {
+        if let Some(pending) = self
+            .sessions
+            .get_mut(&h)
+            .and_then(|s| s.pending_out.get_mut(&sid))
+        {
+            pending.fin = true;
+            self.flush_pending(h, sid);
+        } else if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.send_stream(sid).finish();
+        }
+    }
+
+    /// Push as much of a stream's queued protocol bytes (and FIN) as the send
+    /// window now allows.
+    fn flush_pending(&mut self, h: ConnectionHandle, sid: StreamId) {
+        let Some(mut pending) = self
+            .sessions
+            .get_mut(&h)
+            .and_then(|s| s.pending_out.remove(&sid))
+        else {
+            return;
+        };
+        let Some(conn) = self.conns.get_mut(&h) else {
+            return;
+        };
+        let mut send = conn.send_stream(sid);
+        if !pending.buf.is_empty() {
+            match send.write(&pending.buf) {
+                Ok(n) => {
+                    pending.buf.drain(..n);
+                }
+                Err(quinn_proto::WriteError::Blocked) => {}
+                // Stream reset/stopped: nothing left to deliver.
+                Err(_) => return,
+            }
+        }
+        if pending.buf.is_empty() {
+            if pending.fin {
+                let _ = send.finish();
+            }
+            return;
+        }
+        if let Some(s) = self.sessions.get_mut(&h) {
+            s.pending_out.insert(sid, pending);
+        }
+    }
+
+    fn flush_all_pending(&mut self, h: ConnectionHandle) {
+        let sids: Vec<StreamId> = self
+            .sessions
+            .get(&h)
+            .map(|s| s.pending_out.keys().copied().collect())
+            .unwrap_or_default();
+        for sid in sids {
+            self.flush_pending(h, sid);
+        }
+    }
+
     fn drive_all(&mut self, now: Instant) {
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in handles {
@@ -1897,6 +2016,7 @@ impl WtEndpoint {
         // surfaced ahead of that Closed rather than after it.
         self.drain_datagrams(h, now);
         self.read_streams(h, now);
+        self.flush_all_pending(h);
     }
 
     /// Tear down one connection after quinn reports `ConnectionLost`.
@@ -2072,7 +2192,7 @@ impl WtEndpoint {
         if let Some(ctrl) = conn.streams().open(Dir::Uni) {
             let preamble =
                 h3::encode_control_preamble_with(self.wt_max_sessions, &self.qpack_settings);
-            let _ = conn.send_stream(ctrl).write(&preamble);
+            self.write_protocol(h, ctrl, &preamble, false);
             if let Some(s) = self.sessions.get_mut(&h) {
                 s.control_send_stream = Some(ctrl);
             }
@@ -2081,10 +2201,13 @@ impl WtEndpoint {
             h3::stream_type::QPACK_ENCODER,
             h3::stream_type::QPACK_DECODER,
         ] {
+            let Some(conn) = self.conns.get_mut(&h) else {
+                return;
+            };
             if let Some(id) = conn.streams().open(Dir::Uni) {
                 let mut b = Vec::new();
                 crate::varint::encode(st, &mut b);
-                let _ = conn.send_stream(id).write(&b);
+                self.write_protocol(h, id, &b, false);
                 if let Some(s) = self.sessions.get_mut(&h) {
                     if st == h3::stream_type::QPACK_DECODER {
                         s.qpack_decoder_send = Some(id);
@@ -3111,9 +3234,7 @@ impl WtEndpoint {
             return;
         }
         if let Some((sid, bytes)) = ici {
-            if let Some(conn) = self.conns.get_mut(&h) {
-                let _ = conn.send_stream(sid).write(&bytes);
-            }
+            self.write_protocol(h, sid, &bytes, false);
         }
     }
 
@@ -3163,14 +3284,10 @@ impl WtEndpoint {
     ) {
         if !encoded.encoder_stream.is_empty() {
             if let Some(enc_sid) = self.sessions.get(&h).and_then(|s| s.qpack_encoder_send) {
-                if let Some(conn) = self.conns.get_mut(&h) {
-                    let _ = conn.send_stream(enc_sid).write(&encoded.encoder_stream);
-                }
+                self.write_protocol(h, enc_sid, &encoded.encoder_stream, false);
             }
         }
-        if let Some(conn) = self.conns.get_mut(&h) {
-            let _ = conn.send_stream(stream_id).write(&encoded.headers_frame);
-        }
+        self.write_protocol(h, stream_id, &encoded.headers_frame, false);
         if encoded.ric > 0 {
             if let Some(s) = self.sessions.get_mut(&h) {
                 s.pending_section_ric
@@ -3213,9 +3330,7 @@ impl WtEndpoint {
             return;
         };
         let bytes = h3::encode_section_acknowledgement(u64::from(stream_id));
-        if let Some(conn) = self.conns.get_mut(&h) {
-            let _ = conn.send_stream(decoder_send).write(&bytes);
-        }
+        self.write_protocol(h, decoder_send, &bytes, false);
     }
 
     /// After encoder-stream inserts, retry request/CONNECT streams that may
@@ -3349,9 +3464,7 @@ impl WtEndpoint {
                     if !is_connect {
                         let resp = self.encode_status_for_session(h, "404");
                         self.write_encoded_headers(h, stream_id, resp);
-                        if let Some(conn) = self.conns.get_mut(&h) {
-                            let _ = conn.send_stream(stream_id).finish();
-                        }
+                        self.finish_protocol(h, stream_id);
                         continue;
                     }
 
@@ -3373,9 +3486,7 @@ impl WtEndpoint {
                         self.set_last_error("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded");
                         let resp = self.encode_status_for_session(h, "429");
                         self.write_encoded_headers(h, stream_id, resp);
-                        if let Some(conn) = self.conns.get_mut(&h) {
-                            let _ = conn.send_stream(stream_id).finish();
-                        }
+                        self.finish_protocol(h, stream_id);
                         continue;
                     }
 
@@ -3879,7 +3990,9 @@ impl WtEndpoint {
         };
         crate::varint::encode(signal, &mut header);
         crate::varint::encode(session_id, &mut header);
-        let _ = conn.send_stream(sid).write(&header);
+        // Queued, not dropped, when the send window is closed: the header goes
+        // out ahead of any payload once credit opens.
+        self.write_protocol(h, sid, &header, false);
 
         self.next_stream = next_stream;
         self.index_insert(handle, h, sid, session_id);
@@ -3996,14 +4109,14 @@ impl WtEndpoint {
         } else {
             session.extra_sessions.contains(&sid)
         };
-        if let Some(conn) = self.conns.get_mut(&h) {
-            if established {
-                let frame = crate::capsule::close_data_frame(code, reason);
-                let _ = conn.send_stream(sid).write(&frame);
-                let _ = conn.send_stream(sid).finish();
-            } else {
-                let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
-                let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
+        if established {
+            let frame = crate::capsule::close_data_frame(code, reason);
+            self.write_protocol(h, sid, &frame, true);
+        } else if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
+            let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
+            if let Some(s) = self.sessions.get_mut(&h) {
+                s.pending_out.remove(&sid);
             }
         }
         if let Some(s) = self.sessions.get_mut(&h) {
@@ -4047,12 +4160,12 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: session not established");
             return false;
         }
-        let Some(conn) = self.conns.get_mut(&h) else {
+        if !self.conns.contains_key(&h) {
             self.set_last_error("E_SESSION_CLOSED: connection missing");
             return false;
-        };
+        }
         let frame = crate::capsule::drain_data_frame();
-        let _ = conn.send_stream(sid).write(&frame);
+        self.write_protocol(h, sid, &frame, false);
         true
     }
 
@@ -4079,6 +4192,9 @@ impl WtEndpoint {
                 let bidi = quic_sid.dir() == Dir::Bi;
                 if bidi || opened_locally {
                     let _ = conn.send_stream(quic_sid).reset(gone);
+                    if let Some(s) = self.sessions.get_mut(&h) {
+                        s.pending_out.remove(&quic_sid);
+                    }
                 }
                 if bidi || !opened_locally {
                     let _ = conn.recv_stream(quic_sid).stop(gone);
@@ -4107,6 +4223,17 @@ impl WtEndpoint {
             self.set_last_error("E_STREAM_RESET: unknown stream");
             return -1;
         };
+        // Queued protocol bytes (stream-type header) must reach the wire
+        // before any payload byte; until they do the stream is blocked.
+        self.flush_pending(h, sid);
+        if self
+            .sessions
+            .get(&h)
+            .is_some_and(|s| s.pending_out.contains_key(&sid))
+        {
+            self.set_last_error("E_BACKPRESSURE_TIMEOUT: stream write blocked");
+            return 0;
+        }
         match self.conns.get_mut(&h) {
             Some(c) => match c.send_stream(sid).write(data) {
                 Ok(n) => n as i64,
@@ -4128,9 +4255,7 @@ impl WtEndpoint {
 
     pub fn stream_finish(&mut self, stream: u32) {
         if let Some(&(h, sid)) = self.stream_index.get(&stream) {
-            if let Some(c) = self.conns.get_mut(&h) {
-                let _ = c.send_stream(sid).finish();
-            }
+            self.finish_protocol(h, sid);
             self.mark_stream_half_done(stream, HALF_SEND);
         }
     }
@@ -4139,6 +4264,9 @@ impl WtEndpoint {
         if let Some(&(h, sid)) = self.stream_index.get(&stream) {
             if let Some(c) = self.conns.get_mut(&h) {
                 let _ = c.send_stream(sid).reset(remap_wt_app_error(code));
+            }
+            if let Some(s) = self.sessions.get_mut(&h) {
+                s.pending_out.remove(&sid);
             }
             self.mark_stream_half_done(stream, HALF_SEND);
         }
