@@ -33,6 +33,13 @@ const H3_DATA_FRAME: u64 = 0x00;
 /// long before it can grow the buffer without bound.
 const MAX_CAPSULE_VALUE_LEN: u64 = (4 + MAX_REASON_LEN) as u64;
 
+/// Most capsules (recognized or skipped) handled per [`CapsuleAssembler::push`].
+/// A legitimate peer sends a close or drain, perhaps with a GREASE capsule or
+/// two; a DATA frame can carry up to 1 MiB, i.e. half a million empty capsules,
+/// so this bounds the work one frame can cost the single-threaded engine while
+/// leaving three orders of magnitude of headroom for unknown capsules.
+pub const MAX_CAPSULES_PER_PUSH: usize = 1024;
+
 /// A parsed session-lifecycle capsule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Capsule {
@@ -52,6 +59,8 @@ pub enum CapsuleError {
     CloseUtf8,
     /// A capsule length exceeded the hard accumulation cap.
     TooLarge,
+    /// One DATA frame carried more than [`MAX_CAPSULES_PER_PUSH`] capsules.
+    TooMany,
 }
 
 /// Truncate `reason` to at most [`MAX_REASON_LEN`] bytes on a UTF-8 character
@@ -185,6 +194,8 @@ pub struct CapsuleAssembler {
     /// (or for free when everything was consumed), so a payload made of many
     /// tiny capsules costs linear time instead of one memmove per capsule.
     start: usize,
+    /// Capsules handled since the last `push`.
+    handled: usize,
     /// Test-only: bytes memmoved by buffer compaction, so a test can assert the
     /// work done is linear without timing anything.
     #[cfg(test)]
@@ -199,6 +210,7 @@ impl CapsuleAssembler {
     /// Append DATA-frame payload bytes.
     pub fn push(&mut self, data: &[u8]) {
         self.compact();
+        self.handled = 0;
         self.buf.extend_from_slice(data);
     }
 
@@ -221,29 +233,36 @@ impl CapsuleAssembler {
         self.buf.len() - self.start
     }
 
-    fn consume(&mut self, consumed: usize) {
+    fn consume(&mut self, consumed: usize) -> Result<(), CapsuleError> {
+        if self.handled == MAX_CAPSULES_PER_PUSH {
+            return Err(CapsuleError::TooMany);
+        }
+        self.handled += 1;
         self.start += consumed;
         if self.start == self.buf.len() {
             self.buf.clear();
             self.start = 0;
         }
+        Ok(())
     }
 
     /// Pop the next complete capsule, if any. Returns:
     /// * `Ok(Some(capsule))` for a recognized capsule (unknown types are
     ///   silently skipped, matching the native receiver),
     /// * `Ok(None)` when more bytes are needed,
-    /// * `Err(_)` on a protocol violation (reset the CONNECT stream).
+    /// * `Err(_)` on a protocol violation, including more than
+    ///   [`MAX_CAPSULES_PER_PUSH`] capsules in one push (reset the CONNECT
+    ///   stream).
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<Capsule>, CapsuleError> {
         loop {
             match parse_capsule(&self.buf[self.start..]) {
                 CapsuleParse::Parsed { capsule, consumed } => {
-                    self.consume(consumed);
+                    self.consume(consumed)?;
                     return Ok(Some(capsule));
                 }
                 CapsuleParse::Skipped { consumed } => {
-                    self.consume(consumed);
+                    self.consume(consumed)?;
                     // Keep scanning for a capsule we care about.
                     continue;
                 }
@@ -428,21 +447,19 @@ mod tests {
 
     #[test]
     fn many_tiny_capsules_in_one_feed_move_a_bounded_number_of_bytes() {
-        // 1 MiB of empty unknown capsules (2 bytes each). With front-draining
-        // each one memmoves the whole remainder (~2^39 bytes in total); a cursor
-        // moves nothing for a fully consumed feed.
-        let payload: Vec<u8> = std::iter::repeat_n([0x3fu8, 0x00], 512 * 1024)
+        // Back-to-back feeds of empty unknown capsules (2 bytes each), under the
+        // per-push cap. With front-draining each capsule memmoved the whole
+        // remainder; a cursor moves nothing for a fully consumed feed.
+        let feed: Vec<u8> = std::iter::repeat_n([0x3fu8, 0x00], MAX_CAPSULES_PER_PUSH - 1)
             .flatten()
             .collect();
         let mut asm = CapsuleAssembler::new();
-        asm.push(&payload);
-        assert_eq!(asm.next().unwrap(), None);
-        assert_eq!(asm.buffered(), 0);
-        assert!(
-            asm.bytes_moved <= 16,
-            "moved {} bytes for one feed",
-            asm.bytes_moved
-        );
+        for _ in 0..512 {
+            asm.push(&feed);
+            assert_eq!(asm.next().unwrap(), None);
+            assert_eq!(asm.buffered(), 0);
+        }
+        assert_eq!(asm.bytes_moved, 0);
     }
 
     #[test]
@@ -466,6 +483,31 @@ mod tests {
         );
         assert_eq!(asm.buffered(), 0);
         assert!(asm.bytes_moved <= 3, "moved {}", asm.bytes_moved);
+    }
+
+    #[test]
+    fn capsule_count_per_push_is_capped_and_resets_on_the_next_push() {
+        let unknown = encode_capsule(0x3f, &[]);
+        let close = encode_close(1, b"x");
+        let mut asm = CapsuleAssembler::new();
+        // The cap-th capsule is still handled.
+        let mut feed = unknown.repeat(MAX_CAPSULES_PER_PUSH - 1);
+        feed.extend_from_slice(&close);
+        asm.push(&feed);
+        assert!(matches!(asm.next(), Ok(Some(Capsule::Close { .. }))));
+
+        let mut asm = CapsuleAssembler::new();
+        let mut feed = unknown.repeat(MAX_CAPSULES_PER_PUSH);
+        feed.extend_from_slice(&close);
+        asm.push(&feed);
+        assert_eq!(asm.next(), Err(CapsuleError::TooMany));
+
+        // A fresh push starts a fresh budget.
+        let mut asm = CapsuleAssembler::new();
+        asm.push(&unknown.repeat(MAX_CAPSULES_PER_PUSH - 1));
+        assert_eq!(asm.next().unwrap(), None);
+        asm.push(&close);
+        assert!(matches!(asm.next(), Ok(Some(Capsule::Close { .. }))));
     }
 
     #[test]

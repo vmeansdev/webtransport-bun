@@ -6549,4 +6549,78 @@ mod reclaim {
         assert!(server.stream_sessions.is_empty(), "server stream_sessions");
         assert!(client.stream_sessions.is_empty(), "client stream_sessions");
     }
+
+    /// Write `bytes` onto the client's CONNECT stream and relay them to the
+    /// server, with bounded rounds.
+    fn send_on_connect_stream(
+        client: &mut WtEndpoint,
+        server: &mut WtEndpoint,
+        cid: u32,
+        bytes: &[u8],
+    ) {
+        let ch = client.id_to_handle[&cid];
+        let connect = client.sessions[&ch].connect_stream.unwrap();
+        let mut off = 0;
+        for _ in 0..4000 {
+            if off < bytes.len() {
+                if let Ok(n) = client
+                    .conns
+                    .get_mut(&ch)
+                    .unwrap()
+                    .send_stream(connect)
+                    .write(&bytes[off..])
+                {
+                    off += n;
+                }
+            }
+            let a = relay_client_to_server(client, server);
+            let b = relay_server_to_client(server, client);
+            if off >= bytes.len() && !a && !b {
+                return;
+            }
+        }
+        panic!("relay did not settle: wrote {off} of {}", bytes.len());
+    }
+
+    fn server_events(server: &mut WtEndpoint) -> Vec<WtEvent> {
+        let mut out = Vec::new();
+        while let Some(ev) = server.poll_event() {
+            out.push(ev);
+        }
+        out
+    }
+
+    #[test]
+    fn one_mib_of_empty_unknown_capsules_fails_the_session_not_the_connection() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        // One DATA frame of ~1 MiB: unknown capsules of 2 bytes each. (Header
+        // plus payload must stay under the 1 MiB buffered-frame cap, or the
+        // stream is rejected before any capsule is parsed.)
+        let payload: Vec<u8> = std::iter::repeat_n([0x3fu8, 0x00], 512 * 1024 - 16)
+            .flatten()
+            .collect();
+        let frame = crate::capsule::into_data_frame(&payload);
+        send_on_connect_stream(&mut client, &mut server, cid, &frame);
+        let events = server_events(&mut server);
+        let closed: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed { code, .. } => Some(*code),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![H3_MESSAGE_ERROR], "events: {events:?}");
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })),
+            "the QUIC connection must survive a capsule-count violation"
+        );
+        assert_eq!(server.conns.len(), 1);
+        assert_eq!(
+            server.take_last_error().as_deref(),
+            Some("E_PROTOCOL: malformed WebTransport capsule")
+        );
+    }
 }
