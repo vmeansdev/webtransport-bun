@@ -482,6 +482,16 @@ is `E_STREAM_RESET` / `E_STOP_SENDING`, `source` is `"stream"`, and
 facade streams and server streams on both backends. Local resets and session
 loss leave `streamErrorCode` null.
 
+A failed write ends the stream. When a write or the closing `finish` fails
+(the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or
+promise carries that error, the send half is reset natively (RESET_STREAM
+echoing the peer's code for a STOP_SENDING, otherwise 0), every queued write
+fails, and a Node `Duplex` is destroyed with the error, which closes it and
+releases its accounting. Because the native bidirectional reset ends both
+directions, the receive half of that `Duplex` ends with it, on the Node and
+the browser-shaped client facade alike. This is a behaviour change: earlier
+releases left the stream open with its later write callbacks never invoked.
+
 ### Metrics
 
 The block below lists the core fields. `docs/METRICS.md` is the full
