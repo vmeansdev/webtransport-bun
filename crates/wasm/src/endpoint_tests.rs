@@ -6978,6 +6978,7 @@ fn pending_protocol_prefix_is_discarded_on_reset() {
 
 mod session_lifecycle {
     use super::*;
+    use std::time::Duration;
 
     fn pump(a: &mut WtEndpoint, b: &mut WtEndpoint, rounds: usize) {
         for _ in 0..rounds {
@@ -7272,5 +7273,207 @@ mod session_lifecycle {
             established < closed_at,
             "established before closed: {events:?}"
         );
+    }
+
+    const GRACE: Duration = Duration::from_millis(10_000);
+
+    /// Move `from`'s packets into `to` at the explicit time `now`.
+    fn relay_at(from: &mut WtEndpoint, to: &mut WtEndpoint, from_addr: &str, now: Instant) -> bool {
+        let mut pkts = Vec::new();
+        from.poll_transmits(now, &mut pkts);
+        let moved = !pkts.is_empty();
+        for (p, _dest) in pkts {
+            to.recv(now, from_addr.parse().unwrap(), &p);
+        }
+        moved
+    }
+
+    /// Run both endpoints at the explicit time `now` until they go quiet,
+    /// collecting every event each one emits.
+    fn settle_at(
+        client: &mut WtEndpoint,
+        server: &mut WtEndpoint,
+        now: Instant,
+        client_events: &mut Vec<WtEvent>,
+        server_events: &mut Vec<WtEvent>,
+    ) {
+        for _ in 0..40 {
+            client.handle_timeout(now);
+            server.handle_timeout(now);
+            let a = relay_at(client, server, CADDR, now);
+            let b = relay_at(server, client, SADDR, now);
+            client_events.extend(drain(client));
+            server_events.extend(drain(server));
+            if !a && !b {
+                break;
+            }
+        }
+    }
+
+    fn connection_closed_count(events: &[WtEvent]) -> usize {
+        events
+            .iter()
+            .filter(|ev| matches!(ev, WtEvent::ConnectionClosed { .. }))
+            .count()
+    }
+
+    #[test]
+    fn a_connection_closes_after_the_grace_period_once_its_last_session_ends() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        drain(&mut client);
+        drain(&mut server);
+        let t0 = Instant::now();
+        let sid = primary_id(&client);
+        assert!(client.close_wt_session(cid, sid, 3, b"bye"));
+        let (mut cev, mut sev) = (Vec::new(), Vec::new());
+        settle_at(&mut client, &mut server, t0, &mut cev, &mut sev);
+        let _ = (client.take_last_error(), server.take_last_error());
+
+        // The peer saw the close capsule, and nothing has closed the
+        // connection yet: it may be reused.
+        assert!(
+            sev.iter().any(|ev| matches!(
+                ev,
+                WtEvent::SessionClosed { code: 3, reason, .. } if reason == "bye"
+            )),
+            "{sev:?}"
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (1, 1));
+        assert_eq!(connection_closed_count(&cev), 0);
+        assert_eq!(connection_closed_count(&sev), 0);
+        let wait = client.next_timeout_ms();
+        assert!(
+            wait > 0.0 && wait <= GRACE.as_secs_f64() * 1000.0,
+            "grace deadline must be scheduled, got {wait}"
+        );
+
+        settle_at(
+            &mut client,
+            &mut server,
+            t0 + GRACE - Duration::from_secs(1),
+            &mut cev,
+            &mut sev,
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (1, 1));
+
+        settle_at(
+            &mut client,
+            &mut server,
+            t0 + GRACE + Duration::from_secs(1),
+            &mut cev,
+            &mut sev,
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (0, 0));
+        assert_eq!(connection_closed_count(&cev), 1, "{cev:?}");
+        assert_eq!(connection_closed_count(&sev), 1, "{sev:?}");
+        let closed_at = sev
+            .iter()
+            .position(|ev| matches!(ev, WtEvent::ConnectionClosed { .. }))
+            .unwrap();
+        let session_closed_at = sev
+            .iter()
+            .position(|ev| matches!(ev, WtEvent::SessionClosed { .. }))
+            .unwrap();
+        assert!(session_closed_at < closed_at, "{sev:?}");
+        assert!(
+            cev.iter()
+                .any(|ev| matches!(ev, WtEvent::ConnectionClosed { code: 0, .. })),
+            "{cev:?}"
+        );
+        // Going idle is not a handshake failure.
+        assert_eq!(client.take_last_error(), None);
+        assert_eq!(server.take_last_error(), None);
+    }
+
+    #[test]
+    fn a_session_opened_before_the_deadline_keeps_the_connection_alive() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        drain(&mut client);
+        drain(&mut server);
+        let t0 = Instant::now();
+        let first = primary_id(&client);
+        assert!(client.close_wt_session(cid, first, 0, b""));
+        let (mut cev, mut sev) = (Vec::new(), Vec::new());
+        settle_at(&mut client, &mut server, t0, &mut cev, &mut sev);
+
+        // A new session inside the grace period disarms the deadline.
+        let sid = client.open_wt_session(cid);
+        assert!(sid > 0, "{:?}", client.take_last_error());
+        settle_at(
+            &mut client,
+            &mut server,
+            t0 + Duration::from_secs(5),
+            &mut cev,
+            &mut sev,
+        );
+        assert!(cev
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::SessionEstablished { .. })));
+
+        // Well past the original deadline the connection is still up, and the
+        // session still works.
+        settle_at(
+            &mut client,
+            &mut server,
+            t0 + GRACE + Duration::from_secs(4),
+            &mut cev,
+            &mut sev,
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (1, 1));
+        assert!(client.send_datagram(cid, sid as u64, b"alive"));
+        assert_eq!(connection_closed_count(&cev), 0, "{cev:?}");
+        assert_eq!(connection_closed_count(&sev), 0, "{sev:?}");
+
+        // Ending it re-arms a fresh grace period measured from that moment.
+        let ended = t0 + GRACE + Duration::from_secs(4);
+        assert!(client.close_wt_session(cid, sid as u64, 0, b""));
+        settle_at(
+            &mut client,
+            &mut server,
+            ended + GRACE - Duration::from_secs(1),
+            &mut cev,
+            &mut sev,
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (1, 1));
+        settle_at(
+            &mut client,
+            &mut server,
+            ended + GRACE + Duration::from_secs(1),
+            &mut cev,
+            &mut sev,
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (0, 0));
+        assert_eq!(connection_closed_count(&cev), 1, "{cev:?}");
+        assert_eq!(connection_closed_count(&sev), 1, "{sev:?}");
+    }
+
+    #[test]
+    fn an_explicit_close_does_not_wait_for_the_grace_period() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        drain(&mut client);
+        drain(&mut server);
+        let first = primary_id(&client);
+        assert!(client.close_wt_session(cid, first, 0, b""));
+        pump(&mut client, &mut server, 30);
+        drain(&mut client);
+        drain(&mut server);
+        assert_eq!(client.conns.len(), 1);
+
+        client.close_conn(cid, 7, b"explicit", Instant::now());
+        assert_eq!(client.conns.len(), 0);
+        assert_eq!(connection_closed_count(&drain(&mut client)), 1);
+    }
+
+    #[test]
+    fn idle_deadline_applies_only_to_a_session_less_connection_that_finished_its_handshake() {
+        let now = Instant::now();
+        let due = Some(now);
+        assert!(idle_deadline_expired(true, 0, due, now));
+        assert!(!idle_deadline_expired(true, 0, Some(now + GRACE), now));
+        assert!(!idle_deadline_expired(true, 0, None, now));
+        // A live session or a CONNECT awaiting its answer keeps it open.
+        assert!(!idle_deadline_expired(true, 1, due, now));
+        // Before the handshake finished the CONNECT deadline rules instead.
+        assert!(!idle_deadline_expired(false, 0, due, now));
     }
 }

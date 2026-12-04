@@ -166,9 +166,12 @@ struct Session {
     /// Set once the *primary* WT session has been closed (graceful CONNECT-stream
     /// end), so Closed is emitted exactly once for the connection teardown path.
     connect_closed: bool,
-    /// Client only: deadline by which the CONNECT must be answered, or the
-    /// session is failed. Bounds a handshake that would otherwise hang forever
-    /// because QUIC keep-alives defeat the idle timeout. Cleared on establish.
+    /// Deadline by which the connection must have carried a session. Before
+    /// the first session is established it bounds a handshake that would
+    /// otherwise hang forever because QUIC keep-alives defeat the idle timeout
+    /// (failure). Once a session has existed it is re-armed to the grace
+    /// period whenever the last session ends and disarmed by the next one
+    /// (clean close). Cleared while any session is live.
     connect_deadline: Option<Instant>,
     connect_rx: Vec<u8>,
     control_rx: Vec<u8>,
@@ -442,6 +445,22 @@ fn connect_deadline_expired(
     now: Instant,
 ) -> bool {
     !established && !connect_closed && deadline.is_some_and(|d| d <= now)
+}
+
+/// A connection that finished its handshake and has no session left
+/// (live or awaiting its answer) is on the grace-period deadline.
+fn session_less_after_handshake(established: bool, live_sessions: usize) -> bool {
+    established && live_sessions == 0
+}
+
+/// The grace period of a session-less connection has run out.
+fn idle_deadline_expired(
+    established: bool,
+    live_sessions: usize,
+    deadline: Option<Instant>,
+    now: Instant,
+) -> bool {
+    session_less_after_handshake(established, live_sessions) && deadline.is_some_and(|d| d <= now)
 }
 
 /// Whether an outbound datagram exceeds local and/or negotiated size caps.
@@ -2030,6 +2049,28 @@ impl WtEndpoint {
         self.drain_datagrams(h, now);
         self.read_streams(h, now);
         self.flush_all_pending(h);
+        self.refresh_idle_deadline(h);
+    }
+
+    /// Keep the session-less grace deadline in step with the session count:
+    /// armed one handshake timeout after the last session ended, disarmed the
+    /// moment a session (or a CONNECT awaiting its answer) exists again. Only
+    /// connections that already completed a handshake take part; before that
+    /// the original CONNECT deadline applies.
+    fn refresh_idle_deadline(&mut self, h: ConnectionHandle) {
+        let grace = std::time::Duration::from_millis(self.handshake_timeout_ms);
+        let now = self.last_now;
+        let Some(s) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        if !s.established {
+            return;
+        }
+        if session_less_after_handshake(s.established, s.active_wt_count()) {
+            s.connect_deadline.get_or_insert(now + grace);
+        } else {
+            s.connect_deadline = None;
+        }
     }
 
     /// Tear down one connection after quinn reports `ConnectionLost`.
@@ -3561,6 +3602,7 @@ impl WtEndpoint {
                         } else {
                             s.extra_sessions.insert(stream_id);
                         }
+                        s.connect_deadline = None;
                     }
                     self.handshake_reservations.remove(&h);
                     self.push_event(WtEvent::SessionEstablished {
@@ -4133,6 +4175,7 @@ impl WtEndpoint {
             });
         self.write_encoded_headers(h, bidi, encoded);
         if let Some(s) = self.sessions.get_mut(&h) {
+            s.connect_deadline = None;
             s.pending_client_connects.insert(
                 bidi,
                 PendingClientConnect {
@@ -4203,6 +4246,7 @@ impl WtEndpoint {
         }
         self.reset_session_streams(h, conn_id, session_id);
         self.push_session_closed(conn_id, session_id, code, String::new());
+        self.refresh_idle_deadline(h);
         true
     }
 
@@ -4402,7 +4446,9 @@ impl WtEndpoint {
         }
         // Pending CONNECT / post-accept handshake deadlines (unestablished).
         for s in self.sessions.values() {
-            if should_track_connect_deadline(s.established, s.connect_closed) {
+            if should_track_connect_deadline(s.established, s.connect_closed)
+                || session_less_after_handshake(s.established, s.active_wt_count())
+            {
                 if let Some(t) = s.connect_deadline {
                     soonest = sooner_deadline(soonest, t);
                 }
@@ -4445,6 +4491,26 @@ impl WtEndpoint {
         for h in expired {
             self.set_last_error("E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out");
             self.fail_session_before_establish(h);
+        }
+        // A connection whose last session ended a grace period ago has no
+        // reason left to exist. Close it quietly (code 0, no error): going idle
+        // is not a failure, unlike the handshake deadline above.
+        let idle: Vec<ConnectionHandle> = self
+            .sessions
+            .iter()
+            .filter(|(h, s)| {
+                !self.locally_closed.contains(h)
+                    && idle_deadline_expired(
+                        s.established,
+                        s.active_wt_count(),
+                        s.connect_deadline,
+                        now,
+                    )
+            })
+            .map(|(h, _)| *h)
+            .collect();
+        for h in idle {
+            self.close_conn_protocol_error(h, 0, b"no active WebTransport session");
         }
         // Fail secondary client CONNECTs whose deadlines elapsed (session-only).
         let mut expired_pending: Vec<(ConnectionHandle, u32, u64)> = Vec::new();
