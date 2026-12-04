@@ -303,10 +303,9 @@ function runPolicy(mutate?: (fixture: Fixture, root: string) => void) {
 	writeFileSync(
 		join(root, "packages", "webtransport", "README.md"),
 		[
-			"Canonical release truth: ../../docs/release-status.json.",
-			"This README describes the current candidate surface, not a stable/GA promise.",
-			"These are candidate targets, not current support claims.",
-			"Support is claimed only after ../../docs/release-status.json carries passing evidence.",
+			"# @webtransport-bun/webtransport",
+			"Release status: https://github.com/vmeansdev/webtransport-bun/blob/main/docs/RELEASE_1.0_STATUS.md",
+			"bun add @webtransport-bun/webtransport",
 		].join("\n"),
 	);
 	writeFileSync(
@@ -804,24 +803,34 @@ describe("documentation truth policy", () => {
 		);
 	});
 
-	it("rejects the package README when it claims support outside release-status", () => {
+	it("accepts a state-neutral package README", () => {
+		const result = runPolicy(() => {});
+		expect(result.stderr).not.toContain("packages/webtransport/README.md");
+	});
+
+	it("rejects a package README that asserts release status that goes stale", () => {
 		const result = runPolicy((_fixture, root) => {
 			writeFileSync(
 				join(root, "packages", "webtransport", "README.md"),
 				[
-					"Canonical release truth: ../../docs/release-status.json.",
+					"bun add @webtransport-bun/webtransport@canary",
+					"No 1.0 release candidate is on npm.",
+					"See ../../docs/release-status.json.",
 					"This README describes the current candidate surface, not a stable/GA promise.",
-					"These targets are fully supported right now.",
 				].join("\n"),
 			);
 		});
 		expect(result.status).toBe(1);
-		expect(result.stderr).toContain(
-			"packages/webtransport/README.md: must include the release-truth phrase: candidate targets, not current support claims",
-		);
-		expect(result.stderr).toContain(
-			"packages/webtransport/README.md: must include the release-truth phrase: Support is claimed only after",
-		);
+		for (const stale of [
+			"@canary",
+			"no 1.0 release candidate",
+			"../../docs/",
+			"not a stable/GA promise",
+		]) {
+			expect(result.stderr).toContain(
+				`packages/webtransport/README.md: must not contain release-status wording that goes stale in a published tarball: ${stale}`,
+			);
+		}
 	});
 });
 
