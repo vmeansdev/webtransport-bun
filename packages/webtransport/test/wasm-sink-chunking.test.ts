@@ -281,3 +281,27 @@ describe("wasm sink framing against the ring cap (G1)", () => {
 		15_000,
 	);
 });
+
+describe("wasm sink internal faults (G1)", () => {
+	test("a throw while processing a chunk ends the sink with a terminal error", async () => {
+		const stream = new StubStream();
+		const poisoned = {
+			get data(): Uint8Array {
+				throw new Error("boom");
+			},
+			fin: false,
+		};
+		const handle = openWasmReadSink(stream, { ringBytes: RING_64K }, [
+			poisoned as never,
+		]);
+		const { records, ended } = await collect(readerFor(handle), 0, 3000);
+		expect(ended).toBe(true);
+		const last = records.at(-1);
+		expect(last?.type).toBe("error");
+		expect(last?.code).toBe("E_SINK_INTERNAL");
+		expect(stream.stopped).toBe(0);
+		expect(handle.stats().state).toBe("error");
+		await Bun.sleep(20);
+		expect(unhandled).toEqual([]);
+	});
+});

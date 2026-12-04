@@ -242,6 +242,13 @@ export function openWasmReadSink(
 				const item = backlog.shift();
 				if (item) await processChunk(item);
 			}
+		} catch (err) {
+			// A reader must never wait on an internal fault: end the sink with
+			// the error's stable code (or E_SINK_INTERNAL) and stop the wire.
+			const code = /^(E_[A-Z0-9_]+)/.exec(
+				err instanceof Error ? err.message : "",
+			)?.[1];
+			finish(REC_ERROR, code ?? "E_SINK_INTERNAL", 0, "error", true);
 		} finally {
 			draining = false;
 		}
