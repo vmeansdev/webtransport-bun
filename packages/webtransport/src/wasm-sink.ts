@@ -63,6 +63,24 @@ function clockNowNs(wall: boolean): bigint {
 }
 
 /**
+ * Reject framing the ring cannot carry (native parity, stream_sink.rs): a
+ * frame is one record, so `maxFrameBytes` may not exceed the per-record cap.
+ * The facade calls this before it gives up the readable, so a rejected open
+ * leaves the stream untouched.
+ */
+export function validateWasmSinkFraming(opts: StreamSinkOptions = {}): void {
+	const framing = opts.framing;
+	if (!framing) return;
+	new FrameCutter(framing); // header/width/offset rules
+	const cap = ringMaxPayloadBytes(normalizeRingBytes(opts.ringBytes));
+	if (framing.maxFrameBytes > cap) {
+		throw new Error(
+			`E_SINK_BAD_OPTIONS: maxFrameBytes ${framing.maxFrameBytes} exceeds the ${cap} byte cap for this ring`,
+		);
+	}
+}
+
+/**
  * Open a sink over a wasm stream. `captured` hands over chunks an existing
  * readable adapter had already buffered (their reservations transfer here),
  * keeping the takeover lossless.
@@ -73,6 +91,7 @@ export function openWasmReadSink(
 	captured: CapturedWasmChunk[] = [],
 ): StreamSinkHandle {
 	validateStreamSinkOptions(opts);
+	validateWasmSinkFraming(opts);
 	const ringBytes = normalizeRingBytes(opts.ringBytes);
 	const framing = opts.framing ?? null;
 	const dropNewest = opts.overflow === "drop-newest";

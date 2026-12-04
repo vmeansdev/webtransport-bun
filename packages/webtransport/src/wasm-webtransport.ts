@@ -33,7 +33,11 @@ import {
 	type W3CDatagramsReadableType,
 	withW3CBrowserName,
 } from "./w3c-client-options.js";
-import { type CapturedWasmChunk, openWasmReadSink } from "./wasm-sink.js";
+import {
+	type CapturedWasmChunk,
+	openWasmReadSink,
+	validateWasmSinkFraming,
+} from "./wasm-sink.js";
 
 /** A bidirectional stream as a pair of WHATWG streams. */
 export interface WebTransportBidirectionalStream {
@@ -269,6 +273,7 @@ function streamReadable(
 		// Before anything is taken over: a rejected option must leave the
 		// readable exactly as it was.
 		validateStreamSinkOptions(opts);
+		validateWasmSinkFraming(opts);
 		if (didPull || cancelled || sinkTaken) {
 			throw new Error("E_SINK_READ_ACTIVE");
 		}

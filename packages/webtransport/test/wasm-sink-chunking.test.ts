@@ -9,6 +9,7 @@ import { connectWasm, createWasmServer } from "../src/backend.js";
 import { BunUdpTransport } from "../src/bun-udp.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../src/sink.js";
 import { SinkReader, type SinkRecord } from "../src/sink-reader.js";
+import { openWasmReadSink, type WasmSinkStream } from "../src/wasm-sink.js";
 import { WasmWebTransport } from "../src/wasm-webtransport.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
@@ -200,5 +201,83 @@ describe("wasm sink chunking (G1)", () => {
 			expect(unhandled).toEqual([]);
 		},
 		30_000,
+	);
+});
+
+class StubStream implements WasmSinkStream {
+	stopped: number | null = null;
+	onData(): void {}
+	onReset(): void {}
+	pause(): void {}
+	resume(): void {}
+	stop(code: number): void {
+		this.stopped = code;
+	}
+}
+
+describe("wasm sink framing against the ring cap (G1)", () => {
+	const framing = (maxFrameBytes: number) => ({
+		headerBytes: 4,
+		lengthOffset: 0,
+		lengthWidth: 4 as const,
+		maxFrameBytes,
+	});
+
+	test("maxFrameBytes above the per-record cap is rejected at open", () => {
+		expect(() =>
+			openWasmReadSink(new StubStream(), {
+				ringBytes: RING_64K,
+				framing: framing(20_000),
+			}),
+		).toThrow(
+			/E_SINK_BAD_OPTIONS: maxFrameBytes 20000 exceeds the 16352 byte cap/,
+		);
+	});
+
+	test("maxFrameBytes at the cap is accepted and frames at the cap are cut", async () => {
+		const stream = new StubStream();
+		let deliver: (data: Uint8Array, fin: boolean) => void = () => {};
+		stream.onData = ((cb: typeof deliver) => {
+			deliver = cb;
+		}) as never;
+		const handle = openWasmReadSink(stream, {
+			ringBytes: RING_64K,
+			framing: framing(16_352),
+		});
+		const frame = new Uint8Array(16_352);
+		new DataView(frame.buffer).setUint32(0, frame.length, true);
+		deliver(frame, true);
+		const { records, ended } = await collect(readerFor(handle), 0, 3000);
+		expect(ended).toBe(true);
+		expect(records.map((r) => r.type)).toEqual(["message", "eof"]);
+		expect((records[0]?.payload as Uint8Array).length).toBe(16_352);
+	});
+
+	test.skipIf(!wasmAvailable)(
+		"a rejected oversized framing leaves the readable open for a valid retry",
+		async () => {
+			await withPair(async ({ sendUni, nextIncoming }) => {
+				const frame = new Uint8Array(1000);
+				new DataView(frame.buffer).setUint32(0, frame.length, true);
+				const pending = sendUni(frame);
+				const readable = await nextIncoming();
+				const sinkReadable = readable as unknown as SinkReadable;
+				expect(() =>
+					sinkReadable.openReadSink({
+						ringBytes: RING_64K,
+						framing: framing(20_000),
+					}),
+				).toThrow(/E_SINK_BAD_OPTIONS/);
+				const handle = sinkReadable.openReadSink({
+					ringBytes: RING_64K,
+					framing: framing(16_352),
+				});
+				const { records, ended } = await collect(readerFor(handle), 0, 5000);
+				await pending;
+				expect(ended).toBe(true);
+				expect(records.map((r) => r.type)).toEqual(["message", "eof"]);
+			});
+		},
+		15_000,
 	);
 });
