@@ -7219,4 +7219,58 @@ mod session_lifecycle {
         assert_eq!(count_unlatched_connect_streams(state), 0);
         assert_eq!(state.active_wt_count(), 1);
     }
+
+    /// The server answers a secondary CONNECT and closes the session at once,
+    /// so the 200, the close capsule and the FIN reach the client in one flight.
+    #[test]
+    fn close_capsule_arriving_with_the_200_keeps_its_code_and_reason() {
+        let (mut server, mut client, cid) = establish_pair(4);
+        drain(&mut client);
+        drain(&mut server);
+        let sid = client.open_wt_session(cid);
+        assert!(sid > 0);
+        // Client to server only: the server accepts and the client has not
+        // heard back yet.
+        for _ in 0..10 {
+            if !relay_client_to_server(&mut client, &mut server) {
+                break;
+            }
+        }
+        let sconn = drain(&mut server)
+            .into_iter()
+            .find_map(|ev| match ev {
+                WtEvent::SessionEstablished { conn, session_id } if session_id == sid as u64 => {
+                    Some(conn)
+                }
+                _ => None,
+            })
+            .expect("server accepted the secondary session");
+        assert!(server.close_wt_session(sconn, sid as u64, 77, b"go away"));
+
+        pump(&mut client, &mut server, 40);
+        let events = drain(&mut client);
+        let closed: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed {
+                    session_id,
+                    code,
+                    reason,
+                    ..
+                } if *session_id == sid as u64 => Some((*code, reason.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![(77, "go away".to_string())], "{events:?}");
+        let established = events
+            .iter()
+            .position(|ev| matches!(ev, WtEvent::SessionEstablished { session_id, .. } if *session_id == sid as u64));
+        let closed_at = events
+            .iter()
+            .position(|ev| matches!(ev, WtEvent::SessionClosed { .. }));
+        assert!(
+            established < closed_at,
+            "established before closed: {events:?}"
+        );
+    }
 }

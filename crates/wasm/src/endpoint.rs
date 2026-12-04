@@ -2399,6 +2399,16 @@ impl WtEndpoint {
                         self.push_session_closed(conn, u64::from(id), 0, String::new());
                     }
                 }
+                // The 200 and the peer's FIN arrived together: the CONNECT is
+                // an established session by now, and its end is processed
+                // like any other (a close capsule already handled it).
+                let promoted = self
+                    .sessions
+                    .get(&h)
+                    .is_some_and(|s| s.extra_sessions.contains(&id));
+                if promoted {
+                    self.on_connect_stream_ended(h, id, false);
+                }
             }
             return;
         }
@@ -3824,14 +3834,23 @@ impl WtEndpoint {
                 .and_then(|(_, v)| v.parse().ok());
             match classify_connect_status(status) {
                 ConnectStatusKind::Success => {
+                    // Whatever followed the 200 in the same flight (a close
+                    // capsule, say) belongs to the session now.
+                    let mut trailing = Vec::new();
                     if let Some(s) = self.sessions.get_mut(&h) {
-                        s.pending_client_connects.remove(&stream_id);
+                        if let Some(pending) = s.pending_client_connects.remove(&stream_id) {
+                            trailing = pending.rx;
+                        }
                         s.extra_sessions.insert(stream_id);
+                        if !trailing.is_empty() {
+                            s.extra_rx.insert(stream_id, trailing);
+                        }
                     }
                     self.push_event(WtEvent::SessionEstablished {
                         conn: conn_id,
                         session_id: u64::from(stream_id),
                     });
+                    self.parse_extra_connect_capsules(h, stream_id);
                     return;
                 }
                 ConnectStatusKind::Interim => {}
