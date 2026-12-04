@@ -2838,9 +2838,17 @@ impl WtEndpoint {
     /// connection permanently consume one of the peer's stream slots.
     fn release_connect_stream(&mut self, h: ConnectionHandle, sid: StreamId) {
         self.finish_protocol(h, sid);
+        self.stop_connect_recv(h, sid);
+    }
+
+    /// Stop reading an ended session's CONNECT stream and forget its parser
+    /// state. Dropping the `in_streams` entry is also what stops a server's
+    /// ended CONNECT from counting as an admitted-but-unlatched request.
+    fn stop_connect_recv(&mut self, h: ConnectionHandle, sid: StreamId) {
         if let Some(conn) = self.conns.get_mut(&h) {
             let _ = conn.recv_stream(sid).stop(VarInt::from_u32(0));
         }
+        self.retire_in_stream(h, sid);
     }
 
     /// The primary CONNECT will never be answered — a non-2xx response, a peer
@@ -2883,6 +2891,20 @@ impl WtEndpoint {
             };
             self.push_event(WtEvent::StreamStopped { conn, stream, code });
             self.mark_stream_half_done(stream, HALF_SEND);
+            return;
+        }
+        // No WT stream handle: a bidi request/CONNECT stream whose peer no
+        // longer wants our send half (it stopped it when it ended the session).
+        // quinn leaves a stopped send half open until the application resets
+        // it, which would keep the bidi stream and its credit alive for good.
+        if id.dir() != Dir::Bi {
+            return;
+        }
+        if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.send_stream(id).reset(VarInt::from_u32(code));
+        }
+        if let Some(s) = self.sessions.get_mut(&h) {
+            s.pending_out.remove(&id);
         }
     }
 
@@ -4141,12 +4163,14 @@ impl WtEndpoint {
         if established {
             let frame = crate::capsule::close_data_frame(code, reason);
             self.write_protocol(h, sid, &frame, true);
+            self.stop_connect_recv(h, sid);
         } else if let Some(conn) = self.conns.get_mut(&h) {
             let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
             let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
             if let Some(s) = self.sessions.get_mut(&h) {
                 s.pending_out.remove(&sid);
             }
+            self.retire_in_stream(h, sid);
         }
         if let Some(s) = self.sessions.get_mut(&h) {
             if is_primary {

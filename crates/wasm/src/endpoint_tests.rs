@@ -7150,4 +7150,73 @@ mod session_lifecycle {
             drain(&mut server);
         }
     }
+
+    /// At the default per-connection cap (2) one live session leaves room for
+    /// exactly one more. A session the server closed must stop occupying that
+    /// room, or admission wedges after the first close.
+    #[test]
+    fn server_closed_sessions_stop_counting_toward_connect_admission() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        drain(&mut client);
+        drain(&mut server);
+
+        for cycle in 0..200 {
+            let (sid, sconn) = open_session(&mut client, &mut server, cid);
+            assert!(
+                server.close_wt_session(sconn, sid, 5, b"bye"),
+                "cycle {cycle}: server close failed: {:?}",
+                server.take_last_error()
+            );
+            pump(&mut client, &mut server, 40);
+            let closed = drain(&mut client)
+                .into_iter()
+                .filter(|ev| matches!(ev, WtEvent::SessionClosed { code: 5, .. }))
+                .count();
+            assert_eq!(closed, 1, "cycle {cycle}: client saw the close");
+            drain(&mut server);
+            let sh = *server.id_to_handle.values().next().unwrap();
+            assert_eq!(
+                count_unlatched_connect_streams(&server.sessions[&sh]),
+                0,
+                "cycle {cycle}: ended session still counts as an unlatched CONNECT"
+            );
+        }
+    }
+
+    #[test]
+    fn client_closed_extra_session_leaves_no_connect_stream_state_on_the_server() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let (sid, _) = open_session(&mut client, &mut server, cid);
+        assert!(client.close_wt_session(cid, sid, 0, b""));
+        pump(&mut client, &mut server, 40);
+        let sh = *server.id_to_handle.values().next().unwrap();
+        let ended = StreamId::from(VarInt::from_u64(sid).unwrap());
+        let st = &server.sessions[&sh];
+        assert!(!st.in_streams.contains_key(&ended));
+        assert_eq!(count_unlatched_connect_streams(st), 0);
+    }
+
+    /// A peer that never answers the close (no FIN, no ACK) must not keep the
+    /// server's CONNECT stream counted or open: the server retires its side as
+    /// soon as it closes the session.
+    #[test]
+    fn server_closed_session_is_released_without_waiting_for_the_peer() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let (sid, sconn) = open_session(&mut client, &mut server, cid);
+        let sh = *server.id_to_handle.values().next().unwrap();
+        let stream = StreamId::from(VarInt::from_u64(sid).unwrap());
+        assert_eq!(server.sessions[&sh].active_wt_count(), 2);
+
+        assert!(server.close_wt_session(sconn, sid, 5, b"bye"));
+        // Only the server's packets move: the client never replies.
+        for _ in 0..20 {
+            if !relay_server_to_client(&mut server, &mut client) {
+                break;
+            }
+        }
+        let state = &server.sessions[&sh];
+        assert!(!state.in_streams.contains_key(&stream));
+        assert_eq!(count_unlatched_connect_streams(state), 0);
+        assert_eq!(state.active_wt_count(), 1);
+    }
 }
