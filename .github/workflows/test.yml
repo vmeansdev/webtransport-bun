@@ -168,6 +168,26 @@ jobs:
           path: tools/interop/interop-evidence-wasm.json
           if-no-files-found: error
           retention-days: 90
+  wasm-i686:
+    # The WASM crate's parser code runs on a 32-bit usize in the browser, so run
+    # its whole unit suite on a 32-bit target (debug profile: overflow checks on).
+    name: WASM crate tests (32-bit i686)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.95.0
+          targets: i686-unknown-linux-gnu
+      - name: Install 32-bit C toolchain
+        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+      - name: Test WASM crate on i686
+        run: cargo test --manifest-path crates/wasm/Cargo.toml --target i686-unknown-linux-gnu
   fault-matrix:
     # CI producer for the fault-matrix release claim: the seeded user-space UDP
     # fault matrix (tools/interop/tests/fault-matrix.spec.ts) against the native
