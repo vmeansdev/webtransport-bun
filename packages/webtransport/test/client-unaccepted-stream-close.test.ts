@@ -158,6 +158,36 @@ describe("client bidi stream read when the server closes the session", () => {
 		}
 	}, 30_000);
 
+	it("delivered stream left alone on a live session: the client read stays pending, then errors on close", async () => {
+		const h = startServer();
+		if (!h) return;
+		try {
+			const wt = new WebTransport(`https://127.0.0.1:${h.port}/x`, {
+				tls: { insecureSkipVerify: true },
+			});
+			await within(wt.ready, 5000, "ready");
+			const bidi = await wt.createBidirectionalStream();
+			await within(
+				bidi.writable.getWriter().write(new Uint8Array([1])),
+				5000,
+				"write",
+			);
+			const session = await within(h.session, 5000, "server session");
+			const incoming = session.incomingBidirectionalStreams.getReader();
+			const accepted = await readWithTimeout(incoming, 5000, "accept");
+			expect(accepted.done).toBe(false);
+			const pending = track(
+				readWithTimeout(bidi.readable.getReader(), 5000, "client read"),
+			);
+			await Bun.sleep(300);
+			expect(pending.value).toBe("pending");
+			session.close({ code: 77, reason: "done" });
+			expect(await outcome(pending)).toEqual({ error: "E_SESSION_CLOSED" });
+		} finally {
+			await h.stop();
+		}
+	}, 30_000);
+
 	it("control: a stream the server FINed then closed reads data and a clean EOF", async () => {
 		const h = startServer();
 		if (!h) return;

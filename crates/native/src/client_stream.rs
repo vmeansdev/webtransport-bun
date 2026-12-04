@@ -1218,8 +1218,14 @@ type ReadBridgeParts = (
     Option<ReadErrorSlot>,
 );
 
-/// Abort the send half of a handle that is dropped without JS ever finishing
-/// or resetting it.
+/// Only a handle JS never received, whose send half nobody finished or
+/// materialised, is aborted on drop. A delivered handle dropped while its
+/// session lives (finalised by GC after a read-only use) keeps quinn's FIN.
+fn should_abort_undelivered_send(delivered: bool, finished: bool, has_lazy_send: bool) -> bool {
+    !delivered && !finished && has_lazy_send
+}
+
+/// Abort the send half of a handle that is dropped without JS ever receiving it.
 ///
 /// Dropping a quinn `SendStream` that was never finished sends a FIN while the
 /// connection is still up. A stream the application never accepted (it sat in
@@ -1229,14 +1235,19 @@ type ReadBridgeParts = (
 /// the session ending (see `StreamFault::from_quic_read`).
 fn abort_undelivered_send(
     lazy_send_stream: &Mutex<Option<wtransport::SendStream>>,
+    delivered: &AtomicBool,
     finished: &AtomicBool,
 ) {
-    if finished.load(Ordering::Acquire) {
-        return;
-    }
     let Ok(mut lazy) = lazy_send_stream.lock() else {
         return;
     };
+    if !should_abort_undelivered_send(
+        delivered.load(Ordering::Acquire),
+        finished.load(Ordering::Acquire),
+        lazy.is_some(),
+    ) {
+        return;
+    }
     if let Some(mut send) = lazy.take() {
         let _ = send
             .quic_stream_mut()
@@ -1389,6 +1400,10 @@ pub struct ClientBidiStreamHandle {
     /// deterministically (a closed stream never accepts more data), instead of
     /// racing into the channel behind the FIN.
     finished: AtomicBool,
+    /// False only for a server-accepted stream still sitting in the accept
+    /// queue; set by `mark_delivered` when it is handed to JS. Decides whether
+    /// dropping the handle may abort an untouched send half.
+    delivered: AtomicBool,
     /// Set once `dispose()` releases the native resources. The N-API wrapper
     /// can outlive its transport use until JS finalization, so resource release
     /// and the live-handle diagnostic must be idempotent.
@@ -1422,6 +1437,7 @@ impl ClientBidiStreamHandle {
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
             finished: AtomicBool::new(false),
+            delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
         }
     }
@@ -1464,6 +1480,7 @@ impl ClientBidiStreamHandle {
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
             finished: AtomicBool::new(false),
+            delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
         }
     }
@@ -1499,6 +1516,7 @@ impl ClientBidiStreamHandle {
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
             finished: AtomicBool::new(false),
+            delivered: AtomicBool::new(false),
             released: AtomicBool::new(false),
         }
     }
@@ -1536,6 +1554,7 @@ impl ClientBidiStreamHandle {
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
             finished: AtomicBool::new(false),
+            delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
         }
     }
@@ -1825,6 +1844,11 @@ impl ClientBidiStreamHandle {
         }
     }
 
+    /// The accept path calls this when the handle leaves the accept queue for JS.
+    pub(crate) fn mark_delivered(&self) {
+        self.delivered.store(true, Ordering::Release);
+    }
+
     fn release_live_counter(&self) {
         if !self.released.swap(true, Ordering::AcqRel) {
             LIVE_BIDI_HANDLES.fetch_sub(1, Ordering::Relaxed);
@@ -1834,7 +1858,7 @@ impl ClientBidiStreamHandle {
 
 impl Drop for ClientBidiStreamHandle {
     fn drop(&mut self) {
-        abort_undelivered_send(&self.lazy_send_stream, &self.finished);
+        abort_undelivered_send(&self.lazy_send_stream, &self.delivered, &self.finished);
         self.release_live_counter();
     }
 }
@@ -3402,6 +3426,16 @@ fn spawn_uni_recv_bridge_on_with_permit(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_an_undelivered_untouched_send_half_is_aborted_on_drop() {
+        use super::should_abort_undelivered_send as abort;
+        assert!(abort(false, false, true));
+        assert!(!abort(true, false, true), "delivered: keep quinn's FIN");
+        assert!(!abort(false, true, true), "finished: nothing to abort");
+        assert!(!abort(false, false, false), "send half already taken");
+        assert!(!abort(true, true, false));
+    }
+
     use super::*;
 
     fn budget(stream_queued: &Arc<AtomicU64>) -> StreamBudget {

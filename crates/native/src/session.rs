@@ -924,7 +924,10 @@ pub(crate) async fn accept_bidi_stream_for_session(
             return Ok(None);
         }
         tokio::select! {
-            value = rx.recv() => return Ok(value.map(|stream| *stream)),
+            value = rx.recv() => return Ok(value.map(|stream| {
+                stream.mark_delivered();
+                *stream
+            })),
             _ = lifecycle_notify.notified() => {}
         }
     }
