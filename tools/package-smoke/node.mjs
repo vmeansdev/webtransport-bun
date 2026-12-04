@@ -3,14 +3,25 @@ import { Buffer } from "node:buffer";
 import dgram from "node:dgram";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
-import {
-	connect,
-	createServer,
-	E_INTERNAL,
-	WebTransport,
-	WebTransportError,
-} from "@webtransport-bun/webtransport";
-import * as wasm from "@webtransport-bun/webtransport/wasm";
+
+// The addon-free subpaths must be importable without loading the native addon
+// (browser/worker consumers rely on it). Count Node-API loads while importing
+// them, then import the root, which does load it; if the root is not observed
+// the hook does not see this runtime's loader and the check is skipped.
+let addonLoads = 0;
+const originalDlopen = process.dlopen;
+process.dlopen = function (...args) {
+	addonLoads++;
+	return originalDlopen.apply(this, args);
+};
+const portable = await import("@webtransport-bun/webtransport/portable");
+const sinkReader = await import("@webtransport-bun/webtransport/sink-reader");
+const addonLoadsBeforeRoot = addonLoads;
+const { connect, createServer, E_INTERNAL, WebTransport, WebTransportError } =
+	await import("@webtransport-bun/webtransport");
+const addonObservable = addonLoads > addonLoadsBeforeRoot;
+process.dlopen = originalDlopen;
+const wasm = await import("@webtransport-bun/webtransport/wasm");
 
 const TIMEOUT_MS = 8_000;
 
@@ -188,6 +199,15 @@ export async function main(runtime = "node") {
 	assert.equal(typeof WebTransport, "function");
 	assert.equal(typeof WebTransportError, "function");
 	assert.equal(E_INTERNAL, "E_INTERNAL");
+	assert.equal(typeof portable.createServer, "function");
+	assert.equal(typeof sinkReader.SinkReader, "function");
+	if (addonObservable) {
+		assert.equal(
+			addonLoadsBeforeRoot,
+			0,
+			"/portable and /sink-reader must not load the native addon on import",
+		);
+	}
 	assert.equal(typeof wasm.loadWasmModule, "function");
 	assert.equal(typeof wasm.createWasmServer, "function");
 	const wasmModule = await timeout(
