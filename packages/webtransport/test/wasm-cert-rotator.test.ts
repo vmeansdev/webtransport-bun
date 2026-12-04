@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, jest, test } from "bun:test";
+import {
+	type GeneratedCert,
+	WasmCertRotator,
+	type WasmCertModule,
+} from "../src/wasm-cert.js";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_TIMER_MS = 2 ** 31 - 1;
+
+function fakeWasm(): WasmCertModule & { calls: number[] } {
+	const calls: number[] = [];
+	return {
+		calls,
+		wt_generate_cert(_cn: string, validityDays: number) {
+			calls.push(validityDays);
+			return JSON.stringify({
+				certPem: "c",
+				keyPem: "k",
+				certDerBase64: "d",
+				hashBase64: "h",
+			});
+		},
+	};
+}
+
+const rotators: WasmCertRotator[] = [];
+function make(
+	wasm: WasmCertModule,
+	validityDays: number,
+	onRotate: (c: GeneratedCert) => void,
+	onError?: (e: unknown) => void,
+): WasmCertRotator {
+	const r = new WasmCertRotator(
+		wasm,
+		"localhost",
+		validityDays,
+		onRotate,
+		onError,
+	);
+	rotators.push(r);
+	return r;
+}
+
+afterEach(() => {
+	for (const r of rotators.splice(0)) r.stop();
+	jest.useRealTimers();
+});
+
+describe("WasmCertRotator scheduling", () => {
+	for (const days of [7, 14, 20, 27, 30]) {
+		test(`validityDays ${days} schedules exactly one rotation before the effective expiry`, () => {
+			jest.useFakeTimers();
+			const wasm = fakeWasm();
+			let rotations = 0;
+			make(wasm, days, () => {
+				rotations++;
+			});
+			const effectiveExpiry = Math.min(14, days) * DAY_MS;
+
+			// Nothing fires in the first hour (no tight loop).
+			jest.advanceTimersByTime(60 * 60 * 1000);
+			expect(rotations).toBe(0);
+
+			// Walk to just before the effective expiry; exactly one rotation.
+			jest.advanceTimersByTime(effectiveExpiry - 60 * 60 * 1000 - 1);
+			expect(rotations).toBe(1);
+			expect(wasm.calls.length).toBe(2);
+		});
+	}
+
+	test("rotation delay never exceeds the setTimeout ceiling", () => {
+		jest.useFakeTimers();
+		const delays: number[] = [];
+		const realSet = globalThis.setTimeout;
+		globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+			delays.push(ms ?? 0);
+			return realSet(fn, ms);
+		}) as typeof setTimeout;
+		try {
+			make(fakeWasm(), 365, () => {});
+		} finally {
+			globalThis.setTimeout = realSet;
+		}
+		expect(delays.length).toBe(1);
+		expect(delays[0]).toBeLessThanOrEqual(MAX_TIMER_MS);
+		expect(delays[0]).toBeGreaterThan(0);
+	});
+
+	test("rejects non-finite or non-positive validityDays", () => {
+		for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+			expect(
+				() => new WasmCertRotator(fakeWasm(), "localhost", bad, () => {}),
+			).toThrow(RangeError);
+		}
+	});
+});
+
+describe("WasmCertRotator failures and stop", () => {
+	test("a throwing onRotate is reported through onError and rotation is rescheduled", () => {
+		jest.useFakeTimers();
+		const errors: unknown[] = [];
+		let attempts = 0;
+		make(
+			fakeWasm(),
+			14,
+			() => {
+				attempts++;
+				if (attempts === 1) throw new Error("boom");
+			},
+			(e) => errors.push(e),
+		);
+		jest.advanceTimersByTime(12 * DAY_MS);
+		expect(attempts).toBe(1);
+		expect(errors.length).toBe(1);
+		// Retry comes soon (bounded retry delay), not after another 12 days.
+		jest.advanceTimersByTime(10 * 60 * 1000);
+		expect(attempts).toBe(2);
+		expect(errors.length).toBe(1);
+	});
+
+	test("a throwing generateCert is reported and retried", () => {
+		jest.useFakeTimers();
+		const wasm = fakeWasm();
+		const errors: unknown[] = [];
+		make(
+			wasm,
+			14,
+			() => {},
+			(e) => errors.push(e),
+		);
+		const ok = wasm.wt_generate_cert;
+		let fail = true;
+		wasm.wt_generate_cert = (...a: Parameters<typeof ok>) => {
+			if (fail) throw new Error("gen failed");
+			return ok(...a);
+		};
+		jest.advanceTimersByTime(12 * DAY_MS);
+		expect(errors.length).toBe(1);
+		fail = false;
+		jest.advanceTimersByTime(10 * 60 * 1000);
+		expect(errors.length).toBe(1);
+		expect(wasm.calls.length).toBe(2);
+	});
+
+	test("without onError a failure is logged and does not escape the timer", () => {
+		jest.useFakeTimers();
+		const logged: unknown[][] = [];
+		const orig = console.error;
+		console.error = (...a: unknown[]) => {
+			logged.push(a);
+		};
+		try {
+			make(fakeWasm(), 14, () => {
+				throw new Error("boom");
+			});
+			expect(() => jest.advanceTimersByTime(12 * DAY_MS)).not.toThrow();
+		} finally {
+			console.error = orig;
+		}
+		expect(logged.length).toBeGreaterThan(0);
+	});
+
+	test("stop() cancels the pending rotation and prevents rescheduling", () => {
+		jest.useFakeTimers();
+		let rotations = 0;
+		const r = make(fakeWasm(), 14, () => {
+			rotations++;
+		});
+		r.stop();
+		jest.advanceTimersByTime(40 * DAY_MS);
+		expect(rotations).toBe(0);
+	});
+
+	test("real timers: validityDays 30 does not spin for 300 ms", async () => {
+		let rotations = 0;
+		make(fakeWasm(), 30, () => {
+			rotations++;
+		});
+		await Bun.sleep(300);
+		expect(rotations).toBe(0);
+	}, 5000);
+});
