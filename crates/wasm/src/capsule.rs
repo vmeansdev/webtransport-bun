@@ -180,21 +180,53 @@ fn parse_close_value(value: &[u8]) -> Result<Capsule, CapsuleError> {
 #[derive(Debug, Default)]
 pub struct CapsuleAssembler {
     buf: Vec<u8>,
+    /// Start of the unparsed bytes in `buf`. Parsed capsules are skipped by
+    /// advancing this cursor; the consumed prefix is dropped once per `push`
+    /// (or for free when everything was consumed), so a payload made of many
+    /// tiny capsules costs linear time instead of one memmove per capsule.
+    start: usize,
+    /// Test-only: bytes memmoved by buffer compaction, so a test can assert the
+    /// work done is linear without timing anything.
+    #[cfg(test)]
+    bytes_moved: usize,
 }
 
 impl CapsuleAssembler {
     pub fn new() -> Self {
-        Self { buf: Vec::new() }
+        Self::default()
     }
 
     /// Append DATA-frame payload bytes.
     pub fn push(&mut self, data: &[u8]) {
+        self.compact();
         self.buf.extend_from_slice(data);
+    }
+
+    /// Drop the consumed prefix. Moves only the unparsed remainder (at most one
+    /// partial capsule), and nothing at all when the buffer was fully consumed.
+    fn compact(&mut self) {
+        if self.start == 0 {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.bytes_moved += self.buf.len() - self.start;
+        }
+        self.buf.drain(..self.start);
+        self.start = 0;
     }
 
     /// Bytes currently buffered awaiting more input.
     pub fn buffered(&self) -> usize {
-        self.buf.len()
+        self.buf.len() - self.start
+    }
+
+    fn consume(&mut self, consumed: usize) {
+        self.start += consumed;
+        if self.start == self.buf.len() {
+            self.buf.clear();
+            self.start = 0;
+        }
     }
 
     /// Pop the next complete capsule, if any. Returns:
@@ -205,13 +237,13 @@ impl CapsuleAssembler {
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<Capsule>, CapsuleError> {
         loop {
-            match parse_capsule(&self.buf) {
+            match parse_capsule(&self.buf[self.start..]) {
                 CapsuleParse::Parsed { capsule, consumed } => {
-                    self.buf.drain(..consumed);
+                    self.consume(consumed);
                     return Ok(Some(capsule));
                 }
                 CapsuleParse::Skipped { consumed } => {
-                    self.buf.drain(..consumed);
+                    self.consume(consumed);
                     // Keep scanning for a capsule we care about.
                     continue;
                 }
@@ -392,6 +424,48 @@ mod tests {
             })
         );
         assert_eq!(asm.next().unwrap(), None);
+    }
+
+    #[test]
+    fn many_tiny_capsules_in_one_feed_move_a_bounded_number_of_bytes() {
+        // 1 MiB of empty unknown capsules (2 bytes each). With front-draining
+        // each one memmoves the whole remainder (~2^39 bytes in total); a cursor
+        // moves nothing for a fully consumed feed.
+        let payload: Vec<u8> = std::iter::repeat_n([0x3fu8, 0x00], 512 * 1024)
+            .flatten()
+            .collect();
+        let mut asm = CapsuleAssembler::new();
+        asm.push(&payload);
+        assert_eq!(asm.next().unwrap(), None);
+        assert_eq!(asm.buffered(), 0);
+        assert!(
+            asm.bytes_moved <= 16,
+            "moved {} bytes for one feed",
+            asm.bytes_moved
+        );
+    }
+
+    #[test]
+    fn partial_capsule_is_compacted_once_per_feed_not_once_per_capsule() {
+        let mut payload: Vec<u8> = std::iter::repeat_n([0x3fu8, 0x00], 1000)
+            .flatten()
+            .collect();
+        let close = encode_close(7, b"split");
+        payload.extend_from_slice(&close[..3]);
+        let mut asm = CapsuleAssembler::new();
+        asm.push(&payload);
+        assert_eq!(asm.next().unwrap(), None);
+        assert_eq!(asm.buffered(), 3);
+        asm.push(&close[3..]);
+        assert_eq!(
+            asm.next().unwrap(),
+            Some(Capsule::Close {
+                code: 7,
+                reason: "split".to_string()
+            })
+        );
+        assert_eq!(asm.buffered(), 0);
+        assert!(asm.bytes_moved <= 3, "moved {}", asm.bytes_moved);
     }
 
     #[test]
