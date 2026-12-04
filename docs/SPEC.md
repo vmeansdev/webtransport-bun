@@ -548,6 +548,7 @@ export type SessionMetricsSnapshot = {
 - Incoming datagrams are delivered via AsyncIterable on both server/client sessions. See "Incoming datagram delivery" below for the delivery contract and the native batching knob.
 - Incoming streams are delivered as ReadableStream properties on `ServerSession` and as AsyncIterable methods on `ClientSession`.
 - On session close, iterators/streams must terminate promptly.
+- At session end (peer close, idle timeout or local `close()`) every server-side receive stream that has not delivered its end errors with `E_SESSION_CLOSED` (or `E_STREAM_RESET` if the peer reset it first); bytes received but not yet read are discarded. This matches the W3C session cleanup. Only a delivered FIN closes a readable normally, and a local `cancel()` still resolves. Holds with the read group on or off.
 - Node stream backpressure:
 * writing beyond buffer returns `false`, then `'drain'` fires when writable resumes.
 - Idle timeout: a session with no activity (configurable definition) must close with `E_SESSION_IDLE_TIMEOUT` / close info.

@@ -4635,6 +4635,9 @@ function attachServerRecvControls(
 
 type ServerIncomingStreamResource = {
 	dispose(): void;
+	/** The session ended: release the handle; the readable errors with
+	 * E_SESSION_CLOSED instead of closing as if the peer had finished. */
+	endWithSession(): void;
 	reset(code?: number): void;
 	stopSending(code?: number): void;
 };
@@ -4642,6 +4645,8 @@ type ServerIncomingStreamResource = {
 class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	handle: NativeBidiStreamHandle | null;
 	disposed = false;
+	/** Set when the session ended before this stream finished by itself. */
+	sessionEnded = false;
 	readableDone = false;
 	writableDone = false;
 	/** True once the W3C readable began reading the handle (its first direct
@@ -4691,6 +4696,12 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 		this.readOwner.released?.();
 	}
 
+	endWithSession(): void {
+		if (this.disposed) return;
+		this.sessionEnded = true;
+		this.release(true);
+	}
+
 	dispose(): void {
 		this.release(true);
 	}
@@ -4710,6 +4721,10 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	/** The readable half's view of this resource (see native-readable.ts). */
 	readonly readOwner: NativeReadableOwner = {
 		current: () => (this.disposed ? null : this.handle),
+		releasedError: () =>
+			this.sessionEnded
+				? new WebTransportError(E_SESSION_CLOSED as ErrorCode)
+				: undefined,
 		onRead: () => {
 			this.didRead = true;
 		},
@@ -4852,6 +4867,8 @@ function attachServerBidiResourceControls(
 class ServerIncomingUniResource implements ServerIncomingStreamResource {
 	handle: NativeRecvStreamHandle | null;
 	disposed = false;
+	/** Set when the session ended before this stream finished by itself. */
+	sessionEnded = false;
 	/** True once the W3C readable began reading the handle (its first direct
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
@@ -4889,6 +4906,12 @@ class ServerIncomingUniResource implements ServerIncomingStreamResource {
 		this.readOwner.released?.();
 	}
 
+	endWithSession(): void {
+		if (this.disposed) return;
+		this.sessionEnded = true;
+		this.release(true);
+	}
+
 	dispose(): void {
 		this.release(true);
 	}
@@ -4908,6 +4931,10 @@ class ServerIncomingUniResource implements ServerIncomingStreamResource {
 	/** The readable's view of this resource (see native-readable.ts). */
 	readonly readOwner: NativeReadableOwner = {
 		current: () => (this.disposed ? null : this.handle),
+		releasedError: () =>
+			this.sessionEnded
+				? new WebTransportError(E_SESSION_CLOSED as ErrorCode)
+				: undefined,
 		onRead: () => {
 			this.didRead = true;
 		},
@@ -4967,16 +4994,16 @@ function createServerIncomingBidiStreams(
 	const activeStreams = new Set<ServerIncomingStreamResource>();
 	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
 		activeStreams.delete(resource);
-	const disposeActiveStreams = () => {
-		for (const stream of activeStreams) stream.dispose();
+	const endActiveStreams = () => {
+		for (const stream of activeStreams) stream.endWithSession();
 		activeStreams.clear();
 	};
-	void closedPromise?.then(disposeActiveStreams, disposeActiveStreams);
+	void closedPromise?.then(endActiveStreams, endActiveStreams);
 	return new ReadableStream({
 		async pull(controller) {
 			if (cancelled) return;
 			if (isClosed()) {
-				disposeActiveStreams();
+				endActiveStreams();
 				controller.close();
 				return;
 			}
@@ -4998,7 +5025,7 @@ function createServerIncomingBidiStreams(
 				controller.enqueue(direct.stream);
 			} catch (err) {
 				if (isClosed() || isSessionCloseError(err)) {
-					disposeActiveStreams();
+					endActiveStreams();
 					controller.close();
 					return;
 				}
@@ -5024,16 +5051,16 @@ function createServerIncomingUniStreams(
 	const activeStreams = new Set<ServerIncomingStreamResource>();
 	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
 		activeStreams.delete(resource);
-	const disposeActiveStreams = () => {
-		for (const stream of activeStreams) stream.dispose();
+	const endActiveStreams = () => {
+		for (const stream of activeStreams) stream.endWithSession();
 		activeStreams.clear();
 	};
-	void closedPromise?.then(disposeActiveStreams, disposeActiveStreams);
+	void closedPromise?.then(endActiveStreams, endActiveStreams);
 	return new ReadableStream({
 		async pull(controller) {
 			if (cancelled) return;
 			if (isClosed()) {
-				disposeActiveStreams();
+				endActiveStreams();
 				controller.close();
 				return;
 			}
@@ -5055,7 +5082,7 @@ function createServerIncomingUniStreams(
 				controller.enqueue(direct.readable);
 			} catch (err) {
 				if (isClosed() || isSessionCloseError(err)) {
-					disposeActiveStreams();
+					endActiveStreams();
 					controller.close();
 					return;
 				}
