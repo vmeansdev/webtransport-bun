@@ -5,12 +5,12 @@
 // `UdpTransport` (Direct Sockets in production, InMemoryRelay in tests).
 
 import {
+	MemoryTicketStoreHost,
+	type TicketStoreHost,
 	WasmEndpoint,
 	type WasmEndpointConstructorOptions,
 	type WasmModule,
 	type WasmSessionEvents,
-	MemoryTicketStoreHost,
-	type TicketStoreHost,
 } from "./backend-wasm.js";
 export type { TicketStoreHost };
 export { MemoryTicketStoreHost };
@@ -22,6 +22,7 @@ export {
 	toWasmServerSession,
 	WasmServerSession,
 } from "./wasm-server-session.js";
+
 import { createMonotonicDeadline } from "./deadline.js";
 import type {
 	ErrorCode,
@@ -30,7 +31,9 @@ import type {
 	WasmNormalizedRateLimits,
 	WasmRateLimitOptions,
 } from "./types.js";
+
 export type { MetricsSnapshot, SessionMetricsSnapshot } from "./types.js";
+
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
@@ -46,23 +49,25 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "./errors.js";
+
 export type { WasmRateLimitOptions } from "./types.js";
+
+import type { WebTransportLike, WtCloseInfo } from "./shared.js";
 import {
 	createW3CMappedError,
 	withW3CBrowserName,
 } from "./w3c-client-options.js";
-import type { WebTransportLike, WtCloseInfo } from "./shared.js";
-import type { UdpTransport } from "./wasm-relay.js";
-import { WasmWebTransport } from "./wasm-webtransport.js";
-import { wasmToWebTransportLike } from "./webtransport-like-wasm.js";
 import {
 	__resetWasmClientPoolForTests,
-	wasmClientPoolMetricsSnapshot,
 	wasmCaFingerprint,
+	wasmClientPoolMetricsSnapshot,
 	wasmPoolKey,
 	wasmPoolPut,
 	wasmPoolTake,
 } from "./wasm-endpoint-pool.js";
+import type { UdpTransport } from "./wasm-relay.js";
+import { WasmWebTransport } from "./wasm-webtransport.js";
+import { wasmToWebTransportLike } from "./webtransport-like-wasm.js";
 
 export { WasmWebTransport } from "./wasm-webtransport.js";
 export { __resetWasmClientPoolForTests, wasmClientPoolMetricsSnapshot };
@@ -1207,8 +1212,15 @@ export class WasmTransportManager {
 	private sessions = new Map<string, WasmSession>();
 	/** Keys for secondary opens that failed before SessionEstablished. */
 	private failedPendingOpens = new Set<string>();
-	/** stream handle → sessionId for demux of stream-data/reset/stopped. */
-	private streamSessionIds = new Map<number, bigint>();
+	/**
+	 * stream handle → owning connection and session, for demux of
+	 * stream-data/reset/stopped. A session id alone is not unique: every
+	 * connection's first session has the same id.
+	 */
+	private streamSessionIds = new Map<
+		number,
+		{ conn: number; sessionId: bigint }
+	>();
 	private streams = new Map<number, WasmStream>();
 	private onSession: ((session: WasmSession) => void) | null;
 	/** Transport the manager owns and closes on {@link close}, if any. */
@@ -1355,26 +1367,25 @@ export class WasmTransportManager {
 					this.failedPendingOpens.add(key);
 				}
 				this._releaseSessionHostReservations(conn, sessionId);
-				for (const [handle, sid] of [...this.streamSessionIds]) {
-					if (sid === sessionId) {
-						const ws = this.streams.get(handle);
-						if (ws && ws.conn === conn) {
-							try {
-								ws._closeFromConnection(code);
-							} catch (err) {
-								this.onCallbackError?.(err);
-							}
-							this.streams.delete(handle);
+				for (const [handle, owner] of [...this.streamSessionIds]) {
+					if (owner.conn !== conn || owner.sessionId !== sessionId) continue;
+					const ws = this.streams.get(handle);
+					if (ws) {
+						try {
+							ws._closeFromConnection(code);
+						} catch (err) {
+							this.onCallbackError?.(err);
 						}
-						this.streamSessionIds.delete(handle);
+						this.streams.delete(handle);
 					}
+					this.streamSessionIds.delete(handle);
 				}
 			},
 			onStreamOpened: (conn, sessionId, stream, bidi) => {
 				const s = this.ensureSession(conn, sessionId);
 				const ws = new WasmStream(this, conn, stream, bidi, true);
 				this.streams.set(stream, ws);
-				this.streamSessionIds.set(stream, sessionId);
+				this.streamSessionIds.set(stream, { conn, sessionId });
 				s._pushIncomingStream(ws);
 			},
 			onStreamData: (_conn, stream, data, fin, hostToken) => {
@@ -1748,7 +1759,10 @@ export class WasmTransportManager {
 		}
 		const ws = new WasmStream(this, session.conn, handle, bidi, false);
 		this.streams.set(handle, ws);
-		this.streamSessionIds.set(handle, session.sessionId);
+		this.streamSessionIds.set(handle, {
+			conn: session.conn,
+			sessionId: session.sessionId,
+		});
 		return ws;
 	}
 
@@ -1774,10 +1788,9 @@ export class WasmTransportManager {
 	/** @internal Count live (not yet released) streams belonging to one session. */
 	_activeStreamCount(conn: number, sessionId: bigint): number {
 		let count = 0;
-		for (const [handle, sid] of this.streamSessionIds) {
-			if (sid !== sessionId) continue;
-			const stream = this.streams.get(handle);
-			if (stream?.conn === conn) count += 1;
+		for (const [handle, owner] of this.streamSessionIds) {
+			if (owner.conn !== conn || owner.sessionId !== sessionId) continue;
+			if (this.streams.has(handle)) count += 1;
 		}
 		return count;
 	}
@@ -1967,7 +1980,9 @@ export class WasmTransportManager {
 				(s) => s.conn === conn && s.sessionId !== sessionId,
 			);
 		}
-		return this.streamSessionIds.get(reservation.stream) === sessionId;
+		return (
+			this.streamSessionIds.get(reservation.stream)?.sessionId === sessionId
+		);
 	}
 
 	/**
@@ -2070,6 +2085,8 @@ export class WasmTransportManager {
 		}
 		this.sessions.clear();
 		this.streams.clear();
+		this.streamSessionIds.clear();
+		this.failedPendingOpens.clear();
 		// First close wins: a second close() runs after finishClose() freed the
 		// endpoint, so governorSnapshot() would report zeros and clobber the
 		// diagnostic captured at real teardown time.
