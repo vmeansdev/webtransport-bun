@@ -1220,7 +1220,7 @@ export class WasmTransportManager {
 	readonly endpoint: WasmEndpoint;
 	private sessions = new Map<string, WasmSession>();
 	/** Keys for secondary opens that failed before SessionEstablished. */
-	private failedPendingOpens = new Set<string>();
+	private failedPendingOpens = new Map<string, string>();
 	/**
 	 * stream handle → owning connection and session, for demux of
 	 * stream-data/reset/stopped. A session id alone is not unique: every
@@ -1322,8 +1322,7 @@ export class WasmTransportManager {
 				// by the session; there is nothing left to clean up here.
 				session._pushDatagram(data, reservation);
 			},
-			onClosed: (conn, code) => {
-				const detail = this.endpoint.takeLastError();
+			onClosed: (conn, code, detail) => {
 				const matching = [...this.sessions.values()].filter(
 					(s) => s.conn === conn,
 				);
@@ -1357,8 +1356,7 @@ export class WasmTransportManager {
 				});
 				this.sessions.get(sessionKey(conn, sessionId))?._markDraining();
 			},
-			onSessionClosed: (conn, sessionId, code, reason) => {
-				const detail = this.endpoint.takeLastError();
+			onSessionClosed: (conn, sessionId, code, reason, detail) => {
 				const key = sessionKey(conn, sessionId);
 				const s = this.sessions.get(key);
 				this.emitLog("session_closed", {
@@ -1376,7 +1374,7 @@ export class WasmTransportManager {
 					this.sessions.delete(key);
 				} else {
 					// Secondary CONNECT failed/timed out before establish.
-					this.failedPendingOpens.add(key);
+					this.failedPendingOpens.set(key, detail);
 				}
 				this._releaseSessionHostReservations(conn, sessionId);
 				for (const [handle, owner] of [...this.streamSessionIds]) {
@@ -1716,9 +1714,10 @@ export class WasmTransportManager {
 		const deadline = Date.now() + this.options.limits.handshakeTimeoutMs;
 		while (Date.now() < deadline) {
 			this.endpoint.pump();
-			if (this.failedPendingOpens.has(key)) {
+			const failedDetail = this.failedPendingOpens.get(key);
+			if (failedDetail !== undefined) {
 				this.failedPendingOpens.delete(key);
-				const detail = this.endpoint.takeLastError();
+				const detail = failedDetail || this.endpoint.takeLastError();
 				this.emitLog("handshake_failed", {
 					conn,
 					stage: "openSessionConnect",
