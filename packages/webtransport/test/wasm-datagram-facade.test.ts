@@ -16,7 +16,7 @@ import {
 import { BunUdpTransport } from "../src/bun-udp.js";
 import { toWasmServerSession } from "../src/wasm-server-session.js";
 import { WasmWebTransport } from "../src/wasm-webtransport.js";
-import { waitFor, withTimeout } from "./helpers/harness.js";
+import { readWithTimeout, waitFor, withTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 const wasm = wasmAvailable
@@ -122,8 +122,8 @@ async function readAllFromStream(
 	let total = 0;
 	try {
 		while (total < expected) {
-			const { done, value } = await withTimeout(
-				reader.read(),
+			const { done, value } = await readWithTimeout(
+				reader,
 				WAIT_MS,
 				"server stream read",
 			);
@@ -166,8 +166,8 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 			}
 			stream.finish();
 
-			const { value: bidi } = await withTimeout(
-				incoming.read(),
+			const { value: bidi } = await readWithTimeout(
+				incoming,
 				WAIT_MS,
 				"server accepted a bidi stream",
 			);
@@ -201,13 +201,9 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 			const facade = new WasmWebTransport(pair.serverSession);
 			const reader = facade.datagrams.readable.getReader();
 			const total = 800;
-			const firstRead = reader.read();
+			const firstRead = readWithTimeout(reader, WAIT_MS, "first datagram read");
 			await sendPaced(pair.clientSession, 1, 1000);
-			const first = await withTimeout(
-				firstRead,
-				WAIT_MS,
-				"first datagram read",
-			);
+			const first = await firstRead;
 			expect(first.done).toBe(false);
 			expect(indexOf(first.value as Uint8Array)).toBe(0);
 
@@ -222,8 +218,8 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 
 			const seen: number[] = [];
 			while (seen.length < QUEUE_BOUND + 8) {
-				const { done, value } = await withTimeout(
-					reader.read(),
+				const { done, value } = await readWithTimeout(
+					reader,
 					WAIT_MS,
 					"queued datagram read",
 				);
@@ -250,8 +246,8 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 				"client stream write",
 			);
 			stream.finish();
-			const { value: bidi } = await withTimeout(
-				incoming.read(),
+			const { value: bidi } = await readWithTimeout(
+				incoming,
 				WAIT_MS,
 				"server accepted a bidi stream",
 			);
@@ -270,9 +266,9 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 		try {
 			const facade = new WasmWebTransport(pair.serverSession);
 			const reader = facade.datagrams.readable.getReader();
-			const firstRead = reader.read();
+			const firstRead = readWithTimeout(reader, WAIT_MS, "first datagram read");
 			await sendPaced(pair.clientSession, 5, 1000);
-			await withTimeout(firstRead, WAIT_MS, "first datagram read");
+			await firstRead;
 			await waitFor(
 				() => pair.serverSession.metricsSnapshot().datagramsIn,
 				(n) => n >= 5,
@@ -308,8 +304,8 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 				pair.clientSession.close({ code: 0, reason: "bye" });
 				await withTimeout(facade.closed, WAIT_MS, "facade closed");
 				const reader = facade.datagrams.readable.getReader();
-				const result = await withTimeout(
-					reader.read(),
+				const result = await readWithTimeout(
+					reader,
 					WAIT_MS,
 					"read after close",
 				);
@@ -327,17 +323,20 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 				});
 				const pending =
 					type === "bytes"
-						? facade.datagrams.readable
-								.getReader({ mode: "byob" })
-								.read(new Uint8Array(1500))
-						: facade.datagrams.readable.getReader().read();
+						? readWithTimeout(
+								facade.datagrams.readable.getReader({ mode: "byob" }),
+								WAIT_MS,
+								"pending read at close",
+								new Uint8Array(1500),
+							)
+						: readWithTimeout(
+								facade.datagrams.readable.getReader(),
+								WAIT_MS,
+								"pending read at close",
+							);
 				await Bun.sleep(20);
 				pair.clientSession.close({ code: 0, reason: "bye" });
-				const result = await withTimeout(
-					pending,
-					WAIT_MS,
-					"pending read at close",
-				);
+				const result = await pending;
 				expect(result.done).toBe(true);
 			} finally {
 				pair.cleanup();
@@ -356,7 +355,11 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 			});
 			void (async () => {
 				for (;;) {
-					const { done, value } = await reader.read();
+					const { done, value } = await readWithTimeout(
+						reader,
+						WAIT_MS,
+						"echo loop read",
+					);
 					if (done) return;
 					await pair.serverSession.sendDatagram(value);
 				}

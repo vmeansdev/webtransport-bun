@@ -25,6 +25,7 @@ import {
 	WebTransportError,
 } from "../src/errors.js";
 import { WasmWebTransport } from "../src/wasm-webtransport.js";
+import { readWithTimeout } from "./helpers/harness.js";
 
 type ScriptedStream = {
 	stream: WasmStream;
@@ -616,11 +617,11 @@ describe("wasm facade datagram readable cancel", () => {
 		expect(unread.released).toBe(true);
 
 		const reader = facade.datagrams.readable.getReader();
-		const firstRead = reader.read();
+		const firstRead = readWithTimeout(reader, 500, "first datagram read");
 		// The stream machinery calls pull on a microtask after read().
 		await Bun.sleep(1);
 		scripted.pushDatagram(new Uint8Array([1]), reservation(1));
-		await readWithin(firstRead, "first datagram read");
+		await firstRead;
 		scripted.pushDatagram(new Uint8Array([1, 2]), retained);
 		expect(retained.released).toBe(false);
 
