@@ -235,6 +235,24 @@ Bandwidth saturation ladder for an exact `candidate_commit` on the self-hosted
 3. Protect the GitHub `npm-publish` environment according to the release-approver policy.
 4. Verify the registry configuration with a release-candidate workflow run before creating the stable tag. The workflow intentionally has no fallback npm token path.
 
+### Diagnosis of the `v1.0.0-rc.5` publish failure
+
+The only publish run that reached npm (run 42548019871, tag `v1.0.0-rc.5`) passed every step through "Dry-run the exact tarball" and then failed in "Stage on npm with trusted publishing and provenance" two seconds into `npm stage publish` with `npm error code ENEEDAUTH` / `This command requires you to be logged in to https://registry.npmjs.org/`. The workflow is not defective: the job requests `id-token: write` and sets `environment: npm-publish`, installs npm 11.18.0, and has no `.npmrc`, `registry-url` or `NODE_AUTH_TOKEN` that could shadow OIDC (the dry-run needs no credentials, which is why only the real stage step failed). The cause is therefore maintainer-side: npm has no trusted publisher bound to `publish.yml` + environment `npm-publish` for this package, so the OIDC exchange yields no credential and npm falls through to ENEEDAUTH. `publish.yml` is unchanged. The log carries no OIDC-exchange error text, so this is an inference from the file and the log; only a run after the prerequisites below proves it.
+
+### Maintainer-only prerequisites (before the next release-candidate tag)
+
+1. On npmjs.com, package `@webtransport-bun/webtransport` -> Settings -> Trusted publisher: GitHub Actions, repository `vmeansdev/webtransport-bun`, workflow filename `publish.yml`, environment `npm-publish` (stage-only, matching the `npm stage publish` step).
+2. On GitHub, add protection rules to the `npm-publish` environment (required reviewers, deployment branches/tags limited to `main` and `v*`).
+
+### What the next release-candidate publish run must show
+
+Push `vX.Y.Z-rc.N` (the `rc.6` run is the first to prove this path), let `release.yml` finish green, then the `publish` workflow (`workflow_run`) must show:
+
+- Job `Publish immutable release-run artifact to npm`: every step green through "Dry-run the exact tarball", and "Stage on npm with trusted publishing and provenance" green. Its log must contain no `ENEEDAUTH`, a `::notice::Staged @webtransport-bun/webtransport@<version> (dist-tag next) as stage id <id>` line, and a step summary "Staged on npm (awaiting maintainer approval)" with package, dist-tag `next` and stage id. Pre-releases never target `latest`.
+- Job output `stage_id` is non-empty. If the step ends with "staged but npm reported no stage id", the version is staged: find it with `npm stage list` and do not rerun.
+- After a maintainer approves the stage (`npm stage approve <stage-id>` or npmjs.com, 2FA): `npm view @webtransport-bun/webtransport@<version>` resolves, `npm view @webtransport-bun/webtransport dist-tags` shows `next` -> `<version>` and `latest` unchanged, and the version page shows a provenance attestation tied to `publish.yml` at the tag commit.
+- Only then dispatch `supply-chain.yml` on the tag.
+
 ## Canary and nightly channels
 - `channels.yml` builds `canary` from every development commit whose push `test` run is green and `nightly` once a day from development's newest green commit, publishing to the rolling `channel-canary` / `channel-nightly` pre-releases and, when the repository variable `CHANNELS_NPM_PUBLISH` is `true`, to npm `@canary` / `@nightly` (docs/BRANCHING.md).
 - Release candidates stay tag-driven: `vX.Y.Z-rc.N` on `main`, npm `@next` once `publish.yml` stages one and a maintainer approves it. No rc has reached npm so far (`v1.0.0-rc.1`…`rc.5` are GitHub pre-releases only). Run the extended soak on the rc before tagging stable.
