@@ -6706,7 +6706,9 @@ mod reclaim {
     }
 
     /// Write `bytes` onto the client's CONNECT stream and relay them to the
-    /// server, with bounded rounds.
+    /// server on a virtual clock: every round advances time by 1 ms and fires
+    /// both endpoints' timers, so QUIC pacing can never leave data unsent
+    /// because the wall clock did not move. Bounded rounds.
     fn send_on_connect_stream(
         client: &mut WtEndpoint,
         server: &mut WtEndpoint,
@@ -6715,8 +6717,12 @@ mod reclaim {
     ) {
         let ch = client.id_to_handle[&cid];
         let connect = client.sessions[&ch].connect_stream.unwrap();
+        let mut now = Instant::now();
+        let step = std::time::Duration::from_millis(1);
         let mut off = 0;
-        for _ in 0..4000 {
+        let mut quiet_rounds = 0;
+        for _ in 0..8000 {
+            now += step;
             if off < bytes.len() {
                 let Some(conn) = client.conns.get_mut(&ch) else {
                     return; // the connection was torn down; callers assert on events
@@ -6725,9 +6731,23 @@ mod reclaim {
                     off += n;
                 }
             }
-            let a = relay_client_to_server(client, server);
-            let b = relay_server_to_client(server, client);
-            if off >= bytes.len() && !a && !b {
+            client.handle_timeout(now);
+            server.handle_timeout(now);
+            let mut moved = false;
+            let mut to_server = Vec::new();
+            client.poll_transmits(now, &mut to_server);
+            moved |= !to_server.is_empty();
+            for (p, _dest) in to_server {
+                server.recv(now, CADDR.parse().unwrap(), &p);
+            }
+            let mut to_client = Vec::new();
+            server.poll_transmits(now, &mut to_client);
+            moved |= !to_client.is_empty();
+            for (p, _dest) in to_client {
+                client.recv(now, SADDR.parse().unwrap(), &p);
+            }
+            quiet_rounds = if moved { 0 } else { quiet_rounds + 1 };
+            if off >= bytes.len() && quiet_rounds >= 50 {
                 return;
             }
         }
