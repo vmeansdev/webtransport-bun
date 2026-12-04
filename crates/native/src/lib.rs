@@ -1909,6 +1909,17 @@ pub(crate) fn spawn_wtransport_server(
                                                                 }
                                                             }
                                                             }
+                                                            // Permit first: a full channel must never leave bytes reserved,
+                                                            // and awaiting it would keep this task (and the session's
+                                                            // counters) alive after the peer closes.
+                                                            let permit = match crate::session::reserve_datagram_permit(&dgram_tx) {
+                                                                crate::session::DatagramPermit::Queued(permit) => permit,
+                                                                crate::session::DatagramPermit::Dropped => {
+                                                                    m_dgram.record_datagram_drop(crate::server_metrics::DatagramDropReason::QueueSession);
+                                                                    continue;
+                                                                }
+                                                                crate::session::DatagramPermit::Closed => break,
+                                                            };
                                                             let sz = dgram.len() as u64;
                                                             match m_dgram.try_reserve_queued_bytes_with_session(
                                                                 &sm_dgram.queued_bytes,
@@ -1933,11 +1944,7 @@ pub(crate) fn spawn_wtransport_server(
                                                                 sz,
                                                             );
                                                             let slot = reservation.into_transport_slot(dgram);
-                                                            // On send failure the slot is dropped here, releasing
-                                                            // its reservation via Drop — no manual release needed.
-                                                            if dgram_tx.send(slot).await.is_err() {
-                                                                break;
-                                                            }
+                                                            permit.send(slot);
                                                         }
                                                         close_err = conn_dgram.closed() => {
                                                             let (close_code, close_reason) =

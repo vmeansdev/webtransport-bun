@@ -22,6 +22,29 @@ pub(crate) struct StreamCapacityView {
     pub notify: Arc<Notify>,
 }
 
+/// Outcome of asking the JS-facing datagram channel for room.
+pub(crate) enum DatagramPermit<'a, T> {
+    /// A slot is reserved; sending through the permit cannot block or fail.
+    Queued(tokio::sync::mpsc::Permit<'a, T>),
+    /// The channel is full: the datagram must be dropped, never awaited on.
+    Dropped,
+    /// The receiving side is gone: the forwarder should stop.
+    Closed,
+}
+
+/// Takes a channel slot without waiting. A forwarder that awaited a full
+/// channel would outlive its connection whenever the app never reads
+/// datagrams, so overflow is dropped instead (SPEC "Incoming datagram delivery").
+pub(crate) fn reserve_datagram_permit<T>(
+    tx: &tokio::sync::mpsc::Sender<T>,
+) -> DatagramPermit<'_, T> {
+    match tx.try_reserve() {
+        Ok(permit) => DatagramPermit::Queued(permit),
+        Err(tokio::sync::mpsc::error::TrySendError::Full(())) => DatagramPermit::Dropped,
+        Err(tokio::sync::mpsc::error::TrySendError::Closed(())) => DatagramPermit::Closed,
+    }
+}
+
 /// Pure capacity predicate used by stream-open waiters.
 #[cfg(test)]
 pub(crate) fn stream_kind_has_capacity(
@@ -2685,5 +2708,35 @@ mod tests {
         session_registry::remove(&legacy_id);
         session_registry::remove(&batch_id);
         session_registry::close_session(&session.id, 0, "done");
+    }
+
+    #[test]
+    fn datagram_permit_queues_while_room_remains() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<u8>(1);
+        match reserve_datagram_permit(&tx) {
+            DatagramPermit::Queued(permit) => permit.send(7),
+            _ => panic!("an empty channel must hand out a permit"),
+        }
+        assert_eq!(rx.try_recv().ok(), Some(7));
+    }
+
+    #[test]
+    fn datagram_permit_drops_when_channel_full() {
+        let (tx, _rx) = tokio::sync::mpsc::channel::<u8>(1);
+        tx.try_send(1).expect("fill");
+        assert!(matches!(
+            reserve_datagram_permit(&tx),
+            DatagramPermit::Dropped
+        ));
+    }
+
+    #[test]
+    fn datagram_permit_reports_closed_receiver() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<u8>(1);
+        drop(rx);
+        assert!(matches!(
+            reserve_datagram_permit(&tx),
+            DatagramPermit::Closed
+        ));
     }
 }
