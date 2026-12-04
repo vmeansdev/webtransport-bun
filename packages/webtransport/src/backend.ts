@@ -995,6 +995,15 @@ export class WasmSession {
 		}
 	}
 
+	/**
+	 * @internal Count one inbound datagram dropped above the session (for
+	 * example by the W3C facade's bounded queue) in the manager's
+	 * `datagramsDropped`. Internal-stability: not part of the public contract.
+	 */
+	recordDatagramDropped(): void {
+		this.mgr._recordDatagramDropped();
+	}
+
 	metricsSnapshot(): SessionMetricsSnapshot {
 		return {
 			datagramsIn: this.datagramsInCount,

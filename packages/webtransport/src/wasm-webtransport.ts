@@ -342,13 +342,10 @@ export const DATAGRAM_QUEUE_MAX_BYTES = 256 * 1024;
 
 /**
  * Count a datagram dropped at the facade in the manager's `datagramsDropped`.
- * `WasmSession` exposes no hook for this, so reach the manager structurally;
- * a session without one (a scripted double) simply goes uncounted.
+ * A scripted session double may omit the hook; its drops go uncounted.
  */
 function recordFacadeDatagramDrop(session: WasmSession): void {
-	(
-		session as unknown as { mgr?: { _recordDatagramDropped?: () => void } }
-	).mgr?._recordDatagramDropped?.();
+	session.recordDatagramDropped?.();
 }
 
 function createDatagramReadable(
