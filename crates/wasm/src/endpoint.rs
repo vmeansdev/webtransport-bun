@@ -1973,8 +1973,10 @@ impl WtEndpoint {
         let half_done = &mut self.half_done;
         let rev_index = &mut self.rev_index;
         let stream_reservations = &mut self.stream_reservations;
+        let stream_sessions = &mut self.stream_sessions;
         self.stream_index.retain(|handle, &mut (sh, sid)| {
             if sh == h {
+                stream_sessions.remove(handle);
                 paused.remove(handle);
                 half_done.remove(handle);
                 rev_index.remove(&(sh, sid));

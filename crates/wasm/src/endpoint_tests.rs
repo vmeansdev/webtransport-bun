@@ -6360,6 +6360,7 @@ mod reclaim {
         assert!(ep.handle_to_id.is_empty(), "handle_to_id retained");
         assert!(ep.id_to_handle.is_empty(), "id_to_handle retained");
         assert!(ep.stream_index.is_empty(), "stream_index retained");
+        assert!(ep.stream_sessions.is_empty(), "stream_sessions retained");
     }
 
     /// Server accepts the QUIC connection, then the peer never sends CONNECT.
@@ -6526,5 +6527,26 @@ mod reclaim {
         assert_eq!(server.inner.open_connections(), 0);
         let later = tick(&mut server, t0 + Duration::from_secs(120), 60);
         assert_eq!(later, 0);
+    }
+
+    #[test]
+    fn teardown_removes_stream_sessions_on_both_sides() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        for _ in 0..20 {
+            let s = client.open_stream(cid, 0, true);
+            assert!(s > 0);
+            client.stream_write(s as u32, b"x");
+        }
+        pump(&mut client, &mut server, 50);
+        while server.poll_event().is_some() {}
+        assert!(
+            !server.stream_sessions.is_empty(),
+            "streams must be tracked"
+        );
+        client.close_conn(cid, 0, b"", Instant::now());
+        pump(&mut client, &mut server, 50);
+        while server.poll_event().is_some() {}
+        assert!(server.stream_sessions.is_empty(), "server stream_sessions");
+        assert!(client.stream_sessions.is_empty(), "client stream_sessions");
     }
 }
