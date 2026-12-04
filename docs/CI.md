@@ -32,8 +32,8 @@ dedicated `load` job below so shared-runner UDP contention cannot fail the
 six-way matrix.
 
 0. Repository hygiene: `scripts/check-tracked-hygiene.sh` fails if any tracked path is under `.release-evidence/`, `.bench-evidence/`, `.scratch/` or `docs/superpowers/`, or is a `*.jsonl` outside a test-fixture directory (the same check runs in `.githooks/pre-commit`)
-1. Rust quality gates: `cargo fmt --check`, `cargo audit`, `cargo clippy -- -D clippy::all`, `cargo test --workspace`
-2. Build native addon + install deps
+1. Rust quality gates: `cargo fmt --check`, `cargo audit`, `cargo clippy -- -D clippy::all`, `cargo test --workspace`; then the same three for the WASM crate, which is not a workspace member and so is skipped by the workspace steps: `cargo fmt --manifest-path crates/wasm/Cargo.toml --check`, `cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all`, `cargo test --manifest-path crates/wasm/Cargo.toml` (steps "cargo fmt --check (wasm crate)", "cargo clippy (wasm crate)", "cargo test (wasm crate)")
+2. Install deps, then the bounded-wait policy check (`bun scripts/check-bounded-waits.ts`, AGENTS.md rule 8). This step is `continue-on-error: true` while known violations remain; a later phase removes that line. Then build the native addon
 3. Typecheck (`bun run typecheck`)
 4. Unit tests (`bun test packages/`)
 5. Interop — Playwright Chromium (`cd tools/interop && bun run playwright test`)
@@ -77,9 +77,11 @@ Test log hygiene:
    suite (`playwright.wasm.config.ts`) with `INTEROP_EVIDENCE=1`
    (`release-evidence-wasm-interop`).
 
-The `wasm-*.test.ts` files are excluded from the OS matrix above; eight of them
-are not in `test:wasm` either and run only in `coverage.yml` (see
-docs/COMPATIBILITY.md, "CI scope").
+The `wasm-*.test.ts` files are excluded from the OS matrix above; `test:wasm`
+runs every `packages/webtransport/test/wasm-*.test.ts` (a count guard fails the
+script if fewer than 22 exist) plus `webtransport-like.test.ts`, so a new WASM
+test file is picked up without editing the script
+(see docs/COMPATIBILITY.md, "CI scope").
 
 **parity** job — `ubuntu-24.04`
 

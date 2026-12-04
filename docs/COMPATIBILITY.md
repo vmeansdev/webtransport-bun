@@ -38,13 +38,12 @@ has its own environment matrix, orthogonal to the prebuild table above.
 
 **CI scope:** the multi-OS/bun matrix excludes every `wasm-*.test.ts` and
 `webtransport-like.test.ts` by design, so a missing `crates/wasm/pkg` cannot
-skip-green. The ubuntu `wasm` job runs the files `bun run test:wasm` lists
-(14 of them, `webtransport-like.test.ts` included) and
-`wasm-native-interop.test.ts`. The other eight (`wasm-ca-trust`,
-`wasm-create-server`, `wasm-facade-streams`, `wasm-log-events`,
-`wasm-parity-helpers`, `wasm-serve-over-udp-cleanup`,
-`wasm-server-session-parity`, `wasm-session-peer`) run only in the coverage
-workflow's full `bun test packages/`, which builds the wasm package first. See
+skip-green. The ubuntu `wasm` job runs every `wasm-*.test.ts` except
+`wasm-native-interop.test.ts` (via the `packages/webtransport/test/wasm-*.test.ts`
+glob in `bun run test:wasm`, with a count guard of at least 22), plus
+`webtransport-like.test.ts`; `wasm-native-interop.test.ts` runs through
+`bun run test:wasm:interop`. The coverage workflow also runs the full
+`bun test packages/`, which builds the wasm package first. See
 `docs/release-status.json` → `support.scopeLimits`.
 
 | Scenario | Environment | Status |

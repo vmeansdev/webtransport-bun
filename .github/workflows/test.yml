@@ -280,6 +280,13 @@ jobs:
           cargo audit --file crates/wasm/Cargo.lock
       - name: cargo clippy
         run: cargo clippy --workspace -- -D clippy::all
+      - name: cargo fmt --check (wasm crate)
+        # crates/wasm is not a workspace member, so the workspace steps skip it.
+        run: cargo fmt --manifest-path crates/wasm/Cargo.toml --check
+      - name: cargo clippy (wasm crate)
+        run: cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all
+      - name: cargo test (wasm crate)
+        run: cargo test --manifest-path crates/wasm/Cargo.toml
       - name: cargo test
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
         run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace
@@ -290,6 +297,11 @@ jobs:
         run: cargo build -p adversary
       - name: Install deps
         run: bun install --frozen-lockfile
+      - name: Bounded-wait policy (AGENTS.md rule 8)
+        # Non-blocking until the known violations are fixed; a later phase
+        # removes this continue-on-error line.
+        continue-on-error: true
+        run: bun scripts/check-bounded-waits.ts
       - name: Build native addon
         # Must follow `bun install`: build-native.ts resolves the pinned
         # @napi-rs/cli from node_modules, which does not exist before install.
