@@ -904,10 +904,10 @@ pub(crate) fn spawn_wtransport_server(
                 .unwrap_or(wtransport::quinn::VarInt::MAX)
             };
             transport.max_concurrent_bidi_streams(clamp_varint(
-                limits.max_streams_per_session_bidi.saturating_add(16),
+                crate::limits::quinn_stream_cap(limits.max_streams_per_session_bidi),
             ));
             transport.max_concurrent_uni_streams(clamp_varint(
-                limits.max_streams_per_session_uni.saturating_add(16),
+                crate::limits::quinn_stream_cap(limits.max_streams_per_session_uni),
             ));
             memory_policy.apply_flow_control(&mut transport);
             memory_policy.apply_datagram_buffers(&mut transport);

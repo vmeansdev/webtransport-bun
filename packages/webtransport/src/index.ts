@@ -3788,6 +3788,24 @@ const LIMIT_FLOORS: Readonly<Record<string, number>> = Object.freeze({
 	keepAliveIntervalMs: 0,
 });
 
+/**
+ * Largest accepted value of a bounded `limits` field. Stream caps: quinn
+ * allocates per permitted remote stream when a connection is created, so an
+ * unbounded cap costs O(limit) time and memory per connection. Millisecond
+ * options: JS timers take a signed 32-bit delay and fire after 1 ms above it.
+ * Mirrored by the native parser (`crates/native/src/limits.rs`).
+ */
+const MAX_STREAMS_PER_SESSION = 65_536;
+const MAX_TIMER_MS = 2_147_483_647;
+const LIMIT_CEILINGS: Readonly<Record<string, number>> = Object.freeze({
+	maxStreamsPerSessionBidi: MAX_STREAMS_PER_SESSION,
+	maxStreamsPerSessionUni: MAX_STREAMS_PER_SESSION,
+	backpressureTimeoutMs: MAX_TIMER_MS,
+	handshakeTimeoutMs: MAX_TIMER_MS,
+	idleTimeoutMs: MAX_TIMER_MS,
+	keepAliveIntervalMs: MAX_TIMER_MS,
+});
+
 /** Every numeric `limits` field native reads (the windows are checked below). */
 const NUMERIC_LIMIT_KEYS = Object.keys(LIMIT_FLOORS);
 
@@ -3824,6 +3842,9 @@ function validateLimitsShape(
 			const floor = LIMIT_FLOORS[key] ?? 0;
 			if (!Number.isSafeInteger(n) || n < floor)
 				fail(`${field}.${key} must be an integer >= ${floor}, got ${n}`);
+			const ceiling = LIMIT_CEILINGS[key];
+			if (ceiling !== undefined && n > ceiling)
+				fail(`${field}.${key} must be <= ${ceiling}, got ${n}`);
 		} else if (key.endsWith("PerSec")) {
 			if (n < 0) fail(`${field}.${key} must be >= 0, got ${n}`);
 		} else if (!Number.isSafeInteger(n) || n < 0) {

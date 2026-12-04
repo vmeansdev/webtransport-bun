@@ -895,12 +895,12 @@ fn build_quic_transport_config(
         wtransport::quinn::VarInt::from_u64(n.min(wtransport::quinn::VarInt::MAX.into_inner()))
             .unwrap_or(wtransport::quinn::VarInt::MAX)
     };
-    config.max_concurrent_bidi_streams(clamp_varint(
-        limits.max_streams_per_session_bidi.saturating_add(16),
-    ));
-    config.max_concurrent_uni_streams(clamp_varint(
-        limits.max_streams_per_session_uni.saturating_add(16),
-    ));
+    config.max_concurrent_bidi_streams(clamp_varint(crate::limits::quinn_stream_cap(
+        limits.max_streams_per_session_bidi,
+    )));
+    config.max_concurrent_uni_streams(clamp_varint(crate::limits::quinn_stream_cap(
+        limits.max_streams_per_session_uni,
+    )));
     memory_policy.apply_flow_control(&mut config);
     memory_policy.apply_datagram_buffers(&mut config);
     apply_congestion_controller(&mut config, mode);

@@ -70,8 +70,41 @@ const FLOORS: &[(&str, u64)] = &[
     ("keepAliveIntervalMs", 0),
 ];
 
-/// An integer field: absent is `None`, present must be an integer at or above
-/// its floor.
+/// Largest accepted `maxStreamsPerSessionBidi/Uni`. quinn-proto allocates one
+/// map entry per permitted remote stream when a connection is created, so an
+/// unbounded cap costs O(limit) time and memory per connection.
+pub const MAX_STREAMS_PER_SESSION_CEILING: u64 = 65_536;
+
+/// Largest accepted millisecond option: the signed 32-bit delay JS timers take
+/// (a larger one fires after 1 ms).
+pub const MAX_TIMER_MS: u64 = 2_147_483_647;
+
+/// Streams of headroom above the app caps for H3 control/QPACK streams.
+const QUIC_STREAM_HEADROOM: u64 = 16;
+
+/// Largest accepted value of a bounded integer field, `None` when unbounded.
+fn ceiling_of(key: &str) -> Option<u64> {
+    match key {
+        "maxStreamsPerSessionBidi" | "maxStreamsPerSessionUni" => {
+            Some(MAX_STREAMS_PER_SESSION_CEILING)
+        }
+        "backpressureTimeoutMs"
+        | "handshakeTimeoutMs"
+        | "idleTimeoutMs"
+        | "keepAliveIntervalMs" => Some(MAX_TIMER_MS),
+        _ => None,
+    }
+}
+
+/// The concurrent-stream cap handed to quinn for an app-level stream limit:
+/// the limit clamped to the ceiling, plus control-stream headroom. Every quinn
+/// call site goes through this so no path can pass a larger value.
+pub fn quinn_stream_cap(limit: u64) -> u64 {
+    limit.min(MAX_STREAMS_PER_SESSION_CEILING) + QUIC_STREAM_HEADROOM
+}
+
+/// An integer field: absent is `None`, present must be an integer within its
+/// floor and (when bounded) ceiling.
 fn integer_field(
     v: &serde_json::Value,
     key: &str,
@@ -80,11 +113,19 @@ fn integer_field(
     let Some(raw) = v.get(key) else {
         return Ok(None);
     };
-    match raw.as_u64() {
-        Some(n) if n >= floor => Ok(Some(n)),
-        _ => Err(format!(
-            "E_INVALID_ARGUMENT: limits.{key} must be an integer >= {floor}, got {raw}"
+    let n = match raw.as_u64() {
+        Some(n) if n >= floor => n,
+        _ => {
+            return Err(format!(
+                "E_INVALID_ARGUMENT: limits.{key} must be an integer >= {floor}, got {raw}"
+            ));
+        }
+    };
+    match ceiling_of(key) {
+        Some(ceiling) if n > ceiling => Err(format!(
+            "E_INVALID_ARGUMENT: limits.{key} must be <= {ceiling}, got {raw}"
         )),
+        _ => Ok(Some(n)),
     }
 }
 
@@ -211,6 +252,53 @@ mod tests {
         assert_eq!(cloned.idle_timeout_ms, 60_000);
         let debug = format!("{:?}", cloned);
         assert!(debug.contains("max_sessions"));
+    }
+
+    #[test]
+    fn stream_caps_and_timer_options_are_bounded() {
+        for key in ["maxStreamsPerSessionBidi", "maxStreamsPerSessionUni"] {
+            let lim = parse(&format!(r#"{{"{key}": 65536}}"#));
+            assert_eq!(
+                lim.max_streams_per_session_bidi
+                    .max(lim.max_streams_per_session_uni),
+                65_536
+            );
+            for bad in ["65537", "1000000000", "18446744073709551615"] {
+                let err = reject(&format!(r#"{{"{key}": {bad}}}"#));
+                assert!(
+                    err.starts_with(&format!(
+                        "E_INVALID_ARGUMENT: limits.{key} must be <= 65536"
+                    )),
+                    "{key} {bad}: {err}"
+                );
+            }
+        }
+        for key in [
+            "backpressureTimeoutMs",
+            "handshakeTimeoutMs",
+            "idleTimeoutMs",
+            "keepAliveIntervalMs",
+        ] {
+            parse(&format!(r#"{{"{key}": 2147483647}}"#));
+            let err = reject(&format!(r#"{{"{key}": 2147483648}}"#));
+            assert!(
+                err.starts_with(&format!(
+                    "E_INVALID_ARGUMENT: limits.{key} must be <= 2147483647"
+                )),
+                "{key}: {err}"
+            );
+        }
+        // Unbounded fields stay unbounded.
+        parse(r#"{"maxStreamsGlobal": 1000000000000}"#);
+    }
+
+    #[test]
+    fn quinn_stream_cap_clamps_and_adds_headroom() {
+        assert_eq!(quinn_stream_cap(0), 16);
+        assert_eq!(quinn_stream_cap(200), 216);
+        assert_eq!(quinn_stream_cap(65_536), 65_552);
+        assert_eq!(quinn_stream_cap(65_537), 65_552);
+        assert_eq!(quinn_stream_cap(u64::MAX), 65_552);
     }
 
     #[test]
