@@ -4162,7 +4162,9 @@ fn dynamic_qpack_wasm_to_wasm_session_and_peer_ici_krc() {
     let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
     server.set_qpack_settings(settings);
     client.set_qpack_settings(settings);
-    let _cid = client.connect("localhost") as u32;
+    server.set_wt_max_sessions(2);
+    client.set_wt_max_sessions(2);
+    let cid = client.connect("localhost") as u32;
 
     let mut server_est = false;
     let mut client_est = false;
@@ -4187,6 +4189,10 @@ fn dynamic_qpack_wasm_to_wasm_session_and_peer_ici_krc() {
         server_est && client_est,
         "dynamic QPACK session must establish"
     );
+
+    // The first CONNECT goes out before the peer's SETTINGS, so it is literal;
+    // a second session is the first request the client can index.
+    assert!(client.open_wt_session(cid) >= 0);
 
     // Flush decoder-stream ICI / section-acks so KRC can advance.
     for _ in 0..64 {
@@ -7646,5 +7652,165 @@ mod session_lifecycle {
         assert!(!idle_deadline_expired(true, 1, due, now));
         // Before the handshake finished the CONNECT deadline rules instead.
         assert!(!idle_deadline_expired(false, 0, due, now));
+    }
+}
+
+/// The encoder is sized from the peer's SETTINGS, never from the local policy.
+mod qpack_peer_settings {
+    use super::*;
+
+    const QPACK_ENCODER_STREAM_ERROR: u32 = 0x201;
+
+    fn dynamic(capacity: u64, blocked: u64) -> h3::QpackLocalSettings {
+        h3::QpackLocalSettings {
+            max_table_capacity: capacity,
+            max_blocked_streams: blocked,
+        }
+    }
+
+    /// Pump both directions until quiet, returning every event each side saw.
+    fn run(client: &mut WtEndpoint, server: &mut WtEndpoint) -> (Vec<WtEvent>, Vec<WtEvent>) {
+        let mut cev = Vec::new();
+        let mut sev = Vec::new();
+        for _ in 0..400 {
+            let moved =
+                relay_client_to_server(client, server) | relay_server_to_client(server, client);
+            while let Some(ev) = client.poll_event() {
+                cev.push(ev);
+            }
+            while let Some(ev) = server.poll_event() {
+                sev.push(ev);
+            }
+            if !moved {
+                let now = Instant::now();
+                client.handle_timeout(now);
+                server.handle_timeout(now);
+                if !relay_client_to_server(client, server)
+                    && !relay_server_to_client(server, client)
+                {
+                    break;
+                }
+            }
+        }
+        (cev, sev)
+    }
+
+    fn established(events: &[WtEvent]) -> bool {
+        events
+            .iter()
+            .any(|e| matches!(e, WtEvent::SessionEstablished { .. }))
+    }
+
+    fn closed_codes(events: &[WtEvent]) -> Vec<u32> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                WtEvent::ConnectionClosed { code, .. } => Some(*code),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn pair(
+        client_qpack: Option<h3::QpackLocalSettings>,
+        server_qpack: Option<h3::QpackLocalSettings>,
+    ) -> (WtEndpoint, WtEndpoint, u32) {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+        let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+        server.set_wt_max_sessions(4);
+        client.set_wt_max_sessions(4);
+        if let Some(s) = client_qpack {
+            client.set_qpack_settings(s);
+        }
+        if let Some(s) = server_qpack {
+            server.set_qpack_settings(s);
+        }
+        let cid = client.connect("localhost") as u32;
+        (client, server, cid)
+    }
+
+    fn enc(ep: &WtEndpoint) -> &h3::QpackEncoder {
+        &ep.sessions.values().next().expect("session").qpack_encoder
+    }
+
+    #[test]
+    fn dynamic_client_against_a_static_only_server_never_emits_encoder_instructions() {
+        let (mut client, mut server, _cid) = pair(Some(dynamic(4096, 16)), None);
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev), "{cev:?} {sev:?}");
+        assert!(!closed_codes(&cev).contains(&QPACK_ENCODER_STREAM_ERROR));
+        assert!(!closed_codes(&sev).contains(&QPACK_ENCODER_STREAM_ERROR));
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        assert_eq!(enc(&client).table().insert_count(), 0);
+        assert_eq!(enc(&client).table().capacity(), 0);
+    }
+
+    #[test]
+    fn static_client_against_a_dynamic_server_never_emits_encoder_instructions() {
+        let (mut client, mut server, _cid) = pair(None, Some(dynamic(4096, 16)));
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev), "{cev:?} {sev:?}");
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        assert_eq!(enc(&server).table().insert_count(), 0);
+        assert_eq!(enc(&server).table().capacity(), 0);
+    }
+
+    #[test]
+    fn dynamic_peers_with_different_capacities_use_the_smaller_and_reuse_entries() {
+        let (mut client, mut server, cid) = pair(Some(dynamic(4096, 16)), Some(dynamic(1024, 16)));
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev));
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        assert_eq!(enc(&client).table().max_capacity(), 1024);
+        assert_eq!(enc(&server).table().max_capacity(), 1024);
+        assert_eq!(
+            enc(&client).table().insert_count(),
+            0,
+            "first CONNECT is literal"
+        );
+
+        // The second session is the first the client may index; the third reuses it.
+        assert!(client.open_wt_session(cid) >= 0);
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev), "{cev:?} {sev:?}");
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        let inserts = enc(&client).table().insert_count();
+        assert!(inserts > 0, "the client must use the dynamic table");
+        assert!(enc(&client).known_received_count() > 0);
+
+        assert!(client.open_wt_session(cid) >= 0);
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev), "{cev:?} {sev:?}");
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        assert_eq!(
+            enc(&client).table().insert_count(),
+            inserts,
+            "the second CONNECT must reuse acknowledged entries"
+        );
+    }
+
+    #[test]
+    fn a_peer_allowing_no_blocked_streams_never_sees_an_unacknowledged_reference() {
+        let (mut client, mut server, cid) = pair(Some(dynamic(4096, 16)), Some(dynamic(4096, 0)));
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev));
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        let s = client.sessions.values().next().unwrap();
+        assert_eq!(enc(&client).table().insert_count(), 0);
+        assert!(s.pending_section_ric.is_empty());
+
+        assert!(client.open_wt_session(cid) >= 0);
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev));
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        assert!(client
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .pending_section_ric
+            .is_empty());
     }
 }

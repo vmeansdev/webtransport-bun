@@ -1334,7 +1334,7 @@ impl WtEndpoint {
         let enc_cap = usize::try_from(self.qpack_settings.max_table_capacity).unwrap_or(0);
         let mut session = Session {
             qpack_decoder: h3::QpackDecoder::new(&self.qpack_settings),
-            qpack_encoder: h3::QpackEncoder::new(enc_cap),
+            qpack_encoder: h3::QpackEncoder::awaiting_peer(enc_cap),
             ..Session::default()
         };
         authority.clone_into(&mut session.authority);
@@ -1788,7 +1788,7 @@ impl WtEndpoint {
                                 .unwrap_or(0);
                             let mut wt_session = Session {
                                 qpack_decoder: h3::QpackDecoder::new(&self.qpack_settings),
-                                qpack_encoder: h3::QpackEncoder::new(enc_cap),
+                                qpack_encoder: h3::QpackEncoder::awaiting_peer(enc_cap),
                                 ..Session::default()
                             };
                             // Bound QUIC-accept → first WT CONNECT: keep-alives
@@ -3286,6 +3286,12 @@ impl WtEndpoint {
                 }
                 if ftype == h3::frame::SETTINGS {
                     if let Some(ps) = h3::parse_settings(&buf[header..total]) {
+                        if s.peer_settings.is_none() {
+                            s.qpack_encoder.apply_peer_settings(
+                                ps.qpack_max_table_capacity,
+                                ps.qpack_blocked_streams,
+                            );
+                        }
                         s.peer_settings = Some(ps);
                     }
                 }

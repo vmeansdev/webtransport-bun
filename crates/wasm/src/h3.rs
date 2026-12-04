@@ -382,20 +382,64 @@ impl Default for QpackDecoder {
 }
 
 /// Encoder-side dynamic table + helpers to emit encoder-stream inserts.
-/// Outbound HEADERS use literals when capacity is 0 (Chromium-safe default).
+/// Outbound HEADERS use literals while the effective capacity is 0 (the RFC 9204
+/// default, and what the endpoint uses until the peer's SETTINGS arrive).
 #[derive(Debug, Clone)]
 pub struct QpackEncoder {
     table: DynamicTable,
     /// Inserts the peer has acknowledged via decoder-stream ICI / section acks.
     known_received_count: u64,
+    /// Our own policy ceiling for the table (the locally configured capacity).
+    local_max_capacity: usize,
+    /// The peer's SETTINGS_QPACK_MAX_TABLE_CAPACITY: the decoder's real maximum,
+    /// from which Required Insert Count is encoded (RFC 9204 §4.5.1.1).
+    peer_max_capacity: usize,
+    /// The peer's SETTINGS_QPACK_BLOCKED_STREAMS.
+    peer_blocked_streams: u64,
+    /// Required Insert Counts of sent sections that may still be blocked at the
+    /// peer's decoder (RIC above the Known Received Count when sent).
+    blocking_rics: Vec<u64>,
 }
 
 impl QpackEncoder {
+    /// An encoder whose peer is assumed to accept `max_capacity` and any number
+    /// of blocked streams. The endpoint uses [`Self::awaiting_peer`] instead.
     pub fn new(max_capacity: usize) -> Self {
         Self {
             table: DynamicTable::new(max_capacity),
             known_received_count: 0,
+            local_max_capacity: max_capacity,
+            peer_max_capacity: max_capacity,
+            peer_blocked_streams: u64::MAX,
+            blocking_rics: Vec::new(),
         }
+    }
+
+    /// An encoder that stays literal-only until [`Self::apply_peer_settings`]
+    /// has seen the peer's SETTINGS; `local_max_capacity` is our policy ceiling.
+    pub fn awaiting_peer(local_max_capacity: usize) -> Self {
+        Self {
+            table: DynamicTable::new(0),
+            known_received_count: 0,
+            local_max_capacity,
+            peer_max_capacity: 0,
+            peer_blocked_streams: 0,
+            blocking_rics: Vec::new(),
+        }
+    }
+
+    /// Size the encoder from the peer's SETTINGS (RFC 9204 §3.2.3): the usable
+    /// capacity is `min(local policy, peer maximum)`. Call once, before any insert.
+    pub fn apply_peer_settings(&mut self, peer_capacity: u64, peer_blocked_streams: u64) {
+        if self.table.insert_count() != 0 {
+            return;
+        }
+        let peer = usize::try_from(peer_capacity).unwrap_or(usize::MAX);
+        let effective = self.local_max_capacity.min(peer);
+        // No entry is smaller than 32 bytes, so a smaller table cannot be used.
+        self.table.max_capacity = if effective < 32 { 0 } else { effective };
+        self.peer_max_capacity = peer;
+        self.peer_blocked_streams = peer_blocked_streams;
     }
 
     pub fn disabled() -> Self {
@@ -416,6 +460,7 @@ impl QpackEncoder {
         if self.known_received_count > self.table.insert_count() {
             self.known_received_count = self.table.insert_count();
         }
+        self.prune_blocking();
     }
 
     /// Peer Section Acknowledgement: raise KRC to at least `ric`.
@@ -423,6 +468,17 @@ impl QpackEncoder {
         if ric > self.known_received_count {
             self.known_received_count = ric.min(self.table.insert_count());
         }
+        self.prune_blocking();
+    }
+
+    fn prune_blocking(&mut self) {
+        let krc = self.known_received_count;
+        self.blocking_rics.retain(|ric| *ric > krc);
+    }
+
+    /// May one more section reference an insert the peer has not acknowledged?
+    fn may_block_another_stream(&self) -> bool {
+        (self.blocking_rics.len() as u64) < self.peer_blocked_streams
     }
 
     /// Emit a Set Dynamic Table Capacity instruction and apply it locally.
@@ -480,7 +536,7 @@ impl QpackEncoder {
         let ric = insert_count;
         let base = insert_count;
         let mut out = Vec::new();
-        encode_field_section_prefix(ric, base, self.table.max_capacity(), &mut out)?;
+        encode_field_section_prefix(ric, base, self.peer_max_capacity, &mut out)?;
         // Indexed Field Line, dynamic (T=0), relative index 0 → abs = Base.
         qpack_int(0x80, 6, 0, &mut out);
         Some(out)
@@ -511,29 +567,28 @@ pub struct EncodedHeaders {
     pub ric: u64,
 }
 
-/// Ensure capacity + insert `name`/`value` if missing; append encoder-stream bytes.
-fn ensure_dynamic_entry(
-    encoder: &mut QpackEncoder,
-    name: &str,
-    value: &str,
-    encoder_stream: &mut Vec<u8>,
-) -> Result<u64, QpackError> {
-    if let Some(abs) = encoder.find_absolute(name, value) {
-        return Ok(abs);
-    }
-    encoder_stream.extend(encoder.insert_literal_instruction(name, value)?);
-    Ok(encoder.table.insert_count())
+/// Where one field of an outgoing section comes from.
+enum FieldSource {
+    Dynamic(u64),
+    Literal,
 }
 
-/// Build CONNECT request HEADERS, using the dynamic table when capacity > 0.
-pub fn encode_connect_request_with(
+/// Encode `fields` as one HEADERS frame, indexing them into the dynamic table
+/// where the peer's SETTINGS and acknowledgements allow it. `literal_frame` is
+/// the plain HEADERS frame used while the table is unusable (capacity 0).
+///
+/// An entry the peer has not acknowledged (index above the Known Received Count)
+/// is referenced, or inserted for this section, only while the peer's blocked
+/// streams budget has room (RFC 9204 §2.1.2); otherwise the field goes out as a
+/// literal. On `Err` the encoder is left unchanged.
+fn encode_section_with(
     encoder: &mut QpackEncoder,
-    authority: &str,
-    path: &str,
+    fields: &[(&str, &str)],
+    literal_frame: impl FnOnce() -> Vec<u8>,
 ) -> Result<EncodedHeaders, QpackError> {
     if encoder.table.max_capacity() == 0 {
         return Ok(EncodedHeaders {
-            headers_frame: encode_connect_request(authority, path),
+            headers_frame: literal_frame(),
             encoder_stream: Vec::new(),
             ric: 0,
         });
@@ -542,81 +597,88 @@ pub fn encode_connect_request_with(
     // inserts in the live encoder (literal fallback would desync the peer).
     let mut scratch = encoder.clone();
     let mut encoder_stream = Vec::new();
-    if scratch.table.insert_count() == 0 {
+    if scratch.table.capacity() == 0 {
         encoder_stream.extend(scratch.set_capacity_instruction(scratch.table.max_capacity())?);
     }
-    let method = ensure_dynamic_entry(&mut scratch, ":method", "CONNECT", &mut encoder_stream)?;
-    let protocol = ensure_dynamic_entry(
-        &mut scratch,
-        ":protocol",
-        "webtransport",
-        &mut encoder_stream,
-    )?;
-    let scheme = ensure_dynamic_entry(&mut scratch, ":scheme", "https", &mut encoder_stream)?;
-    let auth = ensure_dynamic_entry(&mut scratch, ":authority", authority, &mut encoder_stream)?;
-    let path_abs = ensure_dynamic_entry(&mut scratch, ":path", path, &mut encoder_stream)?;
-
-    let insert_count = scratch.table.insert_count();
-    let ric = insert_count;
-    let base = insert_count;
-    let mut fields = Vec::new();
-    encode_field_section_prefix(ric, base, scratch.table.max_capacity(), &mut fields)
+    let may_block = scratch.may_block_another_stream();
+    let mut sources = Vec::with_capacity(fields.len());
+    for (name, value) in fields {
+        let source = match scratch.find_absolute(name, value) {
+            Some(abs) if abs <= scratch.known_received_count || may_block => {
+                FieldSource::Dynamic(abs)
+            }
+            Some(_) => FieldSource::Literal,
+            None if may_block => {
+                encoder_stream.extend(scratch.insert_literal_instruction(name, value)?);
+                FieldSource::Dynamic(scratch.table.insert_count())
+            }
+            None => FieldSource::Literal,
+        };
+        sources.push(source);
+    }
+    // A later insert may have evicted an entry an earlier field points at.
+    let mut ric = 0;
+    for source in &sources {
+        if let FieldSource::Dynamic(abs) = source {
+            if scratch.table.get_absolute(*abs).is_none() {
+                return Err(QpackError::Invalid);
+            }
+            ric = ric.max(*abs);
+        }
+    }
+    let base = if ric == 0 {
+        0
+    } else {
+        scratch.table.insert_count()
+    };
+    let mut out = Vec::new();
+    encode_field_section_prefix(ric, base, scratch.peer_max_capacity, &mut out)
         .ok_or(QpackError::Invalid)?;
-    scratch
-        .encode_dynamic_indexed(method, base, &mut fields)
-        .ok_or(QpackError::Invalid)?;
-    scratch
-        .encode_dynamic_indexed(protocol, base, &mut fields)
-        .ok_or(QpackError::Invalid)?;
-    scratch
-        .encode_dynamic_indexed(scheme, base, &mut fields)
-        .ok_or(QpackError::Invalid)?;
-    scratch
-        .encode_dynamic_indexed(auth, base, &mut fields)
-        .ok_or(QpackError::Invalid)?;
-    scratch
-        .encode_dynamic_indexed(path_abs, base, &mut fields)
-        .ok_or(QpackError::Invalid)?;
+    for ((name, value), source) in fields.iter().zip(&sources) {
+        match source {
+            FieldSource::Dynamic(abs) => scratch
+                .encode_dynamic_indexed(*abs, base, &mut out)
+                .ok_or(QpackError::Invalid)?,
+            FieldSource::Literal => qpack_literal(name, value, &mut out),
+        }
+    }
+    if ric > scratch.known_received_count {
+        scratch.blocking_rics.push(ric);
+    }
     *encoder = scratch;
     Ok(EncodedHeaders {
-        headers_frame: frame_wrap(frame::HEADERS, &fields),
+        headers_frame: frame_wrap(frame::HEADERS, &out),
         encoder_stream,
         ric,
     })
 }
 
-/// Build a `:status` response, using the dynamic table when capacity > 0.
+/// Build CONNECT request HEADERS, using the dynamic table when the peer allows.
+pub fn encode_connect_request_with(
+    encoder: &mut QpackEncoder,
+    authority: &str,
+    path: &str,
+) -> Result<EncodedHeaders, QpackError> {
+    encode_section_with(
+        encoder,
+        &[
+            (":method", "CONNECT"),
+            (":protocol", "webtransport"),
+            (":scheme", "https"),
+            (":authority", authority),
+            (":path", path),
+        ],
+        || encode_connect_request(authority, path),
+    )
+}
+
+/// Build a `:status` response, using the dynamic table when the peer allows.
 pub fn encode_status_response_with(
     encoder: &mut QpackEncoder,
     status: &str,
 ) -> Result<EncodedHeaders, QpackError> {
-    if encoder.table.max_capacity() == 0 {
-        return Ok(EncodedHeaders {
-            headers_frame: encode_status_response(status),
-            encoder_stream: Vec::new(),
-            ric: 0,
-        });
-    }
-    let mut scratch = encoder.clone();
-    let mut encoder_stream = Vec::new();
-    if scratch.table.insert_count() == 0 {
-        encoder_stream.extend(scratch.set_capacity_instruction(scratch.table.max_capacity())?);
-    }
-    let status_abs = ensure_dynamic_entry(&mut scratch, ":status", status, &mut encoder_stream)?;
-    let insert_count = scratch.table.insert_count();
-    let ric = insert_count;
-    let base = insert_count;
-    let mut fields = Vec::new();
-    encode_field_section_prefix(ric, base, scratch.table.max_capacity(), &mut fields)
-        .ok_or(QpackError::Invalid)?;
-    scratch
-        .encode_dynamic_indexed(status_abs, base, &mut fields)
-        .ok_or(QpackError::Invalid)?;
-    *encoder = scratch;
-    Ok(EncodedHeaders {
-        headers_frame: frame_wrap(frame::HEADERS, &fields),
-        encoder_stream,
-        ric,
+    encode_section_with(encoder, &[(":status", status)], || {
+        encode_status_response(status)
     })
 }
 
@@ -1546,6 +1608,79 @@ mod tests {
         assert!(hdrs
             .iter()
             .any(|(n, v)| n == ":protocol" && v == "webtransport"));
+    }
+
+    #[test]
+    fn encoder_awaiting_the_peer_stays_literal_until_settings_arrive() {
+        let mut enc = QpackEncoder::awaiting_peer(4096);
+        let encoded = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+        assert_eq!(encoded.ric, 0);
+        assert!(encoded.encoder_stream.is_empty());
+        assert_eq!(enc.table().insert_count(), 0);
+    }
+
+    #[test]
+    fn peer_settings_cap_the_encoder_at_the_smaller_capacity() {
+        let mut enc = QpackEncoder::awaiting_peer(4096);
+        enc.apply_peer_settings(1024, 16);
+        assert_eq!(enc.table().max_capacity(), 1024);
+        let mut enc = QpackEncoder::awaiting_peer(512);
+        enc.apply_peer_settings(4096, 16);
+        assert_eq!(enc.table().max_capacity(), 512);
+        // A peer that advertises nothing (the RFC default) keeps us literal.
+        let mut enc = QpackEncoder::awaiting_peer(4096);
+        enc.apply_peer_settings(0, 16);
+        let encoded = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+        assert_eq!((encoded.ric, encoded.encoder_stream.len()), (0, 0));
+    }
+
+    #[test]
+    fn required_insert_count_is_encoded_against_the_peer_maximum() {
+        let mut enc = QpackEncoder::awaiting_peer(4096);
+        enc.apply_peer_settings(1024, 16);
+        let encoded = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+        // The decoder advertised 1024, so it decodes with MaxEntries 32.
+        let mut dec = QpackDecoder::new(&QpackLocalSettings {
+            max_table_capacity: 1024,
+            max_blocked_streams: 16,
+        });
+        feed_encoder_stream(&mut dec, &encoded.encoder_stream).unwrap();
+        let (_, n0) = varint::decode(&encoded.headers_frame).unwrap();
+        let (len, n1) = varint::decode(&encoded.headers_frame[n0..]).unwrap();
+        let section = &encoded.headers_frame[n0 + n1..n0 + n1 + len as usize];
+        let (headers, ric) = decode_field_section(section, &dec).unwrap();
+        assert_eq!(ric, encoded.ric);
+        assert_eq!(headers.len(), 5);
+    }
+
+    #[test]
+    fn blocked_streams_budget_limits_references_to_unacknowledged_entries() {
+        let mut enc = QpackEncoder::awaiting_peer(4096);
+        enc.apply_peer_settings(4096, 1);
+        let first = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+        assert!(first.ric > 0, "one blocked stream is allowed");
+        let inserts = enc.table().insert_count();
+        // The budget is spent until the peer acknowledges: literals only.
+        let second = encode_connect_request_with(&mut enc, "other", "/x").unwrap();
+        assert_eq!(second.ric, 0);
+        assert!(second.encoder_stream.is_empty());
+        assert_eq!(enc.table().insert_count(), inserts);
+        enc.note_peer_ici(inserts);
+        let third = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+        assert!(third.ric > 0 && third.ric <= inserts);
+        assert!(
+            third.encoder_stream.is_empty(),
+            "acknowledged entries are reused"
+        );
+    }
+
+    #[test]
+    fn zero_blocked_streams_allow_only_acknowledged_references() {
+        let mut enc = QpackEncoder::awaiting_peer(4096);
+        enc.apply_peer_settings(4096, 0);
+        let encoded = encode_connect_request_with(&mut enc, "localhost", "/").unwrap();
+        assert_eq!(encoded.ric, 0);
+        assert_eq!(enc.table().insert_count(), 0);
     }
 
     #[test]
