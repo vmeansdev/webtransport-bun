@@ -11,6 +11,7 @@ import type { StreamSinkHandle, StreamSinkOptions } from "../src/sink.js";
 import { SinkReader, type SinkRecord } from "../src/sink-reader.js";
 import { openWasmReadSink, type WasmSinkStream } from "../src/wasm-sink.js";
 import { WasmWebTransport } from "../src/wasm-webtransport.js";
+import { nextWithTimeout, readWithTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 const wasm = wasmAvailable
@@ -43,25 +44,29 @@ function readerFor(handle: StreamSinkHandle): SinkReader {
 	return new SinkReader(handle.descriptor, handle.buffer, { copy: true });
 }
 
-/** Poll the ring without blocking; every wait is bounded by `deadlineMs`. */
+/** Drain the ring through its async iterator; every wait is bounded. */
 async function collect(
 	reader: SinkReader,
 	perRecordSleepMs: number,
 	deadlineMs = OVERALL_DEADLINE_MS,
 ): Promise<{ records: SinkRecord[]; ended: boolean }> {
 	const records: SinkRecord[] = [];
+	const iterator = reader[Symbol.asyncIterator]();
 	const deadline = Date.now() + deadlineMs;
 	while (Date.now() < deadline) {
-		const record = reader.next(0);
-		if (record) {
-			records.push(record);
-			if (reader.state === "ended") return { records, ended: true };
-			if (perRecordSleepMs > 0) await Bun.sleep(perRecordSleepMs);
-		} else if (reader.state === "ended") {
-			return { records, ended: true };
-		} else {
-			await Bun.sleep(2);
+		let step: IteratorResult<SinkRecord>;
+		try {
+			step = await nextWithTimeout(
+				iterator,
+				Math.max(1, deadline - Date.now()),
+				"sink record",
+			);
+		} catch {
+			return { records, ended: false };
 		}
+		if (step.done) return { records, ended: true };
+		records.push(step.value);
+		if (perRecordSleepMs > 0) await Bun.sleep(perRecordSleepMs);
 	}
 	return { records, ended: false };
 }
@@ -119,11 +124,8 @@ async function withPair<T>(
 				stream.finish();
 			},
 			async nextIncoming() {
-				const got = await Promise.race([
-					incoming.read(),
-					Bun.sleep(5000).then(() => null),
-				]);
-				if (!got || got.done) throw new Error("no incoming stream");
+				const got = await readWithTimeout(incoming, 5000, "incoming stream");
+				if (got.done) throw new Error("no incoming stream");
 				return got.value;
 			},
 		});
