@@ -7096,4 +7096,58 @@ mod session_lifecycle {
         assert!(!client.close_wt_session(cid, sid, 0, b""));
         assert!(drain(&mut client).is_empty());
     }
+
+    /// Open a secondary session from the client and settle the handshake.
+    /// Returns (session id, server-side connection id).
+    fn open_session(client: &mut WtEndpoint, server: &mut WtEndpoint, cid: u32) -> (u64, u32) {
+        let sid = client.open_wt_session(cid);
+        assert!(sid > 0, "open_wt_session: {:?}", client.take_last_error());
+        pump(client, server, 40);
+        let established = drain(client)
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::SessionEstablished { session_id, .. } if *session_id == sid as u64));
+        assert!(established, "client session {sid} established");
+        let sconn = drain(server)
+            .into_iter()
+            .find_map(|ev| match ev {
+                WtEvent::SessionEstablished { conn, session_id } if session_id == sid as u64 => {
+                    Some(conn)
+                }
+                _ => None,
+            })
+            .expect("server accepted the session");
+        (sid as u64, sconn)
+    }
+
+    /// The first session is closed so the connection carries no session between
+    /// cycles: every later session reuses it, and each one leaves its CONNECT
+    /// stream behind unless the engine releases it.
+    #[test]
+    fn client_closed_sessions_return_their_bidi_stream_credit() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let first = primary_id(&client);
+        assert!(client.close_wt_session(cid, first, 0, b""));
+        pump(&mut client, &mut server, 40);
+        drain(&mut client);
+        drain(&mut server);
+
+        for cycle in 0..200 {
+            let sid = client.open_wt_session(cid);
+            assert!(
+                sid > 0,
+                "cycle {cycle}: open_wt_session failed: {:?}",
+                client.take_last_error()
+            );
+            pump(&mut client, &mut server, 40);
+            let established = drain(&mut client)
+                .iter()
+                .any(|ev| matches!(ev, WtEvent::SessionEstablished { .. }));
+            assert!(established, "cycle {cycle}: session established");
+            drain(&mut server);
+            assert!(client.close_wt_session(cid, sid as u64, 0, b""));
+            pump(&mut client, &mut server, 40);
+            drain(&mut client);
+            drain(&mut server);
+        }
+    }
 }

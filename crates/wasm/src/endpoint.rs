@@ -2790,6 +2790,9 @@ impl WtEndpoint {
                             .recv_stream(sid)
                             .stop(VarInt::from_u32(H3_MESSAGE_ERROR));
                     }
+                    if let Some(s) = self.sessions.get_mut(&h) {
+                        s.pending_out.remove(&sid);
+                    }
                     self.set_last_error("E_PROTOCOL: malformed WebTransport capsule");
                     self.end_wt_session(h, sid, H3_MESSAGE_ERROR, String::new());
                     return;
@@ -2823,8 +2826,21 @@ impl WtEndpoint {
         if !live {
             return;
         }
+        self.release_connect_stream(h, sid);
         self.reset_session_streams(h, conn, u64::from(sid));
         self.push_session_closed(conn, u64::from(sid), code, reason);
+    }
+
+    /// Release both local halves of an ended session's CONNECT stream: FIN our
+    /// send half behind anything still queued, and STOP_SENDING the peer's.
+    /// A bidirectional stream only returns its stream credit once both halves
+    /// are done, so leaving either open makes every ended session on a pooled
+    /// connection permanently consume one of the peer's stream slots.
+    fn release_connect_stream(&mut self, h: ConnectionHandle, sid: StreamId) {
+        self.finish_protocol(h, sid);
+        if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.recv_stream(sid).stop(VarInt::from_u32(0));
+        }
     }
 
     /// The primary CONNECT will never be answered — a non-2xx response, a peer
