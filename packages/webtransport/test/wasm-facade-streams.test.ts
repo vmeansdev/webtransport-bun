@@ -130,6 +130,7 @@ function scriptedSession(
 	let onDatagram:
 		| ((data: Uint8Array, res?: WasmPayloadReservation) => void)
 		| null = null;
+	let retainsReservation = false;
 	let resolveClosed!: (info: { code?: number; reason?: string }) => void;
 	const closed = new Promise<{ code?: number; reason?: string }>((resolve) => {
 		resolveClosed = resolve;
@@ -149,8 +150,12 @@ function scriptedSession(
 		get isClosingOrClosed() {
 			return closing;
 		},
-		onDatagram(cb: typeof onDatagram) {
+		onDatagram(
+			cb: typeof onDatagram,
+			options?: { retainReservation?: boolean },
+		) {
 			onDatagram = cb;
+			retainsReservation = options?.retainReservation === true;
 		},
 		onIncomingStream(cb: typeof onIncoming) {
 			onIncoming = cb;
@@ -193,7 +198,13 @@ function scriptedSession(
 			onIncoming?.(stream);
 		},
 		pushDatagram(data, res) {
-			onDatagram?.(data, res);
+			// Like the real session: a subscriber that did not ask to retain the
+			// reservation has it released as soon as the callback returns.
+			try {
+				onDatagram?.(data, res);
+			} finally {
+				if (!retainsReservation) res?.release();
+			}
 		},
 		closeInfo,
 		sent,
@@ -598,11 +609,27 @@ describe("wasm facade datagram readable cancel", () => {
 		const facade = new WasmWebTransport(scripted.session);
 
 		const retained = reservation(2);
+		const unread = reservation(2);
+		// Before the first read nothing is retained: the facade has not
+		// subscribed, so the datagram is released on arrival.
+		scripted.pushDatagram(new Uint8Array([9, 9]), unread);
+		expect(unread.released).toBe(true);
+
+		const reader = facade.datagrams.readable.getReader();
+		const firstRead = reader.read();
+		// The stream machinery calls pull on a microtask after read().
+		await Bun.sleep(1);
+		scripted.pushDatagram(new Uint8Array([1]), reservation(1));
+		await readWithin(firstRead, "first datagram read");
 		scripted.pushDatagram(new Uint8Array([1, 2]), retained);
 		expect(retained.released).toBe(false);
 
-		await facade.datagrams.readable.cancel();
+		await reader.cancel();
 		expect(retained.released).toBe(true);
+
+		const late = reservation(2);
+		scripted.pushDatagram(new Uint8Array([3, 4]), late);
+		expect(late.released).toBe(true);
 	});
 
 	test("close(info) forwards the W3C close code and reason to the session", () => {

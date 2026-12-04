@@ -330,6 +330,27 @@ function toBidi(
 	};
 }
 
+/**
+ * Fixed internal bounds of the incoming datagram queue: the fixed equivalent of
+ * W3C `incomingHighWaterMark`, which is not exposed. Both are small next to the
+ * per-session byte budget (2 MiB by default) the queue draws from, so a slow
+ * reader can never pin the whole budget. When either is exceeded the OLDEST
+ * entry is dropped and its reservation released at once.
+ */
+export const DATAGRAM_QUEUE_MAX_ITEMS = 256;
+export const DATAGRAM_QUEUE_MAX_BYTES = 256 * 1024;
+
+/**
+ * Count a datagram dropped at the facade in the manager's `datagramsDropped`.
+ * `WasmSession` exposes no hook for this, so reach the manager structurally;
+ * a session without one (a scripted double) simply goes uncounted.
+ */
+function recordFacadeDatagramDrop(session: WasmSession): void {
+	(
+		session as unknown as { mgr?: { _recordDatagramDropped?: () => void } }
+	).mgr?._recordDatagramDropped?.();
+}
+
 function createDatagramReadable(
 	session: WasmSession,
 	readableType: W3CDatagramsReadableType,
@@ -339,6 +360,7 @@ function createDatagramReadable(
 	fail: (error: unknown) => void;
 } {
 	let datagramPullPending = false;
+	let queuedBytes = 0;
 	const pendingDatagrams: Array<{
 		data: Uint8Array;
 		reservation?: WasmPayloadReservation;
@@ -347,16 +369,28 @@ function createDatagramReadable(
 		| ReadableStreamDefaultController<Uint8Array>
 		| ReadableByteStreamController
 		| null = null;
+	let subscribed = false;
+	let terminated = false;
 
 	const releasePending = () => {
 		for (const item of pendingDatagrams) item.reservation?.release();
 		pendingDatagrams.length = 0;
+		queuedBytes = 0;
+	};
+
+	const dropOldest = () => {
+		const oldest = pendingDatagrams.shift();
+		if (!oldest) return;
+		queuedBytes -= oldest.data.byteLength;
+		oldest.reservation?.release();
+		recordFacadeDatagramDrop(session);
 	};
 
 	const deliverDatagram = () => {
 		if (!datagramPullPending || pendingDatagrams.length === 0) return;
 		const item = pendingDatagrams.shift();
 		if (!item || !datagramsController) return;
+		queuedBytes -= item.data.byteLength;
 		datagramPullPending = false;
 		try {
 			const byteController =
@@ -383,20 +417,47 @@ function createDatagramReadable(
 		}
 	};
 
-	session.onDatagram(
-		(data, reservation) => {
-			pendingDatagrams.push({ data, reservation });
-			try {
-				deliverDatagram();
-			} catch (error) {
-				try {
-					datagramsController?.error(error);
-				} catch {}
-			}
-		},
-		{ retainReservation: true },
-	);
+	// Datagrams nobody can consume (before the first read, or after cancel or
+	// close) are released as soon as they arrive. The session needs a callback
+	// installed to do that: without one it queues them itself and closes the
+	// session once its own byte budget is full.
+	const dropUnread = (_data: Uint8Array) => {
+		recordFacadeDatagramDrop(session);
+	};
+	session.onDatagram(dropUnread);
 
+	const subscribe = () => {
+		if (subscribed || terminated) return;
+		subscribed = true;
+		session.onDatagram(
+			(data, reservation) => {
+				if (terminated) {
+					reservation?.release();
+					recordFacadeDatagramDrop(session);
+					return;
+				}
+				pendingDatagrams.push({ data, reservation });
+				queuedBytes += data.byteLength;
+				while (
+					pendingDatagrams.length > DATAGRAM_QUEUE_MAX_ITEMS ||
+					queuedBytes > DATAGRAM_QUEUE_MAX_BYTES
+				) {
+					dropOldest();
+				}
+				try {
+					deliverDatagram();
+				} catch (error) {
+					try {
+						datagramsController?.error(error);
+					} catch {}
+				}
+			},
+			{ retainReservation: true },
+		);
+	};
+
+	// The first pull is the earliest reliable signal that a consumer exists:
+	// `getReader()` alone can be followed by never reading.
 	const pull = (
 		controller:
 			| ReadableStreamDefaultController<Uint8Array>
@@ -404,11 +465,14 @@ function createDatagramReadable(
 	) => {
 		datagramsController = controller;
 		datagramPullPending = true;
+		subscribe();
 		deliverDatagram();
 	};
 
 	const cancel = () => {
+		terminated = true;
 		releasePending();
+		session.onDatagram(dropUnread);
 	};
 
 	// Bun's `UnderlyingSource` type doesn't model `type: "bytes"` sources (its
@@ -439,13 +503,17 @@ function createDatagramReadable(
 	return {
 		readable,
 		close() {
+			terminated = true;
 			releasePending();
+			session.onDatagram(dropUnread);
 			try {
 				datagramsController?.close();
 			} catch {}
 		},
 		fail(error: unknown) {
+			terminated = true;
 			releasePending();
+			session.onDatagram(dropUnread);
 			try {
 				datagramsController?.error(error);
 			} catch {}
