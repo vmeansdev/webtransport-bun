@@ -268,6 +268,18 @@ The release workflow enforces these; the pipeline fails if any are missing:
 
 GitHub release assets include the prebuilds, npm tarball, `parity-evidence.json`, and `interop-evidence.json`. On a pre-release tag the `evidence-assets` job additionally attaches the scrubbed `evidence-*` bundles and the run's `release-evidence-fragment-*.json` (see above); on a stable tag the GA evidence gate must pass before the release is created. The immutable npm publish input stays an attempt-qualified Actions artifact on the release workflow run and remains the only npm publish input; the exact-package consumer matrix is proven by its required successful job results.
 
+## Rollback
+
+Procedure for a bad release that is already live on npm, in this order:
+
+1. **Move the dist-tag.** `npm dist-tag add @webtransport-bun/webtransport@<known-good> latest` (a bad RC: move `next` instead).
+2. **Deprecate the bad version.** `npm deprecate "@webtransport-bun/webtransport@<bad>" "<what is broken; pin to <known-good>>"`. Deprecation warns on install; it does not remove the version.
+3. **Annotate the GitHub release** of the bad version with the same message and the pin command.
+
+`scripts/rollback-drill.sh <tag>` (also the `rollback` workflow) rehearses this and is read-only: it never publishes, moves a dist-tag or deprecates. It verifies that the target version exists on npm (and fails if it does not), re-hashes the `.node` assets against `SHA256SUMS`, compares the release `.tgz` with the integrity npm reports (skipped when the release has no `.tgz` asset), shows the current dist-tags, and prints the commands above as a DRY RUN. `--no-npm` skips the registry checks; `--npm-only` skips the asset download.
+
+The only npm-published known-good before 1.0.0 is `0.3.0`, and it has a different (root-only) API. The first API-compatible rollback target for a bad `1.0.0` is therefore the last `1.0.0-rc.N` that was actually published to npm (the `rc.2` to `rc.5` tags exist only on GitHub). At least one rc must be live on npm before GA so that a rollback target exists; run the drill against it before tagging `1.0.0`.
+
 ## N-consecutive green policy
 
 Before tagging an RC or stable release:
