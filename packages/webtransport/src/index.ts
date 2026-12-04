@@ -1050,6 +1050,58 @@ export type ClientOptions = {
 
 export type { CloseInfo } from "./types.js";
 
+const MAX_CLOSE_CODE = 0xffff_ffff;
+const MAX_CLOSE_REASON_BYTES = 1024;
+const closeReasonEncoder = new TextEncoder();
+
+/**
+ * Reject a malformed `close()` argument before any session state changes.
+ * Native reads `code` as a u32 and cuts `reason` at 1024 UTF-8 bytes, so
+ * out-of-range values would otherwise wrap or be silently truncated while the
+ * local `closed` reports the original. `closeCode` is the W3C facade's name
+ * for `code`.
+ */
+function validateCloseInfo(
+	info: unknown,
+	strictW3CErrors?: boolean,
+	codeField = "code",
+): void {
+	if (info === undefined || info === null) return;
+	const fail = (msg: string): never => {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			`E_INVALID_ARGUMENT: ${msg}`,
+			strictW3CErrors,
+		);
+	};
+	if (typeof info !== "object") fail("close info must be an object");
+	const record = info as Record<string, unknown>;
+	const code = record[codeField];
+	if (code !== undefined) {
+		if (
+			typeof code !== "number" ||
+			!Number.isInteger(code) ||
+			code < 0 ||
+			code > MAX_CLOSE_CODE
+		)
+			fail(
+				`${codeField} must be an integer in 0..${MAX_CLOSE_CODE}, got ${String(code)}`,
+			);
+	}
+	const reason = record.reason;
+	if (reason !== undefined) {
+		if (typeof reason !== "string") fail("reason must be a string");
+		// A UTF-16 length of up to 1024 can never exceed 1024 * 3 bytes; only
+		// encode when the cheap bound cannot decide.
+		if (
+			(reason as string).length * 3 > MAX_CLOSE_REASON_BYTES &&
+			closeReasonEncoder.encode(reason as string).length >
+				MAX_CLOSE_REASON_BYTES
+		)
+			fail(`reason must be at most ${MAX_CLOSE_REASON_BYTES} UTF-8 bytes`);
+	}
+}
+
 function normalizeCloseInfo(
 	info: CloseInfo | undefined,
 	fallback?: CloseInfo,
@@ -2260,10 +2312,16 @@ class NativeServerSession implements ServerSession {
 	}
 
 	close(info?: CloseInfo): void {
+		validateCloseInfo(info);
 		if (!this.#closed) {
-			this.#closed = true;
 			this.#requestedCloseInfo = normalizeCloseInfo(info);
-			this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			try {
+				this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			} catch (err) {
+				this.#requestedCloseInfo = null;
+				throw err;
+			}
+			this.#closed = true;
 		}
 	}
 
@@ -3174,11 +3232,17 @@ class NativeClientSession implements ClientSession {
 	}
 
 	close(info?: CloseInfo): void {
+		validateCloseInfo(info, this.#strictW3CErrors);
 		if (!this.#closed) {
-			this.#closed = true;
 			this.#requestedCloseInfo = normalizeCloseInfo(info);
 			flushClientClosesOnExit();
-			this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			try {
+				this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			} catch (err) {
+				this.#requestedCloseInfo = null;
+				throw err;
+			}
+			this.#closed = true;
 		}
 	}
 
@@ -4406,6 +4470,7 @@ export class WebTransport {
 
 	/** Initiate graceful close. Idempotent after first call. */
 	close(info?: WebTransportCloseInfo): void {
+		validateCloseInfo(info, this.#strictW3CErrors, "closeCode");
 		this.#drainingResolve(); // Resolves draining as soon as close() is called
 		if (this.#state === "connected" || this.#state === "connecting") {
 			this.#state = "draining";
