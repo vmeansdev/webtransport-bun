@@ -173,6 +173,7 @@ export {
 export type { ErrorCode, ExperimentalSinkErrorCode } from "./types.js";
 
 import { normalizeBindHost } from "./bind-host.js";
+import { toUint8Array } from "./buffer-source.js";
 import {
 	DATAGRAM_BATCH_MAX,
 	type NativeDatagramBatchResult,
@@ -1138,7 +1139,7 @@ interface CommonSession {
 	drain(): void;
 
 	// Datagrams
-	sendDatagram(data: Uint8Array): Promise<void>;
+	sendDatagram(data: BufferSource): Promise<void>;
 
 	/**
 	 * Send many datagrams across one native crossing.
@@ -2274,11 +2275,12 @@ class NativeServerSession implements ServerSession {
 		if (!this.#closed) this.#nativeHandle.goAway?.();
 	}
 
-	async sendDatagram(data: Uint8Array): Promise<void> {
+	async sendDatagram(data: BufferSource): Promise<void> {
 		if (this.#closed)
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		const bytes = toUint8Array(data);
 		try {
-			const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+			const buf = Buffer.isBuffer(data) ? data : Buffer.from(bytes);
 			if (sendDatagramWithoutPromise(this.#nativeHandle, buf)) return;
 			unwrapNativeVoid(await this.#nativeHandle.sendDatagram(buf));
 		} catch (err) {
@@ -3184,11 +3186,12 @@ class NativeClientSession implements ClientSession {
 		if (!this.#closed) this.#nativeHandle.drain?.();
 	}
 
-	async sendDatagram(data: Uint8Array): Promise<void> {
+	async sendDatagram(data: BufferSource): Promise<void> {
 		if (this.#closed)
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		const bytes = toUint8Array(data);
 		try {
-			const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+			const buf = Buffer.isBuffer(data) ? data : Buffer.from(bytes);
 			if (sendDatagramWithoutPromise(this.#nativeHandle, buf)) return;
 			unwrapNativeVoid(await this.#nativeHandle.sendDatagram(buf));
 		} catch (err) {
@@ -4516,7 +4519,7 @@ function createDatagramWritable(
 ): WritableStream<Uint8Array> {
 	return new WritableStream<Uint8Array>({
 		async write(chunk) {
-			await wt._sendDatagramWithPolicy(chunk, policy);
+			await wt._sendDatagramWithPolicy(toUint8Array(chunk), policy);
 		},
 	});
 }
@@ -4766,7 +4769,7 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
 		}
 		try {
-			unwrapNativeVoid(await current.write(Buffer.from(chunk)));
+			unwrapNativeVoid(await current.write(Buffer.from(toUint8Array(chunk))));
 		} catch (err) {
 			this.writableDone = true;
 			try {
@@ -5276,9 +5279,10 @@ function nodeWritableToWebWritable(
 	const resettable = w as unknown as Partial<Resettable>;
 	return new WritableStream<Uint8Array>({
 		async write(chunk) {
+			const bytes = toUint8Array(chunk);
 			const run = () =>
 				new Promise<void>((resolve, reject) => {
-					w.write(Buffer.from(chunk), (err: Error | null | undefined) =>
+					w.write(Buffer.from(bytes), (err: Error | null | undefined) =>
 						err ? reject(err) : resolve(),
 					);
 				});
@@ -5291,7 +5295,7 @@ function nodeWritableToWebWritable(
 			} catch (err) {
 				throw toWebTransportError(err, strictW3CErrors);
 			}
-			if (onWriteBytes) onWriteBytes(chunk.byteLength);
+			if (onWriteBytes) onWriteBytes(bytes.byteLength);
 		},
 		close() {
 			return new Promise<void>((resolve, reject) => {
