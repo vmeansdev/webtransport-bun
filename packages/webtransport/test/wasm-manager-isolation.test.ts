@@ -203,3 +203,126 @@ describe.skipIf(!wasmAvailable)("wasm manager per-connection state", () => {
 		}
 	}, 30_000);
 });
+
+describe.skipIf(!wasmAvailable)("wasm session datagram overflow", () => {
+	const SMALL = {
+		limits: {
+			maxQueuedBytesPerSession: 64 * 1024,
+			maxQueuedBytesPerStream: 32 * 1024,
+		},
+	};
+
+	test("an unsubscribed session drops overflowing datagrams and stays open", async () => {
+		const h = await startServer(SMALL);
+		try {
+			const client = await h.connect();
+			await waitFor(
+				() => h.serverSessions.length,
+				(n) => n === 1,
+				WAIT_MS,
+				5,
+				"server accepted a session",
+			);
+			const server = h.serverSessions[0] as WasmSession;
+			let serverClosed = false;
+			let clientClosed = false;
+			void server.closed.then(() => {
+				serverClosed = true;
+			});
+			void client.session.closed.then(() => {
+				clientClosed = true;
+			});
+
+			// The engine and the manager enforce the same byte budget, so the
+			// manager refusing a datagram the engine admitted is a defensive path.
+			// Tighten only the manager's copy to reach it on the real engine.
+			(
+				h.serverManager.options.limits as { maxQueuedBytesPerSession: number }
+			).maxQueuedBytesPerSession = 16 * 1024;
+
+			const count = 150;
+			await sendPaced(client.session, count, 1000);
+			await waitFor(
+				() => h.serverManager.metricsSnapshot().datagramsDropped,
+				(n) => n > 0,
+				WAIT_MS,
+				10,
+				"server counted dropped datagrams",
+			);
+			await Bun.sleep(100);
+			expect(serverClosed).toBe(false);
+			expect(clientClosed).toBe(false);
+
+			// A stream on the same session still works.
+			echoIncoming(server);
+			await echoRoundTrip(client.session, new Uint8Array(64).fill(3));
+
+			// Subscribing now delivers what was queued.
+			const received: number[] = [];
+			server.onDatagram((data, reservation) => {
+				received.push(data.length);
+				reservation?.release();
+			});
+			expect(received.length).toBeGreaterThan(0);
+			expect(received.length).toBeLessThan(count);
+			expect(serverClosed).toBe(false);
+		} finally {
+			h.cleanup();
+		}
+	}, 30_000);
+
+	test("retained reservations past the budget are dropped by the engine and counted", async () => {
+		const h = await startServer(SMALL);
+		try {
+			const client = await h.connect();
+			await waitFor(
+				() => h.serverSessions.length,
+				(n) => n === 1,
+				WAIT_MS,
+				5,
+				"server accepted a session",
+			);
+			const server = h.serverSessions[0] as WasmSession;
+			let serverClosed = false;
+			void server.closed.then(() => {
+				serverClosed = true;
+			});
+			const held: WasmPayloadReservation[] = [];
+			let delivered = 0;
+			server.onDatagram(
+				(_data, reservation) => {
+					delivered += 1;
+					if (reservation) held.push(reservation);
+				},
+				{ retainReservation: true },
+			);
+
+			await sendPaced(client.session, 150, 1000);
+			await waitFor(
+				() => h.serverManager.metricsSnapshot().datagramsDropped,
+				(n) => n > 0,
+				WAIT_MS,
+				10,
+				"server counted dropped datagrams",
+			);
+			const governor = JSON.parse(h.serverManager.endpoint.governorSnapshot());
+			expect(governor.datagramsDroppedCount).toBeGreaterThan(0);
+			expect(serverClosed).toBe(false);
+			expect(held.length).toBeGreaterThan(0);
+
+			const before = delivered;
+			for (const r of held.splice(0)) r.release();
+			await sendPaced(client.session, 10, 1000);
+			await waitFor(
+				() => delivered,
+				(n) => n > before,
+				WAIT_MS,
+				10,
+				"datagrams delivered after release",
+			);
+			for (const r of held.splice(0)) r.release();
+		} finally {
+			h.cleanup();
+		}
+	}, 30_000);
+});

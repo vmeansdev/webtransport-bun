@@ -1298,7 +1298,10 @@ export class WasmTransportManager {
 					sessionId,
 				);
 				if (!reservation) {
-					this._closeSessionForInboundPressure(conn, sessionId);
+					// Over budget: adoption already released the token and reported
+					// the error. A datagram that does not fit is dropped and
+					// counted; it never closes the session.
+					this._recordDatagramDropped();
 					return;
 				}
 				const session = this.sessions.get(sessionKey(conn, sessionId));
@@ -1306,9 +1309,9 @@ export class WasmTransportManager {
 					reservation.release();
 					return;
 				}
-				if (!session._pushDatagram(data, reservation)) {
-					this._closeSessionForInboundPressure(conn, sessionId);
-				}
+				// A refused datagram releases its own reservation and is counted
+				// by the session; there is nothing left to clean up here.
+				session._pushDatagram(data, reservation);
 			},
 			onClosed: (conn, code) => {
 				const detail = this.endpoint.takeLastError();
@@ -1998,20 +2001,6 @@ export class WasmTransportManager {
 			}
 		}
 		return total;
-	}
-
-	private _closeSessionForInboundPressure(
-		conn: number,
-		sessionId: bigint,
-	): void {
-		const detail =
-			this.hostResourceError ||
-			"E_QUEUE_FULL: inbound datagram delivery budget exhausted";
-		const key = sessionKey(conn, sessionId);
-		this.sessions.get(key)?._markClosed({ code: 0, reason: detail }, detail);
-		this.sessions.delete(key);
-		this._releaseConnectionHostReservations(conn);
-		this.endpoint.closeConn(conn, 0, detail);
 	}
 
 	/** Take ownership of a transport so {@link close} releases its socket. */
