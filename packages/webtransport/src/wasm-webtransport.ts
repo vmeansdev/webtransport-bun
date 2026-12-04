@@ -484,6 +484,9 @@ function createDatagramReadable(
 			? new ReadableStream<Uint8Array>(
 					{
 						type: "bytes",
+						start(c: ReadableByteStreamController) {
+							datagramsController = c;
+						},
 						pull,
 						cancel,
 					} as unknown as object,
@@ -507,7 +510,13 @@ function createDatagramReadable(
 			releasePending();
 			session.onDatagram(dropUnread);
 			try {
+				// A BYOB read pending at close is only answered by respond(0)
+				// after close(); without it the read never settles.
+				const byobRequest = (
+					datagramsController as ReadableByteStreamController
+				)?.byobRequest;
 				datagramsController?.close();
+				byobRequest?.respond(0);
 			} catch {}
 		},
 		fail(error: unknown) {

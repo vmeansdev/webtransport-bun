@@ -298,6 +298,53 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 		}
 	}, 30_000);
 
+	describe.each(["default", "bytes"] as const)("readable type %s", (type) => {
+		test("a read after session close settles done", async () => {
+			const pair = await connectedPair();
+			try {
+				const facade = new WasmWebTransport(pair.serverSession, {
+					datagramsReadableType: type,
+				});
+				pair.clientSession.close({ code: 0, reason: "bye" });
+				await withTimeout(facade.closed, WAIT_MS, "facade closed");
+				const reader = facade.datagrams.readable.getReader();
+				const result = await withTimeout(
+					reader.read(),
+					WAIT_MS,
+					"read after close",
+				);
+				expect(result.done).toBe(true);
+			} finally {
+				pair.cleanup();
+			}
+		}, 30_000);
+
+		test("a read pending at session close settles done", async () => {
+			const pair = await connectedPair();
+			try {
+				const facade = new WasmWebTransport(pair.serverSession, {
+					datagramsReadableType: type,
+				});
+				const pending =
+					type === "bytes"
+						? facade.datagrams.readable
+								.getReader({ mode: "byob" })
+								.read(new Uint8Array(1500))
+						: facade.datagrams.readable.getReader().read();
+				await Bun.sleep(20);
+				pair.clientSession.close({ code: 0, reason: "bye" });
+				const result = await withTimeout(
+					pending,
+					WAIT_MS,
+					"pending read at close",
+				);
+				expect(result.done).toBe(true);
+			} finally {
+				pair.cleanup();
+			}
+		}, 30_000);
+	});
+
 	test("a datagram that arrives after the first read call is echoed, none lost", async () => {
 		const pair = await connectedPair();
 		try {
