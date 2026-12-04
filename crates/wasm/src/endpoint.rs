@@ -414,33 +414,17 @@ fn datagram_payload_exceeds_caps(
 
 /// Stop pumping a stream once it is no longer open or made no progress.
 fn should_stop_read_batch(outcome_open: bool, made_progress: bool) -> bool {
-    if !outcome_open {
-        true
-    } else if !made_progress {
-        true
-    } else {
-        false
-    }
+    !outcome_open || !made_progress
 }
 
 /// Wait when a read needs host event slots that are currently unavailable.
 fn should_wait_for_event_slots(required_slots: usize, has_capacity: bool) -> bool {
-    if required_slots == 0 {
-        false
-    } else if has_capacity {
-        false
-    } else {
-        true
-    }
+    required_slots != 0 && !has_capacity
 }
 
 /// Rejected WT bidi streams need their local send half reset as well.
 fn should_reset_send_on_wt_reject(bidi: bool) -> bool {
-    if bidi {
-        true
-    } else {
-        false
-    }
+    bidi
 }
 
 /// SETTINGS_QPACK_BLOCKED_STREAMS = 0 forbids waiting on encoder inserts.
@@ -512,11 +496,7 @@ fn endpoint_guard_decision(
 
 /// Whether a quinn read chunk carried application bytes.
 fn chunk_carries_payload(byte_len: usize) -> bool {
-    if byte_len == 0 {
-        false
-    } else {
-        true
-    }
+    byte_len != 0
 }
 
 /// How many pending host events a read of this classified stream may enqueue.
@@ -810,6 +790,7 @@ impl WtEndpoint {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_limits_rate_limits_0rtt_ticket_share_and_cc(
         is_server: bool,
         _addr: SocketAddr,
@@ -1047,6 +1028,7 @@ impl WtEndpoint {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_generated_cert_with_limits_rate_limits_0rtt_and_ticket_share(
         peer_addr: SocketAddr,
         common_name: &str,
@@ -1070,6 +1052,7 @@ impl WtEndpoint {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_generated_cert_with_limits_rate_limits_0rtt_ticket_share_and_cc(
         peer_addr: SocketAddr,
         common_name: &str,
@@ -1101,6 +1084,7 @@ impl WtEndpoint {
     }
 
     /// Server endpoint with caller-supplied PEM cert/key (atomic; no generate-then-rotate).
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_pem_cert_with_limits_rate_limits_0rtt_ticket_share_and_cc(
         peer_addr: SocketAddr,
         cert_pem: &str,
@@ -1134,6 +1118,7 @@ impl WtEndpoint {
         Ok((ep, hash))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build(
         is_server: bool,
         peer_addr: SocketAddr,
@@ -1282,10 +1267,12 @@ impl WtEndpoint {
             }
         };
         self.conns.insert(handle, conn);
-        let mut session = Session::default();
-        session.qpack_decoder = h3::QpackDecoder::new(&self.qpack_settings);
         let enc_cap = usize::try_from(self.qpack_settings.max_table_capacity).unwrap_or(0);
-        session.qpack_encoder = h3::QpackEncoder::new(enc_cap);
+        let mut session = Session {
+            qpack_decoder: h3::QpackDecoder::new(&self.qpack_settings),
+            qpack_encoder: h3::QpackEncoder::new(enc_cap),
+            ..Session::default()
+        };
         authority.clone_into(&mut session.authority);
         session.connect_deadline =
             Some(now + std::time::Duration::from_millis(self.handshake_timeout_ms));
@@ -1725,11 +1712,13 @@ impl WtEndpoint {
                                 }
                             };
                             self.conns.insert(handle, conn);
-                            let mut wt_session = Session::default();
-                            wt_session.qpack_decoder = h3::QpackDecoder::new(&self.qpack_settings);
                             let enc_cap = usize::try_from(self.qpack_settings.max_table_capacity)
                                 .unwrap_or(0);
-                            wt_session.qpack_encoder = h3::QpackEncoder::new(enc_cap);
+                            let mut wt_session = Session {
+                                qpack_decoder: h3::QpackDecoder::new(&self.qpack_settings),
+                                qpack_encoder: h3::QpackEncoder::new(enc_cap),
+                                ..Session::default()
+                            };
                             // Bound QUIC-accept → first WT CONNECT: keep-alives
                             // defeat idle timeout, so without this deadline a
                             // CONNECT-less peer can pin handshake/session
@@ -2339,9 +2328,7 @@ impl WtEndpoint {
                     break;
                 }
             }
-            match final_outcome {
-                outcome => self.on_self_bidi_read_outcome(h, id, handle, conn, outcome),
-            }
+            self.on_self_bidi_read_outcome(h, id, handle, conn, final_outcome);
         }
     }
 

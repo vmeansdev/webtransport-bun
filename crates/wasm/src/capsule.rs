@@ -202,6 +202,7 @@ impl CapsuleAssembler {
     ///   silently skipped, matching the native receiver),
     /// * `Ok(None)` when more bytes are needed,
     /// * `Err(_)` on a protocol violation (reset the CONNECT stream).
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<Capsule>, CapsuleError> {
         loop {
             match parse_capsule(&self.buf) {
