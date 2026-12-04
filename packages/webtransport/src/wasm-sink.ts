@@ -25,7 +25,12 @@ import {
 	SINK_DATA_OFFSET,
 	type StreamSinkDescriptor,
 } from "./sink-layout.js";
-import { FrameCutter, RingWriter, wasmRingFlags } from "./sink-ring-writer.js";
+import {
+	FrameCutter,
+	RingWriter,
+	ringMaxPayloadBytes,
+	wasmRingFlags,
+} from "./sink-ring-writer.js";
 
 /** The slice of a WasmStream the sink producer drives. */
 export interface WasmSinkStream {
@@ -75,6 +80,7 @@ export function openWasmReadSink(
 	const backpressureTimeoutMs =
 		opts.backpressureTimeoutMs ?? DEFAULT_BACKPRESSURE_TIMEOUT_MS;
 	const idleTimeoutMs = opts.idleTimeoutMs ?? 0;
+	const maxRecordPayload = ringMaxPayloadBytes(ringBytes);
 	const cutter = framing ? new FrameCutter(framing) : null;
 	const flags = wasmRingFlags(framing, dropNewest, wall);
 	const sab = new SharedArrayBuffer(SINK_DATA_OFFSET + ringBytes);
@@ -179,9 +185,15 @@ export function openWasmReadSink(
 						if (!ok) return;
 					}
 				} else {
-					const ok = await pushRecord(REC_DATA, timestamp, offset, item.data);
-					offset += BigInt(item.data.length);
-					if (!ok) return;
+					// The engine hands over whatever buffered behind a pause, far
+					// beyond one record's cap: cut it into cap-sized records, each
+					// through the same block/drop policy.
+					for (let at = 0; at < item.data.length; at += maxRecordPayload) {
+						const piece = item.data.subarray(at, at + maxRecordPayload);
+						const ok = await pushRecord(REC_DATA, timestamp, offset, piece);
+						offset += BigInt(piece.length);
+						if (!ok) return;
+					}
 				}
 				// Drop-newest liveness (block mode has the fullness deadline).
 				if (dropNewest && idleTimeoutMs > 0) {
