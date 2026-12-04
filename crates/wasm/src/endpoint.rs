@@ -239,16 +239,29 @@ impl Session {
             .chain(self.extra_sessions.iter().copied())
     }
 
-    /// Established or pending client CONNECT stream ids (for close/abort).
+    /// Resolve a session id for operations that need a working session
+    /// (datagrams, streams, drain): established and not yet closed. A closed
+    /// primary or a CONNECT still awaiting its answer does not resolve.
     fn resolve_wt_session(&self, session_id: u64) -> Option<StreamId> {
-        self.all_connect_streams()
+        self.connect_stream
+            .filter(|_| self.established && !self.connect_closed)
+            .into_iter()
+            .chain(self.extra_sessions.iter().copied())
+            .find(|sid| u64::from(*sid) == session_id)
+    }
+
+    /// Resolve a session id that may still be closed or aborted: a live
+    /// session, or a CONNECT that has not been answered yet. A session that
+    /// already ended resolves to nothing, so closing it twice is a no-op.
+    fn resolve_closable_session(&self, session_id: u64) -> Option<StreamId> {
+        self.live_connect_streams()
             .chain(self.pending_client_connects.keys().copied())
             .find(|sid| u64::from(*sid) == session_id)
     }
 
     /// Resolve a datagram quarter-session-id to its CONNECT stream (session id).
     fn session_for_qsid(&self, qsid: u64) -> Option<StreamId> {
-        self.all_connect_streams()
+        self.live_connect_streams()
             .find(|sid| u64::from(*sid) / 4 == qsid)
     }
 }
@@ -4097,7 +4110,7 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: session missing");
             return false;
         };
-        let Some(sid) = session.resolve_wt_session(session_id) else {
+        let Some(sid) = session.resolve_closable_session(session_id) else {
             self.set_last_error("E_SESSION_CLOSED: unknown WebTransport session id");
             return false;
         };
@@ -4147,7 +4160,7 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: session missing");
             return false;
         };
-        let Some(sid) = session.resolve_wt_session(session_id) else {
+        let Some(sid) = session.resolve_closable_session(session_id) else {
             self.set_last_error("E_SESSION_CLOSED: unknown WebTransport session id");
             return false;
         };
@@ -4391,7 +4404,7 @@ impl WtEndpoint {
             let Some(sid) = self
                 .sessions
                 .get(&h)
-                .and_then(|s| s.resolve_wt_session(session_id))
+                .and_then(|s| s.resolve_closable_session(session_id))
             else {
                 continue;
             };

@@ -6251,7 +6251,11 @@ fn drain_wt_session_refuses_sessions_that_are_not_established() {
 fn open_stream_fails_closed_when_the_handle_space_is_exhausted() {
     let (mut server, h, connect_sid) =
         server_with_request(h3::encode_connect_request("localhost", "/"));
-    server.sessions.get_mut(&h).expect("session").connect_stream = Some(connect_sid);
+    {
+        let s = server.sessions.get_mut(&h).expect("session");
+        s.connect_stream = Some(connect_sid);
+        s.established = true;
+    }
     server.next_stream = u32::MAX;
 
     assert_eq!(server.open_stream(1, u64::from(connect_sid), true), -1);
@@ -6970,4 +6974,126 @@ fn pending_protocol_prefix_is_discarded_on_reset() {
     assert_eq!(pending_count(&server), before + 1);
     server.stream_reset(victim, 5);
     assert_eq!(pending_count(&server), before);
+}
+
+mod session_lifecycle {
+    use super::*;
+
+    fn pump(a: &mut WtEndpoint, b: &mut WtEndpoint, rounds: usize) {
+        for _ in 0..rounds {
+            let x = relay_client_to_server(a, b);
+            let y = relay_server_to_client(b, a);
+            if !x && !y {
+                break;
+            }
+        }
+    }
+
+    fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
+        let mut out = Vec::new();
+        while let Some(ev) = ep.poll_event() {
+            out.push(ev);
+        }
+        out
+    }
+
+    fn primary_id(ep: &WtEndpoint) -> u64 {
+        u64::from(ep.sessions.values().next().unwrap().connect_stream.unwrap())
+    }
+
+    fn only_conn(ep: &WtEndpoint) -> u32 {
+        *ep.id_to_handle.keys().next().unwrap()
+    }
+
+    fn session_closed_count(events: &[WtEvent]) -> usize {
+        events
+            .iter()
+            .filter(|ev| matches!(ev, WtEvent::SessionClosed { .. }))
+            .count()
+    }
+
+    #[test]
+    fn operations_on_a_closed_session_fail_and_a_second_close_is_a_noop() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sid = primary_id(&client);
+        let sconn = only_conn(&server);
+        drain(&mut client);
+        drain(&mut server);
+
+        assert!(client.close_wt_session(cid, sid, 9, b"done"));
+        pump(&mut client, &mut server, 30);
+        assert_eq!(session_closed_count(&drain(&mut client)), 1);
+        assert_eq!(session_closed_count(&drain(&mut server)), 1);
+
+        for (ep, conn) in [(&mut client, cid), (&mut server, sconn)] {
+            assert!(!ep.send_datagram(conn, sid, b"zombie"));
+            assert!(ep
+                .take_last_error()
+                .is_some_and(|e| e.starts_with("E_SESSION_CLOSED")),);
+            assert_eq!(ep.open_stream(conn, sid, true), -1);
+            assert_eq!(ep.open_stream(conn, sid, false), -1);
+            assert!(!ep.drain_wt_session(conn, sid));
+            assert!(!ep.close_wt_session(conn, sid, 1, b"again"));
+            assert!(ep
+                .take_last_error()
+                .is_some_and(|e| e.starts_with("E_SESSION_CLOSED")));
+            assert_eq!(ep.max_datagram_size(conn, sid), None);
+        }
+        pump(&mut client, &mut server, 30);
+        let events = [drain(&mut client), drain(&mut server)].concat();
+        assert!(
+            events.is_empty(),
+            "a second close or a rejected operation must emit nothing: {events:?}"
+        );
+    }
+
+    #[test]
+    fn datagrams_for_a_closed_session_are_not_delivered() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sid = primary_id(&client);
+        assert!(client.close_wt_session(cid, sid, 0, b""));
+        pump(&mut client, &mut server, 30);
+        drain(&mut client);
+        drain(&mut server);
+
+        // The peer still has a live QUIC connection and can send a datagram
+        // that names the dead session; the engine must drop it.
+        let ch = client.id_to_handle[&cid];
+        let framed = h3::wrap_datagram(sid, b"zombie");
+        client
+            .conns
+            .get_mut(&ch)
+            .unwrap()
+            .datagrams()
+            .send(Bytes::from(framed), true)
+            .unwrap();
+        pump(&mut client, &mut server, 30);
+        let events = drain(&mut server);
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, WtEvent::Datagram { .. })),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_connect_awaiting_its_answer_is_not_a_usable_session() {
+        let (mut server, mut client, cid) = establish_pair(4);
+        drain(&mut client);
+        drain(&mut server);
+        let sid = client.open_wt_session(cid);
+        assert!(sid > 0);
+        // Not relayed yet: the 200 has not arrived.
+        let sid = sid as u64;
+        assert!(!client.send_datagram(cid, sid, b"early"));
+        assert_eq!(client.open_stream(cid, sid, true), -1);
+        assert!(!client.drain_wt_session(cid, sid));
+        assert_eq!(client.max_datagram_size(cid, sid), None);
+        // Aborting it is still allowed.
+        assert!(client.close_wt_session(cid, sid, 0, b""));
+        assert_eq!(session_closed_count(&drain(&mut client)), 1);
+        assert!(!client.close_wt_session(cid, sid, 0, b""));
+        assert!(drain(&mut client).is_empty());
+    }
 }
