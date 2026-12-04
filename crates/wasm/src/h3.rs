@@ -737,6 +737,11 @@ fn encode_required_insert_count(ric: u64, max_capacity: usize) -> Option<u64> {
     Some((ric % (2 * max_entries)) + 1)
 }
 
+/// Decode an encoded Required Insert Count (RFC 9204 §4.5.1.1).
+///
+/// `max_capacity` is the decoder's own advertised table capacity. A result
+/// above `total_inserts` is a legitimate reference to an insert that has not
+/// arrived yet; the caller treats it as blocked.
 fn decode_required_insert_count(
     encoded: u64,
     max_capacity: usize,
@@ -746,25 +751,23 @@ fn decode_required_insert_count(
         return Ok(0);
     }
     let max_entries = (max_capacity / 32) as u64;
-    if max_entries == 0 {
+    let full_range = max_entries.checked_mul(2).ok_or(QpackError::Invalid)?;
+    if encoded > full_range {
         return Err(QpackError::Invalid);
     }
-    let full_range = 2u64.checked_mul(max_entries).ok_or(QpackError::Invalid)?;
     let max_value = total_inserts
         .checked_add(max_entries)
         .ok_or(QpackError::Invalid)?;
-    let max_wrapped = (max_value / full_range).saturating_mul(full_range);
+    let max_wrapped = (max_value / full_range) * full_range;
     let mut ric = max_wrapped
         .checked_add(encoded)
         .ok_or(QpackError::Invalid)?
-        .checked_sub(1)
-        .ok_or(QpackError::Invalid)?;
+        - 1;
     if ric > max_value {
-        if ric <= max_value.saturating_add(max_entries) {
-            ric = ric.checked_sub(full_range).ok_or(QpackError::Invalid)?;
-        } else {
+        if ric <= full_range {
             return Err(QpackError::Invalid);
         }
+        ric -= full_range;
     }
     if ric == 0 {
         return Err(QpackError::Invalid);
@@ -1149,6 +1152,39 @@ pub fn decode_literal_headers(buf: &[u8]) -> Option<Vec<HeaderField>> {
         .map(|(headers, _)| headers)
 }
 
+/// Resolve a relative dynamic reference. A section may not reference an entry
+/// beyond its Required Insert Count (RFC 9204 §4.5.1), so a larger absolute
+/// index is malformed even when the table happens to hold it.
+fn dynamic_relative(
+    decoder: &QpackDecoder,
+    relative: u64,
+    base: u64,
+    ric: u64,
+) -> Result<(&str, &str), QpackError> {
+    let abs = base.checked_sub(relative).ok_or(QpackError::Invalid)?;
+    if abs > ric {
+        return Err(QpackError::Invalid);
+    }
+    decoder.table.get_absolute(abs).ok_or(QpackError::Invalid)
+}
+
+/// Resolve a post-base dynamic reference, bounded like [`dynamic_relative`].
+fn dynamic_post_base(
+    decoder: &QpackDecoder,
+    post: u64,
+    base: u64,
+    ric: u64,
+) -> Result<(&str, &str), QpackError> {
+    let abs = base
+        .checked_add(post)
+        .and_then(|a| a.checked_add(1))
+        .ok_or(QpackError::Invalid)?;
+    if abs > ric {
+        return Err(QpackError::Invalid);
+    }
+    decoder.table.get_absolute(abs).ok_or(QpackError::Invalid)
+}
+
 /// Running size and count of the fields decoded so far in one section.
 struct SectionBudget {
     size: usize,
@@ -1240,10 +1276,7 @@ fn decode_field_section_into(
                 budget.charge(n.len(), v.len())?;
                 (Cow::Borrowed(n), Cow::Borrowed(v))
             } else {
-                let (n, v) = decoder
-                    .table
-                    .get_relative(idx, base)
-                    .ok_or(QpackError::Invalid)?;
+                let (n, v) = dynamic_relative(decoder, idx, base, ric)?;
                 budget.charge(n.len(), v.len())?;
                 (Cow::Owned(n.to_string()), Cow::Owned(v.to_string()))
             };
@@ -1256,14 +1289,7 @@ fn decode_field_section_into(
             let name = if static_table {
                 Cow::Borrowed(qpack_static(idx).ok_or(QpackError::Invalid)?.0)
             } else {
-                Cow::Owned(
-                    decoder
-                        .table
-                        .get_relative(idx, base)
-                        .ok_or(QpackError::Invalid)?
-                        .0
-                        .to_string(),
-                )
+                Cow::Owned(dynamic_relative(decoder, idx, base, ric)?.0.to_string())
             };
             let value: Cow<'static, str> =
                 Cow::Owned(read_qpack_string(&mut buf).ok_or(QpackError::Invalid)?);
@@ -1287,10 +1313,7 @@ fn decode_field_section_into(
             // Indexed Field Line With Post-Base Index: 0001 index(4).
             let (idx, n) = qpack_int_decode(buf, 4).ok_or(QpackError::Invalid)?;
             buf = buf.get(n..).ok_or(QpackError::Invalid)?;
-            let (n, v) = decoder
-                .table
-                .get_post_base(idx, base)
-                .ok_or(QpackError::Invalid)?;
+            let (n, v) = dynamic_post_base(decoder, idx, base, ric)?;
             budget.charge(n.len(), v.len())?;
             let (name, value) = (Cow::Owned(n.to_string()), Cow::Owned(v.to_string()));
             out.push((name, value));
@@ -1298,14 +1321,8 @@ fn decode_field_section_into(
             // Literal Field Line With Post-Base Name Reference: 0000 N index(3).
             let (idx, n) = qpack_int_decode(buf, 3).ok_or(QpackError::Invalid)?;
             buf = buf.get(n..).ok_or(QpackError::Invalid)?;
-            let name: Cow<'static, str> = Cow::Owned(
-                decoder
-                    .table
-                    .get_post_base(idx, base)
-                    .ok_or(QpackError::Invalid)?
-                    .0
-                    .to_string(),
-            );
+            let name: Cow<'static, str> =
+                Cow::Owned(dynamic_post_base(decoder, idx, base, ric)?.0.to_string());
             let value: Cow<'static, str> =
                 Cow::Owned(read_qpack_string(&mut buf).ok_or(QpackError::Invalid)?);
             budget.charge(name.len(), value.len())?;
@@ -2481,5 +2498,135 @@ mod tests {
             Err(QpackError::Invalid),
             "capacity above SETTINGS_QPACK_MAX_TABLE_CAPACITY must be refused"
         );
+    }
+
+    /// RFC 9204 §4.5.1.1 vectors: capacity 64 gives MaxEntries 2 and FullRange 4.
+    #[test]
+    fn required_insert_count_follows_the_rfc_algorithm() {
+        let cap = 64;
+        // 8 inserts: MaxValue 10, MaxWrapped 8.
+        for (encoded, expected) in [(1, 8), (2, 9), (3, 10), (4, 7)] {
+            assert_eq!(
+                decode_required_insert_count(encoded, cap, 8),
+                Ok(expected),
+                "encoded {encoded}"
+            );
+        }
+        // Encoded above FullRange is an error even when the sum would fit.
+        assert_eq!(
+            decode_required_insert_count(6, cap, 8),
+            Err(QpackError::Invalid)
+        );
+        // The old check let this through as Ok(1).
+        assert_eq!(
+            decode_required_insert_count(6, 64, 1),
+            Err(QpackError::Invalid)
+        );
+        // Zero stays zero; a non-zero encoding that unwraps to zero is invalid.
+        assert_eq!(decode_required_insert_count(0, cap, 8), Ok(0));
+        assert_eq!(
+            decode_required_insert_count(1, cap, 0),
+            Err(QpackError::Invalid)
+        );
+        // No table at all: nothing but a zero encoding is representable.
+        assert_eq!(decode_required_insert_count(0, 0, 0), Ok(0));
+        assert_eq!(
+            decode_required_insert_count(1, 0, 0),
+            Err(QpackError::Invalid)
+        );
+        // Extreme inputs never overflow.
+        assert!(decode_required_insert_count(u64::MAX, cap, u64::MAX).is_err());
+        assert!(decode_required_insert_count(1, usize::MAX, u64::MAX).is_err());
+    }
+
+    /// An insert that has not arrived yet is a legitimate reference: the
+    /// decoder must report it as blocked, not as a malformed section.
+    #[test]
+    fn required_insert_count_just_beyond_received_inserts_is_decodable() {
+        // Capacity 4096: MaxEntries 128, FullRange 256; 130 inserts received.
+        let cap = 4096;
+        assert_eq!(encode_required_insert_count(131, cap), Some(132));
+        assert_eq!(decode_required_insert_count(132, cap, 130), Ok(131));
+        assert_eq!(encode_required_insert_count(130, cap), Some(131));
+        assert_eq!(decode_required_insert_count(131, cap, 130), Ok(130));
+        // The window is (total - MaxEntries, total + MaxEntries].
+        assert_eq!(decode_required_insert_count(1, cap, 130), Ok(256));
+        assert_eq!(decode_required_insert_count(3, cap, 130), Ok(258));
+    }
+
+    #[test]
+    fn required_insert_count_round_trips_across_the_valid_window() {
+        for max_entries in 1u64..=12 {
+            let cap = (max_entries * 32) as usize;
+            for total in 0u64..=40 {
+                // Exactly FullRange values are unambiguous: (total - MaxEntries, total + MaxEntries].
+                let low = (total.saturating_sub(max_entries) + 1).max(1);
+                for ric in low..=total + max_entries {
+                    let encoded = encode_required_insert_count(ric, cap).unwrap();
+                    assert_eq!(
+                        decode_required_insert_count(encoded, cap, total),
+                        Ok(ric),
+                        "max_entries {max_entries} total {total} ric {ric}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn decoder_with_inserts(count: u64) -> QpackDecoder {
+        let mut dec = qpack_test_decoder();
+        dec.table_mut().set_capacity(4096).unwrap();
+        for i in 0..count {
+            dec.table_mut()
+                .insert(format!("n{i}"), "v".to_string())
+                .unwrap();
+        }
+        dec
+    }
+
+    #[test]
+    fn field_section_referencing_a_future_insert_is_blocked_not_invalid() {
+        let dec = decoder_with_inserts(130);
+        // RIC 131 encodes as 132; Base = RIC; no field lines needed.
+        assert_eq!(
+            decode_field_section(&[132, 0x00, 0x80], &dec),
+            Err(QpackError::Blocked)
+        );
+        // RIC 130 (all received) resolves; relative index 0 is the newest insert.
+        let (fields, ric) = decode_field_section(&[131, 0x00, 0x80], &dec).unwrap();
+        assert_eq!(ric, 130);
+        assert_eq!(fields, vec![("n129".into(), "v".into())]);
+        // An encoding above FullRange is malformed.
+        assert_eq!(
+            decode_field_section(&[0xff, 0x02, 0x00, 0x80], &dec),
+            Err(QpackError::Invalid)
+        );
+    }
+
+    #[test]
+    fn field_section_cannot_reference_entries_beyond_its_required_insert_count() {
+        let dec = decoder_with_inserts(2);
+        // RIC 1 (encoded 2), Base 2: relative 0 is absolute 2 > RIC.
+        assert_eq!(
+            decode_field_section(&[2, 0x01, 0x80], &dec),
+            Err(QpackError::Invalid)
+        );
+        // RIC 1, Base 1 (S=0, delta 0): post-base index 0 is absolute 2 > RIC.
+        assert_eq!(
+            decode_field_section(&[2, 0x00, 0x10], &dec),
+            Err(QpackError::Invalid)
+        );
+        // Post-base name reference is bounded the same way (0000 N index(3)).
+        assert_eq!(
+            decode_field_section(&[2, 0x00, 0x00, 0x00], &dec),
+            Err(QpackError::Invalid)
+        );
+        // Within bounds: RIC 1, Base 1, relative 0 is absolute 1.
+        let (fields, ric) = decode_field_section(&[2, 0x00, 0x80], &dec).unwrap();
+        assert_eq!(ric, 1);
+        assert_eq!(fields, vec![("n0".into(), "v".into())]);
+        // RIC 2, Base 1 (S=1 delta 0 => base = ric - 1), post-base 0 is absolute 2.
+        let (fields, _) = decode_field_section(&[3, 0x80, 0x10], &dec).unwrap();
+        assert_eq!(fields, vec![("n1".into(), "v".into())]);
     }
 }
