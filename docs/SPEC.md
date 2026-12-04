@@ -831,6 +831,17 @@ resolve rather than throw. Only a runtime panic or an unrecoverable Node-API
 allocation failure can still reject, exactly as on the pre-existing single-read
 path.
 
+Receive overflow policy (both engines):
+
+1. When the session byte budget is full, the engine stops pulling datagrams
+   from QUIC.
+2. A datagram that has been pulled but cannot be queued for the application
+   (the incoming channel is full) is dropped and counted under
+   `datagramsDropped` (queue-session reason).
+3. Overflow never closes the connection, and the engine never awaits an
+   enqueue without also watching for close, so an application that does not
+   read datagrams cannot keep its session alive after the peer closes.
+
 ### `WEBTRANSPORT_DATAGRAM_BATCH`
 
 | Value | Effect |
