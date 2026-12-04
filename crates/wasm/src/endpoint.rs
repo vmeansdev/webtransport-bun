@@ -1726,13 +1726,21 @@ impl WtEndpoint {
         .to_string()
     }
 
-    fn push_session_closed(&mut self, conn: u32, session_id: u64, code: u32, reason: String) {
+    fn push_session_closed(
+        &mut self,
+        conn: u32,
+        session_id: u64,
+        code: u32,
+        reason: String,
+        detail: String,
+    ) {
         self.session_closed_count = self.session_closed_count.saturating_add(1);
         self.push_event(WtEvent::SessionClosed {
             conn,
             session_id,
             code,
             reason,
+            detail,
         });
     }
 
@@ -1803,8 +1811,8 @@ impl WtEndpoint {
                                 if let Err(err) =
                                     self.rate_limiter.attach_connection(id, source, now)
                                 {
-                                    self.set_last_error(err);
-                                    self.close_conn(id, 0, b"rate limited", now);
+                                    self.set_last_error(err.clone());
+                                    self.close_conn_with_detail(id, 0, b"rate limited", err, now);
                                     return;
                                 }
                             }
@@ -1884,7 +1892,12 @@ impl WtEndpoint {
         if pending.buf.len() > MAX_PENDING_PROTOCOL_BYTES {
             session.pending_out.remove(&sid);
             self.set_last_error("E_LIMIT_EXCEEDED: protocol write backlog");
-            self.close_conn_protocol_error(h, H3_EXCESSIVE_LOAD, b"protocol write backlog");
+            self.close_conn_local(
+                h,
+                H3_EXCESSIVE_LOAD,
+                b"protocol write backlog",
+                "E_LIMIT_EXCEEDED: protocol write backlog".into(),
+            );
             return;
         }
         if queued {
@@ -2103,10 +2116,15 @@ impl WtEndpoint {
         // already emitted its Closed event in `close_conn`, so don't emit a
         // second one.
         if let Some((error, code)) = connection_lost_signal(&reason) {
+            let detail = error.clone().unwrap_or_default();
             if let Some(error) = error {
                 self.set_last_error(error);
             }
-            self.push_event(WtEvent::ConnectionClosed { conn: id, code });
+            self.push_event(WtEvent::ConnectionClosed {
+                conn: id,
+                code,
+                detail,
+            });
         }
         // Flush any final frames (e.g. our own CONNECTION_CLOSE) before the
         // connection state is dropped.
@@ -2203,6 +2221,19 @@ impl WtEndpoint {
     /// side gets its Closed event. Other connections on the endpoint are
     /// untouched.
     pub fn close_conn(&mut self, conn_id: u32, code: u32, reason: &[u8], now: Instant) {
+        self.close_conn_with_detail(conn_id, code, reason, String::new(), now);
+    }
+
+    /// `close_conn` for a close the engine itself decided on: `detail` is the
+    /// diagnostic carried by the `ConnectionClosed` event.
+    fn close_conn_with_detail(
+        &mut self,
+        conn_id: u32,
+        code: u32,
+        reason: &[u8],
+        detail: String,
+        now: Instant,
+    ) {
         self.note_now(now);
         let Some(&h) = self.id_to_handle.get(&conn_id) else {
             return;
@@ -2213,6 +2244,7 @@ impl WtEndpoint {
         self.push_event(WtEvent::ConnectionClosed {
             conn: conn_id,
             code,
+            detail,
         });
         // Flush the CONNECTION_CLOSE frame, then drop state immediately: a
         // sans-IO driver has no reason to sit in quinn's draining state — the
@@ -2438,7 +2470,13 @@ impl WtEndpoint {
                     .is_some();
                 if closed_pending {
                     if let Some(&conn) = self.handle_to_id.get(&h) {
-                        self.push_session_closed(conn, u64::from(id), 0, String::new());
+                        self.push_session_closed(
+                            conn,
+                            u64::from(id),
+                            0,
+                            String::new(),
+                            "E_SESSION_CLOSED: CONNECT ended before a response".into(),
+                        );
                     }
                 }
                 // The 200 and the peer's FIN arrived together: the CONNECT is
@@ -2643,10 +2681,13 @@ impl WtEndpoint {
             .map(|s| s.established)
             .unwrap_or(false);
         if is_primary_connect && !established {
-            self.fail_session_before_establish(h);
+            self.fail_session_before_establish(
+                h,
+                "E_SESSION_CLOSED: CONNECT ended before a response".into(),
+            );
             return;
         }
-        self.end_wt_session(h, id, 0, String::new());
+        self.end_wt_session(h, id, 0, String::new(), String::new());
     }
 
     /// Decide whether an inbound QUIC datagram payload should be delivered to
@@ -2757,10 +2798,21 @@ impl WtEndpoint {
     /// The connection stays in `conns`/`sessions` until `reap_locally_closed`
     /// runs at the end of the public call, because the callers keep using them.
     fn close_conn_protocol_error(&mut self, h: ConnectionHandle, code: u32, reason: &[u8]) {
+        let detail = format!("E_PROTOCOL: {}", String::from_utf8_lossy(reason));
+        self.close_conn_local(h, code, reason, detail);
+    }
+
+    /// `close_conn_protocol_error` with an explicit `ConnectionClosed.detail`
+    /// (empty for a quiet close that is not a failure).
+    fn close_conn_local(&mut self, h: ConnectionHandle, code: u32, reason: &[u8], detail: String) {
         let known = self.handle_to_id.contains_key(&h) || self.conns.contains_key(&h);
         if known && self.locally_closed.insert(h) {
             if let Some(&id) = self.handle_to_id.get(&h) {
-                self.push_event(WtEvent::ConnectionClosed { conn: id, code });
+                self.push_event(WtEvent::ConnectionClosed {
+                    conn: id,
+                    code,
+                    detail,
+                });
             }
         }
         if let Some(c) = self.conns.get_mut(&h) {
@@ -2815,7 +2867,7 @@ impl WtEndpoint {
             };
             match popped {
                 Ok(Some(crate::capsule::Capsule::Close { code, reason })) => {
-                    self.end_wt_session(h, sid, code, reason);
+                    self.end_wt_session(h, sid, code, reason, String::new());
                     return;
                 }
                 Ok(Some(crate::capsule::Capsule::Drain)) => {
@@ -2846,7 +2898,13 @@ impl WtEndpoint {
                         s.pending_out.remove(&sid);
                     }
                     self.set_last_error("E_PROTOCOL: malformed WebTransport capsule");
-                    self.end_wt_session(h, sid, H3_MESSAGE_ERROR, String::new());
+                    self.end_wt_session(
+                        h,
+                        sid,
+                        H3_MESSAGE_ERROR,
+                        String::new(),
+                        "E_PROTOCOL: malformed WebTransport capsule".into(),
+                    );
                     return;
                 }
             }
@@ -2856,7 +2914,14 @@ impl WtEndpoint {
     /// Retire one established WebTransport session while the QUIC connection
     /// stays up: drop it from the session registry, reset its streams with
     /// `WT_SESSION_GONE`, and emit `SessionClosed` exactly once.
-    fn end_wt_session(&mut self, h: ConnectionHandle, sid: StreamId, code: u32, reason: String) {
+    fn end_wt_session(
+        &mut self,
+        h: ConnectionHandle,
+        sid: StreamId,
+        code: u32,
+        reason: String,
+        detail: String,
+    ) {
         let Some(&conn) = self.handle_to_id.get(&h) else {
             return;
         };
@@ -2880,7 +2945,7 @@ impl WtEndpoint {
         }
         self.release_connect_stream(h, sid);
         self.reset_session_streams(h, conn, u64::from(sid));
-        self.push_session_closed(conn, u64::from(sid), code, reason);
+        self.push_session_closed(conn, u64::from(sid), code, reason, detail);
     }
 
     /// Release both local halves of an ended session's CONNECT stream: FIN our
@@ -2907,7 +2972,7 @@ impl WtEndpoint {
     /// FIN before any response, or an expired handshake deadline. The session
     /// never existed, so this fails the whole QUIC connection (emitting
     /// `ConnectionClosed`) rather than reporting a session close.
-    fn fail_session_before_establish(&mut self, h: ConnectionHandle) {
+    fn fail_session_before_establish(&mut self, h: ConnectionHandle, detail: String) {
         let Some(&id) = self.handle_to_id.get(&h) else {
             return;
         };
@@ -2924,7 +2989,11 @@ impl WtEndpoint {
             s.extra_sessions.clear();
         }
         if self.locally_closed.insert(h) {
-            self.push_event(WtEvent::ConnectionClosed { conn: id, code: 0 });
+            self.push_event(WtEvent::ConnectionClosed {
+                conn: id,
+                code: 0,
+                detail,
+            });
         }
         // Tear down the QUIC connection too; `reap_locally_closed` retires it
         // at the end of the public call (quinn never reports a local close).
@@ -3767,7 +3836,13 @@ impl WtEndpoint {
                 // helper (exactly one Closed, QUIC torn down, FIN then a no-op).
                 ConnectStatusKind::Failure => {
                     if !established {
-                        self.fail_session_before_establish(h);
+                        let detail = match status {
+                            Some(status) => format!(
+                                "E_SESSION_CLOSED: WebTransport CONNECT rejected with status {status}"
+                            ),
+                            None => "E_SESSION_CLOSED: WebTransport CONNECT response had no valid status".to_string(),
+                        };
+                        self.fail_session_before_establish(h, detail);
                         return;
                     }
                 }
@@ -3939,7 +4014,22 @@ impl WtEndpoint {
                         let _ = conn.send_stream(stream_id).reset(VarInt::from_u32(0));
                         let _ = conn.recv_stream(stream_id).stop(VarInt::from_u32(0));
                     }
-                    self.push_session_closed(conn_id, u64::from(stream_id), 0, String::new());
+                    let detail = match status {
+                        Some(status) => format!(
+                            "E_SESSION_CLOSED: WebTransport CONNECT rejected with status {status}"
+                        ),
+                        None => {
+                            "E_SESSION_CLOSED: WebTransport CONNECT response had no valid status"
+                                .to_string()
+                        }
+                    };
+                    self.push_session_closed(
+                        conn_id,
+                        u64::from(stream_id),
+                        0,
+                        String::new(),
+                        detail,
+                    );
                     return;
                 }
             }
@@ -3987,7 +4077,12 @@ impl WtEndpoint {
                     if rate_limited {
                         continue;
                     }
-                    self.close_conn_protocol_error(h, 0, b"rate limiter unavailable");
+                    self.close_conn_local(
+                        h,
+                        0,
+                        b"rate limiter unavailable",
+                        "E_INTERNAL: rate limiter unavailable".into(),
+                    );
                     break;
                 }
             }
@@ -4283,7 +4378,7 @@ impl WtEndpoint {
             s.extra_rx.remove(&sid);
         }
         self.reset_session_streams(h, conn_id, session_id);
-        self.push_session_closed(conn_id, session_id, code, String::new());
+        self.push_session_closed(conn_id, session_id, code, String::new(), String::new());
         self.refresh_idle_deadline(h);
         true
     }
@@ -4528,7 +4623,10 @@ impl WtEndpoint {
             .collect();
         for h in expired {
             self.set_last_error("E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out");
-            self.fail_session_before_establish(h);
+            self.fail_session_before_establish(
+                h,
+                "E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out".into(),
+            );
         }
         // A connection whose last session ended a grace period ago has no
         // reason left to exist. Close it quietly (code 0, no error): going idle
@@ -4548,7 +4646,7 @@ impl WtEndpoint {
             .map(|(h, _)| *h)
             .collect();
         for h in idle {
-            self.close_conn_protocol_error(h, 0, b"no active WebTransport session");
+            self.close_conn_local(h, 0, b"no active WebTransport session", String::new());
         }
         // Fail secondary client CONNECTs whose deadlines elapsed (session-only).
         let mut expired_pending: Vec<(ConnectionHandle, u32, u64)> = Vec::new();
@@ -4579,7 +4677,13 @@ impl WtEndpoint {
                 s.pending_client_connects.remove(&sid);
                 s.extra_sessions.remove(&sid);
             }
-            self.push_session_closed(conn_id, session_id, 0, String::new());
+            self.push_session_closed(
+                conn_id,
+                session_id,
+                0,
+                String::new(),
+                "E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out".into(),
+            );
         }
         self.drive_all(now);
         self.reap_locally_closed(now);
@@ -4606,13 +4710,14 @@ impl WtEndpoint {
                         // desync the stream/datagram flow. Fail closed: tear
                         // down the affected connection so the loss surfaces as
                         // a Closed event instead of quiet data corruption.
-                        self.set_last_error(error);
+                        self.set_last_error(error.clone());
                         let conn = event.conn();
                         if self.id_to_handle.contains_key(&conn) {
-                            self.close_conn(
+                            self.close_conn_with_detail(
                                 conn,
                                 H3_INTERNAL_ERROR,
                                 b"host reservation token space exhausted",
+                                error,
                                 Instant::now(),
                             );
                         } else {
@@ -4621,6 +4726,7 @@ impl WtEndpoint {
                             self.push_event(WtEvent::ConnectionClosed {
                                 conn,
                                 code: H3_INTERNAL_ERROR,
+                                detail: error,
                             });
                         }
                         self.resume_waiting_after_capacity_change();

@@ -3387,7 +3387,8 @@ fn close_conn_protocol_error_and_release_budget_are_safe() {
         e,
         WtEvent::ConnectionClosed {
             conn: 9,
-            code: H3_INTERNAL_ERROR
+            code: H3_INTERNAL_ERROR,
+            ..
         }
     )));
     assert!(endpoint.handshake_reservations.get(&h).is_none());
@@ -3693,10 +3694,14 @@ fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
         endpoint.take_last_error().as_deref(),
         Some("E_SESSION_IDLE_TIMEOUT: connection idle timeout")
     );
-    assert!(endpoint
-        .events
-        .iter()
-        .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 3, code: 0 })));
+    assert!(endpoint.events.iter().any(|e| matches!(
+        e,
+        WtEvent::ConnectionClosed {
+            conn: 3,
+            code: 0,
+            ..
+        }
+    )));
     assert!(endpoint.handle_to_id.is_empty());
 
     // LocallyClosed must not emit a second Closed.
@@ -3738,7 +3743,8 @@ fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
         e,
         WtEvent::ConnectionClosed {
             conn: 5,
-            code: 0x11
+            code: 0x11,
+            ..
         }
     )));
 }
@@ -6335,13 +6341,22 @@ fn stream_resume_on_an_unpaused_stream_is_a_no_op() {
 #[test]
 fn failing_a_session_before_establish_emits_connection_closed_once() {
     let (mut server, h, _sid) = server_with_request(h3::encode_connect_request("localhost", "/"));
-    server.fail_session_before_establish(h);
-    server.fail_session_before_establish(h);
+    server.fail_session_before_establish(h, "E_TEST: first".into());
+    server.fail_session_before_establish(h, "E_TEST: second".into());
 
     let closed = server
         .events
         .iter()
-        .filter(|ev| matches!(ev, WtEvent::ConnectionClosed { conn: 1, code: 0 }))
+        .filter(|ev| {
+            matches!(
+                ev,
+                WtEvent::ConnectionClosed {
+                    conn: 1,
+                    code: 0,
+                    ..
+                }
+            )
+        })
         .count();
     assert_eq!(closed, 1, "a second failure must not re-emit");
     assert!(server.sessions[&h].connect_closed);
@@ -6863,6 +6878,7 @@ mod reclaim {
         server.push_event(WtEvent::ConnectionClosed {
             conn: 4242,
             code: 0,
+            detail: String::new(),
         });
         assert_eq!(server.take_last_error(), None);
         let events = server_events(&mut server);
@@ -6974,6 +6990,62 @@ mod reclaim {
             })
             .collect();
         assert_eq!(closed, vec![(77, "bye".to_string())], "{events:?}");
+    }
+
+    #[test]
+    fn capsule_cap_session_end_carries_detail_while_a_peer_close_keeps_its_reason() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        let payload: Vec<u8> = std::iter::repeat_n([0x3fu8, 0x00], 512 * 1024 - 16)
+            .flatten()
+            .collect();
+        let frame = crate::capsule::into_data_frame(&payload);
+        send_on_connect_stream(&mut client, &mut server, cid, &frame);
+        let events = server_events(&mut server);
+        let details: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed {
+                    code,
+                    reason,
+                    detail,
+                    ..
+                } => Some((*code, reason.clone(), detail.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            details,
+            vec![(
+                H3_MESSAGE_ERROR,
+                String::new(),
+                "E_PROTOCOL: malformed WebTransport capsule".to_string()
+            )],
+            "{events:?}"
+        );
+
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        let close = crate::capsule::encode_close(77, b"go away");
+        send_on_connect_stream(
+            &mut client,
+            &mut server,
+            cid,
+            &crate::capsule::into_data_frame(&close),
+        );
+        let closed: Vec<_> = server_events(&mut server)
+            .into_iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed {
+                    code,
+                    reason,
+                    detail,
+                    ..
+                } => Some((code, reason, detail)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![(77, "go away".to_string(), String::new())]);
     }
 }
 
@@ -7698,6 +7770,42 @@ mod session_lifecycle {
         // Before the handshake finished the CONNECT deadline rules instead.
         assert!(!idle_deadline_expired(false, 0, due, now));
     }
+    #[test]
+    fn idle_close_after_the_last_session_has_no_detail_and_the_peer_close_keeps_its_reason() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        drain(&mut client);
+        drain(&mut server);
+        let t0 = Instant::now();
+        let sid = primary_id(&client);
+        assert!(client.close_wt_session(cid, sid, 3, b"bye"));
+        let (mut cev, mut sev) = (Vec::new(), Vec::new());
+        settle_at(&mut client, &mut server, t0, &mut cev, &mut sev);
+        settle_at(
+            &mut client,
+            &mut server,
+            t0 + GRACE + Duration::from_secs(1),
+            &mut cev,
+            &mut sev,
+        );
+        let session_closed: Vec<_> = sev
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed { reason, detail, .. } => Some((reason, detail)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(session_closed, vec![(&"bye".to_string(), &String::new())]);
+        for events in [&cev, &sev] {
+            let closed: Vec<_> = events
+                .iter()
+                .filter_map(|ev| match ev {
+                    WtEvent::ConnectionClosed { detail, .. } => Some(detail.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(closed, vec![String::new()], "{events:?}");
+        }
+    }
 }
 
 /// The encoder is sized from the peer's SETTINGS, never from the local policy.
@@ -7870,7 +7978,8 @@ mod qpack_peer_settings {
                 e,
                 WtEvent::ConnectionClosed {
                     conn: 1,
-                    code: H3_EXCESSIVE_LOAD
+                    code: H3_EXCESSIVE_LOAD,
+                    ..
                 }
             )),
             "{:?}",
@@ -7899,5 +8008,159 @@ mod qpack_peer_settings {
         server.sessions.insert(h2, sess);
         server.parse_server_connect(h2, sid2);
         assert!(server.sessions[&h2].established);
+    }
+}
+
+mod close_event_detail {
+    use super::*;
+
+    fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
+        let mut out = Vec::new();
+        while let Some(ev) = ep.poll_event() {
+            out.push(ev);
+        }
+        out
+    }
+
+    fn details(events: &[WtEvent], conn: u32) -> (Vec<String>, Vec<String>) {
+        let mut sessions = Vec::new();
+        let mut conns = Vec::new();
+        for ev in events {
+            match ev {
+                WtEvent::SessionClosed {
+                    conn: c, detail, ..
+                } if *c == conn => sessions.push(detail.clone()),
+                WtEvent::ConnectionClosed {
+                    conn: c, detail, ..
+                } if *c == conn => conns.push(detail.clone()),
+                _ => {}
+            }
+        }
+        (sessions, conns)
+    }
+
+    #[test]
+    fn a_clean_close_on_one_connection_is_not_blamed_for_a_stale_error_from_another() {
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+        server.set_wt_max_sessions(2);
+        let addr_a: SocketAddr = "10.2.0.1:5000".parse().unwrap();
+        let addr_b: SocketAddr = "10.2.0.2:5000".parse().unwrap();
+        let (_client_a, _cid_a, _) = establish_client_at(&mut server, addr_a, saddr);
+        let (mut client_b, cid_b, sid_b) = establish_client_at(&mut server, addr_b, saddr);
+        drain(&mut server);
+        let mut conns: Vec<u32> = server.id_to_handle.keys().copied().collect();
+        conns.sort_unstable();
+        let (conn_a, conn_b) = (conns[0], conns[1]);
+
+        // A hits a non-fatal error: its stream write blocks on a full window.
+        let session_a = u64::from(
+            server.sessions[&server.id_to_handle[&conn_a]]
+                .connect_stream
+                .unwrap(),
+        );
+        let chunk = vec![0xabu8; 64 * 1024];
+        'fill: for _ in 0..12 {
+            let stream = server.open_stream(conn_a, session_a, false);
+            assert!(stream > 0);
+            loop {
+                let n = server.stream_write(stream as u32, &chunk);
+                assert!(n >= 0);
+                if n == 0 {
+                    break 'fill;
+                }
+            }
+        }
+        assert!(
+            server
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")),
+            "{:?}",
+            server.last_error
+        );
+
+        // B then closes cleanly: session, then connection.
+        assert!(client_b.close_wt_session(cid_b, sid_b, 0, b""));
+        for _ in 0..20 {
+            relay_step_addr(&mut client_b, &mut server, addr_b);
+            relay_step_addr(&mut server, &mut client_b, saddr);
+        }
+        client_b.close_conn(cid_b, 0, b"", Instant::now());
+        for _ in 0..20 {
+            relay_step_addr(&mut client_b, &mut server, addr_b);
+            relay_step_addr(&mut server, &mut client_b, saddr);
+        }
+        let events = drain(&mut server);
+        let (sessions, closed) = details(&events, conn_b);
+        assert_eq!(sessions, vec![String::new()], "{events:?}");
+        assert_eq!(closed, vec![String::new()], "{events:?}");
+        assert!(
+            server.last_error.is_some(),
+            "the stale slot is still set; the events must not depend on it"
+        );
+    }
+
+    #[test]
+    fn a_protocol_error_close_names_its_cause_in_the_detail() {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+        let h = ConnectionHandle(0);
+        endpoint.handle_to_id.insert(h, 9);
+        endpoint.id_to_handle.insert(9, h);
+        endpoint.close_conn_protocol_error(h, H3_INTERNAL_ERROR, b"boom");
+        let (_, closed) = details(&drain(&mut endpoint), 9);
+        assert_eq!(closed, vec!["E_PROTOCOL: boom".to_string()]);
+    }
+
+    #[test]
+    fn a_connect_deadline_failure_carries_the_handshake_timeout_text() {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+        let h = ConnectionHandle(0);
+        client.handle_to_id.insert(h, 4);
+        client.id_to_handle.insert(4, h);
+        let t0 = Instant::now();
+        client.sessions.insert(
+            h,
+            Session {
+                connect_self_opened: true,
+                connect_deadline: Some(t0),
+                ..Session::default()
+            },
+        );
+        client.handle_timeout(t0 + std::time::Duration::from_millis(1));
+        let (_, closed) = details(&drain(&mut client), 4);
+        assert_eq!(
+            closed,
+            vec!["E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_rejected_secondary_connect_carries_its_status_in_the_detail() {
+        use quinn_proto::{Dir, Side};
+        let (mut client, h, conn_id) = client_with_established_peer(2);
+        let pending_sid = StreamId::new(Side::Client, Dir::Bi, 4);
+        client
+            .sessions
+            .get_mut(&h)
+            .unwrap()
+            .pending_client_connects
+            .insert(
+                pending_sid,
+                PendingClientConnect {
+                    rx: h3::encode_status_response("404"),
+                    deadline: None,
+                },
+            );
+        client.parse_pending_client_connect(h, pending_sid);
+        let (sessions, _) = details(&drain(&mut client), conn_id);
+        assert_eq!(
+            sessions,
+            vec!["E_SESSION_CLOSED: WebTransport CONNECT rejected with status 404".to_string()]
+        );
     }
 }
