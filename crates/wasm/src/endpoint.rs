@@ -3560,6 +3560,14 @@ impl WtEndpoint {
                     );
                     return;
                 }
+                Err(h3::QpackError::TooLarge) => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_EXCESSIVE_LOAD,
+                        b"H3 field section too large",
+                    );
+                    return;
+                }
                 Ok((headers, ric)) => {
                     clear_qpack_header_blocked(&mut self.sessions, h, stream_id);
                     if let Some(s) = self.sessions.get_mut(&h) {
@@ -3696,6 +3704,14 @@ impl WtEndpoint {
                         h,
                         QPACK_DECOMPRESSION_FAILED,
                         b"QPACK decompression failed",
+                    );
+                    return;
+                }
+                Err(h3::QpackError::TooLarge) => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_EXCESSIVE_LOAD,
+                        b"H3 field section too large",
                     );
                     return;
                 }
@@ -3861,6 +3877,14 @@ impl WtEndpoint {
                         h,
                         QPACK_DECOMPRESSION_FAILED,
                         b"QPACK decompression failed",
+                    );
+                    return;
+                }
+                Err(h3::QpackError::TooLarge) => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_EXCESSIVE_LOAD,
+                        b"H3 field section too large",
                     );
                     return;
                 }

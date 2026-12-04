@@ -7813,4 +7813,46 @@ mod qpack_peer_settings {
             .pending_section_ric
             .is_empty());
     }
+
+    #[test]
+    fn an_oversized_field_section_closes_only_its_connection() {
+        use quinn_proto::{Dir, Side};
+        let oversized = h3::encode_connect_request("localhost", &"p".repeat(70_000));
+        let (mut server, h, sid) = server_with_request(oversized);
+        server.parse_server_connect(h, sid);
+        assert!(
+            server.events.iter().any(|e| matches!(
+                e,
+                WtEvent::ConnectionClosed {
+                    conn: 1,
+                    code: H3_EXCESSIVE_LOAD
+                }
+            )),
+            "{:?}",
+            server.events
+        );
+        assert!(!server.sessions[&h].established);
+
+        // Another connection on the same endpoint is unaffected.
+        let h2 = ConnectionHandle(1);
+        server.handle_to_id.insert(h2, 2);
+        server.id_to_handle.insert(2, h2);
+        let sid2 = StreamId::new(Side::Client, Dir::Bi, 0);
+        let mut sess = Session::default();
+        sess.in_streams.insert(
+            sid2,
+            InStream {
+                kind: Some(h3::frame::HEADERS),
+                is_bidi: true,
+                sid_read: false,
+                wt_session_id: None,
+                handle: None,
+                connect_admitted: false,
+                buf: h3::encode_connect_request("localhost", "/ok"),
+            },
+        );
+        server.sessions.insert(h2, sess);
+        server.parse_server_connect(h2, sid2);
+        assert!(server.sessions[&h2].established);
+    }
 }

@@ -31,6 +31,7 @@ pub mod frame {
 }
 pub mod setting {
     pub const QPACK_MAX_TABLE_CAPACITY: u64 = 0x01;
+    pub const MAX_FIELD_SECTION_SIZE: u64 = 0x06;
     pub const QPACK_BLOCKED_STREAMS: u64 = 0x07;
     pub const ENABLE_CONNECT_PROTOCOL: u64 = 0x08;
     pub const H3_DATAGRAM: u64 = 0x33;
@@ -41,6 +42,18 @@ pub mod setting {
     // ignored by native and Chromium alike.
     pub const WEBTRANSPORT_MAX_SESSIONS: u64 = 0xc671_706a;
 }
+
+/// Largest decoded field section we accept, measured as RFC 9114 §4.2.2 does
+/// (name + value + 32 bytes per field), and advertised as
+/// SETTINGS_MAX_FIELD_SECTION_SIZE. A WebTransport CONNECT carries a handful of
+/// fields (`:method`, `:protocol`, `:scheme`, `:authority`, `:path`, `origin`,
+/// `wt-available-protocols`, a few browser headers) that total well under 2 KiB
+/// even with a long path, so 64 KiB leaves ample room while bounding what one
+/// peer-controlled section can make us allocate.
+pub const MAX_FIELD_SECTION_SIZE: usize = 64 * 1024;
+/// Most fields one decoded section may carry; each costs at least 32 bytes of
+/// the size budget, so this also bounds the per-field bookkeeping.
+pub const MAX_FIELD_COUNT: usize = 256;
 
 /// Production-safe default dynamic-table capacity (bytes), advertised in SETTINGS.
 pub const DEFAULT_QPACK_MAX_TABLE_CAPACITY: u64 = 4096;
@@ -90,6 +103,10 @@ pub fn encode_control_preamble_with(max_sessions: u64, qpack: &QpackLocalSetting
     let pairs = [
         (setting::QPACK_MAX_TABLE_CAPACITY, qpack.max_table_capacity),
         (setting::QPACK_BLOCKED_STREAMS, qpack.max_blocked_streams),
+        (
+            setting::MAX_FIELD_SECTION_SIZE,
+            MAX_FIELD_SECTION_SIZE as u64,
+        ),
         (setting::ENABLE_CONNECT_PROTOCOL, 1),
         (setting::H3_DATAGRAM, 1),
         (setting::ENABLE_WEBTRANSPORT, 1),
@@ -147,6 +164,8 @@ pub enum QpackError {
     Blocked,
     /// Malformed encoding, OOB index, capacity abuse, or hard protocol violation.
     Invalid,
+    /// The decoded section exceeds [`MAX_FIELD_SECTION_SIZE`] or [`MAX_FIELD_COUNT`].
+    TooLarge,
 }
 
 #[derive(Debug, Clone)]
@@ -1130,17 +1149,56 @@ pub fn decode_literal_headers(buf: &[u8]) -> Option<Vec<HeaderField>> {
         .map(|(headers, _)| headers)
 }
 
+/// Running size and count of the fields decoded so far in one section.
+struct SectionBudget {
+    size: usize,
+    fields: usize,
+}
+
+impl SectionBudget {
+    fn new() -> Self {
+        Self { size: 0, fields: 0 }
+    }
+
+    /// Account for one more field before it is copied out of the table or wire.
+    fn charge(&mut self, name_len: usize, value_len: usize) -> Result<(), QpackError> {
+        self.fields += 1;
+        self.size = self
+            .size
+            .saturating_add(name_len)
+            .saturating_add(value_len)
+            .saturating_add(32);
+        if self.fields > MAX_FIELD_COUNT || self.size > MAX_FIELD_SECTION_SIZE {
+            return Err(QpackError::TooLarge);
+        }
+        Ok(())
+    }
+}
+
 /// Decode a QPACK field section against decoder dynamic-table state.
 ///
 /// Supports static/dynamic Indexed Field Lines, Literal With Name Reference
 /// (static or dynamic), Literal With Literal Name, and Post-Base forms.
 /// Returns [`QpackError::Blocked`] when Required Insert Count exceeds known
 /// inserts (caller may wait for encoder-stream data), or [`QpackError::Invalid`]
-/// for OOB / malformed / abuse. On success returns `(headers, required_insert_count)`.
+/// for OOB / malformed / abuse, or [`QpackError::TooLarge`] once the decoded
+/// fields exceed [`MAX_FIELD_SECTION_SIZE`] / [`MAX_FIELD_COUNT`] (decoding stops
+/// there, so a tiny section cannot expand into a huge allocation).
+/// On success returns `(headers, required_insert_count)`.
 pub fn decode_field_section(
-    mut buf: &[u8],
+    buf: &[u8],
     decoder: &QpackDecoder,
 ) -> Result<(Vec<HeaderField>, u64), QpackError> {
+    let mut out = Vec::new();
+    let ric = decode_field_section_into(buf, decoder, &mut out)?;
+    Ok((out, ric))
+}
+
+fn decode_field_section_into(
+    mut buf: &[u8],
+    decoder: &QpackDecoder,
+    out: &mut Vec<HeaderField>,
+) -> Result<u64, QpackError> {
     if buf.len() < 2 {
         return Err(QpackError::Invalid);
     }
@@ -1169,7 +1227,7 @@ pub fn decode_field_section(
             .ok_or(QpackError::Invalid)?
     };
 
-    let mut out = Vec::new();
+    let mut budget = SectionBudget::new();
     while !buf.is_empty() {
         let first = *buf.first().ok_or(QpackError::Invalid)?;
         if first & 0x80 != 0 {
@@ -1179,12 +1237,14 @@ pub fn decode_field_section(
             buf = buf.get(n..).ok_or(QpackError::Invalid)?;
             let (name, value) = if static_table {
                 let (n, v) = qpack_static(idx).ok_or(QpackError::Invalid)?;
+                budget.charge(n.len(), v.len())?;
                 (Cow::Borrowed(n), Cow::Borrowed(v))
             } else {
                 let (n, v) = decoder
                     .table
                     .get_relative(idx, base)
                     .ok_or(QpackError::Invalid)?;
+                budget.charge(n.len(), v.len())?;
                 (Cow::Owned(n.to_string()), Cow::Owned(v.to_string()))
             };
             out.push((name, value));
@@ -1205,7 +1265,9 @@ pub fn decode_field_section(
                         .to_string(),
                 )
             };
-            let value = Cow::Owned(read_qpack_string(&mut buf).ok_or(QpackError::Invalid)?);
+            let value: Cow<'static, str> =
+                Cow::Owned(read_qpack_string(&mut buf).ok_or(QpackError::Invalid)?);
+            budget.charge(name.len(), value.len())?;
             out.push((name, value));
         } else if first & 0x20 != 0 {
             // Literal Field Line With Literal Name: 001 N H nameLen(3).
@@ -1215,24 +1277,28 @@ pub fn decode_field_section(
             let nlen_us = usize::try_from(nlen).map_err(|_| QpackError::Invalid)?;
             let raw = buf.get(..nlen_us).ok_or(QpackError::Invalid)?;
             buf = buf.get(nlen_us..).ok_or(QpackError::Invalid)?;
-            let name = Cow::Owned(decode_qpack_bytes(raw, huffman).ok_or(QpackError::Invalid)?);
-            let value = Cow::Owned(read_qpack_string(&mut buf).ok_or(QpackError::Invalid)?);
+            let name: Cow<'static, str> =
+                Cow::Owned(decode_qpack_bytes(raw, huffman).ok_or(QpackError::Invalid)?);
+            let value: Cow<'static, str> =
+                Cow::Owned(read_qpack_string(&mut buf).ok_or(QpackError::Invalid)?);
+            budget.charge(name.len(), value.len())?;
             out.push((name, value));
         } else if first & 0x10 != 0 {
             // Indexed Field Line With Post-Base Index: 0001 index(4).
             let (idx, n) = qpack_int_decode(buf, 4).ok_or(QpackError::Invalid)?;
             buf = buf.get(n..).ok_or(QpackError::Invalid)?;
-            let (name, value) = decoder
+            let (n, v) = decoder
                 .table
                 .get_post_base(idx, base)
-                .ok_or(QpackError::Invalid)
-                .map(|(n, v)| (Cow::Owned(n.to_string()), Cow::Owned(v.to_string())))?;
+                .ok_or(QpackError::Invalid)?;
+            budget.charge(n.len(), v.len())?;
+            let (name, value) = (Cow::Owned(n.to_string()), Cow::Owned(v.to_string()));
             out.push((name, value));
         } else {
             // Literal Field Line With Post-Base Name Reference: 0000 N index(3).
             let (idx, n) = qpack_int_decode(buf, 3).ok_or(QpackError::Invalid)?;
             buf = buf.get(n..).ok_or(QpackError::Invalid)?;
-            let name = Cow::Owned(
+            let name: Cow<'static, str> = Cow::Owned(
                 decoder
                     .table
                     .get_post_base(idx, base)
@@ -1240,11 +1306,13 @@ pub fn decode_field_section(
                     .0
                     .to_string(),
             );
-            let value = Cow::Owned(read_qpack_string(&mut buf).ok_or(QpackError::Invalid)?);
+            let value: Cow<'static, str> =
+                Cow::Owned(read_qpack_string(&mut buf).ok_or(QpackError::Invalid)?);
+            budget.charge(name.len(), value.len())?;
             out.push((name, value));
         }
     }
-    Ok((out, ric))
+    Ok(ric)
 }
 
 /// Read a QPACK string literal: 1-bit Huffman flag + 7-bit length prefix + bytes.
@@ -1608,6 +1676,116 @@ mod tests {
         assert!(hdrs
             .iter()
             .any(|(n, v)| n == ":protocol" && v == "webtransport"));
+    }
+
+    /// Decoder whose table holds one `value_len`-byte entry, and a section of
+    /// `refs` one-byte indexed references to it.
+    fn section_of_refs_to_one_big_entry(value_len: usize, refs: usize) -> (QpackDecoder, Vec<u8>) {
+        let mut dec = QpackDecoder::new(&QpackLocalSettings {
+            max_table_capacity: 65536,
+            max_blocked_streams: 16,
+        });
+        let mut enc_stream = Vec::new();
+        qpack_int(0x20, 5, 65536, &mut enc_stream);
+        qpack_int(0x40, 5, 1, &mut enc_stream);
+        enc_stream.push(b'x');
+        qpack_int(0x00, 7, value_len as u64, &mut enc_stream);
+        enc_stream.extend(std::iter::repeat(b'v').take(value_len));
+        assert_eq!(
+            feed_encoder_stream(&mut dec, &enc_stream).unwrap(),
+            enc_stream.len()
+        );
+        // RIC 1 with MaxEntries 2048 encodes as 2; Base = RIC.
+        let mut section = vec![0x02, 0x00];
+        section.extend(std::iter::repeat(0x80).take(refs));
+        (dec, section)
+    }
+
+    #[test]
+    fn a_small_section_cannot_expand_past_the_decoded_budget() {
+        let (dec, section) = section_of_refs_to_one_big_entry(40_000, 1000);
+        assert!(section.len() < 1100);
+        let mut decoded = Vec::new();
+        assert_eq!(
+            decode_field_section_into(&section, &dec, &mut decoded),
+            Err(QpackError::TooLarge)
+        );
+        // 40 KB per field: the second one crosses 64 KiB, so decoding stops there.
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(
+            decode_field_section(&section, &dec),
+            Err(QpackError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn a_section_within_the_budget_decodes_in_full() {
+        let (dec, section) = section_of_refs_to_one_big_entry(1000, 60);
+        let (headers, ric) = decode_field_section(&section, &dec).unwrap();
+        assert_eq!((headers.len(), ric), (60, 1));
+    }
+
+    #[test]
+    fn a_static_only_section_over_the_field_count_cap_is_rejected() {
+        let dec = QpackDecoder::disabled();
+        let mut section = vec![0x00, 0x00];
+        // Indexed static `:method CONNECT` (index 15), one byte per field.
+        section.extend(std::iter::repeat(0xc0 | 15).take(MAX_FIELD_COUNT));
+        assert_eq!(
+            decode_field_section(&section, &dec).unwrap().0.len(),
+            MAX_FIELD_COUNT
+        );
+        section.push(0xc0 | 15);
+        let mut decoded = Vec::new();
+        assert_eq!(
+            decode_field_section_into(&section, &dec, &mut decoded),
+            Err(QpackError::TooLarge)
+        );
+        assert_eq!(decoded.len(), MAX_FIELD_COUNT);
+    }
+
+    #[test]
+    fn a_long_literal_value_over_the_budget_is_rejected() {
+        let dec = QpackDecoder::disabled();
+        let mut section = vec![0x00, 0x00];
+        qpack_literal(":path", &"p".repeat(MAX_FIELD_SECTION_SIZE), &mut section);
+        assert_eq!(
+            decode_field_section(&section, &dec),
+            Err(QpackError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn a_large_but_legitimate_connect_request_still_decodes() {
+        let path = format!("/{}", "a".repeat(8000));
+        let frame = encode_connect_request("example.com", &path);
+        let (_, n0) = varint::decode(&frame).unwrap();
+        let (len, n1) = varint::decode(&frame[n0..]).unwrap();
+        let hdrs = decode_literal_headers(&frame[n0 + n1..n0 + n1 + len as usize]).unwrap();
+        assert_eq!(hdrs.len(), 5);
+    }
+
+    #[test]
+    fn settings_advertise_the_field_section_limit_and_tolerate_receiving_it() {
+        let preamble = encode_control_preamble(1);
+        let (_, n0) = varint::decode(&preamble).unwrap(); // stream type
+        let (_, n1) = varint::decode(&preamble[n0..]).unwrap(); // frame type
+        let (len, n2) = varint::decode(&preamble[n0 + n1..]).unwrap();
+        let payload = &preamble[n0 + n1 + n2..n0 + n1 + n2 + len as usize];
+        let mut rest = payload;
+        let mut found = None;
+        while !rest.is_empty() {
+            let (id, a) = varint::decode(rest).unwrap();
+            let (val, b) = varint::decode(&rest[a..]).unwrap();
+            rest = &rest[a + b..];
+            if id == setting::MAX_FIELD_SECTION_SIZE {
+                found = Some(val);
+            }
+        }
+        assert_eq!(found, Some(MAX_FIELD_SECTION_SIZE as u64));
+        // And a peer's copy of the setting parses without disturbing the rest.
+        let ps = parse_settings(payload).unwrap();
+        assert!(ps.webtransport && ps.h3_datagram);
     }
 
     #[test]
