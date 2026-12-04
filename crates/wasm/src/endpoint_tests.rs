@@ -1684,7 +1684,8 @@ fn client_connect_deadline_fails_unanswered_handshake() {
 
     // A tick past the deadline must fail the session.
     client.handle_timeout(t0 + std::time::Duration::from_millis(1));
-    assert!(client.sessions.get(&h).unwrap().connect_closed);
+    // The failed connection is reaped by the same call.
+    assert!(client.sessions.get(&h).is_none());
     assert!(client
         .events
         .iter()
@@ -4560,7 +4561,8 @@ fn server_post_accept_connect_deadline_fires() {
         },
     );
     server.handle_timeout(t0 + std::time::Duration::from_millis(1));
-    assert!(server.sessions.get(&h).unwrap().connect_closed);
+    // The failed connection is reaped by the same call.
+    assert!(server.sessions.get(&h).is_none());
     assert!(server
         .events
         .iter()
@@ -6305,4 +6307,198 @@ fn read_streams_skips_self_opened_connect_streams() {
             .is_empty(),
         "read_streams must not buffer capsule bytes"
     );
+}
+
+/// Connections closed by the engine itself (CONNECT deadline, protocol error)
+/// and by the peer or the idle timer must leave nothing behind, and report
+/// `ConnectionClosed` exactly once.
+mod reclaim {
+    use super::*;
+    use std::time::Duration;
+
+    fn pump(client: &mut WtEndpoint, server: &mut WtEndpoint, rounds: usize) {
+        for _ in 0..rounds {
+            let a = relay_client_to_server(client, server);
+            let b = relay_server_to_client(server, client);
+            if !a && !b {
+                break;
+            }
+        }
+    }
+
+    fn count_closed(ep: &mut WtEndpoint) -> usize {
+        let mut n = 0;
+        while let Some(ev) = ep.poll_event() {
+            if matches!(ev, WtEvent::ConnectionClosed { .. }) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Run `ticks` timer ticks 10 s apart starting at `from`, returning how
+    /// many `ConnectionClosed` events they produced.
+    fn tick(ep: &mut WtEndpoint, from: Instant, ticks: u64) -> usize {
+        let mut closed = 0;
+        for step in 1..=ticks {
+            let now = from + Duration::from_secs(step * 10);
+            ep.handle_timeout(now);
+            let mut out = Vec::new();
+            ep.poll_transmits(now, &mut out);
+            closed += count_closed(ep);
+        }
+        closed
+    }
+
+    fn assert_engine_empty(ep: &WtEndpoint) {
+        assert!(ep.conns.is_empty(), "conns retained: {}", ep.conns.len());
+        assert!(
+            ep.sessions.is_empty(),
+            "sessions retained: {}",
+            ep.sessions.len()
+        );
+        assert!(ep.handle_to_id.is_empty(), "handle_to_id retained");
+        assert!(ep.id_to_handle.is_empty(), "id_to_handle retained");
+        assert!(ep.stream_index.is_empty(), "stream_index retained");
+    }
+
+    /// Server accepts the QUIC connection, then the peer never sends CONNECT.
+    fn silent_client_past_deadline() -> (WtEndpoint, usize, Instant) {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let limits = WasmLimits {
+            handshake_timeout_ms: 500,
+            ..WasmLimits::default()
+        };
+        let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, limits).unwrap();
+        let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+        let _ = client.connect("localhost");
+        let t0 = Instant::now();
+        let mut pkts = Vec::new();
+        client.poll_transmits(t0, &mut pkts);
+        for (p, _) in pkts {
+            server.recv(t0, caddr, &p);
+        }
+        assert_eq!(
+            server.conns.len(),
+            1,
+            "server must have accepted the Initial"
+        );
+        // Deadline fires at t0 + 500 ms; the first tick lands past it.
+        server.handle_timeout(t0 + Duration::from_secs(1));
+        let mut out = Vec::new();
+        server.poll_transmits(t0 + Duration::from_secs(1), &mut out);
+        let closed = count_closed(&mut server);
+        (server, closed, t0)
+    }
+
+    fn protocol_error_close() -> (WtEndpoint, WtEndpoint, usize, u32) {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let ch = client.id_to_handle[&cid];
+        let ctrl = client.sessions[&ch].control_send_stream.unwrap();
+        // Oversized control frame header: type 0x21, length 2 MiB.
+        let mut bad = Vec::new();
+        crate::varint::encode(0x21, &mut bad);
+        crate::varint::encode(2 << 20, &mut bad);
+        client
+            .conns
+            .get_mut(&ch)
+            .unwrap()
+            .send_stream(ctrl)
+            .write(&bad)
+            .unwrap();
+        pump(&mut client, &mut server, 50);
+        let closed = count_closed(&mut server);
+        (server, client, closed, cid)
+    }
+
+    fn peer_close() -> (WtEndpoint, WtEndpoint) {
+        let (mut server, mut client, cid) = establish_pair(2);
+        client.close_conn(cid, 0, b"bye", Instant::now());
+        pump(&mut client, &mut server, 50);
+        (server, client)
+    }
+
+    #[test]
+    fn deadline_close_reclaims_connection_and_reports_once() {
+        let (mut server, closed, t0) = silent_client_past_deadline();
+        assert_eq!(
+            closed, 1,
+            "the deadline close must report ConnectionClosed once"
+        );
+        assert_engine_empty(&server);
+        let later = tick(&mut server, t0 + Duration::from_secs(1), 360);
+        assert_eq!(later, 0, "no ConnectionClosed after the first one");
+        assert_engine_empty(&server);
+    }
+
+    #[test]
+    fn protocol_error_close_reclaims_connection_and_reports_once() {
+        let (mut server, _client, closed, _) = protocol_error_close();
+        assert_eq!(closed, 1, "one ConnectionClosed for the protocol error");
+        assert_engine_empty(&server);
+        let later = tick(&mut server, Instant::now(), 360);
+        assert_eq!(
+            later, 0,
+            "ConnectionClosed must not be re-emitted on timer ticks"
+        );
+        assert_engine_empty(&server);
+    }
+
+    #[test]
+    fn protocol_error_close_reaches_the_peer() {
+        let (_server, mut client, _, _) = protocol_error_close();
+        assert!(
+            count_closed(&mut client) >= 1,
+            "the client must observe the server's CONNECTION_CLOSE"
+        );
+    }
+
+    #[test]
+    fn peer_close_reclaims_connection_and_reports_once() {
+        let (mut server, client) = peer_close();
+        assert_engine_empty(&server);
+        assert_engine_empty(&client);
+        assert_eq!(count_closed(&mut server), 1);
+        assert_eq!(tick(&mut server, Instant::now(), 360), 0);
+    }
+
+    fn idle_timeout() -> (WtEndpoint, usize) {
+        let (mut server, _client, _cid) = establish_pair(2);
+        let t0 = Instant::now();
+        // The peer goes silent; only server timers run.
+        let closed = tick(&mut server, t0, 360);
+        (server, closed)
+    }
+
+    #[test]
+    fn idle_timeout_reclaims_connection_and_reports_once() {
+        let (server, closed) = idle_timeout();
+        assert_eq!(closed, 1, "idle timeout reports ConnectionClosed once");
+        assert_engine_empty(&server);
+    }
+
+    #[test]
+    fn many_unanswered_initials_retain_nothing_after_the_deadline() {
+        let saddr: SocketAddr = "127.0.0.1:443".parse().unwrap();
+        let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+        let t0 = Instant::now();
+        for i in 0..200usize {
+            let addr: SocketAddr = format!("10.0.{}.1:5000", i).parse().unwrap();
+            let mut c = WtEndpoint::new(false, addr, saddr).unwrap();
+            let _ = c.connect("localhost");
+            let mut pkts = Vec::new();
+            c.poll_transmits(t0, &mut pkts);
+            if let Some((p, _)) = pkts.first() {
+                server.recv(t0, addr, p);
+            }
+        }
+        assert_eq!(server.conns.len(), 200, "every Initial is accepted");
+        // Default handshake timeout is 10 s.
+        let closed = tick(&mut server, t0, 12);
+        assert_eq!(closed, 200, "one ConnectionClosed per abandoned handshake");
+        assert_engine_empty(&server);
+        let later = tick(&mut server, t0 + Duration::from_secs(120), 60);
+        assert_eq!(later, 0);
+    }
 }

@@ -255,6 +255,15 @@ pub struct WtEndpoint {
     rev_index: HashMap<(ConnectionHandle, StreamId), u32>,
     /// WT stream handle -> session_id (for session-scoped teardown).
     stream_sessions: HashMap<u32, u64>,
+    /// Connections the engine closed itself (`close_conn_protocol_error`,
+    /// `fail_session_before_establish`). quinn never reports those back as
+    /// `ConnectionLost::LocallyClosed`, so `reap_locally_closed` retires them
+    /// at the end of the next public call. Membership is also what keeps
+    /// `ConnectionClosed` from being emitted twice.
+    locally_closed: HashSet<ConnectionHandle>,
+    /// Latest caller-supplied time, for engine-initiated closes that have no
+    /// `now` of their own.
+    last_now: Instant,
     /// WT stream handles the consumer paused: their recv data stays in quinn's
     /// buffer (exerting QUIC flow control on the sender) until resumed.
     paused: HashSet<u32>,
@@ -1205,6 +1214,8 @@ impl WtEndpoint {
             stream_index: HashMap::new(),
             rev_index: HashMap::new(),
             stream_sessions: HashMap::new(),
+            locally_closed: HashSet::new(),
+            last_now: Instant::now(),
             paused: HashSet::new(),
             half_done: HashMap::new(),
             next_stream: 1,
@@ -1580,6 +1591,7 @@ impl WtEndpoint {
             return false;
         };
         self.resume_waiting_after_capacity_change();
+        self.reap_locally_closed(self.last_now);
         true
     }
 
@@ -1679,6 +1691,12 @@ impl WtEndpoint {
     /// Feed an inbound UDP datagram into the QUIC endpoint. `source` is the real
     /// remote address the datagram came from; quinn-proto routes by it.
     pub fn recv(&mut self, now: Instant, source: SocketAddr, data: &[u8]) {
+        self.note_now(now);
+        self.recv_datagram(now, source, data);
+        self.reap_locally_closed(now);
+    }
+
+    fn recv_datagram(&mut self, now: Instant, source: SocketAddr, data: &[u8]) {
         self.stateless_resp.clear();
         let buf = BytesMut::from(data);
         // Drive only the connection this packet belongs to — quinn names it —
@@ -1925,6 +1943,7 @@ impl WtEndpoint {
 
     /// Drop all per-connection state so a multi-client server does not leak.
     fn cleanup_connection(&mut self, h: ConnectionHandle, now: Instant) {
+        self.locally_closed.remove(&h);
         self.conns.remove(&h);
         self.sessions.remove(&h);
         self.handshake_reservations.remove(&h);
@@ -1950,11 +1969,33 @@ impl WtEndpoint {
         });
     }
 
+    fn note_now(&mut self, now: Instant) {
+        if now > self.last_now {
+            self.last_now = now;
+        }
+    }
+
+    /// Retire every connection the engine closed itself. Flushes first so the
+    /// CONNECTION_CLOSE frame lands in the caller's output, then drops all
+    /// per-connection state. Each public entry point that can run the engine
+    /// calls this on its way out.
+    fn reap_locally_closed(&mut self, now: Instant) {
+        if self.locally_closed.is_empty() {
+            return;
+        }
+        let handles: Vec<ConnectionHandle> = self.locally_closed.iter().copied().collect();
+        for h in handles {
+            self.flush_conn_transmits(h, now);
+            self.cleanup_connection(h, now);
+        }
+    }
+
     /// Close ONE connection with an application code + reason: the peer gets a
     /// CONNECTION_CLOSE frame (surfaced via `poll_transmits`) and the local
     /// side gets its Closed event. Other connections on the endpoint are
     /// untouched.
     pub fn close_conn(&mut self, conn_id: u32, code: u32, reason: &[u8], now: Instant) {
+        self.note_now(now);
         let Some(&h) = self.id_to_handle.get(&conn_id) else {
             return;
         };
@@ -2491,13 +2532,19 @@ impl WtEndpoint {
     /// Close a connection on a protocol violation (e.g. an oversized H3 frame).
     /// Emits `Closed` and tears down the QUIC connection. Uses graceful lookups
     /// — never panics / never poisons the registry.
+    ///
+    /// The connection stays in `conns`/`sessions` until `reap_locally_closed`
+    /// runs at the end of the public call, because the callers keep using them.
     fn close_conn_protocol_error(&mut self, h: ConnectionHandle, code: u32, reason: &[u8]) {
-        if let Some(&id) = self.handle_to_id.get(&h) {
-            self.push_event(WtEvent::ConnectionClosed { conn: id, code });
+        let known = self.handle_to_id.contains_key(&h) || self.conns.contains_key(&h);
+        if known && self.locally_closed.insert(h) {
+            if let Some(&id) = self.handle_to_id.get(&h) {
+                self.push_event(WtEvent::ConnectionClosed { conn: id, code });
+            }
         }
         if let Some(c) = self.conns.get_mut(&h) {
             c.close(
-                Instant::now(),
+                self.last_now,
                 VarInt::from_u32(code),
                 Bytes::copy_from_slice(reason),
             );
@@ -2626,11 +2673,13 @@ impl WtEndpoint {
             s.connect_closed = true;
             s.extra_sessions.clear();
         }
-        self.push_event(WtEvent::ConnectionClosed { conn: id, code: 0 });
-        // Tear down the QUIC connection too (drive() will surface
-        // ConnectionLost::LocallyClosed, which is suppressed as a duplicate).
+        if self.locally_closed.insert(h) {
+            self.push_event(WtEvent::ConnectionClosed { conn: id, code: 0 });
+        }
+        // Tear down the QUIC connection too; `reap_locally_closed` retires it
+        // at the end of the public call (quinn never reports a local close).
         if let Some(c) = self.conns.get_mut(&h) {
-            c.close(Instant::now(), VarInt::from_u32(0), Bytes::new());
+            c.close(self.last_now, VarInt::from_u32(0), Bytes::new());
         }
         self.release_connection_budget(h);
     }
@@ -2657,7 +2706,10 @@ impl WtEndpoint {
     pub fn stream_resume(&mut self, stream: u32) {
         if self.paused.remove(&stream) {
             if let Some(&(h, _)) = self.stream_index.get(&stream) {
-                self.read_streams(h, Instant::now());
+                let now = Instant::now();
+                self.note_now(now);
+                self.read_streams(h, now);
+                self.reap_locally_closed(now);
             }
         }
     }
@@ -4069,6 +4121,7 @@ impl WtEndpoint {
     /// Drain outbound QUIC datagrams for all connections into `out`, each paired
     /// with the destination address quinn-proto chose for the packet.
     pub fn poll_transmits(&mut self, now: Instant, out: &mut Vec<(Vec<u8>, SocketAddr)>) {
+        self.note_now(now);
         // While NST flush is pending, drive connections so crypto tickets are
         // emitted even when the UDP loop is quiet after SessionEstablished.
         if self.enable_0rtt && !self.nst_flush_remaining.is_empty() {
@@ -4088,6 +4141,9 @@ impl WtEndpoint {
                 }
             }
         }
+        // Reap before collecting `endpoint_tx`: the reaper flushes each closed
+        // connection's CONNECTION_CLOSE into it.
+        self.reap_locally_closed(now);
         out.append(&mut self.endpoint_tx);
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in handles {
@@ -4123,6 +4179,7 @@ impl WtEndpoint {
     }
 
     pub fn handle_timeout(&mut self, now: Instant) {
+        self.note_now(now);
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in &handles {
             let fire = self
@@ -4183,6 +4240,7 @@ impl WtEndpoint {
             self.push_session_closed(conn_id, session_id, 0, String::new());
         }
         self.drive_all(now);
+        self.reap_locally_closed(now);
     }
 
     pub fn poll_event(&mut self) -> Option<WtEvent> {
@@ -4190,6 +4248,7 @@ impl WtEndpoint {
         let reservation = self.event_reservations.pop_front().flatten();
         drop(reservation);
         self.resume_waiting_after_capacity_change();
+        self.reap_locally_closed(self.last_now);
         Some(event)
     }
 
@@ -4223,12 +4282,14 @@ impl WtEndpoint {
                             });
                         }
                         self.resume_waiting_after_capacity_change();
+                        self.reap_locally_closed(self.last_now);
                         continue;
                     }
                 },
                 None => None,
             };
             self.resume_waiting_after_capacity_change();
+            self.reap_locally_closed(self.last_now);
             return Some(event.encode_with_host_token(token));
         }
     }
