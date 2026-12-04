@@ -50,7 +50,7 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
 - maxDatagramSize cap
 3. Rate limits per peer IP and per prefix
 - RateLimitOptions: per-IP handshakesBurst, per-prefix handshakesBurstPerPrefix (/24 IPv4, /64 IPv6). Both also cap the sessions open at once from that IP or prefix (defaults 40 and 100)
-- Over-rate traffic is refused, not punished: a handshake is refused, a stream open is reset, and a datagram over the ingress rate is dropped and counted in `rateLimitedCount` and `datagramsDropped`. The session survives, on both the native and wasm engines.
+- Over-rate traffic is refused, not punished: a handshake is refused, a stream open is reset, and a datagram over the ingress rate, or one that does not fit the queued-byte budget, is dropped and counted in `datagramsDropped` (the rate case also in `rateLimitedCount`). The session survives, on both the native and wasm engines.
 - The handshake token bucket and the per-IP / per-prefix session caps are
   charged once the QUIC and TLS handshake has finished and the CONNECT
   request has been read, and a refused peer gets HTTP 429 (`E_RATE_LIMITED`).
@@ -66,6 +66,13 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
   that sends Initials and never finishes (one packet each is enough) can keep
   the cap occupied, but each packet holds a slot for at most
   handshakeTimeoutMs. Lower handshakeTimeoutMs to shrink that window.
+- Known limitation (the WASM server; the native server behaves the same, see
+  above): the server does not issue QUIC Retry, so a spoofed-source Initial
+  flood can still occupy `maxHandshakesInFlight` slots for up to
+  `handshakeTimeoutMs` and delay legitimate handshakes. Memory stays bounded,
+  because a handshake that fails or times out is reclaimed. A pressure-gated
+  Retry (sent only while handshakes in flight are near the cap) is planned
+  after 1.0.
 - Per-IP and per-prefix limits prevent single-source exhaustion of sessions
 5. Panic containment
 - Rust panics must be caught at task boundaries where possible
