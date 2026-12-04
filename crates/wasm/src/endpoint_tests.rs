@@ -6750,3 +6750,78 @@ mod reclaim {
         assert_eq!(closed, vec![(77, "bye".to_string())], "{events:?}");
     }
 }
+
+fn establish_client_at(
+    server: &mut WtEndpoint,
+    addr: SocketAddr,
+    saddr: SocketAddr,
+) -> (WtEndpoint, u32, u64) {
+    let mut c = WtEndpoint::new(false, addr, saddr).unwrap();
+    c.set_wt_max_sessions(2);
+    let cid = c.connect("localhost") as u32;
+    let mut ok = None;
+    for _ in 0..600 {
+        let a = relay_step_addr(&mut c, server, addr);
+        let b = relay_step_addr(server, &mut c, saddr);
+        while let Some(ev) = c.poll_event() {
+            if let WtEvent::SessionEstablished { session_id, .. } = ev {
+                ok = Some(session_id);
+            }
+        }
+        while server.poll_event().is_some() {}
+        if ok.is_some() {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            c.handle_timeout(now);
+        }
+    }
+    (c, cid, ok.expect("client must establish"))
+}
+
+#[test]
+fn unattributed_datagram_does_not_drive_any_connection() {
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+    server.set_wt_max_sessions(2);
+    let mut clients = Vec::new();
+    for i in 0..50 {
+        let addr: SocketAddr = format!("10.1.0.{}:5000", i + 1).parse().unwrap();
+        clients.push((addr, establish_client_at(&mut server, addr, saddr)));
+    }
+    assert_eq!(server.conns.len(), 50);
+    let drives = |s: &WtEndpoint| s.drive_counts.values().sum::<u64>();
+    let before = drives(&server);
+
+    let junk_src: SocketAddr = "203.0.113.9:9".parse().unwrap();
+    // Short header with an unknown CID (stateless reset path), a long-header
+    // garbage packet, and a tiny datagram.
+    for junk in [&[0x40u8; 30][..], &[0xc0u8; 40][..], &[0x01u8][..]] {
+        server.recv(Instant::now(), junk_src, junk);
+    }
+    assert_eq!(
+        drives(&server),
+        before,
+        "unattributable datagrams must not drive any connection"
+    );
+
+    // A valid packet for one connection still drives exactly that connection.
+    let (addr, (client, cconn, sid)) = &mut clients[7];
+    let addr = *addr;
+    assert!(client.send_datagram(*cconn, *sid, b"ping"));
+    let snapshot = server.drive_counts.clone();
+    assert!(relay_step_addr(client, &mut server, addr));
+    let changed: Vec<_> = server
+        .drive_counts
+        .iter()
+        .filter(|(h, n)| snapshot.get(h) != Some(n))
+        .collect();
+    assert_eq!(changed.len(), 1, "exactly the owning connection is driven");
+
+    // A new legitimate handshake still completes after junk.
+    let late: SocketAddr = "10.1.9.9:5000".parse().unwrap();
+    let _late = establish_client_at(&mut server, late, saddr);
+    assert_eq!(server.conns.len(), 51);
+}

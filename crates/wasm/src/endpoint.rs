@@ -264,6 +264,10 @@ pub struct WtEndpoint {
     /// Latest caller-supplied time, for engine-initiated closes that have no
     /// `now` of their own.
     last_now: Instant,
+    /// Per-connection `drive` calls, so tests can assert which connections a
+    /// packet or timer touched.
+    #[cfg(test)]
+    drive_counts: HashMap<ConnectionHandle, u64>,
     /// WT stream handles the consumer paused: their recv data stays in quinn's
     /// buffer (exerting QUIC flow control on the sender) until resumed.
     paused: HashSet<u32>,
@@ -1216,6 +1220,8 @@ impl WtEndpoint {
             stream_sessions: HashMap::new(),
             locally_closed: HashSet::new(),
             last_now: Instant::now(),
+            #[cfg(test)]
+            drive_counts: HashMap::new(),
             paused: HashSet::new(),
             half_done: HashMap::new(),
             next_stream: 1,
@@ -1784,9 +1790,13 @@ impl WtEndpoint {
                 }
             }
         }
-        match affected {
-            Some(h) => self.drive(h, now),
-            None => self.drive_all(now),
+        // Everything quinn did not attribute to a connection (stateless
+        // reset, version negotiation, refused Initial, unknown CID, dropped
+        // packet) is fully handled above: any response is already queued in
+        // `endpoint_tx`, and no other connection's state changed. Driving the
+        // rest would make each junk datagram cost O(live connections).
+        if let Some(h) = affected {
+            self.drive(h, now);
         }
     }
 
@@ -1834,6 +1844,10 @@ impl WtEndpoint {
     }
 
     fn drive(&mut self, h: ConnectionHandle, now: Instant) {
+        #[cfg(test)]
+        {
+            *self.drive_counts.entry(h).or_default() += 1;
+        }
         loop {
             let ev = match self.conns.get_mut(&h) {
                 Some(c) => c.poll(),
