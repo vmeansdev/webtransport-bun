@@ -9,8 +9,8 @@ use std::sync::{Arc, OnceLock};
 use bytes::{Bytes, BytesMut};
 use quinn_proto::{
     ClientConfig, Connection, ConnectionHandle, DatagramEvent, Dir, Endpoint, EndpointConfig,
-    Event as QuicEvent, IdleTimeout, SendDatagramError, ServerConfig, StreamEvent, StreamId,
-    VarInt,
+    EndpointEvent, Event as QuicEvent, IdleTimeout, SendDatagramError, ServerConfig, StreamEvent,
+    StreamId, VarInt,
 };
 use web_time::Instant;
 
@@ -1944,7 +1944,24 @@ impl WtEndpoint {
     /// Drop all per-connection state so a multi-client server does not leak.
     fn cleanup_connection(&mut self, h: ConnectionHandle, now: Instant) {
         self.locally_closed.remove(&h);
-        self.conns.remove(&h);
+        if let Some(mut conn) = self.conns.remove(&h) {
+            // quinn's Endpoint only forgets a connection (CID index, slab slot)
+            // once it is told the connection drained. Forward whatever the
+            // connection queued, then make sure a Drained went through, exactly
+            // once: the `Some` guard stops a repeat from hitting a reused slot.
+            // The returned ConnectionEvent has no recipient any more.
+            let mut drained = false;
+            while let Some(ev) = conn.poll_endpoint_events() {
+                drained = ev.is_drained();
+                let _ = self.inner.handle_event(h, ev);
+                if drained {
+                    break;
+                }
+            }
+            if !drained {
+                let _ = self.inner.handle_event(h, EndpointEvent::drained());
+            }
+        }
         self.sessions.remove(&h);
         self.handshake_reservations.remove(&h);
         self.session_reservations.remove(&h);

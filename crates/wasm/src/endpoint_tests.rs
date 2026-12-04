@@ -6479,6 +6479,31 @@ mod reclaim {
     }
 
     #[test]
+    fn deadline_close_leaves_quinn_endpoint_empty() {
+        let (server, _, _) = silent_client_past_deadline();
+        assert_eq!(server.inner.open_connections(), 0);
+    }
+
+    #[test]
+    fn protocol_error_close_leaves_quinn_endpoint_empty() {
+        let (server, _client, _, _) = protocol_error_close();
+        assert_eq!(server.inner.open_connections(), 0);
+    }
+
+    #[test]
+    fn peer_close_leaves_quinn_endpoints_empty() {
+        let (server, client) = peer_close();
+        assert_eq!(server.inner.open_connections(), 0);
+        assert_eq!(client.inner.open_connections(), 0);
+    }
+
+    #[test]
+    fn idle_timeout_leaves_quinn_endpoint_empty() {
+        let (server, _) = idle_timeout();
+        assert_eq!(server.inner.open_connections(), 0);
+    }
+
+    #[test]
     fn many_unanswered_initials_retain_nothing_after_the_deadline() {
         let saddr: SocketAddr = "127.0.0.1:443".parse().unwrap();
         let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
@@ -6498,6 +6523,7 @@ mod reclaim {
         let closed = tick(&mut server, t0, 12);
         assert_eq!(closed, 200, "one ConnectionClosed per abandoned handshake");
         assert_engine_empty(&server);
+        assert_eq!(server.inner.open_connections(), 0);
         let later = tick(&mut server, t0 + Duration::from_secs(120), 60);
         assert_eq!(later, 0);
     }
