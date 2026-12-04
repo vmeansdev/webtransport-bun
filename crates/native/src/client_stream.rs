@@ -1218,6 +1218,32 @@ type ReadBridgeParts = (
     Option<ReadErrorSlot>,
 );
 
+/// Abort the send half of a handle that is dropped without JS ever finishing
+/// or resetting it.
+///
+/// Dropping a quinn `SendStream` that was never finished sends a FIN while the
+/// connection is still up. A stream the application never accepted (it sat in
+/// the accept queue when the session ended) therefore looked, to the peer, like
+/// a stream the application had completed: the peer's pending read ended with a
+/// clean EOF. Reset it with `WT_SESSION_GONE` instead, which the peer reads as
+/// the session ending (see `StreamFault::from_quic_read`).
+fn abort_undelivered_send(
+    lazy_send_stream: &Mutex<Option<wtransport::SendStream>>,
+    finished: &AtomicBool,
+) {
+    if finished.load(Ordering::Acquire) {
+        return;
+    }
+    let Ok(mut lazy) = lazy_send_stream.lock() else {
+        return;
+    };
+    if let Some(mut send) = lazy.take() {
+        let _ = send
+            .quic_stream_mut()
+            .reset(crate::stream_fault::WT_SESSION_GONE.into());
+    }
+}
+
 /// Splits a write into pieces the budget can actually reserve. A write larger
 /// than `maxQueuedBytesPerStream` used to park on a reservation that could
 /// never succeed and fail with E_BACKPRESSURE_TIMEOUT; queued piece by piece,
@@ -1808,6 +1834,7 @@ impl ClientBidiStreamHandle {
 
 impl Drop for ClientBidiStreamHandle {
     fn drop(&mut self) {
+        abort_undelivered_send(&self.lazy_send_stream, &self.finished);
         self.release_live_counter();
     }
 }
