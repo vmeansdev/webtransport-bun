@@ -202,11 +202,16 @@ tests on that branch, relative to `v1.0.0-rc.5`.
     (`removeSniCert`, `upsertSniCert`, `replaceSniCerts`, `createServer`
     `tls.sni`), an invalid `unknownSniPolicy`, malformed update JSON, a
     `sniRemove` that is not an array of strings, an SNI entry missing its
-    `serverName`, `certPem` or `keyPem`, an SNI map over the 1024-entry wasm cap,
+    `serverName`, `certPem` or `keyPem`,
     SNI management or `tls.sni` without an explicit default certificate, a
-    `certPem` without a `keyPem` (or the reverse) in the wasm
-    `createServer` and the `/portable` `createServer`, and `certHashBase64` together with `caPem`
-    on a wasm client;
+    `certPem` without a `keyPem` (or the reverse) in every `createServer`
+    (the root one used to generate a dev certificate silently) and in native
+    `updateCert`/`updateTls`, `certHashBase64` or `serverCertificateHashes`
+    together with `caPem` on a client (native now refuses it too), an
+    unparsable native client URL (it was `E_TLS`), and removing an unknown SNI
+    name on wasm (it used to succeed; native already refused it);
+  - an SNI map over the 1024-entry cap is `E_LIMIT_EXCEEDED` (wasm reported
+    `E_INVALID_ARGUMENT`); native now enforces the same cap;
   - server `tls.caPem` is `E_UNSUPPORTED_ARGUMENT` instead of `E_TLS`
     (also in `updateTls()`), and a wasm endpoint that has no live TLS resolver
     (a client endpoint) reports `E_UNSUPPORTED_ARGUMENT` for a TLS update;
