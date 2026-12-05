@@ -218,14 +218,7 @@ function scriptedSession(
 	};
 }
 
-async function readWithin<T>(promise: Promise<T>, label: string): Promise<T> {
-	return Promise.race([
-		promise,
-		Bun.sleep(500).then<never>(() => {
-			throw new Error(`${label} did not settle`);
-		}),
-	]);
-}
+const READ_TIMEOUT_MS = 500;
 
 describe("wasm facade incoming streams", () => {
 	test("delivers an incoming bidi stream as a readable/writable pair", async () => {
@@ -234,7 +227,11 @@ describe("wasm facade incoming streams", () => {
 		const incoming = scriptedStream(true);
 
 		const reader = facade.incomingBidirectionalStreams.getReader();
-		const pending = readWithin(reader.read(), "incoming bidi read");
+		const pending = readWithTimeout(
+			reader,
+			READ_TIMEOUT_MS,
+			"incoming bidi read",
+		);
 		// The facade only subscribes to the session on the first pull.
 		await Bun.sleep(1);
 		scripted.pushIncoming(incoming.stream);
@@ -251,7 +248,11 @@ describe("wasm facade incoming streams", () => {
 		expect(payload.released).toBe(false);
 
 		const inner = value.readable.getReader();
-		const chunk = await readWithin(inner.read(), "incoming bidi payload");
+		const chunk = await readWithTimeout(
+			inner,
+			READ_TIMEOUT_MS,
+			"incoming bidi payload",
+		);
 		expect(chunk.value).toEqual(new Uint8Array([1, 2, 3]));
 		expect(payload.released).toBe(true);
 		expect(incoming.calls).toEqual(["pause", "resume"]);
@@ -272,7 +273,11 @@ describe("wasm facade incoming streams", () => {
 		const queuedB = scriptedStream(true);
 
 		const reader = facade.incomingBidirectionalStreams.getReader();
-		const pending = readWithin(reader.read(), "incoming bidi read");
+		const pending = readWithTimeout(
+			reader,
+			READ_TIMEOUT_MS,
+			"incoming bidi read",
+		);
 		await Bun.sleep(1);
 		scripted.pushIncoming(first.stream);
 		await pending;
@@ -295,7 +300,11 @@ describe("wasm facade incoming streams", () => {
 		const queued = scriptedStream(false);
 
 		const reader = facade.incomingUnidirectionalStreams.getReader();
-		const pending = readWithin(reader.read(), "incoming uni read");
+		const pending = readWithTimeout(
+			reader,
+			READ_TIMEOUT_MS,
+			"incoming uni read",
+		);
 		await Bun.sleep(1);
 		scripted.pushIncoming(first.stream);
 		await pending;
@@ -312,7 +321,11 @@ describe("wasm facade incoming streams", () => {
 		const incoming = scriptedStream(false);
 
 		const reader = facade.incomingUnidirectionalStreams.getReader();
-		const pending = readWithin(reader.read(), "incoming uni read");
+		const pending = readWithTimeout(
+			reader,
+			READ_TIMEOUT_MS,
+			"incoming uni read",
+		);
 		await Bun.sleep(1);
 		scripted.pushIncoming(incoming.stream);
 		const readable = (await pending).value;
@@ -343,7 +356,11 @@ describe("wasm facade incoming streams", () => {
 			const incoming = scriptedStream(false);
 
 			const reader = facade.incomingUnidirectionalStreams.getReader();
-			const pending = readWithin(reader.read(), "incoming uni read");
+			const pending = readWithTimeout(
+				reader,
+				READ_TIMEOUT_MS,
+				"incoming uni read",
+			);
 			await Bun.sleep(1);
 			scripted.pushIncoming(incoming.stream);
 			const readable = (await pending).value;
@@ -409,7 +426,11 @@ describe("wasm facade writable lifecycle", () => {
 		const incoming = scriptedStream(false);
 
 		const reader = facade.incomingUnidirectionalStreams.getReader();
-		const pending = readWithin(reader.read(), "incoming uni read");
+		const pending = readWithTimeout(
+			reader,
+			READ_TIMEOUT_MS,
+			"incoming uni read",
+		);
 		await Bun.sleep(1);
 		scripted.pushIncoming(incoming.stream);
 		const readable = (await pending).value;
@@ -417,7 +438,9 @@ describe("wasm facade writable lifecycle", () => {
 		if (!readable) throw new Error("incoming uni stream missing");
 
 		const inner = readable.getReader();
-		const read = readWithin(inner.read(), "reset read").catch((e) => e);
+		const read = readWithTimeout(inner, READ_TIMEOUT_MS, "reset read").catch(
+			(e) => e,
+		);
 		incoming.pushReset(77);
 		const error = await read;
 		expect(error).toBeInstanceOf(WebTransportError);
