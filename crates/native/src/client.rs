@@ -883,6 +883,16 @@ pub(crate) fn apply_congestion_controller(
     config.congestion_controller_factory(factory);
 }
 
+/// Keep-alive interval that actually reaches quinn: clamped to idle/2, and 0
+/// when there is no idle timeout (keep-alive is only configured under one).
+pub(crate) fn effective_keep_alive_ms(idle_timeout_ms: u64, keep_alive_interval_ms: u64) -> u64 {
+    if idle_timeout_ms == 0 {
+        0
+    } else {
+        keep_alive_interval_ms.min(idle_timeout_ms / 2)
+    }
+}
+
 fn build_quic_transport_config(
     mode: CongestionControlMode,
     idle_timeout_ms: u64,
@@ -927,7 +937,7 @@ fn build_quic_transport_config(
         // live connection gets idle-killed before a ping can refresh it. Clamp
         // to at most idle/2 (tolerates one lost ping) regardless of the caller's
         // value; 0 (after clamping) disables keep-alive, still bounded by idle.
-        let keep_alive_ms = keep_alive_interval_ms.min(idle_timeout_ms / 2);
+        let keep_alive_ms = effective_keep_alive_ms(idle_timeout_ms, keep_alive_interval_ms);
         if keep_alive_ms > 0 {
             config.keep_alive_interval(Some(std::time::Duration::from_millis(keep_alive_ms)));
         }
@@ -2450,6 +2460,12 @@ async fn run_connect(
                 .and_then(|v| v.as_str())
                 .unwrap_or("default")
                 .to_string(),
+            shape: client_pool::EndpointShape::new(
+                idle_timeout_ms,
+                keep_alive_interval_ms,
+                qpack_max_table_capacity,
+                &client_limits,
+            ),
         };
         let ca_pem_owned = ca_pem.map(String::from);
         let pinned_hashes_clone = pinned_hashes.clone();

@@ -51,7 +51,7 @@ When `allowPooling: true`, the runtime uses **endpoint-level pooling**:
 
 - **What is pooled:** `Endpoint` instances (UDP socket + TLS config) are reused per compatibility key.
 - **What is not pooled:** Each `connect()` still creates a new `Connection` (new QUIC handshake + WebTransport CONNECT); sessions are independent.
-- **Compatibility key dimensions:** scheme, host, port, SNI (`serverName`), TLS mode (`insecureSkipVerify`, `caPem`, `serverCertificateHashes`), `requireUnreliable`, and requested congestion preference. Connects with identical key reuse the pooled endpoint; differing key creates a new pool entry.
+- **Compatibility key dimensions:** scheme, host, port, SNI (`serverName`), TLS mode (`insecureSkipVerify`, `caPem`, `serverCertificateHashes`), `requireUnreliable`, requested congestion preference, and every option applied once when the endpoint is created: `limits.idleTimeoutMs`, `limits.keepAliveIntervalMs`, the QUIC flow-control windows (`streamReceiveWindow`, `receiveWindow`, `sendWindow`, including the values derived from the queued-byte limits), the per-session stream caps (`maxStreamsPerSessionBidi`/`Uni`), and `qpackMaxTableCapacity`/`enableDynamicQpack`. The key uses effective values (after defaults and clamping), so equivalent settings share an endpoint. Connects with identical key reuse the pooled endpoint; a differing value creates a separate pooled endpoint instead of inheriting the first caller's. The pool holds at most 256 endpoints: idle ones are evicted least-recently-used first, and a connect that needs a new endpoint while all 256 are in use fails with `E_LIMIT_EXCEEDED`.
 - **Non-reuse conditions:** Different origin, TLS config, or transport options; `serverCertificateHashes` is incompatible with pooling (rejected at validation).
 - **Terminology:** Use "endpoint pooling" (reuse of `Endpoint`) — not "connection pooling" or "session pooling."
 
@@ -371,7 +371,12 @@ export type ClientOptions = {
 export function connect(url: string, opts?: ClientOptions): Promise<ClientSession>;
 
 /** Move this process's in-memory 0-RTT tickets between client identities.
- * Tokens are not durable across restarts. */
+ * Tokens are not durable across restarts. A token is a process-local handle,
+ * not a secret: it is only ever presented by code in the same process.
+ * Bounds: at most 64 client TLS identities keep a ticket store (an identity is
+ * the trust inputs, with `serverCertificateHashes` compared as a set), and at
+ * most 256 exported tokens are held; past either bound the least recently used
+ * entry and its tickets are dropped, which only costs a full handshake. */
 export function exportTicketVault(opts?: ClientOptions, serverName?: string): string | null;
 export function importTicketVault(token: string, opts?: ClientOptions): boolean;
 
