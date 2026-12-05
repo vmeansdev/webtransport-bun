@@ -60,6 +60,50 @@
 						"integration_id": 15368
 					},
 					{
+						"context": "Exact package consumers (ubuntu-24.04 / Node 18.20.4)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (ubuntu-24.04 / Node 20.19.0)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (ubuntu-24.04 / Node 22.23.1)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (macos-latest / Node 18.20.4)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (macos-latest / Node 20.19.0)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (macos-latest / Node 22.23.1)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (windows-latest / Node 18.20.4)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (windows-latest / Node 20.19.0)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (windows-latest / Node 22.23.1)",
+						"integration_id": 15368
+					},
+					{
+						"context": "WASM crate tests (32-bit i686)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Linux prebuild loads on Debian 12 (glibc 2.36)",
+						"integration_id": 15368
+					},
+					{
 						"context": "Collect matrix release evidence",
 						"integration_id": 15368
 					},

@@ -224,6 +224,25 @@ Bandwidth saturation ladder for an exact `candidate_commit` on the self-hosted
 - Apply with GitHub CLI (repo admin):
   - `gh api --method POST repos/<owner>/<repo>/rulesets --input .github/rulesets/<file>.json`
 
+### Applying the integration-branches ruleset (maintainer only)
+
+`.github/rulesets/integration-branches.json` is the reviewed source; merging it changes nothing on GitHub until it is applied to the live ruleset (id 27714051).
+
+- The nine `Exact package consumers (<os> / Node <version>)` lanes are required directly. The `Collect matrix release evidence` job `needs` them, and a job whose dependency failed is skipped, which GitHub counts as passing, so requiring the collector alone never blocked a failing lane. Changing the consumer OS/Node matrix in `test.yml` requires editing these contexts in the same change.
+- `WASM crate tests (32-bit i686)` and `Linux prebuild loads on Debian 12 (glibc 2.36)` are also listed. Both are plain jobs, so the context is the job `name:`.
+- Not listed yet: `Linux prebuild (glibc floor)` (`linux-glibc-floor-build`) calls the reusable `build-prebuilds.yml`, so its contexts are `<caller name> / <called job name>` (a `plan` job and the matrix `build (...)` job). Read the exact strings from the first run on `development`: `gh api repos/<owner>/<repo>/commits/<development head sha>/check-runs --paginate -q '.check_runs[].name' | sort -u`. Add them to the JSON with `"integration_id": 15368` before applying.
+
+Order matters: a required context that never reports blocks every pull request. Apply only after the pull requests that add `wasm-i686`, `linux-glibc-floor-build` and `linux-old-distro-smoke` have merged and those checks have reported on `development`:
+1. Merge the phase pull requests that add the jobs.
+2. Confirm the new check names appear in the check-runs of the `development` head (command above).
+3. Add the reusable-workflow contexts to the JSON and merge that change.
+4. Apply: `gh api --method PUT repos/<owner>/<repo>/rulesets/27714051 --input .github/rulesets/integration-branches.json`
+5. Verify read-only: `gh api repos/<owner>/<repo>/rulesets/27714051 -q '.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'` and compare with the JSON.
+
+The live ruleset also carries `required_reviewers: []` and `require_extra_approval_for_unattributed_changes: true` in its pull_request rule, which the JSON omits; add them to the JSON before a PUT so the apply does not silently drop the setting.
+
+`release-evidence-verify.yml` runs on a schedule, which always executes on the default branch; its checkout therefore pins `ref: main` for scheduled runs, where the bound manifest and promotion lock live.
+
 ## Immutable workflow and toolchain policy
 
 - Every third-party action is pinned to a full 40-character commit SHA with a human-readable release comment.
