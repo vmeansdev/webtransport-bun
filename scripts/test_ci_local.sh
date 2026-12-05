@@ -37,11 +37,11 @@ echo "[ci-local] cargo audit"
 cargo +"$RUST_TOOLCHAIN" audit
 cargo +"$RUST_TOOLCHAIN" audit --file crates/wasm/Cargo.lock
 
-echo "[ci-local] build native addon"
-rustup run "$RUST_TOOLCHAIN" bun run build:native
-
 echo "[ci-local] install deps"
 bun install --frozen-lockfile
+
+echo "[ci-local] build native addon"
+rustup run "$RUST_TOOLCHAIN" bun run build:native
 
 echo "[ci-local] typecheck"
 bun run typecheck
