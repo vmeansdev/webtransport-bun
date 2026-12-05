@@ -93,7 +93,7 @@ export interface WasmWebTransportServer {
 	replaceSniCerts(sni: WasmSniEntry[]): Promise<void>;
 	/** Insert or replace one SNI entry without disturbing the others. */
 	upsertSniCert(entry: WasmSniEntry): Promise<void>;
-	/** Drop one SNI entry. Removing an absent name is a no-op. */
+	/** Drop one SNI entry. Removing a name that is not in the map rejects with `E_INVALID_ARGUMENT`. */
 	removeSniCert(serverName: string): Promise<void>;
 	setUnknownSniPolicy(policy: "reject" | "default"): Promise<void>;
 	tlsSnapshot(): {
