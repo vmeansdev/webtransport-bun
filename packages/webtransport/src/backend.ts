@@ -12,6 +12,7 @@ import {
 	type WasmModule,
 	type WasmSessionEvents,
 } from "./backend-wasm.js";
+import { toUint8Array } from "./buffer-source.js";
 export type { TicketStoreHost };
 export { MemoryTicketStoreHost };
 export {
@@ -527,7 +528,7 @@ export class WasmStream {
 	}
 
 	write(data: Uint8Array): number {
-		return this.mgr.endpoint.streamWrite(this.handle, data);
+		return this.mgr.endpoint.streamWrite(this.handle, toUint8Array(data));
 	}
 	/**
 	 * Write ALL bytes, waiting out closed flow-control windows. Unlike
@@ -535,7 +536,10 @@ export class WasmStream {
 	 * the full chunk), this never silently drops a tail. Rejects if the stream
 	 * is closed or reset mid-write.
 	 */
-	async writeAll(data: Uint8Array): Promise<void> {
+	async writeAll(source: Uint8Array): Promise<void> {
+		// Bytes of the BufferSource, not element values: wasm-bindgen copies a
+		// non-Uint8Array view into `&[u8]` element by element.
+		const data = toUint8Array(source);
 		// wt_stream_write copies into wasm synchronously, so the FAST path (the
 		// whole chunk accepted by the first write, no yield) needs no copy. Only
 		// once we must yield do we snapshot the remainder, since the caller
@@ -925,7 +929,8 @@ export class WasmSession {
 		return this.mgr.endpoint.accepted0Rtt(this.conn);
 	}
 
-	async sendDatagram(data: Uint8Array): Promise<void> {
+	async sendDatagram(source: Uint8Array): Promise<void> {
+		const data = toUint8Array(source);
 		this.assertOpen("send a datagram");
 		if (data.byteLength > this.maxDatagramSize) {
 			this.mgr.emitLog("limit_exceeded", {

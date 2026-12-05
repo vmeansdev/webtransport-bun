@@ -8,6 +8,7 @@ import type {
 	WasmSession,
 	WasmStream,
 } from "./backend.js";
+import { toUint8Array } from "./buffer-source.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_INVALID_ARGUMENT,
@@ -299,9 +300,13 @@ function streamWritable(
 ): WritableStream<Uint8Array> {
 	return new WritableStream<Uint8Array>({
 		write(chunk) {
+			// Taken by underlying bytes once, before any length arithmetic. No
+			// copy: the sink's write promise stays pending until writeAll has
+			// handed every byte to the engine (which snapshots before yielding).
+			const bytes = toUint8Array(chunk);
 			const run = async () => {
-				await stream.writeAll(chunk);
-				onBytesSent?.(chunk.byteLength);
+				await stream.writeAll(bytes);
+				onBytesSent?.(bytes.byteLength);
 			};
 			if (scheduler && policy) {
 				return scheduler.enqueue(policy, run);
@@ -764,9 +769,11 @@ export class WasmWebTransport {
 
 	/** @internal */
 	async _sendDatagramWithPolicy(
-		chunk: Uint8Array,
+		source: Uint8Array,
 		policy: SendPolicy,
 	): Promise<void> {
+		// Outside the try: a non-BufferSource is a TypeError, not a session error.
+		const chunk = toUint8Array(source);
 		try {
 			await this.#sendScheduler.enqueue(policy, async () => {
 				// W3C: a datagram larger than maxDatagramSize is discarded and
