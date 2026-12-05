@@ -287,6 +287,11 @@ jobs:
         run: cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all
       - name: cargo test (wasm crate)
         run: cargo test --manifest-path crates/wasm/Cargo.toml
+      - name: cargo test (vendored wtransport fork)
+        # vendor/wtransport-fork is its own workspace, so `cargo test --workspace`
+        # never runs the driver tests that cover our local changes to it.
+        if: runner.os == 'Linux'
+        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
       - name: cargo test
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
         run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace

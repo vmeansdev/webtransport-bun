@@ -354,6 +354,13 @@ describe("GitHub Actions release policy", () => {
 		);
 	});
 
+	it("runs the vendored wtransport fork's tests in CI and local CI", () => {
+		const command =
+			"test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn";
+		expect(TEST_WORKFLOW).toContain(`cargo ${command}`);
+		expect(LOCAL_CI_SCRIPT).toContain(`cargo +"$RUST_TOOLCHAIN" ${command}`);
+	});
+
 	it("runs the WASM engine and its Chromium interop in local CI", () => {
 		for (const step of [
 			'cargo +"$RUST_TOOLCHAIN" test --manifest-path crates/wasm/Cargo.toml',
