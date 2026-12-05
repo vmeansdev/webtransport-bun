@@ -266,15 +266,16 @@ impl ResolvesServerCert for LiveServerCertResolver {
     fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
         let mut guard = self.inner.lock().ok()?;
         if let Some(name) = client_hello.server_name() {
-            // A name that does not normalize ends the handshake, as it does on
-            // the native server.
-            let key = normalize_sni_name(name).ok()?;
-            let found = guard.sni.get(&key).map(Arc::clone).or_else(|| {
-                wildcard_lookup_key(&key).and_then(|wild| guard.sni.get(&wild).map(Arc::clone))
-            });
-            if let Some(key) = found {
-                guard.sni_selections = guard.sni_selections.saturating_add(1);
-                return Some(key);
+            // A name that does not normalize can match no entry, so it is an
+            // unknown name and follows the unknown-SNI policy, as on native.
+            if let Ok(key) = normalize_sni_name(name) {
+                let found = guard.sni.get(&key).map(Arc::clone).or_else(|| {
+                    wildcard_lookup_key(&key).and_then(|wild| guard.sni.get(&wild).map(Arc::clone))
+                });
+                if let Some(key) = found {
+                    guard.sni_selections = guard.sni_selections.saturating_add(1);
+                    return Some(key);
+                }
             }
             // Empty SNI map => default cert serves all names (dev / single-cert).
             if !guard.sni.is_empty() {
@@ -700,5 +701,66 @@ mod tests {
             };
             assert_eq!(served_leaf(&tls, hello), want, "{names:?} hello {hello:?}");
         }
+    }
+
+    /// rustls accepts this as a DNS name and puts it in the ClientHello, but it
+    /// is a malformed punycode label our rules refuse.
+    const UNNORMALIZABLE_HELLO: &str = "xn--0.example";
+
+    /// Handshakes with `UNNORMALIZABLE_HELLO` against a resolver holding
+    /// `names`; returns the served leaf, the metrics snapshot and the default leaf.
+    fn unnormalizable_hello_handshake(
+        names: &[&str],
+        policy: UnknownSniPolicy,
+    ) -> (Option<Vec<u8>>, serde_json::Value, Vec<u8>) {
+        assert!(
+            normalize_sni_name(UNNORMALIZABLE_HELLO).is_err(),
+            "the probe name must not normalize, or this test covers nothing"
+        );
+        let default_key = generated_certified_key("default.test");
+        let (tls, resolver) =
+            server_config_with_live_resolver_key(Arc::clone(&default_key)).expect("config");
+        resolver.set_unknown_policy(policy);
+        let mut batch = SniNameBatch::new();
+        let entries = names
+            .iter()
+            .map(|name| {
+                (
+                    batch.admit(name).expect("configured name"),
+                    generated_certified_key("entry.test"),
+                )
+            })
+            .collect();
+        resolver.set_sni(entries);
+        let leaf = served_leaf(&tls, UNNORMALIZABLE_HELLO);
+        let snapshot = serde_json::from_str(&resolver.snapshot_json()).expect("snapshot");
+        (leaf, snapshot, default_key.cert[0].as_ref().to_vec())
+    }
+
+    #[test]
+    fn unnormalizable_client_name_gets_the_default_cert_under_the_default_policy() {
+        let (leaf, metrics, default_leaf) =
+            unnormalizable_hello_handshake(&["known.example"], UnknownSniPolicy::Default);
+        assert_eq!(leaf, Some(default_leaf));
+        assert_eq!(metrics["defaultCertSelections"], 1);
+        assert_eq!(metrics["unknownSniRejectedCount"], 0);
+    }
+
+    #[test]
+    fn unnormalizable_client_name_is_rejected_and_counted_under_the_reject_policy() {
+        let (leaf, metrics, _) =
+            unnormalizable_hello_handshake(&["known.example"], UnknownSniPolicy::Reject);
+        assert_eq!(leaf, None);
+        assert_eq!(metrics["unknownSniRejectedCount"], 1);
+        assert_eq!(metrics["defaultCertSelections"], 0);
+    }
+
+    #[test]
+    fn unnormalizable_client_name_gets_the_default_cert_when_no_sni_entries_exist() {
+        let (leaf, metrics, default_leaf) =
+            unnormalizable_hello_handshake(&[], UnknownSniPolicy::Reject);
+        assert_eq!(leaf, Some(default_leaf));
+        assert_eq!(metrics["defaultCertSelections"], 1);
+        assert_eq!(metrics["unknownSniRejectedCount"], 0);
     }
 }
