@@ -888,7 +888,14 @@ Use when a release introduces critical regressions (crashes, data corruption, se
 ./scripts/rollback-drill.sh v0.3.0
 ```
 
-Requires `gh` CLI authenticated. Verifies artifact checksums and prints the runbook.
+Requires the `gh` CLI (authenticated) and `npm`. The drill is read-only. It
+validates the tag shape, fails if the target version is not on npm, verifies the
+release assets against `SHA256SUMS`, compares the release tarball with the
+integrity npm reports (skipped when the release has no `.tgz`), and prints the
+dist-tag and deprecate commands as a dry run that it does not execute.
+`--no-npm` skips the registry checks and `--npm-only` skips the asset download.
+The rollback procedure itself, and the first API-compatible target for a bad
+`1.0.0`, are in [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) ("Rollback").
 
 ### Operator action (after validation)
 
@@ -912,7 +919,9 @@ yarn add @webtransport-bun/webtransport@0.3.0
 
 ### Expected validation signals
 
+- **Target is on npm**: the drill exits non-zero if `@webtransport-bun/webtransport@<VERSION>` is not published
 - **Checksum verification passes**: `shasum -a 256 -c SHA256SUMS` exits 0
+- **Tarball matches npm**: the release `.tgz` integrity equals npm's `dist.integrity`
 - **Assets present**: `SHA256SUMS`, the package tarball
   `webtransport-bun-webtransport-<VERSION>.tgz`,
   `webtransport-native.{darwin-arm64,darwin-x64,linux-x64-gnu,win32-x64-msvc}.node`,

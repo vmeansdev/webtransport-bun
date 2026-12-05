@@ -197,9 +197,12 @@ Bandwidth saturation ladder for an exact `candidate_commit` on the self-hosted
 **RELEASE-OPS-A**: Rollback drill for known-good release restore.
 
 - **rollback-drill** — workflow_dispatch with input `rollback_target` (e.g. `v0.3.0`; the target must be a version that is on npm)
-  1. Downloads release assets from GitHub
-  2. Verifies SHA256 checksums against SHA256SUMS
-  3. Outputs operator runbook with pin command
+  1. Validates the tag shape and requires the target version to be published on npm
+  2. Downloads release assets from GitHub and verifies SHA256 checksums against SHA256SUMS
+  3. Compares the release tarball's integrity with npm's
+  4. Prints the pin command and the dist-tag/deprecate commands as a dry run (read-only: nothing is published, moved or deprecated)
+
+  `scripts/rollback-drill.sh` also takes `--no-npm` and `--npm-only`; see docs/RELEASE_CHECKLIST.md § Rollback.
 - Run via **Actions → rollback → Run workflow**. See docs/OPERATIONS.md § Runbook: Rollback to known-good release.
 
 ## CI-EVIDENCE-A: Sustained evidence closure
