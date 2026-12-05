@@ -1,7 +1,8 @@
 //! Stream handles: bridge wtransport QUIC streams to napi async read/write.
 //!
 //! Architecture:
-//! - Write bridge: receives StreamCmd (Data/Finish/Reset) from a bounded mpsc channel.
+//! - Write bridge: receives StreamCmd (Data/Finish) from a bounded mpsc channel and
+//!   selects on an out-of-band abort so a reset never queues behind stalled data.
 //! - Read bridge: sends Vec<u8> to a bounded mpsc channel; selects on a stop_sending oneshot.
 //! - read() awaits directly on the napi runtime (cross-runtime channel waker).
 
@@ -44,9 +45,10 @@ impl BridgeRuntime {
     }
 }
 
-/// Deliver a control command (Finish/Reset) without loss: try_send fast path,
-/// falling back to an async send when the write channel is momentarily full.
-/// Dropping these silently turns a graceful FIN into a data-truncating RESET.
+/// Deliver a Finish without loss: try_send fast path, falling back to an async
+/// send when the write channel is momentarily full. Dropping it silently turns
+/// a graceful FIN into a data-truncating RESET. The fallback task ends when the
+/// bridge exits (its receiver drops), including after an out-of-band reset.
 fn send_ctrl_lossless(tx: &Option<mpsc::Sender<StreamCmd>>, cmd: StreamCmd) {
     let Some(tx) = tx.as_ref() else { return };
     match tx.try_send(cmd) {
@@ -62,14 +64,136 @@ fn send_ctrl_lossless(tx: &Option<mpsc::Sender<StreamCmd>>, cmd: StreamCmd) {
     }
 }
 
-/// Commands sent from JS to the write bridge task.
+/// Out-of-band reset for a write bridge. A reset must take effect even while
+/// the bridge is parked in `write_all` on QUIC flow control with a full command
+/// queue behind it, so it cannot travel through that queue. The code is stored
+/// before the notify, and `Notify::notify_one` keeps a permit, so a signal
+/// fired while the bridge is busy elsewhere is still seen on its next select.
+struct SendAbort {
+    code: AtomicU64,
+    notify: Notify,
+}
+
+impl SendAbort {
+    const UNSET: u64 = u64::MAX;
+
+    fn new() -> Self {
+        Self {
+            code: AtomicU64::new(Self::UNSET),
+            notify: Notify::new(),
+        }
+    }
+
+    /// First reset wins; later ones are ignored.
+    fn fire(&self, code: u32) {
+        let _ = self.code.compare_exchange(
+            Self::UNSET,
+            u64::from(code),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        self.notify.notify_one();
+    }
+
+    fn code(&self) -> Option<u32> {
+        match self.code.load(Ordering::Acquire) {
+            Self::UNSET => None,
+            code => Some(code as u32),
+        }
+    }
+
+    /// Resolves once a reset has been fired (immediately if one already was).
+    async fn fired(&self) -> u32 {
+        loop {
+            if let Some(code) = self.code() {
+                return code;
+            }
+            self.notify.notified().await;
+        }
+    }
+}
+
+/// Run `fut` unless a reset fires first; `Err(code)` means the reset won and
+/// `fut` was dropped mid-flight.
+async fn abortable<F: std::future::Future>(
+    abort: &SendAbort,
+    fut: F,
+) -> std::result::Result<F::Output, u32> {
+    tokio::select! {
+        biased;
+        code = abort.fired() => Err(code),
+        out = fut => Ok(out),
+    }
+}
+
+/// Failure slot plus abort signal for one stream's write half.
+pub struct WriteState {
+    fault: Mutex<Option<StreamFault>>,
+    abort: SendAbort,
+}
+
+impl WriteState {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            fault: Mutex::new(None),
+            abort: SendAbort::new(),
+        })
+    }
+
+    fn fault(&self) -> Option<StreamFault> {
+        self.fault.lock().ok().and_then(|guard| *guard)
+    }
+
+    /// The first failure sticks.
+    fn record_fault(&self, fault: StreamFault) {
+        if let Ok(mut guard) = self.fault.lock() {
+            if guard.is_none() {
+                *guard = Some(fault);
+            }
+        }
+    }
+}
+
+/// Time left before `deadline`, or `None` when the stream has no budget (and so
+/// no configured backpressure timeout).
+fn remaining_until(deadline: Option<tokio::time::Instant>) -> Option<tokio::time::Duration> {
+    deadline.map(|d| d.saturating_duration_since(tokio::time::Instant::now()))
+}
+
+/// Enqueue a command for the write bridge within the backpressure deadline.
+/// A command that cannot be enqueued in time is dropped (a data chunk releases
+/// its byte reservation) and reported as `E_BACKPRESSURE_TIMEOUT`; a closed
+/// queue means the bridge is gone, which is a reset stream.
+async fn enqueue_before(
+    tx: &mpsc::Sender<StreamCmd>,
+    cmd: StreamCmd,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<()> {
+    let sent = match remaining_until(deadline) {
+        None => tx.send(cmd).await,
+        Some(left) => match tokio::time::timeout(left, tx.send(cmd)).await {
+            Ok(sent) => sent,
+            Err(_) => return Err(wt_from_reason("E_BACKPRESSURE_TIMEOUT")),
+        },
+    };
+    sent.map_err(|_| wt_from_reason("E_STREAM_RESET"))
+}
+
+/// The point by which one admission step (reservation or enqueue) must finish.
+fn admission_deadline(budget: Option<&StreamBudget>) -> Option<tokio::time::Instant> {
+    budget.map(|b| {
+        tokio::time::Instant::now() + tokio::time::Duration::from_millis(b.backpressure_timeout_ms)
+    })
+}
+
+/// Commands sent from JS to the write bridge task. A reset is not one of them:
+/// it is signalled through [`SendAbort`] so it cannot queue behind stalled data.
 pub enum StreamCmd {
     /// Outbound stream data carrying its own byte-budget reservation, so a
     /// buffered write released on teardown cannot leak the budget.
     Data(StreamChunk),
     Finish,
     FinishWithAck(oneshot::Sender<std::result::Result<(), StreamFault>>),
-    Reset(u32),
 }
 
 /// Drop action for a stream bridge.
@@ -338,6 +462,10 @@ impl StreamBudget {
     pub async fn reserve_or_wait(&self, n: u64) -> bool {
         let deadline = tokio::time::Instant::now()
             + tokio::time::Duration::from_millis(self.backpressure_timeout_ms);
+        self.reserve_or_wait_until(n, deadline).await
+    }
+
+    async fn reserve_or_wait_until(&self, n: u64, deadline: tokio::time::Instant) -> bool {
         loop {
             if self.try_reserve(n) {
                 return true;
@@ -1208,8 +1336,9 @@ fn sink_stats_common(slot: &Mutex<Option<Arc<ActiveSink>>>) -> Option<StreamSink
 // Bidi stream handle
 // ---------------------------------------------------------------------------
 
-/// Shared slot for the write half's failure (E_STOP_SENDING, E_STREAM_RESET).
-type WriteErrorSlot = Arc<Mutex<Option<StreamFault>>>;
+/// Shared state of a stream's write half: its failure (E_STOP_SENDING,
+/// E_STREAM_RESET) and the out-of-band abort the write bridge selects on.
+type WriteErrorSlot = Arc<WriteState>;
 /// Shared slot for the read half's failure (E_STREAM_RESET, E_SESSION_CLOSED).
 type ReadErrorSlot = Arc<Mutex<Option<StreamFault>>>;
 type ReadBridgeParts = (
@@ -1693,6 +1822,16 @@ impl ClientBidiStreamHandle {
         Ok(Some(Some(value)))
     }
 
+    fn write_state(&self) -> Option<WriteErrorSlot> {
+        self.write_error_slot.lock().ok()?.clone()
+    }
+
+    /// The budget whose backpressure timeout bounds a control command's enqueue.
+    fn send_budget_for_deadline(&self) -> Option<StreamBudget> {
+        let send = self.send_budget.lock().ok()?.clone();
+        send.or_else(|| self.budget.lock().ok()?.clone())
+    }
+
     fn ensure_write_tx(&self) -> Result<mpsc::Sender<StreamCmd>> {
         let mut tx_guard = self
             .write_tx
@@ -1715,7 +1854,7 @@ impl ClientBidiStreamHandle {
             if let Some(existing) = slot.as_ref() {
                 existing.clone()
             } else {
-                let created = Arc::new(Mutex::new(None));
+                let created = WriteState::new();
                 *slot = Some(created.clone());
                 created
             }
@@ -2054,12 +2193,8 @@ impl ClientBidiStreamHandle {
             return Err(wt_from_reason("E_STREAM_RESET"));
         }
         if let Ok(slot) = self.write_error_slot.lock() {
-            if let Some(slot) = slot.as_ref() {
-                if let Ok(guard) = slot.lock() {
-                    if let Some(fault) = *guard {
-                        return Err(fault.into_napi());
-                    }
-                }
+            if let Some(fault) = slot.as_ref().and_then(|state| state.fault()) {
+                return Err(fault.into_napi());
             }
         }
         if bytes.is_empty() {
@@ -2082,10 +2217,15 @@ impl ClientBidiStreamHandle {
         };
         for bytes in write_pieces(bytes, budget.as_ref()) {
             let sz = bytes.len() as u64;
-            if let Some(ref b) = budget {
+            // One deadline per piece covers both the byte reservation and the
+            // command enqueue: a stalled peer fails the write at the configured
+            // backpressure timeout, while a slow but draining one keeps a large
+            // write moving piece by piece.
+            let deadline = admission_deadline(budget.as_ref());
+            if let (Some(b), Some(deadline)) = (budget.as_ref(), deadline) {
                 // Reliable-stream backpressure: park until budget frees (lossless)
                 // instead of erroring, bounded by the backpressure timeout.
-                if !b.reserve_or_wait(sz).await {
+                if !b.reserve_or_wait_until(sz, deadline).await {
                     return Err(wt_from_reason("E_BACKPRESSURE_TIMEOUT"));
                 }
             }
@@ -2110,10 +2250,9 @@ impl ClientBidiStreamHandle {
             if self.finished.load(Ordering::Acquire) {
                 return Err(wt_from_reason("E_STREAM_RESET"));
             }
-            // On send failure the chunk drops here, releasing its reservation.
-            if tx.send(StreamCmd::Data(chunk)).await.is_err() {
-                return Err(wt_from_reason("E_STREAM_RESET"));
-            }
+            // On timeout or send failure the chunk drops here, releasing its
+            // reservation, and nothing of it is ever written.
+            enqueue_before(&tx, StreamCmd::Data(chunk), deadline).await?;
         }
         Ok(())
     }
@@ -2195,8 +2334,11 @@ impl ClientBidiStreamHandle {
                 return Ok(());
             }
         }
-        if let Ok(tx) = self.ensure_write_tx() {
-            send_ctrl_lossless(&Some(tx), StreamCmd::Reset(code));
+        // Out of band: the bridge may be parked in write_all with a full queue.
+        if self.ensure_write_tx().is_ok() {
+            if let Some(state) = self.write_state() {
+                state.abort.fire(code);
+            }
         }
         Ok(())
     }
@@ -2244,10 +2386,9 @@ impl ClientBidiStreamHandle {
         let _probe_method = await_probe::enter(&await_probe::FINISH_METHOD);
         self.finished.store(true, Ordering::Release);
         let tx = self.ensure_write_tx()?;
+        let deadline = admission_deadline(self.send_budget_for_deadline().as_ref());
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        tx.send(StreamCmd::FinishWithAck(done_tx))
-            .await
-            .map_err(|_| napi::Error::from_reason("E_STREAM_RESET"))?;
+        enqueue_before(&tx, StreamCmd::FinishWithAck(done_tx), deadline).await?;
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),
@@ -2348,15 +2489,15 @@ impl ClientUniSendHandle {
     }
 
     pub(crate) async fn write_inner(&self, chunk: napi::bindgen_prelude::Buffer) -> Result<()> {
+        self.write_bytes(chunk.to_vec()).await
+    }
+
+    async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {
         if self.finished.load(Ordering::Acquire) {
             return Err(napi::Error::from_reason("E_STREAM_RESET"));
         }
-        if let Some(ref slot) = self.write_error_slot {
-            if let Ok(guard) = slot.lock() {
-                if let Some(fault) = *guard {
-                    return Err(fault.into_napi());
-                }
-            }
+        if let Some(fault) = self.write_error_slot.as_ref().and_then(|s| s.fault()) {
+            return Err(fault.into_napi());
         }
         let tx = self
             .write_tx
@@ -2365,16 +2506,17 @@ impl ClientUniSendHandle {
             .as_ref()
             .cloned()
             .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
-        let bytes = chunk.to_vec();
         if bytes.is_empty() {
             return Ok(());
         }
         for bytes in write_pieces(bytes, self.budget.as_ref()) {
             let sz = bytes.len() as u64;
-            if let Some(ref b) = self.budget {
+            // See the bidi write: one deadline per piece for reserve + enqueue.
+            let deadline = admission_deadline(self.budget.as_ref());
+            if let (Some(b), Some(deadline)) = (self.budget.as_ref(), deadline) {
                 // Reliable-stream backpressure: park until budget frees (lossless)
                 // instead of erroring, bounded by the backpressure timeout.
-                if !b.reserve_or_wait(sz).await {
+                if !b.reserve_or_wait_until(sz, deadline).await {
                     return Err(napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT"));
                 }
             }
@@ -2385,10 +2527,9 @@ impl ClientUniSendHandle {
             if self.finished.load(Ordering::Acquire) {
                 return Err(napi::Error::from_reason("E_STREAM_RESET"));
             }
-            // On send failure the chunk drops here, releasing its reservation.
-            if tx.send(StreamCmd::Data(chunk)).await.is_err() {
-                return Err(napi::Error::from_reason("E_STREAM_RESET"));
-            }
+            // On timeout or send failure the chunk drops here, releasing its
+            // reservation, and nothing of it is ever written.
+            enqueue_before(&tx, StreamCmd::Data(chunk), deadline).await?;
         }
         Ok(())
     }
@@ -2396,12 +2537,10 @@ impl ClientUniSendHandle {
     #[napi]
     pub fn reset(&self, code: u32) -> WtResult<()> {
         self.finished.store(true, Ordering::Release);
-        let tx = self
-            .write_tx
-            .lock()
-            .ok()
-            .and_then(|guard| guard.as_ref().cloned());
-        send_ctrl_lossless(&tx, StreamCmd::Reset(code));
+        // Out of band: the bridge may be parked in write_all with a full queue.
+        if let Some(state) = self.write_error_slot.as_ref() {
+            state.abort.fire(code);
+        }
         Ok(())
     }
 
@@ -2437,10 +2576,9 @@ impl ClientUniSendHandle {
             .as_ref()
             .cloned()
             .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
+        let deadline = admission_deadline(self.budget.as_ref());
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        tx.send(StreamCmd::FinishWithAck(done_tx))
-            .await
-            .map_err(|_| napi::Error::from_reason("E_STREAM_RESET"))?;
+        enqueue_before(&tx, StreamCmd::FinishWithAck(done_tx), deadline).await?;
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),
@@ -3079,58 +3217,71 @@ async fn finish_send_stream(
         .map_err(|error| StreamFault::from_write(&error))
 }
 
-fn spawn_bidi_write_bridge_on(
-    rt: &tokio::runtime::Runtime,
+/// Drive one stream's write half until it finishes, fails or is reset.
+///
+/// Every await that can block on the peer (the next command, `write_all`, the
+/// FIN ack) is raced against the out-of-band abort, so a reset takes effect
+/// even with a full command queue behind a write stalled on flow control. On
+/// abort the QUIC stream is reset with the caller's code, the queue is closed
+/// and drained (dropping each queued chunk releases its byte reservation,
+/// dropping a FIN ack sender fails its waiter), and parked writers see the
+/// closed queue as `E_STREAM_RESET`.
+async fn run_write_bridge(
     mut send_stream: wtransport::SendStream,
     mut write_rx: mpsc::Receiver<StreamCmd>,
-    write_error_slot: WriteErrorSlot,
+    state: WriteErrorSlot,
 ) {
-    let write_error_slot_clone = Arc::clone(&write_error_slot);
-    rt.spawn(async move {
-        while let Some(cmd) = write_rx.recv().await {
+    let outcome: std::result::Result<(), u32> = async {
+        loop {
+            let Some(cmd) = abortable(&state.abort, write_rx.recv()).await? else {
+                return Ok(());
+            };
             match cmd {
-                StreamCmd::Data(chunk) => match send_stream.write_all(chunk.as_bytes()).await {
-                    Ok(()) => {}
-                    Err(e) => {
-                        let code = StreamFault::from_write(&e);
-                        if let Ok(mut guard) = write_error_slot_clone.lock() {
-                            if guard.is_none() {
-                                *guard = Some(code);
-                            }
+                StreamCmd::Data(chunk) => {
+                    // The chunk holds its byte reservation until it drops at the
+                    // end of this arm, after the write completes, fails or aborts.
+                    match abortable(&state.abort, send_stream.write_all(chunk.as_bytes())).await? {
+                        Ok(()) => {}
+                        Err(e) => {
+                            state.record_fault(StreamFault::from_write(&e));
+                            return Ok(());
                         }
-                        break;
                     }
-                },
+                }
                 StreamCmd::Finish => {
-                    if let Err(code) = finish_send_stream(&mut send_stream).await {
-                        if let Ok(mut guard) = write_error_slot_clone.lock() {
-                            if guard.is_none() {
-                                *guard = Some(code);
-                            }
-                        }
+                    if let Err(fault) =
+                        abortable(&state.abort, finish_send_stream(&mut send_stream)).await?
+                    {
+                        state.record_fault(fault);
                     }
-                    break;
+                    return Ok(());
                 }
                 StreamCmd::FinishWithAck(done_tx) => {
-                    let mut ret: std::result::Result<(), StreamFault> = Ok(());
-                    if let Err(code) = finish_send_stream(&mut send_stream).await {
-                        if let Ok(mut guard) = write_error_slot_clone.lock() {
-                            if guard.is_none() {
-                                *guard = Some(code);
-                            }
-                        }
-                        ret = Err(code);
+                    let ret = abortable(&state.abort, finish_send_stream(&mut send_stream)).await?;
+                    if let Err(fault) = ret {
+                        state.record_fault(fault);
                     }
                     let _ = done_tx.send(ret);
-                    break;
-                }
-                StreamCmd::Reset(code) => {
-                    let _ = send_stream.reset(code);
-                    break;
+                    return Ok(());
                 }
             }
         }
-    });
+    }
+    .await;
+    if let Err(code) = outcome {
+        let _ = send_stream.reset(code);
+    }
+    write_rx.close();
+    while write_rx.try_recv().is_ok() {}
+}
+
+fn spawn_bidi_write_bridge_on(
+    rt: &tokio::runtime::Runtime,
+    send_stream: wtransport::SendStream,
+    write_rx: mpsc::Receiver<StreamCmd>,
+    state: WriteErrorSlot,
+) {
+    rt.spawn(run_write_bridge(send_stream, write_rx, state));
 }
 
 fn spawn_recv_bridge_on_with_permit(
@@ -3246,68 +3397,21 @@ pub fn spawn_uni_send_bridge(
 
 pub fn spawn_uni_send_bridge_on(
     rt: &tokio::runtime::Runtime,
-    mut send_stream: wtransport::SendStream,
+    send_stream: wtransport::SendStream,
     guard: Option<StreamGuard>,
     budget: Option<StreamBudget>,
 ) -> (mpsc::Sender<StreamCmd>, Option<WriteErrorSlot>) {
-    let (write_tx, mut write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
-    let write_error_slot: WriteErrorSlot = Arc::new(Mutex::new(None));
-
-    let write_error_slot_clone = Arc::clone(&write_error_slot);
+    let (write_tx, write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let state = WriteState::new();
+    let bridge_state = Arc::clone(&state);
     rt.spawn(async move {
         let _guard = guard;
         // Each StreamCmd::Data carries its own reservation via StreamChunk.
         drop(budget);
-        while let Some(cmd) = write_rx.recv().await {
-            match cmd {
-                StreamCmd::Data(chunk) => {
-                    // The chunk holds the byte reservation until it drops at the
-                    // end of this arm (after the write completes or fails).
-                    match send_stream.write_all(chunk.as_bytes()).await {
-                        Ok(()) => {}
-                        Err(e) => {
-                            let code = StreamFault::from_write(&e);
-                            if let Ok(mut guard) = write_error_slot_clone.lock() {
-                                if guard.is_none() {
-                                    *guard = Some(code);
-                                }
-                            }
-                            break;
-                        }
-                    }
-                }
-                StreamCmd::Finish => {
-                    if let Err(code) = finish_send_stream(&mut send_stream).await {
-                        if let Ok(mut guard) = write_error_slot_clone.lock() {
-                            if guard.is_none() {
-                                *guard = Some(code);
-                            }
-                        }
-                    }
-                    break;
-                }
-                StreamCmd::FinishWithAck(done_tx) => {
-                    let mut ret: std::result::Result<(), StreamFault> = Ok(());
-                    if let Err(code) = finish_send_stream(&mut send_stream).await {
-                        if let Ok(mut guard) = write_error_slot_clone.lock() {
-                            if guard.is_none() {
-                                *guard = Some(code);
-                            }
-                        }
-                        ret = Err(code);
-                    }
-                    let _ = done_tx.send(ret);
-                    break;
-                }
-                StreamCmd::Reset(code) => {
-                    let _ = send_stream.reset(code);
-                    break;
-                }
-            }
-        }
+        run_write_bridge(send_stream, write_rx, bridge_state).await;
     });
 
-    (write_tx, Some(write_error_slot))
+    (write_tx, Some(state))
 }
 
 fn spawn_uni_recv_bridge_on_with_permit(
@@ -3863,5 +3967,336 @@ mod tests {
             !should_reset_on_oversized_chunk(b.max_stream + 1, &None),
             "chunks without a budget must not trigger the oversized guard"
         );
+    }
+
+    // ----- write deadline and out-of-band reset -----------------------------
+
+    fn send_budget(timeout_ms: u64, max_stream: u64) -> StreamBudget {
+        StreamBudget {
+            server_metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),
+            session_metrics: Arc::new(crate::session_registry::SessionMetrics::default()),
+            stream_queued: Arc::new(AtomicU64::new(0)),
+            max_global: 1 << 30,
+            max_session: 1 << 30,
+            max_stream,
+            capacity_notify: StreamBudget::new_notify(),
+            direction: BudgetDirection::Receive,
+            backpressure_timeout_ms: timeout_ms,
+        }
+    }
+
+    fn queued_send_bytes(b: &StreamBudget) -> (u64, u64) {
+        (
+            b.server_metrics
+                .queued_bytes_global_send
+                .load(Ordering::Relaxed),
+            b.session_metrics.queued_bytes_send.load(Ordering::Relaxed),
+        )
+    }
+
+    /// A command queue filled to capacity with nobody draining it: the test
+    /// double for a write bridge parked on QUIC flow control.
+    fn parked_bridge_queue() -> (mpsc::Sender<StreamCmd>, mpsc::Receiver<StreamCmd>) {
+        let (tx, rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+        for _ in 0..STREAM_CHANNEL_CAPACITY {
+            tx.try_send(StreamCmd::Data(StreamChunk::new(vec![0u8; 8], None, 0)))
+                .map_err(|_| ())
+                .expect("fill the queue");
+        }
+        (tx, rx)
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_write_behind_a_full_command_queue_fails_at_the_deadline_and_releases_its_bytes() {
+        let b = send_budget(200, 1 << 20);
+        let (tx, _rx) = parked_bridge_queue();
+        let handle = ClientUniSendHandle::new_with_budget(tx, Some(b.clone()));
+
+        let started = tokio::time::Instant::now();
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_millis(1500),
+            handle.write_bytes(vec![1u8; 512]),
+        )
+        .await
+        .expect("the write must fail at its deadline, not pend until the session ends");
+        assert!(outcome
+            .expect_err("queue is full")
+            .reason
+            .starts_with("E_BACKPRESSURE_TIMEOUT"),);
+        assert!(started.elapsed() < std::time::Duration::from_millis(1000));
+        assert_eq!(queued_send_bytes(&b), (0, 0), "the reservation is released");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_bidi_write_behind_a_full_command_queue_fails_at_the_deadline() {
+        let (tx, _rx) = parked_bridge_queue();
+        let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+        let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+        let handle = ClientBidiStreamHandle::new(read_rx, tx, stop_tx);
+        *handle.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+            Arc::new(crate::server_metrics::ServerMetrics::default()),
+            Arc::new(crate::session_registry::SessionMetrics::default()),
+            1 << 30,
+            1 << 30,
+            1 << 20,
+            200,
+        ));
+
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_millis(1500),
+            handle.write_bytes(vec![1u8; 512]),
+        )
+        .await
+        .expect("the write must fail at its deadline, not pend");
+        assert!(outcome
+            .expect_err("queue is full")
+            .reason
+            .starts_with("E_BACKPRESSURE_TIMEOUT"),);
+        let send = handle.send_budget.lock().unwrap().clone().expect("budget");
+        assert_eq!(queued_send_bytes(&send), (0, 0));
+        assert_eq!(send.stream_queued.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn finish_wait_behind_a_full_command_queue_fails_at_the_deadline() {
+        let b = send_budget(200, 1 << 20);
+        let (tx, _rx) = parked_bridge_queue();
+        let handle = ClientUniSendHandle::new_with_budget(tx, Some(b));
+
+        let outcome = tokio::time::timeout(
+            std::time::Duration::from_millis(1500),
+            handle.finish_wait_inner(),
+        )
+        .await
+        .expect("finishWait must be bounded");
+        assert!(outcome
+            .expect_err("queue is full")
+            .reason
+            .starts_with("E_BACKPRESSURE_TIMEOUT"),);
+        // The stream stays resettable: reset is out of band and never queues.
+        handle.reset(5).expect("reset after a timed-out finish");
+    }
+
+    struct Loopback {
+        client: wtransport::Connection,
+        server: wtransport::Connection,
+        _client_endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>,
+        _server_endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>,
+    }
+
+    async fn loopback_pair() -> Loopback {
+        use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
+        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).expect("identity");
+        let server_endpoint = Endpoint::server(
+            ServerConfig::builder()
+                .with_bind_default(0)
+                .with_identity(identity)
+                .build(),
+        )
+        .expect("server endpoint");
+        let port = server_endpoint.local_addr().expect("addr").port();
+        let accept = tokio::spawn(async move {
+            let request = server_endpoint.accept().await.await.expect("incoming");
+            let session = request.accept().await.expect("session");
+            (server_endpoint, session)
+        });
+        let client_endpoint = Endpoint::client(
+            ClientConfig::builder()
+                .with_bind_default()
+                .with_no_cert_validation()
+                .build(),
+        )
+        .expect("client endpoint");
+        let client = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            client_endpoint.connect(format!("https://127.0.0.1:{port}")),
+        )
+        .await
+        .expect("connect in time")
+        .expect("connect");
+        let (server_endpoint, server) = accept.await.expect("accept task");
+        Loopback {
+            client,
+            server,
+            _client_endpoint: client_endpoint,
+            _server_endpoint: server_endpoint,
+        }
+    }
+
+    async fn open_uni_handle(lb: &Loopback, budget: &StreamBudget) -> Arc<ClientUniSendHandle> {
+        let send = lb
+            .client
+            .open_uni()
+            .await
+            .expect("open")
+            .await
+            .expect("uni");
+        let (tx, slot) = spawn_uni_send_bridge_on(&RUNTIME, send, None, Some(budget.clone()));
+        Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
+            tx,
+            Some(budget.clone()),
+            slot,
+        ))
+    }
+
+    /// Read until EOF or an error, within a bound.
+    async fn read_peer_to_end(
+        recv: &mut wtransport::RecvStream,
+    ) -> (Vec<u8>, std::result::Result<(), StreamFault>) {
+        let mut got = Vec::new();
+        let mut buf = vec![0u8; 16 * 1024];
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match recv.read(&mut buf).await {
+                    Ok(Some(n)) => got.extend_from_slice(&buf[..n]),
+                    Ok(None) => return Ok(()),
+                    Err(e) => return Err(StreamFault::from_read(&e)),
+                }
+            }
+        })
+        .await
+        .expect("the peer must see EOF or a reset within 5s");
+        (got, outcome)
+    }
+
+    async fn wait_until(what: &str, mut check: impl FnMut() -> bool) {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !check() {
+            assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reset_aborts_a_write_stalled_on_flow_control_and_settles_pending_writers() {
+        let lb = loopback_pair().await;
+        let b = send_budget(10_000, 16 << 20);
+        let handle = open_uni_handle(&lb, &b).await;
+
+        // Far above any default stream window and never read by the peer, so the
+        // bridge parks inside write_all.
+        handle
+            .write_bytes(vec![7u8; 12 << 20])
+            .await
+            .expect("first write is admitted");
+        let writer = {
+            let handle = Arc::clone(&handle);
+            tokio::spawn(async move {
+                // Small writes queue behind the stalled one; the 257th parks on
+                // the full command channel.
+                loop {
+                    if let Err(e) = handle.write_bytes(vec![1u8; 512]).await {
+                        return e.reason;
+                    }
+                }
+            })
+        };
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert!(
+            !writer.is_finished(),
+            "the writer is parked behind the queue"
+        );
+        assert!(queued_send_bytes(&b).1 > 12 << 20, "bytes are still held");
+
+        let mut peer = lb.server.accept_uni().await.expect("accept uni");
+        handle.reset(7).expect("reset");
+
+        let reason = tokio::time::timeout(std::time::Duration::from_secs(2), writer)
+            .await
+            .expect("a parked writer must settle after reset")
+            .expect("join");
+        assert!(reason.starts_with("E_STREAM_RESET"), "{reason}");
+        wait_until("send reservations released", || {
+            queued_send_bytes(&b) == (0, 0)
+        })
+        .await;
+        let (_, outcome) = read_peer_to_end(&mut peer).await;
+        assert_eq!(outcome, Err(StreamFault::PeerReset(7)));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn writes_then_finish_deliver_in_order_then_fin() {
+        let lb = loopback_pair().await;
+        let b = send_budget(5000, 1 << 20);
+        let handle = open_uni_handle(&lb, &b).await;
+        for part in [
+            b"alpha-".as_slice(),
+            b"beta-".as_slice(),
+            b"gamma".as_slice(),
+        ] {
+            handle.write_bytes(part.to_vec()).await.expect("write");
+        }
+        handle.finish_wait_inner().await.expect("finish");
+        let mut peer = lb.server.accept_uni().await.expect("accept uni");
+        let (got, outcome) = read_peer_to_end(&mut peer).await;
+        assert_eq!(got, b"alpha-beta-gamma");
+        assert_eq!(outcome, Ok(()));
+        wait_until("reservations released", || queued_send_bytes(&b) == (0, 0)).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reset_after_a_completed_finish_is_a_no_op() {
+        let lb = loopback_pair().await;
+        let b = send_budget(5000, 1 << 20);
+        let handle = open_uni_handle(&lb, &b).await;
+        handle.write_bytes(b"done".to_vec()).await.expect("write");
+        handle.finish_wait_inner().await.expect("finish");
+        handle.reset(9).expect("late reset");
+        let mut peer = lb.server.accept_uni().await.expect("accept uni");
+        let (got, outcome) = read_peer_to_end(&mut peer).await;
+        assert_eq!(got, b"done");
+        assert_eq!(
+            outcome,
+            Ok(()),
+            "a reset after FIN must not turn into RESET"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_abort_keeps_the_first_code_and_wakes_a_parked_future() {
+        let abort = SendAbort::new();
+        assert_eq!(abort.code(), None);
+        // Fired before anyone waits: the signal is not lost.
+        abort.fire(3);
+        abort.fire(4);
+        assert_eq!(abort.code(), Some(3));
+        assert_eq!(abort.fired().await, 3);
+
+        let late = Arc::new(SendAbort::new());
+        let firer = Arc::clone(&late);
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            firer.fire(9);
+        });
+        let parked = abortable(&late, std::future::pending::<()>());
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(2), parked)
+            .await
+            .expect("a parked future must be aborted");
+        assert_eq!(outcome, Err(9));
+        assert_eq!(
+            abortable(&late, async { 1 }).await,
+            Err(9),
+            "abort wins ties"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn enqueue_is_bounded_only_when_a_deadline_exists() {
+        let (tx, mut rx) = mpsc::channel::<StreamCmd>(1);
+        tx.try_send(StreamCmd::Finish).map_err(|_| ()).unwrap();
+        let soon = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(50));
+        let err = enqueue_before(&tx, StreamCmd::Finish, soon)
+            .await
+            .expect_err("full queue");
+        assert!(err.reason.starts_with("E_BACKPRESSURE_TIMEOUT"));
+        rx.recv().await;
+        enqueue_before(&tx, StreamCmd::Finish, None)
+            .await
+            .expect("room again");
+        drop(rx);
+        let err = enqueue_before(&tx, StreamCmd::Finish, None)
+            .await
+            .expect_err("bridge gone");
+        assert!(err.reason.starts_with("E_STREAM_RESET"));
     }
 }
