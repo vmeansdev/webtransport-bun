@@ -47,7 +47,8 @@ const server = createServer({
 // Transport config and bind-address changes still require rebuilding the server.
 await server.updateCert({ certPem: "...next cert...", keyPem: "...next key..." });
 
-// Or atomically replace the full TLS configuration, including hostname-specific SNI certs.
+// Or patch the TLS configuration atomically. Omitted fields keep their value;
+// `sni` replaces the whole hostname map (`sni: []` clears it).
 await server.updateTls({
   certPem: "...default cert...",
   keyPem: "...default key...",
@@ -125,7 +126,7 @@ Report problems at https://github.com/vmeansdev/webtransport-bun/issues.
 ## TLS hot-swap and SNI
 
 - `updateCert()` changes only the default server certificate/key.
-- `updateTls()` atomically replaces the default certificate/key, full SNI certificate map, and unknown-SNI policy.
+- `updateTls()` patches the default certificate/key, SNI certificate map, and unknown-SNI policy atomically; an omitted field keeps its current value and `sni: []` clears the map.
 - `replaceSniCerts()` swaps the full SNI certificate map while preserving the default certificate/key and current unknown-SNI policy.
 - `upsertSniCert()` and `removeSniCert()` manage individual hostname mappings in place.
 - `setUnknownSniPolicy()` changes only unknown-SNI handling in place.
