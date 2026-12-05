@@ -15,8 +15,10 @@ import {
 	E_LIMIT_EXCEEDED,
 	E_QUEUE_FULL,
 	E_SESSION_CLOSED,
+	E_SESSION_IDLE_TIMEOUT,
 	E_STREAM_RESET,
 	extractStreamErrorCode,
+	isIdleTimeoutReason,
 	WebTransportError,
 } from "./errors.js";
 import { type SendPolicy, SendScheduler } from "./send-scheduler.js";
@@ -695,7 +697,7 @@ export class WasmWebTransport {
 		);
 
 		this.closed
-			.then(() => {
+			.then((info) => {
 				datagrams.close();
 				for (const stream of pendingBidi) {
 					stream.stop(0);
@@ -704,6 +706,23 @@ export class WasmWebTransport {
 				pendingBidi.length = 0;
 				for (const stream of pendingUni) stream.stop(0);
 				pendingUni.length = 0;
+				// W3C cleanup algorithm: a clean close closes the incoming readables,
+				// an abrupt end (idle timeout) errors them. The datagram readable
+				// keeps closing cleanly either way.
+				if (isIdleTimeoutReason(info.reason)) {
+					const idle = createW3CMappedError(
+						E_SESSION_IDLE_TIMEOUT,
+						info.reason ?? E_SESSION_IDLE_TIMEOUT,
+						this.#strictW3CErrors,
+					);
+					try {
+						bidiController.error(idle);
+					} catch {}
+					try {
+						uniController.error(idle);
+					} catch {}
+					return;
+				}
 				try {
 					bidiController.close();
 				} catch {}

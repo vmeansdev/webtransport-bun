@@ -208,6 +208,7 @@ import {
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 	extractStreamErrorCode,
+	isIdleTimeoutReason,
 	peerStreamErrorCode,
 	unwrapNativeValue,
 	unwrapNativeVoid,
@@ -4351,7 +4352,10 @@ export class WebTransport {
 		return this.#datagramsCache;
 	}
 
-	/** Incoming bidirectional streams as ReadableStream of { readable, writable }. */
+	/**
+	 * Incoming bidirectional streams as ReadableStream of { readable, writable }.
+	 * Closes on a local or peer-application close; errors with `E_SESSION_IDLE_TIMEOUT` when the session idles out (W3C cleanup algorithm).
+	 */
 	get incomingBidirectionalStreams(): ReadableStream<{
 		readable: ReadableStream<Uint8Array>;
 		writable: WritableStream<Uint8Array>;
@@ -4362,7 +4366,10 @@ export class WebTransport {
 		return this.#incomingBidiCache;
 	}
 
-	/** Incoming unidirectional streams as ReadableStream of ReadableStream. */
+	/**
+	 * Incoming unidirectional streams as ReadableStream of ReadableStream.
+	 * Closes on a local or peer-application close; errors with `E_SESSION_IDLE_TIMEOUT` when the session idles out (W3C cleanup algorithm).
+	 */
 	get incomingUnidirectionalStreams(): ReadableStream<
 		ReadableStream<Uint8Array>
 	> {
@@ -5200,6 +5207,31 @@ function createServerIncomingUniStreams(
 	});
 }
 
+/**
+ * Ends a facade incoming-stream readable once the session's accept loop is
+ * over. Per the W3C cleanup algorithm the readable closes on a clean close
+ * (local, or a peer's application close) and errors on an abrupt end such as
+ * an idle timeout, so the cause is read from `closed`, the one place it lives.
+ * The Node-style iterators this wraps keep ending cleanly either way.
+ */
+async function endIncomingStreams(
+	wt: WebTransport,
+	controller: ReadableStreamDefaultController<any>,
+): Promise<void> {
+	const info = await wt.closed.catch(() => null);
+	if (info && isIdleTimeoutReason(info.reason)) {
+		controller.error(
+			createMappedError(
+				E_SESSION_IDLE_TIMEOUT as ErrorCode,
+				info.reason ?? E_SESSION_IDLE_TIMEOUT,
+				wt._isStrictW3CErrors(),
+			),
+		);
+		return;
+	}
+	controller.close();
+}
+
 function createIncomingBidiStreams(wt: WebTransport): ReadableStream<{
 	readable: ReadableStream<Uint8Array>;
 	writable: WritableStream<Uint8Array>;
@@ -5214,7 +5246,7 @@ function createIncomingBidiStreams(wt: WebTransport): ReadableStream<{
 			}
 			const { value: duplex, done } = await iter.next();
 			if (done) {
-				controller.close();
+				await endIncomingStreams(wt, controller);
 				return;
 			}
 			controller.enqueue(
@@ -5249,7 +5281,7 @@ function createIncomingUniStreams(
 			}
 			const { value: readable, done } = await iter.next();
 			if (done) {
-				controller.close();
+				await endIncomingStreams(wt, controller);
 				return;
 			}
 			controller.enqueue(

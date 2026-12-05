@@ -1,7 +1,9 @@
 /**
  * N6a: stream accept/open errors are mapped to one stable code, once.
- * A session ending (local close, peer close, idle timeout) ends the incoming
- * stream iterators cleanly and the cause is read from `closed`. Opening a
+ * A session ending (local close, peer close, idle timeout) ends the Node-style
+ * incoming stream iterators cleanly and the cause is read from `closed`. The
+ * W3C `WebTransport` facade readables do the same except on an idle timeout,
+ * where they error with E_SESSION_IDLE_TIMEOUT (W3C cleanup algorithm). Opening a
  * stream on an ended session rejects with a single clean stable code.
  */
 
@@ -88,7 +90,7 @@ describe("N6a accept/open error mapping", () => {
 		});
 	});
 
-	it("idle timeout ends the W3C facade incoming stream readers", async () => {
+	it("idle timeout errors the W3C facade incoming stream readers with E_SESSION_IDLE_TIMEOUT", async () => {
 		await withHarness(async (h) => {
 			const { url } = await startServer(h);
 			const wt = new WebTransport(url, {
@@ -99,15 +101,87 @@ describe("N6a accept/open error mapping", () => {
 			await withTimeout(wt.ready, WAIT_MS, "wt ready");
 			const bidi = wt.incomingBidirectionalStreams.getReader();
 			const uni = wt.incomingUnidirectionalStreams.getReader();
-			const [b, u] = await Promise.all([
-				readWithTimeout(bidi, WAIT_MS, "facade bidi read ends"),
-				readWithTimeout(uni, WAIT_MS, "facade uni read ends"),
-			]);
-			expect(b.done).toBe(true);
-			expect(u.done).toBe(true);
+			const bidiRead = readWithTimeout(bidi, WAIT_MS, "facade bidi read");
+			const uniRead = readWithTimeout(uni, WAIT_MS, "facade uni read");
+			const settled = await Promise.allSettled([bidiRead, uniRead]);
+			for (const outcome of settled) {
+				expect(outcome.status).toBe("rejected");
+				const reason = (outcome as PromiseRejectedResult).reason;
+				expect(reason).toBeInstanceOf(WebTransportError);
+				expect((reason as WebTransportError).code).toBe(E_SESSION_IDLE_TIMEOUT);
+			}
+			// A read after the error rejects with the same error.
+			await expectCleanCode(
+				readWithTimeout(bidi, WAIT_MS, "facade bidi read after idle"),
+				E_SESSION_IDLE_TIMEOUT,
+			);
 			const info = await withTimeout(wt.closed, WAIT_MS, "wt closed");
 			expect(info.closeCode).toBe(3990);
 			expect(String(info.reason)).toContain(E_SESSION_IDLE_TIMEOUT);
+		});
+	});
+
+	it("strictW3CErrors maps the facade idle error through the existing mapping", async () => {
+		await withHarness(async (h) => {
+			const { url } = await startServer(h);
+			const wt = new WebTransport(url, {
+				tls: { insecureSkipVerify: true },
+				limits: IDLE_LIMITS,
+				strictW3CErrors: true,
+			});
+			h.track({ close: () => wt.close() });
+			await withTimeout(wt.ready, WAIT_MS, "wt ready");
+			const reader = wt.incomingUnidirectionalStreams.getReader();
+			let thrown: unknown;
+			try {
+				await readWithTimeout(reader, WAIT_MS, "strict facade uni read");
+			} catch (err) {
+				thrown = err;
+			}
+			expect(thrown).toBeInstanceOf(WebTransportError);
+			expect((thrown as WebTransportError).code).toBe(E_SESSION_IDLE_TIMEOUT);
+			expect((thrown as WebTransportError).name).toBe("InvalidStateError");
+		});
+	});
+
+	it("local close ends the W3C facade incoming stream readers cleanly", async () => {
+		await withHarness(async (h) => {
+			const { url } = await startServer(h);
+			const wt = new WebTransport(url, { tls: { insecureSkipVerify: true } });
+			h.track({ close: () => wt.close() });
+			await withTimeout(wt.ready, WAIT_MS, "wt ready");
+			const bidi = wt.incomingBidirectionalStreams.getReader();
+			const uni = wt.incomingUnidirectionalStreams.getReader();
+			const pending = Promise.all([
+				readWithTimeout(bidi, WAIT_MS, "facade bidi read ends on local close"),
+				readWithTimeout(uni, WAIT_MS, "facade uni read ends on local close"),
+			]);
+			await Bun.sleep(100);
+			wt.close();
+			const [b, u] = await pending;
+			expect(b.done).toBe(true);
+			expect(u.done).toBe(true);
+		});
+	});
+
+	it("peer application close ends the W3C facade incoming stream readers cleanly", async () => {
+		await withHarness(async (h) => {
+			const { url, sessions } = await startServer(h);
+			const wt = new WebTransport(url, { tls: { insecureSkipVerify: true } });
+			h.track({ close: () => wt.close() });
+			await withTimeout(wt.ready, WAIT_MS, "wt ready");
+			await waitFor(() => sessions[0], Boolean, WAIT_MS, 25, "server session");
+			const bidi = wt.incomingBidirectionalStreams.getReader();
+			const uni = wt.incomingUnidirectionalStreams.getReader();
+			const pending = Promise.all([
+				readWithTimeout(bidi, WAIT_MS, "facade bidi read ends on peer close"),
+				readWithTimeout(uni, WAIT_MS, "facade uni read ends on peer close"),
+			]);
+			await Bun.sleep(100);
+			sessions[0].close({ code: 7, reason: "bye" });
+			const [b, u] = await pending;
+			expect(b.done).toBe(true);
+			expect(u.done).toBe(true);
 		});
 	});
 

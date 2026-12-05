@@ -22,6 +22,7 @@ import {
 	E_LIMIT_EXCEEDED,
 	E_QUEUE_FULL,
 	E_SESSION_CLOSED,
+	E_SESSION_IDLE_TIMEOUT,
 	WebTransportError,
 } from "../src/errors.js";
 import { WasmWebTransport } from "../src/wasm-webtransport.js";
@@ -643,6 +644,73 @@ describe("wasm facade datagram readable cancel", () => {
 		const late = reservation(2);
 		scripted.pushDatagram(new Uint8Array([3, 4]), late);
 		expect(late.released).toBe(true);
+	});
+
+	test("idle timeout errors pending incoming readers with E_SESSION_IDLE_TIMEOUT", async () => {
+		const scripted = scriptedSession();
+		const facade = new WasmWebTransport(scripted.session);
+		const bidi = facade.incomingBidirectionalStreams.getReader();
+		const uni = facade.incomingUnidirectionalStreams.getReader();
+		const pending = Promise.allSettled([
+			readWithTimeout(bidi, READ_TIMEOUT_MS, "idle bidi read"),
+			readWithTimeout(uni, READ_TIMEOUT_MS, "idle uni read"),
+		]);
+		await Bun.sleep(1);
+		scripted.resolveClosed({
+			code: 0,
+			reason: "E_SESSION_IDLE_TIMEOUT: connection idle timeout",
+		});
+		for (const outcome of await pending) {
+			expect(outcome.status).toBe("rejected");
+			const reason = (outcome as PromiseRejectedResult).reason;
+			expect(reason).toBeInstanceOf(WebTransportError);
+			expect((reason as WebTransportError).code).toBe(E_SESSION_IDLE_TIMEOUT);
+		}
+		let later: unknown;
+		try {
+			await readWithTimeout(bidi, READ_TIMEOUT_MS, "idle bidi read after");
+		} catch (err) {
+			later = err;
+		}
+		expect((later as WebTransportError).code).toBe(E_SESSION_IDLE_TIMEOUT);
+	});
+
+	test("strictW3CErrors names the idle readable error InvalidStateError", async () => {
+		const scripted = scriptedSession();
+		const facade = new WasmWebTransport(scripted.session, {
+			strictW3CErrors: true,
+		});
+		const uni = facade.incomingUnidirectionalStreams.getReader();
+		const pending = readWithTimeout(uni, READ_TIMEOUT_MS, "strict idle read");
+		await Bun.sleep(1);
+		scripted.resolveClosed({
+			code: 0,
+			reason: "E_SESSION_IDLE_TIMEOUT: connection idle timeout",
+		});
+		let thrown: unknown;
+		try {
+			await pending;
+		} catch (err) {
+			thrown = err;
+		}
+		expect((thrown as WebTransportError).code).toBe(E_SESSION_IDLE_TIMEOUT);
+		expect((thrown as WebTransportError).name).toBe("InvalidStateError");
+	});
+
+	test("a close that is not an idle timeout ends incoming readers cleanly", async () => {
+		const scripted = scriptedSession();
+		const facade = new WasmWebTransport(scripted.session);
+		const bidi = facade.incomingBidirectionalStreams.getReader();
+		const uni = facade.incomingUnidirectionalStreams.getReader();
+		const pending = Promise.all([
+			readWithTimeout(bidi, READ_TIMEOUT_MS, "clean bidi read"),
+			readWithTimeout(uni, READ_TIMEOUT_MS, "clean uni read"),
+		]);
+		await Bun.sleep(1);
+		scripted.resolveClosed({ code: 7, reason: "bye" });
+		const [b, u] = await pending;
+		expect(b.done).toBe(true);
+		expect(u.done).toBe(true);
 	});
 
 	test("close(info) forwards the W3C close code and reason to the session", () => {

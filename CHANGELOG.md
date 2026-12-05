@@ -142,6 +142,17 @@ tests on that branch, relative to `v1.0.0-rc.5`.
   yet read at that moment are discarded, as the W3C session cleanup does. Only
   a delivered FIN closes a readable normally. There is no option to restore the
   clean close.
+- **Facade incoming-stream readables error on an idle timeout.** On the
+  browser-shaped `WebTransport` and `WasmWebTransport` facades, an idle timeout
+  now rejects a pending or later `read()` of `incomingBidirectionalStreams` and
+  `incomingUnidirectionalStreams` with `WebTransportError` `E_SESSION_IDLE_TIMEOUT`
+  (`InvalidStateError` under `strictW3CErrors`), as the W3C cleanup algorithm
+  does for an abrupt end. Relative to `v1.0.0-rc.5` they used to close with
+  `done: true`. A local `close()` and a peer application close still close them
+  cleanly, and the Node-style `incomingBidirectionalStreams()` /
+  `incomingUnidirectionalStreams()` iterators and `ServerSession` readables are
+  unchanged: they end cleanly and the cause is read from `closed`. To restore the
+  clean end, treat that error code as end of iteration in the read loop.
 - **Streams the application never accepted are reset.** When the session ends,
   a stream the server application never took is reset, so the peer's pending
   read rejects with `E_SESSION_CLOSED` instead of ending cleanly.
