@@ -69,6 +69,13 @@ if (process.env.CHECK_DOC_TRUTH_ROOT && rootOverride === undefined) {
 	);
 }
 const ROOT = resolve(rootOverride ?? resolve(import.meta.dir, ".."));
+const STALE_PACKAGE_README_PHRASES = [
+	"@canary",
+	"no 1.0 release candidate",
+	"../../docs/",
+	"not a stable/GA promise",
+	"candidate targets, not current support claims",
+] as const;
 const STATUS_PATH = resolve(ROOT, "docs", "release-status.json");
 const CLAIM_REGISTRY_PATH = resolve(ROOT, "docs", "release-claims.json");
 const EVIDENCE_MANIFEST_PATH = resolve(
@@ -831,38 +838,38 @@ function checkNarrativeStatusTruth(): void {
 		}
 	}
 
-	for (const [path, statusRef, requiredPhrases] of [
-		[
-			ROOT_README_PATH,
-			"docs/release-status.json",
-			[
-				"candidate surfaces, not stable/GA",
-				"Candidate support remains unclaimed",
-				"Readiness remains pending",
-			],
-		],
-		[
-			PACKAGE_README_PATH,
-			"../../docs/release-status.json",
-			[
-				"current candidate surface, not a stable/GA promise",
-				"candidate targets, not current support claims",
-				"Support is claimed only after",
-			],
-		],
-	] as const) {
-		const readme = readText(path);
-		if (readme === undefined) continue;
-		const location = relative(ROOT, path);
-		if (!readme.includes(statusRef)) {
+	const rootReadme = readText(ROOT_README_PATH);
+	if (rootReadme !== undefined) {
+		const location = relative(ROOT, ROOT_README_PATH);
+		if (!rootReadme.includes("docs/release-status.json")) {
 			report(
 				location,
-				`release-truth wording must defer support/readiness to ${statusRef}`,
+				"release-truth wording must defer support/readiness to docs/release-status.json",
 			);
 		}
-		for (const phrase of requiredPhrases) {
-			if (!readme.includes(phrase)) {
+		for (const phrase of [
+			"candidate surfaces, not stable/GA",
+			"Candidate support remains unclaimed",
+			"Readiness remains pending",
+		]) {
+			if (!rootReadme.includes(phrase)) {
 				report(location, `must include the release-truth phrase: ${phrase}`);
+			}
+		}
+	}
+
+	// The package README ships inside the npm tarball, so it must read the same
+	// for a release candidate and for 1.0.0. Status lives on the release status
+	// page, not in the tarball.
+	const packageReadme = readText(PACKAGE_README_PATH);
+	if (packageReadme !== undefined) {
+		const lowered = packageReadme.toLowerCase();
+		for (const stale of STALE_PACKAGE_README_PHRASES) {
+			if (lowered.includes(stale.toLowerCase())) {
+				report(
+					relative(ROOT, PACKAGE_README_PATH),
+					`must not contain release-status wording that goes stale in a published tarball: ${stale}`,
+				);
 			}
 		}
 	}

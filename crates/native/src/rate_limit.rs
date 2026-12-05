@@ -19,9 +19,88 @@ static PER_PREFIX_SESSIONS: Lazy<DashMap<ScopedKey, AtomicU64>> = Lazy::new(Dash
 /// Token bucket entry: (mutex(tokens, last_refill), rate_per_sec, burst).
 type BucketEntry = (std::sync::Mutex<(f64, Instant)>, f64, f64);
 
-static HANDSHAKE_BUCKETS: Lazy<DashMap<ScopedKey, BucketEntry>> = Lazy::new(DashMap::new);
-static STREAM_BUCKETS: Lazy<DashMap<ScopedKey, BucketEntry>> = Lazy::new(DashMap::new);
-static DGRAM_BUCKETS: Lazy<DashMap<ScopedKey, BucketEntry>> = Lazy::new(DashMap::new);
+/// Backstop for each token-bucket table, on top of the idle sweep. A table at
+/// this size sends new keys to the per-server overflow bucket instead of
+/// growing. The check is not atomic with the insert, so concurrent first
+/// arrivals can overshoot by about the number of racing threads.
+const MAX_BUCKETS_PER_TABLE: usize = 65_536;
+
+/// One token-bucket table: per-key buckets plus one shared overflow bucket per
+/// server for keys that arrive once the table is full.
+struct BucketTable {
+    map: DashMap<ScopedKey, BucketEntry>,
+    overflow: DashMap<u64, BucketEntry>,
+    cap: usize,
+    #[cfg(test)]
+    overflow_hits: AtomicU64,
+}
+
+impl BucketTable {
+    fn with_cap(cap: usize) -> Self {
+        Self {
+            map: DashMap::new(),
+            overflow: DashMap::new(),
+            cap,
+            #[cfg(test)]
+            overflow_hits: AtomicU64::new(0),
+        }
+    }
+
+    fn new() -> Self {
+        Self::with_cap(MAX_BUCKETS_PER_TABLE)
+    }
+
+    fn try_acquire(&self, server_id: u64, peer_ip: IpAddr, rate_per_sec: f64, burst: f64) -> bool {
+        let key = (server_id, bucket_key(peer_ip));
+        let new_bucket = || {
+            (
+                std::sync::Mutex::new((burst, Instant::now())),
+                rate_per_sec,
+                burst,
+            )
+        };
+        if let Some(entry) = self.map.get(&key) {
+            return take_token(&entry);
+        }
+        if self.map.len() >= self.cap {
+            #[cfg(test)]
+            self.overflow_hits.fetch_add(1, Ordering::Relaxed);
+            let entry = self.overflow.entry(server_id).or_insert_with(new_bucket);
+            return take_token(&entry);
+        }
+        let entry = self.map.entry(key).or_insert_with(new_bucket);
+        take_token(&entry)
+    }
+
+    fn sweep(&self, now: Instant, max_idle_secs: f64) {
+        let retain = |v: &BucketEntry| -> bool {
+            let guard = v.0.lock().unwrap_or_else(|e| e.into_inner());
+            now.duration_since(guard.1).as_secs_f64() < max_idle_secs
+        };
+        self.map.retain(|_, v| retain(v));
+        self.overflow.retain(|_, v| retain(v));
+    }
+
+    fn remove_server(&self, server_id: u64) {
+        self.map.retain(|k, _| k.0 != server_id);
+        self.overflow.remove(&server_id);
+    }
+
+    fn owner_count(&self, server_id: u64) -> usize {
+        self.map.iter().filter(|e| e.key().0 == server_id).count()
+            + usize::from(self.overflow.contains_key(&server_id))
+    }
+
+    #[cfg(test)]
+    fn clear(&self) {
+        self.map.clear();
+        self.overflow.clear();
+    }
+}
+
+static HANDSHAKE_BUCKETS: Lazy<BucketTable> = Lazy::new(BucketTable::new);
+static STREAM_BUCKETS: Lazy<BucketTable> = Lazy::new(BucketTable::new);
+static DGRAM_BUCKETS: Lazy<BucketTable> = Lazy::new(BucketTable::new);
 
 const DEFAULT_HANDSHAKES_BURST_PER_IP: u64 = 40;
 const DEFAULT_HANDSHAKES_BURST_PER_PREFIX: u64 = 100;
@@ -132,19 +211,34 @@ impl RateLimits {
     }
 }
 
+/// The /64 of an IPv6 address as a masked address.
+fn v6_slash64(a: Ipv6Addr) -> IpAddr {
+    let s = a.segments();
+    IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+}
+
 /// The /24 (IPv4) or /64 (IPv6) prefix as a masked address, allocation-free.
-/// Prefixes live only as `PER_PREFIX_SESSIONS` keys (a separate map), so a
-/// masked address can never collide with a literal peer address.
+/// An IPv4-mapped IPv6 address (what a dual-stack socket reports for an IPv4
+/// peer) counts as its IPv4 address. Prefixes live only as
+/// `PER_PREFIX_SESSIONS` keys (a separate map), so a masked address can never
+/// collide with a literal peer address.
 pub fn ip_prefix(peer_ip: IpAddr) -> IpAddr {
-    match peer_ip {
+    match peer_ip.to_canonical() {
         IpAddr::V4(a) => {
             let o = a.octets();
             IpAddr::V4(Ipv4Addr::new(o[0], o[1], o[2], 0))
         }
-        IpAddr::V6(a) => {
-            let s = a.segments();
-            IpAddr::V6(Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
-        }
+        IpAddr::V6(a) => v6_slash64(a),
+    }
+}
+
+/// Key for the per-IP token buckets: IPv4 per address, IPv6 per /64 (a single
+/// client routinely holds a whole /64 and can rotate through it for free, so a
+/// per-address bucket would never limit it). Mapped IPv4 is plain IPv4.
+fn bucket_key(peer_ip: IpAddr) -> IpAddr {
+    match peer_ip.to_canonical() {
+        IpAddr::V4(a) => IpAddr::V4(a),
+        IpAddr::V6(a) => v6_slash64(a),
     }
 }
 
@@ -165,16 +259,11 @@ pub fn try_acquire_per_ip_session_with_prefix(
     burst_limit: u64,
     prefix_burst_limit: u64,
 ) -> bool {
-    let burst = if burst_limit > 0 {
-        burst_limit
-    } else {
-        DEFAULT_HANDSHAKES_BURST_PER_IP
-    };
-    let prefix_burst = if prefix_burst_limit > 0 {
-        prefix_burst_limit
-    } else {
-        DEFAULT_HANDSHAKES_BURST_PER_PREFIX
-    };
+    // A limit of 0 admits nothing, the same as a zero-size token bucket. The
+    // defaults live in `RateLimits::default`, not here.
+    let burst = burst_limit;
+    let prefix_burst = prefix_burst_limit;
+    let peer_ip = peer_ip.to_canonical();
     let prefix = ip_prefix(peer_ip);
 
     let ip_ok = PER_IP_SESSIONS
@@ -211,6 +300,7 @@ pub fn try_acquire_per_ip_session_with_prefix(
 }
 
 fn release_per_ip_session_inner(server_id: u64, peer_ip: IpAddr) {
+    let peer_ip = peer_ip.to_canonical();
     let key = (server_id, peer_ip);
     if let Some(entry) = PER_IP_SESSIONS.get(&key) {
         let prev = entry
@@ -250,21 +340,8 @@ pub fn release_per_ip_session(server_id: u64, peer_ip: IpAddr) {
     release_per_prefix_session_inner(server_id, prefix);
 }
 
-fn try_acquire_token(
-    buckets: &DashMap<ScopedKey, BucketEntry>,
-    server_id: u64,
-    peer_ip: IpAddr,
-    rate_per_sec: f64,
-    burst: f64,
-) -> bool {
-    let key = (server_id, peer_ip);
-    let entry = buckets.entry(key).or_insert_with(|| {
-        (
-            std::sync::Mutex::new((burst, Instant::now())),
-            rate_per_sec,
-            burst,
-        )
-    });
+fn take_token(entry: &BucketEntry) -> bool {
+    let (rate_per_sec, burst) = (entry.1, entry.2);
     let mut guard = entry.0.lock().unwrap_or_else(|e| e.into_inner());
     let (tokens, last) = *guard;
     let now = Instant::now();
@@ -281,7 +358,7 @@ fn try_acquire_token(
 
 /// Try to acquire one token for opening a stream from this IP. Returns false if rate limited.
 pub fn try_acquire_stream_open(server_id: u64, peer_ip: IpAddr, rate: f64, burst: f64) -> bool {
-    try_acquire_token(&STREAM_BUCKETS, server_id, peer_ip, rate, burst)
+    STREAM_BUCKETS.try_acquire(server_id, peer_ip, rate, burst)
 }
 
 /// Try to acquire one token for datagram ingress from this IP. Returns false if rate limited.
@@ -291,12 +368,12 @@ pub fn try_acquire_datagram_ingress(
     rate: f64,
     burst: f64,
 ) -> bool {
-    try_acquire_token(&DGRAM_BUCKETS, server_id, peer_ip, rate, burst)
+    DGRAM_BUCKETS.try_acquire(server_id, peer_ip, rate, burst)
 }
 
 /// Try to acquire one token for a handshake from this IP. Returns false if rate limited.
 pub fn try_acquire_handshake(server_id: u64, peer_ip: IpAddr, rate: f64, burst: f64) -> bool {
-    try_acquire_token(&HANDSHAKE_BUCKETS, server_id, peer_ip, rate, burst)
+    HANDSHAKE_BUCKETS.try_acquire(server_id, peer_ip, rate, burst)
 }
 
 /// Reset all rate limiter state. Only used for tests.
@@ -313,13 +390,9 @@ pub fn reset_all() {
 /// Call periodically (e.g. every 60s) to prevent unbounded memory growth.
 pub fn cleanup_stale_entries(max_idle_secs: f64) {
     let now = Instant::now();
-    let retain_bucket = |v: &BucketEntry| -> bool {
-        let guard = v.0.lock().unwrap_or_else(|e| e.into_inner());
-        now.duration_since(guard.1).as_secs_f64() < max_idle_secs
-    };
-    HANDSHAKE_BUCKETS.retain(|_, v| retain_bucket(v));
-    STREAM_BUCKETS.retain(|_, v| retain_bucket(v));
-    DGRAM_BUCKETS.retain(|_, v| retain_bucket(v));
+    HANDSHAKE_BUCKETS.sweep(now, max_idle_secs);
+    STREAM_BUCKETS.sweep(now, max_idle_secs);
+    DGRAM_BUCKETS.sweep(now, max_idle_secs);
     PER_IP_SESSIONS.retain(|_, v| v.load(Ordering::SeqCst) > 0);
     PER_PREFIX_SESSIONS.retain(|_, v| v.load(Ordering::SeqCst) > 0);
 }
@@ -329,9 +402,9 @@ pub fn cleanup_stale_entries(max_idle_secs: f64) {
 pub fn cleanup_server_entries(server_id: u64) {
     PER_IP_SESSIONS.retain(|k, _| k.0 != server_id);
     PER_PREFIX_SESSIONS.retain(|k, _| k.0 != server_id);
-    HANDSHAKE_BUCKETS.retain(|k, _| k.0 != server_id);
-    STREAM_BUCKETS.retain(|k, _| k.0 != server_id);
-    DGRAM_BUCKETS.retain(|k, _| k.0 != server_id);
+    HANDSHAKE_BUCKETS.remove_server(server_id);
+    STREAM_BUCKETS.remove_server(server_id);
+    DGRAM_BUCKETS.remove_server(server_id);
 }
 
 /// Count all rate-limit entries still owned by one server instance.
@@ -345,18 +418,9 @@ pub fn owner_entry_count(server_id: u64) -> usize {
             .iter()
             .filter(|entry| entry.key().0 == server_id)
             .count()
-        + HANDSHAKE_BUCKETS
-            .iter()
-            .filter(|entry| entry.key().0 == server_id)
-            .count()
-        + STREAM_BUCKETS
-            .iter()
-            .filter(|entry| entry.key().0 == server_id)
-            .count()
-        + DGRAM_BUCKETS
-            .iter()
-            .filter(|entry| entry.key().0 == server_id)
-            .count()
+        + HANDSHAKE_BUCKETS.owner_count(server_id)
+        + STREAM_BUCKETS.owner_count(server_id)
+        + DGRAM_BUCKETS.owner_count(server_id)
 }
 
 #[cfg(test)]
@@ -617,11 +681,172 @@ mod tests {
         assert!(!PER_IP_SESSIONS.contains_key(&(sid_a, ip)));
         let prefix = ip_prefix(ip);
         assert!(!PER_PREFIX_SESSIONS.contains_key(&(sid_a, prefix)));
-        assert!(!HANDSHAKE_BUCKETS.contains_key(&(sid_a, ip)));
-        assert!(!STREAM_BUCKETS.contains_key(&(sid_a, ip)));
-        assert!(!DGRAM_BUCKETS.contains_key(&(sid_a, ip)));
+        assert!(!HANDSHAKE_BUCKETS.map.contains_key(&(sid_a, ip)));
+        assert!(!STREAM_BUCKETS.map.contains_key(&(sid_a, ip)));
+        assert!(!DGRAM_BUCKETS.map.contains_key(&(sid_a, ip)));
 
         // 9001 entry must still be present.
         assert!(PER_IP_SESSIONS.contains_key(&(sid_b, ip)));
+    }
+
+    fn v6(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn test_v6_same_slash64_shares_one_bucket() {
+        let sid = 9100;
+        let a = v6("2001:db8:1:2::1");
+        let b = v6("2001:db8:1:2:dead:beef:0:7");
+        assert!(try_acquire_handshake(sid, a, 0.0, 2.0));
+        assert!(try_acquire_handshake(sid, b, 0.0, 2.0));
+        // Both addresses drew from one two-token bucket.
+        assert!(!try_acquire_handshake(sid, a, 0.0, 2.0));
+        assert!(!try_acquire_handshake(sid, b, 0.0, 2.0));
+        assert_eq!(HANDSHAKE_BUCKETS.owner_count(sid), 1);
+        for t in [&HANDSHAKE_BUCKETS, &STREAM_BUCKETS, &DGRAM_BUCKETS] {
+            t.remove_server(sid);
+        }
+    }
+
+    #[test]
+    fn test_v6_different_slash64_are_separate_buckets() {
+        let sid = 9101;
+        let a = v6("2001:db8:1:2::1");
+        let b = v6("2001:db8:1:3::1");
+        assert!(try_acquire_stream_open(sid, a, 0.0, 1.0));
+        assert!(!try_acquire_stream_open(sid, a, 0.0, 1.0));
+        assert!(try_acquire_stream_open(sid, b, 0.0, 1.0));
+        assert_eq!(STREAM_BUCKETS.owner_count(sid), 2);
+        STREAM_BUCKETS.remove_server(sid);
+    }
+
+    #[test]
+    fn test_v4_buckets_are_per_address() {
+        let sid = 9102;
+        let a: IpAddr = "198.51.100.1".parse().unwrap();
+        let b: IpAddr = "198.51.100.2".parse().unwrap();
+        assert!(try_acquire_datagram_ingress(sid, a, 0.0, 1.0));
+        assert!(!try_acquire_datagram_ingress(sid, a, 0.0, 1.0));
+        assert!(try_acquire_datagram_ingress(sid, b, 0.0, 1.0));
+        DGRAM_BUCKETS.remove_server(sid);
+    }
+
+    #[test]
+    fn test_v4_mapped_v6_is_the_v4_address() {
+        let sid = 9103;
+        let plain: IpAddr = "198.51.100.9".parse().unwrap();
+        let mapped = v6("::ffff:198.51.100.9");
+        assert!(try_acquire_handshake(sid, plain, 0.0, 1.0));
+        assert!(!try_acquire_handshake(sid, mapped, 0.0, 1.0));
+        assert_eq!(HANDSHAKE_BUCKETS.owner_count(sid), 1);
+        // A different mapped address in the same /24 is still its own bucket.
+        assert!(try_acquire_handshake(
+            sid,
+            v6("::ffff:198.51.100.10"),
+            0.0,
+            1.0
+        ));
+        assert_eq!(ip_prefix(mapped), "198.51.100.0".parse::<IpAddr>().unwrap());
+        // Session counters treat mapped and plain as one peer too.
+        assert!(try_acquire_per_ip_session(sid, plain, 1));
+        assert!(!try_acquire_per_ip_session(sid, mapped, 1));
+        release_per_ip_session(sid, mapped);
+        assert!(try_acquire_per_ip_session(sid, plain, 1));
+        release_per_ip_session(sid, plain);
+        cleanup_server_entries(sid);
+    }
+
+    #[test]
+    fn test_table_at_cap_routes_new_keys_to_one_overflow_bucket() {
+        let table = BucketTable::with_cap(4);
+        let sid = 9104;
+        let ips: Vec<IpAddr> = (1..=4)
+            .map(|n| format!("203.0.113.{n}").parse().unwrap())
+            .collect();
+        for ip in &ips {
+            assert!(table.try_acquire(sid, *ip, 0.0, 3.0));
+        }
+        assert_eq!(table.map.len(), 4);
+        // Fresh keys beyond the cap share one 3-token overflow bucket.
+        let strangers: Vec<IpAddr> = (10..20)
+            .map(|n| format!("203.0.113.{n}").parse().unwrap())
+            .collect();
+        let admitted = strangers
+            .iter()
+            .filter(|ip| table.try_acquire(sid, **ip, 0.0, 3.0))
+            .count();
+        assert_eq!(admitted, 3);
+        assert_eq!(table.map.len(), 4, "map must not grow past the cap");
+        assert_eq!(table.overflow.len(), 1);
+        assert_eq!(table.overflow_hits.load(Ordering::Relaxed), 10);
+        // An existing peer keeps its own bucket while the overflow is empty.
+        assert!(table.try_acquire(sid, ips[0], 0.0, 3.0));
+        // Another server's overflow is independent.
+        let other = 9105;
+        assert!(table.try_acquire(other, strangers[0], 0.0, 3.0));
+        assert_eq!(table.overflow.len(), 2);
+        table.remove_server(sid);
+        assert_eq!(table.owner_count(sid), 0);
+        assert!(!table.overflow.contains_key(&sid));
+        assert!(table.overflow.contains_key(&other));
+    }
+
+    #[test]
+    fn test_real_cap_constant_bounds_a_table() {
+        assert_eq!(MAX_BUCKETS_PER_TABLE, 65_536);
+        let table = BucketTable::new();
+        let sid = 9106;
+        for n in 0..(MAX_BUCKETS_PER_TABLE as u32 + 50) {
+            let ip = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + n));
+            table.try_acquire(sid, ip, 0.0, 1.0);
+        }
+        assert_eq!(table.map.len(), MAX_BUCKETS_PER_TABLE);
+        assert_eq!(table.overflow.len(), 1);
+    }
+
+    #[test]
+    fn test_sweep_evicts_idle_buckets_and_overflow() {
+        let table = BucketTable::with_cap(1);
+        let sid = 9107;
+        assert!(table.try_acquire(sid, "192.0.2.1".parse().unwrap(), 0.0, 1.0));
+        assert!(table.try_acquire(sid, "192.0.2.2".parse().unwrap(), 0.0, 1.0));
+        assert_eq!(table.owner_count(sid), 2);
+        table.sweep(Instant::now(), 300.0);
+        assert_eq!(table.owner_count(sid), 2, "fresh entries survive");
+        table.sweep(Instant::now() + std::time::Duration::from_secs(301), 300.0);
+        assert_eq!(table.owner_count(sid), 0);
+    }
+
+    #[test]
+    fn test_cleanup_server_entries_removes_prefix_keyed_and_overflow() {
+        let sid = 9108;
+        let ip = v6("2001:db8:9:9::5");
+        assert!(try_acquire_handshake(sid, ip, 1.0, 1.0));
+        assert!(try_acquire_stream_open(sid, ip, 1.0, 1.0));
+        assert!(try_acquire_datagram_ingress(sid, ip, 1.0, 1.0));
+        HANDSHAKE_BUCKETS.overflow.insert(
+            sid,
+            (std::sync::Mutex::new((1.0, Instant::now())), 1.0, 1.0),
+        );
+        assert_eq!(owner_entry_count(sid), 4);
+        cleanup_server_entries(sid);
+        assert_eq!(owner_entry_count(sid), 0);
+    }
+
+    #[test]
+    fn test_zero_burst_admits_nothing_in_both_limiters() {
+        let sid = 9109;
+        let ip: IpAddr = "192.0.2.77".parse().unwrap();
+        assert!(!try_acquire_handshake(sid, ip, 20.0, 0.0));
+        assert!(!try_acquire_per_ip_session_with_prefix(sid, ip, 0, 100));
+        assert!(!try_acquire_per_ip_session_with_prefix(sid, ip, 40, 0));
+        // Nothing was left counted by the refused attempts.
+        assert!(try_acquire_per_ip_session_with_prefix(sid, ip, 1, 1));
+        release_per_ip_session(sid, ip);
+        let rl = RateLimits::from_json(r#"{"handshakesBurst":0}"#).unwrap();
+        assert_eq!(rl.handshakes_burst_per_ip, 0);
+        assert_eq!(rl.handshakes_burst, 0.0);
+        cleanup_server_entries(sid);
     }
 }

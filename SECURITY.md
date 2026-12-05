@@ -57,6 +57,13 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
   They are not charged earlier on purpose: the server sends no QUIC Retry, so
   the source address of an Initial is unvalidated and spoofable, and charging
   it would let anyone drain a victim's budget.
+- On the native engine the per-IP token buckets (handshake, stream open,
+  datagram ingress) are keyed per IPv4 address and per IPv6 /64, because one
+  IPv6 client can rotate through its whole /64 for free and would otherwise
+  get a fresh budget for every connection. An IPv4-mapped IPv6 peer counts as
+  its IPv4 address. Each table holds at most 65,536 entries (on top of the
+  idle sweep); once full, new keys share one overflow bucket per server, so
+  existing peers keep their budgets and memory stays bounded.
 4. Connection churn protection
 - maxHandshakesInFlight (default 200) caps handshakes in progress, counted
   from the first Initial packet, before any cryptographic work. Overflow is

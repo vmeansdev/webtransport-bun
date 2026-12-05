@@ -23,6 +23,57 @@ pub struct PoolKey {
     pub ca_pem_fingerprint: Option<[u8; 32]>,
     pub require_unreliable: bool,
     pub congestion: String,
+    pub shape: EndpointShape,
+}
+
+/// Everything applied once, at endpoint creation, that a later caller's
+/// options could otherwise silently lose to the first caller's. Holds the
+/// effective values (after defaults, clamps and the stream-cap headroom), so
+/// two spellings of the same setting share an endpoint. Options applied per
+/// connect (handshake timeout, per-session byte budgets, `max_datagram_size`
+/// beyond its effect on the datagram buffers below) stay out of the key.
+#[derive(Clone, Debug, Hash, Eq, PartialEq)]
+pub struct EndpointShape {
+    pub idle_timeout_ms: u64,
+    /// Keep-alive actually applied: 0 when idle is unbounded or the clamped
+    /// value is 0.
+    pub keep_alive_ms: u64,
+    pub qpack_max_table_capacity: u64,
+    pub stream_receive_window: u64,
+    pub receive_window: u64,
+    pub send_window: u64,
+    pub datagram_receive_buffer: Option<usize>,
+    pub datagram_send_buffer: Option<usize>,
+    /// QUIC stream caps as quinn sees them (`quinn_stream_cap`).
+    pub max_bidi_streams: u64,
+    pub max_uni_streams: u64,
+}
+
+impl EndpointShape {
+    pub fn new(
+        idle_timeout_ms: u64,
+        keep_alive_interval_ms: u64,
+        qpack_max_table_capacity: u64,
+        limits: &crate::limits::Limits,
+    ) -> Self {
+        let memory = crate::transport_memory::TransportMemoryPolicy::from_limits(limits)
+            .with_h1b_datagram_buffers(limits);
+        Self {
+            idle_timeout_ms,
+            keep_alive_ms: crate::client::effective_keep_alive_ms(
+                idle_timeout_ms,
+                keep_alive_interval_ms,
+            ),
+            qpack_max_table_capacity,
+            stream_receive_window: memory.stream_receive_window,
+            receive_window: memory.receive_window,
+            send_window: memory.send_window,
+            datagram_receive_buffer: memory.datagram_receive_buffer_size,
+            datagram_send_buffer: memory.datagram_send_buffer_size,
+            max_bidi_streams: crate::limits::quinn_stream_cap(limits.max_streams_per_session_bidi),
+            max_uni_streams: crate::limits::quinn_stream_cap(limits.max_streams_per_session_uni),
+        }
+    }
 }
 
 pub fn ca_pem_fingerprint(ca_pem: Option<&str>) -> Option<[u8; 32]> {
@@ -252,9 +303,25 @@ pub fn pool_metrics_snapshot() -> PoolMetricsSnapshot {
 
 #[cfg(test)]
 mod tests {
-    use super::{ca_pem_fingerprint, PoolKey};
+    use super::{ca_pem_fingerprint, EndpointShape, PoolKey};
+    use crate::limits::Limits;
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
 
-    fn key(ca_pem: Option<&str>, pinned: bool, insecure: bool) -> PoolKey {
+    fn shape(idle: u64, keep_alive: u64, qpack: u64, limits: &Limits) -> EndpointShape {
+        EndpointShape::new(idle, keep_alive, qpack, limits)
+    }
+
+    fn default_shape() -> EndpointShape {
+        shape(30_000, 10_000, 0, &Limits::default())
+    }
+
+    fn key_with(
+        ca_pem: Option<&str>,
+        pinned: bool,
+        insecure: bool,
+        shape: EndpointShape,
+    ) -> PoolKey {
         PoolKey {
             scheme: "https".to_string(),
             host: "example.test".to_string(),
@@ -265,7 +332,18 @@ mod tests {
             ca_pem_fingerprint: ca_pem_fingerprint(ca_pem),
             require_unreliable: false,
             congestion: "default".to_string(),
+            shape,
         }
+    }
+
+    fn key(ca_pem: Option<&str>, pinned: bool, insecure: bool) -> PoolKey {
+        key_with(ca_pem, pinned, insecure, default_shape())
+    }
+
+    fn hash_of(key: &PoolKey) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        key.hash(&mut hasher);
+        hasher.finish()
     }
 
     #[test]
@@ -281,5 +359,121 @@ mod tests {
         assert_ne!(key(None, false, false), key(Some("ca-a"), false, false));
         assert_ne!(key(None, false, false), key(None, true, false));
         assert_ne!(key(None, false, false), key(None, false, true));
+    }
+
+    #[test]
+    fn pool_key_separates_every_endpoint_shaping_option() {
+        let base = key(None, false, false);
+        let d = Limits::default();
+        let variants: Vec<(&str, EndpointShape)> = vec![
+            ("idle timeout", shape(45_000, 10_000, 0, &d)),
+            ("keep-alive", shape(30_000, 5_000, 0, &d)),
+            ("qpack capacity", shape(30_000, 10_000, 4096, &d)),
+            (
+                "stream receive window",
+                shape(
+                    30_000,
+                    10_000,
+                    0,
+                    &Limits {
+                        stream_receive_window: Some(64 * 1024),
+                        ..d.clone()
+                    },
+                ),
+            ),
+            (
+                "receive window",
+                shape(
+                    30_000,
+                    10_000,
+                    0,
+                    &Limits {
+                        receive_window: Some(8 << 20),
+                        ..d.clone()
+                    },
+                ),
+            ),
+            (
+                "send window",
+                shape(
+                    30_000,
+                    10_000,
+                    0,
+                    &Limits {
+                        send_window: Some(8 << 20),
+                        ..d.clone()
+                    },
+                ),
+            ),
+            (
+                "bidi stream cap",
+                shape(
+                    30_000,
+                    10_000,
+                    0,
+                    &Limits {
+                        max_streams_per_session_bidi: 7,
+                        ..d.clone()
+                    },
+                ),
+            ),
+            (
+                "uni stream cap",
+                shape(
+                    30_000,
+                    10_000,
+                    0,
+                    &Limits {
+                        max_streams_per_session_uni: 7,
+                        ..d.clone()
+                    },
+                ),
+            ),
+        ];
+        for (label, other) in variants {
+            let other_key = key_with(None, false, false, other);
+            assert_ne!(base, other_key, "{label} must separate pooled endpoints");
+        }
+    }
+
+    #[test]
+    fn pool_key_shares_equivalent_effective_settings() {
+        let d = Limits::default();
+        // Explicitly passing the default for a window equals leaving it unset.
+        let explicit = Limits {
+            stream_receive_window: Some(d.max_queued_bytes_per_stream),
+            receive_window: Some(d.max_queued_bytes_per_session),
+            send_window: Some(d.max_queued_bytes_per_session),
+            ..d.clone()
+        };
+        let a = key_with(None, false, false, shape(30_000, 10_000, 0, &d));
+        let b = key_with(None, false, false, shape(30_000, 10_000, 0, &explicit));
+        assert_eq!(a, b);
+        assert_eq!(hash_of(&a), hash_of(&b));
+
+        // Stream caps that quinn clamps to the same value share an endpoint.
+        let over = Limits {
+            max_streams_per_session_bidi: 70_000,
+            ..d.clone()
+        };
+        let way_over = Limits {
+            max_streams_per_session_bidi: u64::MAX,
+            ..d.clone()
+        };
+        assert_eq!(
+            key_with(None, false, false, shape(30_000, 10_000, 0, &over)),
+            key_with(None, false, false, shape(30_000, 10_000, 0, &way_over)),
+        );
+
+        // Keep-alive is clamped to idle/2 and ignored entirely without an idle
+        // timeout, so those spellings are the same endpoint.
+        assert_eq!(
+            key_with(None, false, false, shape(30_000, 15_000, 0, &d)),
+            key_with(None, false, false, shape(30_000, 90_000, 0, &d)),
+        );
+        assert_eq!(
+            key_with(None, false, false, shape(0, 5_000, 0, &d)),
+            key_with(None, false, false, shape(0, 0, 0, &d)),
+        );
     }
 }

@@ -173,6 +173,7 @@ export {
 export type { ErrorCode, ExperimentalSinkErrorCode } from "./types.js";
 
 import { normalizeBindHost } from "./bind-host.js";
+import { toUint8Array } from "./buffer-source.js";
 import {
 	DATAGRAM_BATCH_MAX,
 	type NativeDatagramBatchResult,
@@ -1049,6 +1050,58 @@ export type ClientOptions = {
 
 export type { CloseInfo } from "./types.js";
 
+const MAX_CLOSE_CODE = 0xffff_ffff;
+const MAX_CLOSE_REASON_BYTES = 1024;
+const closeReasonEncoder = new TextEncoder();
+
+/**
+ * Reject a malformed `close()` argument before any session state changes.
+ * Native reads `code` as a u32 and cuts `reason` at 1024 UTF-8 bytes, so
+ * out-of-range values would otherwise wrap or be silently truncated while the
+ * local `closed` reports the original. `closeCode` is the W3C facade's name
+ * for `code`.
+ */
+function validateCloseInfo(
+	info: unknown,
+	strictW3CErrors?: boolean,
+	codeField = "code",
+): void {
+	if (info === undefined || info === null) return;
+	const fail = (msg: string): never => {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			`E_INVALID_ARGUMENT: ${msg}`,
+			strictW3CErrors,
+		);
+	};
+	if (typeof info !== "object") fail("close info must be an object");
+	const record = info as Record<string, unknown>;
+	const code = record[codeField];
+	if (code !== undefined) {
+		if (
+			typeof code !== "number" ||
+			!Number.isInteger(code) ||
+			code < 0 ||
+			code > MAX_CLOSE_CODE
+		)
+			fail(
+				`${codeField} must be an integer in 0..${MAX_CLOSE_CODE}, got ${String(code)}`,
+			);
+	}
+	const reason = record.reason;
+	if (reason !== undefined) {
+		if (typeof reason !== "string") fail("reason must be a string");
+		// A UTF-16 length of up to 1024 can never exceed 1024 * 3 bytes; only
+		// encode when the cheap bound cannot decide.
+		if (
+			(reason as string).length * 3 > MAX_CLOSE_REASON_BYTES &&
+			closeReasonEncoder.encode(reason as string).length >
+				MAX_CLOSE_REASON_BYTES
+		)
+			fail(`reason must be at most ${MAX_CLOSE_REASON_BYTES} UTF-8 bytes`);
+	}
+}
+
 function normalizeCloseInfo(
 	info: CloseInfo | undefined,
 	fallback?: CloseInfo,
@@ -1138,7 +1191,7 @@ interface CommonSession {
 	drain(): void;
 
 	// Datagrams
-	sendDatagram(data: Uint8Array): Promise<void>;
+	sendDatagram(data: BufferSource): Promise<void>;
 
 	/**
 	 * Send many datagrams across one native crossing.
@@ -2259,10 +2312,16 @@ class NativeServerSession implements ServerSession {
 	}
 
 	close(info?: CloseInfo): void {
+		validateCloseInfo(info);
 		if (!this.#closed) {
-			this.#closed = true;
 			this.#requestedCloseInfo = normalizeCloseInfo(info);
-			this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			try {
+				this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			} catch (err) {
+				this.#requestedCloseInfo = null;
+				throw err;
+			}
+			this.#closed = true;
 		}
 	}
 
@@ -2274,11 +2333,12 @@ class NativeServerSession implements ServerSession {
 		if (!this.#closed) this.#nativeHandle.goAway?.();
 	}
 
-	async sendDatagram(data: Uint8Array): Promise<void> {
+	async sendDatagram(data: BufferSource): Promise<void> {
 		if (this.#closed)
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		const bytes = toUint8Array(data);
 		try {
-			const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+			const buf = Buffer.isBuffer(data) ? data : Buffer.from(bytes);
 			if (sendDatagramWithoutPromise(this.#nativeHandle, buf)) return;
 			unwrapNativeVoid(await this.#nativeHandle.sendDatagram(buf));
 		} catch (err) {
@@ -3172,11 +3232,17 @@ class NativeClientSession implements ClientSession {
 	}
 
 	close(info?: CloseInfo): void {
+		validateCloseInfo(info, this.#strictW3CErrors);
 		if (!this.#closed) {
-			this.#closed = true;
 			this.#requestedCloseInfo = normalizeCloseInfo(info);
 			flushClientClosesOnExit();
-			this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			try {
+				this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			} catch (err) {
+				this.#requestedCloseInfo = null;
+				throw err;
+			}
+			this.#closed = true;
 		}
 	}
 
@@ -3184,11 +3250,12 @@ class NativeClientSession implements ClientSession {
 		if (!this.#closed) this.#nativeHandle.drain?.();
 	}
 
-	async sendDatagram(data: Uint8Array): Promise<void> {
+	async sendDatagram(data: BufferSource): Promise<void> {
 		if (this.#closed)
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		const bytes = toUint8Array(data);
 		try {
-			const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+			const buf = Buffer.isBuffer(data) ? data : Buffer.from(bytes);
 			if (sendDatagramWithoutPromise(this.#nativeHandle, buf)) return;
 			unwrapNativeVoid(await this.#nativeHandle.sendDatagram(buf));
 		} catch (err) {
@@ -3785,6 +3852,24 @@ const LIMIT_FLOORS: Readonly<Record<string, number>> = Object.freeze({
 	keepAliveIntervalMs: 0,
 });
 
+/**
+ * Largest accepted value of a bounded `limits` field. Stream caps: quinn
+ * allocates per permitted remote stream when a connection is created, so an
+ * unbounded cap costs O(limit) time and memory per connection. Millisecond
+ * options: JS timers take a signed 32-bit delay and fire after 1 ms above it.
+ * Mirrored by the native parser (`crates/native/src/limits.rs`).
+ */
+const MAX_STREAMS_PER_SESSION = 65_536;
+const MAX_TIMER_MS = 2_147_483_647;
+const LIMIT_CEILINGS: Readonly<Record<string, number>> = Object.freeze({
+	maxStreamsPerSessionBidi: MAX_STREAMS_PER_SESSION,
+	maxStreamsPerSessionUni: MAX_STREAMS_PER_SESSION,
+	backpressureTimeoutMs: MAX_TIMER_MS,
+	handshakeTimeoutMs: MAX_TIMER_MS,
+	idleTimeoutMs: MAX_TIMER_MS,
+	keepAliveIntervalMs: MAX_TIMER_MS,
+});
+
 /** Every numeric `limits` field native reads (the windows are checked below). */
 const NUMERIC_LIMIT_KEYS = Object.keys(LIMIT_FLOORS);
 
@@ -3821,6 +3906,9 @@ function validateLimitsShape(
 			const floor = LIMIT_FLOORS[key] ?? 0;
 			if (!Number.isSafeInteger(n) || n < floor)
 				fail(`${field}.${key} must be an integer >= ${floor}, got ${n}`);
+			const ceiling = LIMIT_CEILINGS[key];
+			if (ceiling !== undefined && n > ceiling)
+				fail(`${field}.${key} must be <= ${ceiling}, got ${n}`);
 		} else if (key.endsWith("PerSec")) {
 			if (n < 0) fail(`${field}.${key} must be >= 0, got ${n}`);
 		} else if (!Number.isSafeInteger(n) || n < 0) {
@@ -4382,6 +4470,7 @@ export class WebTransport {
 
 	/** Initiate graceful close. Idempotent after first call. */
 	close(info?: WebTransportCloseInfo): void {
+		validateCloseInfo(info, this.#strictW3CErrors, "closeCode");
 		this.#drainingResolve(); // Resolves draining as soon as close() is called
 		if (this.#state === "connected" || this.#state === "connecting") {
 			this.#state = "draining";
@@ -4516,7 +4605,7 @@ function createDatagramWritable(
 ): WritableStream<Uint8Array> {
 	return new WritableStream<Uint8Array>({
 		async write(chunk) {
-			await wt._sendDatagramWithPolicy(chunk, policy);
+			await wt._sendDatagramWithPolicy(toUint8Array(chunk), policy);
 		},
 	});
 }
@@ -4635,6 +4724,9 @@ function attachServerRecvControls(
 
 type ServerIncomingStreamResource = {
 	dispose(): void;
+	/** The session ended: release the handle; the readable errors with
+	 * E_SESSION_CLOSED instead of closing as if the peer had finished. */
+	endWithSession(): void;
 	reset(code?: number): void;
 	stopSending(code?: number): void;
 };
@@ -4642,6 +4734,8 @@ type ServerIncomingStreamResource = {
 class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	handle: NativeBidiStreamHandle | null;
 	disposed = false;
+	/** Set when the session ended before this stream finished by itself. */
+	sessionEnded = false;
 	readableDone = false;
 	writableDone = false;
 	/** True once the W3C readable began reading the handle (its first direct
@@ -4691,6 +4785,12 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 		this.readOwner.released?.();
 	}
 
+	endWithSession(): void {
+		if (this.disposed) return;
+		this.sessionEnded = true;
+		this.release(true);
+	}
+
 	dispose(): void {
 		this.release(true);
 	}
@@ -4710,6 +4810,10 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	/** The readable half's view of this resource (see native-readable.ts). */
 	readonly readOwner: NativeReadableOwner = {
 		current: () => (this.disposed ? null : this.handle),
+		releasedError: () =>
+			this.sessionEnded
+				? new WebTransportError(E_SESSION_CLOSED as ErrorCode)
+				: undefined,
 		onRead: () => {
 			this.didRead = true;
 		},
@@ -4751,7 +4855,7 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
 		}
 		try {
-			unwrapNativeVoid(await current.write(Buffer.from(chunk)));
+			unwrapNativeVoid(await current.write(Buffer.from(toUint8Array(chunk))));
 		} catch (err) {
 			this.writableDone = true;
 			try {
@@ -4852,6 +4956,8 @@ function attachServerBidiResourceControls(
 class ServerIncomingUniResource implements ServerIncomingStreamResource {
 	handle: NativeRecvStreamHandle | null;
 	disposed = false;
+	/** Set when the session ended before this stream finished by itself. */
+	sessionEnded = false;
 	/** True once the W3C readable began reading the handle (its first direct
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
@@ -4889,6 +4995,12 @@ class ServerIncomingUniResource implements ServerIncomingStreamResource {
 		this.readOwner.released?.();
 	}
 
+	endWithSession(): void {
+		if (this.disposed) return;
+		this.sessionEnded = true;
+		this.release(true);
+	}
+
 	dispose(): void {
 		this.release(true);
 	}
@@ -4908,6 +5020,10 @@ class ServerIncomingUniResource implements ServerIncomingStreamResource {
 	/** The readable's view of this resource (see native-readable.ts). */
 	readonly readOwner: NativeReadableOwner = {
 		current: () => (this.disposed ? null : this.handle),
+		releasedError: () =>
+			this.sessionEnded
+				? new WebTransportError(E_SESSION_CLOSED as ErrorCode)
+				: undefined,
 		onRead: () => {
 			this.didRead = true;
 		},
@@ -4967,16 +5083,16 @@ function createServerIncomingBidiStreams(
 	const activeStreams = new Set<ServerIncomingStreamResource>();
 	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
 		activeStreams.delete(resource);
-	const disposeActiveStreams = () => {
-		for (const stream of activeStreams) stream.dispose();
+	const endActiveStreams = () => {
+		for (const stream of activeStreams) stream.endWithSession();
 		activeStreams.clear();
 	};
-	void closedPromise?.then(disposeActiveStreams, disposeActiveStreams);
+	void closedPromise?.then(endActiveStreams, endActiveStreams);
 	return new ReadableStream({
 		async pull(controller) {
 			if (cancelled) return;
 			if (isClosed()) {
-				disposeActiveStreams();
+				endActiveStreams();
 				controller.close();
 				return;
 			}
@@ -4998,7 +5114,7 @@ function createServerIncomingBidiStreams(
 				controller.enqueue(direct.stream);
 			} catch (err) {
 				if (isClosed() || isSessionCloseError(err)) {
-					disposeActiveStreams();
+					endActiveStreams();
 					controller.close();
 					return;
 				}
@@ -5024,16 +5140,16 @@ function createServerIncomingUniStreams(
 	const activeStreams = new Set<ServerIncomingStreamResource>();
 	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
 		activeStreams.delete(resource);
-	const disposeActiveStreams = () => {
-		for (const stream of activeStreams) stream.dispose();
+	const endActiveStreams = () => {
+		for (const stream of activeStreams) stream.endWithSession();
 		activeStreams.clear();
 	};
-	void closedPromise?.then(disposeActiveStreams, disposeActiveStreams);
+	void closedPromise?.then(endActiveStreams, endActiveStreams);
 	return new ReadableStream({
 		async pull(controller) {
 			if (cancelled) return;
 			if (isClosed()) {
-				disposeActiveStreams();
+				endActiveStreams();
 				controller.close();
 				return;
 			}
@@ -5055,7 +5171,7 @@ function createServerIncomingUniStreams(
 				controller.enqueue(direct.readable);
 			} catch (err) {
 				if (isClosed() || isSessionCloseError(err)) {
-					disposeActiveStreams();
+					endActiveStreams();
 					controller.close();
 					return;
 				}
@@ -5249,9 +5365,10 @@ function nodeWritableToWebWritable(
 	const resettable = w as unknown as Partial<Resettable>;
 	return new WritableStream<Uint8Array>({
 		async write(chunk) {
+			const bytes = toUint8Array(chunk);
 			const run = () =>
 				new Promise<void>((resolve, reject) => {
-					w.write(Buffer.from(chunk), (err: Error | null | undefined) =>
+					w.write(Buffer.from(bytes), (err: Error | null | undefined) =>
 						err ? reject(err) : resolve(),
 					);
 				});
@@ -5264,7 +5381,7 @@ function nodeWritableToWebWritable(
 			} catch (err) {
 				throw toWebTransportError(err, strictW3CErrors);
 			}
-			if (onWriteBytes) onWriteBytes(chunk.byteLength);
+			if (onWriteBytes) onWriteBytes(bytes.byteLength);
 		},
 		close() {
 			return new Promise<void>((resolve, reject) => {

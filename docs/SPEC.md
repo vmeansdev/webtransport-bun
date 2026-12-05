@@ -51,7 +51,7 @@ When `allowPooling: true`, the runtime uses **endpoint-level pooling**:
 
 - **What is pooled:** `Endpoint` instances (UDP socket + TLS config) are reused per compatibility key.
 - **What is not pooled:** Each `connect()` still creates a new `Connection` (new QUIC handshake + WebTransport CONNECT); sessions are independent.
-- **Compatibility key dimensions:** scheme, host, port, SNI (`serverName`), TLS mode (`insecureSkipVerify`, `caPem`, `serverCertificateHashes`), `requireUnreliable`, and requested congestion preference. Connects with identical key reuse the pooled endpoint; differing key creates a new pool entry.
+- **Compatibility key dimensions:** scheme, host, port, SNI (`serverName`), TLS mode (`insecureSkipVerify`, `caPem`, `serverCertificateHashes`), `requireUnreliable`, requested congestion preference, and every option applied once when the endpoint is created: `limits.idleTimeoutMs`, `limits.keepAliveIntervalMs`, the QUIC flow-control windows (`streamReceiveWindow`, `receiveWindow`, `sendWindow`, including the values derived from the queued-byte limits), the per-session stream caps (`maxStreamsPerSessionBidi`/`Uni`), and `qpackMaxTableCapacity`/`enableDynamicQpack`. The key uses effective values (after defaults and clamping), so equivalent settings share an endpoint. Connects with identical key reuse the pooled endpoint; a differing value creates a separate pooled endpoint instead of inheriting the first caller's. The pool holds at most 256 endpoints: idle ones are evicted least-recently-used first, and a connect that needs a new endpoint while all 256 are in use fails with `E_LIMIT_EXCEEDED`.
 - **Non-reuse conditions:** Different origin, TLS config, or transport options; `serverCertificateHashes` is incompatible with pooling (rejected at validation).
 - **Terminology:** Use "endpoint pooling" (reuse of `Endpoint`) — not "connection pooling" or "session pooling."
 
@@ -68,6 +68,7 @@ On supported targets (Bun/Node/Deno on macOS/Linux/Windows), the transport backe
 - **Deterministic browser name for validation:** `allowPooling + serverCertificateHashes` throws with `name: "NotSupportedError"` and `code: E_UNSUPPORTED_ARGUMENT`, whether or not `strictW3CErrors` is set (W3C mandates `NotSupportedError` here).
 - **strictW3CErrors option:** When `strictW3CErrors: true` is passed to `connect()` or `new WebTransport()`, connect-path, session, and Web Streams facade errors use browser-style DOMException names while retaining `code: E_*`. Default is `false` for backward compatibility. Strict mode affects error surface only, not transport internals.
 - **Mapping rules (when strictW3CErrors):** E_TLS → NetworkError; E_HANDSHAKE_TIMEOUT/E_BACKPRESSURE_TIMEOUT → TimeoutError; E_SESSION_CLOSED/E_SESSION_IDLE_TIMEOUT → InvalidStateError; E_STREAM_RESET/E_STOP_SENDING → AbortError; E_LIMIT_EXCEEDED/E_QUEUE_FULL/E_RATE_LIMITED → QuotaExceededError; E_INVALID_ARGUMENT → TypeError; E_UNSUPPORTED_ARGUMENT → NotSupportedError; E_INTERNAL → OperationError.
+- **Session end on incoming-stream iteration:** A local `close()`, a peer application close and an idle timeout all end the incoming-stream iterators and readables (client and server) cleanly, without throwing; the cause is read from `closed` (`E_SESSION_IDLE_TIMEOUT` for an idle timeout). Only an unexpected transport failure throws, with one stable code and a single message. Opening a stream on an ended session rejects with `E_SESSION_CLOSED` (or `E_SESSION_IDLE_TIMEOUT` when the call raced the idle close); `E_LIMIT_EXCEEDED` is unchanged.
 - **Unknown errors:** No broad catch-all; unmapped cases keep `name: "WebTransportError"`.
 - **Close-reason-only codes:** `E_SERVER_CLOSING` is in the `ErrorCode` union and exported like its peers, but it is only ever produced as a `CloseInfo.reason` (with close code `3993`), never as a thrown `WebTransportError.code` — so it has no `strictW3CErrors` mapping. See "Server shutdown close semantics".
 
@@ -108,7 +109,10 @@ export type RateLimitOptions = {
   // streams/datagrams limits are keyed PER PEER IP, not per session: N
   // sessions from one address (NAT/CGNAT, proxies, load tests from one
   // host) share a single budget. Size the limits for the address, not the
-  // session, when many clients can share an IP.
+  // session, when many clients can share an IP. On the native engine IPv6
+  // peers are keyed by /64, so every client in one /64 shares one budget;
+  // each table holds at most 65,536 keys and further keys share one
+  // per-server overflow bucket. A burst of 0 admits nothing.
   streamsPerSec: number; streamsBurst: number;
   datagramsPerSec: number; datagramsBurst: number;
 };
@@ -333,7 +337,7 @@ Server construction and TLS management errors:
 - Unusable TLS material at construction (no certificate in the PEM, a key that does not match the certificate, server `tls.caPem`) is `E_TLS`.
 - A server that cannot start (for example the port is already in use) is `E_INTERNAL` with a `server startup failed` message.
 - `unknownSniPolicy` other than `"reject"` or `"default"` is `E_INVALID_ARGUMENT`, in `createServer()`, `updateTls()` and `setUnknownSniPolicy()` alike; the policy in force is left unchanged.
-- A rotation the resolver refuses (unparseable PEM, an unknown name passed to `removeSniCert()`, SNI management without a default certificate) rejects with `E_INTERNAL` and a `tls rotation failed` / `certificate rotation failed` message. On a closed server the TLS methods reject with `E_SESSION_CLOSED`.
+- A rotation (`updateCert()`, `updateTls()`, `replaceSniCerts()`, `upsertSniCert()`) refused because the certificate or key material is invalid (unparseable PEM, no certificate or key in the PEM, a key that does not match the certificate, an unsupported key type, a certificate the TLS stack rejects, or an SNI entry with such material) rejects with `E_TLS`, the same code `createServer()` reports for the same input. The message keeps its `tls rotation failed` / `certificate rotation failed` wording and the live identity is left unchanged. A refusal that is not about TLS material (an unknown name passed to `removeSniCert()`, an invalid or duplicate `serverName`, an invalid TLS config JSON, SNI management without an explicit default certificate) rejects with `E_INTERNAL` and a `tls rotation failed` message. On a closed server the TLS methods reject with `E_SESSION_CLOSED`. Earlier candidates reported every refused rotation, including invalid material, as `E_INTERNAL`; invalid material is now `E_TLS`.
 
 ### Client
 
@@ -367,7 +371,12 @@ export type ClientOptions = {
 export function connect(url: string, opts?: ClientOptions): Promise<ClientSession>;
 
 /** Move this process's in-memory 0-RTT tickets between client identities.
- * Tokens are not durable across restarts. */
+ * Tokens are not durable across restarts. A token is a process-local handle,
+ * not a secret: it is only ever presented by code in the same process.
+ * Bounds: at most 64 client TLS identities keep a ticket store (an identity is
+ * the trust inputs, with `serverCertificateHashes` compared as a set), and at
+ * most 256 exported tokens are held; past either bound the least recently used
+ * entry and its tickets are dropped, which only costs a full handshake. */
 export function exportTicketVault(opts?: ClientOptions, serverName?: string): string | null;
 export function importTicketVault(token: string, opts?: ClientOptions): boolean;
 
@@ -482,6 +491,16 @@ is `E_STREAM_RESET` / `E_STOP_SENDING`, `source` is `"stream"`, and
 facade streams and server streams on both backends. Local resets and session
 loss leave `streamErrorCode` null.
 
+A failed write ends the stream. When a write or the closing `finish` fails
+(the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or
+promise carries that error, the send half is reset natively (RESET_STREAM
+echoing the peer's code for a STOP_SENDING, otherwise 0), every queued write
+fails, and a Node `Duplex` is destroyed with the error, which closes it and
+releases its accounting. Because the native bidirectional reset ends both
+directions, the receive half of that `Duplex` ends with it, on the Node and
+the browser-shaped client facade alike. This is a behaviour change: earlier
+releases left the stream open with its later write callbacks never invoked.
+
 ### Metrics
 
 The block below lists the core fields. `docs/METRICS.md` is the full
@@ -548,8 +567,10 @@ export type SessionMetricsSnapshot = {
 - Incoming datagrams are delivered via AsyncIterable on both server/client sessions. See "Incoming datagram delivery" below for the delivery contract and the native batching knob.
 - Incoming streams are delivered as ReadableStream properties on `ServerSession` and as AsyncIterable methods on `ClientSession`.
 - On session close, iterators/streams must terminate promptly.
+- At session end (peer close, idle timeout or local `close()`) every server-side receive stream that has not delivered its end errors with `E_SESSION_CLOSED` (or `E_STREAM_RESET` if the peer reset it first); bytes received but not yet read are discarded. This matches the W3C session cleanup. Only a delivered FIN closes a readable normally, and a local `cancel()` still resolves. Holds with the read group on or off.
 - Node stream backpressure:
 * writing beyond buffer returns `false`, then `'drain'` fires when writable resumes.
+- `close(info)` on a server session, a client session and the `WebTransport` facade validates its argument before changing any state: `code` (facade: `closeCode`) must be an integer in `0..4294967295` and `reason` a string of at most 1024 UTF-8 bytes. Anything else throws `E_INVALID_ARGUMENT` synchronously and leaves the session open. A missing, `undefined` or empty `info` means code `0` and an empty reason; a repeated valid `close()` stays a no-op. The session is marked closed only once the native close has been issued, so a native failure cannot leave it closed in JS but alive on the wire.
 - Idle timeout: a session with no activity (configurable definition) must close with `E_SESSION_IDLE_TIMEOUT` / close info.
 - Server shutdown: sessions the server ends during `server.close()` close with code `3993` / reason `E_SERVER_CLOSING`. See "Server shutdown close semantics" below.
 - Limits and rate limits must be enforced before allocating unbounded buffers.
@@ -830,6 +851,17 @@ methods are reject-free: data, EOF, closure, and an out-of-range `max` all
 resolve rather than throw. Only a runtime panic or an unrecoverable Node-API
 allocation failure can still reject, exactly as on the pre-existing single-read
 path.
+
+Receive overflow policy (both engines):
+
+1. When the session byte budget is full, the engine stops pulling datagrams
+   from QUIC.
+2. A datagram that has been pulled but cannot be queued for the application
+   (the incoming channel is full) is dropped and counted under
+   `datagramsDropped` (queue-session reason).
+3. Overflow never closes the connection, and the engine never awaits an
+   enqueue without also watching for close, so an application that does not
+   read datagrams cannot keep its session alive after the peer closes.
 
 ### `WEBTRANSPORT_DATAGRAM_BATCH`
 

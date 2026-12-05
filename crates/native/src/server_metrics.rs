@@ -237,6 +237,34 @@ impl ServerMetrics {
         ReserveQueuedBytes::Ok
     }
 
+    /// Atomically reserve one active-stream slot against the global cap and
+    /// the session's per-direction cap. Neither counter can exceed its cap
+    /// under any interleaving; a refused session reservation rolls the global
+    /// one back. A successful reservation is released by dropping the
+    /// `StreamGuard::server` built for it.
+    pub fn try_admit_stream_with_session(
+        &self,
+        session_counter: &AtomicU64,
+        global_cap: u64,
+        session_cap: u64,
+    ) -> bool {
+        let take = |counter: &AtomicU64, cap: u64| {
+            counter
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+                    (current < cap).then_some(current + 1)
+                })
+                .is_ok()
+        };
+        if !take(&self.streams_active, global_cap) {
+            return false;
+        }
+        if !take(session_counter, session_cap) {
+            self.streams_active.fetch_sub(1, Ordering::AcqRel);
+            return false;
+        }
+        true
+    }
+
     /// Count one inbound datagram drop. Increments `datagrams_dropped` and the
     /// matching reason. Datagram rate-limit also bumps `rate_limited_count`.
     pub fn record_datagram_drop(&self, reason: DatagramDropReason) {
@@ -467,7 +495,7 @@ fn js_sys_timestamp() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::ServerMetrics;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Arc;
     use std::thread;
 
@@ -503,6 +531,135 @@ mod tests {
 
         assert_eq!(admitted, 4);
         assert_eq!(metrics.handshakes_in_flight.load(Ordering::Acquire), 4);
+    }
+
+    type Admit = fn(&ServerMetrics, &AtomicU64, u64, u64) -> bool;
+
+    fn admit_via_helper(m: &ServerMetrics, session: &AtomicU64, g: u64, s: u64) -> bool {
+        m.try_admit_stream_with_session(session, g, s)
+    }
+
+    /// Hammers `admit` from 16 threads over `sessions` sessions; returns
+    /// (admitted, peak global value, peak session value).
+    fn hammer(admit: Admit, sessions: usize, g: u64, s: u64) -> (usize, u64, u64) {
+        let metrics = Arc::new(ServerMetrics::default());
+        let counters: Arc<Vec<AtomicU64>> =
+            Arc::new((0..sessions).map(|_| AtomicU64::new(0)).collect());
+        let peak_g = Arc::new(AtomicU64::new(0));
+        let peak_s = Arc::new(AtomicU64::new(0));
+        let barrier = Arc::new(std::sync::Barrier::new(16));
+        let handles: Vec<_> = (0..16)
+            .map(|t| {
+                let barrier = Arc::clone(&barrier);
+                let (metrics, counters) = (Arc::clone(&metrics), Arc::clone(&counters));
+                let (peak_g, peak_s) = (Arc::clone(&peak_g), Arc::clone(&peak_s));
+                thread::spawn(move || {
+                    let mut n = 0usize;
+                    barrier.wait();
+                    for _ in 0..1_000 {
+                        let c = &counters[t % counters.len()];
+                        if admit(&metrics, c, g, s) {
+                            n += 1;
+                        }
+                        peak_g.fetch_max(
+                            metrics.streams_active.load(Ordering::Relaxed),
+                            Ordering::Relaxed,
+                        );
+                        peak_s.fetch_max(c.load(Ordering::Relaxed), Ordering::Relaxed);
+                    }
+                    n
+                })
+            })
+            .collect();
+        let admitted: usize = handles.into_iter().map(|h| h.join().unwrap()).sum();
+        assert_eq!(
+            metrics.streams_active.load(Ordering::Relaxed),
+            admitted as u64
+        );
+        (
+            admitted,
+            peak_g.load(Ordering::Relaxed),
+            peak_s.load(Ordering::Relaxed),
+        )
+    }
+
+    #[test]
+    fn stream_admission_global_cap_binds_exactly() {
+        let (admitted, pg, ps) = hammer(admit_via_helper, 16, 40, 1_000);
+        assert_eq!(admitted, 40);
+        assert!(pg <= 40 && ps <= 1_000);
+    }
+
+    #[test]
+    fn stream_admission_session_cap_binds_exactly() {
+        // One session shared by all threads: the session cap binds first.
+        let (admitted, pg, ps) = hammer(admit_via_helper, 1, 10_000, 25);
+        assert_eq!(admitted, 25);
+        assert!(pg <= 10_000 && ps <= 25);
+    }
+
+    #[test]
+    fn stream_admission_two_sessions_share_global_cap() {
+        let (admitted, pg, ps) = hammer(admit_via_helper, 2, 30, 20);
+        // 2 sessions x 20 would be 40; the global cap of 30 binds.
+        assert_eq!(admitted, 30);
+        assert!(pg <= 30 && ps <= 20);
+    }
+
+    #[test]
+    fn stream_admission_rolls_back_global_when_session_cap_binds() {
+        let m = ServerMetrics::default();
+        let session = AtomicU64::new(2);
+        m.streams_active.store(5, Ordering::Relaxed);
+        assert!(!m.try_admit_stream_with_session(&session, 100, 2));
+        assert_eq!(m.streams_active.load(Ordering::Relaxed), 5);
+        assert_eq!(session.load(Ordering::Relaxed), 2);
+        assert!(!m.try_admit_stream_with_session(&session, 5, 100));
+        assert_eq!(m.streams_active.load(Ordering::Relaxed), 5);
+        assert_eq!(session.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn stream_admission_release_returns_capacity() {
+        let m = ServerMetrics::default();
+        let session = AtomicU64::new(0);
+        assert!(m.try_admit_stream_with_session(&session, 1, 1));
+        assert!(!m.try_admit_stream_with_session(&session, 1, 1));
+        m.streams_active.fetch_sub(1, Ordering::Relaxed);
+        session.fetch_sub(1, Ordering::Relaxed);
+        assert!(m.try_admit_stream_with_session(&session, 1, 1));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn stream_admission_guard_released_when_create_future_is_cancelled() {
+        use crate::client_stream::StreamGuard;
+        use crate::session_registry::SessionMetrics;
+
+        let metrics = Arc::new(ServerMetrics::default());
+        let session = Arc::new(SessionMetrics::default());
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let task = {
+            let (metrics, session) = (Arc::clone(&metrics), Arc::clone(&session));
+            tokio::spawn(async move {
+                assert!(metrics.try_admit_stream_with_session(&session.streams_bidi_active, 1, 1));
+                let _guard =
+                    StreamGuard::server(Arc::clone(&metrics), Arc::clone(&session), true, None);
+                let _ = started_tx.send(());
+                std::future::pending::<()>().await;
+            })
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(metrics.streams_active.load(Ordering::Relaxed), 1);
+        assert_eq!(session.streams_bidi_active.load(Ordering::Relaxed), 1);
+        assert!(!metrics.try_admit_stream_with_session(&session.streams_bidi_active, 1, 1));
+        task.abort();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+        assert_eq!(metrics.streams_active.load(Ordering::Relaxed), 0);
+        assert_eq!(session.streams_bidi_active.load(Ordering::Relaxed), 0);
+        assert!(metrics.try_admit_stream_with_session(&session.streams_bidi_active, 1, 1));
     }
 
     fn assert_drop_identity(metrics: &ServerMetrics) {

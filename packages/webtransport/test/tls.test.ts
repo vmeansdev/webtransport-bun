@@ -471,7 +471,7 @@ describe("TLS contract (P0.3)", () => {
 					keyPem:
 						"-----BEGIN PRIVATE KEY-----\n!!not-base64!!\n-----END PRIVATE KEY-----",
 				}),
-			).rejects.toThrow(/E_INTERNAL: certificate rotation failed/);
+			).rejects.toThrow(/E_TLS: certificate rotation failed/);
 
 			await client.sendDatagram(new Uint8Array([7, 8, 9]));
 			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();
@@ -493,6 +493,76 @@ describe("TLS contract (P0.3)", () => {
 			await server.close();
 		}
 	}, 25000);
+
+	it("the same invalid PEM is E_TLS from createServer and from every rotation call", async () => {
+		const badCert =
+			"-----BEGIN CERTIFICATE-----\n!!not-base64!!\n-----END CERTIFICATE-----";
+		const badKey =
+			"-----BEGIN PRIVATE KEY-----\n!!not-base64!!\n-----END PRIVATE KEY-----";
+		expect(() =>
+			createServer({
+				port: nextPort(24460, 2000),
+				tls: { certPem: badCert, keyPem: badKey },
+				onSession: () => {},
+			}),
+		).toThrow(/E_TLS/);
+
+		const port = nextPort(24460, 2000);
+		const server = createServer({
+			port,
+			tls: { certPem: "", keyPem: "" },
+			onSession: () => {},
+		});
+		try {
+			await expect(
+				server.updateCert({ certPem: badCert, keyPem: badKey }),
+			).rejects.toMatchObject({ code: "E_TLS" });
+			await expect(
+				server.updateTls({ certPem: badCert, keyPem: badKey }),
+			).rejects.toMatchObject({ code: "E_TLS" });
+		} finally {
+			await server.close();
+		}
+
+		if (!generatedCert) return;
+		const withDefault = createServer({
+			port: nextPort(24460, 2000),
+			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
+			onSession: () => {},
+		});
+		try {
+			await expect(
+				withDefault.upsertSniCert({
+					serverName: "api.bad.test",
+					certPem: badCert,
+					keyPem: badKey,
+				}),
+			).rejects.toMatchObject({ code: "E_TLS" });
+			await expect(
+				withDefault.replaceSniCerts([
+					{ serverName: "api.bad.test", certPem: badCert, keyPem: badKey },
+				]),
+			).rejects.toMatchObject({ code: "E_TLS" });
+		} finally {
+			await withDefault.close();
+		}
+	}, 20000);
+
+	it("a rotation refused for a reason other than TLS material stays E_INTERNAL", async () => {
+		if (!generatedCert) return;
+		const server = createServer({
+			port: nextPort(24460, 2000),
+			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
+			onSession: () => {},
+		});
+		try {
+			await expect(
+				server.removeSniCert("never-added.example.test"),
+			).rejects.toMatchObject({ code: "E_INTERNAL" });
+		} finally {
+			await server.close();
+		}
+	}, 20000);
 
 	it("server.updateCert does not close sessions owned by another server instance", async () => {
 		const portA = nextPort(24760, 2000);

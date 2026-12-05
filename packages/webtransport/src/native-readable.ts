@@ -29,6 +29,11 @@ export type NativeReadableOwner = {
 	 * instead of hanging; a read that completes after a cancel, or after the
 	 * handle was swapped for another, is dropped. */
 	current(): BatchableRecvHandle | null;
+	/** Why the stream ended without a native EOF, once the owner released
+	 * the handle: the session ended before the peer finished it. When set, a
+	 * reader that finds the handle gone gets this error instead of a clean
+	 * close, so a truncated stream is never mistaken for a complete one. */
+	releasedError?(): unknown;
 	/** A read is about to cross the handle: the first one marks the stream as
 	 * read, so a native sink can no longer claim it (`openReadSink` throws
 	 * E_SINK_READ_ACTIVE). Called before every direct read and when a group
@@ -67,6 +72,27 @@ export function closeByteStream(controller: ByteController): void {
 	controller.byobRequest?.respond(0);
 }
 
+/**
+ * Settle a stream whose owner released the handle: error it when the owner
+ * says the release cut the stream short, close it otherwise. A no-op if the
+ * stream already settled by another path.
+ */
+export function settleReleased(
+	owner: NativeReadableOwner,
+	controller: ByteController,
+): void {
+	const err = owner.releasedError?.();
+	if (err === undefined) {
+		closeQuietly(controller);
+		return;
+	}
+	try {
+		controller.error(err);
+	} catch {
+		// Already closed or errored: the reader has its answer.
+	}
+}
+
 /** Close unless the stream already settled by another path. */
 export function closeQuietly(controller: ByteController): void {
 	try {
@@ -85,7 +111,9 @@ function pullOnce(
 ): Promise<void> | undefined {
 	const handle = owner.current();
 	if (!handle) {
-		closeByteStream(controller);
+		const err = owner.releasedError?.();
+		if (err === undefined) closeByteStream(controller);
+		else controller.error(err);
 		return undefined;
 	}
 	owner.onRead?.();
@@ -96,7 +124,7 @@ function pullOnce(
 			if (live !== handle) {
 				// Released while the read was in flight: settle the waiting
 				// reader the way the next pull would. Swapped: not ours.
-				if (live === null) closeQuietly(controller);
+				if (live === null) settleReleased(owner, controller);
 				return undefined;
 			}
 			// Never-reject sentinel: a string result IS an error code (see
@@ -121,7 +149,7 @@ function pullOnce(
 			if (state.cancelled) return;
 			const live = owner.current();
 			if (live !== handle) {
-				if (live === null) closeQuietly(controller);
+				if (live === null) settleReleased(owner, controller);
 				return;
 			}
 			controller.error(owner.onError(err));

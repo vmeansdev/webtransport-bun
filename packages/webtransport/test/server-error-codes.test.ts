@@ -134,7 +134,7 @@ describe("server TLS methods reject with their code", () => {
 				.updateCert({ certPem: "junk", keyPem: "junk" })
 				.catch((e: unknown) => e);
 			expect(err).toBeInstanceOf(WebTransportError);
-			expect((err as WebTransportError).code).toBe(E_INTERNAL);
+			expect((err as WebTransportError).code).toBe(E_TLS);
 		} finally {
 			await s.close();
 		}
@@ -147,7 +147,7 @@ describe("server TLS methods reject with their code", () => {
 				.updateTls({ certPem: "junk", keyPem: "junk" })
 				.catch((e: unknown) => e);
 			expect(err).toBeInstanceOf(WebTransportError);
-			expect((err as WebTransportError).code).toBe(E_INTERNAL);
+			expect((err as WebTransportError).code).toBe(E_TLS);
 		} finally {
 			await s.close();
 		}
@@ -163,7 +163,7 @@ describe("server TLS methods reject with their code", () => {
 			]) {
 				const err = await op().catch((e: unknown) => e);
 				expect(err).toBeInstanceOf(WebTransportError);
-				expect((err as WebTransportError).code).toBe(E_INTERNAL);
+				expect((err as WebTransportError).code).toBe(E_TLS);
 			}
 		} finally {
 			await s.close();
