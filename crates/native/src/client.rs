@@ -2004,7 +2004,7 @@ fn connect_url_and_resolver(
             };
             let mut p = parsed.clone();
             p.set_host(Some(sni))
-                .map_err(|_| format!("E_TLS: invalid serverName for SNI: {}", sni))?;
+                .map_err(|_| format!("E_INVALID_ARGUMENT: invalid serverName for SNI: {}", sni))?;
             (p.to_string(), Some(resolver))
         }
         _ => (url.to_string(), None),
@@ -3139,6 +3139,16 @@ mod tests {
             Some(super::StaticSocketResolver::Host(ref h)) if h == "localhost:4433"
         ));
         assert_eq!(connect_destination_ip(&url, resolver.as_ref()), None);
+    }
+
+    #[test]
+    fn an_unusable_server_name_override_is_an_invalid_argument() {
+        let err = super::connect_url_and_resolver("https://localhost:4433/", Some("bad name"))
+            .expect_err("a space is not a host");
+        assert!(
+            err.starts_with("E_INVALID_ARGUMENT: invalid serverName"),
+            "{err}"
+        );
     }
 
     #[test]

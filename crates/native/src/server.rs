@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use crate::server_metrics::ServerMetrics;
+use crate::server_tls::TlsRefusal;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,32 +36,33 @@ struct ServerTlsConfigInput {
 
 pub(crate) fn parse_unknown_sni_policy(
     value: Option<&str>,
-) -> std::result::Result<crate::server_tls::UnknownSniPolicy, String> {
+) -> std::result::Result<crate::server_tls::UnknownSniPolicy, TlsRefusal> {
     match value.unwrap_or("reject") {
         "reject" => Ok(crate::server_tls::UnknownSniPolicy::Reject),
         "default" => Ok(crate::server_tls::UnknownSniPolicy::Default),
-        other => Err(format!(
+        other => Err(TlsRefusal::invalid_argument(format!(
             "unknownSniPolicy must be \"reject\" or \"default\", got \"{}\"",
             other
-        )),
+        ))),
     }
 }
 
 pub(crate) fn parse_tls_resolver_config(
     tls_config_json: &str,
-) -> std::result::Result<crate::server_tls::ResolverConfig, String> {
+) -> std::result::Result<crate::server_tls::ResolverConfig, TlsRefusal> {
     let input: ServerTlsConfigInput = serde_json::from_str(tls_config_json)
-        .map_err(|e| format!("invalid server tls JSON: {}", e))?;
+        .map_err(|e| TlsRefusal::invalid_argument(format!("invalid server tls JSON: {}", e)))?;
     if !input.ca_pem.trim().is_empty() {
-        return Err("server tls.caPem is not supported yet".to_string());
+        return Err(TlsRefusal::unsupported_argument(
+            "server tls.caPem is not supported yet",
+        ));
     }
     if (input.cert_pem.trim().is_empty() || input.key_pem.trim().is_empty())
         && (!input.sni.is_empty() || input.unknown_sni_policy.is_some())
     {
-        return Err(
-            "server tls.sni and unknownSniPolicy require non-empty default certPem/keyPem"
-                .to_string(),
-        );
+        return Err(TlsRefusal::invalid_argument(
+            "server tls.sni and unknownSniPolicy require non-empty default certPem/keyPem",
+        ));
     }
     Ok(crate::server_tls::ResolverConfig {
         default_cert_pem: input.cert_pem,
@@ -80,9 +82,9 @@ pub(crate) fn parse_tls_resolver_config(
 
 pub(crate) fn parse_sni_entries_json(
     sni_json: &str,
-) -> std::result::Result<Vec<crate::server_tls::SniCertConfig>, String> {
-    let entries: Vec<ServerTlsSniEntry> =
-        serde_json::from_str(sni_json).map_err(|e| format!("invalid server SNI JSON: {}", e))?;
+) -> std::result::Result<Vec<crate::server_tls::SniCertConfig>, TlsRefusal> {
+    let entries: Vec<ServerTlsSniEntry> = serde_json::from_str(sni_json)
+        .map_err(|e| TlsRefusal::invalid_argument(format!("invalid server SNI JSON: {}", e)))?;
     Ok(entries
         .into_iter()
         .map(|entry| crate::server_tls::SniCertConfig {
@@ -105,7 +107,7 @@ pub(crate) fn ensure_explicit_default_cert(state: &ServerRuntimeState) -> Result
         return Ok(());
     }
     Err(napi::Error::from_reason(
-        "E_INTERNAL: tls rotation failed: SNI management requires a non-empty default certPem/keyPem",
+        "E_INVALID_ARGUMENT: tls rotation failed: SNI management requires a non-empty default certPem/keyPem",
     ))
 }
 
@@ -122,35 +124,45 @@ pub(crate) fn map_internal_error(detail: impl std::fmt::Display) -> napi::Error 
     napi::Error::from_reason(format!("E_INTERNAL: {}", detail))
 }
 
-pub(crate) fn map_tls_rotation_error(detail: impl std::fmt::Display) -> napi::Error {
-    napi::Error::from_reason(format!("E_INTERNAL: tls rotation failed: {}", detail))
+/// A TLS rotation refused with the code its cause maps to. Bad certificate or
+/// key material is `E_TLS`, as it is for `createServer`; a malformed request
+/// (bad JSON, name or policy) is `E_INVALID_ARGUMENT`.
+pub(crate) fn map_tls_rotation_error(refusal: TlsRefusal) -> napi::Error {
+    napi::Error::from_reason(format!(
+        "{}: tls rotation failed: {}",
+        refusal.code, refusal.detail
+    ))
 }
 
-/// A rotation refused because the certificate or key material is invalid; the
-/// same inputs make `createServer` fail with `E_TLS`.
 pub(crate) fn map_tls_material_rotation_error(detail: impl std::fmt::Display) -> napi::Error {
-    napi::Error::from_reason(format!("E_TLS: tls rotation failed: {}", detail))
+    map_tls_rotation_error(TlsRefusal::material(detail.to_string()))
 }
 
 pub(crate) fn map_certificate_rotation_error(detail: impl std::fmt::Display) -> napi::Error {
     napi::Error::from_reason(format!("E_TLS: certificate rotation failed: {}", detail))
 }
 
+fn normalize_name_for_rotation(server_name: &str) -> Result<String> {
+    crate::server_tls::normalize_server_name(server_name)
+        .map_err(|detail| map_tls_rotation_error(TlsRefusal::invalid_argument(detail)))
+}
+
 /// Normalizes each SNI entry's name and parses its material. A bad name or a
-/// duplicate is a configuration refusal (`E_INTERNAL`); bad certificate or key
-/// material is `E_TLS`, as it is for `createServer`.
+/// duplicate is a malformed request (`E_INVALID_ARGUMENT`); bad certificate or
+/// key material is `E_TLS`, as it is for `createServer`.
 fn build_sni_certs(
     sni_certs: &[crate::server_tls::SniCertConfig],
 ) -> Result<std::collections::HashMap<String, Arc<rustls::sign::CertifiedKey>>> {
     let mut certs_by_name = std::collections::HashMap::new();
     let mut original_names_by_normalized = std::collections::HashMap::new();
     for sni_cert in sni_certs {
-        let server_name = crate::server_tls::normalize_server_name(&sni_cert.server_name)
-            .map_err(map_tls_rotation_error)?;
+        let server_name = normalize_name_for_rotation(&sni_cert.server_name)?;
         if let Some(existing_original) = original_names_by_normalized.get(&server_name) {
-            return Err(napi::Error::from_reason(format!(
-                "E_INTERNAL: tls rotation failed: duplicate serverName entry after normalization: \"{}\" conflicts with \"{}\" as \"{}\"",
-                sni_cert.server_name, existing_original, server_name
+            return Err(map_tls_rotation_error(TlsRefusal::invalid_argument(
+                format!(
+                    "duplicate serverName entry after normalization: \"{}\" conflicts with \"{}\" as \"{}\"",
+                    sni_cert.server_name, existing_original, server_name
+                ),
             )));
         }
         let certified_key =
@@ -219,6 +231,7 @@ pub(crate) fn upsert_sni_cert_state(
 ) -> Result<()> {
     ensure_server_open(state)?;
     ensure_explicit_default_cert(state)?;
+    normalize_name_for_rotation(server_name)?;
     let certified_key = crate::server_tls::parse_certified_key(cert_pem, key_pem)
         .map_err(map_tls_material_rotation_error)?;
     state
@@ -231,14 +244,14 @@ pub(crate) fn upsert_sni_cert_state(
 pub(crate) fn remove_sni_cert_state(state: &ServerRuntimeState, server_name: &str) -> Result<()> {
     ensure_server_open(state)?;
     ensure_explicit_default_cert(state)?;
+    normalize_name_for_rotation(server_name)?;
     let removed = state
         .tls_resolver
         .remove_sni_cert(server_name)
         .map_err(map_internal_error)?;
     if !removed {
-        return Err(napi::Error::from_reason(format!(
-            "E_INTERNAL: tls rotation failed: unknown serverName entry: {}",
-            server_name
+        return Err(map_tls_rotation_error(TlsRefusal::invalid_argument(
+            format!("unknown serverName entry: {}", server_name),
         )));
     }
     Ok(())
@@ -425,7 +438,7 @@ mod tests {
         ServerRuntimeState,
     };
     use crate::server_metrics::ServerMetrics;
-    use crate::server_tls::{build_default_dev_resolver, UnknownSniPolicy};
+    use crate::server_tls::{build_default_dev_resolver, TlsRefusal, UnknownSniPolicy};
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
     use std::time::Duration;
@@ -472,8 +485,12 @@ mod tests {
             .reason
             .starts_with("E_INTERNAL:"));
         assert_eq!(
-            map_tls_rotation_error("bad json").reason,
-            "E_INTERNAL: tls rotation failed: bad json"
+            map_tls_rotation_error(TlsRefusal::invalid_argument("bad json")).reason,
+            "E_INVALID_ARGUMENT: tls rotation failed: bad json"
+        );
+        assert_eq!(
+            map_tls_rotation_error(TlsRefusal::unsupported_argument("no caPem")).reason,
+            "E_UNSUPPORTED_ARGUMENT: tls rotation failed: no caPem"
         );
         assert_eq!(
             map_tls_material_rotation_error("bad pem").reason,
@@ -500,8 +517,9 @@ mod tests {
             UnknownSniPolicy::Default
         ));
         let err = parse_unknown_sni_policy(Some("allow")).unwrap_err();
-        assert!(err.contains("unknownSniPolicy"));
-        assert!(err.contains("allow"));
+        assert_eq!(err.code, "E_INVALID_ARGUMENT");
+        assert!(err.detail.contains("unknownSniPolicy"));
+        assert!(err.detail.contains("allow"));
     }
 
     #[test]
@@ -529,28 +547,39 @@ mod tests {
         let ca_err =
             parse_tls_resolver_config(r#"{"certPem":"CERT","keyPem":"KEY","caPem":"CA","sni":[]}"#)
                 .unwrap_err();
-        assert!(ca_err.contains("caPem is not supported"));
+        assert_eq!(ca_err.code, "E_UNSUPPORTED_ARGUMENT");
+        assert!(ca_err.detail.contains("caPem is not supported"));
 
         let sni_without_default = parse_tls_resolver_config(
             r#"{"certPem":"","keyPem":"","sni":[{"serverName":"a.example","certPem":"C2","keyPem":"K2"}]}"#,
         )
         .unwrap_err();
-        assert!(sni_without_default.contains("require non-empty default certPem/keyPem"));
+        assert_eq!(sni_without_default.code, "E_INVALID_ARGUMENT");
+        assert!(sni_without_default
+            .detail
+            .contains("require non-empty default certPem/keyPem"));
 
         let bad_json = parse_tls_resolver_config("{not-json").unwrap_err();
-        assert!(bad_json.contains("invalid server tls JSON"));
+        assert_eq!(bad_json.code, "E_INVALID_ARGUMENT");
+        assert!(bad_json.detail.contains("invalid server tls JSON"));
 
         let empty_with_policy = parse_tls_resolver_config(
             r#"{"certPem":"","keyPem":"","sni":[],"unknownSniPolicy":"reject"}"#,
         )
         .unwrap_err();
-        assert!(empty_with_policy.contains("require non-empty default certPem/keyPem"));
+        assert_eq!(empty_with_policy.code, "E_INVALID_ARGUMENT");
+        assert!(empty_with_policy
+            .detail
+            .contains("require non-empty default certPem/keyPem"));
 
         let empty_key_with_sni = parse_tls_resolver_config(
             r#"{"certPem":"CERT","keyPem":"","sni":[{"serverName":"a.example","certPem":"C2","keyPem":"K2"}]}"#,
         )
         .unwrap_err();
-        assert!(empty_key_with_sni.contains("require non-empty default certPem/keyPem"));
+        assert_eq!(empty_key_with_sni.code, "E_INVALID_ARGUMENT");
+        assert!(empty_key_with_sni
+            .detail
+            .contains("require non-empty default certPem/keyPem"));
     }
 
     #[test]
@@ -564,7 +593,8 @@ mod tests {
         assert_eq!(entries[1].key_pem, "K2");
 
         let err = parse_sni_entries_json("null").unwrap_err();
-        assert!(err.contains("invalid server SNI JSON"));
+        assert_eq!(err.code, "E_INVALID_ARGUMENT");
+        assert!(err.detail.contains("invalid server SNI JSON"));
     }
 
     #[test]
@@ -581,7 +611,7 @@ mod tests {
         let err = ensure_explicit_default_cert(&missing).unwrap_err();
         assert!(err
             .reason
-            .starts_with("E_INTERNAL: tls rotation failed: SNI management requires"));
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed: SNI management requires"));
 
         let present = ServerRuntimeState {
             shutdown_tx: None,
@@ -625,7 +655,7 @@ mod tests {
         let err = remove_sni_cert_state(&state, "missing.example").unwrap_err();
         assert!(err
             .reason
-            .starts_with("E_INTERNAL: tls rotation failed: unknown serverName"));
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed: unknown serverName"));
 
         state.closed = true;
         let closed = rotate_default_cert(&mut state, &cert_pem, &key_pem).unwrap_err();
@@ -658,12 +688,12 @@ mod tests {
         let bad_tls = rotate_tls_config(&mut state, "{not-json").unwrap_err();
         assert!(bad_tls
             .reason
-            .starts_with("E_INTERNAL: tls rotation failed:"));
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
 
         let bad_sni_json = replace_sni_certs_state(&state, "null").unwrap_err();
         assert!(bad_sni_json
             .reason
-            .starts_with("E_INTERNAL: tls rotation failed:"));
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
 
         let bad_wildcard = format!(
             r#"[{{"serverName":"*","certPem":{},"keyPem":{}}}]"#,
@@ -673,7 +703,7 @@ mod tests {
         let wildcard_err = replace_sni_certs_state(&state, &bad_wildcard).unwrap_err();
         assert!(wildcard_err
             .reason
-            .starts_with("E_INTERNAL: tls rotation failed:"));
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
 
         let dup = format!(
             r#"[{{"serverName":"A.example","certPem":{},"keyPem":{}}},{{"serverName":"a.example","certPem":{},"keyPem":{}}}]"#,
@@ -685,7 +715,7 @@ mod tests {
         let dup_err = replace_sni_certs_state(&state, &dup).unwrap_err();
         assert!(dup_err
             .reason
-            .starts_with("E_INTERNAL: tls rotation failed: duplicate serverName"));
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed: duplicate serverName"));
 
         let bad_upsert =
             upsert_sni_cert_state(&state, "z.example", "not-a-cert", "not-a-key").unwrap_err();
@@ -694,7 +724,7 @@ mod tests {
         let bad_policy = set_unknown_sni_policy_state(&state, "allow").unwrap_err();
         assert!(bad_policy
             .reason
-            .starts_with("E_INTERNAL: tls rotation failed:"));
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
     }
 
     #[test]
@@ -800,17 +830,17 @@ mod tests {
     }
 
     #[test]
-    fn rotation_keeps_e_internal_for_refusals_that_are_not_material() {
+    fn rotation_reports_malformed_requests_as_invalid_argument() {
         let (cert_pem, key_pem) = self_signed_pem();
         let state = open_state(true);
         let unknown = remove_sni_cert_state(&state, "missing.example").unwrap_err();
         assert!(unknown
             .reason
-            .starts_with("E_INTERNAL: tls rotation failed:"));
+            .starts_with("E_INVALID_ARGUMENT: tls rotation failed: unknown serverName"));
         let bad_name = remove_sni_cert_state(&state, "*").unwrap_err();
-        assert!(bad_name.reason.starts_with("E_INTERNAL:"));
+        assert!(bad_name.reason.starts_with("E_INVALID_ARGUMENT:"));
         let bad_upsert_name = upsert_sni_cert_state(&state, "*", &cert_pem, &key_pem).unwrap_err();
-        assert!(bad_upsert_name.reason.starts_with("E_INTERNAL:"));
+        assert!(bad_upsert_name.reason.starts_with("E_INVALID_ARGUMENT:"));
         let no_default = open_state(false);
         for err in [
             replace_sni_certs_state(&no_default, "[]").unwrap_err(),
@@ -818,7 +848,9 @@ mod tests {
             remove_sni_cert_state(&no_default, "a.example").unwrap_err(),
             set_unknown_sni_policy_state(&no_default, "reject").unwrap_err(),
         ] {
-            assert!(err.reason.starts_with("E_INTERNAL: tls rotation failed:"));
+            assert!(err
+                .reason
+                .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"));
         }
         let mut closed = open_state(true);
         closed.closed = true;
@@ -827,7 +859,41 @@ mod tests {
         let mut conf = open_state(true);
         let err = rotate_tls_config(&mut conf, r#"{"certPem":"x","keyPem":"y","caPem":"CA"}"#)
             .unwrap_err();
-        assert!(err.reason.starts_with("E_INTERNAL: tls rotation failed:"));
+        assert!(err
+            .reason
+            .starts_with("E_UNSUPPORTED_ARGUMENT: tls rotation failed:"));
+    }
+
+    #[test]
+    fn create_server_config_refusals_use_the_same_codes_as_rotation() {
+        use crate::server_tls::{
+            build_live_resolver_from_config, ResolverConfig, SniCertConfig, UnknownSniPolicy,
+        };
+        let (cert_pem, key_pem) = self_signed_pem();
+        let config = |cert: &str, key: &str, name: &str| ResolverConfig {
+            default_cert_pem: cert.to_string(),
+            default_key_pem: key.to_string(),
+            sni_certs: vec![SniCertConfig {
+                server_name: name.to_string(),
+                cert_pem: cert_pem.clone(),
+                key_pem: key_pem.clone(),
+            }],
+            unknown_sni_policy: UnknownSniPolicy::Reject,
+        };
+        let material = build_live_resolver_from_config(&config("nope", "nope", "a.example"))
+            .err()
+            .expect("material refusal");
+        assert_eq!(material.code, "E_TLS");
+        let bad_name = build_live_resolver_from_config(&config(&cert_pem, &key_pem, "*"))
+            .err()
+            .expect("name refusal");
+        assert_eq!(bad_name.code, "E_INVALID_ARGUMENT");
+        assert!(parse_tls_resolver_config(
+            r#"{"certPem":"","keyPem":"","unknownSniPolicy":"default"}"#
+        )
+        .unwrap_err()
+        .to_string()
+        .starts_with("E_INVALID_ARGUMENT:"));
     }
 
     #[test]

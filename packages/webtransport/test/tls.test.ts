@@ -548,7 +548,7 @@ describe("TLS contract (P0.3)", () => {
 		}
 	}, 20000);
 
-	it("a rotation refused for a reason other than TLS material stays E_INTERNAL", async () => {
+	it("a rotation refused for a reason other than TLS material is E_INVALID_ARGUMENT", async () => {
 		if (!generatedCert) return;
 		const server = createServer({
 			port: nextPort(24460, 2000),
@@ -558,7 +558,7 @@ describe("TLS contract (P0.3)", () => {
 		try {
 			await expect(
 				server.removeSniCert("never-added.example.test"),
-			).rejects.toMatchObject({ code: "E_INTERNAL" });
+			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
 		} finally {
 			await server.close();
 		}
@@ -732,7 +732,7 @@ describe("TLS contract (P0.3)", () => {
 				},
 				onSession: () => {},
 			}),
-		).toThrow(/E_TLS: .*wildcard serverName/);
+		).toThrow(/E_INVALID_ARGUMENT: .*wildcard serverName/);
 	});
 
 	it("rejects duplicate SNI names after normalization with both original inputs in the error", () => {
@@ -759,7 +759,7 @@ describe("TLS contract (P0.3)", () => {
 				onSession: () => {},
 			}),
 		).toThrow(
-			/E_TLS: .*duplicate serverName entry after normalization: "xn--bcher-kva\.example\.test" conflicts with "bücher\.example\.test" as "xn--bcher-kva\.example\.test"/,
+			/E_INVALID_ARGUMENT: .*duplicate serverName entry after normalization: "xn--bcher-kva\.example\.test" conflicts with "bücher\.example\.test" as "xn--bcher-kva\.example\.test"/,
 		);
 	});
 
@@ -934,7 +934,7 @@ describe("TLS contract (P0.3)", () => {
 			});
 
 			await expect(server.removeSniCert("api.two.test")).rejects.toThrow(
-				/E_INTERNAL: tls rotation failed: unknown serverName entry/,
+				/E_INVALID_ARGUMENT: tls rotation failed: unknown serverName entry/,
 			);
 
 			const postRemovalFallback = await connectWithRetry(
@@ -976,13 +976,13 @@ describe("TLS contract (P0.3)", () => {
 					keyPem: apiCert.keyPem,
 				}),
 			).rejects.toThrow(
-				/E_INTERNAL: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
+				/E_INVALID_ARGUMENT: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
 			);
 			await expect(server.setUnknownSniPolicy("default")).rejects.toThrow(
-				/E_INTERNAL: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
+				/E_INVALID_ARGUMENT: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
 			);
 			await expect(server.replaceSniCerts([])).rejects.toThrow(
-				/E_INTERNAL: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
+				/E_INVALID_ARGUMENT: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
 			);
 		} finally {
 			await server.close();
@@ -1016,7 +1016,7 @@ describe("TLS contract (P0.3)", () => {
 					},
 				]),
 			).rejects.toThrow(
-				/E_INTERNAL: tls rotation failed: duplicate serverName entry after normalization: "xn--bcher-kva\.example\.test" conflicts with "bücher\.example\.test" as "xn--bcher-kva\.example\.test"/,
+				/E_INVALID_ARGUMENT: tls rotation failed: duplicate serverName entry after normalization: "xn--bcher-kva\.example\.test" conflicts with "bücher\.example\.test" as "xn--bcher-kva\.example\.test"/,
 			);
 		} finally {
 			await server.close();

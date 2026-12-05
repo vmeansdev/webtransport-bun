@@ -8,6 +8,45 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
 
+/// A refused TLS configuration together with the stable `E_*` code it maps to:
+/// `E_TLS` when the certificate/key material is unusable, `E_INVALID_ARGUMENT`
+/// when the request itself is malformed, `E_UNSUPPORTED_ARGUMENT` when the
+/// option is not available on this build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TlsRefusal {
+    pub(crate) code: &'static str,
+    pub(crate) detail: String,
+}
+
+impl TlsRefusal {
+    pub(crate) fn material(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_TLS",
+            detail: detail.into(),
+        }
+    }
+
+    pub(crate) fn invalid_argument(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_INVALID_ARGUMENT",
+            detail: detail.into(),
+        }
+    }
+
+    pub(crate) fn unsupported_argument(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_UNSUPPORTED_ARGUMENT",
+            detail: detail.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for TlsRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UnknownSniPolicy {
     Reject,
@@ -334,19 +373,22 @@ pub(crate) fn build_live_resolver_from_pem(
 
 pub(crate) fn parse_resolver_config(
     config: &ResolverConfig,
-) -> std::result::Result<ParsedResolverConfig, String> {
-    let default_cert = parse_certified_key(&config.default_cert_pem, &config.default_key_pem)?;
+) -> std::result::Result<ParsedResolverConfig, TlsRefusal> {
+    let default_cert = parse_certified_key(&config.default_cert_pem, &config.default_key_pem)
+        .map_err(TlsRefusal::material)?;
     let mut certs_by_name = HashMap::new();
     let mut original_names_by_normalized = HashMap::new();
     for sni_cert in &config.sni_certs {
-        let server_name = normalize_server_name(&sni_cert.server_name)?;
+        let server_name =
+            normalize_server_name(&sni_cert.server_name).map_err(TlsRefusal::invalid_argument)?;
         if let Some(existing_original) = original_names_by_normalized.get(&server_name) {
-            return Err(format!(
+            return Err(TlsRefusal::invalid_argument(format!(
                 "duplicate serverName entry after normalization: \"{}\" conflicts with \"{}\" as \"{}\"",
                 sni_cert.server_name, existing_original, server_name
-            ));
+            )));
         }
-        let certified_key = parse_certified_key(&sni_cert.cert_pem, &sni_cert.key_pem)?;
+        let certified_key = parse_certified_key(&sni_cert.cert_pem, &sni_cert.key_pem)
+            .map_err(TlsRefusal::material)?;
         original_names_by_normalized.insert(server_name.clone(), sni_cert.server_name.clone());
         certs_by_name.insert(server_name, certified_key);
     }
@@ -355,7 +397,7 @@ pub(crate) fn parse_resolver_config(
 
 pub(crate) fn build_live_resolver_from_config(
     config: &ResolverConfig,
-) -> std::result::Result<Arc<LiveServerCertResolver>, String> {
+) -> std::result::Result<Arc<LiveServerCertResolver>, TlsRefusal> {
     let (default_cert, certs_by_name, unknown_sni_policy) = parse_resolver_config(config)?;
     Ok(Arc::new(LiveServerCertResolver::new(
         default_cert,
@@ -502,10 +544,12 @@ mod tests {
             unknown_sni_policy: UnknownSniPolicy::Reject,
         })
         .expect_err("expected duplicate serverName error");
-        assert!(err.contains("duplicate serverName entry after normalization"));
-        assert!(err.contains("\"FOO.test\""));
-        assert!(err.contains("\"foo.test\""));
-        assert!(err.contains("\"foo.test\""));
+        assert_eq!(err.code, "E_INVALID_ARGUMENT");
+        assert!(err
+            .detail
+            .contains("duplicate serverName entry after normalization"));
+        assert!(err.detail.contains("\"FOO.test\""));
+        assert!(err.detail.contains("\"foo.test\""));
     }
 
     #[test]

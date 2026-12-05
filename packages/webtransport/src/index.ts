@@ -496,8 +496,8 @@ export type TlsOptions = {
 	keyPem: string | Uint8Array;
 	/**
 	 * Client only: extra CA certificates (PEM) to trust when verifying the
-	 * server. `createServer` rejects it with `E_TLS` (no client-certificate
-	 * verification on the server).
+	 * server. `createServer` rejects it with `E_UNSUPPORTED_ARGUMENT` (no
+	 * client-certificate verification on the server).
 	 */
 	caPem?: string | Uint8Array;
 	/** SNI for client mode; for server, used in logs/metrics. */
@@ -2656,9 +2656,12 @@ function pacerStatsForwards(handle: {
  * @throws Error if native addon is not loaded.
  * @throws WebTransportError with a stable `code` for every other failure:
  *   `E_INVALID_ARGUMENT` (malformed options, including a missing or
- *   out-of-range `port`), `E_UNSUPPORTED_ARGUMENT`, `E_TLS` (unusable
- *   certificate/key) or `E_INTERNAL` (the server could not start, e.g. the
- *   port is in use). The TLS methods reject the same way.
+ *   out-of-range `port`, an invalid or duplicate SNI `serverName`, a bad
+ *   `unknownSniPolicy`, SNI management without an explicit default
+ *   certificate), `E_UNSUPPORTED_ARGUMENT` (e.g. server `tls.caPem`), `E_TLS`
+ *   (the certificate/key material itself is missing, unparseable or
+ *   mismatched) or `E_INTERNAL` (the server could not start, e.g. the port is
+ *   in use). The TLS methods reject the same way.
  *
  * @example
  * ```ts

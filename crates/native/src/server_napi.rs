@@ -244,15 +244,16 @@ impl ServerHandle {
 
             let server_id = SERVER_ID_COUNTER.fetch_add(1, Ordering::Relaxed);
             let tls_config = parse_tls_resolver_config(&tls_config_json)
-                .map_err(|msg| napi::Error::from_reason(format!("E_TLS: {}", msg)))?;
+                .map_err(|refusal| napi::Error::from_reason(refusal.to_string()))?;
             let tls_resolver = if !tls_config.default_cert_pem.trim().is_empty()
                 && !tls_config.default_key_pem.trim().is_empty()
             {
                 crate::server_tls::build_live_resolver_from_config(&tls_config)
             } else {
                 crate::server_tls::build_default_dev_resolver()
+                    .map_err(crate::server_tls::TlsRefusal::material)
             }
-            .map_err(|msg| napi::Error::from_reason(format!("E_TLS: {}", msg)))?;
+            .map_err(|refusal| napi::Error::from_reason(refusal.to_string()))?;
             let (shutdown_tx, bound_port) = spawn_server_instance(
                 server_id,
                 Arc::clone(&metrics),
