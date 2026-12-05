@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
+use idna::uts46::{DnsLength, Hyphens, Uts46};
 use idna::AsciiDenyList;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -331,15 +332,34 @@ pub(crate) fn normalize_server_name(server_name: &str) -> std::result::Result<St
     if normalized.contains('*') {
         validate_wildcard_server_name(normalized)?;
         let suffix = normalize_ascii_domain(&normalized[2..])?;
+        if suffix.len() + 2 > 253 {
+            return Err(format!("invalid serverName: {}", &normalized[2..]));
+        }
         return Ok(format!("*.{}", suffix));
     }
     normalize_ascii_domain(normalized)
 }
 
 fn normalize_ascii_domain(server_name: &str) -> std::result::Result<String, String> {
-    idna::domain_to_ascii_cow(server_name.as_bytes(), AsciiDenyList::URL)
-        .map(|domain| domain.into_owned().to_ascii_lowercase())
-        .map_err(|_| format!("invalid serverName: {}", server_name))
+    let invalid = || format!("invalid serverName: {server_name}");
+    let ascii = Uts46::new()
+        .to_ascii(
+            server_name.as_bytes(),
+            AsciiDenyList::URL,
+            Hyphens::CheckFirstLast,
+            DnsLength::Verify,
+        )
+        .map_err(|_| invalid())?
+        .to_ascii_lowercase();
+    // An all-digit last label can only be an IPv4 literal, which never arrives
+    // as SNI (RFC 6066 forbids literal addresses).
+    let last_label = ascii.rsplit('.').next().unwrap_or_default();
+    if last_label.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!(
+            "serverName must be a DNS name, not an IP address: {server_name}"
+        ));
+    }
+    Ok(ascii)
 }
 
 fn validate_wildcard_server_name(server_name: &str) -> std::result::Result<(), String> {
