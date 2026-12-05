@@ -14,6 +14,7 @@ import {
 	type ServerSession,
 	WebTransportError,
 } from "../src/index.js";
+import { nextWithTimeout } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
 
 const TLS = { insecureSkipVerify: true, serverName: "stream-limits.test" };
@@ -107,14 +108,18 @@ describe("client per-session stream caps", () => {
 			const incoming = client
 				.incomingUnidirectionalStreams()
 				[Symbol.asyncIterator]();
-			const first = await within(incoming.next(), 5000, "first peer stream");
+			const first = await nextWithTimeout(incoming, 5000, "first peer stream");
 			expect(first.done).toBe(false);
 			const firstStream = first.value as Readable;
 			firstStream.on("data", () => {});
 
 			// The slot stays held by the open first stream, so the second must
 			// be refused, never delivered.
-			const next = incoming.next();
+			const next = nextWithTimeout(
+				incoming,
+				8000,
+				"second peer stream refused",
+			);
 			next.catch(() => {});
 			const delivered = await Promise.race([
 				next.then(() => true),
