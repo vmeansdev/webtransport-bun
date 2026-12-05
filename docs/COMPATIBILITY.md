@@ -19,8 +19,21 @@ commit-bound passing evidence.
 |---------|-------|----------------|-----------|
 | macOS   | arm64 | darwin-arm64   | candidate; evidence pending |
 | macOS   | x64   | darwin-x64     | candidate; evidence pending |
-| Linux   | x64   | linux-x64-gnu  | candidate; evidence pending (glibc; no musl build) |
+| Linux   | x64   | linux-x64-gnu  | candidate; evidence pending (glibc >= 2.28; see below) |
 | Windows | x64   | win32-x64-msvc | candidate; evidence pending |
+
+### Linux requirements
+
+The `linux-x64-gnu` prebuild requires **x64 and glibc >= 2.28**. It is built
+in a glibc 2.28 container (`manylinux_2_28`) and `build-prebuilds.yml` fails
+the build if the addon needs any `GLIBC_` symbol version above
+`GLIBC_FLOOR` (2.28). CI also loads the prebuilt addon on Debian 12 (glibc
+2.36). Examples that meet the floor: Debian 10 and newer (including the
+Debian 12 base of the official `oven/bun` images), Ubuntu 20.04 and newer,
+RHEL / Rocky / AlmaLinux 8 and newer, Amazon Linux 2023.
+
+Not shipped in 1.0: musl (Alpine) and linux-arm64. Distributions older than
+glibc 2.28 (CentOS 7, Ubuntu 18.04) are unsupported.
 
 ## Node-API
 
