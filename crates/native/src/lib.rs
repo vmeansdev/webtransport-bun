@@ -1404,19 +1404,12 @@ pub(crate) fn spawn_wtransport_server(
                                                                 let _ = send.reset(0);
                                                                 continue;
                                                             }
-                                                            if m_bidi.streams_active.load(Ordering::Relaxed) >= lim_bidi.max_streams_global {
-                                                                m_bidi.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                                                                let _ = send.reset(0);
-                                                                continue;
-                                                            }
-                                                            if sm_bidi.streams_bidi_active.load(Ordering::Relaxed) >= lim_bidi.max_streams_per_session_bidi {
+                                                            if !m_bidi.try_admit_stream_with_session(&sm_bidi.streams_bidi_active, lim_bidi.max_streams_global, lim_bidi.max_streams_per_session_bidi) {
                                                                 m_bidi.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
                                                                 let _ = send.reset(0);
                                                                 continue;
                                                             }
                                                             if bidi_discard.is_enabled() {
-                                                                m_bidi.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                                sm_bidi.streams_bidi_active.fetch_add(1, Ordering::Relaxed);
                                                                 let guard = crate::client_stream::StreamGuard::server(
                                                                     Arc::clone(&m_bidi),
                                                                     Arc::clone(&sm_bidi),
@@ -1450,8 +1443,6 @@ pub(crate) fn spawn_wtransport_server(
                                                                 );
                                                                 continue;
                                                             }
-                                                            m_bidi.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                            sm_bidi.streams_bidi_active.fetch_add(1, Ordering::Relaxed);
                                                             let guard = crate::client_stream::StreamGuard::server(
                                                                 Arc::clone(&m_bidi),
                                                                 Arc::clone(&sm_bidi),
@@ -1516,19 +1507,12 @@ pub(crate) fn spawn_wtransport_server(
                                                                 recv.stop(0);
                                                                 continue;
                                                             }
-                                                            if m_uni.streams_active.load(Ordering::Relaxed) >= lim_uni.max_streams_global {
-                                                                m_uni.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                                                                recv.stop(0);
-                                                                continue;
-                                                            }
-                                                            if sm_uni.streams_uni_active.load(Ordering::Relaxed) >= lim_uni.max_streams_per_session_uni {
+                                                            if !m_uni.try_admit_stream_with_session(&sm_uni.streams_uni_active, lim_uni.max_streams_global, lim_uni.max_streams_per_session_uni) {
                                                                 m_uni.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
                                                                 recv.stop(0);
                                                                 continue;
                                                             }
                                                             if uni_discard.is_enabled() {
-                                                                m_uni.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                                sm_uni.streams_uni_active.fetch_add(1, Ordering::Relaxed);
                                                                 let guard = crate::client_stream::StreamGuard::server(
                                                                     Arc::clone(&m_uni),
                                                                     Arc::clone(&sm_uni),
@@ -1561,8 +1545,6 @@ pub(crate) fn spawn_wtransport_server(
                                                                 );
                                                                 continue;
                                                             }
-                                                            m_uni.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                            sm_uni.streams_uni_active.fetch_add(1, Ordering::Relaxed);
                                                             let guard = crate::client_stream::StreamGuard::server(
                                                                 Arc::clone(&m_uni),
                                                                 Arc::clone(&sm_uni),
@@ -1612,31 +1594,24 @@ pub(crate) fn spawn_wtransport_server(
                                             async move {
                                                 let mut rx = create_bi_rx;
                                                 while let Some(resp_tx) = rx.recv().await {
-                                                    if m_create_bi.streams_active.load(Ordering::Relaxed) >= lim_create_bi.max_streams_global {
+                                                    if !m_create_bi.try_admit_stream_with_session(&sm_create_bi.streams_bidi_active, lim_create_bi.max_streams_global, lim_create_bi.max_streams_per_session_bidi) {
                                                         m_create_bi.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
                                                         if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
                                                             report_channel_failure("create_bidi response");
                                                         }
                                                         continue;
                                                     }
-                                                    if sm_create_bi.streams_bidi_active.load(Ordering::Relaxed) >= lim_create_bi.max_streams_per_session_bidi {
-                                                        m_create_bi.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                                                        if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
-                                                            report_channel_failure("create_bidi response");
-                                                        }
-                                                        continue;
-                                                    }
+                                                    // The guard owns the reservation from here on, so any
+                                                    // failure, close or abort during the awaits releases it.
+                                                    let guard = crate::client_stream::StreamGuard::server(
+                                                        Arc::clone(&m_create_bi),
+                                                        Arc::clone(&sm_create_bi),
+                                                        true,
+                                                        stream_capacity_notify_create_bi.clone(),
+                                                    );
                                                     let r = match conn_create_bi.open_bi().await {
                                                         Ok(opening) => match opening.await {
                                                             Ok((send, recv)) => {
-                                                                m_create_bi.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                                sm_create_bi.streams_bidi_active.fetch_add(1, Ordering::Relaxed);
-                                                                let guard = crate::client_stream::StreamGuard::server(
-                                                                    Arc::clone(&m_create_bi),
-                                                                    Arc::clone(&sm_create_bi),
-                                                                    true,
-                                                                    stream_capacity_notify_create_bi.clone(),
-                                                                );
                                                                 let stream_queued = Arc::new(AtomicU64::new(0));
                                                                 let budget = crate::client_stream::StreamBudget {
                                                                     server_metrics: Arc::clone(&m_create_bi),
@@ -1684,32 +1659,23 @@ pub(crate) fn spawn_wtransport_server(
                                             async move {
                                                 let mut rx = create_uni_rx;
                                                 while let Some(resp_tx) = rx.recv().await {
-                                                    if m_create_uni.streams_active.load(Ordering::Relaxed) >= lim_create_uni.max_streams_global {
+                                                    if !m_create_uni.try_admit_stream_with_session(&sm_create_uni.streams_uni_active, lim_create_uni.max_streams_global, lim_create_uni.max_streams_per_session_uni) {
                                                         m_create_uni.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
                                                         if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
                                                             report_channel_failure("create_uni response");
                                                         }
                                                         continue;
                                                     }
-                                                    if sm_create_uni.streams_uni_active.load(Ordering::Relaxed) >= lim_create_uni.max_streams_per_session_uni {
-                                                        m_create_uni.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                                                        if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
-                                                            report_channel_failure("create_uni response");
-                                                        }
-                                                        continue;
-                                                    }
+                                                    let guard = crate::client_stream::StreamGuard::server(
+                                                        Arc::clone(&m_create_uni),
+                                                        Arc::clone(&sm_create_uni),
+                                                        false,
+                                                        stream_capacity_notify_create_uni.clone(),
+                                                    );
                                                     match conn_create_uni.open_uni().await {
                                                         Ok(opening) => {
                                                             match opening.await {
                                                                 Ok(send) => {
-                                                                    m_create_uni.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                                    sm_create_uni.streams_uni_active.fetch_add(1, Ordering::Relaxed);
-                                                                    let guard = crate::client_stream::StreamGuard::server(
-                                                                        Arc::clone(&m_create_uni),
-                                                                        Arc::clone(&sm_create_uni),
-                                                                        false,
-                                                                        stream_capacity_notify_create_uni.clone(),
-                                                                    );
                                                                     let stream_queued = Arc::new(AtomicU64::new(0));
                                                                     let budget = crate::client_stream::StreamBudget {
                                                                         server_metrics: Arc::clone(&m_create_uni),
