@@ -991,21 +991,10 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		const session = new WasmSession(manager, 1, 1n, 4);
 		const facade = new WasmWebTransport(session);
 
-		// The facade subscribes on the first read; a datagram that arrives
-		// before it is released on arrival, not retained.
-		const datagramReader = facade.datagrams.readable.getReader();
-		const primer = readWithTimeout(
-			datagramReader,
-			100,
-			"wasm limits datagram readable primer pull",
-		);
-		await Bun.sleep(1);
-		session._pushDatagram(new Uint8Array([0, 0, 0, 0]), testReservation(4));
-		await primer;
-
 		const datagramReservation = testReservation(4);
 		session._pushDatagram(new Uint8Array([1, 2, 3, 4]), datagramReservation);
 		expect(datagramReservation.released).toBe(false);
+		const datagramReader = facade.datagrams.readable.getReader();
 		const datagram = await readWithTimeout(
 			datagramReader,
 			100,

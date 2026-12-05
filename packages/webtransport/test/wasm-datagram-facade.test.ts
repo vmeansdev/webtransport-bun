@@ -1,5 +1,5 @@
 /**
- * Real-engine coverage for the WASM W3C facade's datagram readable: lazy
+ * Real-engine coverage for the WASM W3C facade's datagram readable: eager
  * subscription, the bounded drop-oldest queue, cancel semantics and `bytes`
  * reads that settle on close. Everything runs `createWasmServer` +
  * `connectWasm` over loopback `BunUdpTransport`, so reservations and the
@@ -25,6 +25,8 @@ const wasm = wasmAvailable
 
 // Mirrors DATAGRAM_QUEUE_MAX_ITEMS in wasm-webtransport.ts.
 const QUEUE_BOUND = 256;
+// Mirrors DATAGRAM_QUEUE_MAX_BYTES in wasm-webtransport.ts.
+const QUEUE_BYTES_BOUND = 256 * 1024;
 const WAIT_MS = 10_000;
 
 const OPEN_RATE_LIMITS = {
@@ -182,14 +184,21 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 
 			const metrics = pair.serverManager.metricsSnapshot();
 			expect(metrics.datagramsDropped).toBeGreaterThan(0);
+			// The facade keeps at most its bound of unread datagrams; every other
+			// reservation has been released.
 			const resources = await waitFor(
 				() => pair.serverManager.resourceSnapshot(),
-				(r) => r.hostReservationsActive === 0 && r.hostQueuedBytesGlobal === 0,
+				(r) =>
+					r.hostReservationsActive <= QUEUE_BOUND &&
+					r.hostQueuedBytesGlobal <= QUEUE_BYTES_BOUND,
 				WAIT_MS,
 				10,
-				"server host reservations released",
+				"server host reservations bounded",
 			);
-			expect(resources.hostReservationsActive).toBe(0);
+			expect(resources.hostReservationsActive).toBeLessThanOrEqual(QUEUE_BOUND);
+			expect(resources.hostQueuedBytesGlobal).toBeLessThanOrEqual(
+				QUEUE_BYTES_BOUND,
+			);
 		} finally {
 			pair.cleanup();
 		}
@@ -289,6 +298,36 @@ describe.skipIf(!wasmAvailable)("wasm facade datagram readable", () => {
 			const resources = pair.serverManager.resourceSnapshot();
 			expect(resources.hostReservationsActive).toBe(0);
 			expect(resources.hostQueuedBytesGlobal).toBe(0);
+		} finally {
+			pair.cleanup();
+		}
+	}, 30_000);
+
+	test("datagrams that arrive before the first read are delivered in order", async () => {
+		const pair = await connectedPair();
+		try {
+			const facade = new WasmWebTransport(pair.serverSession);
+			await sendPaced(pair.clientSession, 5, 100);
+			await waitFor(
+				() => pair.serverSession.metricsSnapshot().datagramsIn,
+				(n) => n >= 5,
+				WAIT_MS,
+				10,
+				"server received the early datagrams",
+			);
+			await Bun.sleep(300);
+			const reader = facade.datagrams.readable.getReader();
+			const seen: number[] = [];
+			for (let i = 0; i < 5; i += 1) {
+				const { done, value } = await readWithTimeout(
+					reader,
+					WAIT_MS,
+					"late datagram read",
+				);
+				expect(done).toBe(false);
+				seen.push(indexOf(value as Uint8Array));
+			}
+			expect(seen).toEqual([0, 1, 2, 3, 4]);
 		} finally {
 			pair.cleanup();
 		}

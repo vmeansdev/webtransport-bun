@@ -366,7 +366,6 @@ function createDatagramReadable(
 		| ReadableStreamDefaultController<Uint8Array>
 		| ReadableByteStreamController
 		| null = null;
-	let subscribed = false;
 	let terminated = false;
 
 	const releasePending = () => {
@@ -414,47 +413,44 @@ function createDatagramReadable(
 		}
 	};
 
-	// Datagrams nobody can consume (before the first read, or after cancel or
-	// close) are released as soon as they arrive. The session needs a callback
-	// installed to do that: without one it queues them itself and closes the
-	// session once its own byte budget is full.
+	// Subscribed at construction, so datagrams that arrive before the app starts
+	// reading are queued (up to the bound) the way the native engine queues
+	// them. The bound keeps a consumer that never reads from pinning the
+	// connection's inbound byte budget, which streams share.
+	const onArrival = (
+		data: Uint8Array,
+		reservation?: WasmPayloadReservation,
+	) => {
+		if (terminated) {
+			reservation?.release();
+			recordFacadeDatagramDrop(session);
+			return;
+		}
+		pendingDatagrams.push({ data, reservation });
+		queuedBytes += data.byteLength;
+		while (
+			pendingDatagrams.length > DATAGRAM_QUEUE_MAX_ITEMS ||
+			queuedBytes > DATAGRAM_QUEUE_MAX_BYTES
+		) {
+			dropOldest();
+		}
+		try {
+			deliverDatagram();
+		} catch (error) {
+			try {
+				datagramsController?.error(error);
+			} catch {}
+		}
+	};
+	session.onDatagram(onArrival, { retainReservation: true });
+
+	// After cancel, close or failure nothing can consume a datagram. The session
+	// needs a callback installed to release them on arrival: without one it
+	// queues them itself and closes the session once its own byte budget is full.
 	const dropUnread = (_data: Uint8Array) => {
 		recordFacadeDatagramDrop(session);
 	};
-	session.onDatagram(dropUnread);
 
-	const subscribe = () => {
-		if (subscribed || terminated) return;
-		subscribed = true;
-		session.onDatagram(
-			(data, reservation) => {
-				if (terminated) {
-					reservation?.release();
-					recordFacadeDatagramDrop(session);
-					return;
-				}
-				pendingDatagrams.push({ data, reservation });
-				queuedBytes += data.byteLength;
-				while (
-					pendingDatagrams.length > DATAGRAM_QUEUE_MAX_ITEMS ||
-					queuedBytes > DATAGRAM_QUEUE_MAX_BYTES
-				) {
-					dropOldest();
-				}
-				try {
-					deliverDatagram();
-				} catch (error) {
-					try {
-						datagramsController?.error(error);
-					} catch {}
-				}
-			},
-			{ retainReservation: true },
-		);
-	};
-
-	// The first pull is the earliest reliable signal that a consumer exists:
-	// `getReader()` alone can be followed by never reading.
 	const pull = (
 		controller:
 			| ReadableStreamDefaultController<Uint8Array>
@@ -462,7 +458,6 @@ function createDatagramReadable(
 	) => {
 		datagramsController = controller;
 		datagramPullPending = true;
-		subscribe();
 		deliverDatagram();
 	};
 

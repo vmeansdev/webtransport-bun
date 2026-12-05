@@ -632,23 +632,12 @@ describe("wasm facade datagram readable cancel", () => {
 		const scripted = scriptedSession();
 		const facade = new WasmWebTransport(scripted.session);
 
+		// Datagrams that arrive before anyone reads are queued, reservation held.
 		const retained = reservation(2);
-		const unread = reservation(2);
-		// Before the first read nothing is retained: the facade has not
-		// subscribed, so the datagram is released on arrival.
-		scripted.pushDatagram(new Uint8Array([9, 9]), unread);
-		expect(unread.released).toBe(true);
-
-		const reader = facade.datagrams.readable.getReader();
-		const firstRead = readWithTimeout(reader, 500, "first datagram read");
-		// The stream machinery calls pull on a microtask after read().
-		await Bun.sleep(1);
-		scripted.pushDatagram(new Uint8Array([1]), reservation(1));
-		await firstRead;
 		scripted.pushDatagram(new Uint8Array([1, 2]), retained);
 		expect(retained.released).toBe(false);
 
-		await reader.cancel();
+		await facade.datagrams.readable.cancel();
 		expect(retained.released).toBe(true);
 
 		const late = reservation(2);
