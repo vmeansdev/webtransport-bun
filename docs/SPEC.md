@@ -231,12 +231,12 @@ export interface WebTransportServer {
    */
   updateCert(tls: { certPem: string | Uint8Array; keyPem: string | Uint8Array }): Promise<void>;
   /**
-   * Atomically replace the full server TLS configuration in place.
+   * Patch the server TLS configuration atomically, in place. Every field is
+   * optional and an omitted field keeps its current value; `sni: []` clears the map.
    * Existing sessions stay open; only new handshakes observe the new configuration.
-   * Supports replacing the default cert/key, SNI cert map, and unknown-SNI policy.
    * Transport-config or bind-address changes still require rebuilding/restarting the server.
    */
-  updateTls(tls: TlsOptions): Promise<void>;
+  updateTls(tls: ServerTlsUpdate): Promise<void>;
   /** Replace only the full SNI cert map, preserving the default cert/key and unknown-SNI policy. */
   replaceSniCerts(sni: Array<{
     serverName: string;
@@ -342,7 +342,7 @@ are finite numbers `>= 0` and may be fractional; bursts (`handshakesBurst`,
 - If `tls.sni` is non-empty and `unknownSniPolicy` is `"default"`, unknown SNI names fall back to the default certificate.
 - Clients that send no SNI still receive the default certificate.
 - `updateCert()` changes only the default certificate/key.
-- `updateTls()` atomically replaces the default certificate/key, full SNI map, and `unknownSniPolicy`.
+- `updateTls()` is a patch with the same shape and semantics on native and wasm. `ServerTlsUpdate` has the optional fields `certPem`/`keyPem` (both or neither), `sni` (replaces the whole map; `[]` clears it), `sniUpsert`, `sniRemove` and `unknownSniPolicy`; an omitted field keeps its current value, so `updateTls({ certPem, keyPem })` leaves the SNI map and policy alone. The edits apply in the order `sni` replacement, then `sniRemove`, then `sniUpsert`. Every `sniRemove` name must exist in the map as it stands after the `sni` replacement (case-insensitive), and the 1024-entry cap applies to the resulting map. The whole patch is validated first and applied under one lock, so a refused patch changes nothing and a handshake never sees a half-applied state. On native, a patch that touches `sni`, `sniUpsert`, `sniRemove` or `unknownSniPolicy` on a server without an explicit default certificate is refused with `E_INVALID_ARGUMENT` unless the same patch supplies `certPem`/`keyPem`.
 - `replaceSniCerts()` atomically replaces only the SNI cert map, preserving the default certificate/key and `unknownSniPolicy`.
 - `upsertSniCert()` adds or replaces one SNI hostname mapping in place.
 - `removeSniCert()` removes one SNI hostname mapping in place. An unknown name is refused with `E_INVALID_ARGUMENT` on native and wasm alike (on wasm also for `updateTls({ sniRemove })`, which then applies nothing).

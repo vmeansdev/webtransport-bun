@@ -23,6 +23,16 @@ hatch exists. Checked against the rc.1 candidate (875dfbfe). The entries from
 were added by the 2026-12 audit fixes and were checked against the code and
 tests on that branch, relative to `v1.0.0-rc.5`.
 
+- **Native `server.updateTls()` is a patch, like the `/wasm` server's.** It took
+  a full replacement up to 1.0.0-rc.5: `certPem`/`keyPem` were required and an
+  omitted `sni` cleared the SNI map while an omitted `unknownSniPolicy` reset
+  it to `"reject"`. Now every field is optional (`ServerTlsUpdate`: `certPem` and
+  `keyPem` together, `sni`, `sniUpsert`, `sniRemove`, `unknownSniPolicy`) and an
+  omitted field keeps its current value, so `updateTls({ certPem, keyPem })`
+  no longer drops the SNI certificates. To clear the map pass `sni: []`; to
+  reset the policy pass `unknownSniPolicy: "reject"`. The patch is validated as
+  a whole and applied atomically, an unknown `sniRemove` name or a result over
+  the 1024-entry cap refuses it, and the error codes are unchanged.
 - **The `/wasm` server's `tlsSnapshot()` field is `sniServerNames`.** It was
   `sniNames` up to 1.0.0-rc.5; the native server already used
   `sniServerNames`, so one reader now works on both engines.
