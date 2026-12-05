@@ -69,12 +69,18 @@ impl ZeroRttTicketStore {
     ) -> Vec<(ServerName<'static>, TicketQueue)> {
         let mut inner = self.lock();
         match server {
-            Some(name) => inner
-                .tickets
-                .remove(name)
-                .map(|q| vec![(name.clone(), q)])
-                .unwrap_or_default(),
-            None => inner.tickets.drain().collect(),
+            Some(name) => {
+                inner.early_takes.remove(name);
+                inner
+                    .tickets
+                    .remove(name)
+                    .map(|q| vec![(name.clone(), q)])
+                    .unwrap_or_default()
+            }
+            None => {
+                inner.early_takes.clear();
+                inner.tickets.drain().collect()
+            }
         }
     }
 
@@ -93,6 +99,11 @@ impl ZeroRttTicketStore {
                 slot.push_back(value);
             }
         }
+    }
+
+    #[cfg(test)]
+    fn early_take_entries(&self) -> usize {
+        self.lock().early_takes.len()
     }
 
     #[cfg(test)]
@@ -139,9 +150,12 @@ impl ClientSessionStore for ZeroRttTicketStore {
         let mut inner = self.lock();
         if inner.tickets.len() >= MAX_SERVERS && !inner.tickets.contains_key(&server_name) {
             // Evict an arbitrary server rather than refusing new ones; new
-            // connectivity is worth more than a stale resumption entry.
+            // connectivity is worth more than a stale resumption entry. Its
+            // early-take counter goes with it so the map cannot outlive the
+            // tickets it describes.
             if let Some(evict) = inner.tickets.keys().next().cloned() {
                 inner.tickets.remove(&evict);
+                inner.early_takes.remove(&evict);
             }
         }
         let queue = inner.tickets.entry(server_name).or_default();
@@ -189,7 +203,14 @@ impl TlsIdentityKey {
         Self {
             insecure_skip_verify,
             ca_pem_sha256,
-            pinned_hashes: pinned_hashes.to_vec(),
+            // Order and repeats carry no meaning: equal pin sets must share
+            // one cache entry (and the tickets in it).
+            pinned_hashes: {
+                let mut pins = pinned_hashes.to_vec();
+                pins.sort_unstable();
+                pins.dedup();
+                pins
+            },
         }
     }
 }
@@ -199,8 +220,81 @@ struct SharedTlsEntry {
     store: Arc<ZeroRttTicketStore>,
 }
 
-static SHARED_TLS: Lazy<Mutex<HashMap<TlsIdentityKey, SharedTlsEntry>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+/// Distinct TLS identities kept with 0-RTT enabled. An identity with pins or
+/// a `caPem` owns its own root store (a few hundred KB, unmeasured), and
+/// pinned certificates rotate at least every 14 days, so an app that rotates
+/// them would otherwise grow this forever. 64 covers every identity a real
+/// client keeps alive at once with room to spare; evicting one only costs a
+/// full handshake on its next connect.
+const MAX_SHARED_TLS_IDENTITIES: usize = 64;
+/// Exported vaults not yet imported. A token that is never imported would pin
+/// its tickets for the life of the process. 256 tokens is far more than any
+/// export/import pairing keeps in flight (each is consumed on import).
+const MAX_VAULTS: usize = 256;
+
+/// Fixed-capacity map that drops the least recently used entry when a new key
+/// would exceed the cap. Lookups that hit refresh the entry. Linear eviction
+/// scan: the caps are tiny and eviction is rare.
+struct LruMap<K, V> {
+    cap: usize,
+    tick: u64,
+    entries: HashMap<K, (u64, V)>,
+}
+
+impl<K: Eq + std::hash::Hash + Clone, V> LruMap<K, V> {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap: cap.max(1),
+            tick: 0,
+            entries: HashMap::new(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn next_tick(&mut self) -> u64 {
+        self.tick += 1;
+        self.tick
+    }
+
+    fn get(&mut self, key: &K) -> Option<&V> {
+        let tick = self.next_tick();
+        self.entries.get_mut(key).map(|(used, value)| {
+            *used = tick;
+            &*value
+        })
+    }
+
+    /// Insert, returning the evicted least-recently-used entry if the map was
+    /// full of other keys.
+    fn insert(&mut self, key: K, value: V) -> Option<V> {
+        let tick = self.next_tick();
+        let mut evicted = None;
+        if !self.entries.contains_key(&key) && self.entries.len() >= self.cap {
+            let victim = self
+                .entries
+                .iter()
+                .min_by_key(|(_, (used, _))| *used)
+                .map(|(k, _)| k.clone());
+            if let Some(victim) = victim {
+                evicted = self.entries.remove(&victim).map(|(_, v)| v);
+            }
+        }
+        self.entries.insert(key, (tick, value));
+        evicted
+    }
+
+    fn remove(&mut self, key: &K) -> Option<V> {
+        self.entries.remove(key).map(|(_, v)| v)
+    }
+}
+
+type SharedTlsCache = Mutex<LruMap<TlsIdentityKey, SharedTlsEntry>>;
+
+static SHARED_TLS: Lazy<SharedTlsCache> =
+    Lazy::new(|| Mutex::new(LruMap::new(MAX_SHARED_TLS_IDENTITIES)));
 
 /// Get (building on first use) the shared TLS config + ticket store for a
 /// client identity. Callers must pass the SAME `ca_pem` that produced the
@@ -210,7 +304,21 @@ pub fn shared_tls_for_identity(
     ca_pem: Option<&str>,
     pinned_hashes: &[[u8; 32]],
 ) -> std::result::Result<(rustls::ClientConfig, Arc<ZeroRttTicketStore>), String> {
-    let mut cache = SHARED_TLS
+    shared_tls_in(&SHARED_TLS, key, ca_pem, pinned_hashes)
+}
+
+/// Evicting an entry only drops the map's reference. A live connection holds
+/// a clone of the `ClientConfig`, whose `resumption` owns an `Arc` of the
+/// store, so it keeps working; the store is freed with its last holder. The
+/// store is deliberately not cleared on eviction: a connect in flight reads
+/// `early_take_count` before and after, and zeroing it would hide an offer.
+fn shared_tls_in(
+    cache: &SharedTlsCache,
+    key: &TlsIdentityKey,
+    ca_pem: Option<&str>,
+    pinned_hashes: &[[u8; 32]],
+) -> std::result::Result<(rustls::ClientConfig, Arc<ZeroRttTicketStore>), String> {
+    let mut cache = cache
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(entry) = cache.get(key) {
@@ -256,8 +364,9 @@ pub struct ZeroRttHandleState {
 
 type VaultContents = Vec<(ServerName<'static>, TicketQueue)>;
 
-static VAULTS: Lazy<Mutex<HashMap<String, VaultContents>>> =
-    Lazy::new(|| Mutex::new(HashMap::new()));
+type VaultCache = Mutex<LruMap<String, VaultContents>>;
+
+static VAULTS: Lazy<VaultCache> = Lazy::new(|| Mutex::new(LruMap::new(MAX_VAULTS)));
 static VAULT_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// Parsed TLS identity from a client options JSON blob: the cache key, the
@@ -305,24 +414,35 @@ fn export_vault_inner(
     if contents.is_empty() {
         return Ok(None);
     }
+    Ok(Some(stash_vault(&VAULTS, contents)))
+}
+
+/// Tokens are sequential process-local handles, not secrets: they are only
+/// ever presented by code in this process (`importZeroRttVault` reaches
+/// `import_vault_inner` straight from the N-API call; there is no network or
+/// IPC path), so guessing one grants nothing a caller could not already do.
+fn stash_vault(cache: &VaultCache, contents: VaultContents) -> String {
     let token = format!(
         "wt0rtt-vault-{:016x}",
         VAULT_COUNTER.fetch_add(1, Ordering::Relaxed)
     );
-    VAULTS
+    cache
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .insert(token.clone(), contents);
-    Ok(Some(token))
+    token
+}
+
+fn take_vault(cache: &VaultCache, token: &str) -> Option<VaultContents> {
+    cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&token.to_owned())
 }
 
 fn import_vault_inner(opts_json: &str, token: &str) -> std::result::Result<bool, String> {
     let (key, ca_pem, pinned_hashes) = identity_from_opts_json(opts_json)?;
-    let Some(contents) = VAULTS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .remove(token)
-    else {
+    let Some(contents) = take_vault(&VAULTS, token) else {
         return Ok(false);
     };
     let (_, store) = shared_tls_for_identity(&key, ca_pem.as_deref(), &pinned_hashes)?;
@@ -466,6 +586,122 @@ mod tests {
         let store = ZeroRttTicketStore::default();
         store.absorb(vec![(name("x.example"), TicketQueue::new())]);
         assert_eq!(store.ticket_count(&name("x.example")), 0);
+    }
+
+    // -----------------------------------------------------------------------
+    // Bounded caches and canonical identity keys.
+    // -----------------------------------------------------------------------
+
+    fn pin_key(pins: &[[u8; 32]]) -> TlsIdentityKey {
+        TlsIdentityKey::new(true, None, pins)
+    }
+
+    fn small_cache(cap: usize) -> SharedTlsCache {
+        Mutex::new(LruMap::new(cap))
+    }
+
+    fn cache_len(cache: &SharedTlsCache) -> usize {
+        cache.lock().expect("cache lock").len()
+    }
+
+    #[test]
+    fn identity_key_canonicalises_pin_order_and_repeats() {
+        let (a, b) = ([1u8; 32], [2u8; 32]);
+        let ab = pin_key(&[a, b]);
+        assert_eq!(ab, pin_key(&[b, a]));
+        assert_eq!(ab, pin_key(&[a, b, a]));
+        assert_ne!(ab, pin_key(&[a]));
+
+        let cache = small_cache(8);
+        let (_, s1) = shared_tls_in(&cache, &ab, None, &[a, b]).expect("ab");
+        let (_, s2) = shared_tls_in(&cache, &pin_key(&[b, a]), None, &[b, a]).expect("ba");
+        let (_, s3) = shared_tls_in(&cache, &pin_key(&[a, b, a]), None, &[a, b, a]).expect("aba");
+        assert!(Arc::ptr_eq(&s1, &s2) && Arc::ptr_eq(&s1, &s3));
+        assert_eq!(cache_len(&cache), 1);
+    }
+
+    #[test]
+    fn shared_tls_cache_stays_at_cap_and_evicts_least_recently_used() {
+        let cache = small_cache(3);
+        let keys: Vec<_> = (0u8..5).map(|i| pin_key(&[[i; 32]])).collect();
+        let build = |i: usize| {
+            shared_tls_in(&cache, &keys[i], None, &[[i as u8; 32]])
+                .expect("build")
+                .1
+        };
+
+        let store0 = build(0);
+        let _ = build(1);
+        let _ = build(2);
+        // Touch 0 so 1 becomes the least recently used.
+        assert!(Arc::ptr_eq(&store0, &build(0)));
+        let _ = build(3);
+        assert_eq!(cache_len(&cache), 3);
+        let _ = build(4);
+        assert_eq!(cache_len(&cache), 3);
+
+        // 0 was refreshed, so the victims were 1 (for 3) and 2 (for 4).
+        let held = cache.lock().expect("lock");
+        assert!(held.entries.contains_key(&keys[0]));
+        assert!(!held.entries.contains_key(&keys[1]));
+        assert!(!held.entries.contains_key(&keys[2]));
+        assert!(held.entries.contains_key(&keys[3]));
+        assert!(held.entries.contains_key(&keys[4]));
+    }
+
+    #[test]
+    fn evicted_identity_gets_a_fresh_empty_entry_and_old_arc_still_works() {
+        let cache = small_cache(1);
+        let key_a = pin_key(&[[10u8; 32]]);
+        let key_b = pin_key(&[[11u8; 32]]);
+
+        let (cfg_a, store_a) = shared_tls_in(&cache, &key_a, None, &[[10u8; 32]]).expect("a");
+        store_a.set_kx_hint(name("a.example"), rustls::NamedGroup::X25519);
+        let _ = shared_tls_in(&cache, &key_b, None, &[[11u8; 32]]).expect("b evicts a");
+        assert_eq!(cache_len(&cache), 1);
+
+        // The evicted entry's holders keep a working store and config.
+        assert_eq!(
+            store_a.kx_hint(&name("a.example")),
+            Some(rustls::NamedGroup::X25519)
+        );
+        store_a.set_kx_hint(name("a2.example"), rustls::NamedGroup::X25519);
+        assert!(!cfg_a.alpn_protocols.is_empty());
+
+        // Next use of the evicted identity builds a new, empty entry.
+        let (_, store_a2) = shared_tls_in(&cache, &key_a, None, &[[10u8; 32]]).expect("a again");
+        assert!(!Arc::ptr_eq(&store_a, &store_a2));
+        assert_eq!(store_a2.kx_hint(&name("a.example")), None);
+    }
+
+    #[test]
+    fn vault_cache_stays_at_cap_and_evicts_oldest_token() {
+        let cache: VaultCache = Mutex::new(LruMap::new(3));
+        let contents = || vec![(name("v.example"), TicketQueue::new())];
+        let tokens: Vec<String> = (0..5).map(|_| stash_vault(&cache, contents())).collect();
+        assert_eq!(cache.lock().expect("lock").len(), 3);
+        assert!(take_vault(&cache, &tokens[0]).is_none());
+        assert!(take_vault(&cache, &tokens[1]).is_none());
+        assert!(take_vault(&cache, &tokens[4]).is_some());
+        // Tokens keep their sequential shape.
+        assert!(tokens[0].starts_with("wt0rtt-vault-") && tokens[0].len() == 13 + 16);
+    }
+
+    #[test]
+    fn drain_trims_early_takes_with_the_tickets() {
+        let store = ZeroRttTicketStore::default();
+        {
+            let mut inner = store.lock();
+            inner.early_takes.insert(name("a.example"), 2);
+            inner.early_takes.insert(name("b.example"), 1);
+            inner.tickets.insert(name("a.example"), TicketQueue::new());
+            inner.tickets.insert(name("b.example"), TicketQueue::new());
+        }
+        let _ = store.drain_tickets(Some(&name("a.example")));
+        assert_eq!(store.early_take_count(&name("a.example")), 0);
+        assert_eq!(store.early_take_count(&name("b.example")), 1);
+        let _ = store.drain_tickets(None);
+        assert_eq!(store.early_take_entries(), 0);
     }
 
     // -----------------------------------------------------------------------
