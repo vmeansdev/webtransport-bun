@@ -2251,8 +2251,11 @@ class NativeServerSession implements ServerSession {
 		// Snapshot: fixed for the session's lifetime, and must survive the
 		// native registry entry being removed at close.
 		this.#has0Rtt = nativeHandle.has0Rtt ?? false;
-		this.#closedPromise = closedPromise.then((info) =>
-			normalizeCloseInfo(info, this.#requestedCloseInfo ?? undefined),
+		// A session this side closed reports what it asked for: the native
+		// event carries the transport's own code (H3_NO_ERROR, 256) for a
+		// locally initiated close, not the application code.
+		this.#closedPromise = closedPromise.then(
+			(info) => this.#requestedCloseInfo ?? normalizeCloseInfo(info, undefined),
 		);
 		this.#closedPromise.then(() => {
 			this.#closed = true;

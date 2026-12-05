@@ -28,9 +28,6 @@ type Pair = {
 	closerClosed: () => Promise<CloseInfo>;
 	peerClosed: () => Promise<CloseInfo>;
 	codeKey: "code" | "closeCode";
-	// A server session's own `closed` reports the native transport code (256),
-	// not the application code it passed; that is unrelated to validation.
-	reportsOwnCode: boolean;
 	dispose: () => void;
 };
 
@@ -99,7 +96,6 @@ describe("close() argument validation", () => {
 				closerClosed: () => server.closed,
 				peerClosed: () => client.closed,
 				codeKey: "code",
-				reportsOwnCode: false,
 				dispose: () => client.close(),
 			};
 		},
@@ -118,7 +114,6 @@ describe("close() argument validation", () => {
 				closerClosed: () => client.closed,
 				peerClosed: () => server.closed,
 				codeKey: "code",
-				reportsOwnCode: true,
 				dispose: () => client.close(),
 			};
 		},
@@ -145,7 +140,6 @@ describe("close() argument validation", () => {
 				},
 				peerClosed: () => server.closed,
 				codeKey: "closeCode",
-				reportsOwnCode: true,
 				dispose: () => wt.close(),
 			};
 		},
@@ -193,7 +187,7 @@ describe("close() argument validation", () => {
 							bounded(p.closerClosed(), "closer closed"),
 							bounded(p.peerClosed(), "peer closed"),
 						]);
-						if (p.reportsOwnCode) expect(mine.code).toBe(7);
+						expect(mine.code).toBe(7);
 						expect(theirs.code).toBe(7);
 						expect(theirs.reason).toBe("bye");
 					} finally {
@@ -218,7 +212,7 @@ describe("close() argument validation", () => {
 							bounded(p.closerClosed(), "closer closed"),
 							bounded(p.peerClosed(), "peer closed"),
 						]);
-						if (p.reportsOwnCode) expect(mine.code).toBe(code);
+						expect(mine.code).toBe(code);
 						expect(mine.reason).toBe(reason);
 						expect(theirs.code).toBe(code);
 						expect(theirs.reason).toBe(reason);
@@ -239,7 +233,7 @@ describe("close() argument validation", () => {
 							bounded(p.closerClosed(), "closer closed"),
 							bounded(p.peerClosed(), "peer closed"),
 						]);
-						if (p.reportsOwnCode) expect(mine.code).toBe(0);
+						expect(mine.code).toBe(0);
 						expect(theirs.code).toBe(0);
 					} finally {
 						p.dispose();
