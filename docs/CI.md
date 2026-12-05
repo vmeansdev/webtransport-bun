@@ -239,7 +239,7 @@ Order matters: a required context that never reports blocks every pull request. 
 4. Apply: `gh api --method PUT repos/<owner>/<repo>/rulesets/27714051 --input .github/rulesets/integration-branches.json`
 5. Verify read-only: `gh api repos/<owner>/<repo>/rulesets/27714051 -q '.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'` and compare with the JSON.
 
-The live ruleset also carries `required_reviewers: []` and `require_extra_approval_for_unattributed_changes: true` in its pull_request rule, which the JSON omits; add them to the JSON before a PUT so the apply does not silently drop the setting.
+The JSON's pull_request rule carries `required_reviewers: []` and `require_extra_approval_for_unattributed_changes: true`, matching the live ruleset, so a PUT does not drop that setting.
 
 `release-evidence-verify.yml` runs on a schedule, which always executes on the default branch; its checkout therefore pins `ref: main` for scheduled runs, where the bound manifest and promotion lock live.
 
