@@ -563,6 +563,54 @@ describe("wasm createServer plug-and-play", () => {
 		},
 	);
 
+	test.skipIf(!wasmAvailable)(
+		"an SNI map over the entry cap is refused as E_LIMIT_EXCEEDED",
+		async () => {
+			const relay = new InMemoryRelay();
+			const base = {
+				host: "127.0.0.1",
+				wasm,
+				bind: async () => relay.endpoint({ address: "127.0.0.1", port: 4442 }),
+				onSession: () => {},
+			};
+			const gen = JSON.parse(
+				wasm.wt_generate_cert(
+					"cap.example",
+					14,
+					Math.floor(Date.now() / 1000) - 3600,
+				),
+			) as { certPem: string; keyPem: string };
+			const entries = (n: number) =>
+				Array.from({ length: n }, (_, i) => ({
+					serverName: `host${i}.example`,
+					certPem: gen.certPem,
+					keyPem: gen.keyPem,
+				}));
+
+			await expect(
+				createServer({
+					...base,
+					port: 4442,
+					tls: { allowSelfSigned: true, sni: entries(1025) },
+				}),
+			).rejects.toMatchObject({ code: "E_LIMIT_EXCEEDED" });
+
+			const server = await createServer({
+				...base,
+				port: 4442,
+				tls: { allowSelfSigned: true },
+			});
+			try {
+				await expect(
+					server.updateTls({ sni: entries(1025) }),
+				).rejects.toMatchObject({ code: "E_LIMIT_EXCEEDED" });
+				expect(server.tlsSnapshot().sniNames).toEqual([]);
+			} finally {
+				await server.close();
+			}
+		},
+	);
+
 	test("the module memo keeps successes and drops failures", async () => {
 		// Exercises the loader's memo directly: wasm-dist/web is present in a
 		// built checkout, so driving loadWasmWebModule() itself could never

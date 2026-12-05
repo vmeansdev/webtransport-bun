@@ -2413,7 +2413,7 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     assert!(res["error"]
         .as_str()
         .expect("error")
-        .starts_with("E_INVALID_ARGUMENT:"));
+        .starts_with("E_LIMIT_EXCEEDED:"));
 
     // Replacing an existing name stays at the cap and is allowed.
     let payload = serde_json::json!({
@@ -2459,7 +2459,7 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     assert!(res["error"]
         .as_str()
         .expect("error")
-        .starts_with("E_INVALID_ARGUMENT:"));
+        .starts_with("E_LIMIT_EXCEEDED:"));
 }
 
 #[test]

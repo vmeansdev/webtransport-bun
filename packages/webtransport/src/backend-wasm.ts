@@ -1,6 +1,7 @@
 import {
 	E_INTERNAL,
 	E_INVALID_ARGUMENT,
+	E_LIMIT_EXCEEDED,
 	E_SESSION_CLOSED,
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
@@ -20,6 +21,7 @@ export type WasmClientTrust =
 const WASM_TLS_REFUSAL_CODES: readonly ErrorCode[] = [
 	E_TLS,
 	E_INVALID_ARGUMENT,
+	E_LIMIT_EXCEEDED,
 	E_UNSUPPORTED_ARGUMENT,
 	E_SESSION_CLOSED,
 	E_INTERNAL,
@@ -29,7 +31,8 @@ const WASM_TLS_REFUSAL_CODES: readonly ErrorCode[] = [
  * The code a wasm TLS refusal carries as its `E_*:` message prefix, or
  * `undefined` when it has none. The Rust side picks the code by cause:
  * `E_TLS` for unusable certificate/key/CA material, `E_INVALID_ARGUMENT` for a
- * malformed request, `E_UNSUPPORTED_ARGUMENT` when the endpoint cannot do it.
+ * malformed request, `E_LIMIT_EXCEEDED` for an SNI map over its entry cap,
+ * `E_UNSUPPORTED_ARGUMENT` when the endpoint cannot do it.
  */
 export function wasmTlsRefusalCode(message: string): ErrorCode | undefined {
 	return WASM_TLS_REFUSAL_CODES.find(

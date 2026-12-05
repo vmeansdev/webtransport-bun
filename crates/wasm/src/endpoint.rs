@@ -1487,7 +1487,7 @@ impl WtEndpoint {
             if mapped.len() > crate::server_tls::MAX_SNI_ENTRIES {
                 return serde_json::json!({
                     "error": format!(
-                        "E_INVALID_ARGUMENT: sni map exceeds the {} entry cap",
+                        "E_LIMIT_EXCEEDED: sni map exceeds the {} entry cap",
                         crate::server_tls::MAX_SNI_ENTRIES
                     )
                 })
@@ -1544,7 +1544,7 @@ impl WtEndpoint {
             if names.len() > crate::server_tls::MAX_SNI_ENTRIES {
                 return serde_json::json!({
                     "error": format!(
-                        "E_INVALID_ARGUMENT: sni map would exceed the {} entry cap",
+                        "E_LIMIT_EXCEEDED: sni map would exceed the {} entry cap",
                         crate::server_tls::MAX_SNI_ENTRIES
                     )
                 })
