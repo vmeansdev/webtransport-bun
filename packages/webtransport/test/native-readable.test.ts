@@ -14,6 +14,7 @@ import { describe, expect, it } from "bun:test";
 import { __TESTING__ } from "../src/internal.js";
 import { parseReadGroupEnabled } from "../src/read-group.js";
 import { childResult, runChild } from "./helpers/child.js";
+import { readWithTimeout } from "./helpers/harness.js";
 import { nextPort } from "./helpers/network.js";
 
 type Value = Uint8Array | string | null;
@@ -88,6 +89,16 @@ function within<T>(p: Promise<T>, label: string, ms = 2000): Promise<T> {
 	]);
 }
 
+const READ_MS = 2000;
+
+/** A read the test starts only to make a pump attach a stream and never
+ * waits for. It stays bounded; a timeout here is not the test's verdict. */
+function abandonedRead(
+	reader: Parameters<typeof readWithTimeout<Uint8Array>>[0],
+) {
+	return readWithTimeout(reader, READ_MS, "abandoned read").catch(() => {});
+}
+
 describe("direct native readable (fix B)", () => {
 	it("delivers each crossing as one chunk, in order, then closes on EOF", async () => {
 		const h = scriptedHandle();
@@ -95,22 +106,18 @@ describe("direct native readable (fix B)", () => {
 		const reader = __TESTING__
 			.createNativeByteReadableForTests(o.owner)
 			.getReader();
-		const first = reader.read();
+		const first = readWithTimeout(reader, READ_MS, "first");
 		await tick();
 		h.settle(new Uint8Array([1, 2, 3]));
-		expect(Array.from((await within(first, "first")).value ?? [])).toEqual([
-			1, 2, 3,
-		]);
-		const second = reader.read();
+		expect(Array.from((await first).value ?? [])).toEqual([1, 2, 3]);
+		const second = readWithTimeout(reader, READ_MS, "second");
 		await tick();
 		h.settle(new Uint8Array([4]));
-		expect(Array.from((await within(second, "second")).value ?? [])).toEqual([
-			4,
-		]);
-		const last = reader.read();
+		expect(Array.from((await second).value ?? [])).toEqual([4]);
+		const last = readWithTimeout(reader, READ_MS, "last");
 		await tick();
 		h.settle(null);
-		expect((await within(last, "last")).done).toBe(true);
+		expect((await last).done).toBe(true);
 		expect(o.events).toEqual(["bytes:3", "bytes:1", "end"]);
 		expect(h.reads).toBe(3);
 	});
@@ -125,11 +132,11 @@ describe("direct native readable (fix B)", () => {
 		await tick();
 		// highWaterMark 0: no read is issued before anyone asks.
 		expect(h.reads).toBe(0);
-		const pending = reader.read();
+		const pending = readWithTimeout(reader, READ_MS, "pending");
 		await tick();
 		expect(h.inFlight).toBe(1);
 		h.settle(new Uint8Array(8));
-		await within(pending, "pending");
+		await pending;
 		await tick();
 		await tick();
 		// The chunk satisfied the only waiting read; nothing is read ahead.
@@ -144,15 +151,13 @@ describe("direct native readable (fix B)", () => {
 		const reader = __TESTING__
 			.createNativeByteReadableForTests(o.owner)
 			.getReader();
-		const pending = reader.read();
+		const pending = readWithTimeout(reader, READ_MS, "pending");
 		await tick();
 		h.settle(new Uint8Array(0));
 		await tick();
 		expect(h.inFlight).toBe(1);
 		h.settle(new Uint8Array([9]));
-		expect(Array.from((await within(pending, "pending")).value ?? [])).toEqual([
-			9,
-		]);
+		expect(Array.from((await pending).value ?? [])).toEqual([9]);
 	});
 
 	it("errors the stream with the owner's mapping for an error-code result", async () => {
@@ -161,12 +166,10 @@ describe("direct native readable (fix B)", () => {
 		const reader = __TESTING__
 			.createNativeByteReadableForTests(o.owner)
 			.getReader();
-		const pending = reader.read();
+		const pending = readWithTimeout(reader, READ_MS, "pending");
 		await tick();
 		h.settle("E_STREAM_RESET");
-		await expect(within(pending, "pending")).rejects.toThrow(
-			"mapped:E_STREAM_RESET",
-		);
+		await expect(pending).rejects.toThrow("mapped:E_STREAM_RESET");
 		expect(o.events).toEqual(["error:E_STREAM_RESET"]);
 	});
 
@@ -176,10 +179,10 @@ describe("direct native readable (fix B)", () => {
 		const reader = __TESTING__
 			.createNativeByteReadableForTests(o.owner)
 			.getReader();
-		const pending = reader.read();
+		const pending = readWithTimeout(reader, READ_MS, "pending");
 		await tick();
 		h.settle(new Error("boom"));
-		await expect(within(pending, "pending")).rejects.toThrow("mapped:boom");
+		await expect(pending).rejects.toThrow("mapped:boom");
 	});
 
 	it("settles a waiting read with a close when the owner releases mid-read", async () => {
@@ -188,13 +191,13 @@ describe("direct native readable (fix B)", () => {
 		const reader = __TESTING__
 			.createNativeByteReadableForTests(o.owner)
 			.getReader();
-		const pending = reader.read();
+		const pending = readWithTimeout(reader, READ_MS, "pending");
 		await tick();
 		o.release();
 		h.settle(new Uint8Array([1]));
 		// What the next pull would have done: the reader is answered, with
 		// no bytes from the released handle and no owner event.
-		expect((await within(pending, "pending")).done).toBe(true);
+		expect((await pending).done).toBe(true);
 		expect(o.events).toEqual([]);
 	});
 
@@ -204,10 +207,10 @@ describe("direct native readable (fix B)", () => {
 		const reader = __TESTING__
 			.createNativeByteReadableForTests(o.owner)
 			.getReader();
-		const pending = reader.read();
+		const pending = readWithTimeout(reader, READ_MS, "pending");
 		await tick();
 		await within(reader.cancel("bye"), "reader.cancel('bye')");
-		expect((await within(pending, "pending")).done).toBe(true);
+		expect((await pending).done).toBe(true);
 		h.settle(new Uint8Array([1]));
 		await tick();
 		await tick();
@@ -220,7 +223,9 @@ describe("direct native readable (fix B)", () => {
 		const reader = __TESTING__
 			.createNativeByteReadableForTests(o.owner)
 			.getReader();
-		expect((await within(reader.read(), "reader.read()")).done).toBe(true);
+		expect((await readWithTimeout(reader, READ_MS, "reader.read()")).done).toBe(
+			true,
+		);
 	});
 
 	it("passes cancel to the owner with its reason", async () => {
@@ -240,23 +245,28 @@ describe("direct native readable (fix B)", () => {
 			readable as unknown as {
 				getReader(o: { mode: "byob" }): {
 					read(v: Uint8Array): Promise<{ value?: Uint8Array; done: boolean }>;
+					cancel(reason?: unknown): Promise<void>;
+					releaseLock(): void;
 				};
 			}
 		).getReader({ mode: "byob" });
-		const first = reader.read(new Uint8Array(2));
+		const first = readWithTimeout(reader, READ_MS, "first", new Uint8Array(2));
 		await tick();
 		h.settle(new Uint8Array([1, 2, 3]));
-		expect(Array.from((await within(first, "first")).value ?? [])).toEqual([
-			1, 2,
-		]);
-		const rest = await within(reader.read(new Uint8Array(8)), "byob read rest");
+		expect(Array.from((await first).value ?? [])).toEqual([1, 2]);
+		const rest = await readWithTimeout(
+			reader,
+			READ_MS,
+			"byob read rest",
+			new Uint8Array(8),
+		);
 		expect(Array.from(rest.value ?? [])).toEqual([3]);
 		expect(h.reads).toBe(1);
 		// EOF must settle a BYOB read that is already waiting.
-		const end = reader.read(new Uint8Array(4));
+		const end = readWithTimeout(reader, READ_MS, "end", new Uint8Array(4));
 		await tick();
 		h.settle(null);
-		expect((await within(end, "end")).done).toBe(true);
+		expect((await end).done).toBe(true);
 	});
 });
 
@@ -394,7 +404,7 @@ describe("read group pump (fix A)", () => {
 		await tick();
 		expect(f.feeds).toEqual([]);
 		expect(g.parked).toBe(false);
-		const pending = r.read();
+		const pending = readWithTimeout(r, READ_MS, "pending");
 		await tick();
 		const key = f.feeds[0]?.[1] as number;
 		expect(f.feeds).toEqual([[7, key, 0]]);
@@ -402,7 +412,7 @@ describe("read group pump (fix A)", () => {
 		expect(g.prepares).toEqual([[key, 1]]);
 		expect(g.parked).toBe(true);
 		g.push(key, null);
-		expect((await within(pending, "pending")).done).toBe(true);
+		expect((await pending).done).toBe(true);
 	});
 
 	it("demultiplexes one crossing's entries into each stream, in order", async () => {
@@ -414,9 +424,9 @@ describe("read group pump (fix A)", () => {
 		const ob = ownerFor({ read: async () => null });
 		const ra = pump.attach(a.handle, oa.owner).getReader();
 		const rb = pump.attach(b.handle, ob.owner).getReader();
-		const pa = ra.read();
+		const pa = readWithTimeout(ra, READ_MS, "pa");
 		await tick();
-		const pb = rb.read();
+		const pb = readWithTimeout(rb, READ_MS, "pb");
 		await tick();
 		expect(a.feeds[0]?.[0]).toBe(7);
 		const ka = a.feeds[0]?.[1] as number;
@@ -430,15 +440,15 @@ describe("read group pump (fix A)", () => {
 			ka,
 			new Uint8Array([3]),
 		);
-		expect(Array.from((await within(pa, "pa")).value ?? [])).toEqual([1]);
-		expect(Array.from((await within(pb, "pb")).value ?? [])).toEqual([2, 2]);
+		expect(Array.from((await pa).value ?? [])).toEqual([1]);
+		expect(Array.from((await pb).value ?? [])).toEqual([2, 2]);
 		// The second chunk for a is queued in its stream, not lost.
 		expect(
-			Array.from((await within(ra.read(), "ra.read()")).value ?? []),
+			Array.from((await readWithTimeout(ra, READ_MS, "ra.read()")).value ?? []),
 		).toEqual([3]);
 		g.push(ka, null, kb, null);
-		expect((await within(ra.read(), "ra.read()")).done).toBe(true);
-		expect((await within(rb.read(), "rb.read()")).done).toBe(true);
+		expect((await readWithTimeout(ra, READ_MS, "ra.read()")).done).toBe(true);
+		expect((await readWithTimeout(rb, READ_MS, "rb.read()")).done).toBe(true);
 		expect(oa.events).toEqual(["bytes:1", "bytes:1", "end"]);
 		expect(ob.events).toEqual(["bytes:2", "end"]);
 		await tick();
@@ -457,18 +467,18 @@ describe("read group pump (fix A)", () => {
 		const rb = pump
 			.attach(b.handle, ownerFor({ read: async () => null }).owner)
 			.getReader();
-		const pa = ra.read();
+		const pa = readWithTimeout(ra, READ_MS, "pa");
 		await tick();
-		const pb = rb.read();
+		const pb = readWithTimeout(rb, READ_MS, "pb");
 		await tick();
 		const ka = a.feeds[0]?.[1] as number;
 		const kb = b.feeds[0]?.[1] as number;
 		g.push(ka, new Uint8Array(3), kb, new Uint8Array(5), ka, null);
-		await within(pa, "pa");
-		await within(pb, "pb");
+		await pa;
+		await pb;
 		g.push(kb, null);
-		await within(ra.read(), "ra.read()");
-		await within(rb.read(), "rb.read()");
+		await readWithTimeout(ra, READ_MS, "ra.read()");
+		await readWithTimeout(rb, READ_MS, "rb.read()");
 		expect(__TESTING__.readGroupDiagnosticsSnapshotForTests()).toEqual({
 			crossings: 2,
 			entries: 4,
@@ -489,33 +499,33 @@ describe("read group pump (fix A)", () => {
 		const f = feedable();
 		const o = ownerFor({ read: async () => null });
 		const r = pump.attach(f.handle, o.owner).getReader();
-		const first = r.read();
+		const first = readWithTimeout(r, READ_MS, "first");
 		await tick();
 		const key = f.feeds[0]?.[1] as number;
 		expect(g.prepares).toEqual([[key, 1]]);
 		// The read is answered; with no further read outstanding the consumer
 		// is stalled and the feeder gets no more credit, however long it waits.
 		g.push(key, new Uint8Array(400));
-		expect((await within(first, "first")).value?.byteLength).toBe(400);
+		expect((await first).value?.byteLength).toBe(400);
 		await tick();
 		await tick();
 		expect(g.grants).toEqual([]);
 		expect(pump.heldBytes()).toBe(0);
 		// The next read is the next grant: back up to one read's credit
 		// (1 - 400 + 400).
-		const second = r.read();
+		const second = readWithTimeout(r, READ_MS, "second");
 		await tick();
 		expect(g.grants).toEqual([[key, 400]]);
 		g.push(key, new Uint8Array(100));
-		await within(second, "second");
-		const third = r.read();
+		await second;
+		const third = readWithTimeout(r, READ_MS, "third");
 		await tick();
 		expect(g.grants).toEqual([
 			[key, 400],
 			[key, 100],
 		]);
 		g.push(key, null);
-		expect((await within(third, "third")).done).toBe(true);
+		expect((await third).done).toBe(true);
 	});
 
 	it("detaches an attached-but-never-read stream when its owner releases it (C-B1)", async () => {
@@ -532,8 +542,13 @@ describe("read group pump (fix A)", () => {
 		expect(g.cancels).toEqual([]);
 		// The readable is settled, not left hanging.
 		expect(
-			(await within(readable.getReader().read(), "readable.getReader().read()"))
-				.done,
+			(
+				await readWithTimeout(
+					readable.getReader(),
+					READ_MS,
+					"readable.getReader().read()",
+				)
+			).done,
 		).toBe(true);
 	});
 
@@ -544,23 +559,24 @@ describe("read group pump (fix A)", () => {
 		const ra = pump
 			.attach(a.handle, ownerFor({ read: async () => null }).owner)
 			.getReader();
-		const pa = ra.read();
+		const pa = readWithTimeout(ra, READ_MS, "pa");
 		await tick();
 		expect(a.feeds[0]?.[1]).toBe(1);
 		// A cancel detaches the sink, but its native feeder has not resolved.
 		await within(ra.cancel("stop"), "ra.cancel('stop')");
-		await within(pa, "pa");
+		await pa;
 		const b = feedable();
 		pump.setNextKeyForTests(0xffff_ffff);
-		void pump
-			.attach(b.handle, ownerFor({ read: async () => null }).owner)
-			.getReader()
-			.read();
+		void abandonedRead(
+			pump
+				.attach(b.handle, ownerFor({ read: async () => null }).owner)
+				.getReader(),
+		);
 		const c = feedable();
 		const rc = pump
 			.attach(c.handle, ownerFor({ read: async () => null }).owner)
 			.getReader();
-		void rc.read();
+		void abandonedRead(rc);
 		await tick();
 		expect(b.feeds[0]?.[1]).toBe(0xffff_ffff);
 		// Wrapped past 0, and past key 1 whose feeder is still running.
@@ -570,10 +586,11 @@ describe("read group pump (fix A)", () => {
 		await tick();
 		pump.setNextKeyForTests(1);
 		const d = feedable();
-		void pump
-			.attach(d.handle, ownerFor({ read: async () => null }).owner)
-			.getReader()
-			.read();
+		void abandonedRead(
+			pump
+				.attach(d.handle, ownerFor({ read: async () => null }).owner)
+				.getReader(),
+		);
 		await tick();
 		expect(d.feeds[0]?.[1]).toBe(1);
 	});
@@ -586,7 +603,7 @@ describe("read group pump (fix A)", () => {
 		const r = pump
 			.attach(f.handle, ownerFor({ read: async () => null }).owner)
 			.getReader();
-		await expect(within(r.read(), "r.read()")).rejects.toThrow(
+		await expect(readWithTimeout(r, READ_MS, "r.read()")).rejects.toThrow(
 			"mapped:E_INVALID_ARGUMENT",
 		);
 		expect(f.feeds).toEqual([]);
@@ -602,15 +619,15 @@ describe("read group pump (fix A)", () => {
 		const ob = ownerFor({ read: async () => null });
 		const ra = pump.attach(a.handle, oa.owner).getReader();
 		const rb = pump.attach(b.handle, ob.owner).getReader();
-		const pa = ra.read();
+		const pa = readWithTimeout(ra, READ_MS, "pa");
 		await tick();
-		const pb = rb.read();
+		const pb = readWithTimeout(rb, READ_MS, "pb");
 		await tick();
 		const ka = a.feeds[0]?.[1] as number;
 		const kb = b.feeds[0]?.[1] as number;
 		g.push(ka, "E_STREAM_RESET", kb, new Uint8Array([5]));
-		await expect(within(pa, "pa")).rejects.toThrow("mapped:E_STREAM_RESET");
-		expect(Array.from((await within(pb, "pb")).value ?? [])).toEqual([5]);
+		await expect(pa).rejects.toThrow("mapped:E_STREAM_RESET");
+		expect(Array.from((await pb).value ?? [])).toEqual([5]);
 		expect(oa.events).toEqual(["error:E_STREAM_RESET"]);
 	});
 
@@ -626,16 +643,16 @@ describe("read group pump (fix A)", () => {
 		const ob = ownerFor({ read: async () => null });
 		const ra = pump.attach(a.handle, oa.owner).getReader();
 		const rb = pump.attach(b.handle, ob.owner).getReader();
-		const pa = ra.read();
+		const pa = readWithTimeout(ra, READ_MS, "pa");
 		await tick();
-		const pb = rb.read();
+		const pb = readWithTimeout(rb, READ_MS, "pb");
 		await tick();
 		const ka = a.feeds[0]?.[1] as number;
 		const kb = b.feeds[0]?.[1] as number;
 		g.push(ka, new Uint8Array([1]), kb, new Uint8Array([2]));
-		await expect(within(pa, "pa")).rejects.toThrow("mapped:app hook threw");
+		await expect(pa).rejects.toThrow("mapped:app hook threw");
 		// The rest of the batch still landed on the other stream.
-		expect(Array.from((await within(pb, "pb")).value ?? [])).toEqual([2]);
+		expect(Array.from((await pb).value ?? [])).toEqual([2]);
 		// The failed stream's still-running feeder is told to stop (r2 N7b).
 		expect(g.cancels).toEqual([ka]);
 	});
@@ -646,11 +663,11 @@ describe("read group pump (fix A)", () => {
 		const f = feedable();
 		const o = ownerFor({ read: async () => null });
 		const r = pump.attach(f.handle, o.owner).getReader();
-		const pending = r.read();
+		const pending = readWithTimeout(r, READ_MS, "pending");
 		await tick();
 		const key = f.feeds[0]?.[1] as number;
 		await within(r.cancel("stop"), "r.cancel('stop')");
-		expect((await within(pending, "pending")).done).toBe(true);
+		expect((await pending).done).toBe(true);
 		expect(g.cancels).toEqual([key]);
 		expect(o.events).toEqual(["cancel:stop"]);
 		g.push(key, new Uint8Array([1]));
@@ -679,12 +696,12 @@ describe("read group pump (fix A)", () => {
 		const f = feedable();
 		const o = ownerFor({ read: async () => null });
 		const r = pump.attach(f.handle, o.owner).getReader();
-		const pending = r.read();
+		const pending = readWithTimeout(r, READ_MS, "pending");
 		await tick();
 		const key = f.feeds[0]?.[1] as number;
 		o.release();
 		g.push(key, new Uint8Array([1]));
-		expect((await within(pending, "pending")).done).toBe(true);
+		expect((await pending).done).toBe(true);
 		// The feeder was still running, so it is told to stop.
 		expect(g.cancels).toEqual([key]);
 		expect(o.events).toEqual([]);
@@ -702,7 +719,11 @@ describe("read group pump (fix A)", () => {
 				const f = feedable();
 				const o = ownerFor({ read: async () => null });
 				const r = pump.attach(f.handle, o.owner).getReader();
-				return { f, o, pending: r.read() };
+				return {
+					f,
+					o,
+					pending: readWithTimeout(r, READ_MS, "released read"),
+				};
 			});
 			await tick();
 			// Every feeder has ended natively (so a release sends no cancel)...
@@ -740,7 +761,7 @@ describe("read group pump (fix A)", () => {
 			const f = feedable();
 			const o = ownerFor({ read: async () => null });
 			const r = pump.attach(f.handle, o.owner).getReader();
-			const pending = r.read();
+			const pending = readWithTimeout(r, READ_MS, "pending");
 			await tick();
 			const key = f.feeds[0]?.[1] as number;
 			g.order.length = 0;
@@ -766,13 +787,13 @@ describe("read group pump (fix A)", () => {
 		const f = feedable();
 		const o = ownerFor({ read: async () => null });
 		const r = pump.attach(f.handle, o.owner).getReader();
-		const pending = r.read();
+		const pending = readWithTimeout(r, READ_MS, "pending");
 		await tick();
 		// The native feeder ended (its terminal entry still in flight).
 		f.finish(null);
 		await tick();
 		o.release();
-		expect((await within(pending, "pending")).done).toBe(true);
+		expect((await pending).done).toBe(true);
 		// Only running feeders are cancelled: the key may be reused.
 		expect(g.cancels).toEqual([]);
 		expect(pump.size).toBe(0);
@@ -784,7 +805,7 @@ describe("read group pump (fix A)", () => {
 		const f = feedable();
 		const o = ownerFor({ read: async () => null });
 		const r = pump.attach(f.handle, o.owner).getReader();
-		const pending = r.read();
+		const pending = readWithTimeout(r, READ_MS, "pending");
 		await tick();
 		const key = f.feeds[0]?.[1] as number;
 		o.release();
@@ -792,7 +813,7 @@ describe("read group pump (fix A)", () => {
 		// once; disposal then aborts its native read (the feeder's last
 		// entry), which is dropped.
 		g.push(key, "E_STREAM_RESET");
-		expect((await within(pending, "pending")).done).toBe(true);
+		expect((await pending).done).toBe(true);
 		expect(g.cancels).toEqual([key]);
 		expect(o.events).toEqual([]);
 		expect(pump.size).toBe(0);
@@ -805,7 +826,7 @@ describe("read group pump (fix A)", () => {
 		const o = ownerFor({ read: async () => null });
 		const r = pump.attach(f.handle, o.owner).getReader();
 		o.release();
-		expect((await within(r.read(), "r.read()")).done).toBe(true);
+		expect((await readWithTimeout(r, READ_MS, "r.read()")).done).toBe(true);
 		expect(f.feeds).toEqual([]);
 	});
 
@@ -815,12 +836,10 @@ describe("read group pump (fix A)", () => {
 		const f = feedable();
 		const o = ownerFor({ read: async () => null });
 		const r = pump.attach(f.handle, o.owner).getReader();
-		const pending = r.read();
+		const pending = readWithTimeout(r, READ_MS, "pending");
 		await tick();
 		f.finish("E_INVALID_ARGUMENT: unknown read group");
-		await expect(within(pending, "pending")).rejects.toThrow(
-			"mapped:E_INVALID_ARGUMENT",
-		);
+		await expect(pending).rejects.toThrow("mapped:E_INVALID_ARGUMENT");
 	});
 
 	it("stops pumping (wakes the pending next) when its last feeder ends", async () => {
@@ -829,12 +848,12 @@ describe("read group pump (fix A)", () => {
 		const f = feedable();
 		const o = ownerFor({ read: async () => null });
 		const r = pump.attach(f.handle, o.owner).getReader();
-		const pending = r.read();
+		const pending = readWithTimeout(r, READ_MS, "pending");
 		await tick();
 		const key = f.feeds[0]?.[1] as number;
 		expect(g.parked).toBe(true);
 		g.push(key, null);
-		expect((await within(pending, "pending")).done).toBe(true);
+		expect((await pending).done).toBe(true);
 		await tick();
 		await tick();
 		expect(g.wakes).toBe(1);
@@ -847,12 +866,10 @@ describe("read group pump (fix A)", () => {
 		const h = scriptedHandle();
 		const o = ownerFor(h.handle);
 		const r = pump.attach(h.handle as never, o.owner).getReader();
-		const pending = r.read();
+		const pending = readWithTimeout(r, READ_MS, "pending");
 		await tick();
 		h.settle(new Uint8Array([4]));
-		expect(Array.from((await within(pending, "pending")).value ?? [])).toEqual([
-			4,
-		]);
+		expect(Array.from((await pending).value ?? [])).toEqual([4]);
 		expect(pump.size).toBe(0);
 	});
 });
