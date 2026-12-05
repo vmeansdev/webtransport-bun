@@ -23,25 +23,45 @@ env:
   GLIBC_FLOOR: "2.28"
 
 jobs:
+  plan:
+    # `jobs.<id>.if` cannot read `matrix`, so the only_target filter is applied
+    # here and the build matrix is fed from this job's output.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - id: matrix
+        env:
+          ONLY_TARGET: ${{ inputs.only_target }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/all.json" <<'JSON'
+          [
+            {
+              "os": "ubuntu-24.04",
+              "target": "linux-x64",
+              "rust_target": "",
+              "container": "quay.io/pypa/manylinux_2_28_x86_64@sha256:d9d8d09287b28dfe379b4398704f96753344924da416bbabacbdbf953993a05a"
+            },
+            { "os": "macos-latest", "target": "darwin-arm64", "rust_target": "", "container": "" },
+            { "os": "macos-latest", "target": "darwin-x64", "rust_target": "x86_64-apple-darwin", "container": "" },
+            { "os": "windows-latest", "target": "win32-x64-msvc", "rust_target": "x86_64-pc-windows-msvc", "container": "" }
+          ]
+          JSON
+          matrix="$(jq -c --arg only "$ONLY_TARGET" '[.[] | select($only == "" or .target == $only)]' "$RUNNER_TEMP/all.json")"
+          if [ "$(jq length <<<"$matrix")" -eq 0 ]; then
+            echo "::error::only_target '$ONLY_TARGET' matches no prebuild target"
+            exit 1
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
     strategy:
       matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux-x64
-            rust_target: ""
-            # manylinux_2_28 (AlmaLinux 8, glibc 2.28), pinned by digest.
-            container: quay.io/pypa/manylinux_2_28_x86_64@sha256:d9d8d09287b28dfe379b4398704f96753344924da416bbabacbdbf953993a05a
-          - os: macos-latest
-            target: darwin-arm64
-            rust_target: ""
-          - os: macos-latest
-            target: darwin-x64
-            rust_target: x86_64-apple-darwin
-          - os: windows-latest
-            target: win32-x64-msvc
-            rust_target: x86_64-pc-windows-msvc
-    if: inputs.only_target == '' || inputs.only_target == matrix.target
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     container: ${{ matrix.container }}
     timeout-minutes: 45
