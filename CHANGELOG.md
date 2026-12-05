@@ -566,6 +566,10 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native session reports the peer's close code and reason when the peer
+  closes its QUIC connection right behind the close capsule, as Firefox does.
+  The connection close could be reported first and the session then ended with
+  the transport's code, `256`, and no reason.
 - The W3C facade's `datagrams.maxDatagramSize` reports the configured
   `limits.maxDatagramSize` (lowered to the QUIC path maximum) instead of the
   raw path maximum, which read 1413 on loopback against a 1200 default and
