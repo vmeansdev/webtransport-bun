@@ -1090,6 +1090,24 @@ describe("TLS contract (P0.3)", () => {
 			await expect(server.removeSniCert("bad name")).rejects.toThrow(
 				/E_INVALID_ARGUMENT: .*invalid serverName: bad name/,
 			);
+			// Names that could never match a handshake are refused too.
+			for (const [bad, detail] of [
+				[
+					"127.0.0.1",
+					/serverName must be a DNS name, not an IP address: 127\.0\.0\.1/,
+				],
+				["a.123", /serverName must be a DNS name, not an IP address: a\.123/],
+				["-a.example", /invalid serverName: -a\.example/],
+				["a..example", /invalid serverName: a\.\.example/],
+				[`${"a".repeat(64)}.example`, /invalid serverName: a{64}\.example/],
+			] as const) {
+				await expect(server.upsertSniCert(entry(bad))).rejects.toThrow(
+					new RegExp(`E_INVALID_ARGUMENT: .*${detail.source}`),
+				);
+				await expect(server.removeSniCert(bad)).rejects.toThrow(
+					new RegExp(`E_INVALID_ARGUMENT: .*${detail.source}`),
+				);
+			}
 			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
 		} finally {
 			await server.close();

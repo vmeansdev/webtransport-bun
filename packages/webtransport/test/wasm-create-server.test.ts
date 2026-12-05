@@ -855,6 +855,14 @@ describe("wasm createServer plug-and-play", () => {
 				["*", /wildcard serverName must start with/],
 				["*.com", /wildcard serverName must include at least two labels/],
 				["a.*.x", /wildcard serverName must start with/],
+				[
+					"127.0.0.1",
+					/serverName must be a DNS name, not an IP address: 127\.0\.0\.1/,
+				],
+				["a.123", /serverName must be a DNS name, not an IP address: a\.123/],
+				["-a.example", /invalid serverName: -a\.example/],
+				["a..example", /invalid serverName: a\.\.example/],
+				[`${"a".repeat(64)}.example`, /invalid serverName: a{64}\.example/],
 			] as const) {
 				await expect(server.upsertSniCert(entry(bad))).rejects.toMatchObject({
 					code: "E_INVALID_ARGUMENT",
