@@ -533,9 +533,9 @@ describe("wasm createServer plug-and-play", () => {
 				const update = (payload: object) =>
 					server.updateTls(payload as never).catch((e: unknown) => e);
 				const codeOf = (err: unknown) => (err as { code?: string }).code;
-				expect(
-					codeOf(await update({ certPem: "junk", keyPem: "junk" })),
-				).toBe("E_TLS");
+				expect(codeOf(await update({ certPem: "junk", keyPem: "junk" }))).toBe(
+					"E_TLS",
+				);
 				expect(codeOf(await update({ certPem: gen.certPem }))).toBe(
 					"E_INVALID_ARGUMENT",
 				);

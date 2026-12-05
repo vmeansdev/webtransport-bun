@@ -98,7 +98,7 @@ describe("webtransport package exports", () => {
 		expect(typeof server.close).toBe("function");
 	});
 
-	it("createServer rejects unsupported tls.caPem with E_TLS", () => {
+	it("createServer rejects unsupported tls.caPem with E_UNSUPPORTED_ARGUMENT", () => {
 		expect(() =>
 			createServer({
 				port: 4434,
@@ -109,7 +109,7 @@ describe("webtransport package exports", () => {
 				},
 				onSession: () => {},
 			}),
-		).toThrow(/E_TLS/);
+		).toThrow(/E_UNSUPPORTED_ARGUMENT/);
 	});
 
 	it("createServer fails fast when startup cannot bind endpoint", async () => {
