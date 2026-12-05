@@ -75,4 +75,19 @@ bun run test:load-profiles-addon
 echo "[ci-local] interop (fresh process x${WEBTRANSPORT_COLD_LOOP_COUNT:-10})"
 bun run test:interop
 
+# The WASM engine is a separate crate and a separate server: none of the steps
+# above build or exercise it, and only a real browser catches wire behaviour
+# our own client tolerates.
+echo "[ci-local] wasm crate tests"
+cargo +"$RUST_TOOLCHAIN" test --manifest-path crates/wasm/Cargo.toml
+
+echo "[ci-local] wasm suite (builds pkg + dist)"
+WEBTRANSPORT_REQUIRE_WASM=1 bun run test:wasm
+
+echo "[ci-local] wasm native interop"
+WEBTRANSPORT_REQUIRE_WASM=1 bun run test:wasm:interop
+
+echo "[ci-local] interop (Chromium -> wasm server)"
+bun run test:interop:wasm-server
+
 echo "[ci-local] completed"

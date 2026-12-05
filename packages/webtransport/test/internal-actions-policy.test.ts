@@ -354,6 +354,20 @@ describe("GitHub Actions release policy", () => {
 		);
 	});
 
+	it("runs the WASM engine and its Chromium interop in local CI", () => {
+		for (const step of [
+			'cargo +"$RUST_TOOLCHAIN" test --manifest-path crates/wasm/Cargo.toml',
+			"WEBTRANSPORT_REQUIRE_WASM=1 bun run test:wasm",
+			"WEBTRANSPORT_REQUIRE_WASM=1 bun run test:wasm:interop",
+			"bun run test:interop:wasm-server",
+		]) {
+			expect(LOCAL_CI_SCRIPT).toContain(step);
+		}
+		expect(ROOT_PACKAGE_JSON.scripts?.["test:interop:wasm-server"]).toContain(
+			"playwright test -c playwright.wasm.config.ts",
+		);
+	});
+
 	it("makes the documented native build resolve the exact release Rust toolchain", () => {
 		expect(ROOT_PACKAGE_JSON.scripts?.["build:native"]).toBe(
 			"bun scripts/build-native.ts",
