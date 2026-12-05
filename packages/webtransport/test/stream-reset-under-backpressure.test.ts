@@ -57,10 +57,16 @@ async function settles(
 	check: () => boolean,
 	label: string,
 	ms = WAIT_MS,
+	detail: () => unknown = () => undefined,
 ): Promise<void> {
 	const deadline = Date.now() + ms;
 	while (!check()) {
-		if (Date.now() > deadline) throw new Error(`timed out: ${label}`);
+		if (Date.now() > deadline) {
+			const state = detail();
+			throw new Error(
+				`timed out: ${label}${state === undefined ? "" : ` (${JSON.stringify(state)})`}`,
+			);
+		}
 		await Bun.sleep(25);
 	}
 }
@@ -171,9 +177,22 @@ describe("write deadline and reset under backpressure", () => {
 
 			reader.releaseLock();
 			await second.value.writable.close().catch(() => {});
+			// Seen stuck once on Windows CI and never locally: report what the
+			// server still holds, so the next occurrence says which stream it is.
 			await settles(
 				() => server.metricsSnapshot().streamsActive === 0,
 				"all server streams released",
+				WAIT_MS,
+				() => {
+					const m = server.metricsSnapshot();
+					return {
+						streamsActive: m.streamsActive,
+						sessionsActive: m.sessionsActive,
+						queuedBytesGlobal: m.queuedBytesGlobal,
+						stalledDestroyed: result.destroyed,
+						siblingWritten: result.siblingWritten,
+					};
+				},
 			);
 			await settles(
 				() => server.metricsSnapshot().queuedBytesGlobal === 0,
