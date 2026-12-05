@@ -1042,4 +1042,101 @@ describe("operational alert examples", () => {
 			expect(runbook).toContain(`<a id="${anchor}"></a>`);
 		}
 	});
+
+	it("ship one alert set in the rules file and the OPERATIONS.md table", () => {
+		const parsed = Bun.YAML.parse(
+			readFileSync(join(PROJECT_ROOT, "ops", "prometheus-alerts.yml"), "utf8"),
+		) as {
+			groups?: Array<{
+				rules?: Array<{
+					alert?: string;
+					expr?: string;
+					for?: string;
+					labels?: { severity?: string };
+				}>;
+			}>;
+		};
+		const squash = (v: string | undefined) =>
+			(v ?? "").replace(/\s+/g, " ").trim();
+		const yml = new Map(
+			(parsed.groups ?? [])
+				.flatMap((group) => group.rules ?? [])
+				.map((rule) => [
+					rule.alert ?? "",
+					{
+						expr: squash(rule.expr),
+						for: rule.for ?? "",
+						severity: rule.labels?.severity ?? "",
+					},
+				]),
+		);
+
+		const operations = readFileSync(
+			join(PROJECT_ROOT, "docs", "OPERATIONS.md"),
+			"utf8",
+		);
+		const section = operations
+			.split("## Alert rules and paging thresholds")[1]
+			?.split(/\n## /)[0];
+		expect(section).toBeTruthy();
+		const doc = new Map<
+			string,
+			{ expr: string; for: string; severity: string }
+		>();
+		for (const line of (section ?? "").split("\n")) {
+			const cells = line
+				.split(/\s\|\s/)
+				.map((c) => c.replace(/^\||\|$/g, "").trim());
+			const name = /^`(WebTransport\w+)`$/.exec(cells[0] ?? "")?.[1];
+			if (!name) continue;
+			doc.set(name, {
+				expr: squash((cells[1] ?? "").replace(/^`|`$/g, "")),
+				for: cells[2] ?? "",
+				severity: cells[3] ?? "",
+			});
+		}
+
+		expect([...doc.keys()].sort()).toEqual([...yml.keys()].sort());
+		for (const [name, rule] of yml) {
+			expect(doc.get(name), name).toEqual(rule);
+		}
+
+		const queue = yml.get("WebTransportQueuePressureHigh");
+		const forty = Math.ceil(0.4 * 512 * 1024 * 1024);
+		expect(forty).toBe(214748365);
+		expect(queue?.expr).toContain(`> ${forty}`);
+	});
+
+	it("use the server_id label that the metrics documentation shows", () => {
+		const yaml = readFileSync(
+			join(PROJECT_ROOT, "ops", "prometheus-alerts.yml"),
+			"utf8",
+		);
+		const metrics = readFileSync(
+			join(PROJECT_ROOT, "docs", "METRICS.md"),
+			"utf8",
+		);
+		const used = new Set<string>();
+		for (const m of yaml.matchAll(/\b(?:by|on) \(([^)]*)\)/g)) {
+			for (const label of (m[1] ?? "").split(",")) used.add(label.trim());
+		}
+		used.delete("le");
+		for (const label of used) {
+			if (label === "service") continue; // application-owned series
+			expect(metrics.includes(`{ ${label}: "main" }`), label).toBe(true);
+		}
+		expect(metrics.includes("serverId")).toBe(false);
+		const jsdoc = readFileSync(
+			join(PROJECT_ROOT, "packages", "webtransport", "src", "index.ts"),
+			"utf8",
+		);
+		expect(jsdoc).toContain(
+			'metricsToPrometheus(snapshot, { server_id: "main" })',
+		);
+		expect(
+			/metricsToPrometheus\([^)]*serverId/.test(
+				readFileSync(join(PROJECT_ROOT, "docs", "OPERATIONS.md"), "utf8"),
+			),
+		).toBe(false);
+	});
 });

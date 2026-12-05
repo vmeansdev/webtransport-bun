@@ -1477,7 +1477,7 @@ function sanitizePromLabelName(k: string): string {
  * @example
  * ```ts
  * const snapshot = server.metricsSnapshot();
- * const text = metricsToPrometheus(snapshot, { serverId: "main" });
+ * const text = metricsToPrometheus(snapshot, { server_id: "main" });
  * response.end(text); // Content-Type: text/plain; version=0.0.4
  * ```
  */

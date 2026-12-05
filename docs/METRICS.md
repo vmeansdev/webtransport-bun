@@ -7,8 +7,11 @@ All metrics are exposed via `server.metricsSnapshot()` and `session.metricsSnaps
 Use `metricsToPrometheus(snapshot, labels?)` to produce Prometheus exposition format. See `docs/OPERATIONS.md` for scrape setup.
 
 It emits exactly these series (prefix `webtransport_`, overridable with
-`WEBTRANSPORT_METRICS_PREFIX`; `labels` such as `{ serverId }` are added to
-every series). Snapshot fields not listed here are available from
+`WEBTRANSPORT_METRICS_PREFIX`; `labels` such as `{ server_id: "main" }` are added to
+every series). Label names are emitted exactly as given (no camelCase
+conversion), and the shipped alert rules in `ops/prometheus-alerts.yml`
+aggregate `by (server_id)`: use `server_id`, or those aggregations collapse
+every server into one group. Snapshot fields not listed here are available from
 `metricsSnapshot()` only.
 
 | Series | Type | Meaning |
