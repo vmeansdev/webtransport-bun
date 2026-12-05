@@ -2192,14 +2192,14 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
         Some(original_hash.as_str())
     );
 
-    // A malformed rotation payload fails closed with a stable E_TLS error and
-    // leaves the previous resolver state untouched.
+    // A malformed rotation payload fails closed with a stable
+    // E_INVALID_ARGUMENT error and leaves the previous resolver state untouched.
     let bad = server.update_tls_json("{not-json");
     let bad_result: serde_json::Value = serde_json::from_str(&bad).expect("bad result json");
     assert!(bad_result["error"]
         .as_str()
         .expect("error string")
-        .contains("E_TLS"));
+        .starts_with("E_INVALID_ARGUMENT:"));
 
     // Rotating the default cert returns the new pin hash, and it must differ
     // from the original so pin clients can detect the change.
@@ -2352,10 +2352,19 @@ fn update_tls_upserts_and_removes_sni_entries_without_replacing_the_map() {
         serde_json::json!({ "sniRemove": "b.example" }),
         serde_json::json!({ "sniRemove": [1] }),
         serde_json::json!({ "sniUpsert": [{ "serverName": "", "certPem": a.cert_pem, "keyPem": a.key_pem }] }),
+        serde_json::json!({ "unknownSniPolicy": "bogus" }),
+        serde_json::json!({ "certPem": a.cert_pem }),
+        serde_json::json!({ "keyPem": a.key_pem }),
     ] {
         let res: serde_json::Value =
             serde_json::from_str(&server.update_tls_json(&bad.to_string())).expect("bad result");
-        assert!(res["error"].as_str().expect("error").contains("E_TLS"));
+        assert!(
+            res["error"]
+                .as_str()
+                .expect("error")
+                .starts_with("E_INVALID_ARGUMENT:"),
+            "{res}"
+        );
     }
     assert_eq!(sni_names(&server), vec!["b.example"]);
 }
@@ -2401,7 +2410,10 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     .to_string();
     let res: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&payload)).expect("overflow result");
-    assert!(res["error"].as_str().expect("error").contains("E_TLS"));
+    assert!(res["error"]
+        .as_str()
+        .expect("error")
+        .starts_with("E_INVALID_ARGUMENT:"));
 
     // Replacing an existing name stays at the cap and is allowed.
     let payload = serde_json::json!({
@@ -2444,7 +2456,10 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         &server.update_tls_json(&serde_json::json!({ "sni": over }).to_string()),
     )
     .expect("over result");
-    assert!(res["error"].as_str().expect("error").contains("E_TLS"));
+    assert!(res["error"]
+        .as_str()
+        .expect("error")
+        .starts_with("E_INVALID_ARGUMENT:"));
 }
 
 #[test]
@@ -2463,7 +2478,7 @@ fn tls_snapshot_json_on_client_endpoint_has_no_live_resolver() {
     assert!(update_result["error"]
         .as_str()
         .expect("error string")
-        .contains("E_TLS"));
+        .starts_with("E_UNSUPPORTED_ARGUMENT:"));
 }
 
 #[test]
@@ -6215,19 +6230,19 @@ fn parse_sni_entries_rejects_batches_missing_required_fields() {
     let missing_name = serde_json::json!([{ "certPem": gen.cert_pem, "keyPem": gen.key_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_name)).unwrap_err(),
-        "E_TLS: sni.serverName missing"
+        "E_INVALID_ARGUMENT: sni.serverName missing"
     );
 
     let missing_cert = serde_json::json!([{ "serverName": "a.test", "keyPem": gen.key_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_cert)).unwrap_err(),
-        "E_TLS: sni.certPem missing"
+        "E_INVALID_ARGUMENT: sni.certPem missing"
     );
 
     let missing_key = serde_json::json!([{ "serverName": "a.test", "certPem": gen.cert_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_key)).unwrap_err(),
-        "E_TLS: sni.keyPem missing"
+        "E_INVALID_ARGUMENT: sni.keyPem missing"
     );
 
     let ok = serde_json::json!([{

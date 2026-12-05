@@ -1,6 +1,9 @@
 import {
 	E_INTERNAL,
+	E_INVALID_ARGUMENT,
+	E_SESSION_CLOSED,
 	E_TLS,
+	E_UNSUPPORTED_ARGUMENT,
 	type ErrorCode,
 	WebTransportError,
 } from "./errors.js";
@@ -14,6 +17,26 @@ export type WasmClientTrust =
 	| { certHashesBase64: string; caPem?: never }
 	| { caPem: string; certHashesBase64?: never };
 
+const WASM_TLS_REFUSAL_CODES: readonly ErrorCode[] = [
+	E_TLS,
+	E_INVALID_ARGUMENT,
+	E_UNSUPPORTED_ARGUMENT,
+	E_SESSION_CLOSED,
+	E_INTERNAL,
+];
+
+/**
+ * The code a wasm TLS refusal carries as its `E_*:` message prefix, or
+ * `undefined` when it has none. The Rust side picks the code by cause:
+ * `E_TLS` for unusable certificate/key/CA material, `E_INVALID_ARGUMENT` for a
+ * malformed request, `E_UNSUPPORTED_ARGUMENT` when the endpoint cannot do it.
+ */
+export function wasmTlsRefusalCode(message: string): ErrorCode | undefined {
+	return WASM_TLS_REFUSAL_CODES.find(
+		(code) => message === code || message.startsWith(`${code}:`),
+	);
+}
+
 /**
  * Map a wasm client-construction failure onto the same error codes native
  * reports, so a bad `caPem` surfaces as E_TLS on both backends rather than as
@@ -21,7 +44,7 @@ export type WasmClientTrust =
  */
 function clientConstructionError(error: string | undefined): WebTransportError {
 	const message = error ?? "unknown error";
-	const code = message.startsWith("E_TLS") ? E_TLS : E_INTERNAL;
+	const code = wasmTlsRefusalCode(message) ?? E_INTERNAL;
 	return new WebTransportError(
 		code as ErrorCode,
 		message.startsWith("E_") ? message : `${code}: ${message}`,
@@ -985,7 +1008,8 @@ export class WasmEndpoint {
 		const fn = this.wasm.wt_update_tls;
 		if (typeof fn !== "function") {
 			return JSON.stringify({
-				error: "E_TLS: live TLS resolver unavailable on this endpoint",
+				error:
+					"E_UNSUPPORTED_ARGUMENT: live TLS resolver unavailable on this endpoint",
 			});
 		}
 		return fn.call(this.wasm, this.eid, configJson);

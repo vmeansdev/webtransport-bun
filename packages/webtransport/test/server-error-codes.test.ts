@@ -10,6 +10,7 @@ import {
 	E_INTERNAL,
 	E_INVALID_ARGUMENT,
 	E_TLS,
+	E_UNSUPPORTED_ARGUMENT,
 	type ErrorCode,
 	type ServerOptions,
 	WebTransportError,
@@ -93,9 +94,58 @@ describe("createServer synchronous failures carry their code", () => {
 		expectCode(err, E_TLS);
 	});
 
-	it("server tls.caPem is E_TLS", () => {
+	it("server tls.caPem is E_UNSUPPORTED_ARGUMENT", () => {
 		const err = syncError(() =>
 			server({ tls: { ...tls, caPem: cert.certPem } }),
+		);
+		expectCode(err, E_UNSUPPORTED_ARGUMENT);
+	});
+
+	it("an invalid SNI serverName is E_INVALID_ARGUMENT", () => {
+		const err = syncError(() =>
+			server({
+				tls: { ...tls, sni: [{ serverName: "*", ...tls }] },
+			}),
+		);
+		expectCode(err, E_INVALID_ARGUMENT);
+	});
+
+	it("a duplicate SNI serverName is E_INVALID_ARGUMENT", () => {
+		const err = syncError(() =>
+			server({
+				tls: {
+					...tls,
+					sni: [
+						{ serverName: "A.test", ...tls },
+						{ serverName: "a.test", ...tls },
+					],
+				},
+			}),
+		);
+		expectCode(err, E_INVALID_ARGUMENT);
+	});
+
+	it("SNI entries without an explicit default certificate are E_INVALID_ARGUMENT", () => {
+		const err = syncError(() =>
+			server({
+				tls: {
+					certPem: "",
+					keyPem: "",
+					sni: [{ serverName: "a.test", ...tls }],
+				},
+			}),
+		);
+		expectCode(err, E_INVALID_ARGUMENT);
+	});
+
+	it("unusable material inside an SNI entry stays E_TLS", () => {
+		const err = syncError(() =>
+			server({
+				tls: {
+					...tls,
+					sni: [{ serverName: "a.test", certPem: "junk", keyPem: "junk" }],
+				},
+			}),
 		);
 		expectCode(err, E_TLS);
 	});
@@ -170,12 +220,56 @@ describe("server TLS methods reject with their code", () => {
 		}
 	});
 
-	it("removeSniCert of an unknown name", async () => {
+	it("removeSniCert of an unknown name is E_INVALID_ARGUMENT", async () => {
 		const s = server();
 		try {
 			const err = await s.removeSniCert("nope.test").catch((e: unknown) => e);
 			expect(err).toBeInstanceOf(WebTransportError);
-			expect((err as WebTransportError).code).toBe(E_INTERNAL);
+			expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
+		} finally {
+			await s.close();
+		}
+	});
+
+	it("malformed SNI requests are E_INVALID_ARGUMENT", async () => {
+		const s = server();
+		try {
+			const entry = { serverName: "a.test", ...tls };
+			for (const op of [
+				() => s.upsertSniCert({ ...entry, serverName: "*" }),
+				() => s.removeSniCert("*"),
+				() => s.replaceSniCerts([entry, { ...entry, serverName: "A.test" }]),
+			]) {
+				const err = await op().catch((e: unknown) => e);
+				expect(err).toBeInstanceOf(WebTransportError);
+				expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
+			}
+		} finally {
+			await s.close();
+		}
+	});
+
+	it("SNI management without an explicit default certificate is E_INVALID_ARGUMENT", async () => {
+		const s = server({ tls: { certPem: "", keyPem: "" } });
+		try {
+			const err = await s
+				.upsertSniCert({ serverName: "a.test", ...tls })
+				.catch((e: unknown) => e);
+			expect(err).toBeInstanceOf(WebTransportError);
+			expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
+		} finally {
+			await s.close();
+		}
+	});
+
+	it("updateTls with tls.caPem is E_UNSUPPORTED_ARGUMENT", async () => {
+		const s = server();
+		try {
+			const err = await s
+				.updateTls({ ...tls, caPem: cert.certPem })
+				.catch((e: unknown) => e);
+			expect(err).toBeInstanceOf(WebTransportError);
+			expect((err as WebTransportError).code).toBe(E_UNSUPPORTED_ARGUMENT);
 		} finally {
 			await s.close();
 		}

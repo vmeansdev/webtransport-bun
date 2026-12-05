@@ -1443,14 +1443,14 @@ impl WtEndpoint {
     pub fn update_tls_json(&self, config_json: &str) -> String {
         let Some(resolver) = &self.tls_resolver else {
             return serde_json::json!({
-                "error": "E_TLS: live TLS resolver unavailable on this endpoint"
+                "error": "E_UNSUPPORTED_ARGUMENT: live TLS resolver unavailable on this endpoint"
             })
             .to_string();
         };
         let parsed: serde_json::Value = match serde_json::from_str(config_json) {
             Ok(v) => v,
             Err(e) => {
-                return serde_json::json!({ "error": format!("E_TLS: config json: {e}") })
+                return serde_json::json!({ "error": format!("E_INVALID_ARGUMENT: config json: {e}") })
                     .to_string()
             }
         };
@@ -1465,12 +1465,10 @@ impl WtEndpoint {
                 Err(e) => return serde_json::json!({ "error": e }).to_string(),
             },
             (None, None) => None,
-            _ => {
-                return serde_json::json!({
-                    "error": "E_TLS: certPem and keyPem must both be set or both omitted"
-                })
-                .to_string()
-            }
+            _ => return serde_json::json!({
+                "error": "E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted"
+            })
+            .to_string(),
         };
         let next_policy =
             if let Some(policy) = parsed.get("unknownSniPolicy").and_then(|v| v.as_str()) {
@@ -1489,7 +1487,7 @@ impl WtEndpoint {
             if mapped.len() > crate::server_tls::MAX_SNI_ENTRIES {
                 return serde_json::json!({
                     "error": format!(
-                        "E_TLS: sni map exceeds the {} entry cap",
+                        "E_INVALID_ARGUMENT: sni map exceeds the {} entry cap",
                         crate::server_tls::MAX_SNI_ENTRIES
                     )
                 })
@@ -1515,7 +1513,7 @@ impl WtEndpoint {
                         Some(n) => out.push(n.to_string()),
                         None => {
                             return serde_json::json!({
-                                "error": "E_TLS: sniRemove entries must be strings"
+                                "error": "E_INVALID_ARGUMENT: sniRemove entries must be strings"
                             })
                             .to_string()
                         }
@@ -1524,7 +1522,7 @@ impl WtEndpoint {
                 out
             }
             Some(_) => {
-                return serde_json::json!({ "error": "E_TLS: sniRemove must be an array" })
+                return serde_json::json!({ "error": "E_INVALID_ARGUMENT: sniRemove must be an array" })
                     .to_string()
             }
         };
@@ -1546,7 +1544,7 @@ impl WtEndpoint {
             if names.len() > crate::server_tls::MAX_SNI_ENTRIES {
                 return serde_json::json!({
                     "error": format!(
-                        "E_TLS: sni map would exceed the {} entry cap",
+                        "E_INVALID_ARGUMENT: sni map would exceed the {} entry cap",
                         crate::server_tls::MAX_SNI_ENTRIES
                     )
                 })
@@ -4744,33 +4742,34 @@ impl WtEndpoint {
 }
 
 /// Parse a JSON array of `{serverName, certPem, keyPem}` into certified keys.
-/// A missing field is `Ok(vec![])`; a malformed one is an `E_TLS` string so the
-/// caller can bail before mutating the live resolver.
+/// A missing field is `Ok(vec![])`; a malformed entry is an `E_INVALID_ARGUMENT`
+/// string and unusable certificate/key material is `E_TLS`, so the caller can
+/// bail before mutating the live resolver.
 fn parse_sni_entries(
     value: Option<&serde_json::Value>,
 ) -> Result<Vec<(String, std::sync::Arc<rustls::sign::CertifiedKey>)>, String> {
     let entries = match value {
         None | Some(serde_json::Value::Null) => return Ok(Vec::new()),
         Some(serde_json::Value::Array(entries)) => entries,
-        Some(_) => return Err("E_TLS: sni entries must be an array".into()),
+        Some(_) => return Err("E_INVALID_ARGUMENT: sni entries must be an array".into()),
     };
     let mut mapped = Vec::with_capacity(entries.len());
     for entry in entries {
         let name = entry
             .get("serverName")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| "E_TLS: sni.serverName missing".to_string())?;
+            .ok_or_else(|| "E_INVALID_ARGUMENT: sni.serverName missing".to_string())?;
         if name.is_empty() {
-            return Err("E_TLS: sni.serverName must not be empty".into());
+            return Err("E_INVALID_ARGUMENT: sni.serverName must not be empty".into());
         }
         let cert = entry
             .get("certPem")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| "E_TLS: sni.certPem missing".to_string())?;
+            .ok_or_else(|| "E_INVALID_ARGUMENT: sni.certPem missing".to_string())?;
         let key = entry
             .get("keyPem")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| "E_TLS: sni.keyPem missing".to_string())?;
+            .ok_or_else(|| "E_INVALID_ARGUMENT: sni.keyPem missing".to_string())?;
         let ck = crate::server_tls::certified_key_from_pem(cert, key)?;
         mapped.push((name.to_string(), ck));
     }

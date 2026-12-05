@@ -191,9 +191,33 @@ tests on that branch, relative to `v1.0.0-rc.5`.
 - **Rotation refusals for bad certificate material are `E_TLS`.** `updateCert`,
   `updateTls` and the SNI mutations now report unparseable or mismatched
   certificate or key material as `E_TLS`, the code `createServer` already used;
-  they reported `E_INTERNAL`. Refusals that are not about TLS material (an
-  unknown server name, a duplicate entry, no default certificate) stay
-  `E_INTERNAL` on native.
+  they reported `E_INTERNAL`. Refusals that are not about TLS material are
+  `E_INVALID_ARGUMENT` (see the next entry).
+- **One error-code rule for TLS configuration refusals, on both engines.**
+  `E_TLS` now means only that the certificate, key or CA material itself is
+  missing, unparseable, mismatched or unusable. Compared with
+  `v1.0.0-rc.5`, a caller that switches on `code` sees these differences:
+  - a malformed request is `E_INVALID_ARGUMENT` instead of `E_INTERNAL` (native)
+    or `E_TLS` (wasm): an unknown, invalid or duplicate `serverName`
+    (`removeSniCert`, `upsertSniCert`, `replaceSniCerts`, `createServer`
+    `tls.sni`), an invalid `unknownSniPolicy`, malformed update JSON, a
+    `sniRemove` that is not an array of strings, an SNI entry missing its
+    `serverName`, `certPem` or `keyPem`, an SNI map over the 1024-entry wasm cap,
+    SNI management or `tls.sni` without an explicit default certificate, a
+    `certPem` without a `keyPem` (or the reverse) in the wasm
+    `createServer` and the `/portable` `createServer`, and `certHashBase64` together with `caPem`
+    on a wasm client;
+  - server `tls.caPem` is `E_UNSUPPORTED_ARGUMENT` instead of `E_TLS`
+    (also in `updateTls()`), and a wasm endpoint that has no live TLS resolver
+    (a client endpoint) reports `E_UNSUPPORTED_ARGUMENT` for a TLS update;
+  - a TLS update refused on a wasm endpoint that was already closed now reports
+    `E_SESSION_CLOSED` instead of `E_TLS`;
+  - wasm `createServer` reports unusable certificate material as a
+    `WebTransportError` with `code` `E_TLS` (it was a plain `Error` whose
+    message contained `E_TLS`).
+  Unusable material and a missing required `certPem`/`keyPem` stay `E_TLS`, and
+  so does an invalid client `caPem`. The native client reports an unusable SNI
+  `serverName` override as `E_INVALID_ARGUMENT` (it was `E_TLS`).
 - **Native rate limits.** IPv6 peers share one budget per /64, each per-IP table
   holds at most 65,536 entries with further peers sharing one overflow bucket,
   and `handshakesBurst: 0` admits nothing (the per-IP session cap no longer

@@ -341,16 +341,16 @@ export async function createServer(
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
 	const hasPem = certPem.trim().length > 0 && keyPem.trim().length > 0;
+	if (certPem.trim().length > 0 !== keyPem.trim().length > 0) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted",
+		);
+	}
 	if (!hasPem && opts.tls.allowSelfSigned !== true) {
 		throw new WebTransportError(
 			E_TLS as ErrorCode,
 			"E_TLS: certPem/keyPem required (or set tls.allowSelfSigned=true to generate)",
-		);
-	}
-	if (certPem.trim().length > 0 !== keyPem.trim().length > 0) {
-		throw new WebTransportError(
-			E_TLS as ErrorCode,
-			"E_TLS: certPem and keyPem must both be set or both omitted",
 		);
 	}
 
