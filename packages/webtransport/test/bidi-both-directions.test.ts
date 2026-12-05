@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import type { Duplex } from "node:stream";
 import { connect, createServer } from "../src/index.js";
 import { generateCertForNames } from "./helpers/certs.js";
+import { readWithTimeout } from "./helpers/harness.js";
 
 const TOTAL = 1024 * 1024;
 const CHUNK = 16 * 1024;
@@ -43,10 +44,15 @@ describe("bidi streams with both directions busy do not stall", () => {
 				host: "127.0.0.1",
 				tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 				onSession: async (session) => {
-					for await (const {
-						readable,
-						writable,
-					} of session.incomingBidirectionalStreams) {
+					const incoming = session.incomingBidirectionalStreams.getReader();
+					for (;;) {
+						const next = await readWithTimeout(
+							incoming,
+							30_000,
+							"server incoming bidi stream",
+						);
+						if (next.done) break;
+						const { readable, writable } = next.value;
 						void readable.pipeTo(writable).catch(() => {});
 					}
 				},
