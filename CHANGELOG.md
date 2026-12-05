@@ -29,6 +29,15 @@ what was on the release-candidate branch and is deliberately not public in
   refused with the same detail. An unknown-name refusal now echoes the
   normalized name on both engines. The wasm binary grows by about 185 KB for
   the IDNA tables. Both engines run `crates/conformance/sni-server-names.json`.
+- **Configured SNI names that could never match a handshake are refused.** On
+  both servers a name with a label over 63 octets or a total over 253, an empty
+  label, a label with a leading or trailing hyphen, or an all-digit last label
+  (`127.0.0.1`, `a.123`) is now `E_INVALID_ARGUMENT` from `createServer`,
+  `updateTls`, `replaceSniCerts`, `upsertSniCert` and `removeSniCert`. Before, it
+  was accepted and stored as an entry no client could select. To restore the old
+  behavior, drop those entries. A ClientHello name that does not normalize used
+  to abort the handshake even under `unknownSniPolicy: "default"`; it is now an
+  unknown name on both engines and follows the policy.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape
