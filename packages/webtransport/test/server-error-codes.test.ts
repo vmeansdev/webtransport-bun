@@ -14,9 +14,11 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	type ErrorCode,
 	type ServerOptions,
+	type ServerTlsUpdate,
 	WebTransportError,
 	type WebTransportServer,
 } from "../src/index.js";
+import type { WasmWebTransportServer } from "../src/wasm-create-server.js";
 import { generateCertForNames } from "./helpers/certs.js";
 
 const cert = generateCertForNames(["localhost", "127.0.0.1"]);
@@ -28,6 +30,11 @@ afterAll(() => {
 	cert.cleanup();
 	ecCert.cleanup();
 });
+
+// Compile-time check: the native and wasm servers take the same update shape.
+type WasmTlsUpdate = Parameters<WasmWebTransportServer["updateTls"]>[0];
+export const nativeUpdateFitsWasm: WasmTlsUpdate = {} as ServerTlsUpdate;
+export const wasmUpdateFitsNative: ServerTlsUpdate = {} as WasmTlsUpdate;
 
 function syncError(fn: () => unknown): unknown {
 	try {
@@ -321,11 +328,87 @@ describe("server TLS methods reject with their code", () => {
 		}
 	});
 
+	it("a refused updateTls patch applies nothing", async () => {
+		const entry = { serverName: "a.test", ...tls };
+		const s = server({
+			tls: { ...tls, sni: [entry], unknownSniPolicy: "default" },
+		});
+		try {
+			const refused: Array<[() => Promise<void>, ErrorCode]> = [
+				[
+					() =>
+						s.updateTls({
+							unknownSniPolicy: "reject",
+							sniUpsert: [{ ...entry, serverName: "b.test" }],
+							sniRemove: ["a.test", "missing.test"],
+						}),
+					E_INVALID_ARGUMENT,
+				],
+				[
+					() =>
+						s.updateTls({
+							unknownSniPolicy: "reject",
+							sniUpsert: [{ ...entry, serverName: "b.test", certPem: "junk" }],
+						}),
+					E_TLS,
+				],
+				[
+					() =>
+						s.updateTls({ unknownSniPolicy: "reject", certPem: tls.certPem }),
+					E_INVALID_ARGUMENT,
+				],
+				[
+					() =>
+						s.updateTls({
+							sniUpsert: Array.from({ length: 1024 }, (_, i) => ({
+								serverName: `host${i}.test`,
+								...tls,
+							})),
+						}),
+					E_LIMIT_EXCEEDED,
+				],
+			];
+			for (const [op, code] of refused) {
+				const err = await op().catch((e: unknown) => e);
+				expect(err).toBeInstanceOf(WebTransportError);
+				expect((err as WebTransportError).code).toBe(code);
+				expect(s.tlsSnapshot()).toEqual({
+					sniServerNames: ["a.test"],
+					unknownSniPolicy: "default",
+				});
+			}
+		} finally {
+			await s.close();
+		}
+	});
+
+	it("updateTls SNI patches without an explicit default certificate need the pair", async () => {
+		const s = server({ tls: { certPem: "", keyPem: "" } });
+		try {
+			for (const patch of [
+				{ sni: [] },
+				{ unknownSniPolicy: "default" as const },
+				{ sniRemove: ["a.test"] },
+			]) {
+				const err = await s.updateTls(patch).catch((e: unknown) => e);
+				expect(err).toBeInstanceOf(WebTransportError);
+				expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
+			}
+			await s.updateTls({
+				...tls,
+				sniUpsert: [{ serverName: "a.test", ...tls }],
+			});
+			expect(s.tlsSnapshot().sniServerNames).toEqual(["a.test"]);
+		} finally {
+			await s.close();
+		}
+	});
+
 	it("updateTls with tls.caPem is E_UNSUPPORTED_ARGUMENT", async () => {
 		const s = server();
 		try {
 			const err = await s
-				.updateTls({ ...tls, caPem: cert.certPem })
+				.updateTls({ ...tls, caPem: cert.certPem } as never)
 				.catch((e: unknown) => e);
 			expect(err).toBeInstanceOf(WebTransportError);
 			expect((err as WebTransportError).code).toBe(E_UNSUPPORTED_ARGUMENT);

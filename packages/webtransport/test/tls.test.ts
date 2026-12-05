@@ -1090,6 +1090,89 @@ describe("TLS contract (P0.3)", () => {
 		}
 	}, 30000);
 
+	it("server.updateTls is a patch: omitted fields keep their value, sni: [] clears the map", async () => {
+		const initialDefault = generateCertForNames(["initial.test", "127.0.0.1"]);
+		const api = generateCertForNames(["api.patch.test"]);
+		const extra = generateCertForNames(["extra.patch.test"]);
+		const nextDefault = generateCertForNames([
+			"next.test",
+			"unmatched.test",
+			"127.0.0.1",
+		]);
+		if (!initialDefault || !api || !extra || !nextDefault) {
+			throw new Error("failed to generate updateTls patch certificates");
+		}
+		const port = nextPort(24460, 2000);
+		const server = createServer({
+			port,
+			tls: {
+				certPem: initialDefault.certPem,
+				keyPem: initialDefault.keyPem,
+				unknownSniPolicy: "default",
+				sni: [
+					{
+						serverName: "api.patch.test",
+						certPem: api.certPem,
+						keyPem: api.keyPem,
+					},
+				],
+			},
+			onSession: () => {},
+		});
+		try {
+			// The hazard case: a default-pair-only update used to drop the SNI map
+			// and reset the policy.
+			await server.updateTls({
+				certPem: nextDefault.certPem,
+				keyPem: nextDefault.keyPem,
+			});
+			expect(server.tlsSnapshot()).toEqual({
+				sniServerNames: ["api.patch.test"],
+				unknownSniPolicy: "default",
+			});
+			const sni = await connectWithRetry(`https://127.0.0.1:${port}`, {
+				tls: { caPem: api.certPem, serverName: "api.patch.test" },
+			});
+			sni.close();
+			const fallback = await connectWithRetry(`https://127.0.0.1:${port}`, {
+				tls: { caPem: nextDefault.certPem, serverName: "unmatched.test" },
+			});
+			fallback.close();
+
+			await server.updateTls({ unknownSniPolicy: "reject" });
+			expect(server.tlsSnapshot()).toEqual({
+				sniServerNames: ["api.patch.test"],
+				unknownSniPolicy: "reject",
+			});
+
+			await server.updateTls({
+				sniRemove: ["API.patch.test"],
+				sniUpsert: [
+					{
+						serverName: "extra.patch.test",
+						certPem: extra.certPem,
+						keyPem: extra.keyPem,
+					},
+				],
+			});
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["extra.patch.test"]);
+
+			await server.updateTls({});
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["extra.patch.test"]);
+			await server.updateTls({ sni: [] });
+			expect(server.tlsSnapshot()).toEqual({
+				sniServerNames: [],
+				unknownSniPolicy: "reject",
+			});
+		} finally {
+			await server.close();
+			initialDefault.cleanup();
+			api.cleanup();
+			extra.cleanup();
+			nextDefault.cleanup();
+		}
+	}, 30000);
+
 	// Regression: pinned-hash (serverCertificateHashes) connect must actually
 	// work. The native verifier was built via WebPkiServerVerifier::builder(),
 	// which resolves the process-default CryptoProvider and panicked the client

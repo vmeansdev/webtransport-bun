@@ -486,6 +486,31 @@ export type ServerTlsSnapshot = {
 	unknownSniPolicy: UnknownSniPolicy;
 };
 
+/**
+ * A partial server TLS update for `server.updateTls()`. Every field is
+ * optional and an omitted field keeps its current value; the same shape and
+ * semantics apply on the native and wasm servers. The update is validated as a
+ * whole and applied atomically: a refused update changes nothing.
+ */
+export type ServerTlsUpdate = {
+	/** New default certificate. Must be given together with `keyPem`. */
+	certPem?: string | Uint8Array;
+	/** New default private key. Must be given together with `certPem`. */
+	keyPem?: string | Uint8Array;
+	/** Replaces the whole SNI map; `[]` clears it. Applied before `sniRemove` and `sniUpsert`. */
+	sni?: ServerTlsSniEntry[];
+	/** Inserts or replaces individual SNI entries, leaving the rest of the map. */
+	sniUpsert?: ServerTlsSniEntry[];
+	/**
+	 * Removes individual SNI entries by name (case-insensitive). Each name must
+	 * exist in the map as it stands after any `sni` replacement, else the whole
+	 * update is refused with `E_INVALID_ARGUMENT`.
+	 */
+	sniRemove?: string[];
+	/** Unknown SNI handling. */
+	unknownSniPolicy?: UnknownSniPolicy;
+};
+
 export type TlsOptions = {
 	/** PEM-encoded certificate (server) or CA (client). */
 	certPem: string | Uint8Array;
@@ -859,8 +884,13 @@ export interface WebTransportServer {
 		certPem: string | Uint8Array;
 		keyPem: string | Uint8Array;
 	}): Promise<void>;
-	/** Atomically replace the full server TLS configuration, including SNI certs and unknown-SNI policy. */
-	updateTls(tls: TlsOptions): Promise<void>;
+	/**
+	 * Patch the server TLS configuration atomically. Every field is optional and
+	 * an omitted field keeps its current value (`sni: []` clears the SNI map).
+	 * The same semantics apply on the wasm server. A refused update changes
+	 * nothing. Existing sessions stay alive.
+	 */
+	updateTls(tls: ServerTlsUpdate): Promise<void>;
 	/** Replace only the full SNI cert map, preserving the default cert/key and unknown-SNI policy. */
 	replaceSniCerts(sni: ServerTlsSniEntry[]): Promise<void>;
 	/** Add or replace one hostname-specific SNI certificate. */
@@ -2722,6 +2752,28 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		);
 	}
 	const caPem = decodePem(opts.tls.caPem);
+	const decodeSniEntries = (entries: ServerTlsSniEntry[]) =>
+		entries.map((entry) => ({
+			serverName: entry.serverName,
+			certPem: decodePem(entry.certPem),
+			keyPem: decodePem(entry.keyPem),
+		}));
+	// An omitted field stays out of the JSON, which is how native tells "keep"
+	// from "clear".
+	const tlsUpdateToJson = (tls: ServerTlsUpdate): string => {
+		const given = tls as ServerTlsUpdate & {
+			caPem?: string | Uint8Array;
+		};
+		return JSON.stringify({
+			certPem: tls.certPem == null ? undefined : decodePem(tls.certPem),
+			keyPem: tls.keyPem == null ? undefined : decodePem(tls.keyPem),
+			caPem: given.caPem == null ? undefined : decodePem(given.caPem),
+			unknownSniPolicy: tls.unknownSniPolicy,
+			sni: tls.sni && decodeSniEntries(tls.sni),
+			sniUpsert: tls.sniUpsert && decodeSniEntries(tls.sniUpsert),
+			sniRemove: tls.sniRemove,
+		});
+	};
 	const tlsConfigToJson = (tls: TlsOptions): string =>
 		JSON.stringify({
 			certPem: decodePem(tls.certPem),
@@ -3048,19 +3100,11 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		updateTls: (tls) =>
 			mapNative(async () => {
 				validateUnknownSniPolicy(tls.unknownSniPolicy);
-				await handle.updateTls(tlsConfigToJson(tls));
+				await handle.updateTls(tlsUpdateToJson(tls));
 			}),
 		replaceSniCerts: (sni) =>
 			mapNative(() =>
-				handle.replaceSniCerts(
-					JSON.stringify(
-						sni.map((entry) => ({
-							serverName: entry.serverName,
-							certPem: decodePem(entry.certPem),
-							keyPem: decodePem(entry.keyPem),
-						})),
-					),
-				),
+				handle.replaceSniCerts(JSON.stringify(decodeSniEntries(sni))),
 			),
 		upsertSniCert: (entry) =>
 			mapNative(() =>
