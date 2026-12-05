@@ -8245,3 +8245,29 @@ mod close_event_detail {
         );
     }
 }
+
+#[test]
+fn update_tls_unknown_removal_echoes_the_normalized_name_like_native() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
+    let (server, _) = WtEndpoint::new_with_generated_cert_with_limits(
+        caddr,
+        "localhost",
+        14,
+        now_unix,
+        WasmLimits::default(),
+    )
+    .expect("generated cert server");
+    let rules: serde_json::Value =
+        serde_json::from_str(include_str!("../../conformance/sni-server-names.json"))
+            .expect("sni rules fixture");
+    for row in rules["unknownRemovals"].as_array().expect("rows") {
+        let payload = serde_json::json!({ "sniRemove": [row["remove"]] }).to_string();
+        let res: serde_json::Value =
+            serde_json::from_str(&server.update_tls_json(&payload)).expect("result json");
+        assert_eq!(
+            res["error"].as_str(),
+            Some(format!("E_INVALID_ARGUMENT: {}", row["detail"].as_str().unwrap()).as_str())
+        );
+    }
+}

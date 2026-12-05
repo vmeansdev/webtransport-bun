@@ -1509,11 +1509,17 @@ impl WtEndpoint {
             Some(serde_json::Value::Array(names)) => {
                 let mut out = Vec::with_capacity(names.len());
                 for name in names {
-                    match name.as_str() {
-                        Some(n) => out.push(n.to_string()),
-                        None => {
+                    let Some(n) = name.as_str() else {
+                        return serde_json::json!({
+                            "error": "E_INVALID_ARGUMENT: sniRemove entries must be strings"
+                        })
+                        .to_string();
+                    };
+                    match crate::server_tls::normalize_sni_name(n) {
+                        Ok(normalized) => out.push(normalized),
+                        Err(detail) => {
                             return serde_json::json!({
-                                "error": "E_INVALID_ARGUMENT: sniRemove entries must be strings"
+                                "error": format!("E_INVALID_ARGUMENT: {detail}")
                             })
                             .to_string()
                         }
@@ -1535,10 +1541,7 @@ impl WtEndpoint {
                 Some(mapped) => mapped.iter().map(|(n, _)| n.clone()).collect(),
                 None => resolver.sni_names(),
             };
-            if let Some(unknown) = next_removals
-                .iter()
-                .find(|r| !known.iter().any(|n| n.eq_ignore_ascii_case(r)))
-            {
+            if let Some(unknown) = next_removals.iter().find(|r| !known.contains(r)) {
                 return serde_json::json!({
                     "error": format!("E_INVALID_ARGUMENT: unknown serverName entry: {unknown}")
                 })
@@ -1554,9 +1557,9 @@ impl WtEndpoint {
                 Some(mapped) => mapped.iter().map(|(n, _)| n.clone()).collect(),
                 None => resolver.sni_names(),
             };
-            names.retain(|n| !next_removals.iter().any(|r| r.eq_ignore_ascii_case(n)));
+            names.retain(|n| !next_removals.contains(n));
             for (name, _) in &next_upserts {
-                if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                if !names.contains(name) {
                     names.push(name.clone());
                 }
             }
@@ -1583,14 +1586,15 @@ impl WtEndpoint {
             resolver.set_sni(mapped);
         }
         let mut sni_removed = 0u64;
+        // Names are already normalized and validated, so neither call can fail.
         for name in &next_removals {
-            if resolver.remove_sni(name) {
+            if resolver.remove_sni(name) == Ok(true) {
                 sni_removed += 1;
             }
         }
         let sni_upserted = next_upserts.len() as u64;
         for (name, ck) in next_upserts {
-            resolver.upsert_sni(&name, ck);
+            let _ = resolver.upsert_sni(&name, ck);
         }
         // Pin clients trust a specific cert hash; when the default cert just
         // changed, hand back the new hash so the caller can redistribute it
@@ -4760,7 +4764,9 @@ impl WtEndpoint {
     }
 }
 
-/// Parse a JSON array of `{serverName, certPem, keyPem}` into certified keys.
+/// Parse a JSON array of `{serverName, certPem, keyPem}` into certified keys,
+/// keyed by the normalized server name; two entries that normalize to the same
+/// name are refused.
 /// A missing field is `Ok(vec![])`; a malformed entry is an `E_INVALID_ARGUMENT`
 /// string and unusable certificate/key material is `E_TLS`, so the caller can
 /// bail before mutating the live resolver.
@@ -4772,15 +4778,21 @@ fn parse_sni_entries(
         Some(serde_json::Value::Array(entries)) => entries,
         Some(_) => return Err("E_INVALID_ARGUMENT: sni entries must be an array".into()),
     };
+    if entries.len() > crate::server_tls::MAX_SNI_ENTRIES {
+        return Err(format!(
+            "E_LIMIT_EXCEEDED: sni map exceeds the {} entry cap",
+            crate::server_tls::MAX_SNI_ENTRIES
+        ));
+    }
     let mut mapped = Vec::with_capacity(entries.len());
+    let mut batch = crate::server_tls::SniNameBatch::new();
     for entry in entries {
         let name = entry
             .get("serverName")
             .and_then(|v| v.as_str())
             .ok_or_else(|| "E_INVALID_ARGUMENT: sni.serverName missing".to_string())?;
-        if name.is_empty() {
-            return Err("E_INVALID_ARGUMENT: sni.serverName must not be empty".into());
-        }
+        // Name first (bad name, then duplicate), then material, as native does.
+        let normalized = batch.admit(name)?;
         let cert = entry
             .get("certPem")
             .and_then(|v| v.as_str())
@@ -4790,7 +4802,7 @@ fn parse_sni_entries(
             .and_then(|v| v.as_str())
             .ok_or_else(|| "E_INVALID_ARGUMENT: sni.keyPem missing".to_string())?;
         let ck = crate::server_tls::certified_key_from_pem(cert, key)?;
-        mapped.push((name.to_string(), ck));
+        mapped.push((normalized, ck));
     }
     Ok(mapped)
 }
