@@ -5,6 +5,7 @@ import {
 	normalizeWasmEndpointOptions,
 	type WasmSession,
 } from "../src/backend.js";
+import { E_INVALID_ARGUMENT } from "../src/errors.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
@@ -13,6 +14,16 @@ const wasm = wasmAvailable
 	: (null as unknown as Awaited<ReturnType<typeof loadWasmModule>>);
 
 const MAX_STREAMS = 65_536;
+const invalidArgument = { code: E_INVALID_ARGUMENT };
+
+function thrownBy(fn: () => unknown): unknown {
+	try {
+		fn();
+	} catch (error) {
+		return error;
+	}
+	return undefined;
+}
 const MAX_TIMER_MS = 2_147_483_647;
 
 const streamFields = [
@@ -47,9 +58,11 @@ describe("wasm limit ceilings", () => {
 			).toBe(ceiling);
 			for (const bad of [ceiling + 1, 1e9, Number.MAX_SAFE_INTEGER]) {
 				if (bad <= ceiling) continue;
-				expect(() =>
-					normalizeWasmEndpointOptions({ limits: limitsFor(field, bad) }),
-				).toThrow(RangeError);
+				expect(
+					thrownBy(() =>
+						normalizeWasmEndpointOptions({ limits: limitsFor(field, bad) }),
+					),
+				).toMatchObject(invalidArgument);
 			}
 		});
 
@@ -58,16 +71,18 @@ describe("wasm limit ceilings", () => {
 			async () => {
 				const relay = new InMemoryRelay();
 				const limits = limitsFor(field, ceiling + 1);
-				expect(() =>
-					createWasmServer(
-						wasm,
-						relay.endpoint({ address: "127.0.0.1", port: 4400 }),
-						() => {},
-						"127.0.0.1:4400",
-						"127.0.0.1:0",
-						{ limits },
+				expect(
+					thrownBy(() =>
+						createWasmServer(
+							wasm,
+							relay.endpoint({ address: "127.0.0.1", port: 4400 }),
+							() => {},
+							"127.0.0.1:4400",
+							"127.0.0.1:0",
+							{ limits },
+						),
 					),
-				).toThrow(RangeError);
+				).toMatchObject(invalidArgument);
 				await expect(
 					connectWasm(
 						wasm,
@@ -77,7 +92,7 @@ describe("wasm limit ceilings", () => {
 						"127.0.0.1:4400",
 						{ limits },
 					),
-				).rejects.toThrow(RangeError);
+				).rejects.toMatchObject(invalidArgument);
 			},
 		);
 	}

@@ -23,6 +23,14 @@ hatch exists. Checked against the rc.1 candidate (875dfbfe). The entries from
 were added by the 2026-12 audit fixes and were checked against the code and
 tests on that branch, relative to `v1.0.0-rc.5`.
 
+- **WASM option validation throws `WebTransportError` `E_INVALID_ARGUMENT`.**
+  Relative to `v1.0.0-rc.5`, an invalid `limits`, `rateLimits`, `wtMaxSessions`
+  or `qpack*` option on the `/wasm` path (`normalizeWasmEndpointOptions`,
+  `createWasmServer`, `connectWasm`) used to throw a bare `RangeError` (out of
+  range, cross-field) or `TypeError` (non-finite or non-integer). It now throws
+  `WebTransportError` with code `E_INVALID_ARGUMENT` and the same detail text,
+  matching native. Code that caught `RangeError`/`TypeError` there should check
+  `error.code === "E_INVALID_ARGUMENT"` instead.
 - **`limits` and `rateLimits` are validated instead of silently defaulted.**
   `createServer`, `connect` and `new WebTransport` now throw
   `E_INVALID_ARGUMENT` for any of these, where rc.1 quietly used the default:
@@ -155,9 +163,8 @@ tests on that branch, relative to `v1.0.0-rc.5`.
 - **Limits above a ceiling are rejected.** `limits.maxStreamsPerSessionBidi` and
   `maxStreamsPerSessionUni` above 65,536, and `backpressureTimeoutMs`,
   `handshakeTimeoutMs`, `idleTimeoutMs` or `keepAliveIntervalMs` above
-  2,147,483,647, throw `E_INVALID_ARGUMENT` on native and a `RangeError` on the
-  wasm path. Earlier, a huge stream cap hung the runtime and a huge timeout
-  fired after 1 ms. See `docs/SPEC.md` ("Accepted limit ranges").
+  2,147,483,647, throw `E_INVALID_ARGUMENT` on native and on the wasm path. Earlier, a huge stream cap hung the runtime
+  and a huge timeout fired after 1 ms. See `docs/SPEC.md` ("Accepted limit ranges").
 - **`close()` validates its argument.** On server sessions, client sessions and
   the `WebTransport` facade, `code` (`closeCode`) must be an integer in
   `0..4294967295` and `reason` at most 1024 UTF-8 bytes, otherwise `close()`

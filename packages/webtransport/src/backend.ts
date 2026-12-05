@@ -39,6 +39,7 @@ import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
 	E_INTERNAL,
+	E_INVALID_ARGUMENT,
 	E_LIMIT_EXCEEDED,
 	E_QUEUE_FULL,
 	E_RATE_LIMITED,
@@ -207,16 +208,24 @@ function wasmOperationError(
 	});
 }
 
+/** Same code and `E_INVALID_ARGUMENT: <detail>` message shape the native engine uses. */
+function invalidOption(detail: string): WebTransportError {
+	return new WebTransportError(
+		E_INVALID_ARGUMENT as ErrorCode,
+		`E_INVALID_ARGUMENT: ${detail}`,
+	);
+}
+
 function normalizePositiveInteger(
 	name: string,
 	value: number,
 	maximum = WASM_U32_MAX,
 ): number {
 	if (!Number.isFinite(value) || !Number.isInteger(value)) {
-		throw new TypeError(`${name} must be a finite integer`);
+		throw invalidOption(`${name} must be a finite integer`);
 	}
 	if (value <= 0) {
-		throw new RangeError(`${name} must be a positive integer`);
+		throw invalidOption(`${name} must be a positive integer`);
 	}
 	if (value > maximum) {
 		const range =
@@ -225,7 +234,7 @@ function normalizePositiveInteger(
 				: maximum === MAX_STREAMS_PER_SESSION
 					? `stream limit (<= ${MAX_STREAMS_PER_SESSION})`
 					: "WASM integer";
-		throw new RangeError(`${name} exceeds the supported ${range} range`);
+		throw invalidOption(`${name} exceeds the supported ${range} range`);
 	}
 	return value;
 }
@@ -236,17 +245,23 @@ function normalizeNonNegativeInteger(
 	maximum = WASM_U32_MAX,
 ): number {
 	if (!Number.isFinite(value) || !Number.isInteger(value)) {
-		throw new TypeError(`${name} must be a finite integer`);
+		throw invalidOption(`${name} must be a finite integer`);
 	}
 	if (value < 0) {
-		throw new RangeError(`${name} must be a non-negative integer`);
+		throw invalidOption(`${name} must be a non-negative integer`);
 	}
 	if (value > maximum) {
-		throw new RangeError(`${name} exceeds the supported WASM integer range`);
+		throw invalidOption(`${name} exceeds the supported WASM integer range`);
 	}
 	return value;
 }
 
+/**
+ * Validate and default the endpoint options. Every failure (non-integer,
+ * non-positive, over a ceiling, a cross-field or `rateLimits` burst < rate
+ * violation, `wtMaxSessions`) throws `WebTransportError` with
+ * `E_INVALID_ARGUMENT`, the code native uses for the same mistakes.
+ */
 export function normalizeWasmEndpointOptions(
 	options: WasmEndpointOptions = {},
 ): WasmNormalizedEndpointOptions {
@@ -315,27 +330,27 @@ export function normalizeWasmEndpointOptions(
 	} as const;
 
 	if (limits.maxQueuedBytesPerStream > limits.maxQueuedBytesPerSession) {
-		throw new RangeError(
+		throw invalidOption(
 			"limits.maxQueuedBytesPerStream must be <= limits.maxQueuedBytesPerSession",
 		);
 	}
 	if (limits.maxQueuedBytesPerSession > limits.maxQueuedBytesGlobal) {
-		throw new RangeError(
+		throw invalidOption(
 			"limits.maxQueuedBytesPerSession must be <= limits.maxQueuedBytesGlobal",
 		);
 	}
 	if (limits.maxStreamsPerSessionBidi > limits.maxStreamsGlobal) {
-		throw new RangeError(
+		throw invalidOption(
 			"limits.maxStreamsPerSessionBidi must be <= limits.maxStreamsGlobal",
 		);
 	}
 	if (limits.maxStreamsPerSessionUni > limits.maxStreamsGlobal) {
-		throw new RangeError(
+		throw invalidOption(
 			"limits.maxStreamsPerSessionUni must be <= limits.maxStreamsGlobal",
 		);
 	}
 	if (limits.handshakeTimeoutMs > limits.idleTimeoutMs) {
-		throw new RangeError(
+		throw invalidOption(
 			"limits.handshakeTimeoutMs must be <= limits.idleTimeoutMs",
 		);
 	}
@@ -374,17 +389,17 @@ export function normalizeWasmEndpointOptions(
 	} as const;
 
 	if (rateLimits.handshakesBurst < rateLimits.handshakesPerSec) {
-		throw new RangeError(
+		throw invalidOption(
 			"rateLimits.handshakesBurst must be >= rateLimits.handshakesPerSec",
 		);
 	}
 	if (rateLimits.streamOpensBurst < rateLimits.streamOpensPerSec) {
-		throw new RangeError(
+		throw invalidOption(
 			"rateLimits.streamOpensBurst must be >= rateLimits.streamOpensPerSec",
 		);
 	}
 	if (rateLimits.datagramsIngressBurst < rateLimits.datagramsIngressPerSec) {
-		throw new RangeError(
+		throw invalidOption(
 			"rateLimits.datagramsIngressBurst must be >= rateLimits.datagramsIngressPerSec",
 		);
 	}
