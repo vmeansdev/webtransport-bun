@@ -4072,7 +4072,12 @@ function validateQpackOptions(
  * options only the native client reads.
  */
 function validateClientOptions(
-	opts: (W3CClientOptionSurface & { enable0Rtt?: unknown }) | undefined,
+	opts:
+		| (W3CClientOptionSurface & {
+				enable0Rtt?: unknown;
+				tls?: { caPem?: string | Uint8Array };
+		  })
+		| undefined,
 	strictW3CErrors?: boolean,
 ): void {
 	if (!opts) return;
@@ -4082,6 +4087,15 @@ function validateClientOptions(
 			opts.serverCertificateHashes,
 			strictW3CErrors,
 		);
+		// Trust is either a pin or a CA chain, never both (the wasm engine
+		// refuses the same pair).
+		if (opts.serverCertificateHashes.length > 0 && opts.tls?.caPem?.length) {
+			throw createMappedError(
+				E_INVALID_ARGUMENT as ErrorCode,
+				"E_INVALID_ARGUMENT: serverCertificateHashes and tls.caPem are mutually exclusive",
+				strictW3CErrors,
+			);
+		}
 	}
 	if (opts.enable0Rtt !== undefined && typeof opts.enable0Rtt !== "boolean") {
 		throw createMappedError(

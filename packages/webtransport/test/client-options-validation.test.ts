@@ -70,6 +70,11 @@ const shared: Array<[string, WebTransportClientOptions, ErrorCode, string?]> = [
 		E_INVALID_ARGUMENT,
 	],
 	[
+		"serverCertificateHashes together with tls.caPem",
+		{ serverCertificateHashes: [hash], tls: { caPem: "-----BEGIN-----" } },
+		E_INVALID_ARGUMENT,
+	],
+	[
 		"allowPooling with serverCertificateHashes",
 		{ allowPooling: true, serverCertificateHashes: [hash] },
 		E_UNSUPPORTED_ARGUMENT,
