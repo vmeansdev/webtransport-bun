@@ -7,8 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased (1.0.0)
 
-This section is the 1.0.0 release (the package is `1.0.0-rc.1` until it is
-cut). Surfaces under **Experimental** ship in 1.0 but may change in a 1.x minor
+This section is the 1.0.0 release, which has not been tagged: the committed
+package version is the base `1.0.0` (published versions are stamped from the
+tag) and the newest tag is `v1.0.0-rc.5`. Surfaces under **Experimental** ship in 1.0 but may change in a 1.x minor
 (`docs/SPEC.md`, "Experimental surfaces"). **Removed and internalized** lists
 what was on the release-candidate branch and is deliberately not public in
 1.0.
@@ -17,7 +18,10 @@ what was on the release-candidate branch and is deliberately not public in
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape
-hatch exists. Checked against the rc.1 candidate (875dfbfe).
+hatch exists. Checked against the rc.1 candidate (875dfbfe). The entries from
+"Server stream readables error when the session ends" through "Alert rules"
+were added by the 2026-12 audit fixes and were checked against the code and
+tests on that branch, relative to `v1.0.0-rc.5`.
 
 - **`limits` and `rateLimits` are validated instead of silently defaulted.**
   `createServer`, `connect` and `new WebTransport` now throw
@@ -123,6 +127,111 @@ hatch exists. Checked against the rc.1 candidate (875dfbfe).
   the datagram and keeps the session. wasm now matches native: the datagram
   is dropped, counted in `rateLimitedCount` and `datagramsDropped`, and the
   session stays open. There is no option to restore the close.
+- **Server stream readables error when the session ends.** A server-side
+  stream whose session ends before it delivered its end now errors with
+  `E_SESSION_CLOSED` (`E_STREAM_RESET` if the peer reset it first); it used to
+  close cleanly, so a truncated upload read as complete. Bytes received but not
+  yet read at that moment are discarded, as the W3C session cleanup does. Only
+  a delivered FIN closes a readable normally. There is no option to restore the
+  clean close.
+- **Streams the application never accepted are reset.** When the session ends,
+  a stream the server application never took is reset, so the peer's pending
+  read rejects with `E_SESSION_CLOSED` instead of ending cleanly.
+- **A failed stream write ends the stream.** After `E_STOP_SENDING` or
+  `E_BACKPRESSURE_TIMEOUT` from a write, the Node `Duplex` is destroyed with
+  that error, the send half is reset and later writes fail. On a bidirectional
+  stream both halves end, on the W3C facade too. Before, the stream stayed open
+  and later write callbacks never ran.
+- **Stream write deadlines and `reset()`.** The `backpressureTimeoutMs` deadline
+  now covers the whole write admission, and `reset()` takes effect immediately
+  even while a write to a stalled peer is pending (it used to queue behind the
+  data).
+- **W3C writables and `sendDatagram` take a `BufferSource` by its bytes.** Typed
+  arrays other than `Uint8Array` and `DataView`s were silently mangled, and a
+  `DataView` or `ArrayBuffer` sent nothing (or hung) on the wasm facade. They now send
+  the underlying bytes, and a chunk that is not a `BufferSource` rejects with
+  `TypeError`. `sendDatagramBatch` and `sendDatagramMirror*` still require
+  `Uint8Array` elements.
+- **Limits above a ceiling are rejected.** `limits.maxStreamsPerSessionBidi` and
+  `maxStreamsPerSessionUni` above 65,536, and `backpressureTimeoutMs`,
+  `handshakeTimeoutMs`, `idleTimeoutMs` or `keepAliveIntervalMs` above
+  2,147,483,647, throw `E_INVALID_ARGUMENT` on native and a `RangeError` on the
+  wasm path. Earlier, a huge stream cap hung the runtime and a huge timeout
+  fired after 1 ms. See `docs/SPEC.md` ("Accepted limit ranges").
+- **`close()` validates its argument.** On server sessions, client sessions and
+  the `WebTransport` facade, `code` (`closeCode`) must be an integer in
+  `0..4294967295` and `reason` at most 1024 UTF-8 bytes, otherwise `close()`
+  throws `E_INVALID_ARGUMENT` and the session stays open. Out-of-range codes
+  are no longer coerced and long reasons are no longer truncated. A server
+  session's own `closed` now reports the code and reason the application
+  passed; it used to report the transport's code, `256`.
+- **Incoming-stream iteration ends cleanly.** A local `close()`, a peer close
+  and an idle timeout all end the incoming-stream iterators without throwing
+  (an idle timeout used to throw a nested `E_INTERNAL`; read the cause from
+  `closed`). Opening a stream after the session ended rejects with one stable
+  code and message.
+- **Rotation refusals for bad certificate material are `E_TLS`.** `updateCert`,
+  `updateTls` and the SNI mutations now report unparseable or mismatched
+  certificate or key material as `E_TLS`, the code `createServer` already used;
+  they reported `E_INTERNAL`. Refusals that are not about TLS material (an
+  unknown server name, a duplicate entry, no default certificate) stay
+  `E_INTERNAL` on native.
+- **Native rate limits.** IPv6 peers share one budget per /64, each per-IP table
+  holds at most 65,536 entries with further peers sharing one overflow bucket,
+  and `handshakesBurst: 0` admits nothing (the per-IP session cap no longer
+  falls back to 40). Clients that share a /64 now share a budget.
+- **W3C facade behaviour.** A higher `sendOrder` is sent first on both facades
+  (it was lower first). `new WebTransport(url)` throws synchronously for a URL
+  with a fragment, a scheme other than `https`, or a URL that does not parse;
+  the stable `E_*` code is kept and the error is named `SyntaxError` only with
+  `strictW3CErrors`. Before, the constructor returned an object whose `ready`
+  rejected and accepted fragments. `close()` while still connecting rejects `ready` and
+  `closed` with `E_SESSION_CLOSED`.
+- **Native client pooling.** The endpoint-shaping options (idle timeout,
+  keep-alive, the QUIC windows, stream caps, QPACK capacity) are part of the
+  pool key, so a pooled connect no longer silently inherits another caller's
+  settings. The 0-RTT identity and ticket-vault caches are bounded (64 client
+  identities, 256 exported tokens, least recently used dropped, which only
+  costs a full handshake).
+- **wasm engine protocol limits.** A connection with no sessions closes one
+  handshake timeout after its last session ended. An inbound datagram that does
+  not fit the byte budget is dropped and counted (`datagramsDropped`) instead
+  of closing the connection. A `WT_DRAIN_SESSION` capsule with a payload, and
+  more than 1,024 capsules in one DATA frame, are protocol errors for that
+  session. A decoded header section is capped at 64 KiB and 256 fields (the
+  cap is advertised in SETTINGS). With dynamic QPACK the encoder stays
+  literal-only until the peer's SETTINGS arrive and then follows them, and a
+  zero or excessive Insert Count Increment is a decoder-stream error.
+- **wasm facade and sink.** The datagram facade keeps at most 256 datagrams and
+  256 KiB (half the per-session budget if smaller) unread and drops the oldest
+  first; reads of a `datagramsReadableType: "bytes"` readable settle after
+  close; a session nobody reads datagrams from drops on overflow instead of
+  closing. Close reasons come from the close event, so a clean close no longer
+  reports an earlier error from another connection. The read sink splits chunks
+  larger than the ring's record cap and rejects a `maxFrameBytes` above it with
+  `E_SINK_BAD_OPTIONS`.
+- **wasm certificates, pool and tickets.** `WasmCertRotator` clamps to the
+  14-day certificate lifetime, takes an `onError` callback and throws
+  `RangeError` for a non-positive or non-finite `validityDays`. The client pool
+  keys on every endpoint-shaping option; `enable0Rtt` with `allowPooling` is
+  `E_UNSUPPORTED_ARGUMENT`; `connectWasm` owns the transport it is given and
+  closes an unused one on a pool hit; a connect that needs a new endpoint while
+  every pooled one is busy fails with `E_LIMIT_EXCEEDED`; and a non-pooled
+  manager closes itself when its last connection ends. A `ticketStore` passed to
+  a wasm server path is `E_UNSUPPORTED_ARGUMENT`, and a client ticket store that
+  fails or is slow degrades to a full handshake.
+- **Native addon loading and platforms.** The loader tries the packaged
+  prebuild first and uses the repository build path only inside the workspace,
+  so an unrelated `node_modules` or `crates` package cannot supply native code.
+  An unsupported platform fails on first use with an explicit "unsupported
+  platform" error. The Linux prebuild is built in a glibc 2.28 container and
+  CI fails the build if the binary needs a newer glibc; the rc.5 binary
+  required glibc 2.38 and could not load on Debian 12, Ubuntu 22.04 or RHEL 9.
+  That build and its check are CI configuration that has not yet run.
+- **Alert rules.** The shipped Prometheus queue-pressure alert in
+  `ops/prometheus-alerts.yml` fires at 40% of the default global budget (it
+  fired at 80%), three alert rules were added (13 in total), and the label
+  examples use `server_id`. Re-apply the file if you copied it.
 - **Not breaking, listed for completeness.** The surfaces under "Removed and
   internalized" below were never in rc.1, so no rc.1 caller can depend on
   them: the reflector, the campaign getters, `__sendPathDiagnostics`, the
@@ -506,6 +615,34 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   connection's fate — `H3_NO_ERROR` once a close capsule has been handled — and
   so lost the session's real close code. The code and reason are now taken from
   the session operation that carries them.
+- **Release blockers from the 2026-12 audit.** A malformed QPACK encoder-stream
+  instruction could abort the wasm instance on 32-bit targets (length
+  arithmetic is now checked). wasm connections closed by the handshake deadline
+  or a protocol error were never reclaimed and kept re-emitting
+  `ConnectionClosed`; they are now reaped and quinn is told they drained. A
+  native server session whose application never read its datagrams was never
+  released after the peer disconnected; unread datagrams are now dropped (and
+  counted) when the queue is full, so the session can end.
+- wasm capsule parsing is linear: a payload of many tiny capsules no longer costs
+  quadratic time, and a DATA frame handles at most 1,024 capsules.
+- The wasm engine no longer drives every connection for each UDP datagram quinn
+  cannot attribute to one.
+- wasm stream headers and protocol bytes blocked by the send window are queued
+  instead of dropped under send backpressure.
+- A wasm session that has closed no longer accepts operations, and its CONNECT
+  stream state is retired when the session ends, so the stream credit returns
+  and it no longer counts against admission caps.
+- The wasm manager keys stream-to-session accounting by connection and session,
+  so one client closing session 0 can no longer zero another connection's
+  stream accounting.
+- The read sink does its frame-length arithmetic in `u64` with a checked add (a
+  peer-supplied length could wrap to a zero or tiny frame) and releases its
+  `SharedArrayBuffer` reference on every way a sink ends.
+- Server stream admission takes an atomic reservation before opening, so the
+  stream caps cannot be overshot under concurrency.
+- wasm ticket-store host operations always settle and cleanup errors no longer
+  mask the original, so a failed open or aborted transaction cannot hang
+  `connect()`.
 
 ## [0.3.0](https://github.com/vmeansdev/webtransport-bun/compare/v0.2.4...v0.3.0) - 2026-03-08
 
