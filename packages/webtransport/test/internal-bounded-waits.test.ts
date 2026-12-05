@@ -530,4 +530,118 @@ export async function consume(stream: AsyncIterable<Uint8Array>) {
 		expect(result.stderr).toContain("for await loop without deadline guard");
 		expect(result.stderr).toContain("for-await.test.ts");
 	});
+
+	it("allows a synchronous next(deadlineMs) call that is not awaited", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/sync-next.test.ts",
+			`
+export function drain(reader: { next(ms: number): unknown }) {
+	const record = reader.next(50);
+	return record === null ? reader.next(10) : record;
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.stderr).toBe("");
+		expect(result.status).toBe(0);
+	});
+
+	it("still rejects an awaited argument-less next()", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/await-next.test.ts",
+			`
+export async function pull(iter: AsyncIterator<Uint8Array>) {
+	return await iter.next();
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("await-next.test.ts");
+		expect(result.stderr).toContain("next() outside canonical bounded helper");
+	});
+
+	it("still rejects an awaited next(deadlineMs) because it may be an async iterator", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/await-next-arg.test.ts",
+			`
+export async function pull(reader: { next(ms: number): unknown }) {
+	return await reader.next(50);
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("await-next-arg.test.ts");
+	});
+
+	it("still rejects an argument-less next() held in a variable and awaited later", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/held-next.test.ts",
+			`
+export async function pull(iter: AsyncIterator<Uint8Array>) {
+	const pending = iter.next();
+	return await pending;
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("held-next.test.ts");
+	});
+
+	it("rejects a next(deadlineMs) result that is returned, raced, chained or asserted on", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/promise-next-arg.test.ts",
+			`
+export async function viaReturn(reader: { next(ms: number): Promise<unknown> }) {
+	return reader.next(50);
+}
+export async function viaRace(reader: { next(ms: number): Promise<unknown> }) {
+	return Promise.race([reader.next(50), new Promise(() => {})]);
+}
+export function viaThen(reader: { next(ms: number): Promise<unknown> }) {
+	return reader.next(50).then((value) => value);
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr.match(/next\(\) outside canonical/g)?.length).toBe(3);
+	});
+
+	it("still rejects an awaited read()", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/await-read.test.ts",
+			`
+export async function pull(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	return await reader.read();
+}
+export function syncLooking(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	return reader.read();
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr.match(/read\(\) outside canonical/g)?.length).toBe(2);
+	});
 });
