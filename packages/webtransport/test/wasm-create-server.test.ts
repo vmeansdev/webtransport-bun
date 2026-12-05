@@ -17,6 +17,11 @@ const wasm = wasmAvailable
 	? await loadWasmModule()
 	: (null as unknown as Awaited<ReturnType<typeof loadWasmModule>>);
 
+const pems = (c: { certPem: string; keyPem: string }) => ({
+	certPem: c.certPem,
+	keyPem: c.keyPem,
+});
+
 describe("wasm createServer plug-and-play", () => {
 	test("rejects without UDPSocket when bind is not injected", async () => {
 		await expect(
@@ -369,10 +374,10 @@ describe("wasm createServer plug-and-play", () => {
 
 			await Promise.all([traffic, rotation]);
 			expect(server.tlsSnapshot().sniServerNames).toEqual([
-				"seed.example",
 				"a.example",
 				"b.example",
 				"c.example",
+				"seed.example",
 			]);
 
 			// Re-upserting replaces in place rather than appending a duplicate.
@@ -383,10 +388,10 @@ describe("wasm createServer plug-and-play", () => {
 				keyPem: replacement.keyPem,
 			});
 			expect(server.tlsSnapshot().sniServerNames).toEqual([
-				"seed.example",
 				"a.example",
 				"b.example",
 				"c.example",
+				"seed.example",
 			]);
 
 			await server.removeSniCert("a.example");
@@ -395,9 +400,9 @@ describe("wasm createServer plug-and-play", () => {
 				server.removeSniCert("never-added.example"),
 			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
 			expect(server.tlsSnapshot().sniServerNames).toEqual([
-				"seed.example",
 				"b.example",
 				"c.example",
+				"seed.example",
 			]);
 
 			// None of the SNI edits disturbed the default cert clients pinned.
@@ -704,5 +709,232 @@ describe("wasm createServer plug-and-play", () => {
 			clientMgr.close();
 			await server.close();
 		},
+	);
+
+	// The SNI name rules are shared with the native server through
+	// crates/conformance/sni-server-names.json; these tests pin the public
+	// surface (the same cases tls.test.ts pins for the native server).
+	const duplicateDetail = (twin: string, name: string, normalized: string) =>
+		new RegExp(
+			`E_INVALID_ARGUMENT: .*duplicate serverName entry after normalization: "${twin}" conflicts with "${name}" as "${normalized}"`,
+		);
+
+	test.skipIf(!wasmAvailable)(
+		"a name and its twin after normalization are refused in every entry point and change nothing",
+		async () => {
+			const gen = (cn: string) =>
+				JSON.parse(
+					wasm.wt_generate_cert(cn, 14, Math.floor(Date.now() / 1000) - 3600),
+				) as { certPem: string; keyPem: string };
+			const cert = gen("dup.example");
+			const entry = (serverName: string) => ({
+				serverName,
+				certPem: cert.certPem,
+				keyPem: cert.keyPem,
+			});
+			const relay = new InMemoryRelay();
+			const base = {
+				host: "127.0.0.1",
+				wasm,
+				bind: async () => relay.endpoint({ address: "127.0.0.1", port: 4451 }),
+				onSession: () => {},
+			};
+			const name = "bücher.example";
+			const twin = "xn--bcher-kva.example";
+			const detail = duplicateDetail(twin, name, twin);
+
+			await expect(
+				createServer({
+					...base,
+					port: 4451,
+					tls: { allowSelfSigned: true, sni: [entry(name), entry(twin)] },
+				}),
+			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
+
+			const server = await createServer({
+				...base,
+				port: 4451,
+				tls: { allowSelfSigned: true, sni: [entry("keep.example")] },
+			});
+			const hash = server.certHashBase64;
+			const untouched = () => {
+				expect(server.tlsSnapshot().sniServerNames).toEqual(["keep.example"]);
+				expect(server.certHashBase64).toBe(hash);
+			};
+
+			const cases: Array<[string, () => Promise<void>]> = [
+				[
+					"updateTls sni",
+					() => server.updateTls({ sni: [entry(name), entry(twin)] }),
+				],
+				[
+					"updateTls sniUpsert",
+					() => server.updateTls({ sniUpsert: [entry(name), entry(twin)] }),
+				],
+				[
+					"replaceSniCerts",
+					() => server.replaceSniCerts([entry(name), entry(twin)]),
+				],
+				[
+					"differently cased and dotted twin",
+					() =>
+						server.updateTls({
+							sniUpsert: [entry("Foo.example"), entry(" foo.EXAMPLE. ")],
+						}),
+				],
+			];
+			for (const [label, run] of cases) {
+				const error = await run().then(
+					() => null,
+					(e: unknown) => e as { code?: string; message?: string },
+				);
+				expect(error, label).not.toBeNull();
+				expect(error?.code, label).toBe("E_INVALID_ARGUMENT");
+				expect(error?.message, label).toMatch(
+					label.startsWith("differently")
+						? duplicateDetail(" foo.EXAMPLE. ", "Foo.example", "foo.example")
+						: detail,
+				);
+				untouched();
+			}
+
+			// A refused batch applies none of its removals or upserts either.
+			await expect(
+				server.updateTls({
+					sniRemove: ["keep.example"],
+					sniUpsert: [entry("x.example"), entry("X.EXAMPLE")],
+				}),
+			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
+			untouched();
+			await server.close();
+		},
+		15_000,
+	);
+
+	test.skipIf(!wasmAvailable)(
+		"names are stored normalized and removal matches the normalized form",
+		async () => {
+			const cert = JSON.parse(
+				wasm.wt_generate_cert(
+					"norm.example",
+					14,
+					Math.floor(Date.now() / 1000) - 3600,
+				),
+			) as { certPem: string; keyPem: string };
+			const entry = (serverName: string) => ({
+				serverName,
+				certPem: cert.certPem,
+				keyPem: cert.keyPem,
+			});
+			const relay = new InMemoryRelay();
+			const server = await createServer({
+				host: "127.0.0.1",
+				port: 4452,
+				tls: { allowSelfSigned: true, sni: [entry("  Seed.EXAMPLE. ")] },
+				wasm,
+				bind: async () => relay.endpoint({ address: "127.0.0.1", port: 4452 }),
+				onSession: () => {},
+			});
+
+			await server.upsertSniCert(entry("BÜCHER.Example"));
+			await server.upsertSniCert(entry("*.Wild.EXAMPLE."));
+			expect(server.tlsSnapshot().sniServerNames).toEqual([
+				"*.wild.example",
+				"seed.example",
+				"xn--bcher-kva.example",
+			]);
+
+			// Upserting a differently spelled twin replaces the entry in place.
+			await server.upsertSniCert(entry("xn--bcher-kva.example"));
+			expect(server.tlsSnapshot().sniServerNames).toHaveLength(3);
+
+			// Names native refuses are refused here, with the same detail.
+			for (const [bad, detail] of [
+				["bad name", /invalid serverName: bad name/],
+				["", /serverName must be non-empty/],
+				["*", /wildcard serverName must start with/],
+				["*.com", /wildcard serverName must include at least two labels/],
+				["a.*.x", /wildcard serverName must start with/],
+			] as const) {
+				await expect(server.upsertSniCert(entry(bad))).rejects.toMatchObject({
+					code: "E_INVALID_ARGUMENT",
+					message: expect.stringMatching(detail),
+				});
+				await expect(server.removeSniCert(bad)).rejects.toMatchObject({
+					code: "E_INVALID_ARGUMENT",
+					message: expect.stringMatching(detail),
+				});
+			}
+			expect(server.tlsSnapshot().sniServerNames).toHaveLength(3);
+
+			await server.removeSniCert("bücher.EXAMPLE.");
+			await server.updateTls({ sniRemove: ["*.WILD.example"] });
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
+			await expect(
+				server.removeSniCert("xn--bcher-kva.example"),
+			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
+			await expect(server.removeSniCert(" Missing.EXAMPLE. ")).rejects.toThrow(
+				/unknown serverName entry: missing\.example$/,
+			);
+			await expect(
+				server.updateTls({ sniRemove: ["BÜCHER.missing"] }),
+			).rejects.toThrow(/unknown serverName entry: xn--bcher-kva\.missing$/);
+			await server.close();
+		},
+		15_000,
+	);
+
+	test.skipIf(!wasmAvailable)(
+		"a client's differently spelled name selects the normalized SNI certificate",
+		async () => {
+			const gen = (cn: string) =>
+				JSON.parse(
+					wasm.wt_generate_cert(cn, 14, Math.floor(Date.now() / 1000) - 3600),
+				) as { certPem: string; keyPem: string; hashBase64: string };
+			const exact = gen("exact.example");
+			const wild = gen("wild.example");
+			const server = await createServer({
+				host: "127.0.0.1",
+				port: 0,
+				tls: {
+					allowSelfSigned: true,
+					commonName: "localhost",
+					sni: [
+						{ serverName: "bücher.example", ...pems(exact) },
+						{ serverName: "*.Wild.Example", ...pems(wild) },
+					],
+				},
+				wasm,
+				bind: (host, port) => BunUdpTransport.bind(host, port),
+				onSession: () => {},
+			});
+
+			for (const [authority, pinned] of [
+				["xn--bcher-kva.example", exact],
+				["XN--BCHER-KVA.EXAMPLE", exact],
+				["api.WILD.example", wild],
+			] as const) {
+				const udp = await BunUdpTransport.connect(
+					"127.0.0.1",
+					server.address.port,
+				);
+				const { manager } = await withTimeout(
+					connectWasm(
+						wasm,
+						udp,
+						authority,
+						"127.0.0.1:0",
+						`127.0.0.1:${server.address.port}`,
+						{ certHashBase64: pinned.hashBase64 },
+					),
+					8000,
+					`connect as ${authority}`,
+				);
+				manager.close();
+				udp.close();
+			}
+			await server.close();
+		},
+		30_000,
 	);
 });

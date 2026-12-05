@@ -1023,6 +1023,79 @@ describe("TLS contract (P0.3)", () => {
 		}
 	}, 20000);
 
+	// The same cases run against the WASM server in wasm-create-server.test.ts;
+	// both engines follow crates/conformance/sni-server-names.json.
+	it("SNI names are stored normalized and every entry point refuses a twin after normalization", async () => {
+		if (!generatedCert) return;
+		const pems = {
+			certPem: generatedCert.certPem,
+			keyPem: generatedCert.keyPem,
+		};
+		const entry = (serverName: string) => ({ serverName, ...pems });
+		const server = createServer({
+			port: nextPort(24460, 2000),
+			tls: { ...pems, sni: [entry("  Seed.EXAMPLE. ")] },
+			onSession: () => {},
+		});
+		const dup = (twin: string, name: string, normalized: string) =>
+			new RegExp(
+				`E_INVALID_ARGUMENT: .*duplicate serverName entry after normalization: "${twin}" conflicts with "${name}" as "${normalized}"`,
+			);
+		try {
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
+			await expect(
+				server.updateTls({
+					sni: [entry("bücher.example"), entry("xn--bcher-kva.example")],
+				}),
+			).rejects.toThrow(
+				dup("xn--bcher-kva.example", "bücher.example", "xn--bcher-kva.example"),
+			);
+			await expect(
+				server.updateTls({
+					sniUpsert: [entry("bücher.example"), entry("xn--bcher-kva.example")],
+				}),
+			).rejects.toThrow(
+				dup("xn--bcher-kva.example", "bücher.example", "xn--bcher-kva.example"),
+			);
+			await expect(
+				server.updateTls({
+					sniRemove: ["seed.example"],
+					sniUpsert: [entry("Foo.example"), entry(" foo.EXAMPLE. ")],
+				}),
+			).rejects.toThrow(dup(" foo.EXAMPLE. ", "Foo.example", "foo.example"));
+			await expect(
+				server.replaceSniCerts([entry("A.example"), entry("a.EXAMPLE")]),
+			).rejects.toThrow(dup("a.EXAMPLE", "A.example", "a.example"));
+			// Nothing from the refused batches was applied.
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
+
+			await server.upsertSniCert(entry("BÜCHER.Example"));
+			await server.upsertSniCert(entry("*.Wild.EXAMPLE."));
+			expect(server.tlsSnapshot().sniServerNames).toEqual([
+				"*.wild.example",
+				"seed.example",
+				"xn--bcher-kva.example",
+			]);
+
+			await server.removeSniCert("bücher.EXAMPLE.");
+			await server.updateTls({ sniRemove: ["*.WILD.example"] });
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
+
+			await expect(server.removeSniCert(" Missing.EXAMPLE. ")).rejects.toThrow(
+				/unknown serverName entry: missing\.example$/,
+			);
+			await expect(
+				server.updateTls({ sniRemove: ["BÜCHER.missing"] }),
+			).rejects.toThrow(/unknown serverName entry: xn--bcher-kva\.missing$/);
+			await expect(server.removeSniCert("bad name")).rejects.toThrow(
+				/E_INVALID_ARGUMENT: .*invalid serverName: bad name/,
+			);
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
+		} finally {
+			await server.close();
+		}
+	}, 20000);
+
 	it("server.updateTls atomically replaces SNI certificates and unknown-SNI policy", async () => {
 		const initialDefault = generateCertForNames(["initial.test", "127.0.0.1"]);
 		const initialApi = generateCertForNames(["api.initial.test"]);
