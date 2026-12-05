@@ -337,6 +337,18 @@ startup on them.
   QUIC windows that derive from them, see "Flow-control windows"), write larger chunks
 - **queuedBytesGlobal rising**: slow consumers or too many concurrent streams; reduce limits or scale out
 
+### Stream limits and per-connection cost
+
+`maxStreamsPerSessionBidi` and `maxStreamsPerSessionUni` are not free numbers:
+on the native engine quinn allocates one map entry for every permitted remote
+stream when the connection is created, so a higher cap costs more time and
+memory on every handshake, whether or not the peer ever opens that many streams.
+The accepted ceiling is 65,536 (above it `E_INVALID_ARGUMENT`); the default is
+200. Choose the cap from real peak concurrency, not as a large safety margin.
+Per-connection bytes are not quoted here because they have not been measured.
+Millisecond limits (`backpressureTimeoutMs`, `handshakeTimeoutMs`,
+`idleTimeoutMs`, `keepAliveIntervalMs`) are capped at 2,147,483,647.
+
 ### Flow-control windows
 
 Two different things bound memory, and they used to be one knob:

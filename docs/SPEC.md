@@ -301,6 +301,20 @@ the default.
 | `idleTimeoutMs` | 1000 |
 | `keepAliveIntervalMs` (0 disables) | 0 |
 
+**Ceilings.** Both engines also reject values above a ceiling:
+`maxStreamsPerSessionBidi` and `maxStreamsPerSessionUni` are at most 65,536
+(quinn allocates one map entry per permitted remote stream when a connection
+is created, so the cost of a cap is linear in its value and a cap near 1e9
+hangs the runtime), and `backpressureTimeoutMs`, `handshakeTimeoutMs`,
+`idleTimeoutMs` and `keepAliveIntervalMs` are at most 2,147,483,647 (2^31 - 1;
+JS timers take a signed 32-bit delay and larger values fire after 1 ms). On the
+native backend an out-of-range value throws `E_INVALID_ARGUMENT`; the wasm
+backend's `normalizeWasmEndpointOptions` throws a `RangeError` naming the
+field. This is a change from earlier candidates, which accepted any value.
+The wasm engine does not pass these caps to quinn (they are application-level
+governor limits there), so for wasm the ceiling keeps the two engines'
+accepted ranges identical rather than preventing a hang.
+
 `rateLimits` rates (`handshakesPerSec`, `streamsPerSec`, `datagramsPerSec`)
 are finite numbers `>= 0` and may be fractional; bursts (`handshakesBurst`,
 `handshakesBurstPerPrefix`, `streamsBurst`, `datagramsBurst`) are integers
