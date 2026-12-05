@@ -441,6 +441,9 @@ impl ServerHandle {
         let metrics = Arc::clone(&self.metrics);
         let close_err =
             wait_for_server_drain(&metrics, self.server_id, CloseDrainTiming::production()).await;
+        // Sessions that were still draining re-created bucket entries for this
+        // server after the first cleanup; nothing can add more once drained.
+        crate::rate_limit::cleanup_server_entries(self.server_id);
         if let Some(msg) = close_err {
             return Err(napi::Error::from_reason(msg));
         }

@@ -108,7 +108,10 @@ export type RateLimitOptions = {
   // streams/datagrams limits are keyed PER PEER IP, not per session: N
   // sessions from one address (NAT/CGNAT, proxies, load tests from one
   // host) share a single budget. Size the limits for the address, not the
-  // session, when many clients can share an IP.
+  // session, when many clients can share an IP. On the native engine IPv6
+  // peers are keyed by /64, so every client in one /64 shares one budget;
+  // each table holds at most 65,536 keys and further keys share one
+  // per-server overflow bucket. A burst of 0 admits nothing.
   streamsPerSec: number; streamsBurst: number;
   datagramsPerSec: number; datagramsBurst: number;
 };
