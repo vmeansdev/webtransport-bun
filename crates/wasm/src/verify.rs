@@ -205,9 +205,9 @@ impl ClientTrust {
                 .filter(|s| !s.trim().is_empty())
         };
         match (field("certHashesBase64"), field("caPem")) {
-            (Some(_), Some(_)) => {
-                Err("E_TLS: certHashesBase64 and caPem are mutually exclusive".to_string())
-            }
+            (Some(_), Some(_)) => Err(
+                "E_INVALID_ARGUMENT: certHashesBase64 and caPem are mutually exclusive".to_string(),
+            ),
             (None, None) => Err("certHashesBase64 missing".to_string()),
             (Some(csv), None) => Ok(Self::Pinned(PinnedCertVerifier::parse_hashes(csv)?)),
             (None, Some(pem)) => Ok(Self::CaRoots(pem.to_string())),
@@ -574,7 +574,10 @@ mod tests {
             &serde_json::json!({ "certHashesBase64": encoded, "caPem": "roots" }),
         )
         .expect_err("both trust models supplied");
-        assert!(err.starts_with("E_TLS"), "unexpected error: {err}");
+        assert!(
+            err.starts_with("E_INVALID_ARGUMENT"),
+            "unexpected error: {err}"
+        );
         assert!(err.contains("mutually exclusive"));
 
         let err =

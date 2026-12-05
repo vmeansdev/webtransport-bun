@@ -486,6 +486,83 @@ describe("wasm createServer plug-and-play", () => {
 			await server.close();
 		},
 	);
+	test.skipIf(!wasmAvailable)(
+		"TLS configuration refusals carry the code of their cause",
+		async () => {
+			const relay = new InMemoryRelay();
+			const base = {
+				host: "127.0.0.1",
+				wasm,
+				bind: async () => relay.endpoint({ address: "127.0.0.1", port: 4441 }),
+				onSession: () => {},
+			};
+			const gen = JSON.parse(
+				wasm.wt_generate_cert(
+					"codes.example",
+					14,
+					Math.floor(Date.now() / 1000) - 3600,
+				),
+			) as { certPem: string; keyPem: string };
+
+			// Required material absent, and material that does not parse: E_TLS.
+			await expect(
+				createServer({ ...base, port: 4441, tls: {} }),
+			).rejects.toMatchObject({ code: "E_TLS" });
+			await expect(
+				createServer({
+					...base,
+					port: 4441,
+					tls: { certPem: "junk", keyPem: "junk" },
+				}),
+			).rejects.toMatchObject({ code: "E_TLS" });
+			// A half-specified pair is a malformed request.
+			await expect(
+				createServer({
+					...base,
+					port: 4441,
+					tls: { certPem: gen.certPem },
+				}),
+			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
+
+			const server = await createServer({
+				...base,
+				port: 4441,
+				tls: { allowSelfSigned: true },
+			});
+			try {
+				const update = (payload: object) =>
+					server.updateTls(payload as never).catch((e: unknown) => e);
+				const codeOf = (err: unknown) => (err as { code?: string }).code;
+				expect(
+					codeOf(await update({ certPem: "junk", keyPem: "junk" })),
+				).toBe("E_TLS");
+				expect(codeOf(await update({ certPem: gen.certPem }))).toBe(
+					"E_INVALID_ARGUMENT",
+				);
+				expect(codeOf(await update({ unknownSniPolicy: "bogus" }))).toBe(
+					"E_INVALID_ARGUMENT",
+				);
+				expect(codeOf(await update({ sniRemove: "a.example" }))).toBe(
+					"E_INVALID_ARGUMENT",
+				);
+				expect(
+					codeOf(
+						await update({
+							sniUpsert: [
+								{ serverName: "", certPem: gen.certPem, keyPem: gen.keyPem },
+							],
+						}),
+					),
+				).toBe("E_INVALID_ARGUMENT");
+			} finally {
+				await server.close();
+			}
+			// A closed endpoint keeps its own code instead of reading as E_TLS.
+			const closed = await server.updateTls({}).catch((e: unknown) => e);
+			expect((closed as { code?: string }).code).toBe("E_SESSION_CLOSED");
+		},
+	);
+
 	test("the module memo keeps successes and drops failures", async () => {
 		// Exercises the loader's memo directly: wasm-dist/web is present in a
 		// built checkout, so driving loadWasmWebModule() itself could never

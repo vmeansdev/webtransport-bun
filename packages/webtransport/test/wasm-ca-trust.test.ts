@@ -210,7 +210,10 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 				"127.0.0.1:4433",
 				{ certHashBase64: ca.hashBase64, caPem: ca.certPem },
 			),
-		).rejects.toThrow(/E_TLS.*mutually exclusive/);
+		).rejects.toMatchObject({
+			code: "E_INVALID_ARGUMENT",
+			message: expect.stringMatching(/E_INVALID_ARGUMENT.*mutually exclusive/),
+		});
 	});
 
 	test("completes a handshake and echoes over a CA-verified chain", async () => {

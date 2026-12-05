@@ -11,6 +11,7 @@ import {
 	type WasmEndpointConstructorOptions,
 	type WasmModule,
 	type WasmSessionEvents,
+	wasmTlsRefusalCode,
 } from "./backend-wasm.js";
 import { toUint8Array } from "./buffer-source.js";
 export type { TicketStoreHost };
@@ -39,6 +40,7 @@ import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
 	E_INTERNAL,
+	E_INVALID_ARGUMENT,
 	E_LIMIT_EXCEEDED,
 	E_QUEUE_FULL,
 	E_RATE_LIMITED,
@@ -2242,7 +2244,10 @@ export class WasmTransportManager {
 		};
 		if (result.error) {
 			this.emitLog("tls_update_failed", { error: result.error });
-			throw new WebTransportError(E_TLS as ErrorCode, result.error);
+			throw new WebTransportError(
+				wasmTlsRefusalCode(result.error) ?? E_TLS,
+				result.error,
+			);
 		}
 		// A rotated default cert changes the hash pin clients trust; surface it
 		// via the structured log so operators can redistribute it out-of-band.
@@ -2432,8 +2437,8 @@ export async function connectWasm(
 	}
 	if (opts.certHashBase64 && opts.caPem) {
 		throw new WebTransportError(
-			E_TLS as ErrorCode,
-			"E_TLS: certHashBase64 and caPem are mutually exclusive",
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: certHashBase64 and caPem are mutually exclusive",
 		);
 	}
 
@@ -2659,6 +2664,10 @@ export async function serveOverUdp(
 			throw new Error("wt_new_server returned invalid JSON", { cause });
 		}
 		if (parsed.error || parsed.eid == null || parsed.hashBase64 == null) {
+			const refusalCode = wasmTlsRefusalCode(parsed.error ?? "");
+			if (refusalCode !== undefined) {
+				throw new WebTransportError(refusalCode, parsed.error as string);
+			}
 			throw new Error(`wt_new_server failed: ${parsed.error ?? "unknown"}`);
 		}
 		// From here the wasm side owns an endpoint. Until `adopted`, nothing

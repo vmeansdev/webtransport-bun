@@ -24,7 +24,7 @@ impl UnknownSniPolicy {
             "reject" => Ok(Self::Reject),
             "default" => Ok(Self::Default),
             other => Err(format!(
-                "E_TLS: unknownSniPolicy must be \"reject\" or \"default\", got \"{other}\""
+                "E_INVALID_ARGUMENT: unknownSniPolicy must be \"reject\" or \"default\", got \"{other}\""
             )),
         }
     }
@@ -275,7 +275,7 @@ mod tests {
             UnknownSniPolicy::Default
         );
         let err = UnknownSniPolicy::parse(Some("bogus")).unwrap_err();
-        assert!(err.contains("E_TLS"));
+        assert!(err.starts_with("E_INVALID_ARGUMENT:"), "{err}");
         assert!(err.contains("bogus"));
     }
 
