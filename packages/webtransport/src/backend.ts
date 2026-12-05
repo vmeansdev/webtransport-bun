@@ -2277,7 +2277,7 @@ export class WasmTransportManager {
 	tlsSnapshot(): {
 		unknownSniPolicy: "reject" | "default";
 		defaultCertPresent: boolean;
-		sniNames: string[];
+		sniServerNames: string[];
 		defaultCertHashBase64?: string;
 	} {
 		const fn = (
@@ -2289,21 +2289,21 @@ export class WasmTransportManager {
 			return {
 				unknownSniPolicy: "reject",
 				defaultCertPresent: true,
-				sniNames: [],
+				sniServerNames: [],
 			};
 		}
 		try {
 			return JSON.parse(fn.call(this.endpoint)) as {
 				unknownSniPolicy: "reject" | "default";
 				defaultCertPresent: boolean;
-				sniNames: string[];
+				sniServerNames: string[];
 				defaultCertHashBase64?: string;
 			};
 		} catch {
 			return {
 				unknownSniPolicy: "reject",
 				defaultCertPresent: true,
-				sniNames: [],
+				sniServerNames: [],
 			};
 		}
 	}

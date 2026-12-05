@@ -1023,7 +1023,7 @@ export class WasmEndpoint {
 			return JSON.stringify({
 				unknownSniPolicy: "reject",
 				defaultCertPresent: false,
-				sniNames: [],
+				sniServerNames: [],
 			});
 		}
 		const fn = this.wasm.wt_tls_snapshot;
@@ -1031,7 +1031,7 @@ export class WasmEndpoint {
 			return JSON.stringify({
 				unknownSniPolicy: "reject",
 				defaultCertPresent: true,
-				sniNames: [],
+				sniServerNames: [],
 			});
 		}
 		return fn.call(this.wasm, this.eid);

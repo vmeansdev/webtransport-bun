@@ -23,6 +23,9 @@ hatch exists. Checked against the rc.1 candidate (875dfbfe). The entries from
 were added by the 2026-12 audit fixes and were checked against the code and
 tests on that branch, relative to `v1.0.0-rc.5`.
 
+- **The `/wasm` server's `tlsSnapshot()` field is `sniServerNames`.** It was
+  `sniNames` up to 1.0.0-rc.5; the native server already used
+  `sniServerNames`, so one reader now works on both engines.
 - **WASM option validation throws `WebTransportError` `E_INVALID_ARGUMENT`.**
   Relative to `v1.0.0-rc.5`, an invalid `limits`, `rateLimits`, `wtMaxSessions`
   or `qpack*` option on the `/wasm` path (`normalizeWasmEndpointOptions`,

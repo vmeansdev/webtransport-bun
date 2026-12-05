@@ -78,7 +78,7 @@ impl LiveServerCertResolver {
             "unknownSniPolicy": guard.unknown_sni_policy.as_str(),
             "defaultCertPresent": guard.default.is_some(),
             "defaultCertHashBase64": default_cert_hash(guard.default.as_deref()),
-            "sniNames": sni_names,
+            "sniServerNames": sni_names,
             "sniCertSelections": guard.sni_selections,
             "defaultCertSelections": guard.default_selections,
             "unknownSniRejectedCount": guard.unknown_rejected,
@@ -286,7 +286,7 @@ mod tests {
         let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
         assert_eq!(snapshot["defaultCertPresent"], true);
         assert!(snapshot["defaultCertHashBase64"].is_string());
-        assert_eq!(snapshot["sniNames"], serde_json::json!([]));
+        assert_eq!(snapshot["sniServerNames"], serde_json::json!([]));
         assert_eq!(snapshot["unknownSniPolicy"], "reject");
     }
 
@@ -297,7 +297,7 @@ mod tests {
         let resolver = LiveServerCertResolver::new(Some(default), UnknownSniPolicy::Reject);
         resolver.set_sni(vec![("sni.test".to_string(), Arc::clone(&sni_key))]);
         let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
-        assert_eq!(snapshot["sniNames"], serde_json::json!(["sni.test"]));
+        assert_eq!(snapshot["sniServerNames"], serde_json::json!(["sni.test"]));
     }
 
     #[test]

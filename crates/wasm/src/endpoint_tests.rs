@@ -2186,7 +2186,7 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
         serde_json::from_str(&server.tls_snapshot_json()).expect("initial snapshot json");
     assert_eq!(snapshot["defaultCertPresent"], true);
     assert_eq!(snapshot["unknownSniPolicy"], "reject");
-    assert_eq!(snapshot["sniNames"], serde_json::json!([]));
+    assert_eq!(snapshot["sniServerNames"], serde_json::json!([]));
     assert_eq!(
         snapshot["defaultCertHashBase64"].as_str(),
         Some(original_hash.as_str())
@@ -2232,7 +2232,7 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
         serde_json::from_str(&server.tls_snapshot_json()).expect("post-rotate snapshot json");
     assert_eq!(snapshot_after["unknownSniPolicy"], "default");
     assert_eq!(
-        snapshot_after["sniNames"],
+        snapshot_after["sniServerNames"],
         serde_json::json!(["sni.example"])
     );
     assert_eq!(
@@ -2278,9 +2278,9 @@ fn update_tls_upserts_and_removes_sni_entries_without_replacing_the_map() {
     let sni_names = |ep: &WtEndpoint| -> Vec<String> {
         let snap: serde_json::Value =
             serde_json::from_str(&ep.tls_snapshot_json()).expect("snapshot json");
-        snap["sniNames"]
+        snap["sniServerNames"]
             .as_array()
-            .expect("sniNames array")
+            .expect("sniServerNames array")
             .iter()
             .map(|v| v.as_str().expect("name").to_string())
             .collect()
@@ -2483,7 +2483,7 @@ fn update_tls_refuses_removing_an_unknown_sni_name_and_applies_nothing() {
     let names = || -> Vec<String> {
         let snap: serde_json::Value =
             serde_json::from_str(&server.tls_snapshot_json()).expect("snapshot");
-        snap["sniNames"]
+        snap["sniServerNames"]
             .as_array()
             .expect("names")
             .iter()
@@ -2537,7 +2537,7 @@ fn tls_snapshot_json_on_client_endpoint_has_no_live_resolver() {
     let snapshot: serde_json::Value =
         serde_json::from_str(&client.tls_snapshot_json()).expect("client snapshot json");
     assert_eq!(snapshot["defaultCertPresent"], false);
-    assert_eq!(snapshot["sniNames"], serde_json::json!([]));
+    assert_eq!(snapshot["sniServerNames"], serde_json::json!([]));
 
     let update_result: serde_json::Value =
         serde_json::from_str(&client.update_tls_json("{}")).expect("client update result json");

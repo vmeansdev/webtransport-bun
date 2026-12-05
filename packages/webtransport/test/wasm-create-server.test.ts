@@ -368,7 +368,7 @@ describe("wasm createServer plug-and-play", () => {
 			})();
 
 			await Promise.all([traffic, rotation]);
-			expect(server.tlsSnapshot().sniNames).toEqual([
+			expect(server.tlsSnapshot().sniServerNames).toEqual([
 				"seed.example",
 				"a.example",
 				"b.example",
@@ -382,7 +382,7 @@ describe("wasm createServer plug-and-play", () => {
 				certPem: replacement.certPem,
 				keyPem: replacement.keyPem,
 			});
-			expect(server.tlsSnapshot().sniNames).toEqual([
+			expect(server.tlsSnapshot().sniServerNames).toEqual([
 				"seed.example",
 				"a.example",
 				"b.example",
@@ -394,7 +394,7 @@ describe("wasm createServer plug-and-play", () => {
 			await expect(
 				server.removeSniCert("never-added.example"),
 			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
-			expect(server.tlsSnapshot().sniNames).toEqual([
+			expect(server.tlsSnapshot().sniServerNames).toEqual([
 				"seed.example",
 				"b.example",
 				"c.example",
@@ -469,7 +469,7 @@ describe("wasm createServer plug-and-play", () => {
 					keyPem: "not-a-key",
 				}),
 			).rejects.toThrow(/E_TLS/);
-			expect(server.tlsSnapshot().sniNames).toEqual(["keep.example"]);
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["keep.example"]);
 
 			await expect(
 				server.updateTls({
@@ -484,7 +484,7 @@ describe("wasm createServer plug-and-play", () => {
 				}),
 			).rejects.toThrow(/E_TLS/);
 			// The batch was rejected wholesale — the removal did not land either.
-			expect(server.tlsSnapshot().sniNames).toEqual(["keep.example"]);
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["keep.example"]);
 
 			await server.close();
 		},
@@ -607,7 +607,7 @@ describe("wasm createServer plug-and-play", () => {
 				await expect(
 					server.updateTls({ sni: entries(1025) }),
 				).rejects.toMatchObject({ code: "E_LIMIT_EXCEEDED" });
-				expect(server.tlsSnapshot().sniNames).toEqual([]);
+				expect(server.tlsSnapshot().sniServerNames).toEqual([]);
 			} finally {
 				await server.close();
 			}

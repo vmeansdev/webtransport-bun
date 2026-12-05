@@ -99,7 +99,7 @@ export interface WasmWebTransportServer {
 	tlsSnapshot(): {
 		unknownSniPolicy: "reject" | "default";
 		defaultCertPresent: boolean;
-		sniNames: string[];
+		sniServerNames: string[];
 		defaultCertHashBase64?: string;
 	};
 	close(): Promise<void>;

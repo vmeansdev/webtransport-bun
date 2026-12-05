@@ -1431,7 +1431,7 @@ impl WtEndpoint {
             None => serde_json::json!({
                 "unknownSniPolicy": "reject",
                 "defaultCertPresent": self.is_server,
-                "sniNames": [],
+                "sniServerNames": [],
                 "sniCertSelections": 0,
                 "defaultCertSelections": 0,
                 "unknownSniRejectedCount": 0,
