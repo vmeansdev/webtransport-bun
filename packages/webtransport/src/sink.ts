@@ -231,6 +231,7 @@ export function openReadSinkOnNativeHandle(
 	};
 	const dv = new DataView(sab);
 	let closed = false;
+	let closing: Promise<void> | null = null;
 	return {
 		buffer: sab,
 		descriptor,
@@ -249,15 +250,22 @@ export function openReadSinkOnNativeHandle(
 						: (TASK_STATE_NAMES[nativeStats.taskState] ?? "closed"),
 			};
 		},
-		async close(): Promise<void> {
-			if (closed) return;
-			closed = true;
-			try {
-				native.sinkCloseBegin();
-				await native.sinkWaitExit(CLOSE_WAIT_MS);
-			} finally {
-				native.sinkReleaseBuffer();
-			}
+		close(): Promise<void> {
+			if (closed) return Promise.resolve();
+			// Concurrent callers share one attempt; a later call after an
+			// attempt that could not confirm the task's exit starts a new one.
+			closing ??= (async () => {
+				try {
+					native.sinkCloseBegin();
+					await native.sinkWaitExit(CLOSE_WAIT_MS);
+				} finally {
+					// False means the task had not exited, so the buffer is
+					// still pinned and the sink is not closed yet.
+					closed = native.sinkReleaseBuffer();
+					closing = null;
+				}
+			})();
+			return closing;
 		},
 	};
 }

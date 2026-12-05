@@ -19,10 +19,11 @@ use crate::read_ownership::{ReadOwnership, ReadOwnershipState};
 use crate::stream_fault::StreamFault;
 use crate::stream_sink::{
     clock_now_ns, resolve_sink_options, run_sink_task, try_acquire_sink_slot, Deframer,
-    NativeStreamSinkOptions, SinkClock, SinkCounters, SinkRing, SinkSource, SinkStop,
-    SinkTaskConfig, StreamSinkOpenInfo, StreamSinkStatsSnapshot,
+    NativeStreamSinkOptions, SinkClock, SinkCounters, SinkExitGuard, SinkRing, SinkSource,
+    SinkStop, SinkTaskConfig, StreamSinkOpenInfo, StreamSinkStatsSnapshot,
 };
 use crate::RUNTIME;
+use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
 use napi::{Env, JsTypedArray, TypedArrayType};
 
 /// Which tokio runtime a handle's lazily-created bridges spawn on. Eagerly
@@ -1125,7 +1126,52 @@ pub(crate) struct ActiveSink {
     stop: Arc<SinkStop>,
     exited: Arc<SinkStop>,
     counters: Arc<SinkCounters>,
-    buffer_ref: Mutex<Option<napi::Ref<()>>>,
+    buffer_ref: SinkBufferRef,
+}
+
+/// The sink's SharedArrayBuffer pin, shared between the handle (the
+/// `sinkReleaseBuffer` fast path) and the task's exit callback. Whichever
+/// takes the `Option` first unrefs it; the other finds it empty.
+type SinkBufferRef = Arc<Mutex<Option<CountedRef>>>;
+
+/// Strong N-API references to sink buffers that have not been unref'd yet.
+/// `napi::Ref` does not unref on drop, so this is the only witness that every
+/// reference taken at open is eventually given back.
+static SINK_BUFFER_REFS_LIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// Live sink-buffer references in this process. Unconditionally compiled like
+/// the other `*_for_tests` / snapshot seams in this crate (the
+/// `webtransport_test_seams` feature is not enabled by any build the TS suites
+/// load); the cost is one atomic.
+#[napi]
+pub fn sink_buffer_refs_live_for_tests() -> u32 {
+    SINK_BUFFER_REFS_LIVE.load(Ordering::Acquire) as u32
+}
+
+struct CountedRef(napi::Ref<()>);
+
+impl CountedRef {
+    fn new(env: Env, sab: &JsTypedArray) -> Result<Self> {
+        let inner = env.create_reference(sab)?;
+        SINK_BUFFER_REFS_LIVE.fetch_add(1, Ordering::AcqRel);
+        Ok(Self(inner))
+    }
+
+    fn release(mut self, env: Env) {
+        let _ = self.0.unref(env);
+        SINK_BUFFER_REFS_LIVE.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Take the pin out of `slot` and unref it. Idempotent; JS thread only.
+fn release_sink_buffer_ref(env: Env, slot: &Mutex<Option<CountedRef>>) {
+    let taken = match slot.lock() {
+        Ok(mut guard) => guard.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    };
+    if let Some(buffer_ref) = taken {
+        buffer_ref.release(env);
+    }
 }
 
 /// The pieces of a receive handle a sink open needs; both handle shapes
@@ -1210,7 +1256,7 @@ fn open_read_sink_common(
         }
         ctx.ownership.release_sink_claim();
     };
-    let mut sab_ref = match env.create_reference(&sab) {
+    let sab_ref = match CountedRef::new(env, &sab) {
         Ok(sab_ref) => sab_ref,
         Err(_) => {
             rollback(recv_stream, stream_guard);
@@ -1220,18 +1266,30 @@ fn open_read_sink_common(
     let value = match sab.into_value() {
         Ok(value) => value,
         Err(_) => {
-            let _ = sab_ref.unref(env);
+            sab_ref.release(env);
             rollback(recv_stream, stream_guard);
             return Either::B("E_SINK_BAD_BUFFER: not a typed array".to_string());
         }
     };
     if value.typedarray_type != TypedArrayType::Uint8 || value.byte_offset != 0 {
-        let _ = sab_ref.unref(env);
+        sab_ref.release(env);
         rollback(recv_stream, stream_guard);
         return Either::B(
             "E_SINK_BAD_BUFFER: expected a Uint8Array view from offset 0".to_string(),
         );
     }
+    // The task's exit callback: queued from the task once it has stopped
+    // writing, run on the JS thread, where the pin can be dropped. Unref'd so
+    // an idle callback never holds the event loop open.
+    let buffer_ref: SinkBufferRef = Arc::new(Mutex::new(Some(sab_ref)));
+    let release_tsfn = match create_sink_release_tsfn(env) {
+        Ok(tsfn) => tsfn,
+        Err(_) => {
+            release_sink_buffer_ref(env, &buffer_ref);
+            rollback(recv_stream, stream_guard);
+            return Either::B("E_SINK_INTERNAL: buffer release callback failed".to_string());
+        }
+    };
     let bytes: &[u8] = value.as_ref();
     let ring = match unsafe {
         SinkRing::init(
@@ -1244,7 +1302,7 @@ fn open_read_sink_common(
     } {
         Ok(ring) => ring,
         Err(code) => {
-            let _ = sab_ref.unref(env);
+            release_sink_buffer_ref(env, &buffer_ref);
             rollback(recv_stream, stream_guard);
             return Either::B(code);
         }
@@ -1259,21 +1317,33 @@ fn open_read_sink_common(
         idle_timeout: resolved.idle_timeout,
         base_offset: ctx.direct_bytes_consumed.load(Ordering::Relaxed),
     };
-    ctx.runtime.get().spawn(run_sink_task(
-        SinkSource::Quic(recv_stream),
-        ring,
-        config,
-        Arc::clone(&counters),
-        Arc::clone(&stop),
-        Arc::clone(&exited),
-        (stream_guard, slot),
-    ));
     let active = Arc::new(ActiveSink {
-        stop,
-        exited,
-        counters,
-        buffer_ref: Mutex::new(Some(sab_ref)),
+        stop: Arc::clone(&stop),
+        exited: Arc::clone(&exited),
+        counters: Arc::clone(&counters),
+        buffer_ref: Arc::clone(&buffer_ref),
     });
+    let on_exit = move || {
+        // NonBlocking on an unbounded queue never waits. A failed call (the
+        // event loop is already gone) has nobody left to unref for.
+        let _ = release_tsfn.call(buffer_ref, ThreadsafeFunctionCallMode::NonBlocking);
+    };
+    // Contain a panic in the task body: `exit` still fires on unwind, so
+    // `exited` is never lost and the pin is still released.
+    let runtime = ctx.runtime.get();
+    let _entered = runtime.enter();
+    crate::panic_guard::spawn_quic_task_scoped(
+        crate::panic_guard::PanicScope::LogOnly,
+        run_sink_task(
+            SinkSource::Quic(recv_stream),
+            ring,
+            config,
+            counters,
+            stop,
+            SinkExitGuard::new(exited, on_exit),
+            (stream_guard, slot),
+        ),
+    );
     if let Ok(mut guard) = ctx.sink.lock() {
         *guard = Some(active);
     }
@@ -1314,12 +1384,35 @@ fn sink_release_buffer_common(env: Env, slot: &Mutex<Option<Arc<ActiveSink>>>) -
     if !sink.exited.fired() {
         return false;
     }
-    if let Ok(mut guard) = sink.buffer_ref.lock() {
-        if let Some(mut sab_ref) = guard.take() {
-            let _ = sab_ref.unref(env);
-        }
-    }
+    release_sink_buffer_ref(env, &sink.buffer_ref);
     true
+}
+
+/// The JS function a threadsafe function needs as its target; the native-side
+/// callback does the work, so this does nothing (returns undefined).
+unsafe extern "C" fn sink_release_noop(
+    _env: napi::sys::napi_env,
+    _info: napi::sys::napi_callback_info,
+) -> napi::sys::napi_value {
+    std::ptr::null_mut()
+}
+
+/// A threadsafe no-op JS function whose native-side callback unrefs the sink
+/// buffer pin passed as its value.
+fn create_sink_release_tsfn(
+    env: Env,
+) -> Result<ThreadsafeFunction<SinkBufferRef, ErrorStrategy::Fatal>> {
+    let noop = env.create_function("wtSinkRelease", sink_release_noop)?;
+    let mut tsfn: ThreadsafeFunction<SinkBufferRef, ErrorStrategy::Fatal> = noop
+        .create_threadsafe_function(
+            0,
+            |ctx: napi::threadsafe_function::ThreadSafeCallContext<SinkBufferRef>| {
+                release_sink_buffer_ref(ctx.env, &ctx.value);
+                Ok(Vec::<napi::JsUnknown>::new())
+            },
+        )?;
+    tsfn.unref(&env)?;
+    Ok(tsfn)
 }
 
 fn sink_stats_common(slot: &Mutex<Option<Arc<ActiveSink>>>) -> Option<StreamSinkStatsSnapshot> {
