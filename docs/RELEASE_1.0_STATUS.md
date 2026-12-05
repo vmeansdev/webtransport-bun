@@ -4,11 +4,14 @@ Canonical release truth: `docs/release-status.json`.
 
 Package version: committed base `1.0.0`; published versions are stamped
 from the release tag (`v1.0.0-rc.N` → `1.0.0-rc.N` on npm `next`, `v1.0.0` →
-`1.0.0` on npm `latest`). No release candidate has reached npm so far:
-`v1.0.0-rc.1` … `v1.0.0-rc.5` exist only as git tags and GitHub
-pre-releases, npm `latest` is still the pre-1.0 `0.3.0`, and the 1.0 surface is
-published only under the `canary` and `nightly` dist-tags by
-`.github/workflows/channels.yml`. No 1.0 release date is set.
+`1.0.0` on npm `latest`). No release candidate has reached npm so far. The
+remote has the git tags `v1.0.0-rc.2`, `v1.0.0-rc.3`, `v1.0.0-rc.4` and
+`v1.0.0-rc.5` (there is no `v1.0.0-rc.1` tag) and no `v1.0.0` tag; only
+`v1.0.0-rc.5` has a GitHub release (a pre-release; checked 2026-12-05 with
+`git ls-remote --tags origin 'v1.0.0*'` and `gh release list`). npm `latest` is
+still the pre-1.0 `0.3.0`, and the 1.0 surface is published only under the
+`canary` and `nightly` dist-tags by `.github/workflows/channels.yml`. No 1.0
+release date is set.
 
 **Coupled GA model:** `1.0.0` only when every `gaRequired: true` claim is
 `passed` with commit-bound evidence and
@@ -100,13 +103,24 @@ Every `gaRequired: true` claim: `native-local-gates`, `wasm-local-gates`,
 `fuzz-gates`, `package-artifact`, `supply-chain-provenance`, `soak-24h`,
 `soak-72h`, `auto-review-zero-p0-p4`, `final-no-change-confirmation`.
 
-Known blockers carried over from the last candidate: `coverage-gates` needs a
-nightly toolchain for `cargo llvm-cov --branch` (last measured under the 80%
-branch floor at endpoint/h3); `fuzz-gates` needs a Linux/CI campaign (darwin
-cargo-fuzz sancov link fails); `iwa-direct-sockets` needs the interactive
-Chrome Direct Sockets proof; the soaks are wall-clock campaigns;
-`final-no-change-confirmation` requires an immutable freeze after all other
-gates.
+Notes on what still blocks each claim (updated 2026-12-05; none of this
+changes a claim's status):
+
+- `coverage-gates`: the `coverage` workflow runs `cargo llvm-cov --branch` on
+  the pinned stable toolchain (no nightly) and enforces the line, function and
+  branch floors. It is a required check in the live integration ruleset and its
+  last run on `development` (2026-11-24) succeeded. The claim stays `pending`
+  until passing evidence is bound to a candidate.
+- `fuzz-gates`: the `fuzz` workflow runs on Linux CI daily (03:00 UTC) and its
+  recent scheduled runs succeeded. Evidence still has to be bound to a
+  candidate; macOS cannot link cargo-fuzz targets, so the Linux run is the
+  producer.
+- `iwa-direct-sockets`: the `iwa` workflow runs the Chromium Direct Sockets
+  proof daily under a virtual display (xvfb) on Ubuntu CI; it is not an
+  interactive proof, and its recent scheduled runs succeeded. Evidence still
+  has to be bound to a candidate.
+- The soaks are wall-clock campaigns, and `final-no-change-confirmation`
+  requires an immutable freeze after all other gates.
 
 ### Not GA-blocking
 
@@ -164,6 +178,24 @@ new head.
   purge; the interactive IWA Direct Sockets proof; and the 24h/72h soaks.
 - **History rewritten 2026-10-29** (token rotated, history purged): SHAs cited in
   this repo predate the rewrite; resolve them via `docs/HISTORY_REWRITE_2026-10.md`.
+
+## Audit fix series (2026-12)
+
+The fixes for the 2026-12-04 release-readiness audit exist as local branches
+and have **not** been pushed, reviewed in pull requests, or run in CI. No
+`gaRequired` claim has changed status. Prerequisites that only the maintainer
+can complete remain:
+
+- configure the npm trusted publisher and the `npm-publish` environment
+  protection;
+- apply `.github/rulesets/integration-branches.json` after the new CI jobs have
+  reported at least once (the ruleset requires them by name);
+- the first CI runs of the glibc 2.28 Linux prebuild and its floor check, the
+  Debian 12 load job, the i686 WASM crate test job, the Rosetta darwin-x64
+  smoke and the rewired interop and parity jobs.
+
+Until those runs exist, the behaviour changes in `CHANGELOG.md` are
+unreleased code on a branch, not release evidence.
 
 ## Capacity gates ruling 2026-10-28
 
