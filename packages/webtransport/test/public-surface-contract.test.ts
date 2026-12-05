@@ -27,7 +27,7 @@ import * as wasmSurface from "../src/wasm.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
 import type { WasmServerSession } from "../src/wasm-server-session.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
-import { withTimeout } from "./helpers/harness.js";
+import { nextWithTimeout, withTimeout } from "./helpers/harness.js";
 import { nextPort, openWTWithRetry } from "./helpers/network.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
@@ -501,8 +501,8 @@ async function assertIncomingDatagramFlow(
 
 	const ids: number[] = [];
 	while (ids.length < DATAGRAM_BURST) {
-		const next = await withTimeout(
-			iterator.next(),
+		const next = await nextWithTimeout(
+			iterator,
 			5000,
 			"portable incoming datagram",
 		).catch(() => null);
@@ -531,8 +531,8 @@ async function assertIncomingDatagramsTerminate(
 ): Promise<void> {
 	let done = false;
 	for (let step = 0; step < DATAGRAM_BURST * 4 && !done; step += 1) {
-		const next = await withTimeout(
-			iterator.next(),
+		const next = await nextWithTimeout(
+			iterator,
 			5000,
 			"portable incoming datagram termination",
 		);
