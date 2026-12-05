@@ -171,6 +171,10 @@ export type WasmNormalizedEndpointOptions = {
 
 const WASM_U32_MAX = 0xffff_ffff;
 const HOST_TIMER_MAX_MS = 0x7fff_ffff;
+// Same number as MAX_STREAMS_PER_SESSION in index.ts (not exported there): quinn
+// allocates per permitted remote stream, so an unbounded cap costs O(limit) per
+// connection.
+const MAX_STREAMS_PER_SESSION = 65_536;
 const WASM_STABLE_ERROR_CODES: readonly ErrorCode[] = [
 	E_TLS,
 	E_HANDSHAKE_TIMEOUT,
@@ -212,7 +216,12 @@ function normalizePositiveInteger(
 		throw new RangeError(`${name} must be a positive integer`);
 	}
 	if (value > maximum) {
-		const range = maximum === HOST_TIMER_MAX_MS ? "host timer" : "WASM integer";
+		const range =
+			maximum === HOST_TIMER_MAX_MS
+				? "host timer"
+				: maximum === MAX_STREAMS_PER_SESSION
+					? `stream limit (<= ${MAX_STREAMS_PER_SESSION})`
+					: "WASM integer";
 		throw new RangeError(`${name} exceeds the supported ${range} range`);
 	}
 	return value;
@@ -252,11 +261,13 @@ export function normalizeWasmEndpointOptions(
 			"limits.maxStreamsPerSessionBidi",
 			options.limits?.maxStreamsPerSessionBidi ??
 				DEFAULT_WASM_LIMITS.maxStreamsPerSessionBidi,
+			MAX_STREAMS_PER_SESSION,
 		),
 		maxStreamsPerSessionUni: normalizePositiveInteger(
 			"limits.maxStreamsPerSessionUni",
 			options.limits?.maxStreamsPerSessionUni ??
 				DEFAULT_WASM_LIMITS.maxStreamsPerSessionUni,
+			MAX_STREAMS_PER_SESSION,
 		),
 		maxStreamsGlobal: normalizePositiveInteger(
 			"limits.maxStreamsGlobal",
