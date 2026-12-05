@@ -10,19 +10,26 @@
 
 import { describe, expect, it } from "bun:test";
 import { connect, createServer, type ServerSession } from "../src/index.js";
+import { collectWithTimeout, forEachWithTimeout } from "./helpers/harness.js";
 import { nextPort } from "./helpers/network.js";
 
 const LIMITS = {
 	maxQueuedBytesPerStream: 64 * 1024,
 	backpressureTimeoutMs: 2000,
 };
+// The server keeps accepting streams until the session ends; the bound only
+// has to outlive the 20s test.
+const SESSION_LIFETIME_MS = 30_000;
 const PAYLOAD = new Uint8Array(256 * 1024).map((_, i) => i % 251);
 
 async function drain(
 	readable: ReadableStream<Uint8Array>,
 ): Promise<Uint8Array> {
-	const parts: Uint8Array[] = [];
-	for await (const part of readable) parts.push(part);
+	const parts = await collectWithTimeout(
+		readable,
+		6000,
+		"oversized payload chunk",
+	);
 	return new Uint8Array(Buffer.concat(parts));
 }
 
@@ -38,13 +45,19 @@ function sinkServer(port: number, kind: "bidi" | "uni") {
 		limits: LIMITS,
 		onSession: async (session: ServerSession) => {
 			if (kind === "bidi") {
-				for await (const { readable } of session.incomingBidirectionalStreams) {
-					resolveReceived(await drain(readable));
-				}
+				await forEachWithTimeout(
+					session.incomingBidirectionalStreams,
+					SESSION_LIFETIME_MS,
+					"incoming bidi stream",
+					async ({ readable }) => resolveReceived(await drain(readable)),
+				);
 			} else {
-				for await (const readable of session.incomingUnidirectionalStreams) {
-					resolveReceived(await drain(readable));
-				}
+				await forEachWithTimeout(
+					session.incomingUnidirectionalStreams,
+					SESSION_LIFETIME_MS,
+					"incoming uni stream",
+					async (readable) => resolveReceived(await drain(readable)),
+				);
 			}
 		},
 	});
