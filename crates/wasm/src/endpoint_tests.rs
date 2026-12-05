@@ -7596,6 +7596,43 @@ mod session_lifecycle {
         assert_eq!(state.active_wt_count(), 1);
     }
 
+    /// Chromium reports "Connection lost." instead of the close code when a
+    /// STOP_SENDING for the CONNECT stream reaches it alongside the close
+    /// capsule, so the server holds the STOP_SENDING back until the peer has
+    /// acknowledged the capsule and FIN.
+    #[test]
+    fn server_close_stops_the_connect_stream_only_after_the_peer_acks_the_capsule() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let (sid, sconn) = open_session(&mut client, &mut server, cid);
+        let sh = *server.id_to_handle.values().next().unwrap();
+        let stream = StreamId::from(VarInt::from_u64(sid).unwrap());
+
+        assert!(server.close_wt_session(sconn, sid, 5, b"bye"));
+        // The capsule is on the wire but nothing has come back yet.
+        for _ in 0..20 {
+            if !relay_server_to_client(&mut server, &mut client) {
+                break;
+            }
+        }
+        assert!(
+            server.sessions[&sh]
+                .connect_stop_after_fin_ack
+                .contains(&stream),
+            "STOP_SENDING must wait for the peer's acknowledgement"
+        );
+
+        pump(&mut client, &mut server, 40);
+        let closed = drain(&mut client)
+            .into_iter()
+            .filter(|ev| matches!(ev, WtEvent::SessionClosed { code: 5, .. }))
+            .count();
+        assert_eq!(closed, 1, "client saw the close code");
+        assert!(server.sessions[&sh].connect_stop_after_fin_ack.is_empty());
+        // Both halves are done, so quinn no longer knows the stream.
+        let conn = server.conns.get_mut(&sh).unwrap();
+        assert!(conn.recv_stream(stream).stop(VarInt::from_u32(0)).is_err());
+    }
+
     /// The server answers a secondary CONNECT and closes the session at once,
     /// so the 200, the close capsule and the FIN reach the client in one flight.
     #[test]

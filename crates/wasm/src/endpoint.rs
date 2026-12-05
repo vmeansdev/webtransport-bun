@@ -158,6 +158,11 @@ struct Session {
     /// Additional established CONNECT stream ids (multi-session). Together with
     /// `connect_stream` these are the live WT sessions on this QUIC connection.
     extra_sessions: HashSet<StreamId>,
+    /// CONNECT streams of sessions we closed, whose receive half is stopped
+    /// once the peer acknowledges our close capsule and FIN. Sending the
+    /// STOP_SENDING with the capsule makes Chromium report a lost connection
+    /// instead of the close code.
+    connect_stop_after_fin_ack: HashSet<StreamId>,
     /// Client: secondary CONNECTs awaiting SETTINGS/200 (keyed by stream id).
     pending_client_connects: HashMap<StreamId, PendingClientConnect>,
     /// True when we (client) opened the primary CONNECT stream ourselves.
@@ -2065,6 +2070,19 @@ impl WtEndpoint {
                     // now on. The recv half (if any) is untouched — this is NOT
                     // an inbound reset.
                     self.on_stream_stopped(h, id, unmap_wt_app_error(error_code.into_inner()));
+                }
+                QuicEvent::Stream(StreamEvent::Finished { id }) => {
+                    // The peer acknowledged our FIN, so it has the close
+                    // capsule: release the receive half of that CONNECT stream.
+                    let closing = self
+                        .sessions
+                        .get_mut(&h)
+                        .is_some_and(|s| s.connect_stop_after_fin_ack.remove(&id));
+                    if closing {
+                        if let Some(conn) = self.conns.get_mut(&h) {
+                            let _ = conn.recv_stream(id).stop(VarInt::from_u32(0));
+                        }
+                    }
                 }
                 QuicEvent::DatagramReceived => {
                     self.drain_datagrams(h, now);
@@ -4379,7 +4397,13 @@ impl WtEndpoint {
         if established {
             let frame = crate::capsule::close_data_frame(code, reason);
             self.write_protocol(h, sid, &frame, true);
-            self.stop_connect_recv(h, sid);
+            // Forget the stream now so it stops counting toward admission, but
+            // leave the STOP_SENDING for when the peer has acknowledged the
+            // capsule and FIN (see `connect_stop_after_fin_ack`).
+            self.retire_in_stream(h, sid);
+            if let Some(s) = self.sessions.get_mut(&h) {
+                s.connect_stop_after_fin_ack.insert(sid);
+            }
         } else if let Some(conn) = self.conns.get_mut(&h) {
             let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
             let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
