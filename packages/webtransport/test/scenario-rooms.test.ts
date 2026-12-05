@@ -3,6 +3,7 @@ import { runRoomsClients } from "../../../examples/scenarios/rooms/client.js";
 import { startRoomsServer } from "../../../examples/scenarios/rooms/server.js";
 import { generateDevTls } from "../../../examples/scenarios/shared/dev-tls.js";
 import { connect } from "../src/index.js";
+import { forEachWithTimeout } from "./helpers/harness.js";
 
 // Keeps docs/scenarios/live-media-rooms.md's example runnable. It checks that
 // the example works end to end at a small scale, not how fast it is: the
@@ -69,10 +70,14 @@ describe("scenario example: live media rooms", () => {
 			const stream = await session.createBidirectionalStream();
 			stream.end(Buffer.from("not json"));
 			const chunks: Buffer[] = [];
-			const read = (async () => {
-				for await (const chunk of stream) chunks.push(chunk as Buffer);
-			})();
-			await Promise.race([read, Bun.sleep(5000)]);
+			await forEachWithTimeout(
+				stream,
+				5000,
+				"rooms refused-session response",
+				async (chunk) => {
+					chunks.push(chunk as Buffer);
+				},
+			);
 			expect(JSON.parse(Buffer.concat(chunks).toString("utf8"))).toEqual({
 				error: "bad join",
 			});
