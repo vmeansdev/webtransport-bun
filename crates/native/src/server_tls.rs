@@ -10,13 +10,18 @@ use rustls::sign::CertifiedKey;
 
 /// A refused TLS configuration together with the stable `E_*` code it maps to:
 /// `E_TLS` when the certificate/key material is unusable, `E_INVALID_ARGUMENT`
-/// when the request itself is malformed, `E_UNSUPPORTED_ARGUMENT` when the
-/// option is not available on this build.
+/// when the request itself is malformed, `E_LIMIT_EXCEEDED` when the SNI map
+/// would pass its entry cap, `E_UNSUPPORTED_ARGUMENT` when the option is not
+/// available on this build.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TlsRefusal {
     pub(crate) code: &'static str,
     pub(crate) detail: String,
 }
+
+/// Most SNI entries a server's certificate map may hold, so a caller cannot
+/// grow parsed key material without bound.
+pub(crate) const MAX_SNI_ENTRIES: usize = 1024;
 
 impl TlsRefusal {
     pub(crate) fn material(detail: impl Into<String>) -> Self {
@@ -29,6 +34,20 @@ impl TlsRefusal {
     pub(crate) fn invalid_argument(detail: impl Into<String>) -> Self {
         Self {
             code: "E_INVALID_ARGUMENT",
+            detail: detail.into(),
+        }
+    }
+
+    pub(crate) fn limit_exceeded(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_LIMIT_EXCEEDED",
+            detail: detail.into(),
+        }
+    }
+
+    pub(crate) fn internal(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_INTERNAL",
             detail: detail.into(),
         }
     }
@@ -177,12 +196,18 @@ impl LiveServerCertResolver {
         &self,
         server_name: &str,
         certified_key: Arc<CertifiedKey>,
-    ) -> std::result::Result<String, String> {
-        let normalized = normalize_server_name(server_name)?;
+    ) -> std::result::Result<String, TlsRefusal> {
+        let normalized =
+            normalize_server_name(server_name).map_err(TlsRefusal::invalid_argument)?;
         let mut inner = self
             .inner
             .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
+            .map_err(|_| TlsRefusal::internal("server cert resolver lock poisoned"))?;
+        if !inner.certs_by_name.contains_key(&normalized)
+            && inner.certs_by_name.len() >= MAX_SNI_ENTRIES
+        {
+            return Err(sni_cap_refusal());
+        }
         inner
             .certs_by_name
             .insert(normalized.clone(), certified_key);
@@ -371,9 +396,16 @@ pub(crate) fn build_live_resolver_from_pem(
     )))
 }
 
+pub(crate) fn sni_cap_refusal() -> TlsRefusal {
+    TlsRefusal::limit_exceeded(format!("sni map exceeds the {MAX_SNI_ENTRIES} entry cap"))
+}
+
 pub(crate) fn parse_resolver_config(
     config: &ResolverConfig,
 ) -> std::result::Result<ParsedResolverConfig, TlsRefusal> {
+    if config.sni_certs.len() > MAX_SNI_ENTRIES {
+        return Err(sni_cap_refusal());
+    }
     let default_cert = parse_certified_key(&config.default_cert_pem, &config.default_key_pem)
         .map_err(TlsRefusal::material)?;
     let mut certs_by_name = HashMap::new();

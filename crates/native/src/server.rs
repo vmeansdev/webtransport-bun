@@ -153,6 +153,9 @@ fn normalize_name_for_rotation(server_name: &str) -> Result<String> {
 fn build_sni_certs(
     sni_certs: &[crate::server_tls::SniCertConfig],
 ) -> Result<std::collections::HashMap<String, Arc<rustls::sign::CertifiedKey>>> {
+    if sni_certs.len() > crate::server_tls::MAX_SNI_ENTRIES {
+        return Err(map_tls_rotation_error(crate::server_tls::sni_cap_refusal()));
+    }
     let mut certs_by_name = std::collections::HashMap::new();
     let mut original_names_by_normalized = std::collections::HashMap::new();
     for sni_cert in sni_certs {
@@ -237,7 +240,7 @@ pub(crate) fn upsert_sni_cert_state(
     state
         .tls_resolver
         .upsert_sni_cert(server_name, certified_key)
-        .map_err(map_internal_error)?;
+        .map_err(map_tls_rotation_error)?;
     Ok(())
 }
 
@@ -894,6 +897,81 @@ mod tests {
         .unwrap_err()
         .to_string()
         .starts_with("E_INVALID_ARGUMENT:"));
+    }
+
+    #[test]
+    fn sni_map_over_the_entry_cap_is_refused_as_limit_exceeded() {
+        use crate::server_tls::{
+            build_live_resolver_from_config, ResolverConfig, SniCertConfig, UnknownSniPolicy,
+            MAX_SNI_ENTRIES,
+        };
+        let (cert_pem, key_pem) = self_signed_pem();
+        let entry = |i: usize| {
+            serde_json::json!({
+                "serverName": format!("host{i}.example"),
+                "certPem": cert_pem,
+                "keyPem": key_pem,
+            })
+        };
+        let over: Vec<_> = (0..MAX_SNI_ENTRIES + 1).map(entry).collect();
+        let over_json = serde_json::to_string(&over).unwrap();
+        let limit = "E_LIMIT_EXCEEDED: tls rotation failed:";
+
+        let mut state = open_state(true);
+        assert!(replace_sni_certs_state(&state, &over_json)
+            .unwrap_err()
+            .reason
+            .starts_with(limit));
+        let tls_json = serde_json::json!({
+            "certPem": cert_pem, "keyPem": key_pem, "sni": over,
+        })
+        .to_string();
+        assert!(rotate_tls_config(&mut state, &tls_json)
+            .unwrap_err()
+            .reason
+            .starts_with(limit));
+        assert!(tls_snapshot_from_state(&state)
+            .unwrap()
+            .sni_server_names
+            .is_empty());
+
+        let config = ResolverConfig {
+            default_cert_pem: cert_pem.clone(),
+            default_key_pem: key_pem.clone(),
+            sni_certs: (0..MAX_SNI_ENTRIES + 1)
+                .map(|i| SniCertConfig {
+                    server_name: format!("host{i}.example"),
+                    cert_pem: cert_pem.clone(),
+                    key_pem: key_pem.clone(),
+                })
+                .collect(),
+            unknown_sni_policy: UnknownSniPolicy::Reject,
+        };
+        let refused = build_live_resolver_from_config(&config)
+            .err()
+            .expect("createServer cap refusal");
+        assert_eq!(refused.code, "E_LIMIT_EXCEEDED");
+
+        // Exactly at the cap is accepted; a new name then overflows it, while
+        // replacing an existing name or swapping via remove stays allowed.
+        let full: Vec<_> = (0..MAX_SNI_ENTRIES).map(entry).collect();
+        replace_sni_certs_state(&state, &serde_json::to_string(&full).unwrap())
+            .expect("fill to the cap");
+        let overflow =
+            upsert_sni_cert_state(&state, "overflow.example", &cert_pem, &key_pem).unwrap_err();
+        assert!(overflow.reason.starts_with(limit));
+        assert_eq!(
+            tls_snapshot_from_state(&state)
+                .unwrap()
+                .sni_server_names
+                .len(),
+            MAX_SNI_ENTRIES
+        );
+        upsert_sni_cert_state(&state, "HOST0.example", &cert_pem, &key_pem)
+            .expect("replacing an existing name stays at the cap");
+        remove_sni_cert_state(&state, "host1.example").expect("remove");
+        upsert_sni_cert_state(&state, "overflow.example", &cert_pem, &key_pem)
+            .expect("room after a removal");
     }
 
     #[test]

@@ -9,6 +9,7 @@ import {
 	createServer,
 	E_INTERNAL,
 	E_INVALID_ARGUMENT,
+	E_LIMIT_EXCEEDED,
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 	type ErrorCode,
@@ -244,6 +245,31 @@ describe("server TLS methods reject with their code", () => {
 				expect(err).toBeInstanceOf(WebTransportError);
 				expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
 			}
+		} finally {
+			await s.close();
+		}
+	});
+
+	it("an SNI map over the 1024 entry cap is E_LIMIT_EXCEEDED", async () => {
+		const entries = Array.from({ length: 1025 }, (_, i) => ({
+			serverName: `host${i}.test`,
+			...tls,
+		}));
+		expectCode(
+			syncError(() => server({ tls: { ...tls, sni: entries } })),
+			E_LIMIT_EXCEEDED,
+		);
+		const s = server();
+		try {
+			for (const op of [
+				() => s.replaceSniCerts(entries),
+				() => s.updateTls({ ...tls, sni: entries }),
+			]) {
+				const err = await op().catch((e: unknown) => e);
+				expect(err).toBeInstanceOf(WebTransportError);
+				expect((err as WebTransportError).code).toBe(E_LIMIT_EXCEEDED);
+			}
+			expect(s.tlsSnapshot().sniServerNames).toEqual([]);
 		} finally {
 			await s.close();
 		}
