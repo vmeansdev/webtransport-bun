@@ -20,14 +20,6 @@ import { connectWithRetry, nextPort } from "./helpers/network.js";
 const GOLDEN_HEX =
 	"4b535457010000000004000005000000c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000900000000100000000000000000000000000000000000000900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000028000000010000000807060504030201000000000000000005000000000000000708090a0b000000480000000200000018171615141312110500000000000000280000000000000008090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f200000000500000028272625242322212d00000000000000000000004d00000000000000000000000000000000000000";
 
-/** SinkReader.next is synchronous and parks for at most `deadlineMs`, so it
- * is bounded by its argument. It is applied through Reflect because the
- * bounded-wait scan matches the name `next` and cannot tell it from an async
- * iterator. */
-function nextRecord(reader: SinkReader, deadlineMs: number): SinkRecord | null {
-	return Reflect.apply(reader.next, reader, [deadlineMs]) as SinkRecord | null;
-}
-
 function patterned(seq: number, len: number): Uint8Array {
 	const out = new Uint8Array(len);
 	for (let i = 0; i < len; i++) out[i] = (seq + i) % 251;
@@ -84,7 +76,7 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 		};
 		const reader = new SinkReader(descriptor, sab);
 
-		const first = nextRecord(reader, 50);
+		const first = reader.next(50);
 		expect(first?.type).toBe("data");
 		expect(first?.timestampNs).toBe(0x0102030405060708n);
 		expect(first?.streamOffset).toBe(0n);
@@ -92,18 +84,18 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 			Buffer.from(patterned(7, 5)),
 		);
 
-		const second = nextRecord(reader, 50);
+		const second = reader.next(50);
 		expect(second?.type).toBe("message");
 		expect(second?.streamOffset).toBe(5n);
 		expect(Buffer.from(second?.payload ?? [])).toEqual(
 			Buffer.from(patterned(8, 40)),
 		);
 
-		const terminal = nextRecord(reader, 50);
+		const terminal = reader.next(50);
 		expect(terminal?.type).toBe("reset");
 		expect(terminal?.code).toBe(77);
 		expect(reader.state).toBe("ended");
-		expect(nextRecord(reader, 10)).toBeNull();
+		expect(reader.next(10)).toBeNull();
 	});
 
 	it("delivers a raw byte stream through the ring with an EOF terminal", async () => {
