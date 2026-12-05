@@ -704,6 +704,39 @@ jobs:
             --runtime bun \
             --runtime node \
             --runtime deno
+      # The only runner that can load the darwin-x64 prebuild: Rosetta 2 on the
+      # arm64 macOS runner, running an x64 Bun (baseline build, no AVX2 needed)
+      # against the same tarball the step above just built and smoked. Under an
+      # x64 Bun process.arch is x64, so the loader can only pick the darwin-x64
+      # file; an arm64 addon would fail to dlopen rather than pass.
+      - name: Smoke the exact tarball's darwin-x64 prebuild under Rosetta 2
+        if: runner.os == 'macOS' && matrix.node-version == '22.23.1'
+        env:
+          BUN_X64_URL: https://github.com/oven-sh/bun/releases/download/bun-v1.3.14/bun-darwin-x64-baseline.zip
+          BUN_X64_SHA256: 3e35ad6f53971a9834bf9e6786e2adf72b5f1921cc9a9c5fde073d2972944076
+        run: |
+          set -euo pipefail
+          if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+            softwareupdate --install-rosetta --agree-to-license
+          fi
+          tools_dir="$RUNNER_TEMP/bun-x64"
+          mkdir -p "$tools_dir"
+          curl -fsSL --retry 3 -o "$tools_dir/bun.zip" "$BUN_X64_URL"
+          echo "$BUN_X64_SHA256  $tools_dir/bun.zip" | shasum -a 256 -c -
+          unzip -q "$tools_dir/bun.zip" -d "$tools_dir"
+          x64_bun="$tools_dir/bun-darwin-x64-baseline/bun"
+          [ "$(/usr/bin/arch -x86_64 "$x64_bun" -e 'console.log(process.arch)')" = "x64" ]
+          shopt -s nullglob
+          tarballs=(packages/webtransport/*.tgz)
+          [ "${#tarballs[@]}" -eq 1 ]
+          lipo -archs prebuilds/webtransport-native.darwin-x64.node | grep -qx x86_64
+          consumer="$RUNNER_TEMP/x64-consumer"
+          mkdir -p "$consumer"
+          printf '{"private":true,"type":"module"}\n' > "$consumer/package.json"
+          (cd "$consumer" && npm install --ignore-scripts --no-audit --no-fund "$GITHUB_WORKSPACE/${tarballs[0]}")
+          cp -R tools/package-smoke "$consumer/smoke"
+          cd "$consumer"
+          /usr/bin/arch -x86_64 "$x64_bun" smoke/bun.mjs
 
   release:
     # A manual dispatch on a branch runs every gate but never cuts a release.
