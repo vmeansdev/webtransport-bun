@@ -1609,19 +1609,42 @@ export function metricsToPrometheus(
 // Native addon loader
 // ---------------------------------------------------------------------------
 
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import {
+	candidateAddonPaths,
+	detectLibc,
+	devAddonDir,
+	legacyDevBinaries,
+	NATIVE_ADDON_OVERRIDE_ENV,
+	moduleDirOf,
+	resolveNativeTarget,
+	unsupportedPlatformMessage,
+} from "./native-loader.js";
 
 const _require = createRequire(import.meta.url);
 const PLATFORM = process.platform;
 const ARCH = process.arch;
-const NATIVE_ADDON_OVERRIDE_ENV = "WEBTRANSPORT_NATIVE_ADDON_PATH";
-const binaryCandidates = [
-	`webtransport-native.${PLATFORM}-${ARCH}.node`,
-	`webtransport-native.${PLATFORM}-${ARCH}-msvc.node`,
-	`webtransport-native.${PLATFORM}-${ARCH}-gnu.node`,
-	`webtransport-native.${PLATFORM}-${ARCH}-musl.node`,
-];
-const basePaths = ["../../../crates/native", "../prebuilds"];
+const NATIVE_LIBC = detectLibc(
+	PLATFORM,
+	(process as unknown as { report?: Parameters<typeof detectLibc>[1] }).report,
+	existsSync,
+	ARCH,
+);
+const NATIVE_TARGET = resolveNativeTarget(PLATFORM, ARCH, NATIVE_LIBC);
+const NATIVE_MODULE_DIR = moduleDirOf(fileURLToPath(import.meta.url));
+// Only the test helper's default search uses this; the real load goes through
+// NATIVE_CANDIDATES, which gates the development directory on the workspace.
+const NATIVE_DEV_DIR = devAddonDir(NATIVE_MODULE_DIR);
+const NATIVE_CANDIDATES = candidateAddonPaths({
+	moduleDir: NATIVE_MODULE_DIR,
+	platform: PLATFORM,
+	arch: ARCH,
+	libc: NATIVE_LIBC,
+	env: process.env,
+	exists: existsSync,
+});
 type RequireLike = (id: string) => unknown;
 type NativeLoadFailure = { request: string; message: string };
 type NativeLoadResult = {
@@ -1898,8 +1921,8 @@ interface NativeConnectOnlyAddon {
 
 function tryLoadNativeAddon(
 	requireFn: RequireLike,
-	bases = basePaths,
-	candidates = binaryCandidates,
+	bases: string[] = [NATIVE_DEV_DIR],
+	candidates: string[] = legacyDevBinaries(PLATFORM, ARCH),
 	explicitRequests: string[] = [],
 ): NativeLoadResult {
 	const failures: NativeLoadFailure[] = [];
@@ -1955,9 +1978,9 @@ function buildNativeAddonLoadErrorMessage(
 
 const nativeLoad = tryLoadNativeAddon(
 	_require,
-	basePaths,
-	binaryCandidates,
-	nativeAddonOverrideRequestsFromEnv(),
+	[],
+	[],
+	NATIVE_CANDIDATES.paths,
 );
 const native = nativeLoad.addon as NativeAddon | undefined;
 const nativeLoadFailures = nativeLoad.failures;
@@ -1973,6 +1996,17 @@ const nativeLoadFailures = nativeLoad.failures;
 
 function getNativeOrThrow(): NativeAddon {
 	if (native) return native;
+	if (!NATIVE_TARGET.supported && !NATIVE_CANDIDATES.overridden) {
+		throw new WebTransportError(
+			E_INTERNAL,
+			unsupportedPlatformMessage(
+				PLATFORM,
+				ARCH,
+				NATIVE_LIBC,
+				NATIVE_TARGET.reason,
+			),
+		);
+	}
 	throw new Error(buildNativeAddonLoadErrorMessage(nativeLoadFailures));
 }
 
