@@ -4,7 +4,10 @@
 //! It owns a dedicated Tokio runtime thread and communicates
 //! with JS via bounded channels + ThreadsafeFunction.
 
-use crate::error::from_upstream_error as wt_from_upstream_error;
+use crate::error::{
+    connection_error_message, from_upstream_error as wt_from_upstream_error,
+    stream_opening_error_message,
+};
 use napi_derive::napi;
 
 /// Route this dylib's Rust allocations through mimalloc. The macOS system
@@ -1632,11 +1635,11 @@ pub(crate) fn spawn_wtransport_server(
                                                                 ))
                                                             }
                                                             Err(e) => {
-                                                                Err(wt_from_upstream_error(e.to_string()).to_string())
+                                                                Err(stream_opening_error_message(&e))
                                                             }
                                                         },
                                                         Err(e) => {
-                                                            Err(wt_from_upstream_error(e.to_string()).to_string())
+                                                            Err(connection_error_message(&e))
                                                         }
                                                     };
                                                     if resp_tx.send(r).is_err() {
@@ -1697,7 +1700,7 @@ pub(crate) fn spawn_wtransport_server(
                                                                 Err(e) => {
                                                                     if resp_tx
                                                                         .send(Err(
-                                                                            wt_from_upstream_error(e.to_string()).to_string(),
+                                                                            stream_opening_error_message(&e),
                                                                         ))
                                                                         .is_err()
                                                                     {
@@ -1708,7 +1711,7 @@ pub(crate) fn spawn_wtransport_server(
                                                         }
                                                         Err(e) => {
                                                             if resp_tx
-                                                                .send(Err(wt_from_upstream_error(e.to_string()).to_string()))
+                                                                .send(Err(connection_error_message(&e)))
                                                                 .is_err()
                                                             {
                                                                 report_channel_failure("create_uni response");

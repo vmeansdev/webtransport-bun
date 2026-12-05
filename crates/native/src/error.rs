@@ -162,11 +162,29 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
     h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
+/// Status prefix `napi::Error`'s `Display` puts in front of the reason.
+const NAPI_STATUS_PREFIX: &str = "GenericFailure, ";
+
 /// The final wire message for an upstream error, without the intermediate
 /// lowercase copy or double `Display` pass.
+///
+/// Safe to apply to a message that was already mapped: one that starts with a
+/// known `E_*` code (after an optional napi status prefix) is returned as is,
+/// so a second pass never nests prefixes or turns it into a codeless error.
 pub fn upstream_error_message(detail: impl std::fmt::Display) -> String {
     let detail = detail.to_string();
-    let err = if contains_ignore_ascii_case(&detail, "connection locally closed")
+    let detail = match detail.strip_prefix(NAPI_STATUS_PREFIX) {
+        Some(rest) => rest.to_string(),
+        None => detail,
+    };
+    if let Some(code) = WtCode::parse(&detail) {
+        if detail != code.as_str() {
+            return detail;
+        }
+    }
+    let err = if contains_ignore_ascii_case(&detail, "connection timed out") {
+        WtError::with_code(WtCode::ESessionIdleTimeout, detail)
+    } else if contains_ignore_ascii_case(&detail, "connection locally closed")
         || contains_ignore_ascii_case(&detail, "connection closed by peer")
     {
         WtError::with_code(WtCode::ESessionClosed, detail)
@@ -178,4 +196,139 @@ pub fn upstream_error_message(detail: impl std::fmt::Display) -> String {
 
 pub fn from_upstream_error(detail: impl std::fmt::Display) -> napi::Error {
     napi::Error::from_reason(upstream_error_message(detail))
+}
+
+/// Wire message for a failed connection operation, mapped from the typed
+/// error: idle timeout, local close and peer application close are session
+/// ends with their own codes; anything else is an unexpected transport
+/// failure.
+pub fn connection_error_message(err: &wtransport::error::ConnectionError) -> String {
+    use wtransport::error::ConnectionError as C;
+    let code = match err {
+        C::TimedOut => WtCode::ESessionIdleTimeout,
+        C::LocallyClosed | C::ApplicationClosed(_) => WtCode::ESessionClosed,
+        _ => WtCode::EInternal,
+    };
+    WtError::with_code(code, err.to_string()).napi_message()
+}
+
+/// Wire message for a stream that could not be opened: `NotConnected` means
+/// the session already ended; a refused stream is a transport-level refusal.
+pub fn stream_opening_error_message(err: &wtransport::error::StreamOpeningError) -> String {
+    use wtransport::error::StreamOpeningError as S;
+    let code = match err {
+        S::NotConnected => WtCode::ESessionClosed,
+        S::Refused => WtCode::ELimitExceeded,
+    };
+    WtError::with_code(code, err.to_string()).napi_message()
+}
+
+/// True when a mapped message reports the session having ended (closed
+/// locally, by the peer, or idled out) rather than a failure of the call.
+pub fn is_session_end_message(message: &str) -> bool {
+    matches!(
+        WtCode::parse(message),
+        Some(WtCode::ESessionClosed | WtCode::ESessionIdleTimeout)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wtransport::error::{ConnectionError, StreamOpeningError};
+
+    fn assert_clean(msg: &str) {
+        assert!(!msg.contains("GenericFailure"), "{msg}");
+        let detail = &msg[msg.find(": ").expect("code prefix") + 2..];
+        assert!(WtCode::parse(detail).is_none(), "nested code in {msg}");
+        assert!(msg.matches("codeless").count() <= 1, "{msg}");
+    }
+
+    #[test]
+    fn timed_out_connection_is_an_idle_timeout() {
+        let msg = connection_error_message(&ConnectionError::TimedOut);
+        assert!(msg.starts_with("E_SESSION_IDLE_TIMEOUT: "), "{msg}");
+        assert!(is_session_end_message(&msg));
+        assert_clean(&msg);
+    }
+
+    #[test]
+    fn locally_closed_connection_is_session_closed() {
+        let msg = connection_error_message(&ConnectionError::LocallyClosed);
+        assert!(msg.starts_with("E_SESSION_CLOSED: "), "{msg}");
+        assert!(is_session_end_message(&msg));
+        assert_clean(&msg);
+    }
+
+    #[test]
+    fn unexpected_connection_failure_is_one_clean_internal_error() {
+        let msg = connection_error_message(&ConnectionError::CidsExhausted);
+        assert_eq!(msg, "E_INTERNAL: codeless: CIDs exhausted");
+        assert!(!is_session_end_message(&msg));
+    }
+
+    #[test]
+    fn stream_opening_errors_map_to_stable_codes() {
+        let closed = stream_opening_error_message(&StreamOpeningError::NotConnected);
+        assert!(closed.starts_with("E_SESSION_CLOSED: "), "{closed}");
+        let refused = stream_opening_error_message(&StreamOpeningError::Refused);
+        assert!(refused.starts_with("E_LIMIT_EXCEEDED: "), "{refused}");
+        assert_clean(&closed);
+        assert_clean(&refused);
+    }
+
+    #[test]
+    fn string_inputs_map_to_the_same_codes() {
+        let cases = [
+            (
+                "connection timed out",
+                "E_SESSION_IDLE_TIMEOUT: connection timed out",
+            ),
+            (
+                "connection locally closed",
+                "E_SESSION_CLOSED: connection locally closed",
+            ),
+            (
+                "connection closed by peer: code 7",
+                "E_SESSION_CLOSED: connection closed by peer: code 7",
+            ),
+            ("E_LIMIT_EXCEEDED", "E_LIMIT_EXCEEDED: E_LIMIT_EXCEEDED"),
+            ("something odd", "E_INTERNAL: codeless: something odd"),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(upstream_error_message(input), expected);
+        }
+    }
+
+    #[test]
+    fn mapping_is_idempotent_and_strips_a_status_prefix() {
+        for input in [
+            "connection timed out",
+            "connection locally closed",
+            "connection closed by peer: x",
+            "E_LIMIT_EXCEEDED",
+            "something odd",
+        ] {
+            let once = upstream_error_message(input);
+            assert_eq!(upstream_error_message(&once), once, "input {input}");
+            let prefixed = format!("GenericFailure, {once}");
+            assert_eq!(upstream_error_message(prefixed), once, "input {input}");
+        }
+    }
+
+    #[test]
+    fn mapped_messages_are_never_reclassified_as_codeless() {
+        let mapped = connection_error_message(&ConnectionError::TimedOut);
+        let again = upstream_error_message(&mapped);
+        assert_eq!(again, mapped);
+        assert!(!again.contains("codeless"));
+    }
+
+    #[test]
+    fn session_end_detection_only_matches_session_codes() {
+        assert!(is_session_end_message("E_SESSION_CLOSED"));
+        assert!(is_session_end_message("E_SESSION_IDLE_TIMEOUT: x"));
+        assert!(!is_session_end_message("E_LIMIT_EXCEEDED"));
+        assert!(!is_session_end_message("E_INTERNAL: codeless: x"));
+    }
 }

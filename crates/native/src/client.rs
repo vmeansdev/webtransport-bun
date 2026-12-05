@@ -55,7 +55,10 @@ use crate::client_stream::{
     spawn_uni_send_bridge_on, ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle,
     StreamBudget,
 };
-use crate::error::{from_upstream_error as wt_from_upstream_error, WtResult};
+use crate::error::{
+    connection_error_message, from_upstream_error as wt_from_upstream_error,
+    is_session_end_message, stream_opening_error_message, WtResult,
+};
 use crate::server_metrics::ServerMetrics;
 use crate::session_registry::SessionMetrics;
 use crate::CLIENT_RUNTIME;
@@ -1391,7 +1394,10 @@ impl ClientSessionHandle {
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
         {
             Ok(h) => Ok(Some(h)),
-            Err(e) if e == "E_SESSION_CLOSED" => Ok(None),
+            // A session end is not a failure of the accept: resolving with
+            // null ends the iterator, and a rejected async call leaks its
+            // self-reference under Bun.
+            Err(e) if is_session_end_message(&e) => Ok(None),
             Err(e) => Err(wt_from_upstream_error(e)),
         }
     }
@@ -1410,7 +1416,10 @@ impl ClientSessionHandle {
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
         {
             Ok(h) => Ok(Some(h)),
-            Err(e) if e == "E_SESSION_CLOSED" => Ok(None),
+            // A session end is not a failure of the accept: resolving with
+            // null ends the iterator, and a rejected async call leaks its
+            // self-reference under Bun.
+            Err(e) if is_session_end_message(&e) => Ok(None),
             Err(e) => Err(wt_from_upstream_error(e)),
         }
     }
@@ -1616,9 +1625,9 @@ impl ClientSessionHandle {
                                         crate::client_stream::BridgeRuntime::Client,
                                     ))
                                 }
-                                Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                                Err(e) => Err(stream_opening_error_message(&e)),
                             },
-                            Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                            Err(e) => Err(connection_error_message(&e)),
                         };
                         if resp_tx.send(r).is_err() {
                             crate::report_channel_failure("client open_bidi response");
@@ -1659,9 +1668,9 @@ impl ClientSessionHandle {
                                         write_err_slot,
                                     ))
                                 }
-                                Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                                Err(e) => Err(stream_opening_error_message(&e)),
                             },
-                            Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                            Err(e) => Err(connection_error_message(&e)),
                         };
                         if resp_tx.send(r).is_err() {
                             crate::report_channel_failure("client open_uni response");
@@ -1704,7 +1713,7 @@ impl ClientSessionHandle {
                                     crate::client_stream::BridgeRuntime::Client,
                                 ))
                             }
-                            Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                            Err(e) => Err(connection_error_message(&e)),
                         };
                         if resp_tx.send(r).is_err() {
                             crate::report_channel_failure("client accept_bidi response");
@@ -1740,7 +1749,7 @@ impl ClientSessionHandle {
                                     crate::client_stream::BridgeRuntime::Client,
                                 ))
                             }
-                            Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                            Err(e) => Err(connection_error_message(&e)),
                         };
                         if resp_tx.send(r).is_err() {
                             crate::report_channel_failure("client accept_uni response");
