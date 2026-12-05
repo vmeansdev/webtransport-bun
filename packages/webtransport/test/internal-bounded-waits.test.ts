@@ -644,4 +644,178 @@ export function syncLooking(reader: ReadableStreamDefaultReader<Uint8Array>) {
 		expect(result.status).toBe(1);
 		expect(result.stderr.match(/read\(\) outside canonical/g)?.length).toBe(2);
 	});
+
+	describe("open-ended annotation in example code", () => {
+		const APP = "examples/webtransport-wasm-iwa/app.js";
+
+		it("exempts an annotated open-ended wait under examples/ and counts it in the summary", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				APP,
+				`
+export async function serve(reader) {
+	// bounded-wait: open-ended \u2014 server echo loop runs for the life of the session
+	const { done } = await reader.read();
+	return done;
+}
+export async function serveHyphen(reader) {
+	// bounded-wait: open-ended - accept loop waits for peers while the session lives
+	for await (const chunk of reader) {
+		return chunk;
+	}
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(0);
+			expect(result.stderr).toBe("");
+			expect(result.stdout).toContain(`${APP}: 2 annotated open-ended`);
+		});
+
+		it("accepts the annotation on the same line as the wait", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				APP,
+				`
+export async function serve(reader) {
+	return await reader.read(); // bounded-wait: open-ended \u2014 echo loop outlives idle periods
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(0);
+			expect(result.stdout).toContain(`${APP}: 1 annotated open-ended`);
+		});
+
+		it("ignores the annotation in test files and still flags the wait", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				"packages/webtransport/test/annotated.test.ts",
+				`
+export async function pull(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	// bounded-wait: open-ended \u2014 tests must never use this escape hatch
+	return await reader.read();
+}
+`,
+			);
+			writeFixture(
+				root,
+				"tools/interop/tests/annotated.ts",
+				`
+export async function pull(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	// bounded-wait: open-ended \u2014 tools must never use this escape hatch
+	return await reader.read();
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("annotated.test.ts");
+			expect(result.stderr).toContain("tools/interop/tests/annotated.ts");
+			expect(result.stderr.match(/read\(\) outside canonical/g)?.length).toBe(
+				2,
+			);
+		});
+
+		it("rejects an annotation without a reason", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				APP,
+				`
+export async function a(reader) {
+	// bounded-wait: open-ended \u2014
+	return await reader.read();
+}
+export async function b(reader) {
+	// bounded-wait: open-ended
+	return await reader.read();
+}
+export async function c(reader) {
+	// bounded-wait: open-ended - too short
+	return await reader.read();
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(1);
+			expect(
+				result.stderr.match(/bounded-wait annotation needs a reason/g)?.length,
+			).toBe(3);
+		});
+
+		it("exempts only the first wait after an annotation", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				APP,
+				`
+export async function serve(reader) {
+	// bounded-wait: open-ended \u2014 echo loop runs for the life of the session
+	const first = await reader.read();
+	const second = await reader.read();
+	return [first, second];
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(1);
+			expect(result.stderr.match(/read\(\) outside canonical/g)?.length).toBe(
+				1,
+			);
+			expect(result.stderr).toContain(`${APP}:5:`);
+		});
+
+		it("trusts a local readWithTimeout helper in example code but not a raw read beside it", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				APP,
+				`
+async function readWithTimeout(reader, ms, label) {
+	return await Promise.race([reader.read(), new Promise((_, r) => setTimeout(() => r(new Error(label)), ms))]);
+}
+export async function good(reader) {
+	return await readWithTimeout(reader, 1000, "good");
+}
+export async function bad(reader) {
+	return await reader.read();
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(1);
+			expect(result.stderr.match(/read\(\) outside canonical/g)?.length).toBe(
+				1,
+			);
+			expect(result.stderr).toContain("(in bad)");
+		});
+
+		it("does not trust a local readWithTimeout helper outside examples/", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				"packages/webtransport/test/local-helper.test.ts",
+				`
+async function readWithTimeout(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	return await reader.read();
+}
+export const x = readWithTimeout;
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("local-helper.test.ts");
+		});
+	});
 });

@@ -29,14 +29,33 @@ const CANONICAL_HELPERS = new Map<string, Set<string>>([
 	],
 ]);
 
+const LOCAL_HELPER_NAMES = new Set(["readWithTimeout", "nextWithTimeout"]);
+
 type WaitHit = {
 	file: string;
 	line: number;
 	column: number;
-	kind: "alias" | "bind" | "for-await" | "method";
+	kind: "alias" | "bad-annotation" | "bind" | "for-await" | "method";
 	functionName: string | null;
 	methodName?: "next" | "read";
 };
+
+/**
+ * Open-ended application loops (a demo server echoing for the life of a
+ * session) cannot carry a per-read timeout. In example code only, a comment
+ * `// bounded-wait: open-ended - <reason>` (hyphen or em dash, reason of at
+ * least three words) on the line above the statement containing the wait, or
+ * on the same line, exempts exactly that one wait. Test and tool code never
+ * gets this exemption.
+ */
+const ANNOTATION_MARKER = /\/\/\s*bounded-wait:/;
+const ANNOTATION_GRAMMAR =
+	/\/\/\s*bounded-wait:\s*open-ended\s*[\u2014-]\s*(\S.*)$/;
+const MIN_REASON_WORDS = 3;
+
+function isExampleCode(relativePath: string): boolean {
+	return relativePath.startsWith("examples/") && !/\.test\./.test(relativePath);
+}
 
 type WaitAlias = {
 	methodName: "next" | "read";
@@ -84,6 +103,11 @@ function isCanonicalHelper(
 		return false;
 	}
 	const relativePath = normalizeRelativePath(filePath);
+	// Example code defines its own helpers (it cannot import test helpers). As
+	// with the allowlisted files, the function name is trusted, not inspected.
+	if (isExampleCode(relativePath)) {
+		return LOCAL_HELPER_NAMES.has(functionName);
+	}
 	const allowedFunctions = CANONICAL_HELPERS.get(relativePath);
 	return allowedFunctions?.has(functionName) ?? false;
 }
@@ -318,6 +342,23 @@ function maybeRegisterAlias(
 	}
 }
 
+function enclosingStatement(node: ts.Node): ts.Node {
+	let current = node;
+	while (
+		current.parent &&
+		!ts.isBlock(current.parent) &&
+		!ts.isSourceFile(current.parent) &&
+		!ts.isCaseClause(current.parent) &&
+		!ts.isDefaultClause(current.parent) &&
+		!ts.isModuleBlock(current.parent)
+	) {
+		current = current.parent;
+	}
+	return current;
+}
+
+const annotatedSites = new Map<string, number>();
+
 function findRawWaits(filePath: string): WaitHit[] {
 	const sourceText = readFileSync(filePath, "utf8");
 	const sourceFile = ts.createSourceFile(
@@ -328,6 +369,8 @@ function findRawWaits(filePath: string): WaitHit[] {
 		scriptKindFor(filePath),
 	);
 	const hits: WaitHit[] = [];
+	const sourceLines = sourceText.split(/\r?\n/);
+	const usedAnnotationLines = new Set<number>();
 	const scopeStack: Scope[] = [new Map()];
 
 	function pushScope(): void {
@@ -350,11 +393,40 @@ function findRawWaits(filePath: string): WaitHit[] {
 		const { line, character } = sourceFile.getLineAndCharacterOfPosition(
 			node.getStart(),
 		);
+		const file = normalizeRelativePath(filePath);
+		let hitKind = kind;
+		if (isExampleCode(file)) {
+			const statementLine = sourceFile.getLineAndCharacterOfPosition(
+				enclosingStatement(node).getStart(),
+			).line;
+			const candidates = [statementLine, statementLine - 1].filter(
+				(index) =>
+					index >= 0 &&
+					!usedAnnotationLines.has(index) &&
+					// the line above must be a comment-only line
+					(index === statementLine ||
+						sourceLines[index]?.trimStart().startsWith("//")),
+			);
+			for (const index of candidates) {
+				const text = sourceLines[index] ?? "";
+				if (!ANNOTATION_MARKER.test(text)) {
+					continue;
+				}
+				usedAnnotationLines.add(index);
+				const reason = ANNOTATION_GRAMMAR.exec(text)?.[1]?.trim() ?? "";
+				if (reason.split(/\s+/).filter(Boolean).length >= MIN_REASON_WORDS) {
+					annotatedSites.set(file, (annotatedSites.get(file) ?? 0) + 1);
+					return;
+				}
+				hitKind = "bad-annotation";
+				break;
+			}
+		}
 		hits.push({
-			file: normalizeRelativePath(filePath),
+			file,
 			line: line + 1,
 			column: character + 1,
-			kind,
+			kind: hitKind,
 			functionName,
 			methodName,
 		});
@@ -428,6 +500,13 @@ for (const file of files) {
 if (violations.length > 0) {
 	console.error("Unbounded awaited iterator/read operations found:");
 	for (const violation of violations) {
+		if (violation.kind === "bad-annotation") {
+			console.error(
+				`- ${violation.file}:${violation.line}:${violation.column} bounded-wait annotation needs a reason: ` +
+					`use "// bounded-wait: open-ended - <reason of at least ${MIN_REASON_WORDS} words>"`,
+			);
+			continue;
+		}
 		if (violation.kind === "for-await") {
 			console.error(
 				`- ${violation.file}:${violation.line}:${violation.column} for await loop without deadline guard` +
@@ -457,6 +536,12 @@ if (violations.length > 0) {
 	process.exit(1);
 }
 
+const annotatedSummary = [...annotatedSites]
+	.sort(([a], [b]) => a.localeCompare(b))
+	.map(([file, count]) => `${file}: ${count} annotated open-ended`);
 console.log(
 	`Bounded wait scan passed across ${files.length} test files with ${CANONICAL_HELPERS.size} canonical helper files.`,
 );
+for (const line of annotatedSummary) {
+	console.log(line);
+}
