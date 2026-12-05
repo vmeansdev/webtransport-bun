@@ -56,6 +56,7 @@ export type { WasmRateLimitOptions } from "./types.js";
 import type { WebTransportLike, WtCloseInfo } from "./shared.js";
 import {
 	createW3CMappedError,
+	validateW3CClientOptions,
 	withW3CBrowserName,
 } from "./w3c-client-options.js";
 import {
@@ -63,7 +64,9 @@ import {
 	wasmCaFingerprint,
 	wasmClientPoolMetricsSnapshot,
 	wasmPoolKey,
+	wasmPoolMakeRoom,
 	wasmPoolPut,
+	wasmPoolRelease,
 	wasmPoolTake,
 } from "./wasm-endpoint-pool.js";
 import type { UdpTransport } from "./wasm-relay.js";
@@ -804,6 +807,27 @@ export class WasmStream {
 }
 
 /** A WebTransport session (one QUIC connection) through the wasm facade. */
+/**
+ * Settle with `operation`, or reject once `ms` pass. The operation is left to
+ * finish (or not) on its own; its late result is ignored.
+ */
+function withTicketStoreBound<T>(
+	operation: Promise<T>,
+	ms: number,
+	label: string,
+): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const bound = new Promise<never>((_, reject) => {
+		timer = setTimeout(
+			() => reject(new Error(`${label} did not settle within ${ms}ms`)),
+			ms,
+		);
+	});
+	return Promise.race([operation, bound]).finally(() => {
+		if (timer) clearTimeout(timer);
+	});
+}
+
 export class WasmSession {
 	/** Resolves once established; REJECTS if the connection fails first. */
 	readonly ready: Promise<void>;
@@ -920,6 +944,15 @@ export class WasmSession {
 	/** @internal Bind the real CONNECT stream id once SessionEstablished arrives. */
 	_bindSessionId(sessionId: bigint): void {
 		this._sessionId = sessionId;
+	}
+
+	/**
+	 * Effective per-session cap on inbound bytes this session may retain
+	 * (`limits.maxQueuedBytesPerSession`). Consumers that queue on top of the
+	 * session, such as the W3C facade, keep their own bound within it.
+	 */
+	get maxQueuedBytesPerSession(): number {
+		return this.mgr.options.limits.maxQueuedBytesPerSession;
 	}
 
 	get maxDatagramSize(): number {
@@ -1253,6 +1286,11 @@ export class WasmTransportManager {
 	readonly options: WasmNormalizedEndpointOptions;
 	readonly ticketStore: TicketStoreHost | null;
 	private lastAuthority: string | null = null;
+	private closeStarted = false;
+	private readonly closeListeners = new Set<() => void>();
+	/** QUIC connections this client manager opened and has not seen close. */
+	private readonly liveClientConns = new Set<number>();
+	private releaseWhenIdle = false;
 	private hostReservations = new Set<ManagerHostReservation>();
 	private hostQueuedBytesGlobal = 0;
 	private hostQueuedBytesPerSession = new Map<number, number>();
@@ -1363,6 +1401,13 @@ export class WasmTransportManager {
 						this.streams.delete(handle);
 						this.streamSessionIds.delete(handle);
 					}
+				}
+				this.liveClientConns.delete(conn);
+				if (this.releaseWhenIdle && this.liveClientConns.size === 0) {
+					// Not inline: this runs inside the endpoint's event dispatch.
+					queueMicrotask(() => {
+						if (this.liveClientConns.size === 0) this.close().catch(() => {});
+					});
 				}
 			},
 			onSessionDraining: (conn, sessionId) => {
@@ -1836,7 +1881,34 @@ export class WasmTransportManager {
 				"wasm connect failed because the endpoint rejected the connection",
 			);
 		}
+		this.liveClientConns.add(conn);
 		return this.ensureSession(conn, PENDING_SESSION_ID);
+	}
+
+	/** True once {@link close} has started; a closed manager is never reused. */
+	get isClosed(): boolean {
+		return this.closeStarted;
+	}
+
+	/** Sessions currently tracked (pending or established) on this endpoint. */
+	get activeSessionCount(): number {
+		return this.sessions.size;
+	}
+
+	/** @internal Run `listener` once when {@link close} starts. */
+	onClosed(listener: () => void): void {
+		if (this.closeStarted) listener();
+		else this.closeListeners.add(listener);
+	}
+
+	/**
+	 * @internal Close this client manager (and release the transport it owns)
+	 * as soon as it has no QUIC connection left. For managers that are not
+	 * pooled: the engine ends a connection one handshake timeout after its last
+	 * session, so a script that only closes its session can exit.
+	 */
+	_releaseWhenIdle(): void {
+		this.releaseWhenIdle = true;
 	}
 
 	/**
@@ -1846,7 +1918,21 @@ export class WasmTransportManager {
 	async hydrateTicketsFromHost(authority: string): Promise<boolean> {
 		this.lastAuthority = authority;
 		if (!this.ticketStore || !this.options.enable0Rtt) return false;
-		const blob = await this.ticketStore.take(authority);
+		// A failing or stalled host must not fail or hang the connect: it
+		// degrades to a full handshake and is reported. The bound is the
+		// handshake budget, because the handshake timer starts after this.
+		let blob: Uint8Array | null;
+		try {
+			blob = await withTicketStoreBound(
+				this.ticketStore.take(authority),
+				this.options.limits.handshakeTimeoutMs,
+				"ticketStore.take",
+			);
+		} catch (error) {
+			this.emitLog("ticket_hydrate_failed", { authority });
+			this._reportResourceError(error);
+			return false;
+		}
 		if (!blob || blob.length === 0) return false;
 		return this.endpoint.importClientTicket(authority, blob);
 	}
@@ -1865,7 +1951,11 @@ export class WasmTransportManager {
 		if (!this.ticketStore || !this.options.enable0Rtt) return false;
 		const blob = this.endpoint.dumpClientTicket(authority);
 		if (!blob || blob.length === 0) return false;
-		await this.ticketStore.put(authority, blob);
+		await withTicketStoreBound(
+			this.ticketStore.put(authority, blob),
+			this.options.limits.handshakeTimeoutMs,
+			"ticketStore.put",
+		);
 		return true;
 	}
 
@@ -2071,6 +2161,7 @@ export class WasmTransportManager {
 	 * session, not the manager, and stays synchronous and void.
 	 */
 	close(): Promise<void> {
+		this.closeStarted = true;
 		const authority = this.lastAuthority;
 		const persisted = this._persistTicketsOnClose();
 		this.emitLog("endpoint_close", { authority });
@@ -2109,6 +2200,9 @@ export class WasmTransportManager {
 		guard(() => this.endpoint.finishClose());
 		guard(() => this.ownedTransport?.close?.());
 		this.ownedTransport = null;
+		const listeners = [...this.closeListeners];
+		this.closeListeners.clear();
+		for (const listener of listeners) guard(listener);
 		return persisted;
 	}
 
@@ -2296,7 +2390,24 @@ async function awaitClientReady(
 	}
 }
 
-/** Client: connect to a WebTransport server over the given UDP transport. */
+/**
+ * Client: connect to a WebTransport server over the given UDP transport.
+ *
+ * Ownership: once the options have been validated, `udp` belongs to the
+ * library. The manager returned for a new endpoint closes it when the manager
+ * closes; on a pool hit (`allowPooling`) the pooled manager keeps using the
+ * transport it was created with and the unused `udp` passed here is closed
+ * before this returns. Option validation errors are thrown before ownership
+ * moves, so the caller still owns `udp` then.
+ *
+ * A manager that is not pooled closes itself (and releases `udp`) once its
+ * QUIC connection has ended, which the engine does one handshake timeout after
+ * the last session closes; it is a single-connection manager. A pooled manager
+ * stays in the pool until it is closed or evicted.
+ *
+ * With `allowPooling`, every option that shapes the endpoint takes part in the
+ * pool key (see `wasmPoolKey`); `enable0Rtt` cannot be combined with pooling.
+ */
 export async function connectWasm(
 	wasm: WasmModule,
 	udp: UdpTransport,
@@ -2313,6 +2424,12 @@ export async function connectWasm(
 			"E_UNSUPPORTED_ARGUMENT: serverCertificateHashes cannot be used with allowPooling=true",
 		);
 	}
+	if (allowPooling && normalized.enable0Rtt === true) {
+		throw new WebTransportError(
+			E_UNSUPPORTED_ARGUMENT as ErrorCode,
+			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
+		);
+	}
 	if (opts.certHashBase64 && opts.caPem) {
 		throw new WebTransportError(
 			E_TLS as ErrorCode,
@@ -2320,8 +2437,32 @@ export async function connectWasm(
 		);
 	}
 
-	let mgr: WasmTransportManager | null = null;
-	let pooled = false;
+	const createManager = (): WasmTransportManager => {
+		try {
+			const created = WasmTransportManager.create(
+				wasm,
+				udp,
+				false,
+				addr,
+				peerAddr,
+				null,
+				normalized,
+				opts.certHashBase64,
+				opts.ticketStore ?? null,
+				opts.caPem,
+			);
+			created.ownTransport(udp);
+			return created;
+		} catch (error) {
+			try {
+				udp.close?.();
+			} catch {}
+			throw error;
+		}
+	};
+
+	let mgr: WasmTransportManager;
+	let lease: (() => void) | null = null;
 	if (allowPooling) {
 		const url = (() => {
 			try {
@@ -2353,39 +2494,46 @@ export async function connectWasm(
 				: caFingerprint
 					? `ca:${caFingerprint}`
 					: "accept-any",
-		});
-		mgr = wasmPoolTake(key) ?? null;
-		if (mgr) {
-			pooled = true;
-		} else {
-			mgr = WasmTransportManager.create(
-				wasm,
-				udp,
-				false,
-				addr,
-				peerAddr,
-				null,
-				normalized,
-				opts.certHashBase64,
-				opts.ticketStore ?? null,
-				opts.caPem,
-			);
-			wasmPoolPut(key, mgr);
-			pooled = true;
-		}
-	} else {
-		mgr = WasmTransportManager.create(
-			wasm,
-			udp,
-			false,
-			addr,
 			peerAddr,
-			null,
-			normalized,
-			opts.certHashBase64,
-			opts.ticketStore ?? null,
-			opts.caPem,
-		);
+			addr,
+			limits: normalized.limits,
+			rateLimits: normalized.rateLimits,
+			wtMaxSessions: normalized.wtMaxSessions,
+			qpackMaxTableCapacity: normalized.qpackMaxTableCapacity,
+			qpackBlockedStreams: normalized.qpackBlockedStreams,
+			enable0Rtt: normalized.enable0Rtt,
+			shareProcess0RttTicketStore: normalized.shareProcess0RttTicketStore,
+			ticketStore: opts.ticketStore,
+		});
+		const hit = wasmPoolTake(key);
+		if (hit) {
+			mgr = hit;
+			// The pooled endpoint keeps its own socket; this one will never be used.
+			try {
+				udp.close?.();
+			} catch {}
+		} else {
+			try {
+				wasmPoolMakeRoom();
+			} catch (error) {
+				try {
+					udp.close?.();
+				} catch {}
+				throw error;
+			}
+			mgr = createManager();
+			wasmPoolPut(key, mgr);
+		}
+		const pooledMgr = mgr;
+		let leased = true;
+		lease = () => {
+			if (!leased) return;
+			leased = false;
+			wasmPoolRelease(pooledMgr);
+		};
+	} else {
+		mgr = createManager();
+		mgr._releaseWhenIdle();
 	}
 
 	try {
@@ -2393,17 +2541,31 @@ export async function connectWasm(
 		await mgr.hydrateTicketsFromHost(authority);
 		const session = mgr.connectClient(authority);
 		await awaitClientReady(session, mgr, opts.strictW3CErrors);
+		if (lease) session.closed.then(lease, lease);
 		return { session, manager: mgr };
 	} catch (err) {
-		if (!pooled) {
+		if (lease) lease();
+		else {
 			try {
-				void mgr.close();
-			} catch {}
-			try {
-				udp.close?.();
+				void mgr.close().catch(() => {});
 			} catch {}
 		}
 		throw err;
+	}
+}
+
+/**
+ * `ticketStore` hydrates and persists CLIENT tickets for 0-RTT resumption. The
+ * wasm server keeps its ticket-encryption state inside the engine and has no
+ * host-side store to feed, so the option would do nothing; refuse it rather
+ * than ignore it.
+ */
+function assertNoServerTicketStore(opts: WasmEndpointOptions): void {
+	if (opts.ticketStore !== undefined) {
+		throw new WebTransportError(
+			E_UNSUPPORTED_ARGUMENT as ErrorCode,
+			"E_UNSUPPORTED_ARGUMENT: ticketStore is a client option (0-RTT ticket hydrate/persist); the wasm server does not take one",
+		);
 	}
 }
 
@@ -2416,6 +2578,7 @@ export function createWasmServer(
 	peerAddr = "127.0.0.1:0",
 	opts: WasmEndpointOptions = {},
 ): WasmTransportManager {
+	assertNoServerTicketStore(opts);
 	const normalized = normalizeWasmEndpointOptions(opts);
 	const mgr = WasmTransportManager.create(
 		wasm,
@@ -2455,6 +2618,7 @@ export async function serveOverUdp(
 	certHashBase64: string;
 	localPort: number;
 }> {
+	assertNoServerTicketStore(opts);
 	const normalized = normalizeWasmEndpointOptions(opts);
 	const udp = await bind(opts.localAddress ?? "0.0.0.0", opts.localPort);
 	// With the ephemeral port 0 the OS picks; the endpoint must be told the real
@@ -2545,6 +2709,16 @@ export async function connectWasmUnified(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ transport: WebTransportLike; manager: WasmTransportManager }> {
+	// The facade validates these in its constructor, which is too late: by then
+	// the session is established. Check them before anything is dialed.
+	const facadeOptions = {
+		allowPooling: opts.allowPooling,
+		requireUnreliable: opts.requireUnreliable,
+		congestionControl: opts.congestionControl,
+		strictW3CErrors: opts.strictW3CErrors,
+		datagramsReadableType: opts.datagramsReadableType,
+	};
+	validateW3CClientOptions(facadeOptions, opts.strictW3CErrors);
 	const { session, manager } = await connectWasm(
 		wasm,
 		udp,
@@ -2553,18 +2727,26 @@ export async function connectWasmUnified(
 		peerAddr,
 		opts,
 	);
-	return {
-		transport: wasmToWebTransportLike(
-			new WasmWebTransport(session, {
-				allowPooling: opts.allowPooling,
-				requireUnreliable: opts.requireUnreliable,
-				congestionControl: opts.congestionControl,
-				strictW3CErrors: opts.strictW3CErrors,
-				datagramsReadableType: opts.datagramsReadableType,
-			}),
-		),
-		manager,
-	};
+	try {
+		return {
+			transport: wasmToWebTransportLike(
+				new WasmWebTransport(session, facadeOptions),
+			),
+			manager,
+		};
+	} catch (error) {
+		// Wrapping should not fail after the checks above, but if it does the
+		// caller has no handle on what was created, so tear it down.
+		try {
+			session.close();
+		} catch {}
+		if (opts.allowPooling !== true) {
+			try {
+				void manager.close().catch(() => {});
+			} catch {}
+		}
+		throw error;
+	}
 }
 
 /** Construction args for the wasm side of {@link createUnifiedClient}. */
