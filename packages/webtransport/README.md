@@ -132,7 +132,7 @@ Report problems at https://github.com/vmeansdev/webtransport-bun/issues.
 - `setUnknownSniPolicy()` changes only unknown-SNI handling in place.
 - `tlsSnapshot()` returns sorted active SNI hostnames in canonical ASCII form plus the current unknown-SNI policy.
 - Wildcards are supported only as left-most single-label entries such as `*.example.com`; exact hostnames win over wildcards.
-- SNI hostnames are IDNA-normalized to canonical ASCII, so Unicode names are stored and matched by their punycode form.
+- SNI hostnames are normalized the same way on native and `/wasm` (trimmed, trailing dots dropped, IDNA to lowercase ASCII), so spellings of one name are one entry; two entries of one batch that normalize to the same name are refused with `E_INVALID_ARGUMENT`.
 - Review configured Unicode hostnames for homograph/confusable risk; IDNA normalization makes names protocol-correct, not human-safe.
 - When `tls.sni` is configured, `unknownSniPolicy` defaults to `"reject"` for unknown hostnames.
 - Clients that do not send SNI still receive the default certificate.

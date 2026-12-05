@@ -16,6 +16,20 @@ what was on the release-candidate branch and is deliberately not public in
 
 ### Changed (breaking from 1.0.0-rc.1)
 
+- **The `/wasm` server treats SNI names exactly as the native server does.**
+  Up to 1.0.0-rc.5 it compared names ASCII-case-insensitively, kept the last of
+  two duplicate entries and stored names as written. Now every name is
+  normalized (trim, trailing dots dropped, IDNA/punycode, lowercase), matched at
+  handshake time and for `removeSniCert`/`sniRemove` in that form, a single
+  `*.` wildcard label is supported, and `tlsSnapshot().sniServerNames` returns
+  the normalized names sorted (it was insertion order). Two entries of one
+  `sni`/`sniUpsert` batch, or of `replaceSniCerts()`/`createServer`, that
+  normalize to the same name are refused with `E_INVALID_ARGUMENT` and nothing
+  is applied; names native refuses (for example `bad name`, `*`, `a.*.x`) are
+  refused with the same detail. An unknown-name refusal now echoes the
+  normalized name on both engines. The wasm binary grows by about 185 KB for
+  the IDNA tables. Both engines run `crates/conformance/sni-server-names.json`.
+
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape
 hatch exists. Checked against the rc.1 candidate (875dfbfe). The entries from
