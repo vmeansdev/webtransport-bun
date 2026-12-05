@@ -64,6 +64,11 @@ pub(crate) fn parse_tls_resolver_config(
             "server tls.sni and unknownSniPolicy require non-empty default certPem/keyPem",
         ));
     }
+    if input.cert_pem.trim().is_empty() != input.key_pem.trim().is_empty() {
+        return Err(TlsRefusal::invalid_argument(
+            "tls.certPem and tls.keyPem must both be set or both omitted",
+        ));
+    }
     Ok(crate::server_tls::ResolverConfig {
         default_cert_pem: input.cert_pem,
         default_key_pem: input.key_pem,
@@ -183,6 +188,11 @@ pub(crate) fn rotate_default_cert(
     key_pem: &str,
 ) -> Result<()> {
     ensure_server_open(state)?;
+    if cert_pem.trim().is_empty() != key_pem.trim().is_empty() {
+        return Err(napi::Error::from_reason(
+            "E_INVALID_ARGUMENT: certificate rotation failed: certPem and keyPem must both be set",
+        ));
+    }
     let certified_key = crate::server_tls::parse_certified_key(cert_pem, key_pem)
         .map_err(map_certificate_rotation_error)?;
     state
@@ -972,6 +982,43 @@ mod tests {
         remove_sni_cert_state(&state, "host1.example").expect("remove");
         upsert_sni_cert_state(&state, "overflow.example", &cert_pem, &key_pem)
             .expect("room after a removal");
+    }
+
+    #[test]
+    fn a_half_specified_cert_key_pair_is_a_malformed_request() {
+        let (cert_pem, key_pem) = self_signed_pem();
+        let cert = serde_json::to_string(&cert_pem).unwrap();
+        let key = serde_json::to_string(&key_pem).unwrap();
+        for json in [
+            format!(r#"{{"certPem":{cert},"keyPem":""}}"#),
+            format!(r#"{{"certPem":"","keyPem":{key}}}"#),
+            format!(r#"{{"certPem":"  ","keyPem":{key}}}"#),
+        ] {
+            let err = parse_tls_resolver_config(&json).unwrap_err();
+            assert_eq!(err.code, "E_INVALID_ARGUMENT", "{json}");
+            assert!(
+                err.detail.contains("both be set or both omitted"),
+                "{}",
+                err.detail
+            );
+            let mut state = open_state(true);
+            assert!(rotate_tls_config(&mut state, &json)
+                .unwrap_err()
+                .reason
+                .starts_with("E_INVALID_ARGUMENT:"));
+        }
+        // Both empty still parses: createServer then generates a dev cert.
+        assert!(parse_tls_resolver_config(r#"{"certPem":"","keyPem":""}"#).is_ok());
+
+        let mut state = open_state(true);
+        for (cert, key) in [(cert_pem.as_str(), ""), ("", key_pem.as_str())] {
+            let err = rotate_default_cert(&mut state, cert, key).unwrap_err();
+            assert!(
+                err.reason.starts_with("E_INVALID_ARGUMENT:"),
+                "{}",
+                err.reason
+            );
+        }
     }
 
     #[test]

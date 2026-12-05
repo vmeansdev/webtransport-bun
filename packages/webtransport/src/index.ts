@@ -2704,6 +2704,12 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 				: "";
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
+	if (certPem.trim().length === 0 !== (keyPem.trim().length === 0)) {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted",
+		);
+	}
 	if (
 		process.env.NODE_ENV === "production" &&
 		opts.tls.allowSelfSigned !== true &&

@@ -275,6 +275,39 @@ describe("server TLS methods reject with their code", () => {
 		}
 	});
 
+	it("a half-specified certPem/keyPem pair is E_INVALID_ARGUMENT", async () => {
+		for (const half of [
+			{ certPem: tls.certPem },
+			{ keyPem: tls.keyPem },
+			{ certPem: tls.certPem, keyPem: "" },
+			{ certPem: "  ", keyPem: tls.keyPem },
+		]) {
+			for (const allowSelfSigned of [undefined, true]) {
+				expectCode(
+					syncError(() =>
+						server({ tls: { ...half, allowSelfSigned } as never }),
+					),
+					E_INVALID_ARGUMENT,
+				);
+			}
+		}
+		const s = server();
+		try {
+			for (const op of [
+				() => s.updateCert({ certPem: tls.certPem, keyPem: "" }),
+				() => s.updateCert({ certPem: "", keyPem: tls.keyPem }),
+				() => s.updateTls({ certPem: tls.certPem, keyPem: "" }),
+				() => s.updateTls({ certPem: "", keyPem: tls.keyPem }),
+			]) {
+				const err = await op().catch((e: unknown) => e);
+				expect(err).toBeInstanceOf(WebTransportError);
+				expect((err as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
+			}
+		} finally {
+			await s.close();
+		}
+	});
+
 	it("SNI management without an explicit default certificate is E_INVALID_ARGUMENT", async () => {
 		const s = server({ tls: { certPem: "", keyPem: "" } });
 		try {
