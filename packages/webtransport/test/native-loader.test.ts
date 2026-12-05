@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import {
 	candidateAddonPaths,
 	detectLibc,
@@ -9,10 +9,15 @@ import {
 	unsupportedPlatformMessage,
 } from "../src/native-loader.js";
 
-const PKG = "/app/node_modules/@webtransport-bun/webtransport";
-const PACKAGED_DIR = `${PKG}/dist`;
-const REPO = "/work/webtransport-bun";
-const WORKSPACE_DIR = `${REPO}/packages/webtransport/src`;
+// Built with `resolve` so the fixtures are in the platform's own path form:
+// the loader resolves its candidates the same way, and on Windows that means a
+// drive letter and backslashes.
+const PKG = resolve("/app/node_modules/@webtransport-bun/webtransport");
+const PACKAGED_DIR = resolve(PKG, "dist");
+const REPO = resolve("/work/webtransport-bun");
+const WORKSPACE_DIR = resolve(REPO, "packages/webtransport/src");
+const CRATE_MANIFEST = resolve(REPO, "crates/native/Cargo.toml");
+const ADDON = "webtransport-native.darwin-arm64.node";
 
 function layout(files: string[]) {
 	const present = new Set(files);
@@ -94,28 +99,26 @@ describe("candidateAddonPaths", () => {
 			exists: layout([]),
 		});
 		expect(inWorkspace).toBe(false);
-		expect(paths).toEqual([
-			`${PKG}/prebuilds/webtransport-native.darwin-arm64.node`,
-		]);
-		for (const p of paths) expect(p.startsWith(`${PKG}/`)).toBe(true);
+		expect(paths).toEqual([resolve(PKG, "prebuilds", ADDON)]);
+		for (const p of paths) expect(p.startsWith(`${PKG}${sep}`)).toBe(true);
 	});
 
 	it("never offers a decoy node_modules/crates/native addon, even when it exists", () => {
-		const decoyDir = "/app/node_modules/crates/native";
-		const decoy = `${decoyDir}/webtransport-native.darwin-arm64.node`;
+		const decoyDir = resolve("/app/node_modules/crates/native");
+		const decoy = resolve(decoyDir, ADDON);
 		const { paths } = candidateAddonPaths({
 			...darwin,
 			moduleDir: PACKAGED_DIR,
 			env: {},
-			exists: layout([decoy, `${decoyDir}/Cargo.toml`]),
+			exists: layout([decoy, resolve(decoyDir, "Cargo.toml")]),
 		});
 		expect(paths).not.toContain(decoy);
-		expect(paths.some((p) => p.includes("/crates/"))).toBe(false);
+		expect(paths.some((p) => p.includes(`${sep}crates${sep}`))).toBe(false);
 
 		// The pre-fix search order ("../../../crates/native" first) resolved
 		// to exactly that decoy from the packaged layout.
 		const oldFirstBase = resolve(PACKAGED_DIR, "../../../crates/native");
-		expect(`${oldFirstBase}/webtransport-native.darwin-arm64.node`).toBe(decoy);
+		expect(resolve(oldFirstBase, ADDON)).toBe(decoy);
 	});
 
 	it("a workspace layout adds the repository development path after the prebuild", () => {
@@ -123,19 +126,17 @@ describe("candidateAddonPaths", () => {
 			...darwin,
 			moduleDir: WORKSPACE_DIR,
 			env: {},
-			exists: layout([`${REPO}/crates/native/Cargo.toml`]),
+			exists: layout([CRATE_MANIFEST]),
 		});
 		expect(inWorkspace).toBe(true);
 		expect(paths[0]).toBe(
-			`${REPO}/packages/webtransport/prebuilds/webtransport-native.darwin-arm64.node`,
+			resolve(REPO, "packages/webtransport/prebuilds", ADDON),
 		);
-		expect(paths).toContain(
-			`${REPO}/crates/native/webtransport-native.darwin-arm64.node`,
-		);
+		expect(paths).toContain(resolve(REPO, "crates/native", ADDON));
 	});
 
 	it("a workspace-shaped path under node_modules is not the workspace", () => {
-		const dir = "/app/node_modules/pkg/packages/webtransport/dist";
+		const dir = resolve("/app/node_modules/pkg/packages/webtransport/dist");
 		const { inWorkspace } = candidateAddonPaths({
 			...darwin,
 			moduleDir: dir,
@@ -160,7 +161,7 @@ describe("candidateAddonPaths", () => {
 			...darwin,
 			moduleDir: WORKSPACE_DIR,
 			env: { [NATIVE_ADDON_OVERRIDE_ENV]: " /tmp/x.node " },
-			exists: layout([`${REPO}/crates/native/Cargo.toml`]),
+			exists: layout([CRATE_MANIFEST]),
 		});
 		expect(r).toEqual({
 			paths: ["/tmp/x.node"],
