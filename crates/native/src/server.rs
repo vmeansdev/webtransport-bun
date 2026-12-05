@@ -1089,13 +1089,17 @@ mod tests {
         let (cert_pem, key_pem) = self_signed_pem();
         let cert = serde_json::to_string(&cert_pem).unwrap();
         let key = serde_json::to_string(&key_pem).unwrap();
-        for json in [
-            format!(r#"{{"certPem":{cert},"keyPem":""}}"#),
-            format!(r#"{{"certPem":"","keyPem":{key}}}"#),
-            format!(r#"{{"certPem":"  ","keyPem":{key}}}"#),
+        // Cases are labelled so a failure never prints the PEM material.
+        for (case, json) in [
+            ("key empty", format!(r#"{{"certPem":{cert},"keyPem":""}}"#)),
+            ("cert empty", format!(r#"{{"certPem":"","keyPem":{key}}}"#)),
+            (
+                "cert blank",
+                format!(r#"{{"certPem":"  ","keyPem":{key}}}"#),
+            ),
         ] {
             let err = parse_tls_resolver_config(&json).unwrap_err();
-            assert_eq!(err.code, "E_INVALID_ARGUMENT", "{json}");
+            assert_eq!(err.code, "E_INVALID_ARGUMENT", "{case}");
             assert!(
                 err.detail.contains("both be set or both omitted"),
                 "{}",
