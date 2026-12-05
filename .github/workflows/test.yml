@@ -553,7 +553,9 @@ jobs:
       - name: Load the addon on glibc 2.36
         run: |
           set -euo pipefail
-          ldd --version | head -1
+          # sed reads all of ldd's output; `head -1` closes the pipe early and
+          # ldd then dies of SIGPIPE, which pipefail turns into exit 141.
+          ldd --version | sed -n 1p
           bun -e '
             const m = { exports: {} };
             process.dlopen(m, `${process.cwd()}/prebuilds/webtransport-native.linux-x64-gnu.node`);
