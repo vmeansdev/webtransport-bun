@@ -5,6 +5,7 @@ import {
 	createServer,
 	WT_STOP_SENDING,
 } from "../src/index.js";
+import { readWithTimeout } from "./helpers/harness.js";
 import { nextPort } from "./helpers/network.ts";
 
 // Regression falsifier for the 24h-soak OOM (run 31134714109): Bun <=1.3.13
@@ -31,7 +32,11 @@ describe("server stream retention", () => {
 					const reader = session.incomingBidirectionalStreams.getReader();
 					try {
 						while (true) {
-							const next = await reader.read();
+							const next = await readWithTimeout(
+								reader,
+								60_000,
+								"server incoming bidi accept loop",
+							);
 							if (next.done) return;
 							const duplex = next.value;
 							void (async () => {
@@ -39,7 +44,11 @@ describe("server stream retention", () => {
 									const bodyReader = duplex.readable.getReader();
 									try {
 										while (true) {
-											const chunk = await bodyReader.read();
+											const chunk = await readWithTimeout(
+												bodyReader,
+												15_000,
+												"server bidi body drain",
+											);
 											if (chunk.done) break;
 										}
 									} finally {
@@ -146,13 +155,21 @@ describe("server stream retention", () => {
 					const reader = session.incomingBidirectionalStreams.getReader();
 					try {
 						while (true) {
-							const next = await reader.read();
+							const next = await readWithTimeout(
+								reader,
+								60_000,
+								"server incoming bidi accept loop",
+							);
 							if (next.done) return;
 							const duplex = next.value;
 							void (async () => {
 								try {
 									const r = duplex.readable.getReader();
-									while (!(await r.read()).done) {
+									while (
+										!(
+											await readWithTimeout(r, 15_000, "server bidi body drain")
+										).done
+									) {
 										// drain to EOF
 									}
 									r.releaseLock();
