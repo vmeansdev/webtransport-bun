@@ -110,7 +110,16 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
 - Respond to CVEs quickly; publish security advisories if needed.
 
 ## Security reporting
-- Report vulnerabilities via GitHub Security Advisories or a dedicated contact (see CONTRIBUTING).
+- Report a vulnerability privately through GitHub private vulnerability
+  reporting: open
+  <https://github.com/vmeansdev/webtransport-bun/security/advisories/new>
+  (the repository's Security tab, "Report a vulnerability"). Do not open a
+  public issue or pull request for it.
+- Include the affected version or commit, the runtime and platform, a minimal
+  reproduction (or the packet or message sequence that triggers it), what you
+  expect to happen, what happens, and the impact you believe it has.
+- This project does not publish a separate security email address or a response
+  time commitment; the advisory thread is the channel.
 
 ## CI scan triage and suppressions
 - CodeQL and Trivy findings are triaged in PRs; `CRITICAL`/`HIGH` are blocking by default.
