@@ -87,6 +87,17 @@ pub(crate) struct ResolverConfig {
     pub(crate) unknown_sni_policy: UnknownSniPolicy,
 }
 
+/// A validated partial TLS update. `None` / empty fields leave that part of
+/// the live configuration as it is; names are already normalized.
+#[derive(Default)]
+pub(crate) struct ResolverPatch {
+    pub(crate) default_cert: Option<Arc<CertifiedKey>>,
+    pub(crate) unknown_sni_policy: Option<UnknownSniPolicy>,
+    pub(crate) replace_sni: Option<HashMap<String, Arc<CertifiedKey>>>,
+    pub(crate) remove_sni: Vec<String>,
+    pub(crate) upsert_sni: HashMap<String, Arc<CertifiedKey>>,
+}
+
 type ParsedResolverConfig = (
     Arc<CertifiedKey>,
     HashMap<String, Arc<CertifiedKey>>,
@@ -163,20 +174,42 @@ impl LiveServerCertResolver {
         Ok(())
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn replace_all(
-        &self,
-        default_cert: Arc<CertifiedKey>,
-        certs_by_name: HashMap<String, Arc<CertifiedKey>>,
-        unknown_sni_policy: UnknownSniPolicy,
-    ) -> std::result::Result<(), String> {
+    /// Applies a validated TLS patch under one write lock: whole-map
+    /// replacement, then removals (checked against the map after the
+    /// replacement), then upserts, with the cap enforced on the resulting
+    /// map. A refusal returns before anything is stored.
+    pub(crate) fn apply_patch(&self, patch: ResolverPatch) -> std::result::Result<(), TlsRefusal> {
         let mut inner = self
             .inner
             .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
-        inner.default_cert = default_cert;
-        inner.certs_by_name = certs_by_name;
-        inner.unknown_sni_policy = unknown_sni_policy;
+            .map_err(|_| TlsRefusal::internal("server cert resolver lock poisoned"))?;
+        let mut next = match patch.replace_sni {
+            Some(replacement) => replacement,
+            None => inner.certs_by_name.clone(),
+        };
+        if let Some(unknown) = patch
+            .remove_sni
+            .iter()
+            .find(|name| !next.contains_key(name.as_str()))
+        {
+            return Err(TlsRefusal::invalid_argument(format!(
+                "unknown serverName entry: {unknown}"
+            )));
+        }
+        for name in &patch.remove_sni {
+            next.remove(name);
+        }
+        next.extend(patch.upsert_sni);
+        if next.len() > MAX_SNI_ENTRIES {
+            return Err(sni_cap_refusal());
+        }
+        if let Some(default_cert) = patch.default_cert {
+            inner.default_cert = default_cert;
+        }
+        if let Some(policy) = patch.unknown_sni_policy {
+            inner.unknown_sni_policy = policy;
+        }
+        inner.certs_by_name = next;
         Ok(())
     }
 
@@ -246,6 +279,11 @@ impl LiveServerCertResolver {
             sni_server_names,
             unknown_sni_policy: inner.unknown_sni_policy,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn default_cert_for_test(&self) -> Arc<CertifiedKey> {
+        Arc::clone(&self.inner.read().expect("resolver lock").default_cert)
     }
 
     pub(crate) fn metrics_snapshot(&self) -> ResolverMetricsSnapshot {

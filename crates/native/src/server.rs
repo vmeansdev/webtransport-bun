@@ -34,6 +34,29 @@ struct ServerTlsConfigInput {
     unknown_sni_policy: Option<String>,
 }
 
+/// The partial update `server.updateTls()` takes; every field is optional.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerTlsPatchInput {
+    cert_pem: Option<String>,
+    key_pem: Option<String>,
+    ca_pem: Option<String>,
+    sni: Option<Vec<ServerTlsSniEntry>>,
+    sni_upsert: Option<Vec<ServerTlsSniEntry>>,
+    sni_remove: Option<Vec<String>>,
+    unknown_sni_policy: Option<String>,
+}
+
+impl From<ServerTlsSniEntry> for crate::server_tls::SniCertConfig {
+    fn from(entry: ServerTlsSniEntry) -> Self {
+        Self {
+            server_name: entry.server_name,
+            cert_pem: entry.cert_pem,
+            key_pem: entry.key_pem,
+        }
+    }
+}
+
 pub(crate) fn parse_unknown_sni_policy(
     value: Option<&str>,
 ) -> std::result::Result<crate::server_tls::UnknownSniPolicy, TlsRefusal> {
@@ -203,24 +226,88 @@ pub(crate) fn rotate_default_cert(
     Ok(())
 }
 
+/// Applies a partial TLS update, the same patch the WASM server takes: an
+/// omitted field keeps its current value, `sni` replaces the whole map (`[]`
+/// clears it), then `sniRemove` and `sniUpsert` edit the result. Everything is
+/// validated before the resolver is touched, and the resolver applies the
+/// patch under one write lock, so a refusal changes nothing.
 pub(crate) fn rotate_tls_config(
     state: &mut ServerRuntimeState,
-    tls_config_json: &str,
+    tls_patch_json: &str,
 ) -> Result<()> {
     ensure_server_open(state)?;
-    let tls_config = parse_tls_resolver_config(tls_config_json).map_err(map_tls_rotation_error)?;
-    let default_cert = crate::server_tls::parse_certified_key(
-        &tls_config.default_cert_pem,
-        &tls_config.default_key_pem,
-    )
-    .map_err(map_tls_material_rotation_error)?;
-    let certs_by_name = build_sni_certs(&tls_config.sni_certs)?;
-    let unknown_sni_policy = tls_config.unknown_sni_policy;
+    let input: ServerTlsPatchInput = serde_json::from_str(tls_patch_json).map_err(|e| {
+        map_tls_rotation_error(TlsRefusal::invalid_argument(format!(
+            "invalid server tls JSON: {}",
+            e
+        )))
+    })?;
+    if input
+        .ca_pem
+        .as_deref()
+        .is_some_and(|ca| !ca.trim().is_empty())
+    {
+        return Err(map_tls_rotation_error(TlsRefusal::unsupported_argument(
+            "server tls.caPem is not supported yet",
+        )));
+    }
+    let default_cert = match (input.cert_pem.as_deref(), input.key_pem.as_deref()) {
+        (Some(cert), Some(key)) if cert.trim().is_empty() == key.trim().is_empty() => Some(
+            crate::server_tls::parse_certified_key(cert, key)
+                .map_err(map_tls_material_rotation_error)?,
+        ),
+        (None, None) => None,
+        _ => {
+            return Err(map_tls_rotation_error(TlsRefusal::invalid_argument(
+                "tls.certPem and tls.keyPem must both be set or both omitted",
+            )))
+        }
+    };
+    let touches_sni = input.sni.is_some()
+        || input.sni_upsert.is_some()
+        || input.sni_remove.is_some()
+        || input.unknown_sni_policy.is_some();
+    if touches_sni && default_cert.is_none() {
+        ensure_explicit_default_cert(state)?;
+    }
+    let unknown_sni_policy = input
+        .unknown_sni_policy
+        .as_deref()
+        .map(|policy| parse_unknown_sni_policy(Some(policy)))
+        .transpose()
+        .map_err(map_tls_rotation_error)?;
+    let replace_sni = input
+        .sni
+        .map(|entries| build_sni_certs(&entries.into_iter().map(Into::into).collect::<Vec<_>>()))
+        .transpose()?;
+    let upsert_sni = build_sni_certs(
+        &input
+            .sni_upsert
+            .unwrap_or_default()
+            .into_iter()
+            .map(Into::into)
+            .collect::<Vec<_>>(),
+    )?;
+    let remove_sni = input
+        .sni_remove
+        .unwrap_or_default()
+        .iter()
+        .map(|name| normalize_name_for_rotation(name))
+        .collect::<Result<Vec<_>>>()?;
+    let rotates_default = default_cert.is_some();
     state
         .tls_resolver
-        .replace_all(default_cert, certs_by_name, unknown_sni_policy)
-        .map_err(map_internal_error)?;
-    state.explicit_default_cert = true;
+        .apply_patch(crate::server_tls::ResolverPatch {
+            default_cert,
+            unknown_sni_policy,
+            replace_sni,
+            remove_sni,
+            upsert_sni,
+        })
+        .map_err(map_tls_rotation_error)?;
+    if rotates_default {
+        state.explicit_default_cert = true;
+    }
     Ok(())
 }
 
@@ -1228,5 +1315,324 @@ mod tests {
             .bound(tokio::time::sleep(Duration::from_secs(3_600)))
             .await;
         assert_eq!(result, Ok(()));
+    }
+
+    fn entry_json(name: &str, cert: &str, key: &str) -> serde_json::Value {
+        serde_json::json!({ "serverName": name, "certPem": cert, "keyPem": key })
+    }
+
+    fn sni_names(state: &ServerRuntimeState) -> Vec<String> {
+        tls_snapshot_from_state(state).unwrap().sni_server_names
+    }
+
+    fn patch(state: &mut ServerRuntimeState, value: serde_json::Value) -> napi::Result<()> {
+        rotate_tls_config(state, &value.to_string())
+    }
+
+    /// A server holding `a.example` and `b.example` with policy `default`.
+    fn seeded_state() -> (ServerRuntimeState, String, String) {
+        let (cert, key) = self_signed_pem();
+        let mut state = open_state(false);
+        patch(
+            &mut state,
+            serde_json::json!({
+                "certPem": cert, "keyPem": key, "unknownSniPolicy": "default",
+                "sni": [entry_json("a.example", &cert, &key), entry_json("b.example", &cert, &key)],
+            }),
+        )
+        .expect("seed");
+        (state, cert, key)
+    }
+
+    #[test]
+    fn tls_patch_default_pair_alone_keeps_sni_map_and_policy() {
+        let (mut state, _, _) = seeded_state();
+        let before = state.tls_resolver.default_cert_for_test();
+        let (cert2, key2) = self_signed_pem();
+        patch(
+            &mut state,
+            serde_json::json!({ "certPem": cert2, "keyPem": key2 }),
+        )
+        .expect("pair-only patch");
+        assert_eq!(sni_names(&state), ["a.example", "b.example"]);
+        assert_eq!(
+            tls_snapshot_from_state(&state).unwrap().unknown_sni_policy,
+            "default"
+        );
+        assert!(!Arc::ptr_eq(
+            &before,
+            &state.tls_resolver.default_cert_for_test()
+        ));
+    }
+
+    #[test]
+    fn tls_patch_policy_alone_keeps_default_cert_and_sni_map() {
+        let (mut state, _, _) = seeded_state();
+        let before = state.tls_resolver.default_cert_for_test();
+        patch(
+            &mut state,
+            serde_json::json!({ "unknownSniPolicy": "reject" }),
+        )
+        .expect("policy");
+        assert_eq!(
+            tls_snapshot_from_state(&state).unwrap().unknown_sni_policy,
+            "reject"
+        );
+        assert_eq!(sni_names(&state), ["a.example", "b.example"]);
+        assert!(Arc::ptr_eq(
+            &before,
+            &state.tls_resolver.default_cert_for_test()
+        ));
+    }
+
+    #[test]
+    fn tls_patch_sni_replaces_the_map_and_empty_sni_clears_it() {
+        let (mut state, cert, key) = seeded_state();
+        patch(
+            &mut state,
+            serde_json::json!({ "sni": [entry_json("c.example", &cert, &key)] }),
+        )
+        .expect("replace");
+        assert_eq!(sni_names(&state), ["c.example"]);
+        assert_eq!(
+            tls_snapshot_from_state(&state).unwrap().unknown_sni_policy,
+            "default"
+        );
+        patch(&mut state, serde_json::json!({ "sni": [] })).expect("clear");
+        assert!(sni_names(&state).is_empty());
+    }
+
+    #[test]
+    fn tls_patch_empty_object_changes_nothing() {
+        let (mut state, _, _) = seeded_state();
+        let before = state.tls_resolver.default_cert_for_test();
+        patch(&mut state, serde_json::json!({})).expect("empty patch");
+        assert_eq!(sni_names(&state), ["a.example", "b.example"]);
+        assert!(Arc::ptr_eq(
+            &before,
+            &state.tls_resolver.default_cert_for_test()
+        ));
+    }
+
+    #[test]
+    fn tls_patch_applies_removals_and_upserts_together() {
+        let (mut state, cert, key) = seeded_state();
+        patch(
+            &mut state,
+            serde_json::json!({
+                "sniRemove": ["A.example"],
+                "sniUpsert": [entry_json("c.example", &cert, &key)],
+            }),
+        )
+        .expect("remove + upsert");
+        assert_eq!(sni_names(&state), ["b.example", "c.example"]);
+        // Removal is checked against the map after a whole-map replacement.
+        patch(
+            &mut state,
+            serde_json::json!({
+                "sni": [entry_json("x.example", &cert, &key)],
+                "sniRemove": ["x.example"],
+                "sniUpsert": [entry_json("y.example", &cert, &key)],
+            }),
+        )
+        .expect("replace, remove, upsert");
+        assert_eq!(sni_names(&state), ["y.example"]);
+    }
+
+    #[test]
+    fn tls_patch_unknown_removal_is_refused_and_applies_nothing() {
+        let (mut state, cert, key) = seeded_state();
+        let (cert2, key2) = self_signed_pem();
+        let before = state.tls_resolver.default_cert_for_test();
+        let err = patch(
+            &mut state,
+            serde_json::json!({
+                "certPem": cert2, "keyPem": key2,
+                "unknownSniPolicy": "reject",
+                "sniUpsert": [entry_json("c.example", &cert, &key)],
+                "sniRemove": ["a.example", "missing.example"],
+            }),
+        )
+        .unwrap_err();
+        assert!(
+            err.reason.starts_with(
+                "E_INVALID_ARGUMENT: tls rotation failed: unknown serverName entry: missing.example"
+            ),
+            "{}",
+            err.reason
+        );
+        assert_eq!(sni_names(&state), ["a.example", "b.example"]);
+        assert_eq!(
+            tls_snapshot_from_state(&state).unwrap().unknown_sni_policy,
+            "default"
+        );
+        assert!(Arc::ptr_eq(
+            &before,
+            &state.tls_resolver.default_cert_for_test()
+        ));
+        // A name only present in the pre-replacement map is unknown.
+        let err = patch(
+            &mut state,
+            serde_json::json!({ "sni": [], "sniRemove": ["a.example"] }),
+        )
+        .unwrap_err();
+        assert!(err.reason.contains("unknown serverName entry"));
+        assert_eq!(sni_names(&state), ["a.example", "b.example"]);
+    }
+
+    #[test]
+    fn tls_patch_cap_applies_to_the_resulting_map() {
+        use crate::server_tls::MAX_SNI_ENTRIES;
+        let (cert, key) = self_signed_pem();
+        let mut state = open_state(true);
+        let full: Vec<_> = (0..MAX_SNI_ENTRIES)
+            .map(|i| entry_json(&format!("host{i}.example"), &cert, &key))
+            .collect();
+        patch(&mut state, serde_json::json!({ "sni": full })).expect("fill to the cap");
+        let limit = "E_LIMIT_EXCEEDED: tls rotation failed:";
+        let err = patch(
+            &mut state,
+            serde_json::json!({ "sniUpsert": [entry_json("over.example", &cert, &key)] }),
+        )
+        .unwrap_err();
+        assert!(err.reason.starts_with(limit), "{}", err.reason);
+        assert_eq!(sni_names(&state).len(), MAX_SNI_ENTRIES);
+        // Replacing an existing name, or removing one while adding one, fits.
+        patch(
+            &mut state,
+            serde_json::json!({ "sniUpsert": [entry_json("HOST0.example", &cert, &key)] }),
+        )
+        .expect("replace existing at the cap");
+        patch(
+            &mut state,
+            serde_json::json!({
+                "sniRemove": ["host1.example"],
+                "sniUpsert": [entry_json("over.example", &cert, &key)],
+            }),
+        )
+        .expect("swap at the cap");
+        // A replacement map over the cap is refused too.
+        let over: Vec<_> = (0..MAX_SNI_ENTRIES + 1)
+            .map(|i| entry_json(&format!("n{i}.example"), &cert, &key))
+            .collect();
+        let err = patch(&mut state, serde_json::json!({ "sni": over })).unwrap_err();
+        assert!(err.reason.starts_with(limit), "{}", err.reason);
+        assert_eq!(sni_names(&state).len(), MAX_SNI_ENTRIES);
+    }
+
+    #[test]
+    fn tls_patch_refuses_a_half_pair_and_bad_material_without_changes() {
+        let (mut state, cert, key) = seeded_state();
+        let before = state.tls_resolver.default_cert_for_test();
+        for value in [
+            serde_json::json!({ "certPem": cert }),
+            serde_json::json!({ "keyPem": key }),
+            serde_json::json!({ "certPem": cert, "keyPem": "" }),
+            serde_json::json!({ "certPem": "", "keyPem": key }),
+        ] {
+            let err = patch(&mut state, value.clone()).unwrap_err();
+            assert!(
+                err.reason
+                    .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"),
+                "{value}: {}",
+                err.reason
+            );
+        }
+        let (cert2, key2) = self_signed_pem();
+        for value in [
+            serde_json::json!({ "certPem": "", "keyPem": "" }),
+            serde_json::json!({ "certPem": "nope", "keyPem": "nope" }),
+            serde_json::json!({
+                "certPem": cert2, "keyPem": key2, "unknownSniPolicy": "reject",
+                "sni": [entry_json("z.example", "nope", "nope")],
+            }),
+            serde_json::json!({
+                "certPem": cert2, "keyPem": key2,
+                "sniUpsert": [entry_json("z.example", "nope", "nope")],
+            }),
+        ] {
+            let err = patch(&mut state, value.clone()).unwrap_err();
+            assert!(
+                err.reason.starts_with("E_TLS: tls rotation failed:"),
+                "{value}: {}",
+                err.reason
+            );
+        }
+        assert_eq!(sni_names(&state), ["a.example", "b.example"]);
+        assert_eq!(
+            tls_snapshot_from_state(&state).unwrap().unknown_sni_policy,
+            "default"
+        );
+        assert!(Arc::ptr_eq(
+            &before,
+            &state.tls_resolver.default_cert_for_test()
+        ));
+    }
+
+    #[test]
+    fn tls_patch_without_explicit_default_needs_the_pair_to_touch_sni() {
+        let (cert, key) = self_signed_pem();
+        for value in [
+            serde_json::json!({ "sni": [] }),
+            serde_json::json!({ "unknownSniPolicy": "default" }),
+            serde_json::json!({ "sniUpsert": [entry_json("a.example", &cert, &key)] }),
+            serde_json::json!({ "sniRemove": [] }),
+        ] {
+            let mut state = open_state(false);
+            let err = patch(&mut state, value.clone()).unwrap_err();
+            assert!(
+                err.reason.starts_with(
+                    "E_INVALID_ARGUMENT: tls rotation failed: SNI management requires"
+                ),
+                "{value}: {}",
+                err.reason
+            );
+            assert!(!state.explicit_default_cert);
+        }
+        let mut state = open_state(false);
+        patch(
+            &mut state,
+            serde_json::json!({
+                "certPem": cert, "keyPem": key,
+                "sniUpsert": [entry_json("a.example", &cert, &key)],
+            }),
+        )
+        .expect("pair makes the default explicit");
+        assert!(state.explicit_default_cert);
+        assert_eq!(sni_names(&state), ["a.example"]);
+        // The pair alone is allowed without an explicit default, and makes it so.
+        let mut state = open_state(false);
+        patch(
+            &mut state,
+            serde_json::json!({ "certPem": cert, "keyPem": key }),
+        )
+        .expect("pair");
+        assert!(state.explicit_default_cert);
+    }
+
+    #[test]
+    fn tls_patch_rejects_malformed_fields_and_closed_server() {
+        let (mut state, _, _) = seeded_state();
+        for value in [
+            serde_json::json!({ "sni": "nope" }),
+            serde_json::json!({ "sniRemove": "a.example" }),
+            serde_json::json!({ "sniRemove": [1] }),
+            serde_json::json!({ "sniRemove": ["*"] }),
+            serde_json::json!({ "unknownSniPolicy": "allow" }),
+        ] {
+            let err = patch(&mut state, value.clone()).unwrap_err();
+            assert!(
+                err.reason
+                    .starts_with("E_INVALID_ARGUMENT: tls rotation failed:"),
+                "{value}: {}",
+                err.reason
+            );
+        }
+        assert_eq!(sni_names(&state), ["a.example", "b.example"]);
+        state.closed = true;
+        assert!(patch(&mut state, serde_json::json!({}))
+            .unwrap_err()
+            .reason
+            .contains("E_SESSION_CLOSED"));
     }
 }
