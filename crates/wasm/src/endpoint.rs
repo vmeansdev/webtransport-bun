@@ -1527,6 +1527,25 @@ impl WtEndpoint {
             }
         };
 
+        // A removal must name an entry that exists once the whole-map
+        // replacement (if any) is in place, matching native `removeSniCert`.
+        // Checked before anything is applied so a refusal changes nothing.
+        if !next_removals.is_empty() {
+            let known: Vec<String> = match &next_sni {
+                Some(mapped) => mapped.iter().map(|(n, _)| n.clone()).collect(),
+                None => resolver.sni_names(),
+            };
+            if let Some(unknown) = next_removals
+                .iter()
+                .find(|r| !known.iter().any(|n| n.eq_ignore_ascii_case(r)))
+            {
+                return serde_json::json!({
+                    "error": format!("E_INVALID_ARGUMENT: unknown serverName entry: {unknown}")
+                })
+                .to_string();
+            }
+        }
+
         // Simulate the resulting name set before touching anything, so an
         // over-cap batch is rejected wholesale rather than half-applied. Order
         // matches application order: replace, then remove, then upsert.

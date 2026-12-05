@@ -390,7 +390,10 @@ describe("wasm createServer plug-and-play", () => {
 			]);
 
 			await server.removeSniCert("a.example");
-			await server.removeSniCert("never-added.example"); // no-op
+			// Native refuses an unknown name; wasm does too, and changes nothing.
+			await expect(
+				server.removeSniCert("never-added.example"),
+			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
 			expect(server.tlsSnapshot().sniNames).toEqual([
 				"seed.example",
 				"b.example",

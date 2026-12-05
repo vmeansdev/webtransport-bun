@@ -2324,8 +2324,9 @@ fn update_tls_upserts_and_removes_sni_entries_without_replacing_the_map() {
     assert_eq!(res["ok"], true);
     assert_eq!(sni_names(&server), vec!["a.example", "b.example"]);
 
-    // Removal is case-insensitive and reports how many entries actually went.
-    let payload = serde_json::json!({ "sniRemove": ["A.EXAMPLE", "absent.example"] }).to_string();
+    // Removal is case-insensitive and reports how many entries went. An
+    // unknown name is refused instead (covered by its own test).
+    let payload = serde_json::json!({ "sniRemove": ["A.EXAMPLE"] }).to_string();
     let res: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&payload)).expect("remove result");
     assert_eq!(res["ok"], true);
@@ -2460,6 +2461,71 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         .as_str()
         .expect("error")
         .starts_with("E_LIMIT_EXCEEDED:"));
+}
+
+#[test]
+fn update_tls_refuses_removing_an_unknown_sni_name_and_applies_nothing() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
+    let (server, _) = WtEndpoint::new_with_generated_cert_with_limits(
+        caddr,
+        "localhost",
+        14,
+        now_unix,
+        WasmLimits::default(),
+    )
+    .expect("generated cert server");
+    let gen = crate::cert::generate("rm.example", 14, now_unix).expect("rm cert");
+    let entry = |name: &str| serde_json::json!({ "serverName": name, "certPem": gen.cert_pem, "keyPem": gen.key_pem });
+    let apply = |payload: serde_json::Value| -> serde_json::Value {
+        serde_json::from_str(&server.update_tls_json(&payload.to_string())).expect("json")
+    };
+    let names = || -> Vec<String> {
+        let snap: serde_json::Value =
+            serde_json::from_str(&server.tls_snapshot_json()).expect("snapshot");
+        snap["sniNames"]
+            .as_array()
+            .expect("names")
+            .iter()
+            .map(|n| n.as_str().expect("name").to_string())
+            .collect()
+    };
+    assert_eq!(
+        apply(serde_json::json!({ "sni": [entry("keep.example")] }))["ok"],
+        true
+    );
+
+    let res = apply(serde_json::json!({ "sniRemove": ["nope.example"] }));
+    assert!(
+        res["error"]
+            .as_str()
+            .expect("error")
+            .starts_with("E_INVALID_ARGUMENT: unknown serverName entry"),
+        "{res}"
+    );
+    // A mixed batch is refused wholesale: neither the valid removal nor the
+    // upsert lands.
+    let res = apply(serde_json::json!({
+        "sniRemove": ["KEEP.example", "nope.example"],
+        "sniUpsert": [entry("added.example")],
+    }));
+    assert!(res["error"]
+        .as_str()
+        .expect("error")
+        .starts_with("E_INVALID_ARGUMENT:"));
+    assert_eq!(names(), vec!["keep.example".to_string()]);
+
+    // A known name, in any case, still removes; a name carried by the same
+    // call's whole-map replacement counts as known.
+    let res = apply(serde_json::json!({ "sniRemove": ["KEEP.example"] }));
+    assert_eq!(res["ok"], true);
+    assert!(names().is_empty());
+    let res = apply(serde_json::json!({
+        "sni": [entry("fresh.example")],
+        "sniRemove": ["fresh.example"],
+    }));
+    assert_eq!(res["ok"], true);
+    assert!(names().is_empty());
 }
 
 #[test]
