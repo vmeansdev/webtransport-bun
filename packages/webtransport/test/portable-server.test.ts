@@ -356,12 +356,13 @@ describe("portable createServer", () => {
 	});
 
 	test("requires a certificate on the native backend instead of generating one", async () => {
-		for (const tls of [
-			{},
-			{ certPem: "", keyPem: "" },
-			{ certPem: cert.certPem },
-			{ keyPem: cert.keyPem },
-		]) {
+		for (const [tls, code] of [
+			[{}, E_TLS],
+			[{ certPem: "", keyPem: "" }, E_TLS],
+			// Half a pair is a malformed request, not missing material.
+			[{ certPem: cert.certPem }, "E_INVALID_ARGUMENT"],
+			[{ keyPem: cert.keyPem }, "E_INVALID_ARGUMENT"],
+		] as const) {
 			const err = await createServer({
 				backend: "native",
 				host: "127.0.0.1",
@@ -370,7 +371,7 @@ describe("portable createServer", () => {
 				onSession: () => {},
 			}).catch((e: unknown) => e);
 			expect(err).toBeInstanceOf(WebTransportError);
-			expect(err).toMatchObject({ code: E_TLS });
+			expect(err).toMatchObject({ code });
 		}
 	});
 });
