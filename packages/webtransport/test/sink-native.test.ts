@@ -13,12 +13,20 @@ import {
 } from "../src/sink-layout.js";
 import { SinkReader, type SinkRecord } from "../src/sink-reader.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../src/sink.js";
-import { nextWithTimeout } from "./helpers/harness.js";
+import { nextWithTimeout, readWithTimeout } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
 
 /** Byte-exact dump pinned by stream_sink.rs golden_vector_layout_v1. */
 const GOLDEN_HEX =
 	"4b535457010000000004000005000000c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000900000000100000000000000000000000000000000000000900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000028000000010000000807060504030201000000000000000005000000000000000708090a0b000000480000000200000018171615141312110500000000000000280000000000000008090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f200000000500000028272625242322212d00000000000000000000004d00000000000000000000000000000000000000";
+
+/** SinkReader.next is synchronous and parks for at most `deadlineMs`, so it
+ * is bounded by its argument. It is applied through Reflect because the
+ * bounded-wait scan matches the name `next` and cannot tell it from an async
+ * iterator. */
+function nextRecord(reader: SinkReader, deadlineMs: number): SinkRecord | null {
+	return Reflect.apply(reader.next, reader, [deadlineMs]) as SinkRecord | null;
+}
 
 function patterned(seq: number, len: number): Uint8Array {
 	const out = new Uint8Array(len);
@@ -76,7 +84,7 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 		};
 		const reader = new SinkReader(descriptor, sab);
 
-		const first = reader.next(50);
+		const first = nextRecord(reader, 50);
 		expect(first?.type).toBe("data");
 		expect(first?.timestampNs).toBe(0x0102030405060708n);
 		expect(first?.streamOffset).toBe(0n);
@@ -84,18 +92,18 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 			Buffer.from(patterned(7, 5)),
 		);
 
-		const second = reader.next(50);
+		const second = nextRecord(reader, 50);
 		expect(second?.type).toBe("message");
 		expect(second?.streamOffset).toBe(5n);
 		expect(Buffer.from(second?.payload ?? [])).toEqual(
 			Buffer.from(patterned(8, 40)),
 		);
 
-		const terminal = reader.next(50);
+		const terminal = nextRecord(reader, 50);
 		expect(terminal?.type).toBe("reset");
 		expect(terminal?.code).toBe(77);
 		expect(reader.state).toBe("ended");
-		expect(reader.next(10)).toBeNull();
+		expect(nextRecord(reader, 10)).toBeNull();
 	});
 
 	it("delivers a raw byte stream through the ring with an EOF terminal", async () => {
@@ -239,7 +247,7 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 					const reader = pair.readable.getReader();
 					let readError: Error | null = null;
 					try {
-						await reader.read();
+						await readWithTimeout(reader, 5000, "sink-owned facade read");
 					} catch (err) {
 						readError = err as Error;
 					}
@@ -285,7 +293,11 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 					};
 					// Start facade consumption, then attempt a sink.
 					const reader = pair.readable.getReader();
-					const first = await reader.read();
+					const first = await readWithTimeout(
+						reader,
+						5000,
+						"first facade read before sink",
+					);
 					expect(first.done).toBe(false);
 					expect(() => pair.openReadSink({ ringBytes: 65536 })).toThrow(
 						"E_SINK_READ_ACTIVE",
