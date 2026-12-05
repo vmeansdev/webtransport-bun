@@ -43,8 +43,9 @@ surface:
   `createBidirectionalStream`, `createUnidirectionalStream`, `close`
 - Datagrams: `readable`, `writable`, `createWritable()`, `maxDatagramSize` (the configured `limits.maxDatagramSize`, lowered to the path maximum, on both backends; an oversize write is discarded and resolves, per the W3C write algorithm, on both backends)
   (`WebTransportDatagramDuplexStream`)
-- `getStats()`: returns `WebTransportConnectionStats` backed by real quinn
-  transport stats
+- `getStats()`: returns a `WebTransportConnectionStats`-shaped object; only a
+  subset of its members is real, see "Known divergences" below for exactly
+  which
 - Constructor options: `allowPooling`, `requireUnreliable` accepted with
   deterministic runtime semantics
 
@@ -78,7 +79,33 @@ unknown key.
 | `anticipatedConcurrentIncomingUnidirectionalStreams`, `anticipatedConcurrentIncomingBidirectionalStreams` | attributes / constructor options | `missing` | Incoming stream concurrency is governed by `limits` instead |
 
 `createSendGroup()` / `WebTransportSendGroup` and `sendOrder` are implemented
-(Datagrams and Streams rows above).
+(Datagrams and Streams rows above). `sendOrder` follows the draft's direction:
+among writes of one send group, the HIGHER `sendOrder` is dispatched first and
+ties keep enqueue order. Its real scope is narrow: one shared `SendScheduler`
+(`packages/webtransport/src/send-scheduler.ts`, used by both facades) orders
+the send tasks enqueued within the same microtask turn before they are handed
+to the transport. It is not a transport-level priority: bytes already handed
+over, retransmissions and QUIC's own stream scheduling are not reordered, and
+the draft's "starve lower send orders until higher ones are sent" is therefore
+not guaranteed on the wire.
+
+### Known divergences from the W3C draft (both facades unless noted)
+
+Every row is a deliberate or known gap against the snapshot, not an
+unreported no-op.
+
+| Area | Divergence | Native `WebTransport` | `WasmWebTransport` |
+|---|---|---|---|
+| Datagram attributes | `incomingMaxAge`, `outgoingMaxAge`, `incomingHighWaterMark`, `outgoingHighWaterMark` on `datagrams` | Not implemented: the properties are absent (`undefined`) and assigning one does nothing | Same. The incoming queue has a fixed internal bound instead (`DATAGRAM_QUEUE_MAX_ITEMS` / `DATAGRAM_QUEUE_MAX_BYTES` in `wasm-webtransport.ts`, drop-oldest), the fixed equivalent of `incomingHighWaterMark` |
+| Stream `sendOrder` | `writable.sendOrder` as a mutable attribute | Not implemented: `sendOrder` is fixed when the stream is created (`createUnidirectionalStream({ sendOrder })`) | Same |
+| Per-stream stats | `getStats()` on send and receive streams | Not implemented | Not implemented |
+| `getStats()` members | `WebTransportConnectionStats` | Real, from quinn: `bytesSent`, `bytesReceived`, `packetsSent`, `packetsReceived`, `smoothedRtt`, `packetsLost`. Hardcoded 0: the four `datagrams.*` counters. `estimatedSendRate` is `null`. Omitted: `minRtt`, `rttVariation`, `bytesLost`, `atSendCapacity`, `bytesSentOverhead`, `bytesAcknowledged`. After close it falls back to facade byte tallies (`packetsSent`/`packetsReceived` then read 0) | Returns the session's `connectionStats()`: `bytesSent`, `bytesReceived`, `packetsSent`, `packetsReceived` and the four `datagrams.*` counters; no RTT, loss or rate members |
+| `close(closeInfo)` arguments | An invalid `closeCode` (not an integer in `0..2^32-1`) or a `reason` over 1024 UTF-8 bytes | Throws `WebTransportError` with `E_INVALID_ARGUMENT` before any state changes (with `strictW3CErrors`, named `TypeError`); the draft instead truncates an over-long reason to 1024 UTF-8 bytes (close step 6) and converts `closeCode` through WebIDL `unsigned long`, throwing only a `TypeError` for non-numeric input | Same |
+| Datagram `BufferSource` | `sendDatagram` and the W3C datagram writables | Accept any `BufferSource` | Same |
+| Datagram batch APIs | `sendDatagramBatch`, `sendDatagramMirror*` (extensions, not in the draft) | Accept `Uint8Array` only; any other element throws `TypeError` | Not present |
+| Constructor URL | Unparsable URL, non-`https` scheme, or a URL with a fragment | Throws synchronously from the constructor with a `WebTransportError` that keeps the stable `E_*` code (`E_INVALID_ARGUMENT`, or `E_UNSUPPORTED_ARGUMENT` for a non-https scheme). With `strictW3CErrors: true` the error is named `SyntaxError`, as the draft requires; without it the name stays `WebTransportError`. Node-style `connect()` is unchanged: it returns a rejected promise and does not apply the fragment rule | Not applied: the wasm facade wraps an established `WasmSession`, so URL validation belongs to its connect path |
+| `close()` while connecting | The draft cleans up with a `WebTransportError` of source `"session"` | `ready` and `closed` both reject with `E_SESSION_CLOSED` (source `"session"`), the state becomes `failed`, and a session that finishes connecting afterwards is closed on arrival | Not applicable: the facade is only built over an established session |
+| Error naming convention | Browser `name` on thrown errors | The stable `E_*` code is always set; the W3C `name` (`TypeError`, `SyntaxError`, `InvalidStateError`, ...) is applied only when `strictW3CErrors` is on, otherwise the name is `WebTransportError` | Same |
 
 ---
 

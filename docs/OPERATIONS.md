@@ -114,31 +114,49 @@ Recommended panels for Grafana (or equivalent):
 
 Configure Prometheus alerts. Severity: **page** for Sev-2, **ticket** for Sev-3.
 
-| Alert | Condition | Severity | Runbook |
-|-------|-----------|----------|---------|
-| WebTransportHandshakeP99High | `histogram_quantile(0.99, rate(webtransport_handshake_latency_seconds_bucket[5m])) > 0.3` | page | Handshake latency |
-| WebTransportDatagramEnqueueP99High | `histogram_quantile(0.99, rate(webtransport_datagram_enqueue_latency_seconds_bucket[5m])) > 0.01` | page | Datagram enqueue |
-| WebTransportStreamOpenP99High | `histogram_quantile(0.99, rate(webtransport_stream_open_latency_seconds_bucket[5m])) > 0.02` | page | Stream open latency |
-| WebTransportQueuedBytesHigh | `webtransport_queued_bytes_global > 0.4 * maxQueuedBytesGlobal` for 10m | ticket | Queued bytes climb |
-| WebTransportBackpressureTimeouts | `rate(webtransport_backpressure_timeout_total[5m]) > 1` | ticket | Backpressure timeouts |
-| WebTransportRateLimited | `rate(webtransport_rate_limited_total[5m]) > 10` | ticket | Rate limited |
-| WebTransportLimitExceeded | `rate(webtransport_limit_exceeded_total[5m]) > 5` | ticket | Limit exceeded |
+The shipped rules file `ops/prometheus-alerts.yml` is the single alert set; this
+table mirrors it name for name (a doc-truth test compares them). The last
+column is the `metric_owner` label: `webtransport` series come from
+`metricsToPrometheus()`; `application` and `host` series
+(`webtransport_service_*`, `webtransport_host_*`, `process_resident_memory_bytes`)
+are NOT emitted by this package and must be exported by your service or
+process collector, or those alerts never fire. Package alerts aggregate
+`by (server_id)`, so pass `{ server_id: "..." }` to `metricsToPrometheus()`.
 
-Replace `0.4 * maxQueuedBytesGlobal` with your configured value (e.g.
-`214748365` for 40% of 512 MiB). `queued_bytes_global` is a sum of two
-separately capped counters, not one budget, so a percentage of the cap does not
-read as "how full":
+| Alert | Expression | For | Severity | Metric owner |
+|-------|-----------|-----|----------|--------------|
+| `WebTransportQueuePressureHigh` | `max by (server_id) (webtransport_queued_bytes_global) > 214748365` | 10m | ticket | webtransport |
+| `WebTransportBackpressureTimeoutRateHigh` | `sum by (server_id) (rate(webtransport_backpressure_timeout_total[5m])) > 0.1` | 10m | page | webtransport |
+| `WebTransportRateLimitingHigh` | `sum by (server_id) (rate(webtransport_rate_limited_total[5m])) > 10` | 10m | ticket | webtransport |
+| `WebTransportLimitExceededRateHigh` | `sum by (server_id) (rate(webtransport_limit_exceeded_total[5m])) > 5` | 10m | ticket | webtransport |
+| `WebTransportHandshakeLatencyP99High` | `histogram_quantile(0.99, sum by (le, server_id) (rate(webtransport_handshake_latency_seconds_bucket[5m]))) > 0.3` | 10m | page | webtransport |
+| `WebTransportDatagramEnqueueLatencyP99High` | `histogram_quantile(0.99, sum by (le, server_id) (rate(webtransport_datagram_enqueue_latency_seconds_bucket[5m]))) > 0.01` | 10m | page | webtransport |
+| `WebTransportStreamOpenLatencyP99High` | `histogram_quantile(0.99, sum by (le, server_id) (rate(webtransport_stream_open_latency_seconds_bucket[5m]))) > 0.02` | 10m | page | webtransport |
+| `WebTransportTaskLeakSuspected` | `(sum by (server_id) (webtransport_session_tasks_active + webtransport_stream_tasks_active) > 0) and on (server_id) (max by (server_id) (webtransport_sessions_active) == 0)` | 10m | page | webtransport |
+| `WebTransportHandshakeFailureRatioHigh` | `sum by (service) (rate(webtransport_service_handshake_failures_total[5m])) / clamp_min(sum by (service) (rate(webtransport_service_handshake_attempts_total[5m])), 1) > 0.05` | 10m | page | application |
+| `WebTransportCloseLatencyP99High` | `histogram_quantile(0.99, sum by (le, service) (rate(webtransport_service_close_latency_seconds_bucket[5m]))) > 2` | 10m | page | application |
+| `WebTransportSocketLeakSuspected` | `max by (service) (webtransport_service_udp_sockets_open - webtransport_service_servers_expected) > 0` | 10m | page | application |
+| `WebTransportRssGrowthSustained` | `deriv(process_resident_memory_bytes{service=~"webtransport.*"}[30m]) > 87381` | 30m | ticket | host |
+| `WebTransportEventLoopLagHigh` | `max by (service) (webtransport_host_event_loop_lag_seconds) > 0.1` | 10m | page | host |
+
+`214748365` is 40% of the default 512 MiB `maxQueuedBytesGlobal`; scale it to
+your configured value. `queued_bytes_global` is a sum of two separately
+capped counters, not one budget, so a percentage of the cap does not read as
+"how full":
 
 - the receive counter holds datagrams in both directions (up to the whole
   `maxQueuedBytesGlobal`) and stream receives (up to half of it);
 - the send counter holds stream sends (up to half of it).
 
-A server whose stream receives have exhausted their budget therefore reads
-only 50%, and one with datagrams and stream sends both saturated reads up to
-150%. An 80% threshold never fires for a stream-only workload. Alert on a
-sustained 40% as the early warning, and treat
-`webtransport_backpressure_timeout_total` (below) as the signal that a budget
-actually ran out.
+Stream receives and stream sends each cap at 50% independently, so a server
+exhausted in only one stream direction reads 50% and an 80% threshold never
+sees it; only a workload saturated in both directions (or one that also fills
+the datagram budget) can read above 80%. The shipped alert therefore fires at
+a sustained 40% as the early warning, and
+`webtransport_backpressure_timeout_total` is the signal that a budget actually
+ran out. That alert pages (>0.1/s for 10m) because the queue runbook already
+says to page when pressure comes with timeouts, and each timeout is a failed
+send (`E_BACKPRESSURE_TIMEOUT`) that users see.
 
 The 0.3 s handshake threshold includes the clients' round trips (see "Runbook:
 handshake p99 high"); raise it when your clients are far from the server.

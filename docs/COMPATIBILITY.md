@@ -35,6 +35,39 @@ RHEL / Rocky / AlmaLinux 8 and newer, Amazon Linux 2023.
 Not shipped in 1.0: musl (Alpine) and linux-arm64. Distributions older than
 glibc 2.28 (CentOS 7, Ubuntu 18.04) are unsupported.
 
+### Native targets and unsupported platforms
+
+The native addon ships for exactly these targets (the `prebuilds/` file is
+`webtransport-native.<target>.node`):
+
+| Target           | Platform                 |
+|------------------|--------------------------|
+| `darwin-arm64`   | macOS on Apple silicon   |
+| `darwin-x64`     | macOS on Intel           |
+| `linux-x64-gnu`  | Linux x64, glibc >= 2.28 |
+| `win32-x64-msvc` | Windows x64              |
+
+Not shipped in 1.0: `linux-arm64`, `win32-arm64`, and musl (Alpine). The
+package's `os` and `cpu` fields are independent lists, so they cannot exclude
+`linux-arm64` or `win32-arm64` while admitting `darwin-arm64`; the install
+can succeed on those platforms. The package also does not declare `libc`:
+npm treats an undetectable libc as a mismatch and refuses the install on macOS
+and Windows when `libc: ["glibc"]` is set, so the loader is the guard instead.
+
+On such a platform, the first use of the native API (for example
+`createServer` or `connect` from the root entry) throws a `WebTransportError`
+with code `E_INTERNAL`. The message starts with `Native addon not loaded:
+unsupported platform <platform>-<arch>`, names the supported targets above and
+points to this document. Importing the root entry itself does not throw, and
+the `/wasm`, `/portable` and `/sink-reader` entry points never load the native
+addon, so they stay importable.
+
+The loader tries the package's own prebuild first. The repository development
+directory (`crates/native`) is only searched when the module runs from the
+repository itself, outside any `node_modules` directory. Setting
+`WEBTRANSPORT_NATIVE_ADDON_PATH` loads exactly that file and fails, without
+falling back, if it cannot be loaded.
+
 ## Node-API
 
 - Addon is built with napi-rs (Node-API). Avoid unstable N-API features.

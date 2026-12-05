@@ -214,6 +214,7 @@ import {
 	WebTransportError,
 } from "./errors.js";
 import { isPlainOptionsObject } from "./options.js";
+import { type SendPolicy, SendScheduler } from "./send-scheduler.js";
 import {
 	createServerCloseContract,
 	SERVER_CLOSING_CLOSE_CODE,
@@ -1476,7 +1477,7 @@ function sanitizePromLabelName(k: string): string {
  * @example
  * ```ts
  * const snapshot = server.metricsSnapshot();
- * const text = metricsToPrometheus(snapshot, { serverId: "main" });
+ * const text = metricsToPrometheus(snapshot, { server_id: "main" });
  * response.end(text); // Content-Type: text/plain; version=0.0.4
  * ```
  */
@@ -1608,19 +1609,42 @@ export function metricsToPrometheus(
 // Native addon loader
 // ---------------------------------------------------------------------------
 
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import {
+	candidateAddonPaths,
+	detectLibc,
+	devAddonDir,
+	legacyDevBinaries,
+	NATIVE_ADDON_OVERRIDE_ENV,
+	moduleDirOf,
+	resolveNativeTarget,
+	unsupportedPlatformMessage,
+} from "./native-loader.js";
 
 const _require = createRequire(import.meta.url);
 const PLATFORM = process.platform;
 const ARCH = process.arch;
-const NATIVE_ADDON_OVERRIDE_ENV = "WEBTRANSPORT_NATIVE_ADDON_PATH";
-const binaryCandidates = [
-	`webtransport-native.${PLATFORM}-${ARCH}.node`,
-	`webtransport-native.${PLATFORM}-${ARCH}-msvc.node`,
-	`webtransport-native.${PLATFORM}-${ARCH}-gnu.node`,
-	`webtransport-native.${PLATFORM}-${ARCH}-musl.node`,
-];
-const basePaths = ["../../../crates/native", "../prebuilds"];
+const NATIVE_LIBC = detectLibc(
+	PLATFORM,
+	(process as unknown as { report?: Parameters<typeof detectLibc>[1] }).report,
+	existsSync,
+	ARCH,
+);
+const NATIVE_TARGET = resolveNativeTarget(PLATFORM, ARCH, NATIVE_LIBC);
+const NATIVE_MODULE_DIR = moduleDirOf(fileURLToPath(import.meta.url));
+// Only the test helper's default search uses this; the real load goes through
+// NATIVE_CANDIDATES, which gates the development directory on the workspace.
+const NATIVE_DEV_DIR = devAddonDir(NATIVE_MODULE_DIR);
+const NATIVE_CANDIDATES = candidateAddonPaths({
+	moduleDir: NATIVE_MODULE_DIR,
+	platform: PLATFORM,
+	arch: ARCH,
+	libc: NATIVE_LIBC,
+	env: process.env,
+	exists: existsSync,
+});
 type RequireLike = (id: string) => unknown;
 type NativeLoadFailure = { request: string; message: string };
 type NativeLoadResult = {
@@ -1897,8 +1921,8 @@ interface NativeConnectOnlyAddon {
 
 function tryLoadNativeAddon(
 	requireFn: RequireLike,
-	bases = basePaths,
-	candidates = binaryCandidates,
+	bases: string[] = [NATIVE_DEV_DIR],
+	candidates: string[] = legacyDevBinaries(PLATFORM, ARCH),
 	explicitRequests: string[] = [],
 ): NativeLoadResult {
 	const failures: NativeLoadFailure[] = [];
@@ -1954,9 +1978,9 @@ function buildNativeAddonLoadErrorMessage(
 
 const nativeLoad = tryLoadNativeAddon(
 	_require,
-	basePaths,
-	binaryCandidates,
-	nativeAddonOverrideRequestsFromEnv(),
+	[],
+	[],
+	NATIVE_CANDIDATES.paths,
 );
 const native = nativeLoad.addon as NativeAddon | undefined;
 const nativeLoadFailures = nativeLoad.failures;
@@ -1972,6 +1996,17 @@ const nativeLoadFailures = nativeLoad.failures;
 
 function getNativeOrThrow(): NativeAddon {
 	if (native) return native;
+	if (!NATIVE_TARGET.supported && !NATIVE_CANDIDATES.overridden) {
+		throw new WebTransportError(
+			E_INTERNAL,
+			unsupportedPlatformMessage(
+				PLATFORM,
+				ARCH,
+				NATIVE_LIBC,
+				NATIVE_TARGET.reason,
+			),
+		);
+	}
 	throw new Error(buildNativeAddonLoadErrorMessage(nativeLoadFailures));
 }
 
@@ -2250,8 +2285,11 @@ class NativeServerSession implements ServerSession {
 		// Snapshot: fixed for the session's lifetime, and must survive the
 		// native registry entry being removed at close.
 		this.#has0Rtt = nativeHandle.has0Rtt ?? false;
-		this.#closedPromise = closedPromise.then((info) =>
-			normalizeCloseInfo(info, this.#requestedCloseInfo ?? undefined),
+		// A session this side closed reports what it asked for: the native
+		// event carries the transport's own code (H3_NO_ERROR, 256) for a
+		// locally initiated close, not the application code.
+		this.#closedPromise = closedPromise.then(
+			(info) => this.#requestedCloseInfo ?? normalizeCloseInfo(info, undefined),
 		);
 		this.#closedPromise.then(() => {
 			this.#closed = true;
@@ -3456,6 +3494,38 @@ function validateConnectUrl(url: string, strictW3CErrors?: boolean): void {
 	}
 }
 
+/**
+ * `new WebTransport(url)` URL rules (W3C 6.2): an unparsable URL, a non-https
+ * scheme and a fragment all throw synchronously. The stable `E_*` code is kept;
+ * with `strictW3CErrors` the error is named `SyntaxError`, as the draft says.
+ * `connect()` keeps using {@link validateConnectUrl} alone (async, no fragment
+ * rule), so its behaviour is unchanged.
+ */
+function validateW3CConstructorUrl(
+	url: string,
+	strictW3CErrors?: boolean,
+): void {
+	const asSyntaxError = (err: WebTransportError): WebTransportError =>
+		strictW3CErrors === true
+			? new WebTransportError(err.code, err.message, {
+					browserName: "SyntaxError",
+				})
+			: err;
+	try {
+		validateConnectUrl(url);
+	} catch (err) {
+		throw err instanceof WebTransportError ? asSyntaxError(err) : err;
+	}
+	if (url.includes("#")) {
+		throw asSyntaxError(
+			createMappedError(
+				E_INVALID_ARGUMENT as ErrorCode,
+				"E_INVALID_ARGUMENT: WebTransport URL must not contain a fragment",
+			),
+		);
+	}
+}
+
 function connectWithNative(
 	native: NativeConnectOnlyAddon,
 	url: string,
@@ -4051,96 +4121,6 @@ type WebTransportState =
 	| "closed"
 	| "failed";
 
-type SendPolicy = {
-	groupId: number;
-	sendOrder: number;
-};
-
-type ScheduledTask = {
-	groupId: number;
-	sendOrder: number;
-	seq: number;
-	run: () => Promise<void>;
-	resolve: () => void;
-	reject: (err: unknown) => void;
-};
-
-class SendScheduler {
-	#queues = new Map<number, ScheduledTask[]>();
-	#groupOrder: number[] = [];
-	#rrIdx = 0;
-	#running = false;
-	#seq = 0;
-
-	enqueue(policy: SendPolicy, run: () => Promise<void>): Promise<void> {
-		return new Promise<void>((resolve, reject) => {
-			const task: ScheduledTask = {
-				groupId: policy.groupId,
-				sendOrder: policy.sendOrder,
-				seq: this.#seq++,
-				run,
-				resolve,
-				reject,
-			};
-			const q = this.#queues.get(policy.groupId) ?? [];
-			q.push(task);
-			q.sort((a, b) => a.sendOrder - b.sendOrder || a.seq - b.seq);
-			this.#queues.set(policy.groupId, q);
-			if (!this.#groupOrder.includes(policy.groupId)) {
-				this.#groupOrder.push(policy.groupId);
-			}
-			void this.#drain();
-		});
-	}
-
-	async #drain(): Promise<void> {
-		if (this.#running) return;
-		this.#running = true;
-		try {
-			// Yield one microtask so writes enqueued in the same tick are all
-			// visible and can be dispatched in sendOrder-priority order.
-			await Promise.resolve();
-			while (this.#groupOrder.length > 0) {
-				const groupId = this.#nextGroup();
-				if (groupId == null) break;
-				const q = this.#queues.get(groupId);
-				if (!q || q.length === 0) {
-					this.#removeGroup(groupId);
-					continue;
-				}
-				const task = q.shift()!;
-				if (q.length === 0) this.#removeGroup(groupId);
-				// Dispatch WITHOUT awaiting completion: QUIC streams are
-				// independent, and per-stream write ordering is already
-				// guaranteed by the WritableStream sink contract (the next
-				// sink write starts only after this task's promise settles).
-				// Awaiting here would head-of-line-block every other stream
-				// and all datagrams behind one backpressured peer stream.
-				// Backpressure is enforced per stream by the native layer.
-				task.run().then(task.resolve, task.reject);
-			}
-		} finally {
-			this.#running = false;
-		}
-	}
-
-	#nextGroup(): number | null {
-		if (this.#groupOrder.length === 0) return null;
-		if (this.#rrIdx >= this.#groupOrder.length) this.#rrIdx = 0;
-		const groupId = this.#groupOrder[this.#rrIdx];
-		this.#rrIdx = (this.#rrIdx + 1) % Math.max(1, this.#groupOrder.length);
-		return groupId ?? null;
-	}
-
-	#removeGroup(groupId: number): void {
-		this.#queues.delete(groupId);
-		const idx = this.#groupOrder.indexOf(groupId);
-		if (idx >= 0) this.#groupOrder.splice(idx, 1);
-		if (this.#rrIdx > idx && idx >= 0) this.#rrIdx--;
-		if (this.#rrIdx < 0) this.#rrIdx = 0;
-	}
-}
-
 /**
  * Browser-style WebTransport client (W3C facade).
  *
@@ -4174,6 +4154,10 @@ export class WebTransport {
 	#state: WebTransportState;
 	/** Close info captured when close() races an in-flight connect. */
 	#pendingCloseInfo: WebTransportCloseInfo | null = null;
+	/** Settles `ready` and `closed` with an error; set only while connecting. */
+	#failConnecting: ((err: WebTransportError) => void) | null = null;
+	#rejectClosed: ((err: unknown) => void) | null = null;
+	#closedWhileConnecting = false;
 	#datagramsCache: WebTransportDatagramDuplexStream | null = null;
 	readonly #datagramsReadableType: "bytes" | "default";
 	#incomingBidiCache: ReadableStream<{
@@ -4205,30 +4189,50 @@ export class WebTransport {
 			const requestedCongestion = options?.congestionControl ?? "default";
 			this.#congestionControl = requestedCongestion;
 			this.#strictW3CErrors = options?.strictW3CErrors ?? false;
+			validateW3CConstructorUrl(urlOrSession, this.#strictW3CErrors);
 			const clientOpts = mapToClientOptions(options);
 			this.#sessionPromise = connect(urlOrSession, clientOpts);
 			this.#state = "connecting";
-			this.#ready = this.#sessionPromise.then(
-				(s) => {
-					this.#session = s;
-					if (this.#state === "draining") {
-						// close() was called while connecting: the session must not
-						// outlive the transport. Close it now so `closed` settles and
-						// the QUIC connection is released instead of leaking until
-						// idle timeout.
-						s.close({
-							code: this.#pendingCloseInfo?.closeCode,
-							reason: this.#pendingCloseInfo?.reason,
-						});
-					} else {
-						this.#state = "connected";
-					}
-				},
-				(err) => {
+			this.#ready = new Promise<void>((resolve, reject) => {
+				this.#failConnecting = (err) => {
 					this.#state = "failed";
-					throw err;
-				},
-			);
+					reject(err);
+					this.#rejectClosed?.(err);
+				};
+				this.#sessionPromise.then(
+					(s) => {
+						this.#session = s;
+						if (this.#state === "failed") {
+							// close() ran while connecting and already rejected
+							// `ready`/`closed`; the session that raced in must not
+							// outlive the transport, so release the QUIC connection
+							// now instead of leaving it until idle timeout.
+							s.close({
+								code: this.#pendingCloseInfo?.closeCode,
+								reason: this.#pendingCloseInfo?.reason,
+							});
+							return;
+						}
+						this.#state = "connected";
+						resolve();
+					},
+					(err) => {
+						if (this.#closedWhileConnecting) {
+							// `ready` already rejected because of close(); the late
+							// connect error has nowhere to go but this warning.
+							if (!SUPPRESS_READY_REJECTION_WARN) {
+								const msg = err instanceof Error ? err.message : String(err);
+								console.warn(
+									`[webtransport] connect failed after close() during connect: ${msg}`,
+								);
+							}
+							return;
+						}
+						this.#state = "failed";
+						reject(err);
+					},
+				);
+			});
 			// Symmetric to `#closed` below: a consumer may observe only `closed`
 			// (e.g. via nativeToWebTransportLike, which forwards `ready`
 			// untouched) and never await `ready`. Attach a no-op handler so a
@@ -4237,24 +4241,29 @@ export class WebTransport {
 			// --unhandled-rejections=strict). The getter returns this same
 			// rejecting promise, so awaiters still see the error.
 			this.#ready.catch(() => {});
-			this.#closed = this.#sessionPromise.then(
-				(s) =>
-					s.closed.then((info) => {
-						this.#state = "closed";
-						return toCloseInfo(info);
-					}),
-				(err) => {
-					// Connect failed: per W3C, `closed` rejects with the same
-					// error as `ready` (a resolved {closeCode:0} was
-					// indistinguishable from a clean close). Keep the "failed"
-					// state that the `ready` handler set — don't mask it as a
-					// clean "closed", which callers like getStats() guard on.
-					if (this.#state !== "failed") {
-						this.#state = "closed";
-					}
-					throw err;
-				},
-			);
+			this.#closed = new Promise<WebTransportCloseInfo>((resolve, reject) => {
+				this.#rejectClosed = reject;
+				this.#sessionPromise.then(
+					(s) =>
+						s.closed.then((info) => {
+							// A close() during connect already rejected `closed`; keep
+							// the "failed" state it set.
+							if (this.#state !== "failed") this.#state = "closed";
+							resolve(toCloseInfo(info));
+						}, reject),
+					(err) => {
+						// Connect failed: per W3C, `closed` rejects with the same
+						// error as `ready` (a resolved {closeCode:0} was
+						// indistinguishable from a clean close). Keep the "failed"
+						// state that the `ready` handler set — don't mask it as a
+						// clean "closed", which callers like getStats() guard on.
+						if (this.#state !== "failed") {
+							this.#state = "closed";
+						}
+						reject(err);
+					},
+				);
+			});
 			// A consumer may await only `ready` (which also rejects on connect
 			// failure); attach a no-op handler so the spec-correct `closed`
 			// rejection does not surface as an unhandled rejection.
@@ -4472,24 +4481,27 @@ export class WebTransport {
 	close(info?: WebTransportCloseInfo): void {
 		validateCloseInfo(info, this.#strictW3CErrors, "closeCode");
 		this.#drainingResolve(); // Resolves draining as soon as close() is called
-		if (this.#state === "connected" || this.#state === "connecting") {
-			this.#state = "draining";
-		}
+		if (this.#state === "closed" || this.#state === "failed") return;
 		if (info) this.#pendingCloseInfo = info;
+		if (this.#state === "connecting" && this.#failConnecting) {
+			// W3C close() step 3: no session exists yet, so clean up with a
+			// "session" WebTransportError. Both `ready` and `closed` reject; a
+			// session that finishes connecting afterwards is closed on arrival.
+			this.#closedWhileConnecting = true;
+			this.#failConnecting(
+				createMappedError(
+					E_SESSION_CLOSED as ErrorCode,
+					"E_SESSION_CLOSED: close() was called before the session was established",
+					this.#strictW3CErrors,
+				),
+			);
+			return;
+		}
+		if (this.#state === "connected") this.#state = "draining";
 		if (this.#session) {
 			this.#session.close({
 				code: info?.closeCode,
 				reason: info?.reason,
-			});
-		} else {
-			// Still connecting: absorb eventual connect failure to prevent unhandled rejection (S4).
-			this.#ready.catch((err) => {
-				if (!SUPPRESS_READY_REJECTION_WARN) {
-					const msg = err instanceof Error ? err.message : String(err);
-					console.warn(
-						`[webtransport] ready rejection observed after close() during connect: ${msg}`,
-					);
-				}
 			});
 		}
 	}
@@ -4753,7 +4765,8 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	}
 
 	getWritable(): WritableStream<Uint8Array> {
-		return (this.writableStream ??= new WritableStream<Uint8Array>(this));
+		this.writableStream ??= new WritableStream<Uint8Array>(this);
+		return this.writableStream;
 	}
 
 	release(abort: boolean, code = 0): void {

@@ -12,8 +12,10 @@
 import { describe, expect, it } from "bun:test";
 import {
 	createServer,
+	E_SESSION_CLOSED,
 	type ServerSession,
 	WebTransport,
+	WebTransportError,
 } from "../src/index.js";
 import {
 	forEachWithTimeout,
@@ -201,12 +203,24 @@ describe("hardening regressions", () => {
 				wt.close();
 
 				// closed must settle (pre-fix it hung when close raced connect success).
-				const info = await withTimeout(
-					wt.closed,
+				// W3C close() while still connecting rejects `ready` and `closed`
+				// with a session WebTransportError; once connected it resolves.
+				const outcome = await withTimeout(
+					wt.closed.then(
+						(info) => ({ info }),
+						(err: unknown) => ({ err }),
+					),
 					5000,
 					`closed did not settle after close() during connect (iter ${i})`,
 				);
-				expect(info).toBeDefined();
+				if ("err" in outcome) {
+					expect(outcome.err).toBeInstanceOf(WebTransportError);
+					expect((outcome.err as WebTransportError).code).toBe(
+						E_SESSION_CLOSED,
+					);
+				} else {
+					expect(outcome.info).toBeDefined();
+				}
 			}
 
 			// Every session that was actually established must be torn down, not
