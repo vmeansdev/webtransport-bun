@@ -344,14 +344,14 @@ pub(crate) fn upsert_sni_cert_state(
 pub(crate) fn remove_sni_cert_state(state: &ServerRuntimeState, server_name: &str) -> Result<()> {
     ensure_server_open(state)?;
     ensure_explicit_default_cert(state)?;
-    normalize_name_for_rotation(server_name)?;
+    let normalized = normalize_name_for_rotation(server_name)?;
     let removed = state
         .tls_resolver
-        .remove_sni_cert(server_name)
+        .remove_sni_cert(&normalized)
         .map_err(map_internal_error)?;
     if !removed {
         return Err(map_tls_rotation_error(TlsRefusal::invalid_argument(
-            format!("unknown serverName entry: {}", server_name),
+            format!("unknown serverName entry: {}", normalized),
         )));
     }
     Ok(())
@@ -937,6 +937,19 @@ mod tests {
         assert!(unknown
             .reason
             .starts_with("E_INVALID_ARGUMENT: tls rotation failed: unknown serverName"));
+        let rules: serde_json::Value =
+            serde_json::from_str(include_str!("../../conformance/sni-server-names.json"))
+                .expect("sni rules fixture");
+        for row in rules["unknownRemovals"].as_array().expect("rows") {
+            let err = remove_sni_cert_state(&state, row["remove"].as_str().unwrap()).unwrap_err();
+            assert_eq!(
+                err.reason,
+                format!(
+                    "E_INVALID_ARGUMENT: tls rotation failed: {}",
+                    row["detail"].as_str().unwrap()
+                )
+            );
+        }
         let bad_name = remove_sni_cert_state(&state, "*").unwrap_err();
         assert!(bad_name.reason.starts_with("E_INVALID_ARGUMENT:"));
         let bad_upsert_name = upsert_sni_cert_state(&state, "*", &cert_pem, &key_pem).unwrap_err();

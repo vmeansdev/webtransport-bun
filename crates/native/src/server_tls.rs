@@ -493,10 +493,13 @@ pub(crate) fn build_default_dev_resolver(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_default_dev_resolver, build_server_tls_config, normalize_server_name,
-        parse_certified_key, parse_private_key, parse_resolver_config, wildcard_lookup_key,
-        LiveServerCertResolver, ResolverConfig, SniCertConfig, UnknownSniPolicy,
+        build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
+        normalize_server_name, parse_certified_key, parse_private_key, parse_resolver_config,
+        wildcard_lookup_key, LiveServerCertResolver, ResolverConfig, SniCertConfig,
+        UnknownSniPolicy,
     };
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::CertificateDer;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -687,5 +690,236 @@ mod tests {
         );
         assert_eq!(wildcard_lookup_key("example.com"), None);
         assert_eq!(wildcard_lookup_key("localhost"), None);
+    }
+
+    const SNI_RULES: &str = include_str!("../../conformance/sni-server-names.json");
+
+    fn identity_pems(name: &str) -> (String, String) {
+        let identity = wtransport::Identity::self_signed([name]).expect("identity");
+        let cert_pem = identity
+            .certificate_chain()
+            .as_slice()
+            .iter()
+            .map(wtransport::tls::Certificate::to_pem)
+            .collect::<Vec<_>>()
+            .join("");
+        (cert_pem, identity.private_key().to_secret_pem())
+    }
+
+    fn rules() -> serde_json::Value {
+        serde_json::from_str(SNI_RULES).expect("sni rules fixture")
+    }
+
+    fn strings(value: &serde_json::Value) -> Vec<String> {
+        value
+            .as_array()
+            .expect("array")
+            .iter()
+            .map(|v| v.as_str().expect("string").to_string())
+            .collect()
+    }
+
+    fn config_for(
+        names: &[String],
+        policy: UnknownSniPolicy,
+    ) -> (ResolverConfig, Vec<String>, String) {
+        let (default_cert, default_key) = identity_pems("default.test");
+        let mut sni_certs = Vec::new();
+        let mut leaf_pems = Vec::new();
+        for name in names {
+            let (cert_pem, key_pem) = identity_pems("entry.test");
+            leaf_pems.push(cert_pem.clone());
+            sni_certs.push(SniCertConfig {
+                server_name: name.clone(),
+                cert_pem,
+                key_pem,
+            });
+        }
+        (
+            ResolverConfig {
+                default_cert_pem: default_cert.clone(),
+                default_key_pem: default_key,
+                sni_certs,
+                unknown_sni_policy: policy,
+            },
+            leaf_pems,
+            default_cert,
+        )
+    }
+
+    #[test]
+    fn sni_rules_normalize_rows_match_the_shared_fixture() {
+        for row in rules()["normalize"].as_array().expect("rows") {
+            let input = row["input"].as_str().expect("input");
+            let got = normalize_server_name(input);
+            match (row.get("normalized"), row.get("refusal")) {
+                (Some(want), None) => {
+                    assert_eq!(got, Ok(want.as_str().unwrap().to_string()), "{input:?}")
+                }
+                (None, Some(want)) => {
+                    assert_eq!(got, Err(want.as_str().unwrap().to_string()), "{input:?}")
+                }
+                _ => panic!("row needs exactly one of normalized/refusal: {row}"),
+            }
+        }
+    }
+
+    #[test]
+    fn sni_rules_batches_match_the_shared_fixture() {
+        for row in rules()["batches"].as_array().expect("batches") {
+            let names = strings(&row["names"]);
+            let (config, _, _) = config_for(&names, UnknownSniPolicy::Reject);
+            let got = parse_resolver_config(&config);
+            match (row.get("normalized"), row.get("refusal")) {
+                (Some(want), None) => {
+                    let (_, certs, _) = got.unwrap_or_else(|e| panic!("{names:?}: {e}"));
+                    let mut keys = certs.keys().cloned().collect::<Vec<_>>();
+                    keys.sort();
+                    assert_eq!(keys, strings(want), "{names:?}");
+                }
+                (None, Some(want)) => {
+                    let err = got
+                        .err()
+                        .unwrap_or_else(|| panic!("{names:?} should be refused"));
+                    assert_eq!(err.code, "E_INVALID_ARGUMENT", "{names:?}");
+                    assert_eq!(err.detail, want.as_str().unwrap(), "{names:?}");
+                }
+                _ => panic!("row needs exactly one of normalized/refusal: {row}"),
+            }
+        }
+    }
+
+    #[test]
+    fn sni_rules_removals_match_the_shared_fixture() {
+        for row in rules()["removals"].as_array().expect("removals") {
+            let names = strings(&row["configured"]);
+            let remove = row["remove"].as_str().expect("remove");
+            let (config, _, _) = config_for(&names, UnknownSniPolicy::Reject);
+            let resolver = build_live_resolver_from_config(&config).expect("resolver");
+            let got = resolver.remove_sni_cert(remove);
+            match (row.get("removed"), row.get("refusal")) {
+                (Some(want), None) => assert_eq!(got, Ok(want.as_bool().unwrap()), "{remove:?}"),
+                (None, Some(want)) => {
+                    assert_eq!(got, Err(want.as_str().unwrap().to_string()), "{remove:?}")
+                }
+                _ => panic!("row needs exactly one of removed/refusal: {row}"),
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct AcceptAnyCert;
+
+    impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
+        fn verify_server_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &rustls::pki_types::ServerName<'_>,
+            _: &[u8],
+            _: rustls::pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn verify_tls13_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            rustls::crypto::ring::default_provider()
+                .signature_verification_algorithms
+                .supported_schemes()
+        }
+    }
+
+    /// Runs an in-memory TLS 1.3 handshake as a client sending `hello` and
+    /// returns the leaf DER the server presented, or `None` when it refused.
+    fn served_leaf(config: &rustls::ServerConfig, hello: &str) -> Option<Vec<u8>> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut client_config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("client versions")
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AcceptAnyCert))
+            .with_no_client_auth();
+        client_config.alpn_protocols = config.alpn_protocols.clone();
+        let name = rustls::pki_types::ServerName::try_from(hello.to_string()).expect("hello name");
+        let mut client =
+            rustls::ClientConnection::new(Arc::new(client_config), name).expect("client");
+        let mut server = rustls::ServerConnection::new(Arc::new(config.clone())).expect("server");
+        for _ in 0..16 {
+            let mut buf = Vec::new();
+            while client.wants_write() {
+                client.write_tls(&mut buf).expect("client write");
+            }
+            if !buf.is_empty() {
+                server.read_tls(&mut buf.as_slice()).expect("server read");
+                if server.process_new_packets().is_err() {
+                    return None;
+                }
+            }
+            let mut buf = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut buf).expect("server write");
+            }
+            if !buf.is_empty() {
+                client.read_tls(&mut buf.as_slice()).expect("client read");
+                if client.process_new_packets().is_err() {
+                    return None;
+                }
+            }
+            if !client.is_handshaking() {
+                break;
+            }
+        }
+        client
+            .peer_certificates()
+            .and_then(|certs| certs.first().map(|c| c.as_ref().to_vec()))
+    }
+
+    fn leaf_der(pem: &str) -> Vec<u8> {
+        CertificateDer::pem_slice_iter(pem.as_bytes())
+            .next()
+            .expect("cert")
+            .expect("cert pem")
+            .as_ref()
+            .to_vec()
+    }
+
+    #[test]
+    fn sni_rules_handshakes_match_the_shared_fixture() {
+        for row in rules()["handshakes"].as_array().expect("handshakes") {
+            let names = strings(&row["configured"]);
+            let policy = match row["policy"].as_str().unwrap() {
+                "default" => UnknownSniPolicy::Default,
+                _ => UnknownSniPolicy::Reject,
+            };
+            let hello = row["hello"].as_str().expect("hello");
+            let (config, leaves, default_pem) = config_for(&names, policy);
+            let resolver = build_live_resolver_from_config(&config).expect("resolver");
+            let tls = build_server_tls_config(resolver).expect("tls config");
+            let got = served_leaf(&tls, hello);
+            let want = match &row["serves"] {
+                serde_json::Value::Number(n) => {
+                    Some(leaf_der(&leaves[n.as_u64().unwrap() as usize]))
+                }
+                serde_json::Value::String(s) if s == "default" => Some(leaf_der(&default_pem)),
+                serde_json::Value::String(s) if s == "rejected" => None,
+                other => panic!("bad serves: {other}"),
+            };
+            assert_eq!(got, want, "{names:?} hello {hello:?}");
+        }
     }
 }
