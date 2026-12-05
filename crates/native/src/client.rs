@@ -1993,7 +1993,8 @@ fn connect_url_and_resolver(
     url: &str,
     server_name: Option<&str>,
 ) -> std::result::Result<(String, Option<StaticSocketResolver>), String> {
-    let parsed = url::Url::parse(url).map_err(|e| format!("E_TLS: invalid URL: {}", e))?;
+    let parsed =
+        url::Url::parse(url).map_err(|e| format!("E_INVALID_ARGUMENT: invalid URL: {}", e))?;
     let port = parsed.port().unwrap_or(443);
 
     let (connect_url, resolver) = match (parsed.host_str(), server_name) {
@@ -2445,7 +2446,8 @@ async fn run_connect(
     );
 
     if allow_pooling {
-        let parsed = url::Url::parse(url).map_err(|e| format!("E_TLS: invalid URL: {}", e))?;
+        let parsed =
+            url::Url::parse(url).map_err(|e| format!("E_INVALID_ARGUMENT: invalid URL: {}", e))?;
         let pool_key = PoolKey {
             scheme: parsed.scheme().to_string(),
             host: parsed.host_str().unwrap_or("").to_string(),
@@ -3003,6 +3005,17 @@ mod tests {
             client_bind_config(Some("::1".parse().expect("v6"))),
             wtransport::config::IpBindConfig::InAddrAnyDual
         ));
+    }
+
+    #[test]
+    fn an_unparsable_connect_url_is_a_malformed_request_not_a_tls_failure() {
+        for bad in ["not a url", "", "https://", "https://[::1"] {
+            let err = super::connect_url_and_resolver(bad, None).unwrap_err();
+            assert!(
+                err.starts_with("E_INVALID_ARGUMENT: invalid URL:"),
+                "{bad:?} gave {err}"
+            );
+        }
     }
 
     #[test]
