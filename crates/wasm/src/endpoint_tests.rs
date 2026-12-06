@@ -5059,7 +5059,11 @@ fn peer_settings_raw_reports_max_sessions_and_no_flow_limits_by_default() {
 #[test]
 fn debug_switch_advertises_the_three_flow_limits() {
     let (_server, client, cid) = establish_pair_with(2, |server, _| {
-        server.set_debug_advertise_flow_limits(true);
+        server.set_debug_extra_settings(vec![
+            (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 1u64 << 60),
+            (h3::setting::WT_INITIAL_MAX_STREAMS_BIDI, 1u64 << 60),
+            (h3::setting::WT_INITIAL_MAX_DATA, (1u64 << 62) - 1),
+        ]);
     });
     let pairs = client.peer_settings_raw(cid).unwrap();
     for (id, val) in [

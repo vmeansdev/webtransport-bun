@@ -117,6 +117,14 @@ pub fn drain_data_frame() -> Vec<u8> {
     into_data_frame(&encode_drain())
 }
 
+/// A capsule whose value is one varint, wrapped in its DATA frame. Phase 0
+/// instrumentation for the flow-control work; replaced in phase 1.
+pub fn varint_capsule_data_frame(kind: u64, value: u64) -> Vec<u8> {
+    let mut encoded = Vec::with_capacity(8);
+    varint::encode(value, &mut encoded);
+    into_data_frame(&encode_capsule(kind, &encoded))
+}
+
 fn encode_capsule(kind: u64, value: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(value.len() + 8);
     varint::encode(kind, &mut out);

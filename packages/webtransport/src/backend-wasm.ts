@@ -164,7 +164,15 @@ export interface WasmModule {
 	wt_stream_stop(eid: number, stream: number, code: number): void;
 	wt_conn_has_0rtt(eid: number, conn: number): boolean;
 	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
-	wt_debug_set_advertise_flow_limits?(eid: number, on: boolean): void;
+	wt_debug_set_extra_settings?(eid: number, pairs: BigUint64Array): void;
+	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
+	wt_debug_send_session_capsule?(
+		eid: number,
+		conn: number,
+		sessionId: bigint,
+		kind: bigint,
+		value: bigint,
+	): boolean;
 	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
 	wt_peer_settings_json?(eid: number, conn: number): string;
 	wt_conn_accepted_0rtt(eid: number, conn: number): boolean;
@@ -950,16 +958,40 @@ export class WasmEndpoint {
 	}
 
 	/**
-	 * @internal Phase-0 instrumentation for the flow-control work. Makes this
-	 * endpoint advertise the WebTransport initial flow-control limits; call
-	 * before any connection is made. No effect on a wasm build without the export.
+	 * @internal Phase-0 instrumentation for the flow-control work. Appends
+	 * extra `[id, value]` pairs to the SETTINGS this endpoint sends; call before
+	 * any connection is made. No effect on a wasm build without the export.
 	 */
-	debugSetAdvertiseFlowLimits(on: boolean): void {
+	debugSetExtraSettings(pairs: [bigint, bigint][]): void {
 		if (this.closed) return;
-		if (typeof this.wasm.wt_debug_set_advertise_flow_limits !== "function") {
-			return;
+		if (typeof this.wasm.wt_debug_set_extra_settings !== "function") return;
+		this.wasm.wt_debug_set_extra_settings(
+			this.eid,
+			BigUint64Array.from(pairs.flat()),
+		);
+	}
+
+	/**
+	 * @internal Phase-0 instrumentation. Writes one varint-valued capsule on an
+	 * established session's CONNECT stream.
+	 */
+	debugSendSessionCapsule(
+		conn: number,
+		sessionId: bigint,
+		kind: bigint,
+		value: bigint,
+	): boolean {
+		if (this.closed) return false;
+		if (typeof this.wasm.wt_debug_send_session_capsule !== "function") {
+			return false;
 		}
-		this.wasm.wt_debug_set_advertise_flow_limits(this.eid, on);
+		return this.wasm.wt_debug_send_session_capsule(
+			this.eid,
+			conn,
+			sessionId,
+			kind,
+			value,
+		);
 	}
 
 	/**

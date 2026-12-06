@@ -782,8 +782,27 @@ pub fn wt_stream_stop(eid: u32, stream: u32, code: u32) {
 
 // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
 #[wasm_bindgen]
-pub fn wt_debug_set_advertise_flow_limits(eid: u32, on: bool) {
-    let _ = with_endpoint_mut(eid, |endpoint| endpoint.set_debug_advertise_flow_limits(on));
+pub fn wt_debug_set_extra_settings(eid: u32, pairs: Vec<u64>) {
+    // Flat [id0, value0, id1, value1, ...]; a trailing odd element is ignored.
+    let pairs: Vec<(u64, u64)> = pairs.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+    let _ = with_endpoint_mut(eid, |endpoint| endpoint.set_debug_extra_settings(pairs));
+}
+
+// Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
+#[wasm_bindgen]
+pub fn wt_debug_send_session_capsule(
+    eid: u32,
+    conn: u32,
+    session_id: u64,
+    kind: u64,
+    value: u64,
+) -> bool {
+    with_endpoint_mut(eid, |endpoint| {
+        endpoint.debug_send_session_capsule(conn, session_id, kind, value)
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(false)
 }
 
 // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.

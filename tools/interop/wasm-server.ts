@@ -53,6 +53,13 @@ const { manager, certHashBase64 } = await serveOverUdp(
 		localPort: QUIC_PORT,
 		commonName: "localhost",
 		validityDays: 14,
+		// With tracing on, print the engine's own log events (closes, rejects).
+		...(process.env.WT_INTEROP_TRACE === "1"
+			? {
+					log: (event: { type: string }) =>
+						trace(`log ${JSON.stringify(event)}`),
+				}
+			: {}),
 		// WT_INTEROP_WT_MAX_SESSIONS overrides the sessions-per-connection
 		// setting the server advertises (default: the engine's own).
 		...(process.env.WT_INTEROP_WT_MAX_SESSIONS
@@ -64,6 +71,25 @@ const { manager, certHashBase64 } = await serveOverUdp(
 			trace(
 				`peer settings ${JSON.stringify(manager.endpoint.peerSettings(session.conn))}`,
 			);
+			// WT_INTEROP_GRANT_CAPSULES=1 grants stream and data credit with
+			// flow-control capsules as soon as the session opens, without
+			// advertising any flow-control setting (phase-0 instrumentation).
+			if (process.env.WT_INTEROP_GRANT_CAPSULES === "1") {
+				const grants: [string, bigint, bigint][] = [
+					["WT_MAX_STREAMS bidi", 0x190b4d3fn, 1n << 30n],
+					["WT_MAX_STREAMS uni", 0x190b4d40n, 1n << 30n],
+					["WT_MAX_DATA", 0x190b4d3dn, (1n << 62n) - 1n],
+				];
+				for (const [name, kind, value] of grants) {
+					const sent = manager.endpoint.debugSendSessionCapsule(
+						session.conn,
+						session.sessionId,
+						kind,
+						value,
+					);
+					trace(`granted ${name}: ${sent}`);
+				}
+			}
 			let armedReset: Promise<() => void> | undefined;
 			// Datagram echo, minus the command channel.
 			session.onDatagram((d) => {
@@ -135,8 +161,15 @@ const { manager, certHashBase64 } = await serveOverUdp(
 	},
 );
 
-if (process.env.WT_INTEROP_ADVERTISE_FLOW_LIMITS === "1") {
-	manager.endpoint.debugSetAdvertiseFlowLimits(true);
+// WT_INTEROP_EXTRA_SETTINGS="0x2b64=100,0x2b65=100" appends those pairs to the
+// SETTINGS the server sends (phase-0 instrumentation).
+if (process.env.WT_INTEROP_EXTRA_SETTINGS) {
+	manager.endpoint.debugSetExtraSettings(
+		process.env.WT_INTEROP_EXTRA_SETTINGS.split(",").map((pair) => {
+			const [id, value] = pair.split("=");
+			return [BigInt(id ?? ""), BigInt(value ?? "")] as [bigint, bigint];
+		}),
+	);
 }
 
 const healthServer = Bun.serve({
