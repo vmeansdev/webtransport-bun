@@ -23,6 +23,8 @@ const trace: (message: string) => void =
 		? (message) => console.error(`[wasm-server] ${message}`)
 		: () => {};
 const CLOSE_SIGNAL = "__WT_CLOSE_4001__";
+/** A unidirectional stream that starts with this is consumed and not echoed. */
+const NO_ECHO = "__WT_NOECHO__";
 /** `__WT_RESET_<code>__` — open a uni stream to the client, write one byte, and arm a reset with `code`. */
 const RESET_SIGNAL = /^__WT_RESET_(\d+)__$/;
 // The reset waits for __WT_RESET_FIRE__, which the client sends once it holds
@@ -180,6 +182,12 @@ const { manager, certHashBase64 } = await serveOverUdp(
 							for (const c of chunks) {
 								buf.set(c, off);
 								off += c.length;
+							}
+							// A stream that starts with the marker is only counted:
+							// the past-the-window checks open hundreds of them and
+							// must not need the client to read as many back.
+							if (decoder.decode(buf.subarray(0, NO_ECHO.length)) === NO_ECHO) {
+								return;
 							}
 							const out = session.createUnidirectionalStream();
 							(buf.length > 0 ? out.writeAll(buf) : Promise.resolve())

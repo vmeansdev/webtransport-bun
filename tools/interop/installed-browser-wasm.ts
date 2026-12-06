@@ -26,7 +26,7 @@ const HEALTH_URL = "http://127.0.0.1:4436";
 const QUIC_URL = "https://127.0.0.1:4435";
 const PAGE_PORT = 4437;
 const SERVER_START_MS = 30_000;
-// Eight checks, each bounded to 60 s in the page; they normally finish in well
+// Nine checks, each bounded to 60 s in the page; they normally finish in well
 // under a minute, so this only has to outlast a slow run, not the sum of bounds.
 const RESULT_MS = 180_000;
 const RESET_CODE = 211;
@@ -213,6 +213,35 @@ async function runInPage(
 			};
 		},
 
+		// More client-opened streams than the server's per-session window (200):
+		// a browser that runs session flow control (Safari on macOS 26) can only
+		// finish if the server keeps granting credit as streams close.
+		async clientStreamsPastWindow() {
+			const want = 450;
+			const wt = await connect("past window");
+			let opened = 0;
+			let note = "complete";
+			try {
+				while (opened < want) {
+					const writable = await bounded(
+						wt.createUnidirectionalStream(),
+						`uni open ${opened + 1}`,
+					);
+					const writer = writable.getWriter();
+					await bounded(
+						writer.write(encode("__WT_NOECHO__")),
+						`uni write ${opened + 1}`,
+					);
+					await bounded(writer.close(), `uni close ${opened + 1}`);
+					opened += 1;
+				}
+			} catch (e) {
+				note = String(e);
+			}
+			wt.close();
+			return { ok: opened === want, got: { opened, want, note } };
+		},
+
 		// The server may go past the limits Safari announces (100 streams, 8 MiB)
 		// without the session being torn down, and credit flows both ways: the
 		// browser's reads release the server's QUIC credit, the server's grants
@@ -308,6 +337,7 @@ const EXPECTED_CHECKS = [
 	"reconnects",
 	"serverClose",
 	"streamReset",
+	"clientStreamsPastWindow",
 	"serverUniBurst",
 	"serverPush",
 ];

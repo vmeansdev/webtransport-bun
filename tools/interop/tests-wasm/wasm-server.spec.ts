@@ -372,6 +372,66 @@ test("server close code and reason reach Chromium from the wasm server", async (
 	expect(result.reason).toBe("interop-close");
 });
 
+test("more client streams than the server's session window all open", async ({
+	page,
+}) => {
+	await page.goto(HEALTH_URL);
+	const hashBase64 = await fetchCertHash();
+
+	// 450 is more than twice the default per-session window (200). A browser
+	// that runs session flow control (WebKit on macOS 26) only finishes if the
+	// server keeps granting stream credit as streams close; the others are
+	// limited by QUIC alone.
+	const WANT = 450;
+	const result = await page.evaluate(
+		async ({ url, h, want }) => {
+			const withTimeout = (
+				globalThis as typeof globalThis & {
+					__wtWithTimeout?: <T>(
+						promise: PromiseLike<T>,
+						timeoutMs: number,
+						label: string,
+					) => Promise<T>;
+				}
+			).__wtWithTimeout;
+			if (!withTimeout) throw new Error("bounded browser helpers missing");
+			const bin = Uint8Array.from(atob(h), (c) => c.charCodeAt(0));
+			const wt = new WebTransport(url, {
+				serverCertificateHashes: [{ algorithm: "sha-256", value: bin }],
+			});
+			await withTimeout(wt.ready, 5_000, "past window ready");
+			let opened = 0;
+			let note = "complete";
+			try {
+				while (opened < want) {
+					const label = `past window stream ${opened + 1}`;
+					const writable = await withTimeout(
+						wt.createUnidirectionalStream(),
+						5_000,
+						`${label} open`,
+					);
+					const writer = writable.getWriter();
+					// The marker tells the harness not to echo the stream back.
+					await withTimeout(
+						writer.write(new TextEncoder().encode("__WT_NOECHO__")),
+						5_000,
+						`${label} write`,
+					);
+					await withTimeout(writer.close(), 5_000, `${label} close`);
+					opened += 1;
+				}
+			} catch (e) {
+				note = (e as Error).message;
+			}
+			wt.close();
+			return { opened, note };
+		},
+		{ url: QUIC_URL, h: hashBase64, want: WANT },
+	);
+
+	expect(result).toEqual({ opened: WANT, note: "complete" });
+});
+
 test("stream reset code round-trips from the wasm server through the remap", async ({
 	page,
 	browserName,
