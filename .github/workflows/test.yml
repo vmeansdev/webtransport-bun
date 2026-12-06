@@ -224,7 +224,7 @@ jobs:
     name: WASM backend + installed ${{ matrix.browser }} interop (macOS)
     needs: [wasm]
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -258,10 +258,32 @@ jobs:
           bun install --frozen-lockfile
           bun run "test:wasm-server:$BROWSER"
         timeout-minutes: 5
-      - name: Diagnostic — the same checks with one session per connection
-        # Safari on macOS 26 never opens a stream against the default server
-        # (two sessions per connection). This run tells whether that setting is
-        # what holds it back. Remove once the cause is fixed.
+      # Phase-0 evidence for the flow-control work, Safari only; removed when
+      # the feature lands. Each run prints the server's view next to the
+      # browser's verdict.
+      - name: Diagnostic — credit granted by capsules, nothing advertised
+        if: always() && matrix.browser == 'safari'
+        env:
+          WT_INTEROP_TRACE: "1"
+          WT_INTEROP_GRANT_CAPSULES: "1"
+        run: cd tools/interop && bun run test:wasm-server:safari
+        timeout-minutes: 5
+      - name: Diagnostic — flow-control limits advertised in SETTINGS
+        if: always() && matrix.browser == 'safari'
+        env:
+          WT_INTEROP_TRACE: "1"
+          WT_INTEROP_EXTRA_SETTINGS: "0x2b64=100,0x2b65=100,0x2b61=8388608"
+        run: cd tools/interop && bun run test:wasm-server:safari
+        timeout-minutes: 5
+      - name: Diagnostic — limits advertised and credit granted by capsules
+        if: always() && matrix.browser == 'safari'
+        env:
+          WT_INTEROP_TRACE: "1"
+          WT_INTEROP_GRANT_CAPSULES: "1"
+          WT_INTEROP_EXTRA_SETTINGS: "0x2b64=100,0x2b65=100,0x2b61=8388608"
+        run: cd tools/interop && bun run test:wasm-server:safari
+        timeout-minutes: 5
+      - name: Diagnostic — one session per connection
         if: always() && matrix.browser == 'safari'
         env:
           WT_INTEROP_TRACE: "1"
