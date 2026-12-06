@@ -2854,7 +2854,11 @@ impl WtEndpoint {
     /// the handle's index/pause/tracking state is released. Uni streams have
     /// their missing half pre-marked at registration, so they release on their
     /// single half's completion.
+    /// A handle that is no longer indexed was already released: nothing to do.
     fn mark_stream_half_done(&mut self, handle: u32, bit: u8) {
+        if !self.stream_index.contains_key(&handle) {
+            return;
+        }
         let bits = self.half_done.entry(handle).or_insert(0);
         *bits |= bit;
         if *bits == HALF_RECV | HALF_SEND {
@@ -4765,6 +4769,19 @@ impl WtEndpoint {
         if let Some(&(h, sid)) = self.stream_index.get(&stream) {
             if let Some(c) = self.conns.get_mut(&h) {
                 let _ = c.recv_stream(sid).stop(remap_wt_app_error(code));
+            }
+            // The receive half is over: drop its read-side entry so the stream
+            // is not read again (which would complete it a second time).
+            if let Some(s) = self.sessions.get_mut(&h) {
+                if s.in_streams
+                    .get(&sid)
+                    .is_some_and(|st| st.handle == Some(stream))
+                {
+                    s.in_streams.remove(&sid);
+                }
+                if s.self_bidi.get(&sid) == Some(&stream) {
+                    s.self_bidi.remove(&sid);
+                }
             }
             self.paused.remove(&stream);
             self.mark_stream_half_done(stream, HALF_RECV);
