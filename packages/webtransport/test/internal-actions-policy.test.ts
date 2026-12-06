@@ -354,14 +354,14 @@ describe("GitHub Actions release policy", () => {
 		);
 	});
 
-	it("runs the WASM interop checks in the installed Safari and Firefox on macOS", () => {
+	it("runs the WASM interop checks in the installed Safari, Firefox and Chrome on macOS", () => {
 		const job = TEST_WORKFLOW.slice(
 			TEST_WORKFLOW.indexOf("\n  wasm-installed-browsers:"),
 			TEST_WORKFLOW.indexOf("\n  wasm-i686:"),
 		);
 		expect(job).toContain("needs: [wasm]");
 		expect(job).toContain("runs-on: macos-latest");
-		expect(job).toContain("browser: [safari, firefox]");
+		expect(job).toContain("browser: [safari, firefox, chrome]");
 		expect(job).toContain("fail-fast: false");
 		expect(job).toContain("name: wasm-pkg");
 		expect(job).toContain('bun run "test:wasm-server:$BROWSER"');
@@ -371,7 +371,7 @@ describe("GitHub Actions release policy", () => {
 				"utf8",
 			),
 		) as { scripts?: Record<string, string> };
-		for (const browser of ["safari", "firefox"]) {
+		for (const browser of ["safari", "firefox", "chrome"]) {
 			expect(interopPackage.scripts?.[`test:wasm-server:${browser}`]).toBe(
 				`bun run installed-browser-wasm.ts ${browser}`,
 			);
@@ -381,9 +381,12 @@ describe("GitHub Actions release policy", () => {
 			"utf8",
 		);
 		// The real browsers, opened without WebDriver, with every wait bounded,
-		// and Firefox on a throwaway profile.
+		// Firefox and Chrome on throwaway profiles, and no flag that relaxes
+		// certificate checks.
 		expect(runner).toContain('["open", "-a", "Safari", url]');
 		expect(runner).toContain('"-profile"');
+		expect(runner).toContain("--user-data-dir=");
+		expect(runner).not.toContain("ignore-certificate-errors");
 		expect(runner).toContain("Bun.sleep(RESULT_MS)");
 	});
 

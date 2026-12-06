@@ -217,8 +217,8 @@ jobs:
           WASM_INTEROP_BROWSER=webkit bun run playwright test -c playwright.wasm.config.ts
         timeout-minutes: 8
   wasm-installed-browsers:
-    # The Safari and Firefox installed on the runner, not Playwright's builds of
-    # their engines: a script opens the browser on a local page that runs the
+    # The Safari, Firefox and Chrome installed on the runner, not Playwright's
+    # builds of their engines: a script opens the browser on a local page that runs the
     # checks and posts the results back. One job per browser, so a runner
     # without a usable one fails that job alone.
     name: WASM backend + installed ${{ matrix.browser }} interop (macOS)
@@ -228,7 +228,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [safari, firefox]
+        browser: [safari, firefox, chrome]
     permissions:
       contents: read
     env:
@@ -252,7 +252,11 @@ jobs:
           # Print what the server sees next to the browser's verdict.
           WT_INTEROP_TRACE: "1"
         run: |
-          if [ "$BROWSER" = safari ]; then app=Safari; else app=Firefox; fi
+          case "$BROWSER" in
+            safari) app=Safari ;;
+            firefox) app=Firefox ;;
+            chrome) app="Google Chrome" ;;
+          esac
           defaults read "/Applications/$app.app/Contents/Info" CFBundleShortVersionString
           cd tools/interop
           bun install --frozen-lockfile

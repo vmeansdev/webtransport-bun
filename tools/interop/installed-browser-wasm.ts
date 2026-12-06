@@ -1,6 +1,6 @@
 /**
- * Installed browser -> wasm server interop: the Safari or Firefox on this
- * machine, not a Playwright build of its engine.
+ * Installed browser -> wasm server interop: the Safari, Firefox or Chrome on
+ * this machine, not a Playwright build of its engine.
  *
  * The browser is opened on a local page that runs the same checks as
  * tests-wasm/wasm-server.spec.ts and posts the results back, plus two checks
@@ -9,12 +9,12 @@
  * still receive all of it with the session intact, which shows that the
  * server may exceed the announced limits and that flow control interoperates
  * in both directions. No WebDriver: `safaridriver` needs "Allow Remote Automation", a system setting, while
- * `open -a Safari` needs nothing. Firefox runs headless on a throwaway
- * profile, so a Firefox the user has open is left alone.
+ * `open -a Safari` needs nothing. Firefox and Chrome run headless on a
+ * throwaway profile, so a browser the user has open is left alone.
  *
- * Usage: bun run installed-browser-wasm.ts safari|firefox
+ * Usage: bun run installed-browser-wasm.ts safari|firefox|chrome
  *        (after `bun run build:wasm` at the repo root)
- *        FIREFOX_BIN overrides the Firefox binary.
+ *        FIREFOX_BIN / CHROME_BIN override the binaries.
  */
 
 import { existsSync } from "node:fs";
@@ -343,8 +343,10 @@ const EXPECTED_CHECKS = [
 ];
 
 const browser = process.argv[2];
-if (browser !== "safari" && browser !== "firefox") {
-	console.error("usage: bun run installed-browser-wasm.ts safari|firefox");
+if (browser !== "safari" && browser !== "firefox" && browser !== "chrome") {
+	console.error(
+		"usage: bun run installed-browser-wasm.ts safari|firefox|chrome",
+	);
 	process.exit(2);
 }
 const tag = `${browser}-wasm`;
@@ -354,8 +356,15 @@ if (browser === "safari" && process.platform !== "darwin") {
 	console.error(`${tag}: Safari only exists on macOS`);
 	process.exit(1);
 }
+const chromeBin =
+	process.env.CHROME_BIN ??
+	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 if (browser === "firefox" && !existsSync(firefoxBin)) {
 	console.error(`${tag}: no Firefox at ${firefoxBin} (set FIREFOX_BIN)`);
+	process.exit(1);
+}
+if (browser === "chrome" && !existsSync(chromeBin)) {
+	console.error(`${tag}: no Chrome at ${chromeBin} (set CHROME_BIN)`);
 	process.exit(1);
 }
 
@@ -369,6 +378,28 @@ async function openBrowser(url: string): Promise<() => Promise<void>> {
 		if ((await opened.exited) !== 0) throw new Error("could not open Safari");
 		// The tab stays: closing it would need an automation permission.
 		return async () => {};
+	}
+	if (browser === "chrome") {
+		const profile = await mkdtemp(join(tmpdir(), "wt-chrome-profile-"));
+		// No flag relaxes certificate checks: the page pins the server's
+		// certificate with serverCertificateHashes, as a real application would.
+		const chrome = Bun.spawn(
+			[
+				chromeBin,
+				"--headless=new",
+				`--user-data-dir=${profile}`,
+				"--no-first-run",
+				"--no-default-browser-check",
+				"--disable-background-networking",
+				url,
+			],
+			{ stdout: "ignore", stderr: "ignore" },
+		);
+		return async () => {
+			chrome.kill();
+			await Promise.race([chrome.exited, Bun.sleep(5_000)]);
+			await rm(profile, { recursive: true, force: true });
+		};
 	}
 	const profile = await mkdtemp(join(tmpdir(), "wt-firefox-profile-"));
 	// A first run otherwise opens welcome pages and asks to be the default.
@@ -477,7 +508,7 @@ try {
 		throw new Error(
 			browser === "safari"
 				? "this Safari has no WebTransport (needs Safari 26.4+)"
-				: "this Firefox has no WebTransport",
+				: `this ${browser} has no WebTransport`,
 		);
 	}
 	let failed = 0;
