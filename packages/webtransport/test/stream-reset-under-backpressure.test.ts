@@ -123,6 +123,12 @@ describe("write deadline and reset under backpressure", () => {
 						writeOnce(sibling, new Uint8Array([42])),
 						"sibling write",
 					);
+					// End and drain the sibling, so its slot is released by the stream
+					// finishing in both directions. Left open and unread, an abandoned
+					// stream is only released when the garbage collector finalises
+					// it, which took longer than this test waits on Windows CI.
+					sibling.resume();
+					sibling.end();
 					resolveOutcome({
 						code: (failure as WebTransportError | null)?.code,
 						elapsedMs,
@@ -177,8 +183,7 @@ describe("write deadline and reset under backpressure", () => {
 
 			reader.releaseLock();
 			await second.value.writable.close().catch(() => {});
-			// Seen stuck once on Windows CI and never locally: report what the
-			// server still holds, so the next occurrence says which stream it is.
+			// On a timeout, report what the server still holds.
 			await settles(
 				() => server.metricsSnapshot().streamsActive === 0,
 				"all server streams released",
