@@ -55,6 +55,13 @@ const { manager, certHashBase64 } = await serveOverUdp(
 		localPort: QUIC_PORT,
 		commonName: "localhost",
 		validityDays: 14,
+		// The past-the-window checks open hundreds of streams in well under a
+		// second. The default stream-open rate limit (200/s, burst 400) would
+		// reject the excess with STOP_SENDING, which is the limiter doing its
+		// job and not what these checks are about. It also leaves Firefox
+		// unable to open another stream on that session, which made the check
+		// fail about once in fifty runs.
+		rateLimits: { streamOpensPerSec: 20_000, streamOpensBurst: 40_000 },
 		// With tracing on, print the engine's own log events (closes, rejects).
 		...(process.env.WT_INTEROP_TRACE === "1"
 			? {
