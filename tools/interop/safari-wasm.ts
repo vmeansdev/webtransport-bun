@@ -1,0 +1,310 @@
+/**
+ * Real Safari -> wasm server interop (macOS only).
+ *
+ * Playwright's WebKit build is Safari's engine, not Safari. This opens the
+ * installed Safari on a local page that runs the same checks as
+ * tests-wasm/wasm-server.spec.ts and posts the results back. No WebDriver:
+ * `safaridriver` needs "Allow Remote Automation", a system setting, while
+ * `open -a Safari` needs nothing.
+ *
+ * Usage: bun run safari-wasm.ts   (after `bun run build:wasm` at the repo root)
+ */
+
+const HEALTH_URL = "http://127.0.0.1:4436";
+const QUIC_URL = "https://127.0.0.1:4435";
+const PAGE_PORT = 4437;
+const SERVER_START_MS = 30_000;
+const RESULT_MS = 60_000;
+const RESET_CODE = 211;
+
+type Outcome = { ok: boolean; got: unknown };
+type Report = {
+	userAgent: string;
+	hasWebTransport: boolean;
+	checks: Record<string, Outcome>;
+};
+
+/** Runs in Safari. Kept dependency-free: it is serialized into the page. */
+async function runInPage(
+	quicUrl: string,
+	hashBase64: string,
+	resetCode: number,
+): Promise<Report> {
+	const bounded = <T>(
+		promise: PromiseLike<T>,
+		label: string,
+		ms = 5_000,
+	): Promise<T> => {
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		return Promise.race([
+			promise,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new Error(`${label} timeout`)), ms);
+			}),
+		]).finally(() => clearTimeout(timer));
+	};
+	const encode = (text: string) => new TextEncoder().encode(text);
+	const decode = (bytes: Uint8Array | undefined) =>
+		bytes ? new TextDecoder().decode(bytes) : null;
+	const hash = Uint8Array.from(atob(hashBase64), (c) => c.charCodeAt(0));
+	const connect = async (label: string) => {
+		const wt = new WebTransport(quicUrl, {
+			serverCertificateHashes: [{ algorithm: "sha-256", value: hash }],
+		});
+		await bounded(wt.ready, `${label} ready`);
+		return wt;
+	};
+	// Safari offers only createWritable(); older engines only `writable`.
+	const datagramWriter = (wt: WebTransport) =>
+		(
+			wt.datagrams.writable ??
+			(
+				wt.datagrams as unknown as {
+					createWritable(): WritableStream<Uint8Array>;
+				}
+			).createWritable()
+		).getWriter();
+
+	const checks: Record<string, () => Promise<Outcome>> = {
+		async datagramEcho() {
+			const wt = await connect("datagram");
+			const writer = datagramWriter(wt);
+			await writer.write(encode("Datagram echo test!"));
+			const { value } = await bounded(
+				wt.datagrams.readable.getReader().read(),
+				"datagram read",
+			);
+			wt.close();
+			const got = decode(value);
+			return { ok: got === "Datagram echo test!", got };
+		},
+		async bidiEcho() {
+			const wt = await connect("bidi");
+			const stream = await bounded(wt.createBidirectionalStream(), "bidi open");
+			const writer = stream.writable.getWriter();
+			await writer.write(encode("Hello WebTransport from Bun!"));
+			await writer.close();
+			const reader = stream.readable.getReader();
+			let got = "";
+			for (;;) {
+				const { value, done } = await bounded(reader.read(), "bidi read");
+				if (done) break;
+				got += decode(value);
+			}
+			wt.close();
+			return { ok: got === "Hello WebTransport from Bun!", got };
+		},
+		async uniEcho() {
+			const wt = await connect("uni");
+			const writable = await bounded(
+				wt.createUnidirectionalStream(),
+				"uni open",
+			);
+			const writer = writable.getWriter();
+			await writer.write(encode("Uni stream echo test!"));
+			await writer.close();
+			const { value: stream } = await bounded(
+				wt.incomingUnidirectionalStreams.getReader().read(),
+				"incoming uni",
+			);
+			if (!stream) return { ok: false, got: "no incoming uni stream" };
+			const { value } = await bounded(
+				(stream as ReadableStream<Uint8Array>).getReader().read(),
+				"incoming uni payload",
+			);
+			wt.close();
+			const got = decode(value);
+			return { ok: got === "Uni stream echo test!", got };
+		},
+		async reconnects() {
+			let completed = 0;
+			for (let attempt = 1; attempt <= 8; attempt += 1) {
+				const wt = await connect(`reconnect ${attempt}`);
+				wt.close({ closeCode: 4400 + attempt, reason: "wasm-reconnect" });
+				await bounded(wt.closed, `closed ${attempt}`);
+				completed += 1;
+			}
+			return { ok: completed === 8, got: completed };
+		},
+		async serverClose() {
+			const wt = await connect("server close");
+			const writer = datagramWriter(wt);
+			await writer.write(encode("__WT_CLOSE_4001__"));
+			writer.releaseLock();
+			const info = await bounded(wt.closed, "server close settled");
+			const got = { closeCode: info.closeCode, reason: info.reason };
+			return {
+				ok: got.closeCode === 4001 && got.reason === "interop-close",
+				got,
+			};
+		},
+		async streamReset() {
+			const wt = await connect("reset");
+			const incoming = wt.incomingUnidirectionalStreams.getReader();
+			const writer = datagramWriter(wt);
+			await writer.write(encode(`__WT_RESET_${resetCode}__`));
+			const { value: stream } = await bounded(incoming.read(), "reset uni");
+			if (!stream) return { ok: false, got: "no incoming uni stream" };
+			// The server fires the reset once the client holds the stream.
+			await writer.write(encode("__WT_RESET_FIRE__"));
+			writer.releaseLock();
+			const reader = (stream as ReadableStream<Uint8Array>).getReader();
+			let got: { errorName: unknown; streamErrorCode: unknown };
+			try {
+				for (;;) {
+					const { done } = await bounded(reader.read(), "reset read");
+					if (done) {
+						got = { errorName: "closed", streamErrorCode: null };
+						break;
+					}
+				}
+			} catch (e) {
+				const err = e as { name?: string; streamErrorCode?: number };
+				got = {
+					errorName: err?.name ?? null,
+					streamErrorCode: err?.streamErrorCode ?? null,
+				};
+			}
+			wt.close();
+			// WebKit reports 0 for the code Chromium and Firefox read as sent; the
+			// Playwright WebKit spec pins the same thing.
+			return {
+				ok:
+					got.errorName === "WebTransportError" &&
+					(got.streamErrorCode === 0 || got.streamErrorCode === resetCode),
+				got,
+			};
+		},
+	};
+
+	const report: Report = {
+		userAgent: navigator.userAgent,
+		hasWebTransport: typeof WebTransport === "function",
+		checks: {},
+	};
+	if (!report.hasWebTransport) return report;
+	for (const [name, check] of Object.entries(checks)) {
+		try {
+			report.checks[name] = await check();
+		} catch (e) {
+			const err = e as { name?: string; message?: string };
+			report.checks[name] = {
+				ok: false,
+				got: `${err?.name}: ${err?.message}`,
+			};
+		}
+	}
+	return report;
+}
+
+const EXPECTED_CHECKS = [
+	"datagramEcho",
+	"bidiEcho",
+	"uniEcho",
+	"reconnects",
+	"serverClose",
+	"streamReset",
+];
+
+if (process.platform !== "darwin") {
+	console.error("safari-wasm: Safari only exists on macOS");
+	process.exit(1);
+}
+
+const server = Bun.spawn(["bun", "run", "wasm-server.ts"], {
+	cwd: import.meta.dir,
+	env: { ...process.env, WT_IDLE_TIMEOUT_MS: "60000" },
+	stdout: "inherit",
+	stderr: "inherit",
+});
+
+let exitCode = 1;
+let page: ReturnType<typeof Bun.serve> | undefined;
+try {
+	let hashBase64: string | undefined;
+	const startDeadline = Date.now() + SERVER_START_MS;
+	while (!hashBase64 && Date.now() < startDeadline) {
+		try {
+			const res = await fetch(`${HEALTH_URL}/cert-hash`, {
+				signal: AbortSignal.timeout(1_000),
+			});
+			const body = (await res.json()) as {
+				hashBase64?: string;
+				executionIdentity?: string;
+			};
+			if (body.executionIdentity !== "wasm-under-bun") {
+				throw new Error(`wrong execution identity: ${body.executionIdentity}`);
+			}
+			hashBase64 = body.hashBase64;
+		} catch {
+			await Bun.sleep(200);
+		}
+	}
+	if (!hashBase64) throw new Error("wasm server did not report a cert hash");
+
+	const html = `<!doctype html><meta charset="utf-8"><title>Safari wasm interop</title>
+<pre id="out">running</pre>
+<script>
+(${runInPage.toString()})(${JSON.stringify(QUIC_URL)}, ${JSON.stringify(hashBase64)}, ${RESET_CODE})
+	.catch((e) => ({ userAgent: navigator.userAgent, hasWebTransport: false, checks: {}, error: String(e) }))
+	.then((report) => {
+		document.getElementById("out").textContent = JSON.stringify(report, null, 1);
+		return fetch("/result", { method: "POST", body: JSON.stringify(report) });
+	});
+</script>`;
+
+	let deliver: (report: Report) => void = () => {};
+	const delivered = new Promise<Report>((resolve) => {
+		deliver = resolve;
+	});
+	page = Bun.serve({
+		hostname: "127.0.0.1",
+		port: PAGE_PORT,
+		async fetch(req) {
+			if (new URL(req.url).pathname === "/result") {
+				deliver((await req.json()) as Report);
+				return new Response("ok");
+			}
+			return new Response(html, {
+				headers: { "content-type": "text/html; charset=utf-8" },
+			});
+		},
+	});
+
+	const opened = Bun.spawn(
+		["open", "-a", "Safari", `http://127.0.0.1:${PAGE_PORT}/`],
+		{ stdout: "inherit", stderr: "inherit" },
+	);
+	if ((await opened.exited) !== 0) throw new Error("could not open Safari");
+
+	const report = await Promise.race([
+		delivered,
+		Bun.sleep(RESULT_MS).then(() => {
+			throw new Error(`Safari posted no result within ${RESULT_MS} ms`);
+		}),
+	]);
+
+	console.log(`safari-wasm: ${report.userAgent}`);
+	if (!report.hasWebTransport) {
+		throw new Error("this Safari has no WebTransport (needs Safari 26.4+)");
+	}
+	let failed = 0;
+	for (const name of EXPECTED_CHECKS) {
+		const outcome = report.checks[name];
+		const ok = outcome?.ok === true;
+		if (!ok) failed += 1;
+		console.log(
+			`  ${ok ? "PASS" : "FAIL"} ${name} ${JSON.stringify(outcome?.got ?? "not run")}`,
+		);
+	}
+	console.log(
+		`safari-wasm: ${EXPECTED_CHECKS.length - failed} passed, ${failed} failed`,
+	);
+	exitCode = failed === 0 ? 0 : 1;
+} catch (e) {
+	console.error(`safari-wasm: ${(e as Error).message}`);
+} finally {
+	page?.stop(true);
+	server.kill();
+}
+process.exit(exitCode);

@@ -354,6 +354,33 @@ describe("GitHub Actions release policy", () => {
 		);
 	});
 
+	it("runs the WASM interop checks in the installed Safari on macOS", () => {
+		const job = TEST_WORKFLOW.slice(
+			TEST_WORKFLOW.indexOf("\n  wasm-safari:"),
+			TEST_WORKFLOW.indexOf("\n  wasm-i686:"),
+		);
+		expect(job).toContain("needs: [wasm]");
+		expect(job).toContain("runs-on: macos-latest");
+		expect(job).toContain("name: wasm-pkg");
+		expect(job).toContain("bun run test:wasm-server:safari");
+		const interopPackage = JSON.parse(
+			readFileSync(
+				join(PROJECT_ROOT, "tools", "interop", "package.json"),
+				"utf8",
+			),
+		) as { scripts?: Record<string, string> };
+		expect(interopPackage.scripts?.["test:wasm-server:safari"]).toBe(
+			"bun run safari-wasm.ts",
+		);
+		const runner = readFileSync(
+			join(PROJECT_ROOT, "tools", "interop", "safari-wasm.ts"),
+			"utf8",
+		);
+		// The real browser, opened without WebDriver, with every wait bounded.
+		expect(runner).toContain('["open", "-a", "Safari"');
+		expect(runner).toContain("Bun.sleep(RESULT_MS)");
+	});
+
 	it("runs the WASM interop specs in WebKit on macOS against the wasm job's package", () => {
 		const job = TEST_WORKFLOW.slice(
 			TEST_WORKFLOW.indexOf("\n  wasm-webkit:"),
