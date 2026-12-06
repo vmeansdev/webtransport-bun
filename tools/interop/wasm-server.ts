@@ -61,6 +61,9 @@ const { manager, certHashBase64 } = await serveOverUdp(
 		onSession: (session) => {
 			const decoder = new TextDecoder();
 			trace("session opened");
+			trace(
+				`peer settings ${JSON.stringify(manager.endpoint.peerSettings(session.conn))}`,
+			);
 			let armedReset: Promise<() => void> | undefined;
 			// Datagram echo, minus the command channel.
 			session.onDatagram((d) => {
@@ -131,6 +134,10 @@ const { manager, certHashBase64 } = await serveOverUdp(
 		},
 	},
 );
+
+if (process.env.WT_INTEROP_ADVERTISE_FLOW_LIMITS === "1") {
+	manager.endpoint.debugSetAdvertiseFlowLimits(true);
+}
 
 const healthServer = Bun.serve({
 	hostname: "127.0.0.1",

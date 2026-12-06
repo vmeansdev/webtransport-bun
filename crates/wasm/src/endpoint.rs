@@ -332,6 +332,8 @@ pub struct WtEndpoint {
     /// `1..=WT_MAX_SESSIONS_HARD_CAP`. Independent of governor `maxSessions`
     /// (global concurrent admission).
     wt_max_sessions: u64,
+    // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
+    debug_advertise_flow_limits: bool,
     /// Opt-in QUIC TLS 1.3 early data (0-RTT). When true, client/server rustls
     /// configs accept/offer early data with an [`InMemoryTicketStore`].
     enable_0rtt: bool,
@@ -1291,6 +1293,7 @@ impl WtEndpoint {
             handshake_timeout_ms,
             idle_timeout_ms,
             wt_max_sessions: WT_MAX_SESSIONS_DEFAULT,
+            debug_advertise_flow_limits: false,
             enable_0rtt,
             ticket_store,
             nst_flush_remaining: HashMap::new(),
@@ -1376,6 +1379,21 @@ impl WtEndpoint {
     /// completes so the control preamble advertises the intended value.
     pub fn set_wt_max_sessions(&mut self, max_sessions: u64) {
         self.wt_max_sessions = clamp_wt_max_sessions(max_sessions);
+    }
+
+    // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
+    /// Advertise the three WebTransport initial flow-control limits in our
+    /// SETTINGS. Must be set before the connection is made.
+    pub fn set_debug_advertise_flow_limits(&mut self, on: bool) {
+        self.debug_advertise_flow_limits = on;
+    }
+
+    // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
+    /// Raw (id, value) pairs of the peer's HTTP/3 SETTINGS, if received.
+    pub fn peer_settings_raw(&self, conn_id: u32) -> Option<Vec<(u64, u64)>> {
+        let handle = self.id_to_handle.get(&conn_id)?;
+        let ps = self.sessions.get(handle)?.peer_settings.as_ref()?;
+        Some(ps.raw.clone())
     }
 
     pub fn wt_max_sessions(&self) -> u64 {
@@ -2316,8 +2334,21 @@ impl WtEndpoint {
             return;
         };
         if let Some(ctrl) = conn.streams().open(Dir::Uni) {
-            let preamble =
-                h3::encode_control_preamble_with(self.wt_max_sessions, &self.qpack_settings);
+            let flow_limits = [
+                (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 1u64 << 60),
+                (h3::setting::WT_INITIAL_MAX_STREAMS_BIDI, 1u64 << 60),
+                (h3::setting::WT_INITIAL_MAX_DATA, (1u64 << 62) - 1),
+            ];
+            let extra: &[(u64, u64)] = if self.debug_advertise_flow_limits {
+                &flow_limits
+            } else {
+                &[]
+            };
+            let preamble = h3::encode_control_preamble_with_extra(
+                self.wt_max_sessions,
+                &self.qpack_settings,
+                extra,
+            );
             self.write_protocol(h, ctrl, &preamble, false);
             if let Some(s) = self.sessions.get_mut(&h) {
                 s.control_send_stream = Some(ctrl);

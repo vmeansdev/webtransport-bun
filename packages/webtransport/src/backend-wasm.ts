@@ -163,6 +163,10 @@ export interface WasmModule {
 	wt_stream_reset(eid: number, stream: number, code: number): void;
 	wt_stream_stop(eid: number, stream: number, code: number): void;
 	wt_conn_has_0rtt(eid: number, conn: number): boolean;
+	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
+	wt_debug_set_advertise_flow_limits?(eid: number, on: boolean): void;
+	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
+	wt_peer_settings_json?(eid: number, conn: number): string;
 	wt_conn_accepted_0rtt(eid: number, conn: number): boolean;
 	wt_conn_stats(eid: number, conn: number): string;
 	/** Optional: absent on wasm packages built before the `peer` accessor landed. */
@@ -943,6 +947,36 @@ export class WasmEndpoint {
 		const ok = this.wasm.wt_drain_session(this.eid, conn, sessionId);
 		this.pump();
 		return ok;
+	}
+
+	/**
+	 * @internal Phase-0 instrumentation for the flow-control work. Makes this
+	 * endpoint advertise the WebTransport initial flow-control limits; call
+	 * before any connection is made. No effect on a wasm build without the export.
+	 */
+	debugSetAdvertiseFlowLimits(on: boolean): void {
+		if (this.closed) return;
+		if (typeof this.wasm.wt_debug_set_advertise_flow_limits !== "function") {
+			return;
+		}
+		this.wasm.wt_debug_set_advertise_flow_limits(this.eid, on);
+	}
+
+	/**
+	 * @internal Phase-0 instrumentation. The peer's raw HTTP/3 SETTINGS as
+	 * `[idHex, valueDecimalString]` pairs, or null when unknown.
+	 */
+	peerSettings(conn: number): [string, string][] | null {
+		if (this.closed) return null;
+		if (typeof this.wasm.wt_peer_settings_json !== "function") return null;
+		try {
+			const parsed: unknown = JSON.parse(
+				this.wasm.wt_peer_settings_json(this.eid, conn),
+			);
+			return Array.isArray(parsed) ? (parsed as [string, string][]) : null;
+		} catch {
+			return null;
+		}
 	}
 
 	has0Rtt(conn: number): boolean {

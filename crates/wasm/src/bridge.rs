@@ -780,6 +780,32 @@ pub fn wt_stream_stop(eid: u32, stream: u32, code: u32) {
     let _ = with_endpoint_mut(eid, |endpoint| endpoint.stream_stop(stream, code));
 }
 
+// Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
+#[wasm_bindgen]
+pub fn wt_debug_set_advertise_flow_limits(eid: u32, on: bool) {
+    let _ = with_endpoint_mut(eid, |endpoint| endpoint.set_debug_advertise_flow_limits(on));
+}
+
+// Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
+/// JSON array of `[idHex, valueDecimalString]` for the peer's SETTINGS, or
+/// `"null"` when unknown. Values are strings since they can exceed 2^53.
+#[wasm_bindgen]
+pub fn wt_peer_settings_json(eid: u32, conn: u32) -> String {
+    let pairs = with_endpoint_mut(eid, |endpoint| endpoint.peer_settings_raw(conn))
+        .ok()
+        .flatten()
+        .flatten();
+    match pairs {
+        Some(p) => serde_json::Value::Array(
+            p.into_iter()
+                .map(|(id, v)| serde_json::json!([format!("{id:#x}"), v.to_string()]))
+                .collect(),
+        )
+        .to_string(),
+        None => "null".to_string(),
+    }
+}
+
 #[wasm_bindgen]
 pub fn wt_conn_has_0rtt(eid: u32, conn: u32) -> bool {
     with_endpoint_mut(eid, |endpoint| endpoint.conn_has_0rtt(conn))

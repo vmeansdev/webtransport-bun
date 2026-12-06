@@ -4992,12 +4992,20 @@ fn parse_client_connect_blocked_fail_closed() {
 }
 
 fn establish_pair(max_sessions: u64) -> (WtEndpoint, WtEndpoint, u32) {
+    establish_pair_with(max_sessions, |_, _| {})
+}
+
+fn establish_pair_with(
+    max_sessions: u64,
+    configure: impl FnOnce(&mut WtEndpoint, &mut WtEndpoint),
+) -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
     let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
     server.set_wt_max_sessions(max_sessions);
     client.set_wt_max_sessions(max_sessions);
+    configure(&mut server, &mut client);
     let cid = client.connect("localhost") as u32;
     let mut ok = false;
     for _ in 0..600 {
@@ -5020,6 +5028,48 @@ fn establish_pair(max_sessions: u64) -> (WtEndpoint, WtEndpoint, u32) {
     }
     assert!(ok, "primary session must establish");
     (server, client, cid)
+}
+
+fn flow_setting_ids() -> [u64; 3] {
+    [
+        h3::setting::WT_INITIAL_MAX_STREAMS_UNI,
+        h3::setting::WT_INITIAL_MAX_STREAMS_BIDI,
+        h3::setting::WT_INITIAL_MAX_DATA,
+    ]
+}
+
+#[test]
+fn peer_settings_raw_reports_max_sessions_and_no_flow_limits_by_default() {
+    let (server, client, cid) = establish_pair(2);
+    let seen_by_client = client
+        .peer_settings_raw(cid)
+        .expect("client sees server settings");
+    assert!(seen_by_client.contains(&(h3::setting::WEBTRANSPORT_MAX_SESSIONS, 2)));
+    let server_conn = *server.id_to_handle.keys().next().unwrap();
+    let seen_by_server = server
+        .peer_settings_raw(server_conn)
+        .expect("server sees client settings");
+    assert!(seen_by_server.contains(&(h3::setting::WEBTRANSPORT_MAX_SESSIONS, 2)));
+    for pairs in [&seen_by_client, &seen_by_server] {
+        assert!(pairs.iter().all(|(id, _)| !flow_setting_ids().contains(id)));
+    }
+    assert_eq!(client.peer_settings_raw(cid + 1000), None);
+}
+
+#[test]
+fn debug_switch_advertises_the_three_flow_limits() {
+    let (_server, client, cid) = establish_pair_with(2, |server, _| {
+        server.set_debug_advertise_flow_limits(true);
+    });
+    let pairs = client.peer_settings_raw(cid).unwrap();
+    for (id, val) in [
+        (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 1u64 << 60),
+        (h3::setting::WT_INITIAL_MAX_STREAMS_BIDI, 1u64 << 60),
+        (h3::setting::WT_INITIAL_MAX_DATA, (1u64 << 62) - 1),
+    ] {
+        assert!(pairs.contains(&(id, val)), "missing {id:#x}");
+    }
+    assert!(pairs.contains(&(h3::setting::WEBTRANSPORT_MAX_SESSIONS, 2)));
 }
 
 #[test]
