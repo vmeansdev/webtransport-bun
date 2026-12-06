@@ -1,6 +1,3 @@
-// Wired into the endpoint in phases 3 and 4.
-#![allow(dead_code)]
-
 //! Send side of WebTransport session flow control for ONE session: what the
 //! peer currently lets us do. Pure bookkeeping, no quinn or endpoint types.
 //!

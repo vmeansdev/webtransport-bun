@@ -3018,10 +3018,46 @@ impl WtEndpoint {
                     }
                     continue;
                 }
-                // Flow-control capsules are handled in phase 4.
-                Ok(Some(
-                    crate::capsule::Capsule::Flow { .. } | crate::capsule::Capsule::PerStreamFlow,
-                )) => continue,
+                Ok(Some(crate::capsule::Capsule::Flow { kind, value })) => {
+                    let verdict = self
+                        .sessions
+                        .get_mut(&h)
+                        .and_then(|s| s.flow.get_mut(&sid))
+                        .map(|flow| flow.on_capsule(kind, value));
+                    if let Some(Err(violation)) = verdict {
+                        self.abort_wt_session(
+                            h,
+                            sid,
+                            crate::wt_error::WT_FLOW_CONTROL_ERROR,
+                            &format!(
+                                "E_PROTOCOL: WebTransport flow control violated: {}",
+                                violation.detail()
+                            ),
+                        );
+                        return;
+                    }
+                    continue;
+                }
+                Ok(Some(crate::capsule::Capsule::PerStreamFlow)) => {
+                    // We never grant per-stream credit; only a peer that runs
+                    // session flow control for real can be held to that.
+                    let multi_session = self.wt_max_sessions > 1
+                        && self
+                            .sessions
+                            .get(&h)
+                            .and_then(|s| s.peer_settings.as_ref())
+                            .is_some_and(|peer| peer.max_sessions_d13 > 1);
+                    if multi_session {
+                        self.abort_wt_session(
+                            h,
+                            sid,
+                            crate::wt_error::WT_FLOW_CONTROL_ERROR,
+                            "E_PROTOCOL: WebTransport flow control violated: per-stream flow-control capsule",
+                        );
+                        return;
+                    }
+                    continue;
+                }
                 Ok(None) => return,
                 Err(_) => {
                     self.abort_wt_session(
@@ -4372,15 +4408,23 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: unknown connection");
             return -1;
         };
-        if self
+        let Some(session_sid) = self
             .sessions
             .get(&h)
             .and_then(|s| s.resolve_wt_session(session_id))
-            .is_none()
-        {
+        else {
             self.set_last_error("E_SESSION_CLOSED: session not established");
             return -1;
         };
+        let blocked_by_peer = self
+            .sessions
+            .get(&h)
+            .and_then(|s| s.flow.get(&session_sid))
+            .is_some_and(|flow| !flow.may_open(bidi));
+        if blocked_by_peer {
+            self.set_last_error("E_LIMIT_EXCEEDED: WebTransport stream limit reached");
+            return -1;
+        }
         let stream_kind = if bidi {
             StreamKind::Bidi
         } else {
@@ -4410,6 +4454,13 @@ impl WtEndpoint {
             self.set_last_error("E_LIMIT_EXCEEDED: stream capacity unavailable");
             return -1;
         };
+        if let Some(flow) = self
+            .sessions
+            .get_mut(&h)
+            .and_then(|s| s.flow.get_mut(&session_sid))
+        {
+            flow.note_opened(bidi);
+        }
         // WT stream header: signal type + session id.
         let mut header = Vec::new();
         let signal = if bidi {
@@ -4677,9 +4728,32 @@ impl WtEndpoint {
             self.set_last_error("E_BACKPRESSURE_TIMEOUT: stream write blocked");
             return 0;
         }
+        // The peer's data limit covers body bytes only; the stream header was
+        // written by `open_stream` and is never counted or held back.
+        let flow_key = self.stream_sessions.get(&stream).and_then(|&session_id| {
+            self.sessions
+                .get(&h)?
+                .resolve_wt_session(session_id)
+                .filter(|sid| self.sessions[&h].flow.contains_key(sid))
+        });
+        let allowed = match flow_key {
+            Some(key) => self.sessions[&h].flow[&key].writable(data.len()),
+            None => data.len(),
+        };
+        if allowed == 0 && !data.is_empty() {
+            self.set_last_error("E_BACKPRESSURE_TIMEOUT: stream write blocked");
+            return 0;
+        }
         match self.conns.get_mut(&h) {
-            Some(c) => match c.send_stream(sid).write(data) {
-                Ok(n) => n as i64,
+            Some(c) => match c.send_stream(sid).write(&data[..allowed]) {
+                Ok(n) => {
+                    if let Some(flow) = flow_key.and_then(|key| {
+                        self.sessions.get_mut(&h).and_then(|s| s.flow.get_mut(&key))
+                    }) {
+                        flow.note_written(n);
+                    }
+                    n as i64
+                }
                 Err(quinn_proto::WriteError::Blocked) => {
                     self.set_last_error("E_BACKPRESSURE_TIMEOUT: stream write blocked");
                     0
