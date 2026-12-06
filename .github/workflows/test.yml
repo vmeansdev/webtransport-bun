@@ -168,6 +168,14 @@ jobs:
           path: tools/interop/interop-evidence-wasm.json
           if-no-files-found: error
           retention-days: 90
+      - name: Interop (Firefox native client -> wasm server)
+        # Same specs, second QUIC and HTTP/3 stack. Not release evidence: the
+        # chromium-wasm-interop claim stays bound to the Chromium run above.
+        run: |
+          cd tools/interop
+          bun run playwright install --with-deps firefox
+          WASM_INTEROP_BROWSER=firefox bun run playwright test -c playwright.wasm.config.ts
+        timeout-minutes: 8
   wasm-i686:
     # The WASM crate's parser code runs on a 32-bit usize in the browser, so run
     # its whole unit suite on a 32-bit target (debug profile: overflow checks on).

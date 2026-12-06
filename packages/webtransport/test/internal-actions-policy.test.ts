@@ -354,6 +354,24 @@ describe("GitHub Actions release policy", () => {
 		);
 	});
 
+	it("runs the WASM interop specs in Firefox as well as Chromium", () => {
+		expect(TEST_WORKFLOW).toContain(
+			"bun run playwright install --with-deps firefox",
+		);
+		expect(TEST_WORKFLOW).toContain(
+			"WASM_INTEROP_BROWSER=firefox bun run playwright test -c playwright.wasm.config.ts",
+		);
+		// The evidence run names no browser, so it stays on the Chromium default.
+		expect(TEST_WORKFLOW).toContain(
+			"INTEROP_EVIDENCE=1 bun run playwright test -c playwright.wasm.config.ts",
+		);
+		const config = readFileSync(
+			join(PROJECT_ROOT, "tools", "interop", "playwright.wasm.config.ts"),
+			"utf8",
+		);
+		expect(config).toContain('process.env.WASM_INTEROP_BROWSER ?? "chromium"');
+	});
+
 	it("runs the vendored wtransport fork's tests in CI and local CI", () => {
 		const command =
 			"test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn";
