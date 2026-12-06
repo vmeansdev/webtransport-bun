@@ -7549,6 +7549,28 @@ mod session_lifecycle {
         (sid as u64, sconn)
     }
 
+    #[test]
+    fn a_session_count_announced_only_on_the_draft_13_codepoint_is_honoured() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let h = client.id_to_handle[&cid];
+        let peer = client
+            .sessions
+            .get_mut(&h)
+            .unwrap()
+            .peer_settings
+            .as_mut()
+            .unwrap();
+        peer.max_sessions = 0;
+        peer.max_sessions_d13 = 2;
+
+        open_session(&mut client, &mut server, cid);
+        assert_eq!(client.open_wt_session(cid), -1);
+        assert_eq!(
+            client.take_last_error().as_deref(),
+            Some("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded")
+        );
+    }
+
     /// The first session is closed so the connection carries no session between
     /// cycles: every later session reuses it, and each one leaves its CONNECT
     /// stream behind unless the engine releases it.

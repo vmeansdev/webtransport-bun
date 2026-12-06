@@ -4511,11 +4511,7 @@ impl WtEndpoint {
             self.set_last_error("E_HANDSHAKE_TIMEOUT: peer SETTINGS not yet received");
             return -1;
         };
-        let peer_max = if peer.max_sessions == 0 {
-            1
-        } else {
-            peer.max_sessions
-        };
+        let peer_max = peer.max_sessions_any().max(1);
         if session.active_wt_count() as u64 >= peer_max {
             self.set_last_error("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded");
             return -1;
