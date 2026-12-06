@@ -7978,6 +7978,310 @@ mod session_lifecycle {
             assert_eq!(closed, vec![String::new()], "{events:?}");
         }
     }
+
+    const CAP_MAX_DATA: u64 = 0x190B_4D3D;
+    const CAP_MAX_STREAMS_BIDI: u64 = 0x190B_4D3F;
+    const CAP_MAX_STREAMS_UNI: u64 = 0x190B_4D40;
+
+    fn grants(sid: u64) -> Vec<(u64, u64, u64)> {
+        vec![
+            (sid, CAP_MAX_STREAMS_BIDI, 1 << 60),
+            (sid, CAP_MAX_STREAMS_UNI, 1 << 60),
+            (sid, CAP_MAX_DATA, (1 << 62) - 1),
+        ]
+    }
+
+    #[test]
+    fn every_established_session_gets_three_grant_capsules_from_each_side() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sconn = only_conn(&server);
+        pump(&mut client, &mut server, 40);
+        let primary = primary_id(&client);
+        assert_eq!(client.debug_take_skipped_capsules(cid), grants(primary));
+        assert_eq!(server.debug_take_skipped_capsules(sconn), grants(primary));
+
+        let (sid, _) = open_session(&mut client, &mut server, cid);
+        pump(&mut client, &mut server, 40);
+        assert_eq!(client.debug_take_skipped_capsules(cid), grants(sid));
+        assert_eq!(server.debug_take_skipped_capsules(sconn), grants(sid));
+    }
+
+    #[test]
+    fn a_single_session_endpoint_writes_no_flow_capsule() {
+        let (mut server, mut client, cid) = establish_pair(1);
+        let sconn = only_conn(&server);
+        pump(&mut client, &mut server, 40);
+        assert!(client.debug_take_skipped_capsules(cid).is_empty());
+        assert!(server.debug_take_skipped_capsules(sconn).is_empty());
+    }
+
+    #[test]
+    fn the_servers_grants_follow_its_2xx_and_break_nothing() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sconn = only_conn(&server);
+        pump(&mut client, &mut server, 40);
+        // The client drops a DATA frame that arrives before the 2xx, so seeing
+        // the three grants proves they were written after the response headers.
+        assert_eq!(
+            client.debug_take_skipped_capsules(cid),
+            grants(primary_id(&client))
+        );
+        let cev = drain(&mut client);
+        assert!(client.sessions.values().next().unwrap().established);
+        assert!(!cev.iter().any(|ev| matches!(
+            ev,
+            WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
+        )));
+        assert!(client.take_last_error().is_none());
+        assert!(server.take_last_error().is_none());
+        assert!(only_conn(&server) == sconn);
+    }
+
+    #[test]
+    fn only_the_first_settings_frame_applies() {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+        let h = ConnectionHandle(0);
+        server.handle_to_id.insert(h, 1);
+        server.id_to_handle.insert(1, h);
+        let frames = |max_sessions: u64| {
+            let preamble = h3::encode_control_preamble(max_sessions);
+            let (_stype, n) = crate::varint::decode(&preamble).unwrap();
+            preamble[n..].to_vec()
+        };
+        let mut sess = Session::default();
+        sess.control_rx = frames(2);
+        server.sessions.insert(h, sess);
+        server.parse_control(h);
+        assert_eq!(
+            server.sessions[&h]
+                .peer_settings
+                .as_ref()
+                .unwrap()
+                .max_sessions,
+            2
+        );
+
+        server.sessions.get_mut(&h).unwrap().control_rx = frames(7);
+        server.parse_control(h);
+        let s = &server.sessions[&h];
+        assert_eq!(s.peer_settings.as_ref().unwrap().max_sessions, 2);
+        assert!(s.control_rx.is_empty(), "the second frame is consumed");
+        assert!(server.events.is_empty(), "and the connection survives it");
+    }
+
+    fn flow_records(ep: &WtEndpoint) -> usize {
+        ep.sessions.values().map(|s| s.flow.len()).sum()
+    }
+
+    const D13: u64 = 0x14e9_cd29;
+
+    fn multi_session_settings() -> Vec<(u64, u64)> {
+        vec![
+            (D13, 2),
+            (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 3),
+            (h3::setting::WT_INITIAL_MAX_STREAMS_BIDI, 2),
+            (h3::setting::WT_INITIAL_MAX_DATA, 1000),
+        ]
+    }
+
+    #[test]
+    fn a_flow_record_lives_exactly_as_long_as_its_session() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sconn = only_conn(&server);
+        let (second, _) = open_session(&mut client, &mut server, cid);
+        pump(&mut client, &mut server, 40);
+        assert_eq!(flow_records(&client), 2);
+        assert_eq!(flow_records(&server), 2);
+
+        // Local close removes the record before the close capsule is written.
+        assert!(client.close_wt_session(cid, second, 0, b""));
+        assert_eq!(flow_records(&client), 1);
+        // The peer's close removes it on the other side.
+        pump(&mut client, &mut server, 40);
+        assert_eq!(flow_records(&server), 1);
+
+        // Aborting removes it and ends the session with the given code.
+        let primary = primary_id(&server);
+        drain(&mut server);
+        let h = server.id_to_handle[&sconn];
+        let sid = server.sessions[&h].connect_stream.unwrap();
+        server.abort_wt_session(
+            h,
+            sid,
+            crate::wt_error::WT_FLOW_CONTROL_ERROR,
+            "E_PROTOCOL: x",
+        );
+        assert_eq!(flow_records(&server), 0);
+        let sev = drain(&mut server);
+        assert!(
+            sev.iter().any(|ev| matches!(
+                ev,
+                WtEvent::SessionClosed { session_id, code, .. }
+                    if *session_id == primary && *code == crate::wt_error::WT_FLOW_CONTROL_ERROR
+            )),
+            "{sev:?}"
+        );
+        pump(&mut client, &mut server, 40);
+        assert_eq!(flow_records(&client), 0);
+    }
+
+    #[test]
+    fn an_ordinary_peer_leaves_every_dimension_unlimited() {
+        let (server, _client, _cid) = establish_pair(2);
+        let flow = server
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .flow
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(
+            (
+                flow.streams_bidi_limit(),
+                flow.streams_uni_limit(),
+                flow.data_limit()
+            ),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn a_true_multi_session_peer_starts_the_session_at_its_initial_limits() {
+        let (server, client, _cid) = establish_pair_with(2, |_, client| {
+            client.set_debug_extra_settings(multi_session_settings());
+        });
+        let flow = server
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .flow
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(
+            (
+                flow.streams_bidi_limit(),
+                flow.streams_uni_limit(),
+                flow.data_limit()
+            ),
+            (Some(2), Some(3), Some(1000))
+        );
+        // The client's peer (the server) advertised nothing extra.
+        let flow = client
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .flow
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(flow.data_limit(), None);
+    }
+
+    #[test]
+    fn the_draft_07_codepoint_alone_never_counts_as_multi_session() {
+        // An older build of this engine sends 0xc671706a = 2 and never grants.
+        let (server, _client, _cid) = establish_pair_with(2, |_, client| {
+            client.set_debug_extra_settings(vec![
+                (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 3),
+                (h3::setting::WT_INITIAL_MAX_DATA, 1000),
+            ]);
+        });
+        let flow = server
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .flow
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(flow.streams_uni_limit(), None);
+        assert_eq!(flow.data_limit(), None);
+    }
+
+    #[test]
+    fn a_single_session_local_endpoint_never_limits_itself_by_settings() {
+        let (server, _client, _cid) = establish_pair_with(1, |server, client| {
+            server.set_debug_extra_settings(Vec::new());
+            client.set_debug_extra_settings(multi_session_settings());
+        });
+        let flow = server
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .flow
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(flow.data_limit(), None);
+    }
+
+    fn server_with_flow_session(
+        local_max_sessions: u64,
+    ) -> (WtEndpoint, ConnectionHandle, StreamId) {
+        use quinn_proto::{Dir, Side};
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+        server.set_wt_max_sessions(local_max_sessions);
+        let h = ConnectionHandle(0);
+        server.handle_to_id.insert(h, 1);
+        server.id_to_handle.insert(1, h);
+        let sid = StreamId::new(Side::Client, Dir::Bi, 0);
+        let mut sess = Session::default();
+        sess.flow
+            .insert(sid, crate::flow_control::SendFlow::new(None));
+        server.sessions.insert(h, sess);
+        (server, h, sid)
+    }
+
+    fn settings_frames(extra: &[(u64, u64)]) -> Vec<u8> {
+        let preamble =
+            h3::encode_control_preamble_with_extra(2, &h3::QpackLocalSettings::disabled(), extra);
+        let (_stype, n) = crate::varint::decode(&preamble).unwrap();
+        preamble[n..].to_vec()
+    }
+
+    #[test]
+    fn late_settings_hand_their_initial_limits_to_existing_sessions() {
+        let (mut server, h, sid) = server_with_flow_session(2);
+        server.sessions.get_mut(&h).unwrap().control_rx =
+            settings_frames(&multi_session_settings());
+        server.parse_control(h);
+        let flow = &server.sessions[&h].flow[&sid];
+        assert_eq!(
+            (
+                flow.streams_bidi_limit(),
+                flow.streams_uni_limit(),
+                flow.data_limit()
+            ),
+            (Some(2), Some(3), Some(1000))
+        );
+    }
+
+    #[test]
+    fn late_settings_without_the_draft_13_codepoint_or_locally_single_session_change_nothing() {
+        let (mut server, h, sid) = server_with_flow_session(2);
+        let mut d07_only = multi_session_settings();
+        d07_only.remove(0);
+        server.sessions.get_mut(&h).unwrap().control_rx = settings_frames(&d07_only);
+        server.parse_control(h);
+        assert_eq!(server.sessions[&h].flow[&sid].data_limit(), None);
+
+        let (mut server, h, sid) = server_with_flow_session(1);
+        server.sessions.get_mut(&h).unwrap().control_rx =
+            settings_frames(&multi_session_settings());
+        server.parse_control(h);
+        assert_eq!(server.sessions[&h].flow[&sid].data_limit(), None);
+    }
 }
 
 /// The encoder is sized from the peer's SETTINGS, never from the local policy.

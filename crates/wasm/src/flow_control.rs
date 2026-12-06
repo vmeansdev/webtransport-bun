@@ -109,6 +109,15 @@ impl SendFlow {
         }
     }
 
+    /// Apply the peer's initial limits that arrived after the session was
+    /// created: each dimension that has no limit yet takes the initial value; a
+    /// dimension a capsule already limited is left alone. Counters are kept.
+    pub fn adopt_initial(&mut self, initial: InitialLimits) {
+        self.bidi_limit.get_or_insert(initial.streams_bidi);
+        self.uni_limit.get_or_insert(initial.streams_uni);
+        self.data_limit.get_or_insert(initial.data);
+    }
+
     /// Whether the peer's limit lets us open one more stream of this kind.
     pub fn may_open(&self, bidi: bool) -> bool {
         let (limit, opened) = if bidi {
@@ -417,6 +426,32 @@ mod tests {
             f.note_opened(true);
         }
         assert_eq!(f.bidi_opened(), u64::MAX);
+    }
+
+    #[test]
+    fn adopt_initial_fills_only_dimensions_without_a_limit() {
+        let initial = InitialLimits {
+            streams_bidi: 4,
+            streams_uni: 6,
+            data: 100,
+        };
+        let mut f = limited();
+        f.note_opened(false);
+        f.note_written(30);
+        f.adopt_initial(initial);
+        assert_eq!(f.streams_bidi_limit(), Some(4));
+        assert_eq!(f.streams_uni_limit(), Some(6));
+        assert_eq!(f.data_limit(), Some(100));
+        assert_eq!((f.uni_opened(), f.written()), (1, 30), "counters untouched");
+        assert_eq!(f.writable(1000), 70);
+
+        let mut f = limited();
+        f.on_capsule(FlowCapsule::MaxStreamsUni, Some(50)).unwrap();
+        f.on_capsule(FlowCapsule::MaxData, Some(7)).unwrap();
+        f.adopt_initial(initial);
+        assert_eq!(f.streams_uni_limit(), Some(50), "capsule limit wins");
+        assert_eq!(f.data_limit(), Some(7), "capsule limit wins");
+        assert_eq!(f.streams_bidi_limit(), Some(4));
     }
 
     #[test]

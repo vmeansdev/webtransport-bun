@@ -202,6 +202,9 @@ struct Session {
     /// Session capsules (§6) arriving on an established CONNECT stream, keyed by
     /// that stream id. Handles capsules fragmented across DATA frames.
     capsules: HashMap<StreamId, crate::capsule::CapsuleAssembler>,
+    /// What the peer lets us send on each live session, keyed by the CONNECT
+    /// stream id like `capsules`. A session without a record is not limited.
+    flow: HashMap<StreamId, crate::flow_control::SendFlow>,
     /// Client secondary CONNECT streams after their 200: undecoded H3 frame
     /// bytes. Unlike the primary/server paths these have no other rx buffer.
     extra_rx: HashMap<StreamId, Vec<u8>>,
@@ -375,6 +378,33 @@ fn unmap_wt_app_error(value: u64) -> u32 {
 const WT_MAX_SESSIONS_DEFAULT: u64 = 2;
 /// Hard upper bound for per-connection WT sessions (DoS / resource cap).
 const WT_MAX_SESSIONS_HARD_CAP: u64 = 256;
+
+/// Credit we grant by capsule when a session is established (all three
+/// capsules, on every session, whenever local `wt_max_sessions > 1`). Safari on
+/// macOS 26 waits for it before opening any stream; no browser objects to it.
+/// 2^60 and 2^62-1 are the largest values the draft allows. Measured in
+/// `.scratch/wasm-flow-control/evidence-2026-12-06.md` (the Safari 26 run used
+/// 2^30 for the stream limits).
+const GRANT_MAX_STREAMS: u64 = 1 << 60;
+const GRANT_MAX_DATA: u64 = (1 << 62) - 1;
+
+/// The initial limits of a true multi-session peer: both sides allow more than
+/// one session and the peer announced the draft-13 max-sessions codepoint, so
+/// its `WT_INITIAL_MAX_*` SETTINGS are authoritative. The draft-07 codepoint
+/// alone does not count: an older build of this engine sends it and never
+/// grants credit.
+fn true_multi_session_limits(
+    local_max_sessions: u64,
+    peer: &h3::PeerSettings,
+) -> Option<crate::flow_control::InitialLimits> {
+    (local_max_sessions > 1 && peer.max_sessions_d13 > 1).then_some(
+        crate::flow_control::InitialLimits {
+            streams_bidi: peer.wt_initial_max_streams_bidi,
+            streams_uni: peer.wt_initial_max_streams_uni,
+            data: peer.wt_initial_max_data,
+        },
+    )
+}
 
 fn clamp_wt_max_sessions(value: u64) -> u64 {
     value.clamp(1, WT_MAX_SESSIONS_HARD_CAP)
@@ -2994,27 +3024,56 @@ impl WtEndpoint {
                 )) => continue,
                 Ok(None) => return,
                 Err(_) => {
-                    if let Some(conn) = self.conns.get_mut(&h) {
-                        let _ = conn
-                            .send_stream(sid)
-                            .reset(VarInt::from_u32(H3_MESSAGE_ERROR));
-                        let _ = conn
-                            .recv_stream(sid)
-                            .stop(VarInt::from_u32(H3_MESSAGE_ERROR));
-                    }
-                    if let Some(s) = self.sessions.get_mut(&h) {
-                        s.pending_out.remove(&sid);
-                    }
-                    self.set_last_error("E_PROTOCOL: malformed WebTransport capsule");
-                    self.end_wt_session(
+                    self.abort_wt_session(
                         h,
                         sid,
                         H3_MESSAGE_ERROR,
-                        String::new(),
-                        "E_PROTOCOL: malformed WebTransport capsule".into(),
+                        "E_PROTOCOL: malformed WebTransport capsule",
                     );
                     return;
                 }
+            }
+        }
+    }
+
+    /// End one session because the peer broke the protocol on it: reset our
+    /// half of its CONNECT stream and stop theirs with `code`, drop whatever we
+    /// had queued for it, and close the session locally. The connection and its
+    /// other sessions are untouched.
+    fn abort_wt_session(&mut self, h: ConnectionHandle, sid: StreamId, code: u32, detail: &str) {
+        if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
+            let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
+        }
+        if let Some(s) = self.sessions.get_mut(&h) {
+            s.pending_out.remove(&sid);
+        }
+        self.set_last_error(detail.to_string());
+        self.end_wt_session(h, sid, code, String::new(), detail.into());
+    }
+
+    /// A session just became established (we answered its CONNECT with a 2xx,
+    /// or its 2xx arrived): start tracking what the peer lets us send, and
+    /// grant the peer credit when we run with more than one session.
+    fn on_session_established(&mut self, h: ConnectionHandle, sid: StreamId) {
+        let local_max_sessions = self.wt_max_sessions;
+        let Some(s) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        let initial = s
+            .peer_settings
+            .as_ref()
+            .and_then(|peer| true_multi_session_limits(local_max_sessions, peer));
+        s.flow
+            .insert(sid, crate::flow_control::SendFlow::new(initial));
+        if local_max_sessions > 1 {
+            use crate::capsule::{flow_capsule_data_frame, FlowCapsule};
+            for (kind, value) in [
+                (FlowCapsule::MaxStreamsBidi, GRANT_MAX_STREAMS),
+                (FlowCapsule::MaxStreamsUni, GRANT_MAX_STREAMS),
+                (FlowCapsule::MaxData, GRANT_MAX_DATA),
+            ] {
+                self.write_protocol(h, sid, &flow_capsule_data_frame(kind, value), false);
             }
         }
     }
@@ -3043,6 +3102,7 @@ impl WtEndpoint {
                     s.extra_sessions.remove(&sid)
                 };
                 s.capsules.remove(&sid);
+                s.flow.remove(&sid);
                 s.extra_rx.remove(&sid);
                 removed
             }
@@ -3440,6 +3500,7 @@ impl WtEndpoint {
 
     fn parse_control(&mut self, h: ConnectionHandle) {
         let mut oversized = false;
+        let local_max_sessions = self.wt_max_sessions;
         if let Some(s) = self.sessions.get_mut(&h) {
             loop {
                 let buf = &s.control_rx;
@@ -3461,13 +3522,20 @@ impl WtEndpoint {
                 if buf.len() < total {
                     break;
                 }
-                if ftype == h3::frame::SETTINGS {
+                // Only the first SETTINGS frame applies (RFC 9114 §7.2.4: a
+                // second one is a connection error; we ignore it instead).
+                if ftype == h3::frame::SETTINGS && s.peer_settings.is_none() {
                     if let Some(ps) = h3::parse_settings(&buf[header..total]) {
-                        if s.peer_settings.is_none() {
-                            s.qpack_encoder.apply_peer_settings(
-                                ps.qpack_max_table_capacity,
-                                ps.qpack_blocked_streams,
-                            );
+                        s.qpack_encoder.apply_peer_settings(
+                            ps.qpack_max_table_capacity,
+                            ps.qpack_blocked_streams,
+                        );
+                        // Sessions can be established before the peer's
+                        // SETTINGS arrive.
+                        if let Some(initial) = true_multi_session_limits(local_max_sessions, &ps) {
+                            for flow in s.flow.values_mut() {
+                                flow.adopt_initial(initial);
+                            }
                         }
                         s.peer_settings = Some(ps);
                     }
@@ -3801,6 +3869,9 @@ impl WtEndpoint {
                         s.connect_deadline = None;
                     }
                     self.handshake_reservations.remove(&h);
+                    // After the 2xx above: the client drops any DATA frame that
+                    // arrives before the response headers.
+                    self.on_session_established(h, stream_id);
                     self.push_event(WtEvent::SessionEstablished {
                         conn: id,
                         session_id: u64::from(stream_id),
@@ -3930,6 +4001,9 @@ impl WtEndpoint {
                             s.connect_deadline = None; // handshake done
                         }
                         self.handshake_reservations.remove(&h);
+                        if let Some(sid) = self.sessions.get(&h).and_then(|s| s.connect_stream) {
+                            self.on_session_established(h, sid);
+                        }
                         self.push_event(WtEvent::SessionEstablished {
                             conn: id,
                             session_id,
@@ -4106,6 +4180,8 @@ impl WtEndpoint {
                             s.extra_rx.insert(stream_id, trailing);
                         }
                     }
+                    // Before the capsules that trailed the 2xx are processed.
+                    self.on_session_established(h, stream_id);
                     self.push_event(WtEvent::SessionEstablished {
                         conn: conn_id,
                         session_id: u64::from(stream_id),
@@ -4463,6 +4539,10 @@ impl WtEndpoint {
         } else {
             session.extra_sessions.contains(&sid)
         };
+        if let Some(s) = self.sessions.get_mut(&h) {
+            // Nothing may be written on the CONNECT stream after the close capsule.
+            s.flow.remove(&sid);
+        }
         if established {
             let frame = crate::capsule::close_data_frame(code, reason);
             self.write_protocol(h, sid, &frame, true);
