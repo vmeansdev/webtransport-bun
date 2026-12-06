@@ -224,7 +224,7 @@ jobs:
     name: WASM backend + installed ${{ matrix.browser }} interop (macOS)
     needs: [wasm]
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -258,25 +258,6 @@ jobs:
           bun install --frozen-lockfile
           bun run "test:wasm-server:$BROWSER"
         timeout-minutes: 5
-      # Phase-0 evidence for the flow-control work, Safari only; removed when
-      # the feature lands. The probes have the server open 150 streams and push
-      # 24 MiB, past the 100 streams and 8 MiB Safari announces; the trace
-      # prints any flow-control capsule Safari sends.
-      - name: Diagnostic — credit granted by capsules, with probes
-        if: always() && matrix.browser == 'safari'
-        env:
-          WT_INTEROP_TRACE: "1"
-          WT_INTEROP_PROBES: "1"
-          WT_INTEROP_GRANT_CAPSULES: "1"
-        run: cd tools/interop && bun run test:wasm-server:safari
-        timeout-minutes: 8
-      - name: Diagnostic — default server, with probes
-        if: always() && matrix.browser == 'safari'
-        env:
-          WT_INTEROP_TRACE: "1"
-          WT_INTEROP_PROBES: "1"
-        run: cd tools/interop && bun run test:wasm-server:safari
-        timeout-minutes: 8
   wasm-i686:
     # The WASM crate's parser code runs on a 32-bit usize in the browser, so run
     # its whole unit suite on a 32-bit target (debug profile: overflow checks on).
