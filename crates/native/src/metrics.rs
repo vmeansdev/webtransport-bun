@@ -278,6 +278,9 @@ pub struct SessionMetricsSnapshot {
     pub datagrams_out: f64,
     pub streams_active: u32,
     pub queued_bytes: f64,
+    /// Native only. This session's streams whose slot was released by garbage
+    /// collection; see `ServerMetricsSnapshot::streams_abandoned`.
+    pub streams_abandoned: Option<f64>,
 }
 
 /// Client pool metrics (debug/test). Present when allowPooling is used.

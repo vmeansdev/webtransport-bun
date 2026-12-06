@@ -1,9 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Writable } from "node:stream";
-import { createServer, type ServerSession } from "../src/index.js";
+import {
+	type ClientSession,
+	createServer,
+	type ServerSession,
+} from "../src/index.js";
 import { type GeneratedCert, generateCertForNames } from "./helpers/certs.js";
 import { readWithTimeout } from "./helpers/harness.js";
-import { openWTWithRetry } from "./helpers/network.js";
+import { connectWithRetry, openWTWithRetry } from "./helpers/network.js";
 
 // A stream the application drops without reading it to the end, stopping it
 // or destroying it keeps its slot until the garbage collector finalises it.
@@ -30,6 +34,15 @@ async function settles(check: () => boolean, label: string): Promise<void> {
 // In its own frame, so no local keeps the stream reachable afterwards.
 async function openAndAbandon(session: ServerSession): Promise<void> {
 	const stream = await session.createBidirectionalStream();
+	stream.on("error", () => {});
+	await new Promise<void>((resolve, reject) => {
+		stream.write(new Uint8Array([1]), (err) => (err ? reject(err) : resolve()));
+	});
+}
+
+// In its own frame, like openAndAbandon.
+async function clientOpenAndAbandon(client: ClientSession): Promise<void> {
+	const stream = await client.createBidirectionalStream();
 	stream.on("error", () => {});
 	await new Promise<void>((resolve, reject) => {
 		stream.write(new Uint8Array([1]), (err) => (err ? reject(err) : resolve()));
@@ -128,6 +141,45 @@ describe("streamsAbandoned", () => {
 			expect(
 				warnings.filter((m) => m.includes("garbage collection")),
 			).toHaveLength(1);
+			expect(session.metricsSnapshot().streamsAbandoned).toBe(2);
+		} finally {
+			client.close();
+			await server.close();
+		}
+	}, 60_000);
+
+	it("counts a client session's abandoned streams on that session", async () => {
+		if (!cert) throw new Error("certificate generation failed");
+		const server = createServer({
+			port: 0,
+			host: "127.0.0.1",
+			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+			onSession: () => {},
+		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			INSECURE,
+		);
+		try {
+			expect(client.metricsSnapshot().streamsAbandoned).toBe(0);
+
+			const kept = await client.createBidirectionalStream();
+			kept.on("error", () => {});
+			kept.destroy();
+			await settles(
+				() => client.metricsSnapshot().streamsActive === 0,
+				"destroyed client stream released",
+			);
+			expect(client.metricsSnapshot().streamsAbandoned).toBe(0);
+
+			await clientOpenAndAbandon(client);
+			await settles(
+				() => client.metricsSnapshot().streamsAbandoned === 1,
+				"abandoned client stream counted",
+			);
+			expect(client.metricsSnapshot().streamsActive).toBe(0);
+			// The server never abandoned anything.
+			expect(server.metricsSnapshot().streamsAbandoned).toBe(0);
 		} finally {
 			client.close();
 			await server.close();

@@ -25,6 +25,8 @@ pub struct SessionMetrics {
     /// Stream bytes this session has queued for sending; see
     /// `ServerMetrics::queued_bytes_global_send`.
     pub queued_bytes_send: AtomicU64,
+    /// This session's share of `ServerMetrics::streams_abandoned`.
+    pub streams_abandoned: AtomicU64,
 }
 
 impl SessionMetrics {

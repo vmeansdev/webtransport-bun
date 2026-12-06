@@ -324,10 +324,11 @@ tests on that branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
-- **`streamsAbandoned` (native).** The server counts streams whose slot was
-  released only by garbage collection, because the application never read
-  them to the end, stopped them or destroyed them, and logs one warning for
-  the first. Exported as `webtransport_streams_abandoned_total`. The release
+- **`streamsAbandoned` (native).** Server and client sessions count streams
+  whose slot was released only by garbage collection, because the application
+  never read them to the end, stopped them or destroyed them. The server sums
+  its sessions, exports the total as `webtransport_streams_abandoned_total`
+  and logs one warning for the first. The release
   rule is now documented in `docs/OPERATIONS.md` ("Abandoned streams").
 - **Batched incoming datagrams (native).** `incomingDatagrams()` drains the
   native channel in batches of up to `WEBTRANSPORT_DATAGRAM_BATCH` items per

@@ -26,6 +26,9 @@ pub struct ClientMetrics {
     /// `limits.max_streams_per_session_uni`.
     pub streams_uni_active: AtomicU64,
     pub queued_bytes: AtomicU64,
+    /// Streams whose slot came back only when the garbage collector finalised
+    /// a stream the application never read to the end, stopped or destroyed.
+    pub streams_abandoned: AtomicU64,
 }
 
 impl ClientMetrics {
@@ -1333,6 +1336,11 @@ impl ClientSessionHandle {
             datagrams_out: self.client_metrics.datagrams_out.load(Ordering::Relaxed) as f64,
             streams_active: self.client_metrics.streams_active.load(Ordering::Relaxed) as u32,
             queued_bytes: self.client_metrics.queued_bytes.load(Ordering::Relaxed) as f64,
+            streams_abandoned: Some(
+                self.client_metrics
+                    .streams_abandoned
+                    .load(Ordering::Relaxed) as f64,
+            ),
         })
     }
 
@@ -1357,10 +1365,12 @@ impl ClientSessionHandle {
         tx.send(resp_tx)
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
-        resp_rx
+        let handle = resp_rx
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
-            .map_err(wt_from_upstream_error)
+            .map_err(wt_from_upstream_error)?;
+        handle.mark_delivered();
+        Ok(handle)
     }
 
     /// Never rejects (see send_datagram): resolves the handle, or the error
@@ -1384,10 +1394,12 @@ impl ClientSessionHandle {
         tx.send(resp_tx)
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?;
-        resp_rx
+        let handle = resp_rx
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
-            .map_err(wt_from_upstream_error)
+            .map_err(wt_from_upstream_error)?;
+        handle.mark_delivered();
+        Ok(handle)
     }
 
     #[napi]
@@ -1403,7 +1415,10 @@ impl ClientSessionHandle {
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
         {
-            Ok(h) => Ok(Some(h)),
+            Ok(h) => {
+                h.mark_delivered();
+                Ok(Some(h))
+            }
             // A session end is not a failure of the accept: resolving with
             // null ends the iterator, and a rejected async call leaks its
             // self-reference under Bun.
@@ -1425,7 +1440,10 @@ impl ClientSessionHandle {
             .await
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
         {
-            Ok(h) => Ok(Some(h)),
+            Ok(h) => {
+                h.mark_delivered();
+                Ok(Some(h))
+            }
             // A session end is not a failure of the accept: resolving with
             // null ends the iterator, and a rejected async call leaks its
             // self-reference under Bun.
@@ -1633,7 +1651,8 @@ impl ClientSessionHandle {
                                         guard,
                                         budget,
                                         crate::client_stream::BridgeRuntime::Client,
-                                    ))
+                                    )
+                                    .pending_delivery())
                                 }
                                 Err(e) => Err(stream_opening_error_message(&e)),
                             },
@@ -1664,7 +1683,8 @@ impl ClientSessionHandle {
                         let r = match conn_uni.open_uni().await {
                             Ok(opening) => match opening.await {
                                 Ok(send) => {
-                                    let guard = slot;
+                                    let mut guard = slot;
+                                    let slot_watch = guard.abandoned_watch();
                                     let budget = make_budget_uni();
                                     let (write_tx, write_err_slot) = spawn_uni_send_bridge_on(
                                         &CLIENT_RUNTIME,
@@ -1676,7 +1696,8 @@ impl ClientSessionHandle {
                                         write_tx,
                                         Some(budget),
                                         write_err_slot,
-                                    ))
+                                    )
+                                    .watching_slot(slot_watch))
                                 }
                                 Err(e) => Err(stream_opening_error_message(&e)),
                             },
@@ -1721,7 +1742,8 @@ impl ClientSessionHandle {
                                     guard,
                                     budget,
                                     crate::client_stream::BridgeRuntime::Client,
-                                ))
+                                )
+                                .pending_delivery())
                             }
                             Err(e) => Err(connection_error_message(&e)),
                         };
@@ -1757,7 +1779,8 @@ impl ClientSessionHandle {
                                     guard,
                                     budget,
                                     crate::client_stream::BridgeRuntime::Client,
-                                ))
+                                )
+                                .pending_delivery())
                             }
                             Err(e) => Err(connection_error_message(&e)),
                         };

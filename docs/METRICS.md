@@ -89,6 +89,7 @@ every server into one group. Snapshot fields not listed here are available from
 | datagramsOut | number | Datagrams this session sent |
 | streamsActive | number | Open streams (bidi + uni) on this session |
 | queuedBytes | number | Server session: this session's queued receive bytes plus queued stream-send bytes, the per-session counterpart of `queuedBytesGlobal` (so it can exceed `maxQueuedBytesPerSession` the same way). Client session: the queued bytes charged to its datagram budget. |
+| streamsAbandoned | number? | Native only: this session's streams whose slot was released only by garbage collection, on server and client sessions alike. A server session's count is also part of the server's `streamsAbandoned`. Omitted on WASM. |
 
 The session counters are cumulative for the session's lifetime and reset with
 it; they are not labelled per session in `metricsToPrometheus()` (that would

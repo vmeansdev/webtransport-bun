@@ -410,11 +410,12 @@ the peer finish a stream that nobody reads.
 A stream the application drops without doing any of this keeps its slot until
 the JavaScript garbage collector finalises the stream object, which has no
 deadline. Enough of them make new streams on that session fail with
-`E_LIMIT_EXCEEDED`. The server counts each slot released this way in
-`streamsAbandoned` (`webtransport_streams_abandoned_total`) and writes one
-`warn` log line for the first. The count should stay at zero; anything above it
-is a stream leak in the application. Client sessions follow the same release
-rule but are not counted.
+`E_LIMIT_EXCEEDED`. Each slot released this way is counted in
+`streamsAbandoned` on the session's `metricsSnapshot()`, for server and client
+sessions alike. A server also sums its sessions in its own `streamsAbandoned`
+(`webtransport_streams_abandoned_total`) and writes one `warn` log line for the
+first; a client session has only the counter. The count should stay at zero;
+anything above it is a stream leak in the application.
 
 ### Flow-control windows
 

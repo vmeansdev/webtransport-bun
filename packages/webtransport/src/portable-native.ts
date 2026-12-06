@@ -56,7 +56,17 @@ function toPortableSession(session: ServerSession): PortableServerSession {
 		drain: () => session.drain(),
 		sendDatagram: (data) => session.sendDatagram(data),
 		incomingDatagrams: () => session.incomingDatagrams(),
-		metricsSnapshot: () => session.metricsSnapshot(),
+		// Field by field: native-only counters (streamsAbandoned) stay off the
+		// portable surface.
+		metricsSnapshot: () => {
+			const m = session.metricsSnapshot();
+			return {
+				datagramsIn: m.datagramsIn,
+				datagramsOut: m.datagramsOut,
+				streamsActive: m.streamsActive,
+				queuedBytes: m.queuedBytes,
+			};
+		},
 		async createBidirectionalStream(options) {
 			const duplex = await session.createBidirectionalStream(options);
 			return duplexToWeb(duplex);

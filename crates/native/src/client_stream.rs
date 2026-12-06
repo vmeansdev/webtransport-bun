@@ -284,6 +284,9 @@ impl Drop for StreamGuard {
         match action {
             StreamGuardAction::Client { metrics, bidi } => {
                 metrics.streams_active.fetch_sub(1, Ordering::Relaxed);
+                if abandoned {
+                    metrics.streams_abandoned.fetch_add(1, Ordering::Relaxed);
+                }
                 let counter = if bidi {
                     &metrics.streams_bidi_active
                 } else {
@@ -306,6 +309,7 @@ impl Drop for StreamGuard {
                 counter.fetch_sub(1, Ordering::Relaxed);
                 if abandoned {
                     metrics.record_stream_abandoned();
+                    session.streams_abandoned.fetch_add(1, Ordering::Relaxed);
                 }
                 if let Some(notify) = capacity_notify {
                     notify.notify_waiters();
@@ -2119,9 +2123,10 @@ impl ClientBidiStreamHandle {
     }
 
     /// The accept path calls this when the handle leaves the accept queue for JS.
-    /// For a stream the server created: it is not the application's until
-    /// the create call hands it to JS (`mark_delivered`). Dropped before
-    /// that, by a session closing under the call, it was never abandoned.
+    /// For a stream a create or accept call is about to return: it is not
+    /// the application's until the call hands it to JS (`mark_delivered`).
+    /// Dropped before that, by a session closing under the call, it was
+    /// never abandoned.
     pub(crate) fn pending_delivery(self) -> Self {
         self.delivered.store(false, Ordering::Release);
         self
@@ -3156,6 +3161,12 @@ impl ClientUniRecvHandle {
         &self,
     ) -> Result<Option<crate::payload_buffer::PayloadBuffer>> {
         Ok(self.read_deferred_direct().await?.flatten())
+    }
+
+    /// See `ClientBidiStreamHandle::pending_delivery`.
+    pub(crate) fn pending_delivery(self) -> Self {
+        self.delivered.store(false, Ordering::Release);
+        self
     }
 
     pub(crate) fn mark_delivered(&self) {
@@ -4451,6 +4462,22 @@ mod tests {
         drop(handle);
         slot_released(&slot).await;
         assert_eq!(abandoned(&slot), 1);
+        assert_eq!(slot.1.streams_abandoned.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_client_slot_counts_an_abandoned_stream_on_its_session() {
+        let metrics = Arc::new(crate::client::ClientMetrics::default());
+        for (abandon, expected) in [(false, 0), (true, 1)] {
+            assert!(metrics.try_admit_stream(true, 1));
+            let mut guard = StreamGuard::client(Arc::clone(&metrics), true);
+            if abandon {
+                guard.mark_abandoned();
+            }
+            drop(guard);
+            assert_eq!(metrics.streams_active.load(Ordering::Relaxed), 0);
+            assert_eq!(metrics.streams_abandoned.load(Ordering::Relaxed), expected);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

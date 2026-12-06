@@ -519,8 +519,9 @@ Every stream must be finished by the application. A stream holds a slot
 against the per-session and global stream caps until it is read to the end,
 destroyed or stopped (an outgoing unidirectional stream: ended or destroyed),
 or its session closes. On the native engine a stream dropped without any of
-these keeps its slot until the garbage collector finalises it, and the server
-counts it in `streamsAbandoned` (docs/OPERATIONS.md, "Abandoned streams").
+these keeps its slot until the garbage collector finalises it, and is counted
+in `streamsAbandoned` on its session and, for a server session, on the server
+(docs/OPERATIONS.md, "Abandoned streams").
 
 A failed write ends the stream. When a write or the closing `finish` fails
 (the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or
@@ -591,6 +592,8 @@ export type SessionMetricsSnapshot = {
   datagramsOut: number;
   streamsActive: number;
   queuedBytes: number;
+  /** Native only. This session's stream slots released by garbage collection. */
+  streamsAbandoned?: number;
 };
 ```
 
