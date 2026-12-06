@@ -76,7 +76,9 @@ shaped by what browsers do rather than by one draft:
 
 - **Granted by capsule, never advertised.** When a session is established and
   `wtMaxSessions > 1`, the engine writes `WT_MAX_STREAMS` (bidirectional and
-  unidirectional, 2^60) and `WT_MAX_DATA` (2^62-1) on its CONNECT stream.
+  unidirectional, each the configured `maxStreamsPerSession*` window) and
+  `WT_MAX_DATA` (2^62-1) on its CONNECT stream, and raises the stream limits
+  with further capsules as the peer's streams finish.
   Safari on macOS 26 runs flow control with zero initial credit whenever the
   server allows more than one session, and opens no stream until it gets
   these. Safari (26 and 27) closes the connection if the server advertises
@@ -88,9 +90,13 @@ shaped by what browsers do rather than by one draft:
   SETTINGS would stall a transfer at 8 MiB. The exception is a peer that
   announces more than one session on the draft-13 codepoint (0x14e9cd29): its
   initial SETTINGS limits apply from the start.
-- **Not implemented:** a receive-side window (the grants are the maximum; a
-  replenished stream window is planned), `WT_*_BLOCKED` capsules from our side,
-  and the draft-17 enabling rule. The data counter over-counts when we reset a
+- **Stream accounting is approximate where QUIC hides the facts.** A peer
+  stream that ends before its session id is read cannot be attributed, so it
+  is counted as opened and released on every session of the connection; the
+  per-connection cap still bounds concurrency.
+- **Not implemented:** a receive-side data window (the data grant is the
+  maximum), `WT_*_BLOCKED` capsules from our side, and the draft-17 enabling
+  rule. The data counter over-counts when we reset a
   stream with unsent bytes, because quinn-proto has no `RESET_STREAM_AT`.
 
 ## Delegated to quinn-proto (transport layer)

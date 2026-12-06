@@ -49,9 +49,17 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   2) the engine grants each session stream and data credit with
   `WT_MAX_STREAMS` / `WT_MAX_DATA` capsules as soon as the session is
   established. It advertises no flow-control SETTINGS: Safari closes the
-  connection when it sees any. The grants are the maximum values, so they
-  never hold a peer back; `maxStreamsPerSession*` and the queued-byte budgets
-  remain the real caps. Capsules the peer sends are honoured per dimension
+  connection when it sees any. The stream grant is a per-session window of
+  `maxStreamsPerSessionBidi` / `maxStreamsPerSessionUni` (default 200 each),
+  raised with a new capsule as the peer's streams finish. It is a grant, not
+  a guarantee: those two limits are still enforced per connection, across
+  all its sessions and our own streams, and a stream over that cap is reset
+  as before. Only a peer known to run flow control (one that has sent a
+  flow-control capsule, or a true multi-session peer) is held to the window;
+  opening past it ends that session with `WT_FLOW_CONTROL_ERROR`. Chromium,
+  Firefox and Safari on macOS 27 ignore the capsules and are limited by QUIC
+  and the per-connection cap alone. The data grant is the maximum value, so
+  the queued-byte budgets remain the real cap on memory. Capsules the peer sends are honoured per dimension
   (bidirectional streams, unidirectional streams, data): once the peer has
   sent a limit for one, opening past it fails with `E_LIMIT_EXCEEDED:
   WebTransport stream limit reached` and writes past it wait like any closed
