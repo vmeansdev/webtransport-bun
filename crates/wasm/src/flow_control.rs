@@ -414,7 +414,9 @@ mod tests {
     #[test]
     fn counters_saturate_instead_of_overflowing() {
         let mut f = limited();
-        f.note_written(usize::MAX);
+        // Start near the top: on a 32-bit target two `usize::MAX` writes do not
+        // reach `u64::MAX`.
+        f.written = u64::MAX - 1;
         f.note_written(usize::MAX);
         assert_eq!(f.written(), u64::MAX);
         f.note_opened(true);
