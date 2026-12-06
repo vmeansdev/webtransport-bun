@@ -249,6 +249,8 @@ jobs:
       - name: Interop (installed ${{ matrix.browser }} -> wasm server)
         env:
           BROWSER: ${{ matrix.browser }}
+          # Print what the server sees next to the browser's verdict.
+          WT_INTEROP_TRACE: "1"
         run: |
           if [ "$BROWSER" = safari ]; then app=Safari; else app=Firefox; fi
           defaults read "/Applications/$app.app/Contents/Info" CFBundleShortVersionString

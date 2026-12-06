@@ -78,7 +78,10 @@ async function runInPage(
 		async datagramEcho() {
 			const wt = await connect("datagram");
 			const writer = datagramWriter(wt);
-			await writer.write(encode("Datagram echo test!"));
+			await bounded(
+				writer.write(encode("Datagram echo test!")),
+				"datagram write",
+			);
 			const { value } = await bounded(
 				wt.datagrams.readable.getReader().read(),
 				"datagram read",
@@ -91,8 +94,11 @@ async function runInPage(
 			const wt = await connect("bidi");
 			const stream = await bounded(wt.createBidirectionalStream(), "bidi open");
 			const writer = stream.writable.getWriter();
-			await writer.write(encode("Hello WebTransport from Bun!"));
-			await writer.close();
+			await bounded(
+				writer.write(encode("Hello WebTransport from Bun!")),
+				"bidi write",
+			);
+			await bounded(writer.close(), "bidi close");
 			const reader = stream.readable.getReader();
 			let got = "";
 			for (;;) {
@@ -110,8 +116,8 @@ async function runInPage(
 				"uni open",
 			);
 			const writer = writable.getWriter();
-			await writer.write(encode("Uni stream echo test!"));
-			await writer.close();
+			await bounded(writer.write(encode("Uni stream echo test!")), "uni write");
+			await bounded(writer.close(), "uni close");
 			const { value: stream } = await bounded(
 				wt.incomingUnidirectionalStreams.getReader().read(),
 				"incoming uni",
@@ -138,7 +144,10 @@ async function runInPage(
 		async serverClose() {
 			const wt = await connect("server close");
 			const writer = datagramWriter(wt);
-			await writer.write(encode("__WT_CLOSE_4001__"));
+			await bounded(
+				writer.write(encode("__WT_CLOSE_4001__")),
+				"close signal write",
+			);
 			writer.releaseLock();
 			const info = await bounded(wt.closed, "server close settled");
 			const got = { closeCode: info.closeCode, reason: info.reason };
@@ -151,11 +160,17 @@ async function runInPage(
 			const wt = await connect("reset");
 			const incoming = wt.incomingUnidirectionalStreams.getReader();
 			const writer = datagramWriter(wt);
-			await writer.write(encode(`__WT_RESET_${resetCode}__`));
+			await bounded(
+				writer.write(encode(`__WT_RESET_${resetCode}__`)),
+				"reset signal write",
+			);
 			const { value: stream } = await bounded(incoming.read(), "reset uni");
 			if (!stream) return { ok: false, got: "no incoming uni stream" };
 			// The server fires the reset once the client holds the stream.
-			await writer.write(encode("__WT_RESET_FIRE__"));
+			await bounded(
+				writer.write(encode("__WT_RESET_FIRE__")),
+				"reset fire write",
+			);
 			writer.releaseLock();
 			const reader = (stream as ReadableStream<Uint8Array>).getReader();
 			let got: { errorName: unknown; streamErrorCode: unknown };
@@ -195,7 +210,8 @@ async function runInPage(
 	if (!report.hasWebTransport) return report;
 	for (const [name, check] of Object.entries(checks)) {
 		try {
-			report.checks[name] = await check();
+			// Bounded as a whole too, so one stalled step cannot hold the report.
+			report.checks[name] = await bounded(check(), name, 20_000);
 		} catch (e) {
 			const err = e as { name?: string; message?: string };
 			report.checks[name] = {

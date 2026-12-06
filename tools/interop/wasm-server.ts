@@ -16,6 +16,12 @@ const HEALTH_PORT = 4436;
 
 // Command channel, mirroring addon-server.ts so both backends get the same
 // Chromium close/reset coverage. Datagrams that are not commands are echoed.
+// WT_INTEROP_TRACE=1 logs what the server sees, to tell a browser that never
+// opened a stream from a server that never answered one.
+const trace: (message: string) => void =
+	process.env.WT_INTEROP_TRACE === "1"
+		? (message) => console.error(`[wasm-server] ${message}`)
+		: () => {};
 const CLOSE_SIGNAL = "__WT_CLOSE_4001__";
 /** `__WT_RESET_<code>__` — open a uni stream to the client, write one byte, and arm a reset with `code`. */
 const RESET_SIGNAL = /^__WT_RESET_(\d+)__$/;
@@ -49,10 +55,12 @@ const { manager, certHashBase64 } = await serveOverUdp(
 		validityDays: 14,
 		onSession: (session) => {
 			const decoder = new TextDecoder();
+			trace("session opened");
 			let armedReset: Promise<() => void> | undefined;
 			// Datagram echo, minus the command channel.
 			session.onDatagram((d) => {
 				const text = decoder.decode(d);
+				trace(`datagram ${d.length}B`);
 				if (text === CLOSE_SIGNAL) {
 					session.close({ code: 4001, reason: "interop-close" });
 					return;
@@ -76,6 +84,7 @@ const { manager, certHashBase64 } = await serveOverUdp(
 			});
 			// Stream echo
 			session.onIncomingStream((stream) => {
+				trace(`incoming ${stream.bidi ? "bidi" : "uni"} stream`);
 				if (stream.bidi) {
 					// Echo received data back on the same bidi stream. writeAll
 					// waits out closed flow-control windows (bare write() may
@@ -84,6 +93,7 @@ const { manager, certHashBase64 } = await serveOverUdp(
 					// reading to completion hangs forever.
 					let queue = Promise.resolve();
 					stream.onData((data, fin) => {
+						trace(`bidi data ${data.length}B fin=${fin}`);
 						queue = queue
 							.then(async () => {
 								if (data.length > 0) await stream.writeAll(data);
@@ -95,6 +105,7 @@ const { manager, certHashBase64 } = await serveOverUdp(
 					// Uni: collect inbound, then echo back on a NEW uni stream.
 					const chunks: Uint8Array[] = [];
 					stream.onData((data, fin) => {
+						trace(`uni data ${data.length}B fin=${fin}`);
 						if (data.length > 0) chunks.push(data.slice());
 						if (fin) {
 							const total = chunks.reduce((n, c) => n + c.length, 0);

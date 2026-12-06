@@ -160,13 +160,21 @@ test("bidi stream echo via native WebTransport -> wasm server", async ({
 				const wt = new WebTransport(url, opts);
 				await withTimeout(wt.ready, 5_000, "wasm bidi ready");
 
-				const stream = await wt.createBidirectionalStream();
+				const stream = await withTimeout(
+					wt.createBidirectionalStream(),
+					5_000,
+					"wasm bidi open",
+				);
 				const writer = stream.writable.getWriter();
 				const reader = stream.readable.getReader();
 
 				const text = "Hello WebTransport from Bun!";
-				await writer.write(new TextEncoder().encode(text));
-				await writer.close();
+				await withTimeout(
+					writer.write(new TextEncoder().encode(text)),
+					5_000,
+					"wasm bidi write",
+				);
+				await withTimeout(writer.close(), 5_000, "wasm bidi close");
 
 				const { value } = await readWithTimeout(
 					reader,
@@ -218,10 +226,18 @@ test("unidirectional stream echo via native WebTransport -> wasm server", async 
 				await withTimeout(wt.ready, 5_000, "wasm uni ready");
 
 				const text = "Uni stream echo test!";
-				const writable = await wt.createUnidirectionalStream();
+				const writable = await withTimeout(
+					wt.createUnidirectionalStream(),
+					5_000,
+					"wasm uni open",
+				);
 				const writer = writable.getWriter();
-				await writer.write(new TextEncoder().encode(text));
-				await writer.close();
+				await withTimeout(
+					writer.write(new TextEncoder().encode(text)),
+					5_000,
+					"wasm uni write",
+				);
+				await withTimeout(writer.close(), 5_000, "wasm uni close");
 
 				const reader = wt.incomingUnidirectionalStreams.getReader();
 				const { value: stream } = await readWithTimeout(
