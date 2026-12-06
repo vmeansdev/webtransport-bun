@@ -78,14 +78,20 @@ async function runInPage(
 		async datagramEcho() {
 			const wt = await connect("datagram");
 			const writer = datagramWriter(wt);
-			await bounded(
-				writer.write(encode("Datagram echo test!")),
-				"datagram write",
-			);
-			const { value } = await bounded(
-				wt.datagrams.readable.getReader().read(),
-				"datagram read",
-			);
+			const read = wt.datagrams.readable.getReader().read();
+			// Datagrams are unreliable and one was lost on a CI runner, so the
+			// same payload is sent again until its echo arrives.
+			let value: Uint8Array | undefined;
+			for (let attempt = 0; attempt < 10 && !value; attempt += 1) {
+				await bounded(
+					writer.write(encode("Datagram echo test!")),
+					"datagram write",
+				);
+				value = await Promise.race([
+					read.then((result) => result.value),
+					new Promise<undefined>((resolve) => setTimeout(resolve, 500)),
+				]);
+			}
 			wt.close();
 			const got = decode(value);
 			return { ok: got === "Datagram echo test!", got };
