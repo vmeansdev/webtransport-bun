@@ -176,6 +176,122 @@ impl SendFlow {
     }
 }
 
+/// What WE grant the peer on one session: a cumulative stream limit per type,
+/// replenished as the peer's streams are released. Pure counters.
+///
+/// The limit we advertise is always `released + window` (clamped to 2^60) once
+/// enough of the window has been consumed; it never decreases. A window of 0
+/// grants nothing and never becomes due.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecvFlow {
+    bidi: RecvStreams,
+    uni: RecvStreams,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RecvStreams {
+    window: u64,
+    advertised: u64,
+    opened: u64,
+    released: u64,
+}
+
+impl RecvStreams {
+    fn new(window: u64) -> Self {
+        let window = window.min(MAX_STREAMS_LIMIT);
+        Self {
+            window,
+            advertised: window,
+            opened: 0,
+            released: 0,
+        }
+    }
+
+    fn candidate(&self) -> u64 {
+        self.released
+            .saturating_add(self.window)
+            .min(MAX_STREAMS_LIMIT)
+            .max(self.advertised)
+    }
+
+    fn is_due(&self) -> bool {
+        // A zero window admits nothing; releasing a stream the peer opened
+        // anyway must not turn into credit.
+        if self.window == 0 {
+            return false;
+        }
+        let remaining = self.advertised.saturating_sub(self.opened);
+        remaining.saturating_mul(2) <= self.window && self.candidate() > self.advertised
+    }
+}
+
+impl RecvFlow {
+    /// `bidi_window` and `uni_window` are clamped to 2^60. The first advertised
+    /// limit of each type equals its window.
+    pub fn new(bidi_window: u64, uni_window: u64) -> Self {
+        Self {
+            bidi: RecvStreams::new(bidi_window),
+            uni: RecvStreams::new(uni_window),
+        }
+    }
+
+    fn of(&self, bidi: bool) -> &RecvStreams {
+        if bidi {
+            &self.bidi
+        } else {
+            &self.uni
+        }
+    }
+
+    fn of_mut(&mut self, bidi: bool) -> &mut RecvStreams {
+        if bidi {
+            &mut self.bidi
+        } else {
+            &mut self.uni
+        }
+    }
+
+    /// Count one peer-initiated stream. Returns whether it is within the limit
+    /// we advertised (`false`: the peer ran past its credit). The stream is
+    /// counted either way.
+    pub fn note_peer_opened(&mut self, bidi: bool) -> bool {
+        let t = self.of_mut(bidi);
+        t.opened = t.opened.saturating_add(1);
+        t.opened <= t.advertised
+    }
+
+    /// One counted stream is finished from our side. Never exceeds `opened`.
+    pub fn note_released(&mut self, bidi: bool) {
+        let t = self.of_mut(bidi);
+        if t.released < t.opened {
+            t.released += 1;
+        }
+    }
+
+    /// A new limit for this type if one is due; records it as advertised, so a
+    /// second call without further releases returns `None`.
+    pub fn take_due_grant(&mut self, bidi: bool) -> Option<u64> {
+        let t = self.of_mut(bidi);
+        if !t.is_due() {
+            return None;
+        }
+        t.advertised = t.candidate();
+        Some(t.advertised)
+    }
+
+    pub fn advertised(&self, bidi: bool) -> u64 {
+        self.of(bidi).advertised
+    }
+
+    pub fn opened(&self, bidi: bool) -> u64 {
+        self.of(bidi).opened
+    }
+
+    pub fn released(&self, bidi: bool) -> u64 {
+        self.of(bidi).released
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,5 +586,155 @@ mod tests {
                 assert_ne!(a.detail(), b.detail());
             }
         }
+    }
+
+    // --- RecvFlow ---
+
+    #[test]
+    fn recv_first_limit_equals_the_window_per_type() {
+        let f = RecvFlow::new(4, 7);
+        assert_eq!(f.advertised(true), 4);
+        assert_eq!(f.advertised(false), 7);
+        assert_eq!((f.opened(true), f.released(true)), (0, 0));
+    }
+
+    #[test]
+    fn recv_window_is_clamped_to_2_pow_60() {
+        let f = RecvFlow::new(u64::MAX, (1 << 60) + 1);
+        assert_eq!(f.advertised(true), MAX_STREAMS);
+        assert_eq!(f.advertised(false), MAX_STREAMS);
+    }
+
+    #[test]
+    fn recv_opened_reports_whether_within_the_advertised_limit() {
+        let mut f = RecvFlow::new(2, 2);
+        assert!(f.note_peer_opened(true));
+        assert!(f.note_peer_opened(true));
+        assert!(!f.note_peer_opened(true));
+        assert_eq!(f.opened(true), 3);
+        assert!(f.note_peer_opened(false), "uni is counted separately");
+    }
+
+    #[test]
+    fn recv_release_never_exceeds_opened() {
+        let mut f = RecvFlow::new(4, 4);
+        f.note_released(true);
+        assert_eq!(f.released(true), 0);
+        f.note_peer_opened(true);
+        f.note_released(true);
+        f.note_released(true);
+        assert_eq!(f.released(true), 1);
+    }
+
+    #[test]
+    fn recv_grant_is_due_at_half_the_window_and_carries_released_plus_window() {
+        let mut f = RecvFlow::new(4, 4);
+        for _ in 0..4 {
+            f.note_peer_opened(true);
+        }
+        assert_eq!(f.take_due_grant(true), None, "nothing released yet");
+        f.note_released(true);
+        assert_eq!(f.take_due_grant(true), Some(5));
+        assert_eq!(f.advertised(true), 5);
+        assert_eq!(f.take_due_grant(true), None, "one capsule per change");
+        f.note_released(true);
+        f.note_released(true);
+        assert_eq!(f.take_due_grant(true), Some(7), "always the newest value");
+    }
+
+    #[test]
+    fn recv_grant_waits_until_remaining_credit_is_at_most_half_the_window() {
+        let mut f = RecvFlow::new(4, 4);
+        f.note_peer_opened(true);
+        f.note_released(true);
+        // remaining = 3, 3 * 2 > 4: not due although a bigger limit exists.
+        assert_eq!(f.take_due_grant(true), None);
+        f.note_peer_opened(true);
+        f.note_released(true);
+        // remaining = 2, 2 * 2 <= 4, candidate 6 > 4.
+        assert_eq!(f.take_due_grant(true), Some(6));
+    }
+
+    #[test]
+    fn recv_types_are_independent() {
+        let mut f = RecvFlow::new(2, 2);
+        f.note_peer_opened(true);
+        f.note_peer_opened(true);
+        f.note_released(true);
+        assert_eq!(f.take_due_grant(false), None);
+        assert_eq!(f.take_due_grant(true), Some(3));
+    }
+
+    #[test]
+    fn recv_window_zero_never_grants() {
+        let mut f = RecvFlow::new(0, 0);
+        assert_eq!(f.advertised(true), 0);
+        assert!(!f.note_peer_opened(true));
+        f.note_released(true);
+        assert_eq!(f.take_due_grant(true), None);
+        assert_eq!(f.advertised(true), 0);
+    }
+
+    #[test]
+    fn recv_window_one_grants_after_every_release() {
+        let mut f = RecvFlow::new(1, 1);
+        assert!(f.note_peer_opened(false));
+        assert_eq!(f.take_due_grant(false), None);
+        f.note_released(false);
+        assert_eq!(f.take_due_grant(false), Some(2));
+        assert!(f.note_peer_opened(false));
+        assert!(!f.note_peer_opened(false));
+        f.note_released(false);
+        assert_eq!(f.take_due_grant(false), Some(3));
+    }
+
+    #[test]
+    fn recv_window_two_grants_once_one_stream_is_released() {
+        let mut f = RecvFlow::new(2, 2);
+        f.note_peer_opened(true);
+        f.note_peer_opened(true);
+        f.note_released(true);
+        assert_eq!(f.take_due_grant(true), Some(3));
+        f.note_peer_opened(true);
+        f.note_released(true);
+        assert_eq!(f.take_due_grant(true), Some(4));
+    }
+
+    #[test]
+    fn recv_opening_past_the_limit_does_not_underflow() {
+        let mut f = RecvFlow::new(2, 2);
+        for _ in 0..10 {
+            f.note_peer_opened(true);
+        }
+        assert_eq!(f.opened(true), 10);
+        f.note_released(true);
+        f.note_released(true);
+        assert_eq!(f.take_due_grant(true), Some(4));
+        f.note_released(true);
+        assert_eq!(f.take_due_grant(true), Some(5));
+    }
+
+    #[test]
+    fn recv_large_window_grants_only_when_half_consumed_and_clamps() {
+        let mut f = RecvFlow::new(1 << 59, 4);
+        f.note_peer_opened(true);
+        f.note_released(true);
+        assert_eq!(f.take_due_grant(true), None);
+        let mut f = RecvFlow::new(MAX_STREAMS, 4);
+        f.note_peer_opened(true);
+        f.note_released(true);
+        assert_eq!(f.take_due_grant(true), None, "already at 2^60");
+        assert_eq!(f.advertised(true), MAX_STREAMS);
+    }
+
+    #[test]
+    fn recv_candidate_is_clamped_to_2_pow_60() {
+        let mut f = RecvFlow::new((1 << 60) - 2, 4);
+        // Counters set directly: 2^59 real calls are not an option.
+        f.bidi.opened = (1 << 60) - 3;
+        f.bidi.released = 5;
+        assert_eq!(f.take_due_grant(true), Some(MAX_STREAMS));
+        assert_eq!(f.take_due_grant(true), None);
+        assert_eq!(f.advertised(true), MAX_STREAMS);
     }
 }
