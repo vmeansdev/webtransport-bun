@@ -259,37 +259,24 @@ jobs:
           bun run "test:wasm-server:$BROWSER"
         timeout-minutes: 5
       # Phase-0 evidence for the flow-control work, Safari only; removed when
-      # the feature lands. Each run prints the server's view next to the
-      # browser's verdict.
-      - name: Diagnostic — credit granted by capsules, nothing advertised
+      # the feature lands. The probes have the server open 150 streams and push
+      # 24 MiB, past the 100 streams and 8 MiB Safari announces; the trace
+      # prints any flow-control capsule Safari sends.
+      - name: Diagnostic — credit granted by capsules, with probes
         if: always() && matrix.browser == 'safari'
         env:
           WT_INTEROP_TRACE: "1"
+          WT_INTEROP_PROBES: "1"
           WT_INTEROP_GRANT_CAPSULES: "1"
         run: cd tools/interop && bun run test:wasm-server:safari
-        timeout-minutes: 5
-      - name: Diagnostic — flow-control limits advertised in SETTINGS
+        timeout-minutes: 8
+      - name: Diagnostic — default server, with probes
         if: always() && matrix.browser == 'safari'
         env:
           WT_INTEROP_TRACE: "1"
-          WT_INTEROP_EXTRA_SETTINGS: "0x2b64=100,0x2b65=100,0x2b61=8388608"
+          WT_INTEROP_PROBES: "1"
         run: cd tools/interop && bun run test:wasm-server:safari
-        timeout-minutes: 5
-      - name: Diagnostic — limits advertised and credit granted by capsules
-        if: always() && matrix.browser == 'safari'
-        env:
-          WT_INTEROP_TRACE: "1"
-          WT_INTEROP_GRANT_CAPSULES: "1"
-          WT_INTEROP_EXTRA_SETTINGS: "0x2b64=100,0x2b65=100,0x2b61=8388608"
-        run: cd tools/interop && bun run test:wasm-server:safari
-        timeout-minutes: 5
-      - name: Diagnostic — one session per connection
-        if: always() && matrix.browser == 'safari'
-        env:
-          WT_INTEROP_TRACE: "1"
-          WT_INTEROP_WT_MAX_SESSIONS: "1"
-        run: cd tools/interop && bun run test:wasm-server:safari
-        timeout-minutes: 5
+        timeout-minutes: 8
   wasm-i686:
     # The WASM crate's parser code runs on a 32-bit usize in the browser, so run
     # its whole unit suite on a 32-bit target (debug profile: overflow checks on).
