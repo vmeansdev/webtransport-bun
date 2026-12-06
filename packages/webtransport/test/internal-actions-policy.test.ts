@@ -354,6 +354,21 @@ describe("GitHub Actions release policy", () => {
 		);
 	});
 
+	it("runs the WASM interop specs in WebKit on macOS against the wasm job's package", () => {
+		const job = TEST_WORKFLOW.slice(
+			TEST_WORKFLOW.indexOf("\n  wasm-webkit:"),
+			TEST_WORKFLOW.indexOf("\n  wasm-i686:"),
+		);
+		expect(job).toContain("needs: [wasm]");
+		expect(job).toContain("runs-on: macos-latest");
+		expect(job).toContain("name: wasm-pkg");
+		expect(job).toContain("bun run playwright install webkit");
+		expect(job).toContain(
+			"WASM_INTEROP_BROWSER=webkit bun run playwright test -c playwright.wasm.config.ts",
+		);
+		expect(TEST_WORKFLOW).toContain("path: crates/wasm/pkg/");
+	});
+
 	it("runs the WASM interop specs in Firefox as well as Chromium", () => {
 		expect(TEST_WORKFLOW).toContain(
 			"bun run playwright install --with-deps firefox",

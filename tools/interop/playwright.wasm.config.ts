@@ -6,7 +6,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // One browser per run, chosen by WASM_INTEROP_BROWSER, so a run needs only that
 // browser installed. Chromium is the default and the release-evidence browser.
-const BROWSERS = ["chromium", "firefox"] as const;
+const BROWSERS = ["chromium", "firefox", "webkit"] as const;
 type Browser = (typeof BROWSERS)[number];
 const requested = process.env.WASM_INTEROP_BROWSER ?? "chromium";
 if (!(BROWSERS as readonly string[]).includes(requested)) {
@@ -17,7 +17,8 @@ if (!(BROWSERS as readonly string[]).includes(requested)) {
 const browserName = requested as Browser;
 
 // Chromium needs flags to speak QUIC to a loopback origin with a self-signed
-// certificate. Firefox takes the certificate from serverCertificateHashes alone.
+// certificate. Firefox and WebKit take the certificate from
+// serverCertificateHashes alone.
 const launchOptions =
 	browserName === "chromium"
 		? {

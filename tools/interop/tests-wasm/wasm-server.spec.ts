@@ -6,6 +6,12 @@ import {
 	promiseWithTimeout,
 } from "../browser-helpers.js";
 
+// WebKit implements only `datagrams.createWritable()`; Chromium and Firefox
+// still offer the older `datagrams.writable`. The specs take whichever exists.
+type DatagramsWithCreateWritable = {
+	createWritable(): WritableStream<Uint8Array>;
+};
+
 const HEALTH_URL = "http://127.0.0.1:4436";
 const QUIC_URL = "https://127.0.0.1:4435";
 
@@ -95,7 +101,12 @@ test("datagram echo via native WebTransport -> wasm server", async ({
 				await withTimeout(wt.ready, 5_000, "wasm datagram ready");
 
 				const text = "Datagram echo test!";
-				const writer = wt.datagrams.writable.getWriter();
+				const writer = (
+					wt.datagrams.writable ??
+					(
+						wt.datagrams as unknown as DatagramsWithCreateWritable
+					).createWritable()
+				).getWriter();
 				await writer.write(new TextEncoder().encode(text));
 				writer.releaseLock();
 
@@ -313,7 +324,12 @@ test("server close code and reason reach Chromium from the wasm server", async (
 				serverCertificateHashes: [{ algorithm: "sha-256", value: bin }],
 			});
 			await withTimeout(wt.ready, 5_000, "wasm close ready");
-			const w = wt.datagrams.writable.getWriter();
+			const w = (
+				wt.datagrams.writable ??
+				(
+					wt.datagrams as unknown as DatagramsWithCreateWritable
+				).createWritable()
+			).getWriter();
 			await w.write(new TextEncoder().encode("__WT_CLOSE_4001__"));
 			w.releaseLock();
 			try {
@@ -342,6 +358,7 @@ test("server close code and reason reach Chromium from the wasm server", async (
 
 test("stream reset code round-trips from the wasm server through the remap", async ({
 	page,
+	browserName,
 }) => {
 	await page.goto(HEALTH_URL);
 	const hashBase64 = await fetchCertHash();
@@ -380,7 +397,12 @@ test("stream reset code round-trips from the wasm server through the remap", asy
 			await withTimeout(wt.ready, 5_000, "wasm reset ready");
 
 			const incoming = wt.incomingUnidirectionalStreams.getReader();
-			const w = wt.datagrams.writable.getWriter();
+			const w = (
+				wt.datagrams.writable ??
+				(
+					wt.datagrams as unknown as DatagramsWithCreateWritable
+				).createWritable()
+			).getWriter();
 			await w.write(new TextEncoder().encode(`__WT_RESET_${code}__`));
 
 			const { value: stream } = await readWithTimeout(
@@ -416,5 +438,10 @@ test("stream reset code round-trips from the wasm server through the remap", asy
 	);
 
 	expect(result?.errorName).toBe("WebTransportError");
-	expect(result?.streamErrorCode).toBe(RESET_CODE);
+	// WebKit 27.2 reports 0 for a reset that Chromium and Firefox read as the
+	// code sent, against both servers. Pinned here so an engine that starts
+	// reporting the code shows up when Playwright is next upgraded.
+	expect(result?.streamErrorCode).toBe(
+		browserName === "webkit" ? 0 : RESET_CODE,
+	);
 });
