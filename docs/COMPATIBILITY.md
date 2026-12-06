@@ -122,6 +122,10 @@ Constraints that apply regardless of environment:
   facade parity (`wasm-facade-parity`) so W3C-shaped options converge with the
   native surface where feasible — see `docs/PARITY_MATRIX.md` and
   `docs/WASM_PROTOCOL_SCOPE.md`.
+- **Browsers as clients of the wasm server:** CI runs the same checks in
+  Chromium, Firefox, Playwright's WebKit, and the Safari and Firefox installed
+  on the macOS runner (`tools/interop/WASM_INTEROP.md`). Only the Chromium run
+  is release evidence.
 - **Protocol bar:** dynamic QPACK, multi-session, and 0-RTT are coupled 1.0
   requirements (`wasm-dynamic-qpack`, `wasm-multi-session`, `wasm-0rtt`). All
   three are implemented; their release claims are **pending** in

@@ -69,10 +69,34 @@ These are **1.0 requirements**, not permanent product omissions. Treat
   `cert::generate_ca_signed`, gated behind `dev-insecure` exactly like the
   accept-any client verifier, so no shipped artifact can mint a CA.
 
+## WebTransport session flow control
+
+Hand-rolled, in `crates/wasm/src/flow_control.rs` and `endpoint.rs`, and
+shaped by what browsers do rather than by one draft:
+
+- **Granted by capsule, never advertised.** When a session is established and
+  `wtMaxSessions > 1`, the engine writes `WT_MAX_STREAMS` (bidirectional and
+  unidirectional, 2^60) and `WT_MAX_DATA` (2^62-1) on its CONNECT stream.
+  Safari on macOS 26 runs flow control with zero initial credit whenever the
+  server allows more than one session, and opens no stream until it gets
+  these. Safari (26 and 27) closes the connection if the server advertises
+  any `SETTINGS_WT_INITIAL_MAX_*`, so the engine sends none. Chromium and
+  Firefox ignore the capsules.
+- **Peer limits honoured per dimension.** A dimension is unlimited until the
+  peer sends a capsule for it. Safari sends stream credit but no data credit,
+  and enforces none of the limits in its own SETTINGS, so limiting by those
+  SETTINGS would stall a transfer at 8 MiB. The exception is a peer that
+  announces more than one session on the draft-13 codepoint (0x14e9cd29): its
+  initial SETTINGS limits apply from the start.
+- **Not implemented:** a receive-side window (the grants are the maximum; a
+  replenished stream window is planned), `WT_*_BLOCKED` capsules from our side,
+  and the draft-17 enabling rule. The data counter over-counts when we reset a
+  stream with unsent bytes, because quinn-proto has no `RESET_STREAM_AT`.
+
 ## Delegated to quinn-proto (transport layer)
 
 - Connection migration, key update, loss recovery, congestion control, ACKs,
-  flow control, retry / stateless reset, and the QUIC idle timeout. These are
+  QUIC flow control, retry / stateless reset, and the QUIC idle timeout. These are
   handled by quinn-proto and inherit its correctness and defaults. Early data
   (0-RTT) is wired here under `enable0Rtt` (`ticket_store.rs`);
   `wasm-0rtt` covers the Rust process-local store path and the JS

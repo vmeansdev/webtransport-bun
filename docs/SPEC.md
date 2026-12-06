@@ -18,7 +18,9 @@ Both backends speak the draft-02/07 wire format, because that is what Chromium
 interoperates with and interop is the bar. Elements of draft-16 are adopted
 **additively, where they are free** — a session close now travels as a
 `WT_CLOSE_SESSION` capsule, drains as `WT_DRAIN_SESSION`, and stream error
-codes go through the §4.4 `WT_APPLICATION_ERROR` mapping. None of that changes
+codes go through the §4.4 `WT_APPLICATION_ERROR` mapping. The wasm backend
+also grants and honours session flow-control credit by capsule
+(`docs/WASM_PROTOCOL_SCOPE.md`), which Safari on macOS 26 requires. None of that changes
 the wire format Chromium sees, and all of it is verified against a real browser
 (`tools/interop/`).
 

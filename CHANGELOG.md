@@ -566,6 +566,19 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Safari on macOS 26 can open streams against the wasm server. The server
+  allows two sessions per connection by default, which makes that Safari run
+  WebTransport session flow control with no initial credit, and the engine
+  never granted any, so `createBidirectionalStream()` and
+  `createUnidirectionalStream()` never resolved. The engine now grants credit
+  by capsule when a session is established and honours the limits a peer
+  sends: `E_LIMIT_EXCEEDED` when a stream limit is reached, the usual
+  backpressure when the data limit is, and `WT_FLOW_CONTROL_ERROR` on the
+  session for a peer that lowers a limit.
+- A wasm client opening a second session honours a session count the server
+  announces only on the draft-13 `SETTINGS_WT_MAX_SESSIONS` codepoint.
+- A second HTTP/3 SETTINGS frame from a wasm peer is ignored instead of
+  replacing the first.
 - A native session reports the peer's close code and reason when the peer
   closes its QUIC connection right behind the close capsule, as Firefox does.
   The connection close could be reported first and the session then ended with

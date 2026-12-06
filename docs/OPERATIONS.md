@@ -45,6 +45,21 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   `wtMaxSessions` for CONNECT storm resistance; do not assume handshake
   rate limits alone throttle Extended CONNECT floods.
 
+- **Session flow control (wasm)**: with `wtMaxSessions > 1` (the default is
+  2) the engine grants each session stream and data credit with
+  `WT_MAX_STREAMS` / `WT_MAX_DATA` capsules as soon as the session is
+  established. It advertises no flow-control SETTINGS: Safari closes the
+  connection when it sees any. The grants are the maximum values, so they
+  never hold a peer back; `maxStreamsPerSession*` and the queued-byte budgets
+  remain the real caps. Capsules the peer sends are honoured per dimension
+  (bidirectional streams, unidirectional streams, data): once the peer has
+  sent a limit for one, opening past it fails with `E_LIMIT_EXCEEDED:
+  WebTransport stream limit reached` and writes past it wait like any closed
+  window (`E_BACKPRESSURE_TIMEOUT` after `backpressureTimeoutMs`). A peer
+  that lowers a limit, or sends one above 2^60, has that session closed with
+  `WT_FLOW_CONTROL_ERROR`; its other sessions stay up. `wtMaxSessions: 1`
+  turns all of this off.
+
 ## Enforced caps
 - Datagram size: maxDatagramSize (must respect negotiated QUIC max)
 - Stream opens: maxStreamsPerSessionBidi, maxStreamsPerSessionUni, maxStreamsGlobal
