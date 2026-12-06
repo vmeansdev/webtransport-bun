@@ -220,13 +220,26 @@ async function runInPage(
 			const want = 450;
 			const wt = await connect("past window");
 			let opened = 0;
+			let reopened = 0;
 			let note = "complete";
+			// Firefox 161 never resolves a createUnidirectionalStream() that had
+			// to wait for QUIC stream credit, even once the credit has arrived:
+			// a second call on the same session then succeeds within
+			// milliseconds. So an open that does not resolve is abandoned and
+			// made again, a bounded number of times, and the count is reported.
+			const open = async (label: string) => {
+				for (let attempt = 0; ; attempt += 1) {
+					try {
+						return await bounded(wt.createUnidirectionalStream(), label, 2_000);
+					} catch (e) {
+						if (attempt === 2) throw e;
+						reopened += 1;
+					}
+				}
+			};
 			try {
 				while (opened < want) {
-					const writable = await bounded(
-						wt.createUnidirectionalStream(),
-						`uni open ${opened + 1}`,
-					);
+					const writable = await open(`uni open ${opened + 1}`);
 					const writer = writable.getWriter();
 					await bounded(
 						writer.write(encode("__WT_NOECHO__")),
@@ -239,7 +252,13 @@ async function runInPage(
 				note = String(e);
 			}
 			wt.close();
-			return { ok: opened === want, got: { opened, want, note } };
+			// Abandoned opens are only expected from Firefox; anywhere else one
+			// would mean the server withheld stream credit.
+			const reopenAllowed = navigator.userAgent.includes("Firefox");
+			return {
+				ok: opened === want && (reopened === 0 || reopenAllowed),
+				got: { opened, want, reopened, note },
+			};
 		},
 
 		// The server may go past the limits Safari announces (100 streams, 8 MiB)

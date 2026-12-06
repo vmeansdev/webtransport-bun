@@ -374,6 +374,7 @@ test("server close code and reason reach Chromium from the wasm server", async (
 
 test("more client streams than the server's session window all open", async ({
 	page,
+	browserName,
 }) => {
 	await page.goto(HEALTH_URL);
 	const hashBase64 = await fetchCertHash();
@@ -401,15 +402,31 @@ test("more client streams than the server's session window all open", async ({
 			});
 			await withTimeout(wt.ready, 5_000, "past window ready");
 			let opened = 0;
+			let reopened = 0;
 			let note = "complete";
+			// Firefox 161 never resolves a createUnidirectionalStream() that had
+			// to wait for QUIC stream credit, even once the credit has arrived;
+			// a second call on the same session succeeds within milliseconds.
+			// An open that does not resolve is abandoned and made again, a
+			// bounded number of times.
+			const open = async (label: string) => {
+				for (let attempt = 0; ; attempt += 1) {
+					try {
+						return await withTimeout(
+							wt.createUnidirectionalStream(),
+							2_000,
+							`${label} open`,
+						);
+					} catch (e) {
+						if (attempt === 2) throw e;
+						reopened += 1;
+					}
+				}
+			};
 			try {
 				while (opened < want) {
 					const label = `past window stream ${opened + 1}`;
-					const writable = await withTimeout(
-						wt.createUnidirectionalStream(),
-						5_000,
-						`${label} open`,
-					);
+					const writable = await open(label);
 					const writer = writable.getWriter();
 					// The marker tells the harness not to echo the stream back.
 					await withTimeout(
@@ -424,12 +441,18 @@ test("more client streams than the server's session window all open", async ({
 				note = (e as Error).message;
 			}
 			wt.close();
-			return { opened, note };
+			return { opened, reopened, note };
 		},
 		{ url: QUIC_URL, h: hashBase64, want: WANT },
 	);
 
-	expect(result).toEqual({ opened: WANT, note: "complete" });
+	// Abandoned opens are only expected from Firefox; anywhere else one would
+	// mean the server withheld stream credit.
+	expect({ opened: result.opened, note: result.note }).toEqual({
+		opened: WANT,
+		note: "complete",
+	});
+	if (browserName !== "firefox") expect(result.reopened).toBe(0);
 });
 
 test("stream reset code round-trips from the wasm server through the remap", async ({
