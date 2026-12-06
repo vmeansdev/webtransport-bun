@@ -258,6 +258,16 @@ jobs:
           bun install --frozen-lockfile
           bun run "test:wasm-server:$BROWSER"
         timeout-minutes: 5
+      - name: Diagnostic — the same checks with one session per connection
+        # Safari on macOS 26 never opens a stream against the default server
+        # (two sessions per connection). This run tells whether that setting is
+        # what holds it back. Remove once the cause is fixed.
+        if: always() && matrix.browser == 'safari'
+        env:
+          WT_INTEROP_TRACE: "1"
+          WT_INTEROP_WT_MAX_SESSIONS: "1"
+        run: cd tools/interop && bun run test:wasm-server:safari
+        timeout-minutes: 5
   wasm-i686:
     # The WASM crate's parser code runs on a 32-bit usize in the browser, so run
     # its whole unit suite on a 32-bit target (debug profile: overflow checks on).

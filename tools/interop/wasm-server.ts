@@ -53,6 +53,11 @@ const { manager, certHashBase64 } = await serveOverUdp(
 		localPort: QUIC_PORT,
 		commonName: "localhost",
 		validityDays: 14,
+		// WT_INTEROP_WT_MAX_SESSIONS overrides the sessions-per-connection
+		// setting the server advertises (default: the engine's own).
+		...(process.env.WT_INTEROP_WT_MAX_SESSIONS
+			? { wtMaxSessions: Number(process.env.WT_INTEROP_WT_MAX_SESSIONS) }
+			: {}),
 		onSession: (session) => {
 			const decoder = new TextDecoder();
 			trace("session opened");
