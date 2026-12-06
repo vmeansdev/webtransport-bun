@@ -195,7 +195,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/iwa.yml",
-					"workflowSha256": "396f20038193cf7361b53c967e3ba007de8929c84bb98ed7970ded8ea0255e88",
+					"workflowSha256": "0204552806ff435428007c293a739bf24d0a807bb56c7f36fd8b69da634510b0",
 					"jobs": [
 						"iwa-interop"
 					],

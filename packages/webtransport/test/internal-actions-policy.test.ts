@@ -94,7 +94,7 @@ function runPolicy(workflow: string, filename = "test.yml") {
 			cargoFuzz: ["0.13.1"],
 			cargoLlvmCov: ["0.8.7"],
 			napiRsCli: ["3.3.0"],
-			playwright: ["1.58.2"],
+			playwright: ["1.65.2"],
 			wbn: ["0.0.9"],
 			wbnSign: ["0.3.1"],
 		}),
