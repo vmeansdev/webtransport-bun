@@ -2119,6 +2119,14 @@ impl ClientBidiStreamHandle {
     }
 
     /// The accept path calls this when the handle leaves the accept queue for JS.
+    /// For a stream the server created: it is not the application's until
+    /// the create call hands it to JS (`mark_delivered`). Dropped before
+    /// that, by a session closing under the call, it was never abandoned.
+    pub(crate) fn pending_delivery(self) -> Self {
+        self.delivered.store(false, Ordering::Release);
+        self
+    }
+
     pub(crate) fn mark_delivered(&self) {
         self.delivered.store(true, Ordering::Release);
     }
@@ -2583,6 +2591,9 @@ pub struct ClientUniSendHandle {
     write_error_slot: Option<WriteErrorSlot>,
     /// See `ClientBidiStreamHandle::finished`.
     finished: AtomicBool,
+    /// False only for a server-created stream the create call has not yet
+    /// handed to JS; see `ClientBidiStreamHandle::pending_delivery`.
+    delivered: AtomicBool,
     released: AtomicBool,
     /// Reaches the slot guard after it moved into a bridge task, so a
     /// finalised handle can still mark the stream abandoned.
@@ -2597,6 +2608,7 @@ impl ClientUniSendHandle {
             budget: None,
             write_error_slot: None,
             finished: AtomicBool::new(false),
+            delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
         }
@@ -2621,15 +2633,23 @@ impl ClientUniSendHandle {
             budget,
             write_error_slot,
             finished: AtomicBool::new(false),
+            delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
             slot_watch: std::sync::OnceLock::new(),
         }
     }
 
     /// Lets the finaliser mark the slot guard, which the write bridge owns.
+    /// The stream starts undelivered: the create call marks it when it hands
+    /// the handle to JS, so one dropped before that is not counted.
     pub fn watching_slot(self, watch: Arc<AtomicBool>) -> Self {
         let _ = self.slot_watch.set(watch);
+        self.delivered.store(false, Ordering::Release);
         self
+    }
+
+    pub(crate) fn mark_delivered(&self) {
+        self.delivered.store(true, Ordering::Release);
     }
 
     fn dispose_resources(&self) {
@@ -2650,7 +2670,10 @@ impl Drop for ClientUniSendHandle {
     fn drop(&mut self) {
         // Never finished, reset or disposed: the write bridge holds the slot
         // until this finaliser closes its channel.
-        if !self.finished.load(Ordering::Acquire) && !self.released.load(Ordering::Acquire) {
+        if self.delivered.load(Ordering::Acquire)
+            && !self.finished.load(Ordering::Acquire)
+            && !self.released.load(Ordering::Acquire)
+        {
             if let Some(watch) = self.slot_watch.get() {
                 watch.store(true, Ordering::Release);
             }
@@ -4455,6 +4478,51 @@ mod tests {
         assert_eq!(abandoned(&slot), 0, "stopped");
     }
 
+    /// A create call that loses its caller (the session closing under it)
+    /// drops the handle before JS ever sees it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_created_stream_dropped_before_delivery_is_not_counted_as_abandoned() {
+        let lb = loopback_pair().await;
+
+        let (send, recv) = lb
+            .server
+            .open_bi()
+            .await
+            .expect("open")
+            .await
+            .expect("bidi");
+        let (slot, guard) = server_slot(true);
+        let handle = ClientBidiStreamHandle::new_deferred_with_budget(
+            recv,
+            send,
+            guard,
+            send_budget(10_000, 1 << 20),
+            BridgeRuntime::Server,
+        )
+        .pending_delivery();
+        drop(handle);
+        slot_released(&slot).await;
+        assert_eq!(abandoned(&slot), 0, "bidi");
+
+        let b = send_budget(10_000, 1 << 20);
+        let send = lb
+            .server
+            .open_uni()
+            .await
+            .expect("open")
+            .await
+            .expect("uni");
+        let (slot, mut guard) = server_slot(false);
+        let watch = guard.abandoned_watch();
+        let (tx, error_slot) =
+            spawn_uni_send_bridge_on(&RUNTIME, send, Some(guard), Some(b.clone()));
+        let handle = ClientUniSendHandle::new_with_budget_and_slot(tx, Some(b), error_slot)
+            .watching_slot(watch);
+        drop(handle);
+        slot_released(&slot).await;
+        assert_eq!(abandoned(&slot), 0, "uni");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_stream_dropped_while_its_read_bridge_runs_is_counted_as_abandoned() {
         let lb = loopback_pair().await;
@@ -4511,6 +4579,7 @@ mod tests {
             let handle =
                 ClientUniSendHandle::new_with_budget_and_slot(tx, Some(b.clone()), error_slot)
                     .watching_slot(watch);
+            handle.mark_delivered();
             if finish {
                 handle.finish().expect("finish");
             }

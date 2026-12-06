@@ -901,8 +901,10 @@ pub(crate) async fn create_bidi_stream_for_session(id: &str) -> Result<ClientBid
         .await
         .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
         .map_err(wt_from_upstream_error);
-    if result.is_ok() {
+    if let Ok(stream) = &result {
         metrics.stream_open_histogram.observe(start.elapsed());
+        // From here the handle is the application's to finish.
+        stream.mark_delivered();
     }
     result
 }
@@ -958,8 +960,10 @@ pub(crate) async fn create_uni_stream_for_session(id: &str) -> Result<ClientUniS
         .await
         .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
         .map_err(wt_from_upstream_error);
-    if result.is_ok() {
+    if let Ok(stream) = &result {
         metrics.stream_open_histogram.observe(start.elapsed());
+        // From here the handle is the application's to finish.
+        stream.mark_delivered();
     }
     result
 }

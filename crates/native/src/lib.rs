@@ -1636,7 +1636,7 @@ pub(crate) fn spawn_wtransport_server(
                                                                 Ok(crate::client_stream::ClientBidiStreamHandle::new_deferred_with_budget(
                                                                     recv, send, guard, budget,
                                                                     crate::client_stream::BridgeRuntime::Server,
-                                                                ))
+                                                                ).pending_delivery())
                                                             }
                                                             Err(e) => {
                                                                 Err(stream_opening_error_message(&e))
