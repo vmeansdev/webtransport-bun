@@ -4,7 +4,10 @@
 //! It owns a dedicated Tokio runtime thread and communicates
 //! with JS via bounded channels + ThreadsafeFunction.
 
-use crate::error::from_upstream_error as wt_from_upstream_error;
+use crate::error::{
+    connection_error_message, from_upstream_error as wt_from_upstream_error,
+    stream_opening_error_message,
+};
 use napi_derive::napi;
 
 /// Route this dylib's Rust allocations through mimalloc. The macOS system
@@ -857,6 +860,10 @@ pub(crate) fn spawn_wtransport_server(
     use std::sync::atomic::Ordering;
     use wtransport::{Endpoint, ServerConfig, VarInt};
 
+    if let Some(tx) = &log_tx {
+        metrics.set_abandoned_stream_log(tx);
+    }
+
     RATE_LIMIT_CLEANUP_ONCE.call_once(|| {
         RUNTIME.spawn(async {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
@@ -904,10 +911,10 @@ pub(crate) fn spawn_wtransport_server(
                 .unwrap_or(wtransport::quinn::VarInt::MAX)
             };
             transport.max_concurrent_bidi_streams(clamp_varint(
-                limits.max_streams_per_session_bidi.saturating_add(16),
+                crate::limits::quinn_stream_cap(limits.max_streams_per_session_bidi),
             ));
             transport.max_concurrent_uni_streams(clamp_varint(
-                limits.max_streams_per_session_uni.saturating_add(16),
+                crate::limits::quinn_stream_cap(limits.max_streams_per_session_uni),
             ));
             memory_policy.apply_flow_control(&mut transport);
             memory_policy.apply_datagram_buffers(&mut transport);
@@ -1404,19 +1411,12 @@ pub(crate) fn spawn_wtransport_server(
                                                                 let _ = send.reset(0);
                                                                 continue;
                                                             }
-                                                            if m_bidi.streams_active.load(Ordering::Relaxed) >= lim_bidi.max_streams_global {
-                                                                m_bidi.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                                                                let _ = send.reset(0);
-                                                                continue;
-                                                            }
-                                                            if sm_bidi.streams_bidi_active.load(Ordering::Relaxed) >= lim_bidi.max_streams_per_session_bidi {
+                                                            if !m_bidi.try_admit_stream_with_session(&sm_bidi.streams_bidi_active, lim_bidi.max_streams_global, lim_bidi.max_streams_per_session_bidi) {
                                                                 m_bidi.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
                                                                 let _ = send.reset(0);
                                                                 continue;
                                                             }
                                                             if bidi_discard.is_enabled() {
-                                                                m_bidi.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                                sm_bidi.streams_bidi_active.fetch_add(1, Ordering::Relaxed);
                                                                 let guard = crate::client_stream::StreamGuard::server(
                                                                     Arc::clone(&m_bidi),
                                                                     Arc::clone(&sm_bidi),
@@ -1450,8 +1450,6 @@ pub(crate) fn spawn_wtransport_server(
                                                                 );
                                                                 continue;
                                                             }
-                                                            m_bidi.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                            sm_bidi.streams_bidi_active.fetch_add(1, Ordering::Relaxed);
                                                             let guard = crate::client_stream::StreamGuard::server(
                                                                 Arc::clone(&m_bidi),
                                                                 Arc::clone(&sm_bidi),
@@ -1516,19 +1514,12 @@ pub(crate) fn spawn_wtransport_server(
                                                                 recv.stop(0);
                                                                 continue;
                                                             }
-                                                            if m_uni.streams_active.load(Ordering::Relaxed) >= lim_uni.max_streams_global {
-                                                                m_uni.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                                                                recv.stop(0);
-                                                                continue;
-                                                            }
-                                                            if sm_uni.streams_uni_active.load(Ordering::Relaxed) >= lim_uni.max_streams_per_session_uni {
+                                                            if !m_uni.try_admit_stream_with_session(&sm_uni.streams_uni_active, lim_uni.max_streams_global, lim_uni.max_streams_per_session_uni) {
                                                                 m_uni.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
                                                                 recv.stop(0);
                                                                 continue;
                                                             }
                                                             if uni_discard.is_enabled() {
-                                                                m_uni.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                                sm_uni.streams_uni_active.fetch_add(1, Ordering::Relaxed);
                                                                 let guard = crate::client_stream::StreamGuard::server(
                                                                     Arc::clone(&m_uni),
                                                                     Arc::clone(&sm_uni),
@@ -1561,8 +1552,6 @@ pub(crate) fn spawn_wtransport_server(
                                                                 );
                                                                 continue;
                                                             }
-                                                            m_uni.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                            sm_uni.streams_uni_active.fetch_add(1, Ordering::Relaxed);
                                                             let guard = crate::client_stream::StreamGuard::server(
                                                                 Arc::clone(&m_uni),
                                                                 Arc::clone(&sm_uni),
@@ -1612,31 +1601,24 @@ pub(crate) fn spawn_wtransport_server(
                                             async move {
                                                 let mut rx = create_bi_rx;
                                                 while let Some(resp_tx) = rx.recv().await {
-                                                    if m_create_bi.streams_active.load(Ordering::Relaxed) >= lim_create_bi.max_streams_global {
+                                                    if !m_create_bi.try_admit_stream_with_session(&sm_create_bi.streams_bidi_active, lim_create_bi.max_streams_global, lim_create_bi.max_streams_per_session_bidi) {
                                                         m_create_bi.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
                                                         if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
                                                             report_channel_failure("create_bidi response");
                                                         }
                                                         continue;
                                                     }
-                                                    if sm_create_bi.streams_bidi_active.load(Ordering::Relaxed) >= lim_create_bi.max_streams_per_session_bidi {
-                                                        m_create_bi.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                                                        if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
-                                                            report_channel_failure("create_bidi response");
-                                                        }
-                                                        continue;
-                                                    }
+                                                    // The guard owns the reservation from here on, so any
+                                                    // failure, close or abort during the awaits releases it.
+                                                    let guard = crate::client_stream::StreamGuard::server(
+                                                        Arc::clone(&m_create_bi),
+                                                        Arc::clone(&sm_create_bi),
+                                                        true,
+                                                        stream_capacity_notify_create_bi.clone(),
+                                                    );
                                                     let r = match conn_create_bi.open_bi().await {
                                                         Ok(opening) => match opening.await {
                                                             Ok((send, recv)) => {
-                                                                m_create_bi.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                                sm_create_bi.streams_bidi_active.fetch_add(1, Ordering::Relaxed);
-                                                                let guard = crate::client_stream::StreamGuard::server(
-                                                                    Arc::clone(&m_create_bi),
-                                                                    Arc::clone(&sm_create_bi),
-                                                                    true,
-                                                                    stream_capacity_notify_create_bi.clone(),
-                                                                );
                                                                 let stream_queued = Arc::new(AtomicU64::new(0));
                                                                 let budget = crate::client_stream::StreamBudget {
                                                                     server_metrics: Arc::clone(&m_create_bi),
@@ -1654,14 +1636,14 @@ pub(crate) fn spawn_wtransport_server(
                                                                 Ok(crate::client_stream::ClientBidiStreamHandle::new_deferred_with_budget(
                                                                     recv, send, guard, budget,
                                                                     crate::client_stream::BridgeRuntime::Server,
-                                                                ))
+                                                                ).pending_delivery())
                                                             }
                                                             Err(e) => {
-                                                                Err(wt_from_upstream_error(e.to_string()).to_string())
+                                                                Err(stream_opening_error_message(&e))
                                                             }
                                                         },
                                                         Err(e) => {
-                                                            Err(wt_from_upstream_error(e.to_string()).to_string())
+                                                            Err(connection_error_message(&e))
                                                         }
                                                     };
                                                     if resp_tx.send(r).is_err() {
@@ -1684,32 +1666,23 @@ pub(crate) fn spawn_wtransport_server(
                                             async move {
                                                 let mut rx = create_uni_rx;
                                                 while let Some(resp_tx) = rx.recv().await {
-                                                    if m_create_uni.streams_active.load(Ordering::Relaxed) >= lim_create_uni.max_streams_global {
+                                                    if !m_create_uni.try_admit_stream_with_session(&sm_create_uni.streams_uni_active, lim_create_uni.max_streams_global, lim_create_uni.max_streams_per_session_uni) {
                                                         m_create_uni.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
                                                         if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
                                                             report_channel_failure("create_uni response");
                                                         }
                                                         continue;
                                                     }
-                                                    if sm_create_uni.streams_uni_active.load(Ordering::Relaxed) >= lim_create_uni.max_streams_per_session_uni {
-                                                        m_create_uni.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                                                        if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
-                                                            report_channel_failure("create_uni response");
-                                                        }
-                                                        continue;
-                                                    }
+                                                    let guard = crate::client_stream::StreamGuard::server(
+                                                        Arc::clone(&m_create_uni),
+                                                        Arc::clone(&sm_create_uni),
+                                                        false,
+                                                        stream_capacity_notify_create_uni.clone(),
+                                                    );
                                                     match conn_create_uni.open_uni().await {
                                                         Ok(opening) => {
                                                             match opening.await {
                                                                 Ok(send) => {
-                                                                    m_create_uni.streams_active.fetch_add(1, Ordering::Relaxed);
-                                                                    sm_create_uni.streams_uni_active.fetch_add(1, Ordering::Relaxed);
-                                                                    let guard = crate::client_stream::StreamGuard::server(
-                                                                        Arc::clone(&m_create_uni),
-                                                                        Arc::clone(&sm_create_uni),
-                                                                        false,
-                                                                        stream_capacity_notify_create_uni.clone(),
-                                                                    );
                                                                     let stream_queued = Arc::new(AtomicU64::new(0));
                                                                     let budget = crate::client_stream::StreamBudget {
                                                                         server_metrics: Arc::clone(&m_create_uni),
@@ -1722,8 +1695,10 @@ pub(crate) fn spawn_wtransport_server(
                                                                         direction: crate::client_stream::BudgetDirection::Receive,
                                                                         backpressure_timeout_ms: lim_create_uni.backpressure_timeout_ms,
                                                                     };
+                                                                    let mut guard = guard;
+                                                                    let slot_watch = guard.abandoned_watch();
                                                                     let (write_tx, write_err_slot) = crate::client_stream::spawn_uni_send_bridge(send, Some(guard), Some(budget.clone()));
-                                                                    let handle = crate::client_stream::ClientUniSendHandle::new_with_budget_and_slot(write_tx, Some(budget), write_err_slot);
+                                                                    let handle = crate::client_stream::ClientUniSendHandle::new_with_budget_and_slot(write_tx, Some(budget), write_err_slot).watching_slot(slot_watch);
                                                                     if resp_tx.send(Ok(handle)).is_err() {
                                                                         report_channel_failure("create_uni response");
                                                                     }
@@ -1731,7 +1706,7 @@ pub(crate) fn spawn_wtransport_server(
                                                                 Err(e) => {
                                                                     if resp_tx
                                                                         .send(Err(
-                                                                            wt_from_upstream_error(e.to_string()).to_string(),
+                                                                            stream_opening_error_message(&e),
                                                                         ))
                                                                         .is_err()
                                                                     {
@@ -1742,7 +1717,7 @@ pub(crate) fn spawn_wtransport_server(
                                                         }
                                                         Err(e) => {
                                                             if resp_tx
-                                                                .send(Err(wt_from_upstream_error(e.to_string()).to_string()))
+                                                                .send(Err(connection_error_message(&e)))
                                                                 .is_err()
                                                             {
                                                                 report_channel_failure("create_uni response");
@@ -1909,6 +1884,17 @@ pub(crate) fn spawn_wtransport_server(
                                                                 }
                                                             }
                                                             }
+                                                            // Permit first: a full channel must never leave bytes reserved,
+                                                            // and awaiting it would keep this task (and the session's
+                                                            // counters) alive after the peer closes.
+                                                            let permit = match crate::session::reserve_datagram_permit(&dgram_tx) {
+                                                                crate::session::DatagramPermit::Queued(permit) => permit,
+                                                                crate::session::DatagramPermit::Dropped => {
+                                                                    m_dgram.record_datagram_drop(crate::server_metrics::DatagramDropReason::QueueSession);
+                                                                    continue;
+                                                                }
+                                                                crate::session::DatagramPermit::Closed => break,
+                                                            };
                                                             let sz = dgram.len() as u64;
                                                             match m_dgram.try_reserve_queued_bytes_with_session(
                                                                 &sm_dgram.queued_bytes,
@@ -1933,11 +1919,7 @@ pub(crate) fn spawn_wtransport_server(
                                                                 sz,
                                                             );
                                                             let slot = reservation.into_transport_slot(dgram);
-                                                            // On send failure the slot is dropped here, releasing
-                                                            // its reservation via Drop — no manual release needed.
-                                                            if dgram_tx.send(slot).await.is_err() {
-                                                                break;
-                                                            }
+                                                            permit.send(slot);
                                                         }
                                                         close_err = conn_dgram.closed() => {
                                                             let (close_code, close_reason) =

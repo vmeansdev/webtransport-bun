@@ -73,6 +73,21 @@ function withDeadline(
 	]).finally(() => clearTimeout(timer));
 }
 
+// Bounded read for request/response waits. Rejects with a descriptive error
+// instead of waiting on a peer that never answers; the timer is always cleared.
+function readWithTimeout(reader, ms, label) {
+	let timer;
+	return Promise.race([
+		reader.read(),
+		new Promise((_, reject) => {
+			timer = setTimeout(
+				() => reject(new Error(`${label} timed out after ${ms}ms`)),
+				ms,
+			);
+		}),
+	]).finally(() => clearTimeout(timer));
+}
+
 function sleep(ms) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -92,13 +107,21 @@ function concat(chunks) {
 	return payload;
 }
 
-/** Drain a readable to completion and return the concatenated bytes. */
-async function readAll(readable) {
+/**
+ * Drain a readable to completion and return the concatenated bytes. Request
+ * callers pass `readTimeoutMs` so every read is bounded; the server-side uni
+ * collector omits it because it waits on a peer for the life of the session.
+ */
+async function readAll(readable, readTimeoutMs = undefined, label = "read") {
 	const reader = readable.getReader();
 	const chunks = [];
 	try {
 		for (;;) {
-			const { done, value } = await reader.read();
+			// bounded-wait: open-ended — only the server-side uni collector omits the timeout, as it waits on a peer for the life of the session
+			const { done, value } =
+				readTimeoutMs === undefined
+					? await reader.read()
+					: await readWithTimeout(reader, readTimeoutMs, label);
 			if (done) break;
 			if (value && value.length > 0) chunks.push(value);
 		}
@@ -141,6 +164,7 @@ function validateExecutionIdentity() {
 }
 
 async function serveDatagrams(session) {
+	// bounded-wait: open-ended — server echo loop runs for the life of the session; a per-read timeout would stop serving after an idle period
 	for await (const data of session.incomingDatagrams()) {
 		if (decoder.decode(data) === "__IWA_PEER_CLOSE__") {
 			session.close({ code: PEER_CLOSE_CODE, reason: "iwa-peer-close" });
@@ -159,6 +183,7 @@ async function serveBidiStream({ readable, writable }) {
 	let control = null;
 	try {
 		for (;;) {
+			// bounded-wait: open-ended — echoes a peer stream until the peer finishes it; the peer decides when to send, so no read deadline applies
 			const { done, value } = await reader.read();
 			if (done) break;
 			if (!value || value.length === 0) continue;
@@ -188,6 +213,7 @@ async function serveBidiStream({ readable, writable }) {
 async function serveBidiStreams(session) {
 	const reader = session.incomingBidirectionalStreams.getReader();
 	for (;;) {
+		// bounded-wait: open-ended — accept loop waits for peer-opened streams while the session lives; a timeout would stop accepting after idle
 		const { done, value } = await reader.read();
 		if (done) return;
 		if (!value) continue;
@@ -202,6 +228,7 @@ async function serveBidiStreams(session) {
 async function serveUniStreams(session) {
 	const reader = session.incomingUnidirectionalStreams.getReader();
 	for (;;) {
+		// bounded-wait: open-ended — accept loop waits for peer-opened streams while the session lives; a timeout would stop accepting after idle
 		const { done, value } = await reader.read();
 		if (done) return;
 		if (!value) continue;
@@ -262,6 +289,7 @@ function createClient(session) {
 	void (async () => {
 		const reader = transport.incomingUnidirectionalStreams.getReader();
 		for (;;) {
+			// bounded-wait: open-ended — pump delivers peer uni streams for the life of the session; consumers bound their own wait via nextIncomingUni
 			const { done, value } = await reader.read();
 			if (done) return;
 			if (!value) continue;
@@ -318,7 +346,11 @@ async function openClient(port, certHashBase64) {
 async function datagramRoundTrip(client, payload) {
 	const { reader, writer } = client.datagrams();
 	await writer.write(encoder.encode(payload));
-	const { value } = await withDeadline(reader.read(), "IWA datagram echo");
+	const { value } = await readWithTimeout(
+		reader,
+		STEP_TIMEOUT_MS,
+		"IWA datagram echo",
+	);
 	const echoed = decoder.decode(value);
 	assert(echoed === payload, `datagram mismatch: ${echoed}`);
 	return echoed;
@@ -328,7 +360,10 @@ async function bidiRoundTrip(client, payload) {
 	const stream = await client.transport.createBidirectionalStream();
 	await writeAndClose(stream.writable, encoder.encode(payload));
 	const echoed = decoder.decode(
-		await withDeadline(readAll(stream.readable), "IWA bidi echo"),
+		await withDeadline(
+			readAll(stream.readable, STEP_TIMEOUT_MS, "IWA bidi echo"),
+			"IWA bidi echo",
+		),
 	);
 	assert(echoed === payload, `bidi mismatch: ${echoed}`);
 	return echoed;
@@ -342,7 +377,10 @@ async function uniRoundTrip(client, payload) {
 		"IWA incoming uni stream",
 	);
 	const echoed = decoder.decode(
-		await withDeadline(readAll(incoming), "IWA uni echo"),
+		await withDeadline(
+			readAll(incoming, STEP_TIMEOUT_MS, "IWA uni echo"),
+			"IWA uni echo",
+		),
 	);
 	assert(echoed === payload, `uni mismatch: ${echoed}`);
 	return echoed;
@@ -361,7 +399,11 @@ async function resetRoundTrip(client) {
 	await writer.write(encoder.encode("__IWA_RESET__"));
 	writer.releaseLock();
 	const error = await withDeadline(
-		readAll(stream.readable).then(
+		readAll(
+			stream.readable,
+			STEP_TIMEOUT_MS,
+			"IWA RESET_STREAM propagation",
+		).then(
 			() => new Error("readable completed instead of being reset"),
 			(err) => err,
 		),

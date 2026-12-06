@@ -14,7 +14,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { E_INTERNAL, WebTransportError, createServer } from "../src/index.js";
 import { __TESTING__ } from "../src/internal.js";
-import { nextWithTimeout, withHarness } from "./helpers/harness.js";
+import {
+	forEachWithTimeout,
+	nextWithTimeout,
+	withHarness,
+} from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
 import { fileURLToPath } from "node:url";
 
@@ -403,7 +407,9 @@ describe("shared incoming-datagram generator", () => {
 			64,
 			passthrough,
 		);
-		await expect(gen.next()).rejects.toBeInstanceOf(WebTransportError);
+		await expect(
+			nextWithTimeout(gen, 2000, "pull with an unsupported batch handle"),
+		).rejects.toBeInstanceOf(WebTransportError);
 		expect(legacyCalls).toBe(0);
 	});
 
@@ -424,7 +430,9 @@ describe("shared incoming-datagram generator", () => {
 			passthrough,
 		);
 		const seen: number[] = [];
-		for await (const d of gen) seen.push(d[0]!);
+		await forEachWithTimeout(gen, 2000, "legacy-only pull", (d) => {
+			seen.push(d[0]!);
+		});
 		expect(seen).toEqual([1, 2]);
 		expect(batchCalls).toBe(0);
 	});
@@ -438,10 +446,10 @@ describe("shared incoming-datagram generator", () => {
 		const gen = iterate(handle, never, 7, passthrough);
 		const seen: number[] = [];
 		const callsAtYield: number[] = [];
-		for await (const d of gen) {
+		await forEachWithTimeout(gen, 2000, "batched pull", (d) => {
 			seen.push(d[0]!);
 			callsAtYield.push(calls.length);
-		}
+		});
 		expect(seen).toEqual([1, 2, 3, 4]);
 		expect(calls).toEqual([7, 7, 7]);
 		// One read call covers items 1..3; the second is only issued after the
@@ -454,7 +462,9 @@ describe("shared incoming-datagram generator", () => {
 			const { handle } = scriptedHandle([[new Uint8Array([9])], terminal]);
 			const gen = iterate(handle, never, 64, passthrough);
 			const seen: number[] = [];
-			for await (const d of gen) seen.push(d[0]!);
+			await forEachWithTimeout(gen, 2000, "pull to EOF", (d) => {
+				seen.push(d[0]!);
+			});
 			expect(seen).toEqual([9]);
 		}
 	});
@@ -487,7 +497,9 @@ describe("shared incoming-datagram generator", () => {
 			64,
 			() => marker,
 		);
-		await expect(gen.next()).rejects.toBe(marker);
+		await expect(
+			nextWithTimeout(gen, 2000, "pull with a failing batch read"),
+		).rejects.toBe(marker);
 	});
 
 	it("ends the iteration on a session-close batch failure instead of throwing", async () => {
@@ -608,10 +620,15 @@ describe("live batched delivery over a real session", () => {
 					port,
 					tls: { certPem: "", keyPem: "" },
 					onSession: async (s) => {
-						for await (const d of s.incomingDatagrams()) {
-							received.push(new Uint8Array(d));
-							await s.sendDatagram(d);
-						}
+						await forEachWithTimeout(
+							s.incomingDatagrams(),
+							15_000,
+							"server incoming datagram",
+							async (d) => {
+								received.push(new Uint8Array(d));
+								await s.sendDatagram(d);
+							},
+						);
 					},
 				}),
 			);

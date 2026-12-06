@@ -232,7 +232,7 @@ try {
 		browserChannel: browserChannel ?? "playwright-chromium",
 		browserExecutable: browserExecutable ?? null,
 		localNetworkPermission: "pregranted-for-automated-proof",
-		playwrightVersion: process.env.WT_PLAYWRIGHT_VERSION ?? "1.58.2",
+		playwrightVersion: process.env.WT_PLAYWRIGHT_VERSION ?? "1.65.2",
 	};
 	assert(
 		typeof evidence.sourceCommit === "string" &&

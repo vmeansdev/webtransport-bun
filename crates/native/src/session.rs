@@ -22,6 +22,29 @@ pub(crate) struct StreamCapacityView {
     pub notify: Arc<Notify>,
 }
 
+/// Outcome of asking the JS-facing datagram channel for room.
+pub(crate) enum DatagramPermit<'a, T> {
+    /// A slot is reserved; sending through the permit cannot block or fail.
+    Queued(tokio::sync::mpsc::Permit<'a, T>),
+    /// The channel is full: the datagram must be dropped, never awaited on.
+    Dropped,
+    /// The receiving side is gone: the forwarder should stop.
+    Closed,
+}
+
+/// Takes a channel slot without waiting. A forwarder that awaited a full
+/// channel would outlive its connection whenever the app never reads
+/// datagrams, so overflow is dropped instead (SPEC "Incoming datagram delivery").
+pub(crate) fn reserve_datagram_permit<T>(
+    tx: &tokio::sync::mpsc::Sender<T>,
+) -> DatagramPermit<'_, T> {
+    match tx.try_reserve() {
+        Ok(permit) => DatagramPermit::Queued(permit),
+        Err(tokio::sync::mpsc::error::TrySendError::Full(())) => DatagramPermit::Dropped,
+        Err(tokio::sync::mpsc::error::TrySendError::Closed(())) => DatagramPermit::Closed,
+    }
+}
+
 /// Pure capacity predicate used by stream-open waiters.
 #[cfg(test)]
 pub(crate) fn stream_kind_has_capacity(
@@ -120,6 +143,7 @@ pub(crate) fn session_metrics_snapshot_from(
             streams_active: sm.streams_active() as u32,
             queued_bytes: (sm.queued_bytes.load(Ordering::Relaxed)
                 + sm.queued_bytes_send.load(Ordering::Relaxed)) as f64,
+            streams_abandoned: Some(sm.streams_abandoned.load(Ordering::Relaxed) as f64),
         }
     } else {
         crate::metrics::SessionMetricsSnapshot {
@@ -127,6 +151,7 @@ pub(crate) fn session_metrics_snapshot_from(
             datagrams_out: 0.0,
             streams_active: 0,
             queued_bytes: 0.0,
+            streams_abandoned: Some(0.0),
         }
     }
 }
@@ -878,8 +903,10 @@ pub(crate) async fn create_bidi_stream_for_session(id: &str) -> Result<ClientBid
         .await
         .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
         .map_err(wt_from_upstream_error);
-    if result.is_ok() {
+    if let Ok(stream) = &result {
         metrics.stream_open_histogram.observe(start.elapsed());
+        // From here the handle is the application's to finish.
+        stream.mark_delivered();
     }
     result
 }
@@ -901,7 +928,10 @@ pub(crate) async fn accept_bidi_stream_for_session(
             return Ok(None);
         }
         tokio::select! {
-            value = rx.recv() => return Ok(value.map(|stream| *stream)),
+            value = rx.recv() => return Ok(value.map(|stream| {
+                stream.mark_delivered();
+                *stream
+            })),
             _ = lifecycle_notify.notified() => {}
         }
     }
@@ -932,8 +962,10 @@ pub(crate) async fn create_uni_stream_for_session(id: &str) -> Result<ClientUniS
         .await
         .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
         .map_err(wt_from_upstream_error);
-    if result.is_ok() {
+    if let Ok(stream) = &result {
         metrics.stream_open_histogram.observe(start.elapsed());
+        // From here the handle is the application's to finish.
+        stream.mark_delivered();
     }
     result
 }
@@ -953,7 +985,10 @@ pub(crate) async fn accept_uni_stream_for_session(id: &str) -> Result<Option<Cli
             return Ok(None);
         }
         tokio::select! {
-            value = rx.recv() => return Ok(value.map(|stream| *stream)),
+            value = rx.recv() => return Ok(value.map(|stream| {
+                stream.mark_delivered();
+                *stream
+            })),
             _ = lifecycle_notify.notified() => {}
         }
     }
@@ -2685,5 +2720,35 @@ mod tests {
         session_registry::remove(&legacy_id);
         session_registry::remove(&batch_id);
         session_registry::close_session(&session.id, 0, "done");
+    }
+
+    #[test]
+    fn datagram_permit_queues_while_room_remains() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<u8>(1);
+        match reserve_datagram_permit(&tx) {
+            DatagramPermit::Queued(permit) => permit.send(7),
+            _ => panic!("an empty channel must hand out a permit"),
+        }
+        assert_eq!(rx.try_recv().ok(), Some(7));
+    }
+
+    #[test]
+    fn datagram_permit_drops_when_channel_full() {
+        let (tx, _rx) = tokio::sync::mpsc::channel::<u8>(1);
+        tx.try_send(1).expect("fill");
+        assert!(matches!(
+            reserve_datagram_permit(&tx),
+            DatagramPermit::Dropped
+        ));
+    }
+
+    #[test]
+    fn datagram_permit_reports_closed_receiver() {
+        let (tx, rx) = tokio::sync::mpsc::channel::<u8>(1);
+        drop(rx);
+        assert!(matches!(
+            reserve_datagram_permit(&tx),
+            DatagramPermit::Closed
+        ));
     }
 }

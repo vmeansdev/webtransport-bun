@@ -18,6 +18,7 @@ import {
 import { SinkReader, type SinkRecord } from "../src/sink-reader.js";
 import { FrameCutter, RingWriter } from "../src/sink-ring-writer.js";
 import { openWasmReadSink, type WasmSinkStream } from "../src/wasm-sink.js";
+import { nextWithTimeout } from "./helpers/harness.js";
 
 /** Byte-exact dump pinned by stream_sink.rs golden_vector_layout_v1. */
 const GOLDEN_HEX =
@@ -77,9 +78,18 @@ async function drainUntilEnded(
 	const deadline = Date.now() + deadlineMs;
 	while (reader.state === "active" && Date.now() < deadline) {
 		// waitAsync path: this test shares the producer's thread.
-		for await (const record of reader) {
-			records.push(record);
-			break;
+		const iter = reader[Symbol.asyncIterator]();
+		try {
+			const next = await nextWithTimeout(
+				iter,
+				Math.max(1, deadline - Date.now()),
+				"sink wasm drainUntilEnded record",
+			);
+			if (!next.done) {
+				records.push(next.value);
+			}
+		} finally {
+			await iter.return?.();
 		}
 	}
 	return records;

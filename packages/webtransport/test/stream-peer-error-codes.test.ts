@@ -12,6 +12,7 @@ import {
 } from "../src/index.js";
 import { RecvStream } from "../src/streams.js";
 import { type GeneratedCert, generateCertForNames } from "./helpers/certs.js";
+import { readWithTimeout } from "./helpers/harness.js";
 import { openWTWithRetry } from "./helpers/network.js";
 
 // A peer's RESET_STREAM / STOP_SENDING carries an application error code. The
@@ -70,7 +71,7 @@ async function withServer(
 
 async function acceptBidi(session: ServerSession) {
 	const reader = session.incomingBidirectionalStreams.getReader();
-	const next = await within(reader.read(), "server accept bidi");
+	const next = await readWithTimeout(reader, WAIT_MS, "server accept bidi");
 	reader.releaseLock();
 	if (next.done) throw new Error("no incoming bidi stream");
 	return next.value;
@@ -78,11 +79,13 @@ async function acceptBidi(session: ServerSession) {
 
 async function readUntilError(reader: {
 	read(): Promise<{ done: boolean }>;
+	cancel(reason?: unknown): PromiseLike<void>;
+	releaseLock(): void;
 }): Promise<unknown> {
 	const deadline = Date.now() + WAIT_MS;
 	while (Date.now() < deadline) {
 		try {
-			const next = await within(reader.read(), "read until error");
+			const next = await readWithTimeout(reader, WAIT_MS, "read until error");
 			if (next.done) return new Error("clean EOF instead of an error");
 		} catch (err) {
 			return err;
@@ -218,7 +221,7 @@ describe("peer RESET_STREAM code reaches the receiver", () => {
 			async (session) => {
 				const stream = await acceptBidi(session);
 				const reader = stream.readable.getReader();
-				await within(reader.read(), "server first chunk");
+				await readWithTimeout(reader, WAIT_MS, "server first chunk");
 				accepted.resolve();
 				failure.resolve(await readUntilError(reader));
 			},
@@ -250,10 +253,14 @@ describe("peer RESET_STREAM code reaches the receiver", () => {
 		await withServer(
 			async (session) => {
 				const incoming = session.incomingUnidirectionalStreams.getReader();
-				const next = await within(incoming.read(), "server accept uni");
+				const next = await readWithTimeout(
+					incoming,
+					WAIT_MS,
+					"server accept uni",
+				);
 				if (next.done) throw new Error("no incoming uni stream");
 				const reader = next.value.getReader();
-				await within(reader.read(), "server first uni chunk");
+				await readWithTimeout(reader, WAIT_MS, "server first uni chunk");
 				accepted.resolve();
 				failure.resolve(await readUntilError(reader));
 			},
@@ -287,7 +294,7 @@ describe("peer STOP_SENDING code reaches the writer", () => {
 			async (session) => {
 				const stream = await acceptBidi(session);
 				const reader = stream.readable.getReader();
-				await within(reader.read(), "server first chunk");
+				await readWithTimeout(reader, WAIT_MS, "server first chunk");
 				await reader.cancel(44);
 				stopped.resolve();
 			},
@@ -316,7 +323,7 @@ describe("peer STOP_SENDING code reaches the writer", () => {
 			async (session) => {
 				const stream = await acceptBidi(session);
 				const reader = stream.readable.getReader();
-				await within(reader.read(), "server first chunk");
+				await readWithTimeout(reader, WAIT_MS, "server first chunk");
 				await reader.cancel(44);
 				stopped.resolve();
 			},
@@ -347,7 +354,7 @@ describe("peer STOP_SENDING code reaches the writer", () => {
 			async (session) => {
 				const stream = await acceptBidi(session);
 				const reader = stream.readable.getReader();
-				await within(reader.read(), "server first chunk");
+				await readWithTimeout(reader, WAIT_MS, "server first chunk");
 				accepted.resolve();
 				await within(stopped.promise, "client stopped sending");
 				const writer = stream.writable.getWriter();

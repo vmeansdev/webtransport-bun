@@ -197,4 +197,11 @@ export type SessionMetricsSnapshot = {
 	datagramsOut: number;
 	streamsActive: number;
 	queuedBytes: number;
+	/**
+	 * Native only, cumulative. This session's streams whose slot was released
+	 * only when the garbage collector finalised them, because the application
+	 * never read them to the end, stopped them or destroyed them
+	 * (docs/OPERATIONS.md, "Abandoned streams").
+	 */
+	streamsAbandoned?: number;
 };

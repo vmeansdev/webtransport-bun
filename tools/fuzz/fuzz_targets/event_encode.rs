@@ -35,12 +35,17 @@ fuzz_target!(|data: &[u8]| {
             session_id,
             data: payload.clone(),
         },
-        WtEvent::ConnectionClosed { conn, code },
+        WtEvent::ConnectionClosed {
+            conn,
+            code,
+            detail: String::from_utf8_lossy(&payload).into_owned(),
+        },
         WtEvent::SessionClosed {
             conn,
             session_id,
             code,
             reason: String::from_utf8_lossy(&payload).into_owned(),
+            detail: String::from_utf8_lossy(&payload).into_owned(),
         },
         WtEvent::StreamOpened {
             conn,

@@ -33,7 +33,8 @@ export class SendScheduler {
 			};
 			const q = this.#queues.get(policy.groupId) ?? [];
 			q.push(task);
-			q.sort((a, b) => a.sendOrder - b.sendOrder || a.seq - b.seq);
+			// Higher sendOrder is sent first (W3C WebTransport); ties keep enqueue order.
+			q.sort((a, b) => b.sendOrder - a.sendOrder || a.seq - b.seq);
 			this.#queues.set(policy.groupId, q);
 			if (!this.#groupOrder.includes(policy.groupId)) {
 				this.#groupOrder.push(policy.groupId);

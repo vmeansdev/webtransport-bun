@@ -15,7 +15,14 @@ The `metric_owner` label is deliberate:
   The native exporter does **not** emit RSS or event-loop-lag metrics.
 
 Tune thresholds to the deployed queue budget and measured baseline. The sample
-queue threshold is 80% of the default 512 MiB global budget. Validate changes
+queue threshold is 40% of the default 512 MiB global budget (`214748365`
+bytes). `webtransport_queued_bytes_global` sums the stream-receive and
+stream-send counters, each capped at half of `maxQueuedBytesGlobal`, plus
+datagram bytes, so a workload exhausted in one direction reads 50% and an 80%
+threshold would never see it. The rules aggregate `by (server_id)`: pass
+`{ server_id: "..." }` as the labels argument of `metricsToPrometheus()` (label
+names are emitted as given). `docs/OPERATIONS.md` ("Alert rules and paging
+thresholds") carries the same table. Validate changes
 with `promtool check rules ops/prometheus-alerts.yml` before rollout.
 
 <a id="queue-pressure"></a>
@@ -60,6 +67,27 @@ application-owned Prometheus histogram
 `webtransport_service_close_latency_seconds`. When p99 rises, inspect remaining
 session/stream tasks and queue bytes, capture stable error codes, and treat a
 deadline breach as failed cleanup rather than successful close.
+
+<a id="datagram-enqueue-latency"></a>
+## Datagram enqueue latency
+
+See `docs/OPERATIONS.md`, "Runbook: datagram enqueue p99 high". Correlate with
+queue pressure and event-loop lag before touching budgets.
+
+<a id="stream-open-latency"></a>
+## Stream open latency
+
+See `docs/OPERATIONS.md`, "Runbook: stream open p99 high". Check stream caps
+(`maxStreamsPerSessionBidi`/`Uni`) and per-IP stream-open rate limits first.
+
+<a id="limit-exceeded"></a>
+## Limit exceeded
+
+`webtransport_limit_exceeded_total` counts sessions rejected at `maxSessions`,
+`maxHandshakesInFlight` and handshakes that ran out of `handshakeTimeoutMs`. It
+is a transient admission signal from a healthy server; sustained rates mean
+capacity or a handshake wave. Scale out or tune the limits per
+`docs/OPERATIONS.md`, "Runbook: tuning limits safely".
 
 <a id="task-leakage"></a>
 ## Task leakage

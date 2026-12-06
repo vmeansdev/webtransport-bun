@@ -19,7 +19,13 @@ pub enum WtEvent {
         data: Vec<u8>,
     },
     /// The QUIC connection closed (primary CONNECT teardown path).
-    ConnectionClosed { conn: u32, code: u32 },
+    ConnectionClosed {
+        conn: u32,
+        code: u32,
+        /// The local engine's explanation of why it closed the connection
+        /// (an `E_*` diagnostic); empty for a peer-initiated or clean close.
+        detail: String,
+    },
     /// A peer opened a WebTransport stream.
     StreamOpened {
         conn: u32,
@@ -41,12 +47,15 @@ pub enum WtEvent {
     StreamStopped { conn: u32, stream: u32, code: u32 },
     /// A WebTransport session closed; the QUIC connection stays up. `reason` is
     /// the peer's `WT_CLOSE_SESSION` reason (empty when it sent none, or when
-    /// the session ended without a capsule).
+    /// the session ended without a capsule). `detail` is the local engine's
+    /// explanation when it ended the session itself (an `E_*` diagnostic);
+    /// empty when the peer closed it or the local app did.
     SessionClosed {
         conn: u32,
         session_id: u64,
         code: u32,
         reason: String,
+        detail: String,
     },
     /// The peer sent `WT_DRAIN_SESSION`: it intends to close this session soon,
     /// so no new streams or datagrams should be started. Existing transfers
@@ -97,7 +106,11 @@ fn encoded_capacity_hint(event: &WtEvent, host_token: Option<u32>) -> usize {
             add(data.len());
             add(varint_width(host_token.unwrap_or(0) as u64));
         }
-        WtEvent::ConnectionClosed { code, .. } => add(varint_width(*code as u64)),
+        WtEvent::ConnectionClosed { code, detail, .. } => {
+            add(varint_width(*code as u64));
+            add(varint_width(detail.len() as u64));
+            add(detail.len());
+        }
         WtEvent::StreamOpened {
             session_id, stream, ..
         } => {
@@ -120,12 +133,15 @@ fn encoded_capacity_hint(event: &WtEvent, host_token: Option<u32>) -> usize {
             session_id,
             code,
             reason,
+            detail,
             ..
         } => {
             add(varint_width(*session_id));
             add(varint_width(*code as u64));
             add(varint_width(reason.len() as u64));
             add(reason.len());
+            add(varint_width(detail.len() as u64));
+            add(detail.len());
         }
         WtEvent::SessionDraining { session_id, .. } => add(varint_width(*session_id)),
     }
@@ -180,10 +196,12 @@ impl WtEvent {
                 out.extend_from_slice(data);
                 varint::encode(host_token.unwrap_or(0) as u64, &mut out);
             }
-            WtEvent::ConnectionClosed { conn, code } => {
+            WtEvent::ConnectionClosed { conn, code, detail } => {
                 out.push(tag::CLOSED);
                 varint::encode(*conn as u64, &mut out);
                 varint::encode(*code as u64, &mut out);
+                varint::encode(detail.len() as u64, &mut out);
+                out.extend_from_slice(detail.as_bytes());
             }
             WtEvent::StreamOpened {
                 conn,
@@ -228,6 +246,7 @@ impl WtEvent {
                 session_id,
                 code,
                 reason,
+                detail,
             } => {
                 out.push(tag::SESSION_CLOSED);
                 varint::encode(*conn as u64, &mut out);
@@ -235,6 +254,8 @@ impl WtEvent {
                 varint::encode(*code as u64, &mut out);
                 varint::encode(reason.len() as u64, &mut out);
                 out.extend_from_slice(reason.as_bytes());
+                varint::encode(detail.len() as u64, &mut out);
+                out.extend_from_slice(detail.as_bytes());
             }
             WtEvent::SessionDraining { conn, session_id } => {
                 out.push(tag::SESSION_DRAINING);
@@ -296,7 +317,14 @@ mod tests {
             },
             Some(9),
         );
-        roundtrip(WtEvent::ConnectionClosed { conn: 4, code: 42 }, None);
+        roundtrip(
+            WtEvent::ConnectionClosed {
+                conn: 4,
+                code: 42,
+                detail: String::new(),
+            },
+            None,
+        );
         roundtrip(
             WtEvent::StreamOpened {
                 conn: 5,
@@ -337,6 +365,7 @@ mod tests {
                 session_id: 16,
                 code: 0,
                 reason: String::new(),
+                detail: String::new(),
             },
             None,
         );
@@ -346,6 +375,7 @@ mod tests {
                 session_id: 16,
                 code: 42,
                 reason: "bye".to_string(),
+                detail: String::new(),
             },
             None,
         );
@@ -370,6 +400,70 @@ mod tests {
         assert_eq!(conn, 1);
         let (sid, _) = varint::decode(&wire[1 + n1..]).unwrap();
         assert_eq!(sid, 4);
+    }
+
+    fn read_str(wire: &[u8], off: &mut usize) -> String {
+        let (len, n) = varint::decode(&wire[*off..]).unwrap();
+        *off += n;
+        let len = len as usize;
+        let text = std::str::from_utf8(&wire[*off..*off + len]).unwrap();
+        *off += len;
+        text.to_string()
+    }
+
+    #[test]
+    fn closed_wire_appends_detail_after_code() {
+        for detail in [
+            "",
+            "E_LIMIT_EXCEEDED: protocol write backlog",
+            "E_TLS: \u{e9}\u{4e2d}",
+        ] {
+            let wire = WtEvent::ConnectionClosed {
+                conn: 4,
+                code: 300,
+                detail: detail.to_string(),
+            }
+            .encode();
+            assert_eq!(wire[0], tag::CLOSED);
+            let mut off = 1;
+            let (conn, n) = varint::decode(&wire[off..]).unwrap();
+            off += n;
+            assert_eq!(conn, 4);
+            let (code, n) = varint::decode(&wire[off..]).unwrap();
+            off += n;
+            assert_eq!(code, 300);
+            assert_eq!(read_str(&wire, &mut off), detail);
+            assert_eq!(off, wire.len());
+        }
+    }
+
+    #[test]
+    fn session_closed_wire_appends_detail_after_reason() {
+        for (reason, detail) in [
+            ("", ""),
+            ("go away", ""),
+            ("", "E_PROTOCOL: \u{4e2d}\u{6587}"),
+            ("bye", "E_X"),
+        ] {
+            let wire = WtEvent::SessionClosed {
+                conn: 9,
+                session_id: 16,
+                code: 77,
+                reason: reason.to_string(),
+                detail: detail.to_string(),
+            }
+            .encode();
+            assert_eq!(wire[0], tag::SESSION_CLOSED);
+            let mut off = 1;
+            for expected in [9, 16, 77] {
+                let (value, n) = varint::decode(&wire[off..]).unwrap();
+                off += n;
+                assert_eq!(value, expected);
+            }
+            assert_eq!(read_str(&wire, &mut off), reason);
+            assert_eq!(read_str(&wire, &mut off), detail);
+            assert_eq!(off, wire.len());
+        }
     }
 
     #[test]
@@ -432,7 +526,14 @@ mod tests {
                 },
                 None,
             ),
-            (WtEvent::ConnectionClosed { conn: 4, code: 42 }, None),
+            (
+                WtEvent::ConnectionClosed {
+                    conn: 4,
+                    code: 42,
+                    detail: "E_INTERNAL: detail".to_string(),
+                },
+                None,
+            ),
             (
                 WtEvent::StreamOpened {
                     conn: 5,
@@ -464,6 +565,7 @@ mod tests {
                     session_id: 16,
                     code: 42,
                     reason: "bye".to_string(),
+                    detail: "E_PROTOCOL: x".to_string(),
                 },
                 None,
             ),

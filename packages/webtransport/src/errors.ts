@@ -14,6 +14,11 @@ export const E_HANDSHAKE_TIMEOUT = "E_HANDSHAKE_TIMEOUT";
 export const E_SESSION_CLOSED = "E_SESSION_CLOSED";
 /** Session idle timeout exceeded. */
 export const E_SESSION_IDLE_TIMEOUT = "E_SESSION_IDLE_TIMEOUT";
+
+/** True when a session's close reason says it ended by idle timeout (native and wasm both lead with the code). */
+export function isIdleTimeoutReason(reason: string | undefined): boolean {
+	return reason?.startsWith(E_SESSION_IDLE_TIMEOUT) === true;
+}
 /**
  * The server ended this session while shutting down (`server.close()`).
  *

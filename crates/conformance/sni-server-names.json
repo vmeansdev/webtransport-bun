@@ -1,0 +1,590 @@
+{
+ "_comment": "Single source of truth for SNI server-name rules. Both crates/native/src/server_tls.rs and crates/wasm/src/server_tls.rs run every row; each value was measured by running the code. Names that could never match a handshake (labels over 63 octets, names over 253, empty labels, leading or trailing hyphens, IPv4-literal-shaped last label) are refused. See docs/SPEC.md.",
+ "normalize": [
+  {
+   "input": "example.com",
+   "normalized": "example.com"
+  },
+  {
+   "input": "Example.COM",
+   "normalized": "example.com"
+  },
+  {
+   "input": "  example.com  ",
+   "normalized": "example.com"
+  },
+  {
+   "input": "\texample.com\n",
+   "normalized": "example.com"
+  },
+  {
+   "input": "example.com.",
+   "normalized": "example.com"
+  },
+  {
+   "input": "example.com...",
+   "normalized": "example.com"
+  },
+  {
+   "input": "",
+   "refusal": "serverName must be non-empty"
+  },
+  {
+   "input": "   ",
+   "refusal": "serverName must be non-empty"
+  },
+  {
+   "input": ".",
+   "refusal": "serverName must be non-empty"
+  },
+  {
+   "input": "..",
+   "refusal": "serverName must be non-empty"
+  },
+  {
+   "input": "127.0.0.1",
+   "refusal": "serverName must be a DNS name, not an IP address: 127.0.0.1"
+  },
+  {
+   "input": "[::1]",
+   "refusal": "invalid serverName: [::1]"
+  },
+  {
+   "input": "::1",
+   "refusal": "invalid serverName: ::1"
+  },
+  {
+   "input": "a_b.example.com",
+   "normalized": "a_b.example.com"
+  },
+  {
+   "input": "a b.example.com",
+   "refusal": "invalid serverName: a b.example.com"
+  },
+  {
+   "input": "a/b.example.com",
+   "refusal": "invalid serverName: a/b.example.com"
+  },
+  {
+   "input": "a:80.example.com",
+   "refusal": "invalid serverName: a:80.example.com"
+  },
+  {
+   "input": "a%41.example.com",
+   "refusal": "invalid serverName: a%41.example.com"
+  },
+  {
+   "input": "a@b.example.com",
+   "refusal": "invalid serverName: a@b.example.com"
+  },
+  {
+   "input": "bücher.example",
+   "normalized": "xn--bcher-kva.example"
+  },
+  {
+   "input": "BÜCHER.example",
+   "normalized": "xn--bcher-kva.example"
+  },
+  {
+   "input": "xn--bcher-kva.example",
+   "normalized": "xn--bcher-kva.example"
+  },
+  {
+   "input": "XN--BCHER-KVA.EXAMPLE",
+   "normalized": "xn--bcher-kva.example"
+  },
+  {
+   "input": "xn--9999999.example",
+   "refusal": "invalid serverName: xn--9999999.example"
+  },
+  {
+   "input": "xn--a.example",
+   "refusal": "invalid serverName: xn--a.example"
+  },
+  {
+   "input": "xn--.example",
+   "refusal": "invalid serverName: xn--.example"
+  },
+  {
+   "input": "xn--bcher-kva.xn--bcher-kva",
+   "normalized": "xn--bcher-kva.xn--bcher-kva"
+  },
+  {
+   "input": "日本語.example",
+   "normalized": "xn--wgv71a119e.example"
+  },
+  {
+   "input": "ß.example",
+   "normalized": "xn--zca.example"
+  },
+  {
+   "input": "faß.de",
+   "normalized": "xn--fa-hia.de"
+  },
+  {
+   "input": "ＥＸＡＭＰＬＥ.com",
+   "normalized": "example.com"
+  },
+  {
+   "input": "example。com",
+   "normalized": "example.com"
+  },
+  {
+   "input": "a​b.example",
+   "normalized": "ab.example"
+  },
+  {
+   "input": "localhost",
+   "normalized": "localhost"
+  },
+  {
+   "input": "a",
+   "normalized": "a"
+  },
+  {
+   "input": "a.b",
+   "normalized": "a.b"
+  },
+  {
+   "input": "-a.example",
+   "refusal": "invalid serverName: -a.example"
+  },
+  {
+   "input": "a-.example",
+   "refusal": "invalid serverName: a-.example"
+  },
+  {
+   "input": "a--b.example",
+   "normalized": "a--b.example"
+  },
+  {
+   "input": "ab--c.example",
+   "normalized": "ab--c.example"
+  },
+  {
+   "input": "*.example.com",
+   "normalized": "*.example.com"
+  },
+  {
+   "input": "*.Example.COM.",
+   "normalized": "*.example.com"
+  },
+  {
+   "input": "*.bücher.example",
+   "normalized": "*.xn--bcher-kva.example"
+  },
+  {
+   "input": "*.xn--bcher-kva.example",
+   "normalized": "*.xn--bcher-kva.example"
+  },
+  {
+   "input": "*",
+   "refusal": "wildcard serverName must start with \"*.\" and contain no other \"*\" characters"
+  },
+  {
+   "input": "*.",
+   "refusal": "wildcard serverName must start with \"*.\" and contain no other \"*\" characters"
+  },
+  {
+   "input": "*.com",
+   "refusal": "wildcard serverName must include at least two labels after \"*.\""
+  },
+  {
+   "input": "*.*.x",
+   "refusal": "wildcard serverName must start with \"*.\" and contain no other \"*\" characters"
+  },
+  {
+   "input": "a.*.x",
+   "refusal": "wildcard serverName must start with \"*.\" and contain no other \"*\" characters"
+  },
+  {
+   "input": "a*.example.com",
+   "refusal": "wildcard serverName must start with \"*.\" and contain no other \"*\" characters"
+  },
+  {
+   "input": "*a.example.com",
+   "refusal": "wildcard serverName must start with \"*.\" and contain no other \"*\" characters"
+  },
+  {
+   "input": "**.example.com",
+   "refusal": "wildcard serverName must start with \"*.\" and contain no other \"*\" characters"
+  },
+  {
+   "input": "*..example.com",
+   "refusal": "wildcard serverName suffix must be non-empty"
+  },
+  {
+   "input": "*.example.com..",
+   "normalized": "*.example.com"
+  },
+  {
+   "input": "*.*",
+   "refusal": "wildcard serverName must start with \"*.\" and contain no other \"*\" characters"
+  },
+  {
+   "input": "*.a.",
+   "refusal": "wildcard serverName must include at least two labels after \"*.\""
+  },
+  {
+   "input": "* .example.com",
+   "refusal": "wildcard serverName must start with \"*.\" and contain no other \"*\" characters"
+  },
+  {
+   "input": " *.example.com",
+   "normalized": "*.example.com"
+  },
+  {
+   "input": "*.127.0.0.1",
+   "refusal": "serverName must be a DNS name, not an IP address: 127.0.0.1"
+  },
+  {
+   "input": "*.a_b.example",
+   "normalized": "*.a_b.example"
+  },
+  {
+   "input": "x.example..com",
+   "refusal": "invalid serverName: x.example..com"
+  },
+  {
+   "input": "..example.com",
+   "refusal": "invalid serverName: ..example.com"
+  },
+  {
+   "input": "example..com",
+   "refusal": "invalid serverName: example..com"
+  },
+  {
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
+   "refusal": "invalid serverName: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example"
+  },
+  {
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
+   "normalized": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example"
+  },
+  {
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "refusal": "invalid serverName: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "input": "*.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example",
+   "refusal": "invalid serverName: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.example"
+  },
+  {
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "normalized": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "refusal": "invalid serverName: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "input": "*.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "normalized": "*.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "input": "*.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "refusal": "invalid serverName: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "input": "a.123",
+   "refusal": "serverName must be a DNS name, not an IP address: a.123"
+  },
+  {
+   "input": "1.2.3",
+   "refusal": "serverName must be a DNS name, not an IP address: 1.2.3"
+  },
+  {
+   "input": "123",
+   "refusal": "serverName must be a DNS name, not an IP address: 123"
+  },
+  {
+   "input": "a.１２３",
+   "refusal": "serverName must be a DNS name, not an IP address: a.１２３"
+  },
+  {
+   "input": "a.1b",
+   "normalized": "a.1b"
+  },
+  {
+   "input": "1a.example",
+   "normalized": "1a.example"
+  },
+  {
+   "input": "r3---sn-abc.example.com",
+   "normalized": "r3---sn-abc.example.com"
+  },
+  {
+   "input": "*.example.123",
+   "refusal": "serverName must be a DNS name, not an IP address: example.123"
+  },
+  {
+   "input": "*.a.1b",
+   "normalized": "*.a.1b"
+  }
+ ],
+ "batches": [
+  {
+   "names": [
+    "a.example",
+    "b.example"
+   ],
+   "normalized": [
+    "a.example",
+    "b.example"
+   ]
+  },
+  {
+   "names": [
+    "a.example",
+    "*.a.example"
+   ],
+   "normalized": [
+    "*.a.example",
+    "a.example"
+   ]
+  },
+  {
+   "names": [
+    "foo.test",
+    "FOO.test"
+   ],
+   "refusal": "duplicate serverName entry after normalization: \"FOO.test\" conflicts with \"foo.test\" as \"foo.test\""
+  },
+  {
+   "names": [
+    "bücher.example",
+    "xn--bcher-kva.example"
+   ],
+   "refusal": "duplicate serverName entry after normalization: \"xn--bcher-kva.example\" conflicts with \"bücher.example\" as \"xn--bcher-kva.example\""
+  },
+  {
+   "names": [
+    "xn--bcher-kva.example",
+    "BÜCHER.EXAMPLE"
+   ],
+   "refusal": "duplicate serverName entry after normalization: \"BÜCHER.EXAMPLE\" conflicts with \"xn--bcher-kva.example\" as \"xn--bcher-kva.example\""
+  },
+  {
+   "names": [
+    "a.example",
+    " a.example. "
+   ],
+   "refusal": "duplicate serverName entry after normalization: \" a.example. \" conflicts with \"a.example\" as \"a.example\""
+  },
+  {
+   "names": [
+    "*.example.com",
+    "*.EXAMPLE.com."
+   ],
+   "refusal": "duplicate serverName entry after normalization: \"*.EXAMPLE.com.\" conflicts with \"*.example.com\" as \"*.example.com\""
+  },
+  {
+   "names": [
+    "a.example",
+    "bad name"
+   ],
+   "refusal": "invalid serverName: bad name"
+  },
+  {
+   "names": [
+    "a.example",
+    "A.example",
+    "bad name"
+   ],
+   "refusal": "duplicate serverName entry after normalization: \"A.example\" conflicts with \"a.example\" as \"a.example\""
+  },
+  {
+   "names": [
+    "*.x",
+    "a.example"
+   ],
+   "refusal": "wildcard serverName must include at least two labels after \"*.\""
+  },
+  {
+   "names": [
+    "a.example",
+    ""
+   ],
+   "refusal": "serverName must be non-empty"
+  }
+ ],
+ "removals": [
+  {
+   "configured": [
+    "bücher.example",
+    "other.example"
+   ],
+   "remove": "BÜCHER.example.",
+   "removed": true
+  },
+  {
+   "configured": [
+    "bücher.example"
+   ],
+   "remove": "xn--bcher-kva.example",
+   "removed": true
+  },
+  {
+   "configured": [
+    "*.example.com"
+   ],
+   "remove": "*.EXAMPLE.com",
+   "removed": true
+  },
+  {
+   "configured": [
+    "a.example"
+   ],
+   "remove": "b.example",
+   "removed": false
+  },
+  {
+   "configured": [
+    "a.example"
+   ],
+   "remove": "bad name",
+   "refusal": "invalid serverName: bad name"
+  },
+  {
+   "configured": [
+    "a.example"
+   ],
+   "remove": "",
+   "refusal": "serverName must be non-empty"
+  }
+ ],
+ "handshakes": [
+  {
+   "configured": [
+    "exact.example.com"
+   ],
+   "policy": "reject",
+   "hello": "EXACT.example.com",
+   "serves": 0
+  },
+  {
+   "configured": [
+    "Exact.Example.Com."
+   ],
+   "policy": "reject",
+   "hello": "exact.example.com",
+   "serves": 0
+  },
+  {
+   "configured": [
+    "bücher.example"
+   ],
+   "policy": "reject",
+   "hello": "xn--bcher-kva.example",
+   "serves": 0
+  },
+  {
+   "configured": [
+    "bücher.example"
+   ],
+   "policy": "reject",
+   "hello": "XN--BCHER-KVA.EXAMPLE",
+   "serves": 0
+  },
+  {
+   "configured": [
+    "*.example.com"
+   ],
+   "policy": "reject",
+   "hello": "a.example.com",
+   "serves": 0
+  },
+  {
+   "configured": [
+    "*.example.com"
+   ],
+   "policy": "reject",
+   "hello": "A.EXAMPLE.COM",
+   "serves": 0
+  },
+  {
+   "configured": [
+    "*.example.com"
+   ],
+   "policy": "reject",
+   "hello": "a.b.example.com",
+   "serves": "rejected"
+  },
+  {
+   "configured": [
+    "*.example.com"
+   ],
+   "policy": "reject",
+   "hello": "example.com",
+   "serves": "rejected"
+  },
+  {
+   "configured": [
+    "*.example.com"
+   ],
+   "policy": "default",
+   "hello": "a.b.example.com",
+   "serves": "default"
+  },
+  {
+   "configured": [
+    "a.example.com",
+    "*.example.com"
+   ],
+   "policy": "reject",
+   "hello": "a.example.com",
+   "serves": 0
+  },
+  {
+   "configured": [
+    "a.example.com",
+    "*.example.com"
+   ],
+   "policy": "reject",
+   "hello": "b.example.com",
+   "serves": 1
+  },
+  {
+   "configured": [
+    "*.b.example.com"
+   ],
+   "policy": "reject",
+   "hello": "a.b.example.com",
+   "serves": 0
+  },
+  {
+   "configured": [
+    "*.b.example.com"
+   ],
+   "policy": "reject",
+   "hello": "x.a.b.example.com",
+   "serves": "rejected"
+  },
+  {
+   "configured": [
+    "known.example"
+   ],
+   "policy": "reject",
+   "hello": "other.example",
+   "serves": "rejected"
+  },
+  {
+   "configured": [
+    "known.example"
+   ],
+   "policy": "default",
+   "hello": "other.example",
+   "serves": "default"
+  }
+ ],
+ "unknownRemovals": [
+  {
+   "remove": " Missing.EXAMPLE. ",
+   "detail": "unknown serverName entry: missing.example"
+  },
+  {
+   "remove": "BÜCHER.missing",
+   "detail": "unknown serverName entry: xn--bcher-kva.missing"
+  }
+ ]
+}

@@ -94,7 +94,7 @@ function runPolicy(workflow: string, filename = "test.yml") {
 			cargoFuzz: ["0.13.1"],
 			cargoLlvmCov: ["0.8.7"],
 			napiRsCli: ["3.3.0"],
-			playwright: ["1.58.2"],
+			playwright: ["1.65.2"],
 			wbn: ["0.0.9"],
 			wbnSign: ["0.3.1"],
 		}),
@@ -351,6 +351,96 @@ describe("GitHub Actions release policy", () => {
 		expect(LOCAL_CI_SCRIPT).toContain('cargo +"$RUST_TOOLCHAIN" audit');
 		expect(LOCAL_CI_SCRIPT).toContain(
 			'cargo +"$RUST_TOOLCHAIN" audit --file crates/wasm/Cargo.lock',
+		);
+	});
+
+	it("runs the WASM interop checks in the installed Safari, Firefox and Chrome on macOS", () => {
+		const job = TEST_WORKFLOW.slice(
+			TEST_WORKFLOW.indexOf("\n  wasm-installed-browsers:"),
+			TEST_WORKFLOW.indexOf("\n  wasm-i686:"),
+		);
+		expect(job).toContain("needs: [wasm]");
+		expect(job).toContain("runs-on: macos-latest");
+		expect(job).toContain("browser: [safari, firefox, chrome]");
+		expect(job).toContain("fail-fast: false");
+		expect(job).toContain("name: wasm-pkg");
+		expect(job).toContain('bun run "test:wasm-server:$BROWSER"');
+		const interopPackage = JSON.parse(
+			readFileSync(
+				join(PROJECT_ROOT, "tools", "interop", "package.json"),
+				"utf8",
+			),
+		) as { scripts?: Record<string, string> };
+		for (const browser of ["safari", "firefox", "chrome"]) {
+			expect(interopPackage.scripts?.[`test:wasm-server:${browser}`]).toBe(
+				`bun run installed-browser-wasm.ts ${browser}`,
+			);
+		}
+		const runner = readFileSync(
+			join(PROJECT_ROOT, "tools", "interop", "installed-browser-wasm.ts"),
+			"utf8",
+		);
+		// The real browsers, opened without WebDriver, with every wait bounded,
+		// Firefox and Chrome on throwaway profiles, and no flag that relaxes
+		// certificate checks.
+		expect(runner).toContain('["open", "-a", "Safari", url]');
+		expect(runner).toContain('"-profile"');
+		expect(runner).toContain("--user-data-dir=");
+		expect(runner).not.toContain("ignore-certificate-errors");
+		expect(runner).toContain("Bun.sleep(RESULT_MS)");
+	});
+
+	it("runs the WASM interop specs in WebKit on macOS against the wasm job's package", () => {
+		const job = TEST_WORKFLOW.slice(
+			TEST_WORKFLOW.indexOf("\n  wasm-webkit:"),
+			TEST_WORKFLOW.indexOf("\n  wasm-i686:"),
+		);
+		expect(job).toContain("needs: [wasm]");
+		expect(job).toContain("runs-on: macos-latest");
+		expect(job).toContain("name: wasm-pkg");
+		expect(job).toContain("bun run playwright install webkit");
+		expect(job).toContain(
+			"WASM_INTEROP_BROWSER=webkit bun run playwright test -c playwright.wasm.config.ts",
+		);
+		expect(TEST_WORKFLOW).toContain("path: crates/wasm/pkg/");
+	});
+
+	it("runs the WASM interop specs in Firefox as well as Chromium", () => {
+		expect(TEST_WORKFLOW).toContain(
+			"bun run playwright install --with-deps firefox",
+		);
+		expect(TEST_WORKFLOW).toContain(
+			"WASM_INTEROP_BROWSER=firefox bun run playwright test -c playwright.wasm.config.ts",
+		);
+		// The evidence run names no browser, so it stays on the Chromium default.
+		expect(TEST_WORKFLOW).toContain(
+			"INTEROP_EVIDENCE=1 bun run playwright test -c playwright.wasm.config.ts",
+		);
+		const config = readFileSync(
+			join(PROJECT_ROOT, "tools", "interop", "playwright.wasm.config.ts"),
+			"utf8",
+		);
+		expect(config).toContain('process.env.WASM_INTEROP_BROWSER ?? "chromium"');
+	});
+
+	it("runs the vendored wtransport fork's tests in CI and local CI", () => {
+		const command =
+			"test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn";
+		expect(TEST_WORKFLOW).toContain(`cargo ${command}`);
+		expect(LOCAL_CI_SCRIPT).toContain(`cargo +"$RUST_TOOLCHAIN" ${command}`);
+	});
+
+	it("runs the WASM engine and its Chromium interop in local CI", () => {
+		for (const step of [
+			'cargo +"$RUST_TOOLCHAIN" test --manifest-path crates/wasm/Cargo.toml',
+			"WEBTRANSPORT_REQUIRE_WASM=1 bun run test:wasm",
+			"WEBTRANSPORT_REQUIRE_WASM=1 bun run test:wasm:interop",
+			"bun run test:interop:wasm-server",
+		]) {
+			expect(LOCAL_CI_SCRIPT).toContain(step);
+		}
+		expect(ROOT_PACKAGE_JSON.scripts?.["test:interop:wasm-server"]).toContain(
+			"playwright test -c playwright.wasm.config.ts",
 		);
 	});
 

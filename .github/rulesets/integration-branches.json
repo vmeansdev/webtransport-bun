@@ -18,6 +18,8 @@
 				"require_code_owner_review": false,
 				"require_last_push_approval": false,
 				"required_review_thread_resolution": true,
+				"require_extra_approval_for_unattributed_changes": true,
+				"required_reviewers": [],
 				"allowed_merge_methods": ["merge", "squash", "rebase"]
 			}
 		},
@@ -57,6 +59,50 @@
 					},
 					{
 						"context": "soak",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (ubuntu-24.04 / Node 18.20.4)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (ubuntu-24.04 / Node 20.19.0)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (ubuntu-24.04 / Node 22.23.1)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (macos-latest / Node 18.20.4)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (macos-latest / Node 20.19.0)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (macos-latest / Node 22.23.1)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (windows-latest / Node 18.20.4)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (windows-latest / Node 20.19.0)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Exact package consumers (windows-latest / Node 22.23.1)",
+						"integration_id": 15368
+					},
+					{
+						"context": "WASM crate tests (32-bit i686)",
+						"integration_id": 15368
+					},
+					{
+						"context": "Linux prebuild loads on Debian 12 (glibc 2.36)",
 						"integration_id": 15368
 					},
 					{

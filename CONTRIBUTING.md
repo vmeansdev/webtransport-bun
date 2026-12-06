@@ -42,4 +42,4 @@
 
 ## Reporting security issues
 - If you discover a vulnerability, do not open a public issue.
-- Contact maintainers privately and provide reproduction steps.
+- Report it privately as described in SECURITY.md ("Security reporting"): GitHub private vulnerability reporting, with reproduction steps.

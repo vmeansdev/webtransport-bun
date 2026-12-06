@@ -22,6 +22,7 @@ import {
 } from "../src/server-close.js";
 import type { CloseInfo } from "../src/types.js";
 import { generateCertForNames } from "./helpers/certs.js";
+import { forEachWithTimeout } from "./helpers/harness.js";
 
 function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 	return Promise.race([
@@ -240,10 +241,15 @@ describe("promise-free datagram send", () => {
 			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 			onSession: (session) => {
 				void (async () => {
-					for await (const datagram of session.incomingDatagrams()) {
-						await session.sendDatagram(datagram);
-						echoed++;
-					}
+					await forEachWithTimeout(
+						session.incomingDatagrams(),
+						60_000,
+						"liveness echo server datagram",
+						async (datagram) => {
+							await session.sendDatagram(datagram);
+							echoed++;
+						},
+					);
 				})().catch(() => {});
 			},
 		});

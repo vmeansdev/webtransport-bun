@@ -614,6 +614,8 @@ mod worker {
 
             debug!("Ended with error: {:?}", error);
 
+            let error = self.prefer_buffered_close(error).await;
+
             let close_code = match &error {
                 // The session is already torn down by the time either of these reaches
                 // here: `close_session` does it for a local close, and a peer's close
@@ -658,6 +660,26 @@ mod worker {
                     self.quic_connection
                         .close(varint_w2q(error_code.to_code()), b"");
                 }
+            }
+        }
+
+        /// A peer may write its close capsule and close the connection straight after
+        /// (Firefox leaves about a hundred microseconds between them). The loss of the
+        /// connection then wakes every branch of the driver at once and any of them can
+        /// report it before the CONNECT stream is read, although the capsule is already
+        /// buffered there. So when the connection is gone, read what the CONNECT stream
+        /// still holds and let a close capsule found there explain the end of the session.
+        ///
+        /// Never waits: with nothing buffered the read fails at once on the lost
+        /// connection, and the zero timeout covers a session that has no CONNECT stream.
+        async fn prefer_buffered_close(&mut self, error: DriverError) -> DriverError {
+            if !matches!(error, DriverError::NotConnected) {
+                return error;
+            }
+
+            match timeout(Duration::ZERO, self.connect_stream.run()).await {
+                Ok(close @ DriverError::ApplicationClosed(_)) => close,
+                _ => error,
             }
         }
 

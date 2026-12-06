@@ -695,3 +695,62 @@ test.serial.skipIf(process.platform === "win32")(
 		expect(Date.now() - startedAt).toBeLessThan(5_000);
 	},
 );
+
+function fixturePackFiles(omit: string[] = []): { path: string }[] {
+	const paths = [
+		"package.json",
+		"README.md",
+		"LICENSE",
+		"dist/index.js",
+		"dist/index.d.ts",
+		"dist/wasm.js",
+		"dist/wasm.d.ts",
+		"dist/portable.js",
+		"dist/portable.d.ts",
+		"dist/sink-reader.js",
+		"dist/sink-reader.d.ts",
+		"wasm-dist/PRODUCTION_BUILD.json",
+		"wasm-dist/SHA256SUMS",
+		"wasm-dist/node/package.json",
+		"wasm-dist/node/webtransport_wasm.js",
+		"wasm-dist/node/webtransport_wasm.d.ts",
+		"wasm-dist/node/webtransport_wasm_bg.wasm",
+		"wasm-dist/web/webtransport_wasm.js",
+		"wasm-dist/web/webtransport_wasm.d.ts",
+		"wasm-dist/web/webtransport_wasm_bg.wasm",
+		`prebuilds/webtransport-native.${process.platform}-${process.arch}.node`,
+		"prebuilds/SHA256SUMS",
+	];
+	return paths.filter((p) => !omit.includes(p)).map((p) => ({ path: p }));
+}
+
+test("package manifest check passes when every exports target is packed", () => {
+	expect(() =>
+		packageArtifact.assertPackageManifest({ files: fixturePackFiles() }),
+	).not.toThrow();
+});
+
+test("package manifest check names the ./portable subpath when its entry is missing", () => {
+	expect(() =>
+		packageArtifact.assertPackageManifest({
+			files: fixturePackFiles(["dist/portable.js"]),
+		}),
+	).toThrow(/dist\/portable\.js \(exports "\.\/portable"\)/);
+});
+
+test("package manifest check names the ./sink-reader subpath when its types are missing", () => {
+	expect(() =>
+		packageArtifact.assertPackageManifest({
+			files: fixturePackFiles(["dist/sink-reader.d.ts"]),
+		}),
+	).toThrow(/dist\/sink-reader\.d\.ts \(exports "\.\/sink-reader"\)/);
+});
+
+test("package manifest check derives targets from the given exports map", () => {
+	expect(() =>
+		packageArtifact.assertPackageManifest(
+			{ files: fixturePackFiles() },
+			{ "./extra": { import: "./dist/extra.js", types: "./dist/extra.d.ts" } },
+		),
+	).toThrow(/dist\/extra\.js \(exports "\.\/extra"\)/);
+});

@@ -9,8 +9,8 @@ use std::sync::{Arc, OnceLock};
 use bytes::{Bytes, BytesMut};
 use quinn_proto::{
     ClientConfig, Connection, ConnectionHandle, DatagramEvent, Dir, Endpoint, EndpointConfig,
-    Event as QuicEvent, IdleTimeout, SendDatagramError, ServerConfig, StreamEvent, StreamId,
-    VarInt,
+    EndpointEvent, Event as QuicEvent, IdleTimeout, SendDatagramError, ServerConfig, StreamEvent,
+    StreamId, VarInt,
 };
 use web_time::Instant;
 
@@ -126,6 +126,37 @@ struct InStream {
     buf: Vec<u8>,
 }
 
+/// The credit we grant the peer on one session, and whether that peer has
+/// shown it runs session flow control (sent any flow-control capsule on it).
+struct RecvRecord {
+    flow: crate::flow_control::RecvFlow,
+    peer_sent_capsule: bool,
+}
+
+/// Give back the credit of one peer stream on `session_id`. A session without a
+/// record (single-session endpoint, or already ended) has nothing to give back.
+fn release_recv_credit(recv_flow: &mut HashMap<StreamId, RecvRecord>, session_id: u64, bidi: bool) {
+    if let Some(rec) = recv_flow
+        .iter_mut()
+        .find_map(|(sid, rec)| (u64::from(*sid) == session_id).then_some(rec))
+    {
+        rec.flow.note_released(bidi);
+    }
+}
+
+/// Protocol bytes (and an optional trailing FIN) that did not fit in the
+/// send window when written. They go out ahead of any later byte on the same
+/// stream, so a blocked protocol write is delayed, never truncated.
+#[derive(Default)]
+struct PendingOut {
+    buf: Vec<u8>,
+    fin: bool,
+}
+
+/// Cap on queued protocol bytes per stream. Protocol writes are a few bytes
+/// each; a connection that stays blocked past this is peer-induced load.
+const MAX_PENDING_PROTOCOL_BYTES: usize = 64 * 1024;
+
 /// Client secondary CONNECT awaiting a 200 response.
 struct PendingClientConnect {
     rx: Vec<u8>,
@@ -134,6 +165,8 @@ struct PendingClientConnect {
 
 #[derive(Default)]
 struct Session {
+    /// Protocol bytes waiting for send credit, per QUIC send stream.
+    pending_out: HashMap<StreamId, PendingOut>,
     authority: String,
     peer_settings: Option<h3::PeerSettings>,
     control_send_stream: Option<StreamId>,
@@ -143,6 +176,11 @@ struct Session {
     /// Additional established CONNECT stream ids (multi-session). Together with
     /// `connect_stream` these are the live WT sessions on this QUIC connection.
     extra_sessions: HashSet<StreamId>,
+    /// CONNECT streams of sessions we closed, whose receive half is stopped
+    /// once the peer acknowledges our close capsule and FIN. Sending the
+    /// STOP_SENDING with the capsule makes Chromium report a lost connection
+    /// instead of the close code.
+    connect_stop_after_fin_ack: HashSet<StreamId>,
     /// Client: secondary CONNECTs awaiting SETTINGS/200 (keyed by stream id).
     pending_client_connects: HashMap<StreamId, PendingClientConnect>,
     /// True when we (client) opened the primary CONNECT stream ourselves.
@@ -151,9 +189,12 @@ struct Session {
     /// Set once the *primary* WT session has been closed (graceful CONNECT-stream
     /// end), so Closed is emitted exactly once for the connection teardown path.
     connect_closed: bool,
-    /// Client only: deadline by which the CONNECT must be answered, or the
-    /// session is failed. Bounds a handshake that would otherwise hang forever
-    /// because QUIC keep-alives defeat the idle timeout. Cleared on establish.
+    /// Deadline by which the connection must have carried a session. Before
+    /// the first session is established it bounds a handshake that would
+    /// otherwise hang forever because QUIC keep-alives defeat the idle timeout
+    /// (failure). Once a session has existed it is re-armed to the grace
+    /// period whenever the last session ends and disarmed by the next one
+    /// (clean close). Cleared while any session is live.
     connect_deadline: Option<Instant>,
     connect_rx: Vec<u8>,
     control_rx: Vec<u8>,
@@ -179,6 +220,13 @@ struct Session {
     /// Session capsules (§6) arriving on an established CONNECT stream, keyed by
     /// that stream id. Handles capsules fragmented across DATA frames.
     capsules: HashMap<StreamId, crate::capsule::CapsuleAssembler>,
+    /// What the peer lets us send on each live session, keyed by the CONNECT
+    /// stream id like `capsules`. A session without a record is not limited.
+    flow: HashMap<StreamId, crate::flow_control::SendFlow>,
+    /// What we grant the peer on each live session, keyed like `flow`. Exists
+    /// only when local `wt_max_sessions > 1`; a missing record means flow
+    /// control does nothing for that session.
+    recv_flow: HashMap<StreamId, RecvRecord>,
     /// Client secondary CONNECT streams after their 200: undecoded H3 frame
     /// bytes. Unlike the primary/server paths these have no other rx buffer.
     extra_rx: HashMap<StreamId, Vec<u8>>,
@@ -224,16 +272,29 @@ impl Session {
             .chain(self.extra_sessions.iter().copied())
     }
 
-    /// Established or pending client CONNECT stream ids (for close/abort).
+    /// Resolve a session id for operations that need a working session
+    /// (datagrams, streams, drain): established and not yet closed. A closed
+    /// primary or a CONNECT still awaiting its answer does not resolve.
     fn resolve_wt_session(&self, session_id: u64) -> Option<StreamId> {
-        self.all_connect_streams()
+        self.connect_stream
+            .filter(|_| self.established && !self.connect_closed)
+            .into_iter()
+            .chain(self.extra_sessions.iter().copied())
+            .find(|sid| u64::from(*sid) == session_id)
+    }
+
+    /// Resolve a session id that may still be closed or aborted: a live
+    /// session, or a CONNECT that has not been answered yet. A session that
+    /// already ended resolves to nothing, so closing it twice is a no-op.
+    fn resolve_closable_session(&self, session_id: u64) -> Option<StreamId> {
+        self.live_connect_streams()
             .chain(self.pending_client_connects.keys().copied())
             .find(|sid| u64::from(*sid) == session_id)
     }
 
     /// Resolve a datagram quarter-session-id to its CONNECT stream (session id).
     fn session_for_qsid(&self, qsid: u64) -> Option<StreamId> {
-        self.all_connect_streams()
+        self.live_connect_streams()
             .find(|sid| u64::from(*sid) / 4 == qsid)
     }
 }
@@ -255,6 +316,19 @@ pub struct WtEndpoint {
     rev_index: HashMap<(ConnectionHandle, StreamId), u32>,
     /// WT stream handle -> session_id (for session-scoped teardown).
     stream_sessions: HashMap<u32, u64>,
+    /// Connections the engine closed itself (`close_conn_protocol_error`,
+    /// `fail_session_before_establish`). quinn never reports those back as
+    /// `ConnectionLost::LocallyClosed`, so `reap_locally_closed` retires them
+    /// at the end of the next public call. Membership is also what keeps
+    /// `ConnectionClosed` from being emitted twice.
+    locally_closed: HashSet<ConnectionHandle>,
+    /// Latest caller-supplied time, for engine-initiated closes that have no
+    /// `now` of their own.
+    last_now: Instant,
+    /// Per-connection `drive` calls, so tests can assert which connections a
+    /// packet or timer touched.
+    #[cfg(test)]
+    drive_counts: HashMap<ConnectionHandle, u64>,
     /// WT stream handles the consumer paused: their recv data stays in quinn's
     /// buffer (exerting QUIC flow control on the sender) until resumed.
     paused: HashSet<u32>,
@@ -283,6 +357,9 @@ pub struct WtEndpoint {
     /// `1..=WT_MAX_SESSIONS_HARD_CAP`. Independent of governor `maxSessions`
     /// (global concurrent admission).
     wt_max_sessions: u64,
+    /// Test-only: extra (id, value) pairs appended to our SETTINGS.
+    #[cfg(test)]
+    test_extra_settings: Vec<(u64, u64)>,
     /// Opt-in QUIC TLS 1.3 early data (0-RTT). When true, client/server rustls
     /// configs accept/offer early data with an [`InMemoryTicketStore`].
     enable_0rtt: bool,
@@ -324,6 +401,35 @@ fn unmap_wt_app_error(value: u64) -> u32 {
 const WT_MAX_SESSIONS_DEFAULT: u64 = 2;
 /// Hard upper bound for per-connection WT sessions (DoS / resource cap).
 const WT_MAX_SESSIONS_HARD_CAP: u64 = 256;
+
+/// Credit we grant by capsule when a session is established (all three
+/// capsules, on every session, whenever local `wt_max_sessions > 1`). Safari on
+/// macOS 26 waits for it before opening any stream; no browser objects to it.
+/// The stream limits start at the configured per-session stream caps and are
+/// replenished as the peer's streams finish (`RecvFlow`). The data limit is the
+/// largest value the draft allows (2^62-1) and stays there: quinn-proto does
+/// not expose the final size of a stream the peer resets, so a real data
+/// window would drift. Measured in
+/// `.scratch/wasm-flow-control/evidence-2026-12-06.md`.
+const GRANT_MAX_DATA: u64 = (1 << 62) - 1;
+
+/// The initial limits of a true multi-session peer: both sides allow more than
+/// one session and the peer announced the draft-13 max-sessions codepoint, so
+/// its `WT_INITIAL_MAX_*` SETTINGS are authoritative. The draft-07 codepoint
+/// alone does not count: an older build of this engine sends it and never
+/// grants credit.
+fn true_multi_session_limits(
+    local_max_sessions: u64,
+    peer: &h3::PeerSettings,
+) -> Option<crate::flow_control::InitialLimits> {
+    (local_max_sessions > 1 && peer.max_sessions_d13 > 1).then_some(
+        crate::flow_control::InitialLimits {
+            streams_bidi: peer.wt_initial_max_streams_bidi,
+            streams_uni: peer.wt_initial_max_streams_uni,
+            data: peer.wt_initial_max_data,
+        },
+    )
+}
 
 fn clamp_wt_max_sessions(value: u64) -> u64 {
     value.clamp(1, WT_MAX_SESSIONS_HARD_CAP)
@@ -403,6 +509,22 @@ fn connect_deadline_expired(
     !established && !connect_closed && deadline.is_some_and(|d| d <= now)
 }
 
+/// A connection that finished its handshake and has no session left
+/// (live or awaiting its answer) is on the grace-period deadline.
+fn session_less_after_handshake(established: bool, live_sessions: usize) -> bool {
+    established && live_sessions == 0
+}
+
+/// The grace period of a session-less connection has run out.
+fn idle_deadline_expired(
+    established: bool,
+    live_sessions: usize,
+    deadline: Option<Instant>,
+    now: Instant,
+) -> bool {
+    session_less_after_handshake(established, live_sessions) && deadline.is_some_and(|d| d <= now)
+}
+
 /// Whether an outbound datagram exceeds local and/or negotiated size caps.
 fn datagram_payload_exceeds_caps(
     payload_len: usize,
@@ -414,33 +536,17 @@ fn datagram_payload_exceeds_caps(
 
 /// Stop pumping a stream once it is no longer open or made no progress.
 fn should_stop_read_batch(outcome_open: bool, made_progress: bool) -> bool {
-    if !outcome_open {
-        true
-    } else if !made_progress {
-        true
-    } else {
-        false
-    }
+    !outcome_open || !made_progress
 }
 
 /// Wait when a read needs host event slots that are currently unavailable.
 fn should_wait_for_event_slots(required_slots: usize, has_capacity: bool) -> bool {
-    if required_slots == 0 {
-        false
-    } else if has_capacity {
-        false
-    } else {
-        true
-    }
+    required_slots != 0 && !has_capacity
 }
 
 /// Rejected WT bidi streams need their local send half reset as well.
 fn should_reset_send_on_wt_reject(bidi: bool) -> bool {
-    if bidi {
-        true
-    } else {
-        false
-    }
+    bidi
 }
 
 /// SETTINGS_QPACK_BLOCKED_STREAMS = 0 forbids waiting on encoder inserts.
@@ -512,11 +618,7 @@ fn endpoint_guard_decision(
 
 /// Whether a quinn read chunk carried application bytes.
 fn chunk_carries_payload(byte_len: usize) -> bool {
-    if byte_len == 0 {
-        false
-    } else {
-        true
-    }
+    byte_len != 0
 }
 
 /// How many pending host events a read of this classified stream may enqueue.
@@ -636,6 +738,9 @@ fn headers_are_webtransport_connect(headers: &[h3::HeaderField]) -> bool {
 /// Stream-half completion bits for `WtEndpoint::half_done`.
 const HALF_RECV: u8 = 1;
 const HALF_SEND: u8 = 2;
+/// Set on a peer stream that was counted against its session's stream credit;
+/// its credit is given back when both halves are done.
+const STREAM_COUNTED: u8 = 4;
 /// Keep-alive ping cadence — well under the idle timeout so healthy sessions
 /// never idle out.
 const KEEP_ALIVE_INTERVAL_MS: u64 = 3_000;
@@ -810,6 +915,7 @@ impl WtEndpoint {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_limits_rate_limits_0rtt_ticket_share_and_cc(
         is_server: bool,
         _addr: SocketAddr,
@@ -1047,6 +1153,7 @@ impl WtEndpoint {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_generated_cert_with_limits_rate_limits_0rtt_and_ticket_share(
         peer_addr: SocketAddr,
         common_name: &str,
@@ -1070,6 +1177,7 @@ impl WtEndpoint {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_generated_cert_with_limits_rate_limits_0rtt_ticket_share_and_cc(
         peer_addr: SocketAddr,
         common_name: &str,
@@ -1101,6 +1209,7 @@ impl WtEndpoint {
     }
 
     /// Server endpoint with caller-supplied PEM cert/key (atomic; no generate-then-rotate).
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_pem_cert_with_limits_rate_limits_0rtt_ticket_share_and_cc(
         peer_addr: SocketAddr,
         cert_pem: &str,
@@ -1134,6 +1243,7 @@ impl WtEndpoint {
         Ok((ep, hash))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn build(
         is_server: bool,
         peer_addr: SocketAddr,
@@ -1220,6 +1330,10 @@ impl WtEndpoint {
             stream_index: HashMap::new(),
             rev_index: HashMap::new(),
             stream_sessions: HashMap::new(),
+            locally_closed: HashSet::new(),
+            last_now: Instant::now(),
+            #[cfg(test)]
+            drive_counts: HashMap::new(),
             paused: HashSet::new(),
             half_done: HashMap::new(),
             next_stream: 1,
@@ -1237,6 +1351,8 @@ impl WtEndpoint {
             handshake_timeout_ms,
             idle_timeout_ms,
             wt_max_sessions: WT_MAX_SESSIONS_DEFAULT,
+            #[cfg(test)]
+            test_extra_settings: Vec::new(),
             enable_0rtt,
             ticket_store,
             nst_flush_remaining: HashMap::new(),
@@ -1282,10 +1398,12 @@ impl WtEndpoint {
             }
         };
         self.conns.insert(handle, conn);
-        let mut session = Session::default();
-        session.qpack_decoder = h3::QpackDecoder::new(&self.qpack_settings);
         let enc_cap = usize::try_from(self.qpack_settings.max_table_capacity).unwrap_or(0);
-        session.qpack_encoder = h3::QpackEncoder::new(enc_cap);
+        let mut session = Session {
+            qpack_decoder: h3::QpackDecoder::new(&self.qpack_settings),
+            qpack_encoder: h3::QpackEncoder::awaiting_peer(enc_cap),
+            ..Session::default()
+        };
         authority.clone_into(&mut session.authority);
         session.connect_deadline =
             Some(now + std::time::Duration::from_millis(self.handshake_timeout_ms));
@@ -1320,6 +1438,38 @@ impl WtEndpoint {
     /// completes so the control preamble advertises the intended value.
     pub fn set_wt_max_sessions(&mut self, max_sessions: u64) {
         self.wt_max_sessions = clamp_wt_max_sessions(max_sessions);
+    }
+
+    /// Test-only: extra (id, value) pairs appended to our SETTINGS. Must be
+    /// set before the connection is made.
+    #[cfg(test)]
+    pub fn set_test_extra_settings(&mut self, pairs: Vec<(u64, u64)>) {
+        self.test_extra_settings = pairs;
+    }
+
+    /// Test-only: write one varint-valued capsule on an established session's
+    /// CONNECT stream. Returns false when the session does not resolve.
+    #[cfg(test)]
+    pub fn send_test_session_capsule(
+        &mut self,
+        conn_id: u32,
+        session_id: u64,
+        kind: u64,
+        value: u64,
+    ) -> bool {
+        let Some(&h) = self.id_to_handle.get(&conn_id) else {
+            return false;
+        };
+        let Some(sid) = self
+            .sessions
+            .get(&h)
+            .and_then(|s| s.resolve_wt_session(session_id))
+        else {
+            return false;
+        };
+        let frame = crate::capsule::varint_capsule_data_frame(kind, value);
+        self.write_protocol(h, sid, &frame, false);
+        true
     }
 
     pub fn wt_max_sessions(&self) -> u64 {
@@ -1380,7 +1530,7 @@ impl WtEndpoint {
             None => serde_json::json!({
                 "unknownSniPolicy": "reject",
                 "defaultCertPresent": self.is_server,
-                "sniNames": [],
+                "sniServerNames": [],
                 "sniCertSelections": 0,
                 "defaultCertSelections": 0,
                 "unknownSniRejectedCount": 0,
@@ -1392,14 +1542,14 @@ impl WtEndpoint {
     pub fn update_tls_json(&self, config_json: &str) -> String {
         let Some(resolver) = &self.tls_resolver else {
             return serde_json::json!({
-                "error": "E_TLS: live TLS resolver unavailable on this endpoint"
+                "error": "E_UNSUPPORTED_ARGUMENT: live TLS resolver unavailable on this endpoint"
             })
             .to_string();
         };
         let parsed: serde_json::Value = match serde_json::from_str(config_json) {
             Ok(v) => v,
             Err(e) => {
-                return serde_json::json!({ "error": format!("E_TLS: config json: {e}") })
+                return serde_json::json!({ "error": format!("E_INVALID_ARGUMENT: config json: {e}") })
                     .to_string()
             }
         };
@@ -1414,12 +1564,10 @@ impl WtEndpoint {
                 Err(e) => return serde_json::json!({ "error": e }).to_string(),
             },
             (None, None) => None,
-            _ => {
-                return serde_json::json!({
-                    "error": "E_TLS: certPem and keyPem must both be set or both omitted"
-                })
-                .to_string()
-            }
+            _ => return serde_json::json!({
+                "error": "E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted"
+            })
+            .to_string(),
         };
         let next_policy =
             if let Some(policy) = parsed.get("unknownSniPolicy").and_then(|v| v.as_str()) {
@@ -1438,7 +1586,7 @@ impl WtEndpoint {
             if mapped.len() > crate::server_tls::MAX_SNI_ENTRIES {
                 return serde_json::json!({
                     "error": format!(
-                        "E_TLS: sni map exceeds the {} entry cap",
+                        "E_LIMIT_EXCEEDED: sni map exceeds the {} entry cap",
                         crate::server_tls::MAX_SNI_ENTRIES
                     )
                 })
@@ -1460,11 +1608,17 @@ impl WtEndpoint {
             Some(serde_json::Value::Array(names)) => {
                 let mut out = Vec::with_capacity(names.len());
                 for name in names {
-                    match name.as_str() {
-                        Some(n) => out.push(n.to_string()),
-                        None => {
+                    let Some(n) = name.as_str() else {
+                        return serde_json::json!({
+                            "error": "E_INVALID_ARGUMENT: sniRemove entries must be strings"
+                        })
+                        .to_string();
+                    };
+                    match crate::server_tls::normalize_sni_name(n) {
+                        Ok(normalized) => out.push(normalized),
+                        Err(detail) => {
                             return serde_json::json!({
-                                "error": "E_TLS: sniRemove entries must be strings"
+                                "error": format!("E_INVALID_ARGUMENT: {detail}")
                             })
                             .to_string()
                         }
@@ -1473,10 +1627,26 @@ impl WtEndpoint {
                 out
             }
             Some(_) => {
-                return serde_json::json!({ "error": "E_TLS: sniRemove must be an array" })
+                return serde_json::json!({ "error": "E_INVALID_ARGUMENT: sniRemove must be an array" })
                     .to_string()
             }
         };
+
+        // A removal must name an entry that exists once the whole-map
+        // replacement (if any) is in place, matching native `removeSniCert`.
+        // Checked before anything is applied so a refusal changes nothing.
+        if !next_removals.is_empty() {
+            let known: Vec<String> = match &next_sni {
+                Some(mapped) => mapped.iter().map(|(n, _)| n.clone()).collect(),
+                None => resolver.sni_names(),
+            };
+            if let Some(unknown) = next_removals.iter().find(|r| !known.contains(r)) {
+                return serde_json::json!({
+                    "error": format!("E_INVALID_ARGUMENT: unknown serverName entry: {unknown}")
+                })
+                .to_string();
+            }
+        }
 
         // Simulate the resulting name set before touching anything, so an
         // over-cap batch is rejected wholesale rather than half-applied. Order
@@ -1486,16 +1656,16 @@ impl WtEndpoint {
                 Some(mapped) => mapped.iter().map(|(n, _)| n.clone()).collect(),
                 None => resolver.sni_names(),
             };
-            names.retain(|n| !next_removals.iter().any(|r| r.eq_ignore_ascii_case(n)));
+            names.retain(|n| !next_removals.contains(n));
             for (name, _) in &next_upserts {
-                if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                if !names.contains(name) {
                     names.push(name.clone());
                 }
             }
             if names.len() > crate::server_tls::MAX_SNI_ENTRIES {
                 return serde_json::json!({
                     "error": format!(
-                        "E_TLS: sni map would exceed the {} entry cap",
+                        "E_LIMIT_EXCEEDED: sni map would exceed the {} entry cap",
                         crate::server_tls::MAX_SNI_ENTRIES
                     )
                 })
@@ -1515,14 +1685,15 @@ impl WtEndpoint {
             resolver.set_sni(mapped);
         }
         let mut sni_removed = 0u64;
+        // Names are already normalized and validated, so neither call can fail.
         for name in &next_removals {
-            if resolver.remove_sni(name) {
+            if resolver.remove_sni(name) == Ok(true) {
                 sni_removed += 1;
             }
         }
         let sni_upserted = next_upserts.len() as u64;
         for (name, ck) in next_upserts {
-            resolver.upsert_sni(&name, ck);
+            let _ = resolver.upsert_sni(&name, ck);
         }
         // Pin clients trust a specific cert hash; when the default cert just
         // changed, hand back the new hash so the caller can redistribute it
@@ -1593,6 +1764,7 @@ impl WtEndpoint {
             return false;
         };
         self.resume_waiting_after_capacity_change();
+        self.reap_locally_closed(self.last_now);
         true
     }
 
@@ -1665,6 +1837,7 @@ impl WtEndpoint {
             "rateLimitedDatagramIngressCount": rate_limit_snapshot.rate_limited_datagram_ingress_count,
             "rateLimitedByPrefixCount": rate_limit_snapshot.rate_limited_by_prefix_count,
             "limitExceededCount": snapshot.limit_exceeded_count,
+            "datagramsDroppedCount": snapshot.datagrams_dropped_count,
             "handshakeTimeoutMs": self.handshake_timeout_ms,
             "idleTimeoutMs": self.idle_timeout_ms,
             "wtSessionsActive": wt_sessions_active,
@@ -1673,13 +1846,21 @@ impl WtEndpoint {
         .to_string()
     }
 
-    fn push_session_closed(&mut self, conn: u32, session_id: u64, code: u32, reason: String) {
+    fn push_session_closed(
+        &mut self,
+        conn: u32,
+        session_id: u64,
+        code: u32,
+        reason: String,
+        detail: String,
+    ) {
         self.session_closed_count = self.session_closed_count.saturating_add(1);
         self.push_event(WtEvent::SessionClosed {
             conn,
             session_id,
             code,
             reason,
+            detail,
         });
     }
 
@@ -1692,6 +1873,12 @@ impl WtEndpoint {
     /// Feed an inbound UDP datagram into the QUIC endpoint. `source` is the real
     /// remote address the datagram came from; quinn-proto routes by it.
     pub fn recv(&mut self, now: Instant, source: SocketAddr, data: &[u8]) {
+        self.note_now(now);
+        self.recv_datagram(now, source, data);
+        self.reap_locally_closed(now);
+    }
+
+    fn recv_datagram(&mut self, now: Instant, source: SocketAddr, data: &[u8]) {
         self.stateless_resp.clear();
         let buf = BytesMut::from(data);
         // Drive only the connection this packet belongs to — quinn names it —
@@ -1725,11 +1912,13 @@ impl WtEndpoint {
                                 }
                             };
                             self.conns.insert(handle, conn);
-                            let mut wt_session = Session::default();
-                            wt_session.qpack_decoder = h3::QpackDecoder::new(&self.qpack_settings);
                             let enc_cap = usize::try_from(self.qpack_settings.max_table_capacity)
                                 .unwrap_or(0);
-                            wt_session.qpack_encoder = h3::QpackEncoder::new(enc_cap);
+                            let mut wt_session = Session {
+                                qpack_decoder: h3::QpackDecoder::new(&self.qpack_settings),
+                                qpack_encoder: h3::QpackEncoder::awaiting_peer(enc_cap),
+                                ..Session::default()
+                            };
                             // Bound QUIC-accept → first WT CONNECT: keep-alives
                             // defeat idle timeout, so without this deadline a
                             // CONNECT-less peer can pin handshake/session
@@ -1742,8 +1931,8 @@ impl WtEndpoint {
                                 if let Err(err) =
                                     self.rate_limiter.attach_connection(id, source, now)
                                 {
-                                    self.set_last_error(err);
-                                    self.close_conn(id, 0, b"rate limited", now);
+                                    self.set_last_error(err.clone());
+                                    self.close_conn_with_detail(id, 0, b"rate limited", err, now);
                                     return;
                                 }
                             }
@@ -1777,9 +1966,122 @@ impl WtEndpoint {
                 }
             }
         }
-        match affected {
-            Some(h) => self.drive(h, now),
-            None => self.drive_all(now),
+        // Everything quinn did not attribute to a connection (stateless
+        // reset, version negotiation, refused Initial, unknown CID, dropped
+        // packet) is fully handled above: any response is already queued in
+        // `endpoint_tx`, and no other connection's state changed. Driving the
+        // rest would make each junk datagram cost O(live connections).
+        if let Some(h) = affected {
+            self.drive(h, now);
+        }
+    }
+
+    /// Write protocol-level bytes (never application payload) to a send stream.
+    /// Whatever the send window does not take is queued and flushed ahead of any
+    /// later byte on that stream; `fin` is applied only once everything queued
+    /// has been written.
+    fn write_protocol(&mut self, h: ConnectionHandle, sid: StreamId, bytes: &[u8], fin: bool) {
+        let queued = self
+            .sessions
+            .get(&h)
+            .is_some_and(|s| s.pending_out.contains_key(&sid));
+        let mut written = 0;
+        if !queued {
+            let Some(conn) = self.conns.get_mut(&h) else {
+                return;
+            };
+            let mut send = conn.send_stream(sid);
+            match send.write(bytes) {
+                Ok(n) => written = n,
+                Err(quinn_proto::WriteError::Blocked) => {}
+                Err(_) => return,
+            }
+            if written == bytes.len() {
+                if fin {
+                    let _ = send.finish();
+                }
+                return;
+            }
+        }
+        let Some(session) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        let pending = session.pending_out.entry(sid).or_default();
+        pending.buf.extend_from_slice(&bytes[written..]);
+        pending.fin |= fin;
+        if pending.buf.len() > MAX_PENDING_PROTOCOL_BYTES {
+            session.pending_out.remove(&sid);
+            self.set_last_error("E_LIMIT_EXCEEDED: protocol write backlog");
+            self.close_conn_local(
+                h,
+                H3_EXCESSIVE_LOAD,
+                b"protocol write backlog",
+                "E_LIMIT_EXCEEDED: protocol write backlog".into(),
+            );
+            return;
+        }
+        if queued {
+            self.flush_pending(h, sid);
+        }
+    }
+
+    /// FIN a send stream, after any queued protocol bytes.
+    fn finish_protocol(&mut self, h: ConnectionHandle, sid: StreamId) {
+        if let Some(pending) = self
+            .sessions
+            .get_mut(&h)
+            .and_then(|s| s.pending_out.get_mut(&sid))
+        {
+            pending.fin = true;
+            self.flush_pending(h, sid);
+        } else if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.send_stream(sid).finish();
+        }
+    }
+
+    /// Push as much of a stream's queued protocol bytes (and FIN) as the send
+    /// window now allows.
+    fn flush_pending(&mut self, h: ConnectionHandle, sid: StreamId) {
+        let Some(mut pending) = self
+            .sessions
+            .get_mut(&h)
+            .and_then(|s| s.pending_out.remove(&sid))
+        else {
+            return;
+        };
+        let Some(conn) = self.conns.get_mut(&h) else {
+            return;
+        };
+        let mut send = conn.send_stream(sid);
+        if !pending.buf.is_empty() {
+            match send.write(&pending.buf) {
+                Ok(n) => {
+                    pending.buf.drain(..n);
+                }
+                Err(quinn_proto::WriteError::Blocked) => {}
+                // Stream reset/stopped: nothing left to deliver.
+                Err(_) => return,
+            }
+        }
+        if pending.buf.is_empty() {
+            if pending.fin {
+                let _ = send.finish();
+            }
+            return;
+        }
+        if let Some(s) = self.sessions.get_mut(&h) {
+            s.pending_out.insert(sid, pending);
+        }
+    }
+
+    fn flush_all_pending(&mut self, h: ConnectionHandle) {
+        let sids: Vec<StreamId> = self
+            .sessions
+            .get(&h)
+            .map(|s| s.pending_out.keys().copied().collect())
+            .unwrap_or_default();
+        for sid in sids {
+            self.flush_pending(h, sid);
         }
     }
 
@@ -1827,6 +2129,10 @@ impl WtEndpoint {
     }
 
     fn drive(&mut self, h: ConnectionHandle, now: Instant) {
+        #[cfg(test)]
+        {
+            *self.drive_counts.entry(h).or_default() += 1;
+        }
         loop {
             let ev = match self.conns.get_mut(&h) {
                 Some(c) => c.poll(),
@@ -1859,6 +2165,19 @@ impl WtEndpoint {
                     // an inbound reset.
                     self.on_stream_stopped(h, id, unmap_wt_app_error(error_code.into_inner()));
                 }
+                QuicEvent::Stream(StreamEvent::Finished { id }) => {
+                    // The peer acknowledged our FIN, so it has the close
+                    // capsule: release the receive half of that CONNECT stream.
+                    let closing = self
+                        .sessions
+                        .get_mut(&h)
+                        .is_some_and(|s| s.connect_stop_after_fin_ack.remove(&id));
+                    if closing {
+                        if let Some(conn) = self.conns.get_mut(&h) {
+                            let _ = conn.recv_stream(id).stop(VarInt::from_u32(0));
+                        }
+                    }
+                }
                 QuicEvent::DatagramReceived => {
                     self.drain_datagrams(h, now);
                 }
@@ -1876,6 +2195,30 @@ impl WtEndpoint {
         // surfaced ahead of that Closed rather than after it.
         self.drain_datagrams(h, now);
         self.read_streams(h, now);
+        self.flush_all_pending(h);
+        self.emit_flow_grants(h);
+        self.refresh_idle_deadline(h);
+    }
+
+    /// Keep the session-less grace deadline in step with the session count:
+    /// armed one handshake timeout after the last session ended, disarmed the
+    /// moment a session (or a CONNECT awaiting its answer) exists again. Only
+    /// connections that already completed a handshake take part; before that
+    /// the original CONNECT deadline applies.
+    fn refresh_idle_deadline(&mut self, h: ConnectionHandle) {
+        let grace = std::time::Duration::from_millis(self.handshake_timeout_ms);
+        let now = self.last_now;
+        let Some(s) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        if !s.established {
+            return;
+        }
+        if session_less_after_handshake(s.established, s.active_wt_count()) {
+            s.connect_deadline.get_or_insert(now + grace);
+        } else {
+            s.connect_deadline = None;
+        }
     }
 
     /// Tear down one connection after quinn reports `ConnectionLost`.
@@ -1907,10 +2250,15 @@ impl WtEndpoint {
         // already emitted its Closed event in `close_conn`, so don't emit a
         // second one.
         if let Some((error, code)) = connection_lost_signal(&reason) {
+            let detail = error.clone().unwrap_or_default();
             if let Some(error) = error {
                 self.set_last_error(error);
             }
-            self.push_event(WtEvent::ConnectionClosed { conn: id, code });
+            self.push_event(WtEvent::ConnectionClosed {
+                conn: id,
+                code,
+                detail,
+            });
         }
         // Flush any final frames (e.g. our own CONNECTION_CLOSE) before the
         // connection state is dropped.
@@ -1936,7 +2284,25 @@ impl WtEndpoint {
 
     /// Drop all per-connection state so a multi-client server does not leak.
     fn cleanup_connection(&mut self, h: ConnectionHandle, now: Instant) {
-        self.conns.remove(&h);
+        self.locally_closed.remove(&h);
+        if let Some(mut conn) = self.conns.remove(&h) {
+            // quinn's Endpoint only forgets a connection (CID index, slab slot)
+            // once it is told the connection drained. Forward whatever the
+            // connection queued, then make sure a Drained went through, exactly
+            // once: the `Some` guard stops a repeat from hitting a reused slot.
+            // The returned ConnectionEvent has no recipient any more.
+            let mut drained = false;
+            while let Some(ev) = conn.poll_endpoint_events() {
+                drained = ev.is_drained();
+                let _ = self.inner.handle_event(h, ev);
+                if drained {
+                    break;
+                }
+            }
+            if !drained {
+                let _ = self.inner.handle_event(h, EndpointEvent::drained());
+            }
+        }
         self.sessions.remove(&h);
         self.handshake_reservations.remove(&h);
         self.session_reservations.remove(&h);
@@ -1948,8 +2314,10 @@ impl WtEndpoint {
         let half_done = &mut self.half_done;
         let rev_index = &mut self.rev_index;
         let stream_reservations = &mut self.stream_reservations;
+        let stream_sessions = &mut self.stream_sessions;
         self.stream_index.retain(|handle, &mut (sh, sid)| {
             if sh == h {
+                stream_sessions.remove(handle);
                 paused.remove(handle);
                 half_done.remove(handle);
                 rev_index.remove(&(sh, sid));
@@ -1961,11 +2329,46 @@ impl WtEndpoint {
         });
     }
 
+    fn note_now(&mut self, now: Instant) {
+        if now > self.last_now {
+            self.last_now = now;
+        }
+    }
+
+    /// Retire every connection the engine closed itself. Flushes first so the
+    /// CONNECTION_CLOSE frame lands in the caller's output, then drops all
+    /// per-connection state. Each public entry point that can run the engine
+    /// calls this on its way out.
+    fn reap_locally_closed(&mut self, now: Instant) {
+        if self.locally_closed.is_empty() {
+            return;
+        }
+        let handles: Vec<ConnectionHandle> = self.locally_closed.iter().copied().collect();
+        for h in handles {
+            self.flush_conn_transmits(h, now);
+            self.cleanup_connection(h, now);
+        }
+    }
+
     /// Close ONE connection with an application code + reason: the peer gets a
     /// CONNECTION_CLOSE frame (surfaced via `poll_transmits`) and the local
     /// side gets its Closed event. Other connections on the endpoint are
     /// untouched.
     pub fn close_conn(&mut self, conn_id: u32, code: u32, reason: &[u8], now: Instant) {
+        self.close_conn_with_detail(conn_id, code, reason, String::new(), now);
+    }
+
+    /// `close_conn` for a close the engine itself decided on: `detail` is the
+    /// diagnostic carried by the `ConnectionClosed` event.
+    fn close_conn_with_detail(
+        &mut self,
+        conn_id: u32,
+        code: u32,
+        reason: &[u8],
+        detail: String,
+        now: Instant,
+    ) {
+        self.note_now(now);
         let Some(&h) = self.id_to_handle.get(&conn_id) else {
             return;
         };
@@ -1975,6 +2378,7 @@ impl WtEndpoint {
         self.push_event(WtEvent::ConnectionClosed {
             conn: conn_id,
             code,
+            detail,
         });
         // Flush the CONNECTION_CLOSE frame, then drop state immediately: a
         // sans-IO driver has no reason to sit in quinn's draining state — the
@@ -2009,7 +2413,9 @@ impl WtEndpoint {
         if let Some(ctrl) = conn.streams().open(Dir::Uni) {
             let preamble =
                 h3::encode_control_preamble_with(self.wt_max_sessions, &self.qpack_settings);
-            let _ = conn.send_stream(ctrl).write(&preamble);
+            #[cfg(test)]
+            let preamble = h3::append_settings(preamble, &self.test_extra_settings);
+            self.write_protocol(h, ctrl, &preamble, false);
             if let Some(s) = self.sessions.get_mut(&h) {
                 s.control_send_stream = Some(ctrl);
             }
@@ -2018,10 +2424,13 @@ impl WtEndpoint {
             h3::stream_type::QPACK_ENCODER,
             h3::stream_type::QPACK_DECODER,
         ] {
+            let Some(conn) = self.conns.get_mut(&h) else {
+                return;
+            };
             if let Some(id) = conn.streams().open(Dir::Uni) {
                 let mut b = Vec::new();
                 crate::varint::encode(st, &mut b);
-                let _ = conn.send_stream(id).write(&b);
+                self.write_protocol(h, id, &b, false);
                 if let Some(s) = self.sessions.get_mut(&h) {
                     if st == h3::stream_type::QPACK_DECODER {
                         s.qpack_decoder_send = Some(id);
@@ -2197,8 +2606,24 @@ impl WtEndpoint {
                     .is_some();
                 if closed_pending {
                     if let Some(&conn) = self.handle_to_id.get(&h) {
-                        self.push_session_closed(conn, u64::from(id), 0, String::new());
+                        self.push_session_closed(
+                            conn,
+                            u64::from(id),
+                            0,
+                            String::new(),
+                            "E_SESSION_CLOSED: CONNECT ended before a response".into(),
+                        );
                     }
+                }
+                // The 200 and the peer's FIN arrived together: the CONNECT is
+                // an established session by now, and its end is processed
+                // like any other (a close capsule already handled it).
+                let promoted = self
+                    .sessions
+                    .get(&h)
+                    .is_some_and(|s| s.extra_sessions.contains(&id));
+                if promoted {
+                    self.on_connect_stream_ended(h, id, false);
                 }
             }
             return;
@@ -2280,9 +2705,13 @@ impl WtEndpoint {
                 }
             }
             match final_outcome {
-                ReadOutcome::Finished => self.retire_in_stream(h, id),
+                ReadOutcome::Finished => {
+                    self.release_unattributed_stream(h, id);
+                    self.retire_in_stream(h, id);
+                }
                 ReadOutcome::Reset(code) => {
                     self.emit_stream_reset(h, id, unmap_wt_app_error(code));
+                    self.release_unattributed_stream(h, id);
                     self.retire_in_stream(h, id);
                 }
                 ReadOutcome::Open => {}
@@ -2339,9 +2768,7 @@ impl WtEndpoint {
                     break;
                 }
             }
-            match final_outcome {
-                outcome => self.on_self_bidi_read_outcome(h, id, handle, conn, outcome),
-            }
+            self.on_self_bidi_read_outcome(h, id, handle, conn, final_outcome);
         }
     }
 
@@ -2394,10 +2821,13 @@ impl WtEndpoint {
             .map(|s| s.established)
             .unwrap_or(false);
         if is_primary_connect && !established {
-            self.fail_session_before_establish(h);
+            self.fail_session_before_establish(
+                h,
+                "E_SESSION_CLOSED: CONNECT ended before a response".into(),
+            );
             return;
         }
-        self.end_wt_session(h, id, 0, String::new());
+        self.end_wt_session(h, id, 0, String::new(), String::new());
     }
 
     /// Decide whether an inbound QUIC datagram payload should be delivered to
@@ -2437,6 +2867,72 @@ impl WtEndpoint {
         PROTOCOL_READ_CHUNK
     }
 
+    /// A peer stream that ended before its session id was read cannot be
+    /// attributed to a session, yet the peer counted it against one. Count it as
+    /// opened and released on every live session of the connection so the two
+    /// views do not drift (a deliberate over-grant; the governor still caps
+    /// concurrency). Only streams that are WebTransport streams, or whose type
+    /// is still unknown, qualify; control, QPACK and CONNECT streams do not.
+    fn release_unattributed_stream(&mut self, h: ConnectionHandle, id: StreamId) {
+        let Some(s) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        let Some(st) = s.in_streams.get(&id) else {
+            return;
+        };
+        if st.sid_read || st.handle.is_some() {
+            return;
+        }
+        let may_be_wt = st.kind.is_none_or(|kind| {
+            matches!(
+                classify_peer_stream_kind(kind, st.is_bidi),
+                PeerStreamClass::WebTransport
+            )
+        });
+        if !may_be_wt {
+            return;
+        }
+        let bidi = st.is_bidi;
+        for rec in s.recv_flow.values_mut() {
+            rec.flow.note_peer_opened(bidi);
+            rec.flow.note_released(bidi);
+        }
+    }
+
+    /// Write the newest `WT_MAX_STREAMS` limit for every live session that is
+    /// due one. A session whose CONNECT stream has queued bytes keeps its grant
+    /// due (it carries the newest value later); nothing is written for a
+    /// session that no longer resolves.
+    fn emit_flow_grants(&mut self, h: ConnectionHandle) {
+        use crate::capsule::{flow_capsule_data_frame, FlowCapsule};
+        let mut grants: Vec<(StreamId, FlowCapsule, u64)> = Vec::new();
+        if let Some(s) = self.sessions.get_mut(&h) {
+            let live: Vec<StreamId> = s
+                .recv_flow
+                .keys()
+                .copied()
+                .filter(|sid| {
+                    s.resolve_wt_session(u64::from(*sid)).is_some()
+                        && !s.pending_out.contains_key(sid)
+                })
+                .collect();
+            for sid in live {
+                let Some(rec) = s.recv_flow.get_mut(&sid) else {
+                    continue;
+                };
+                if let Some(limit) = rec.flow.take_due_grant(true) {
+                    grants.push((sid, FlowCapsule::MaxStreamsBidi, limit));
+                }
+                if let Some(limit) = rec.flow.take_due_grant(false) {
+                    grants.push((sid, FlowCapsule::MaxStreamsUni, limit));
+                }
+            }
+        }
+        for (sid, kind, limit) in grants {
+            self.write_protocol(h, sid, &flow_capsule_data_frame(kind, limit), false);
+        }
+    }
+
     /// Drop the read-side state of a finished/reset peer-accepted stream so it
     /// is no longer polled. Recv-only (uni) WT streams also release their
     /// write-side index entry — there is nothing left to address.
@@ -2456,14 +2952,36 @@ impl WtEndpoint {
     /// the handle's index/pause/tracking state is released. Uni streams have
     /// their missing half pre-marked at registration, so they release on their
     /// single half's completion.
+    /// A handle that is no longer indexed was already released: nothing to do.
     fn mark_stream_half_done(&mut self, handle: u32, bit: u8) {
+        if !self.stream_index.contains_key(&handle) {
+            return;
+        }
         let bits = self.half_done.entry(handle).or_insert(0);
         *bits |= bit;
-        if *bits == HALF_RECV | HALF_SEND {
+        if *bits & (HALF_RECV | HALF_SEND) == HALF_RECV | HALF_SEND {
+            let counted = *bits & STREAM_COUNTED != 0;
             self.half_done.remove(&handle);
+            if counted {
+                self.release_counted_stream(handle);
+            }
             self.index_remove(handle);
             self.paused.remove(&handle);
             self.stream_reservations.remove(&handle);
+        }
+    }
+
+    /// Give the credit of a finished, counted peer stream back to its session.
+    /// Must run before `index_remove` erases where the stream lived.
+    fn release_counted_stream(&mut self, handle: u32) {
+        let Some(&(h, id)) = self.stream_index.get(&handle) else {
+            return;
+        };
+        let Some(&session_id) = self.stream_sessions.get(&handle) else {
+            return;
+        };
+        if let Some(s) = self.sessions.get_mut(&h) {
+            release_recv_credit(&mut s.recv_flow, session_id, id.dir() == Dir::Bi);
         }
     }
 
@@ -2504,13 +3022,30 @@ impl WtEndpoint {
     /// Close a connection on a protocol violation (e.g. an oversized H3 frame).
     /// Emits `Closed` and tears down the QUIC connection. Uses graceful lookups
     /// — never panics / never poisons the registry.
+    ///
+    /// The connection stays in `conns`/`sessions` until `reap_locally_closed`
+    /// runs at the end of the public call, because the callers keep using them.
     fn close_conn_protocol_error(&mut self, h: ConnectionHandle, code: u32, reason: &[u8]) {
-        if let Some(&id) = self.handle_to_id.get(&h) {
-            self.push_event(WtEvent::ConnectionClosed { conn: id, code });
+        let detail = format!("E_PROTOCOL: {}", String::from_utf8_lossy(reason));
+        self.close_conn_local(h, code, reason, detail);
+    }
+
+    /// `close_conn_protocol_error` with an explicit `ConnectionClosed.detail`
+    /// (empty for a quiet close that is not a failure).
+    fn close_conn_local(&mut self, h: ConnectionHandle, code: u32, reason: &[u8], detail: String) {
+        let known = self.handle_to_id.contains_key(&h) || self.conns.contains_key(&h);
+        if known && self.locally_closed.insert(h) {
+            if let Some(&id) = self.handle_to_id.get(&h) {
+                self.push_event(WtEvent::ConnectionClosed {
+                    conn: id,
+                    code,
+                    detail,
+                });
+            }
         }
         if let Some(c) = self.conns.get_mut(&h) {
             c.close(
-                Instant::now(),
+                self.last_now,
                 VarInt::from_u32(code),
                 Bytes::copy_from_slice(reason),
             );
@@ -2560,11 +3095,16 @@ impl WtEndpoint {
             };
             match popped {
                 Ok(Some(crate::capsule::Capsule::Close { code, reason })) => {
-                    self.end_wt_session(h, sid, code, reason);
+                    self.end_wt_session(h, sid, code, reason, String::new());
                     return;
                 }
                 Ok(Some(crate::capsule::Capsule::Drain)) => {
-                    if let Some(&conn) = self.handle_to_id.get(&h) {
+                    let first = self
+                        .sessions
+                        .get_mut(&h)
+                        .and_then(|s| s.capsules.get_mut(&sid))
+                        .is_some_and(|asm| asm.note_drain());
+                    if let Some(&conn) = self.handle_to_id.get(&h).filter(|_| first) {
                         self.push_event(WtEvent::SessionDraining {
                             conn,
                             session_id: u64::from(sid),
@@ -2572,20 +3112,118 @@ impl WtEndpoint {
                     }
                     continue;
                 }
+                Ok(Some(crate::capsule::Capsule::Flow { kind, value })) => {
+                    if let Some(rec) = self
+                        .sessions
+                        .get_mut(&h)
+                        .and_then(|s| s.recv_flow.get_mut(&sid))
+                    {
+                        rec.peer_sent_capsule = true;
+                    }
+                    let verdict = self
+                        .sessions
+                        .get_mut(&h)
+                        .and_then(|s| s.flow.get_mut(&sid))
+                        .map(|flow| flow.on_capsule(kind, value));
+                    if let Some(Err(violation)) = verdict {
+                        self.abort_wt_session(
+                            h,
+                            sid,
+                            crate::wt_error::WT_FLOW_CONTROL_ERROR,
+                            &format!(
+                                "E_PROTOCOL: WebTransport flow control violated: {}",
+                                violation.detail()
+                            ),
+                        );
+                        return;
+                    }
+                    continue;
+                }
+                Ok(Some(crate::capsule::Capsule::PerStreamFlow)) => {
+                    // We never grant per-stream credit; only a peer that runs
+                    // session flow control for real can be held to that.
+                    let multi_session = self.wt_max_sessions > 1
+                        && self
+                            .sessions
+                            .get(&h)
+                            .and_then(|s| s.peer_settings.as_ref())
+                            .is_some_and(|peer| peer.max_sessions_d13 > 1);
+                    if multi_session {
+                        self.abort_wt_session(
+                            h,
+                            sid,
+                            crate::wt_error::WT_FLOW_CONTROL_ERROR,
+                            "E_PROTOCOL: WebTransport flow control violated: per-stream flow-control capsule",
+                        );
+                        return;
+                    }
+                    continue;
+                }
                 Ok(None) => return,
                 Err(_) => {
-                    if let Some(conn) = self.conns.get_mut(&h) {
-                        let _ = conn
-                            .send_stream(sid)
-                            .reset(VarInt::from_u32(H3_MESSAGE_ERROR));
-                        let _ = conn
-                            .recv_stream(sid)
-                            .stop(VarInt::from_u32(H3_MESSAGE_ERROR));
-                    }
-                    self.set_last_error("E_PROTOCOL: malformed WebTransport capsule");
-                    self.end_wt_session(h, sid, H3_MESSAGE_ERROR, String::new());
+                    self.abort_wt_session(
+                        h,
+                        sid,
+                        H3_MESSAGE_ERROR,
+                        "E_PROTOCOL: malformed WebTransport capsule",
+                    );
                     return;
                 }
+            }
+        }
+    }
+
+    /// End one session because the peer broke the protocol on it: reset our
+    /// half of its CONNECT stream and stop theirs with `code`, drop whatever we
+    /// had queued for it, and close the session locally. The connection and its
+    /// other sessions are untouched.
+    fn abort_wt_session(&mut self, h: ConnectionHandle, sid: StreamId, code: u32, detail: &str) {
+        if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
+            let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
+        }
+        if let Some(s) = self.sessions.get_mut(&h) {
+            s.pending_out.remove(&sid);
+        }
+        self.set_last_error(detail.to_string());
+        self.end_wt_session(h, sid, code, String::new(), detail.into());
+    }
+
+    /// A session just became established (we answered its CONNECT with a 2xx,
+    /// or its 2xx arrived): start tracking what the peer lets us send, and
+    /// grant the peer credit when we run with more than one session.
+    fn on_session_established(&mut self, h: ConnectionHandle, sid: StreamId) {
+        let local_max_sessions = self.wt_max_sessions;
+        let limits = self.governor.limits();
+        let Some(s) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        let initial = s
+            .peer_settings
+            .as_ref()
+            .and_then(|peer| true_multi_session_limits(local_max_sessions, peer));
+        s.flow
+            .insert(sid, crate::flow_control::SendFlow::new(initial));
+        if local_max_sessions > 1 {
+            use crate::capsule::{flow_capsule_data_frame, FlowCapsule};
+            let flow = crate::flow_control::RecvFlow::new(
+                limits.max_streams_per_session_bidi as u64,
+                limits.max_streams_per_session_uni as u64,
+            );
+            let grants = [
+                (FlowCapsule::MaxStreamsBidi, flow.advertised(true)),
+                (FlowCapsule::MaxStreamsUni, flow.advertised(false)),
+                (FlowCapsule::MaxData, GRANT_MAX_DATA),
+            ];
+            s.recv_flow.insert(
+                sid,
+                RecvRecord {
+                    flow,
+                    peer_sent_capsule: false,
+                },
+            );
+            for (kind, value) in grants {
+                self.write_protocol(h, sid, &flow_capsule_data_frame(kind, value), false);
             }
         }
     }
@@ -2593,7 +3231,14 @@ impl WtEndpoint {
     /// Retire one established WebTransport session while the QUIC connection
     /// stays up: drop it from the session registry, reset its streams with
     /// `WT_SESSION_GONE`, and emit `SessionClosed` exactly once.
-    fn end_wt_session(&mut self, h: ConnectionHandle, sid: StreamId, code: u32, reason: String) {
+    fn end_wt_session(
+        &mut self,
+        h: ConnectionHandle,
+        sid: StreamId,
+        code: u32,
+        reason: String,
+        detail: String,
+    ) {
         let Some(&conn) = self.handle_to_id.get(&h) else {
             return;
         };
@@ -2607,6 +3252,8 @@ impl WtEndpoint {
                     s.extra_sessions.remove(&sid)
                 };
                 s.capsules.remove(&sid);
+                s.flow.remove(&sid);
+                s.recv_flow.remove(&sid);
                 s.extra_rx.remove(&sid);
                 removed
             }
@@ -2615,15 +3262,36 @@ impl WtEndpoint {
         if !live {
             return;
         }
+        self.release_connect_stream(h, sid);
         self.reset_session_streams(h, conn, u64::from(sid));
-        self.push_session_closed(conn, u64::from(sid), code, reason);
+        self.push_session_closed(conn, u64::from(sid), code, reason, detail);
+    }
+
+    /// Release both local halves of an ended session's CONNECT stream: FIN our
+    /// send half behind anything still queued, and STOP_SENDING the peer's.
+    /// A bidirectional stream only returns its stream credit once both halves
+    /// are done, so leaving either open makes every ended session on a pooled
+    /// connection permanently consume one of the peer's stream slots.
+    fn release_connect_stream(&mut self, h: ConnectionHandle, sid: StreamId) {
+        self.finish_protocol(h, sid);
+        self.stop_connect_recv(h, sid);
+    }
+
+    /// Stop reading an ended session's CONNECT stream and forget its parser
+    /// state. Dropping the `in_streams` entry is also what stops a server's
+    /// ended CONNECT from counting as an admitted-but-unlatched request.
+    fn stop_connect_recv(&mut self, h: ConnectionHandle, sid: StreamId) {
+        if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.recv_stream(sid).stop(VarInt::from_u32(0));
+        }
+        self.retire_in_stream(h, sid);
     }
 
     /// The primary CONNECT will never be answered — a non-2xx response, a peer
     /// FIN before any response, or an expired handshake deadline. The session
     /// never existed, so this fails the whole QUIC connection (emitting
     /// `ConnectionClosed`) rather than reporting a session close.
-    fn fail_session_before_establish(&mut self, h: ConnectionHandle) {
+    fn fail_session_before_establish(&mut self, h: ConnectionHandle, detail: String) {
         let Some(&id) = self.handle_to_id.get(&h) else {
             return;
         };
@@ -2639,11 +3307,17 @@ impl WtEndpoint {
             s.connect_closed = true;
             s.extra_sessions.clear();
         }
-        self.push_event(WtEvent::ConnectionClosed { conn: id, code: 0 });
-        // Tear down the QUIC connection too (drive() will surface
-        // ConnectionLost::LocallyClosed, which is suppressed as a duplicate).
+        if self.locally_closed.insert(h) {
+            self.push_event(WtEvent::ConnectionClosed {
+                conn: id,
+                code: 0,
+                detail,
+            });
+        }
+        // Tear down the QUIC connection too; `reap_locally_closed` retires it
+        // at the end of the public call (quinn never reports a local close).
         if let Some(c) = self.conns.get_mut(&h) {
-            c.close(Instant::now(), VarInt::from_u32(0), Bytes::new());
+            c.close(self.last_now, VarInt::from_u32(0), Bytes::new());
         }
         self.release_connection_budget(h);
     }
@@ -2657,6 +3331,20 @@ impl WtEndpoint {
             };
             self.push_event(WtEvent::StreamStopped { conn, stream, code });
             self.mark_stream_half_done(stream, HALF_SEND);
+            return;
+        }
+        // No WT stream handle: a bidi request/CONNECT stream whose peer no
+        // longer wants our send half (it stopped it when it ended the session).
+        // quinn leaves a stopped send half open until the application resets
+        // it, which would keep the bidi stream and its credit alive for good.
+        if id.dir() != Dir::Bi {
+            return;
+        }
+        if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.send_stream(id).reset(VarInt::from_u32(code));
+        }
+        if let Some(s) = self.sessions.get_mut(&h) {
+            s.pending_out.remove(&id);
         }
     }
 
@@ -2670,7 +3358,10 @@ impl WtEndpoint {
     pub fn stream_resume(&mut self, stream: u32) {
         if self.paused.remove(&stream) {
             if let Some(&(h, _)) = self.stream_index.get(&stream) {
-                self.read_streams(h, Instant::now());
+                let now = Instant::now();
+                self.note_now(now);
+                self.read_streams(h, now);
+                self.reap_locally_closed(now);
             }
         }
     }
@@ -2710,6 +3401,12 @@ impl WtEndpoint {
                 /// WT_BUFFERED_STREAM_REJECTED for a WT stream we cannot take).
                 code: u32,
             },
+            /// The peer opened a stream past the limit we granted it, and it
+            /// runs flow control: the whole session ends.
+            FlowViolation {
+                session: StreamId,
+                bidi: bool,
+            },
             None,
         }
         let route = 'route: {
@@ -2728,6 +3425,12 @@ impl WtEndpoint {
             let unlatched_connects = count_unlatched_connect_streams(s);
             let active_wt = s.active_wt_count();
             let connect_cap = self.wt_max_sessions.max(1) as usize;
+            // A peer that negotiated more than one session runs session flow
+            // control, so it can be held to the limits we granted.
+            let multi_session_peer = self.wt_max_sessions > 1
+                && s.peer_settings
+                    .as_ref()
+                    .is_some_and(|peer| peer.max_sessions_d13 > 1);
             let Some(st) = s.in_streams.get_mut(&id) else {
                 return;
             };
@@ -2810,6 +3513,20 @@ impl WtEndpoint {
                                 st.sid_read = true;
                                 st.wt_session_id = Some(sid);
                                 st.buf.drain(..n);
+                                // Count the stream against its session's credit,
+                                // once, before any limiter can reject it.
+                                let record =
+                                    s.recv_flow.iter_mut().find(|(k, _)| u64::from(**k) == sid);
+                                if let Some((&session, rec)) = record {
+                                    let within = rec.flow.note_peer_opened(st.is_bidi);
+                                    if !within && (multi_session_peer || rec.peer_sent_capsule) {
+                                        st.buf.clear();
+                                        break 'route Route::FlowViolation {
+                                            session,
+                                            bidi: st.is_bidi,
+                                        };
+                                    }
+                                }
                             } else if !finished {
                                 return;
                             }
@@ -2818,7 +3535,9 @@ impl WtEndpoint {
                             let mut opened: Option<(u32, u64, u32, bool)> = None;
                             if st.handle.is_none() {
                                 let handle = self.next_stream;
+                                let session_id = st.wt_session_id.unwrap_or(0);
                                 let Some(next_stream) = self.next_stream.checked_add(1) else {
+                                    release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
                                     st.buf.clear();
                                     break 'route Route::RejectWt {
                                         error: "E_LIMIT_EXCEEDED: stream handle space exhausted"
@@ -2830,7 +3549,6 @@ impl WtEndpoint {
                                 let Some(&conn_id) = self.handle_to_id.get(&h) else {
                                     return;
                                 };
-                                let session_id = st.wt_session_id.unwrap_or(0);
                                 let stream_kind = if st.is_bidi {
                                     StreamKind::Bidi
                                 } else {
@@ -2842,6 +3560,11 @@ impl WtEndpoint {
                                         conn_id,
                                         RateLimitDimension::StreamOpen,
                                     ) {
+                                        release_recv_credit(
+                                            &mut s.recv_flow,
+                                            session_id,
+                                            st.is_bidi,
+                                        );
                                         st.buf.clear();
                                         break 'route Route::RejectWt {
                                             error: err.into(),
@@ -2857,6 +3580,11 @@ impl WtEndpoint {
                                 ) {
                                     Ok(reservation) => reservation,
                                     Err(err) => {
+                                        release_recv_credit(
+                                            &mut s.recv_flow,
+                                            session_id,
+                                            st.is_bidi,
+                                        );
                                         st.buf.clear();
                                         break 'route Route::RejectWt {
                                             error: err,
@@ -2875,8 +3603,13 @@ impl WtEndpoint {
                                 self.stream_sessions.insert(handle, session_id);
                                 self.stream_reservations.insert(handle, reservation);
                                 // Peer-opened uni has no send half on our side.
-                                self.half_done
-                                    .insert(handle, if st.is_bidi { 0 } else { HALF_SEND });
+                                let counted =
+                                    s.recv_flow.keys().any(|k| u64::from(*k) == session_id);
+                                let halves = if st.is_bidi { 0 } else { HALF_SEND };
+                                self.half_done.insert(
+                                    handle,
+                                    halves | if counted { STREAM_COUNTED } else { 0 },
+                                );
                                 opened = Some((conn_id, session_id, handle, st.is_bidi));
                             }
                             // st.handle is Some here (set above or on a prior pass);
@@ -2946,20 +3679,36 @@ impl WtEndpoint {
             }
             Route::RejectWt { error, bidi, code } => {
                 self.set_last_error(error);
-                if let Some(conn) = self.conns.get_mut(&h) {
-                    let _ = conn.recv_stream(id).stop(VarInt::from_u32(code));
-                    if should_reset_send_on_wt_reject(bidi) {
-                        let _ = conn.send_stream(id).reset(VarInt::from_u32(code));
-                    }
-                }
-                self.retire_in_stream(h, id);
+                self.reject_in_stream(h, id, bidi, code);
+            }
+            Route::FlowViolation { session, bidi } => {
+                self.reject_in_stream(h, id, bidi, crate::wt_error::WT_BUFFERED_STREAM_REJECTED);
+                self.abort_wt_session(
+                    h,
+                    session,
+                    crate::wt_error::WT_FLOW_CONTROL_ERROR,
+                    "E_PROTOCOL: WebTransport flow control violated: stream limit exceeded",
+                );
             }
             Route::Ignore | Route::None => {}
         }
     }
 
+    /// Refuse a peer stream: stop its receive half, reset our send half when it
+    /// has one, and forget it.
+    fn reject_in_stream(&mut self, h: ConnectionHandle, id: StreamId, bidi: bool, code: u32) {
+        if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.recv_stream(id).stop(VarInt::from_u32(code));
+            if should_reset_send_on_wt_reject(bidi) {
+                let _ = conn.send_stream(id).reset(VarInt::from_u32(code));
+            }
+        }
+        self.retire_in_stream(h, id);
+    }
+
     fn parse_control(&mut self, h: ConnectionHandle) {
         let mut oversized = false;
+        let local_max_sessions = self.wt_max_sessions;
         if let Some(s) = self.sessions.get_mut(&h) {
             loop {
                 let buf = &s.control_rx;
@@ -2981,8 +3730,21 @@ impl WtEndpoint {
                 if buf.len() < total {
                     break;
                 }
-                if ftype == h3::frame::SETTINGS {
+                // Only the first SETTINGS frame applies (RFC 9114 §7.2.4: a
+                // second one is a connection error; we ignore it instead).
+                if ftype == h3::frame::SETTINGS && s.peer_settings.is_none() {
                     if let Some(ps) = h3::parse_settings(&buf[header..total]) {
+                        s.qpack_encoder.apply_peer_settings(
+                            ps.qpack_max_table_capacity,
+                            ps.qpack_blocked_streams,
+                        );
+                        // Sessions can be established before the peer's
+                        // SETTINGS arrive.
+                        if let Some(initial) = true_multi_session_limits(local_max_sessions, &ps) {
+                            for flow in s.flow.values_mut() {
+                                flow.adopt_initial(initial);
+                            }
+                        }
                         s.peer_settings = Some(ps);
                     }
                 }
@@ -3034,9 +3796,7 @@ impl WtEndpoint {
             return;
         }
         if let Some((sid, bytes)) = ici {
-            if let Some(conn) = self.conns.get_mut(&h) {
-                let _ = conn.send_stream(sid).write(&bytes);
-            }
+            self.write_protocol(h, sid, &bytes, false);
         }
     }
 
@@ -3055,15 +3815,19 @@ impl WtEndpoint {
                 match h3::feed_decoder_stream(&s.qpack_decoder_rx) {
                     Ok((n, ici_delta, section_acks)) => {
                         s.qpack_decoder_rx.drain(..n);
-                        if ici_delta > 0 {
-                            s.qpack_encoder.note_peer_ici(ici_delta);
-                        }
-                        for sid in section_acks {
-                            if let Some(ric) = s.pending_section_ric.remove(&sid) {
-                                s.qpack_encoder.note_section_ack(ric);
+                        if ici_delta > 0 && s.qpack_encoder.note_peer_ici(ici_delta).is_err() {
+                            Some((
+                                QPACK_DECODER_STREAM_ERROR,
+                                b"QPACK insert count increment exceeds inserts".as_slice(),
+                            ))
+                        } else {
+                            for sid in section_acks {
+                                if let Some(ric) = s.pending_section_ric.remove(&sid) {
+                                    s.qpack_encoder.note_section_ack(ric);
+                                }
                             }
+                            None
                         }
-                        None
                     }
                     Err(_) => Some((
                         QPACK_DECODER_STREAM_ERROR,
@@ -3086,14 +3850,10 @@ impl WtEndpoint {
     ) {
         if !encoded.encoder_stream.is_empty() {
             if let Some(enc_sid) = self.sessions.get(&h).and_then(|s| s.qpack_encoder_send) {
-                if let Some(conn) = self.conns.get_mut(&h) {
-                    let _ = conn.send_stream(enc_sid).write(&encoded.encoder_stream);
-                }
+                self.write_protocol(h, enc_sid, &encoded.encoder_stream, false);
             }
         }
-        if let Some(conn) = self.conns.get_mut(&h) {
-            let _ = conn.send_stream(stream_id).write(&encoded.headers_frame);
-        }
+        self.write_protocol(h, stream_id, &encoded.headers_frame, false);
         if encoded.ric > 0 {
             if let Some(s) = self.sessions.get_mut(&h) {
                 s.pending_section_ric
@@ -3136,9 +3896,7 @@ impl WtEndpoint {
             return;
         };
         let bytes = h3::encode_section_acknowledgement(u64::from(stream_id));
-        if let Some(conn) = self.conns.get_mut(&h) {
-            let _ = conn.send_stream(decoder_send).write(&bytes);
-        }
+        self.write_protocol(h, decoder_send, &bytes, false);
     }
 
     /// After encoder-stream inserts, retry request/CONNECT streams that may
@@ -3259,6 +4017,14 @@ impl WtEndpoint {
                     );
                     return;
                 }
+                Err(h3::QpackError::TooLarge) => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_EXCESSIVE_LOAD,
+                        b"H3 field section too large",
+                    );
+                    return;
+                }
                 Ok((headers, ric)) => {
                     clear_qpack_header_blocked(&mut self.sessions, h, stream_id);
                     if let Some(s) = self.sessions.get_mut(&h) {
@@ -3272,9 +4038,7 @@ impl WtEndpoint {
                     if !is_connect {
                         let resp = self.encode_status_for_session(h, "404");
                         self.write_encoded_headers(h, stream_id, resp);
-                        if let Some(conn) = self.conns.get_mut(&h) {
-                            let _ = conn.send_stream(stream_id).finish();
-                        }
+                        self.finish_protocol(h, stream_id);
                         continue;
                     }
 
@@ -3296,9 +4060,7 @@ impl WtEndpoint {
                         self.set_last_error("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded");
                         let resp = self.encode_status_for_session(h, "429");
                         self.write_encoded_headers(h, stream_id, resp);
-                        if let Some(conn) = self.conns.get_mut(&h) {
-                            let _ = conn.send_stream(stream_id).finish();
-                        }
+                        self.finish_protocol(h, stream_id);
                         continue;
                     }
 
@@ -3312,8 +4074,12 @@ impl WtEndpoint {
                         } else {
                             s.extra_sessions.insert(stream_id);
                         }
+                        s.connect_deadline = None;
                     }
                     self.handshake_reservations.remove(&h);
+                    // After the 2xx above: the client drops any DATA frame that
+                    // arrives before the response headers.
+                    self.on_session_established(h, stream_id);
                     self.push_event(WtEvent::SessionEstablished {
                         conn: id,
                         session_id: u64::from(stream_id),
@@ -3401,6 +4167,14 @@ impl WtEndpoint {
                     );
                     return;
                 }
+                Err(h3::QpackError::TooLarge) => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_EXCESSIVE_LOAD,
+                        b"H3 field section too large",
+                    );
+                    return;
+                }
                 Ok((headers, ric)) => {
                     if let Some(sid) = self.sessions.get(&h).and_then(|s| s.connect_stream) {
                         clear_qpack_header_blocked(&mut self.sessions, h, sid);
@@ -3435,6 +4209,9 @@ impl WtEndpoint {
                             s.connect_deadline = None; // handshake done
                         }
                         self.handshake_reservations.remove(&h);
+                        if let Some(sid) = self.sessions.get(&h).and_then(|s| s.connect_stream) {
+                            self.on_session_established(h, sid);
+                        }
                         self.push_event(WtEvent::SessionEstablished {
                             conn: id,
                             session_id,
@@ -3449,7 +4226,13 @@ impl WtEndpoint {
                 // helper (exactly one Closed, QUIC torn down, FIN then a no-op).
                 ConnectStatusKind::Failure => {
                     if !established {
-                        self.fail_session_before_establish(h);
+                        let detail = match status {
+                            Some(status) => format!(
+                                "E_SESSION_CLOSED: WebTransport CONNECT rejected with status {status}"
+                            ),
+                            None => "E_SESSION_CLOSED: WebTransport CONNECT response had no valid status".to_string(),
+                        };
+                        self.fail_session_before_establish(h, detail);
                         return;
                     }
                 }
@@ -3566,6 +4349,14 @@ impl WtEndpoint {
                     );
                     return;
                 }
+                Err(h3::QpackError::TooLarge) => {
+                    self.close_conn_protocol_error(
+                        h,
+                        H3_EXCESSIVE_LOAD,
+                        b"H3 field section too large",
+                    );
+                    return;
+                }
                 Ok((headers, ric)) => {
                     clear_qpack_header_blocked(&mut self.sessions, h, stream_id);
                     if let Some(pending) = self
@@ -3585,14 +4376,25 @@ impl WtEndpoint {
                 .and_then(|(_, v)| v.parse().ok());
             match classify_connect_status(status) {
                 ConnectStatusKind::Success => {
+                    // Whatever followed the 200 in the same flight (a close
+                    // capsule, say) belongs to the session now.
+                    let mut trailing = Vec::new();
                     if let Some(s) = self.sessions.get_mut(&h) {
-                        s.pending_client_connects.remove(&stream_id);
+                        if let Some(pending) = s.pending_client_connects.remove(&stream_id) {
+                            trailing = pending.rx;
+                        }
                         s.extra_sessions.insert(stream_id);
+                        if !trailing.is_empty() {
+                            s.extra_rx.insert(stream_id, trailing);
+                        }
                     }
+                    // Before the capsules that trailed the 2xx are processed.
+                    self.on_session_established(h, stream_id);
                     self.push_event(WtEvent::SessionEstablished {
                         conn: conn_id,
                         session_id: u64::from(stream_id),
                     });
+                    self.parse_extra_connect_capsules(h, stream_id);
                     return;
                 }
                 ConnectStatusKind::Interim => {}
@@ -3604,7 +4406,22 @@ impl WtEndpoint {
                         let _ = conn.send_stream(stream_id).reset(VarInt::from_u32(0));
                         let _ = conn.recv_stream(stream_id).stop(VarInt::from_u32(0));
                     }
-                    self.push_session_closed(conn_id, u64::from(stream_id), 0, String::new());
+                    let detail = match status {
+                        Some(status) => format!(
+                            "E_SESSION_CLOSED: WebTransport CONNECT rejected with status {status}"
+                        ),
+                        None => {
+                            "E_SESSION_CLOSED: WebTransport CONNECT response had no valid status"
+                                .to_string()
+                        }
+                    };
+                    self.push_session_closed(
+                        conn_id,
+                        u64::from(stream_id),
+                        0,
+                        String::new(),
+                        detail,
+                    );
                     return;
                 }
             }
@@ -3652,7 +4469,12 @@ impl WtEndpoint {
                     if rate_limited {
                         continue;
                     }
-                    self.close_conn(id, 0, b"rate limiter unavailable", now);
+                    self.close_conn_local(
+                        h,
+                        0,
+                        b"rate limiter unavailable",
+                        "E_INTERNAL: rate limiter unavailable".into(),
+                    );
                     break;
                 }
             }
@@ -3661,9 +4483,12 @@ impl WtEndpoint {
                 session_id,
                 data: payload,
             }) {
+                // Does not fit the queued-byte budget (the event-slot cap is
+                // checked at the top of the loop, so it cannot be the cause):
+                // drop and count it, like native; the connection and its
+                // sessions stay up.
                 self.set_last_error(err);
-                self.close_conn(id, 0, b"inbound datagram budget exhausted", now);
-                break;
+                self.governor.count_datagram_dropped();
             }
         }
     }
@@ -3755,15 +4580,23 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: unknown connection");
             return -1;
         };
-        if self
+        let Some(session_sid) = self
             .sessions
             .get(&h)
             .and_then(|s| s.resolve_wt_session(session_id))
-            .is_none()
-        {
+        else {
             self.set_last_error("E_SESSION_CLOSED: session not established");
             return -1;
         };
+        let blocked_by_peer = self
+            .sessions
+            .get(&h)
+            .and_then(|s| s.flow.get(&session_sid))
+            .is_some_and(|flow| !flow.may_open(bidi));
+        if blocked_by_peer {
+            self.set_last_error("E_LIMIT_EXCEEDED: WebTransport stream limit reached");
+            return -1;
+        }
         let stream_kind = if bidi {
             StreamKind::Bidi
         } else {
@@ -3793,6 +4626,13 @@ impl WtEndpoint {
             self.set_last_error("E_LIMIT_EXCEEDED: stream capacity unavailable");
             return -1;
         };
+        if let Some(flow) = self
+            .sessions
+            .get_mut(&h)
+            .and_then(|s| s.flow.get_mut(&session_sid))
+        {
+            flow.note_opened(bidi);
+        }
         // WT stream header: signal type + session id.
         let mut header = Vec::new();
         let signal = if bidi {
@@ -3802,7 +4642,9 @@ impl WtEndpoint {
         };
         crate::varint::encode(signal, &mut header);
         crate::varint::encode(session_id, &mut header);
-        let _ = conn.send_stream(sid).write(&header);
+        // Queued, not dropped, when the send window is closed: the header goes
+        // out ahead of any payload once credit opens.
+        self.write_protocol(h, sid, &header, false);
 
         self.next_stream = next_stream;
         self.index_insert(handle, h, sid, session_id);
@@ -3841,11 +4683,7 @@ impl WtEndpoint {
             self.set_last_error("E_HANDSHAKE_TIMEOUT: peer SETTINGS not yet received");
             return -1;
         };
-        let peer_max = if peer.max_sessions == 0 {
-            1
-        } else {
-            peer.max_sessions
-        };
+        let peer_max = peer.max_sessions_any().max(1);
         if session.active_wt_count() as u64 >= peer_max {
             self.set_last_error("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded");
             return -1;
@@ -3873,6 +4711,7 @@ impl WtEndpoint {
             });
         self.write_encoded_headers(h, bidi, encoded);
         if let Some(s) = self.sessions.get_mut(&h) {
+            s.connect_deadline = None;
             s.pending_client_connects.insert(
                 bidi,
                 PendingClientConnect {
@@ -3907,7 +4746,7 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: session missing");
             return false;
         };
-        let Some(sid) = session.resolve_wt_session(session_id) else {
+        let Some(sid) = session.resolve_closable_session(session_id) else {
             self.set_last_error("E_SESSION_CLOSED: unknown WebTransport session id");
             return false;
         };
@@ -3919,15 +4758,28 @@ impl WtEndpoint {
         } else {
             session.extra_sessions.contains(&sid)
         };
-        if let Some(conn) = self.conns.get_mut(&h) {
-            if established {
-                let frame = crate::capsule::close_data_frame(code, reason);
-                let _ = conn.send_stream(sid).write(&frame);
-                let _ = conn.send_stream(sid).finish();
-            } else {
-                let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
-                let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
+        if let Some(s) = self.sessions.get_mut(&h) {
+            // Nothing may be written on the CONNECT stream after the close capsule.
+            s.flow.remove(&sid);
+            s.recv_flow.remove(&sid);
+        }
+        if established {
+            let frame = crate::capsule::close_data_frame(code, reason);
+            self.write_protocol(h, sid, &frame, true);
+            // Forget the stream now so it stops counting toward admission, but
+            // leave the STOP_SENDING for when the peer has acknowledged the
+            // capsule and FIN (see `connect_stop_after_fin_ack`).
+            self.retire_in_stream(h, sid);
+            if let Some(s) = self.sessions.get_mut(&h) {
+                s.connect_stop_after_fin_ack.insert(sid);
             }
+        } else if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
+            let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
+            if let Some(s) = self.sessions.get_mut(&h) {
+                s.pending_out.remove(&sid);
+            }
+            self.retire_in_stream(h, sid);
         }
         if let Some(s) = self.sessions.get_mut(&h) {
             if is_primary {
@@ -3940,7 +4792,8 @@ impl WtEndpoint {
             s.extra_rx.remove(&sid);
         }
         self.reset_session_streams(h, conn_id, session_id);
-        self.push_session_closed(conn_id, session_id, code, String::new());
+        self.push_session_closed(conn_id, session_id, code, String::new(), String::new());
+        self.refresh_idle_deadline(h);
         true
     }
 
@@ -3957,7 +4810,7 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: session missing");
             return false;
         };
-        let Some(sid) = session.resolve_wt_session(session_id) else {
+        let Some(sid) = session.resolve_closable_session(session_id) else {
             self.set_last_error("E_SESSION_CLOSED: unknown WebTransport session id");
             return false;
         };
@@ -3970,12 +4823,12 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: session not established");
             return false;
         }
-        let Some(conn) = self.conns.get_mut(&h) else {
+        if !self.conns.contains_key(&h) {
             self.set_last_error("E_SESSION_CLOSED: connection missing");
             return false;
-        };
+        }
         let frame = crate::capsule::drain_data_frame();
-        let _ = conn.send_stream(sid).write(&frame);
+        self.write_protocol(h, sid, &frame, false);
         true
     }
 
@@ -4002,6 +4855,9 @@ impl WtEndpoint {
                 let bidi = quic_sid.dir() == Dir::Bi;
                 if bidi || opened_locally {
                     let _ = conn.send_stream(quic_sid).reset(gone);
+                    if let Some(s) = self.sessions.get_mut(&h) {
+                        s.pending_out.remove(&quic_sid);
+                    }
                 }
                 if bidi || !opened_locally {
                     let _ = conn.recv_stream(quic_sid).stop(gone);
@@ -4030,9 +4886,43 @@ impl WtEndpoint {
             self.set_last_error("E_STREAM_RESET: unknown stream");
             return -1;
         };
+        // Queued protocol bytes (stream-type header) must reach the wire
+        // before any payload byte; until they do the stream is blocked.
+        self.flush_pending(h, sid);
+        if self
+            .sessions
+            .get(&h)
+            .is_some_and(|s| s.pending_out.contains_key(&sid))
+        {
+            self.set_last_error("E_BACKPRESSURE_TIMEOUT: stream write blocked");
+            return 0;
+        }
+        // The peer's data limit covers body bytes only; the stream header was
+        // written by `open_stream` and is never counted or held back.
+        let flow_key = self.stream_sessions.get(&stream).and_then(|&session_id| {
+            self.sessions
+                .get(&h)?
+                .resolve_wt_session(session_id)
+                .filter(|sid| self.sessions[&h].flow.contains_key(sid))
+        });
+        let allowed = match flow_key {
+            Some(key) => self.sessions[&h].flow[&key].writable(data.len()),
+            None => data.len(),
+        };
+        if allowed == 0 && !data.is_empty() {
+            self.set_last_error("E_BACKPRESSURE_TIMEOUT: stream write blocked");
+            return 0;
+        }
         match self.conns.get_mut(&h) {
-            Some(c) => match c.send_stream(sid).write(data) {
-                Ok(n) => n as i64,
+            Some(c) => match c.send_stream(sid).write(&data[..allowed]) {
+                Ok(n) => {
+                    if let Some(flow) = flow_key.and_then(|key| {
+                        self.sessions.get_mut(&h).and_then(|s| s.flow.get_mut(&key))
+                    }) {
+                        flow.note_written(n);
+                    }
+                    n as i64
+                }
                 Err(quinn_proto::WriteError::Blocked) => {
                     self.set_last_error("E_BACKPRESSURE_TIMEOUT: stream write blocked");
                     0
@@ -4051,9 +4941,7 @@ impl WtEndpoint {
 
     pub fn stream_finish(&mut self, stream: u32) {
         if let Some(&(h, sid)) = self.stream_index.get(&stream) {
-            if let Some(c) = self.conns.get_mut(&h) {
-                let _ = c.send_stream(sid).finish();
-            }
+            self.finish_protocol(h, sid);
             self.mark_stream_half_done(stream, HALF_SEND);
         }
     }
@@ -4062,6 +4950,9 @@ impl WtEndpoint {
         if let Some(&(h, sid)) = self.stream_index.get(&stream) {
             if let Some(c) = self.conns.get_mut(&h) {
                 let _ = c.send_stream(sid).reset(remap_wt_app_error(code));
+            }
+            if let Some(s) = self.sessions.get_mut(&h) {
+                s.pending_out.remove(&sid);
             }
             self.mark_stream_half_done(stream, HALF_SEND);
         }
@@ -4074,6 +4965,19 @@ impl WtEndpoint {
             if let Some(c) = self.conns.get_mut(&h) {
                 let _ = c.recv_stream(sid).stop(remap_wt_app_error(code));
             }
+            // The receive half is over: drop its read-side entry so the stream
+            // is not read again (which would complete it a second time).
+            if let Some(s) = self.sessions.get_mut(&h) {
+                if s.in_streams
+                    .get(&sid)
+                    .is_some_and(|st| st.handle == Some(stream))
+                {
+                    s.in_streams.remove(&sid);
+                }
+                if s.self_bidi.get(&sid) == Some(&stream) {
+                    s.self_bidi.remove(&sid);
+                }
+            }
             self.paused.remove(&stream);
             self.mark_stream_half_done(stream, HALF_RECV);
         }
@@ -4082,6 +4986,7 @@ impl WtEndpoint {
     /// Drain outbound QUIC datagrams for all connections into `out`, each paired
     /// with the destination address quinn-proto chose for the packet.
     pub fn poll_transmits(&mut self, now: Instant, out: &mut Vec<(Vec<u8>, SocketAddr)>) {
+        self.note_now(now);
         // While NST flush is pending, drive connections so crypto tickets are
         // emitted even when the UDP loop is quiet after SessionEstablished.
         if self.enable_0rtt && !self.nst_flush_remaining.is_empty() {
@@ -4101,9 +5006,15 @@ impl WtEndpoint {
                 }
             }
         }
+        // Reap before collecting `endpoint_tx`: the reaper flushes each closed
+        // connection's CONNECTION_CLOSE into it.
+        self.reap_locally_closed(now);
         out.append(&mut self.endpoint_tx);
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in handles {
+            // A stream finished or stopped by a public call returned its credit
+            // since the last `drive`; send the grant with this flight.
+            self.emit_flow_grants(h);
             if let Some(conn) = self.conns.get_mut(&h) {
                 drain_conn_transmits(conn, now, out);
             }
@@ -4121,7 +5032,9 @@ impl WtEndpoint {
         }
         // Pending CONNECT / post-accept handshake deadlines (unestablished).
         for s in self.sessions.values() {
-            if should_track_connect_deadline(s.established, s.connect_closed) {
+            if should_track_connect_deadline(s.established, s.connect_closed)
+                || session_less_after_handshake(s.established, s.active_wt_count())
+            {
                 if let Some(t) = s.connect_deadline {
                     soonest = sooner_deadline(soonest, t);
                 }
@@ -4136,6 +5049,7 @@ impl WtEndpoint {
     }
 
     pub fn handle_timeout(&mut self, now: Instant) {
+        self.note_now(now);
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in &handles {
             let fire = self
@@ -4162,7 +5076,30 @@ impl WtEndpoint {
             .collect();
         for h in expired {
             self.set_last_error("E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out");
-            self.fail_session_before_establish(h);
+            self.fail_session_before_establish(
+                h,
+                "E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out".into(),
+            );
+        }
+        // A connection whose last session ended a grace period ago has no
+        // reason left to exist. Close it quietly (code 0, no error): going idle
+        // is not a failure, unlike the handshake deadline above.
+        let idle: Vec<ConnectionHandle> = self
+            .sessions
+            .iter()
+            .filter(|(h, s)| {
+                !self.locally_closed.contains(h)
+                    && idle_deadline_expired(
+                        s.established,
+                        s.active_wt_count(),
+                        s.connect_deadline,
+                        now,
+                    )
+            })
+            .map(|(h, _)| *h)
+            .collect();
+        for h in idle {
+            self.close_conn_local(h, 0, b"no active WebTransport session", String::new());
         }
         // Fail secondary client CONNECTs whose deadlines elapsed (session-only).
         let mut expired_pending: Vec<(ConnectionHandle, u32, u64)> = Vec::new();
@@ -4181,7 +5118,7 @@ impl WtEndpoint {
             let Some(sid) = self
                 .sessions
                 .get(&h)
-                .and_then(|s| s.resolve_wt_session(session_id))
+                .and_then(|s| s.resolve_closable_session(session_id))
             else {
                 continue;
             };
@@ -4193,9 +5130,16 @@ impl WtEndpoint {
                 s.pending_client_connects.remove(&sid);
                 s.extra_sessions.remove(&sid);
             }
-            self.push_session_closed(conn_id, session_id, 0, String::new());
+            self.push_session_closed(
+                conn_id,
+                session_id,
+                0,
+                String::new(),
+                "E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out".into(),
+            );
         }
         self.drive_all(now);
+        self.reap_locally_closed(now);
     }
 
     pub fn poll_event(&mut self) -> Option<WtEvent> {
@@ -4203,6 +5147,7 @@ impl WtEndpoint {
         let reservation = self.event_reservations.pop_front().flatten();
         drop(reservation);
         self.resume_waiting_after_capacity_change();
+        self.reap_locally_closed(self.last_now);
         Some(event)
     }
 
@@ -4218,13 +5163,14 @@ impl WtEndpoint {
                         // desync the stream/datagram flow. Fail closed: tear
                         // down the affected connection so the loss surfaces as
                         // a Closed event instead of quiet data corruption.
-                        self.set_last_error(error);
+                        self.set_last_error(error.clone());
                         let conn = event.conn();
                         if self.id_to_handle.contains_key(&conn) {
-                            self.close_conn(
+                            self.close_conn_with_detail(
                                 conn,
                                 H3_INTERNAL_ERROR,
                                 b"host reservation token space exhausted",
+                                error,
                                 Instant::now(),
                             );
                         } else {
@@ -4233,50 +5179,62 @@ impl WtEndpoint {
                             self.push_event(WtEvent::ConnectionClosed {
                                 conn,
                                 code: H3_INTERNAL_ERROR,
+                                detail: error,
                             });
                         }
                         self.resume_waiting_after_capacity_change();
+                        self.reap_locally_closed(self.last_now);
                         continue;
                     }
                 },
                 None => None,
             };
             self.resume_waiting_after_capacity_change();
+            self.reap_locally_closed(self.last_now);
             return Some(event.encode_with_host_token(token));
         }
     }
 }
 
-/// Parse a JSON array of `{serverName, certPem, keyPem}` into certified keys.
-/// A missing field is `Ok(vec![])`; a malformed one is an `E_TLS` string so the
-/// caller can bail before mutating the live resolver.
+/// Parse a JSON array of `{serverName, certPem, keyPem}` into certified keys,
+/// keyed by the normalized server name; two entries that normalize to the same
+/// name are refused.
+/// A missing field is `Ok(vec![])`; a malformed entry is an `E_INVALID_ARGUMENT`
+/// string and unusable certificate/key material is `E_TLS`, so the caller can
+/// bail before mutating the live resolver.
 fn parse_sni_entries(
     value: Option<&serde_json::Value>,
 ) -> Result<Vec<(String, std::sync::Arc<rustls::sign::CertifiedKey>)>, String> {
     let entries = match value {
         None | Some(serde_json::Value::Null) => return Ok(Vec::new()),
         Some(serde_json::Value::Array(entries)) => entries,
-        Some(_) => return Err("E_TLS: sni entries must be an array".into()),
+        Some(_) => return Err("E_INVALID_ARGUMENT: sni entries must be an array".into()),
     };
+    if entries.len() > crate::server_tls::MAX_SNI_ENTRIES {
+        return Err(format!(
+            "E_LIMIT_EXCEEDED: sni map exceeds the {} entry cap",
+            crate::server_tls::MAX_SNI_ENTRIES
+        ));
+    }
     let mut mapped = Vec::with_capacity(entries.len());
+    let mut batch = crate::server_tls::SniNameBatch::new();
     for entry in entries {
         let name = entry
             .get("serverName")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| "E_TLS: sni.serverName missing".to_string())?;
-        if name.is_empty() {
-            return Err("E_TLS: sni.serverName must not be empty".into());
-        }
+            .ok_or_else(|| "E_INVALID_ARGUMENT: sni.serverName missing".to_string())?;
+        // Name first (bad name, then duplicate), then material, as native does.
+        let normalized = batch.admit(name)?;
         let cert = entry
             .get("certPem")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| "E_TLS: sni.certPem missing".to_string())?;
+            .ok_or_else(|| "E_INVALID_ARGUMENT: sni.certPem missing".to_string())?;
         let key = entry
             .get("keyPem")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| "E_TLS: sni.keyPem missing".to_string())?;
+            .ok_or_else(|| "E_INVALID_ARGUMENT: sni.keyPem missing".to_string())?;
         let ck = crate::server_tls::certified_key_from_pem(cert, key)?;
-        mapped.push((name.to_string(), ck));
+        mapped.push((normalized, ck));
     }
     Ok(mapped)
 }

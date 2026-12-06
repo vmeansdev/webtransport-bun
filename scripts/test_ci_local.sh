@@ -33,15 +33,19 @@ if ! cargo audit --version 2>/dev/null | grep -q "cargo-audit $CARGO_AUDIT_VERSI
   cargo install cargo-audit --locked --version "$CARGO_AUDIT_VERSION"
 fi
 
+# The vendored fork is its own workspace; the step above does not reach it.
+echo "[ci-local] cargo test (vendored wtransport fork)"
+cargo +"$RUST_TOOLCHAIN" test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
+
 echo "[ci-local] cargo audit"
 cargo +"$RUST_TOOLCHAIN" audit
 cargo +"$RUST_TOOLCHAIN" audit --file crates/wasm/Cargo.lock
 
-echo "[ci-local] build native addon"
-rustup run "$RUST_TOOLCHAIN" bun run build:native
-
 echo "[ci-local] install deps"
 bun install --frozen-lockfile
+
+echo "[ci-local] build native addon"
+rustup run "$RUST_TOOLCHAIN" bun run build:native
 
 echo "[ci-local] typecheck"
 bun run typecheck
@@ -74,5 +78,20 @@ bun run test:load-profiles-addon
 
 echo "[ci-local] interop (fresh process x${WEBTRANSPORT_COLD_LOOP_COUNT:-10})"
 bun run test:interop
+
+# The WASM engine is a separate crate and a separate server: none of the steps
+# above build or exercise it, and only a real browser catches wire behaviour
+# our own client tolerates.
+echo "[ci-local] wasm crate tests"
+cargo +"$RUST_TOOLCHAIN" test --manifest-path crates/wasm/Cargo.toml
+
+echo "[ci-local] wasm suite (builds pkg + dist)"
+WEBTRANSPORT_REQUIRE_WASM=1 bun run test:wasm
+
+echo "[ci-local] wasm native interop"
+WEBTRANSPORT_REQUIRE_WASM=1 bun run test:wasm:interop
+
+echo "[ci-local] interop (Chromium -> wasm server)"
+bun run test:interop:wasm-server
 
 echo "[ci-local] completed"

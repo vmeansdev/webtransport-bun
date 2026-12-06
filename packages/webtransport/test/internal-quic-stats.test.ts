@@ -5,7 +5,11 @@ import {
 	type ServerSession,
 } from "../src/index.js";
 import { __TESTING__ } from "../src/internal.js";
-import { readWithTimeout, withTimeout } from "./helpers/harness.js";
+import {
+	nextWithTimeout,
+	readWithTimeout,
+	withTimeout,
+} from "./helpers/harness.js";
 import { nextPort, openWTWithRetry } from "./helpers/network.js";
 
 type InternalStatsSession = ServerSession & {
@@ -45,8 +49,8 @@ describe("internal QUIC transport counters", () => {
 				resolveSession(session);
 				echo = (async () => {
 					const iterator = session.incomingDatagrams()[Symbol.asyncIterator]();
-					const incoming = await withTimeout(
-						iterator.next(),
+					const incoming = await nextWithTimeout(
+						iterator,
 						5_000,
 						"internal QUIC stats server receive",
 					);

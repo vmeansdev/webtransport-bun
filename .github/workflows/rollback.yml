@@ -1,6 +1,5 @@
-# Rollback drill: validate known-good release assets and produce restore runbook.
-# Run manually to verify rollback path or after a bad release.
-# Does NOT republish; operator follows runbook to instruct users to pin version.
+# Rollback drill: validate a known-good release (assets, npm presence, tarball integrity)
+# and print the dist-tag/deprecate commands as a dry run. Read-only: it never mutates npm or GitHub.
 name: rollback
 on:
   workflow_dispatch:
@@ -13,7 +12,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: rollback-${{ github.event.inputs.rollback_target }}
+  group: rollback-${{ inputs.rollback_target }}
   cancel-in-progress: false
 
 jobs:
@@ -25,40 +24,33 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Download release assets
+      - name: Validate rollback target
         env:
-          GH_TOKEN: ${{ github.token }}
+          ROLLBACK_TARGET: ${{ inputs.rollback_target }}
         run: |
-          mkdir -p rollback-assets
-          gh release download "${{ inputs.rollback_target }}" --dir rollback-assets --repo "${{ github.repository }}"
-      - name: Verify artifact integrity (checksums)
-        run: |
-          cd rollback-assets
-          if [ ! -f SHA256SUMS ]; then
-            echo "::error::SHA256SUMS not found in release ${{ inputs.rollback_target }}"
+          if ! printf '%s' "$ROLLBACK_TARGET" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$'; then
+            echo "::error::rollback_target must be a release tag like v0.3.0 or v1.0.0-rc.1"
             exit 1
           fi
-          shasum -a 256 -c SHA256SUMS
-      - name: List validated assets
+      - name: Run rollback drill (read-only)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ROLLBACK_TARGET: ${{ inputs.rollback_target }}
         run: |
-          echo "## Validated assets for ${{ inputs.rollback_target }}" >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-          ls -la rollback-assets/ >> $GITHUB_STEP_SUMMARY
-          echo '```' >> $GITHUB_STEP_SUMMARY
-      - name: Output runbook
+          # The drill downloads and verifies the release assets, checks the version
+          # is on npm, compares the tarball integrity and prints the dry-run commands.
+          sh scripts/rollback-drill.sh "$ROLLBACK_TARGET" | tee drill.log
+      - name: Summarize
+        if: always()
+        env:
+          ROLLBACK_TARGET: ${{ inputs.rollback_target }}
         run: |
-          VER="${{ inputs.rollback_target }}"
-          VER_NPM="${VER#v}"
-          echo "## Rollback runbook (validated)" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Target:** \`$VER\`" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Operator action:** Instruct users to pin to known-good version:" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "\`\`\`bash" >> $GITHUB_STEP_SUMMARY
-          echo "bun add @webtransport-bun/webtransport@${VER_NPM}" >> $GITHUB_STEP_SUMMARY
-          echo "\`\`\`" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "**Validation:** Artifact checksums verified OK." >> $GITHUB_STEP_SUMMARY
-          echo "ROLLBACK_TARGET=$VER" >> $GITHUB_ENV
-          echo "ROLLBACK_NPM=$VER_NPM" >> $GITHUB_ENV
+          [ -f drill.log ] || exit 0
+          {
+            echo "## Rollback drill for ${ROLLBACK_TARGET}"
+            echo '```'
+            cat drill.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

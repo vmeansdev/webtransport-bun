@@ -1,34 +1,31 @@
 # @webtransport-bun/webtransport
 
-Production-focused candidate WebTransport for Bun, Node, and Deno: datagrams +
+Production-focused WebTransport for Bun, Node, and Deno: datagrams +
 streams, in-process server/client, backed by Rust `wtransport` via `napi-rs`.
 
-Canonical release truth: `../../docs/release-status.json`. This README describes
-the current candidate surface, not a stable/GA promise.
+Release status, supported targets, and readiness evidence are tracked on the
+[release status page](https://github.com/vmeansdev/webtransport-bun/blob/main/docs/RELEASE_1.0_STATUS.md).
 
 ## Install
 
 ```bash
-bun add @webtransport-bun/webtransport@canary
-npm i @webtransport-bun/webtransport@canary
-pnpm add @webtransport-bun/webtransport@canary
-yarn add @webtransport-bun/webtransport@canary
+bun add @webtransport-bun/webtransport
+npm i @webtransport-bun/webtransport
+pnpm add @webtransport-bun/webtransport
+yarn add @webtransport-bun/webtransport
 ```
 
-This README documents the 1.0 surface, which is published only under the
-`canary` and `nightly` dist-tags. npm `latest` is still `0.3.0`, an older
-pre-1.0 API with the root entrypoint only (no `/wasm`, `/portable` or
-`/sink-reader`); no 1.0 release candidate is on npm and no 1.0 date is set.
+The package exposes the root entrypoint plus `/wasm`, `/portable` and
+`/sink-reader`.
 
 ## Requirements
 
-- **Configured runtime targets**: Bun >= 1.3.14, Node (Node-API compatible
-  runtime), Deno (npm + Node-API addon support)
-- **Configured platform targets**: macOS (arm64, x64), Linux (x64), Windows
-  (x64)
+- **Runtimes**: Bun >= 1.3.14, Node (Node-API compatible runtime), Deno (npm +
+  Node-API addon support)
+- **Platforms**: macOS (arm64, x64), Linux (x64), Windows (x64)
 
-These are candidate targets, not current support claims. Support is claimed only after the corresponding commit-bound tuples pass in
-`../../docs/release-status.json`.
+Which targets are verified for a given release is listed on the
+[release status page](https://github.com/vmeansdev/webtransport-bun/blob/main/docs/RELEASE_1.0_STATUS.md).
 
 ## Quick Start
 
@@ -50,7 +47,8 @@ const server = createServer({
 // Transport config and bind-address changes still require rebuilding the server.
 await server.updateCert({ certPem: "...next cert...", keyPem: "...next key..." });
 
-// Or atomically replace the full TLS configuration, including hostname-specific SNI certs.
+// Or patch the TLS configuration atomically. Omitted fields keep their value;
+// `sni` replaces the whole hostname map (`sni: []` clears it).
 await server.updateTls({
   certPem: "...default cert...",
   keyPem: "...default key...",
@@ -86,8 +84,7 @@ The `/wasm` entrypoint accepts the same normalized resource-governor inputs on
 both client and server helpers. Validation runs before endpoint allocation or
 UDP bind, so invalid budgets fail fast.
 
-Canonical release truth: `../../docs/release-status.json`. Treat `/wasm` as a
-candidate surface until the manifest flips to ready.
+For the current readiness of `/wasm`, see the [release status page](https://github.com/vmeansdev/webtransport-bun/blob/main/docs/RELEASE_1.0_STATUS.md).
 
 ```ts
 import {
@@ -122,16 +119,20 @@ const { session } = await connectWasm(
 
 ## Troubleshooting
 
+Error codes, limits, and operational guidance are documented in the repository:
+[OPERATIONS.md](https://github.com/vmeansdev/webtransport-bun/blob/main/docs/OPERATIONS.md).
+Report problems at https://github.com/vmeansdev/webtransport-bun/issues.
+
 ## TLS hot-swap and SNI
 
 - `updateCert()` changes only the default server certificate/key.
-- `updateTls()` atomically replaces the default certificate/key, full SNI certificate map, and unknown-SNI policy.
+- `updateTls()` patches the default certificate/key, SNI certificate map, and unknown-SNI policy atomically; an omitted field keeps its current value and `sni: []` clears the map.
 - `replaceSniCerts()` swaps the full SNI certificate map while preserving the default certificate/key and current unknown-SNI policy.
 - `upsertSniCert()` and `removeSniCert()` manage individual hostname mappings in place.
 - `setUnknownSniPolicy()` changes only unknown-SNI handling in place.
 - `tlsSnapshot()` returns sorted active SNI hostnames in canonical ASCII form plus the current unknown-SNI policy.
 - Wildcards are supported only as left-most single-label entries such as `*.example.com`; exact hostnames win over wildcards.
-- SNI hostnames are IDNA-normalized to canonical ASCII, so Unicode names are stored and matched by their punycode form.
+- SNI hostnames are normalized the same way on native and `/wasm` (trimmed, trailing dots dropped, IDNA to lowercase ASCII), so spellings of one name are one entry; two entries of one batch that normalize to the same name are refused with `E_INVALID_ARGUMENT`.
 - Review configured Unicode hostnames for homograph/confusable risk; IDNA normalization makes names protocol-correct, not human-safe.
 - When `tls.sni` is configured, `unknownSniPolicy` defaults to `"reject"` for unknown hostnames.
 - Clients that do not send SNI still receive the default certificate.

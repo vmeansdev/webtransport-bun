@@ -1684,7 +1684,8 @@ fn client_connect_deadline_fails_unanswered_handshake() {
 
     // A tick past the deadline must fail the session.
     client.handle_timeout(t0 + std::time::Duration::from_millis(1));
-    assert!(client.sessions.get(&h).unwrap().connect_closed);
+    // The failed connection is reaped by the same call.
+    assert!(client.sessions.get(&h).is_none());
     assert!(client
         .events
         .iter()
@@ -2185,20 +2186,20 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
         serde_json::from_str(&server.tls_snapshot_json()).expect("initial snapshot json");
     assert_eq!(snapshot["defaultCertPresent"], true);
     assert_eq!(snapshot["unknownSniPolicy"], "reject");
-    assert_eq!(snapshot["sniNames"], serde_json::json!([]));
+    assert_eq!(snapshot["sniServerNames"], serde_json::json!([]));
     assert_eq!(
         snapshot["defaultCertHashBase64"].as_str(),
         Some(original_hash.as_str())
     );
 
-    // A malformed rotation payload fails closed with a stable E_TLS error and
-    // leaves the previous resolver state untouched.
+    // A malformed rotation payload fails closed with a stable
+    // E_INVALID_ARGUMENT error and leaves the previous resolver state untouched.
     let bad = server.update_tls_json("{not-json");
     let bad_result: serde_json::Value = serde_json::from_str(&bad).expect("bad result json");
     assert!(bad_result["error"]
         .as_str()
         .expect("error string")
-        .contains("E_TLS"));
+        .starts_with("E_INVALID_ARGUMENT:"));
 
     // Rotating the default cert returns the new pin hash, and it must differ
     // from the original so pin clients can detect the change.
@@ -2231,7 +2232,7 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
         serde_json::from_str(&server.tls_snapshot_json()).expect("post-rotate snapshot json");
     assert_eq!(snapshot_after["unknownSniPolicy"], "default");
     assert_eq!(
-        snapshot_after["sniNames"],
+        snapshot_after["sniServerNames"],
         serde_json::json!(["sni.example"])
     );
     assert_eq!(
@@ -2277,9 +2278,9 @@ fn update_tls_upserts_and_removes_sni_entries_without_replacing_the_map() {
     let sni_names = |ep: &WtEndpoint| -> Vec<String> {
         let snap: serde_json::Value =
             serde_json::from_str(&ep.tls_snapshot_json()).expect("snapshot json");
-        snap["sniNames"]
+        snap["sniServerNames"]
             .as_array()
-            .expect("sniNames array")
+            .expect("sniServerNames array")
             .iter()
             .map(|v| v.as_str().expect("name").to_string())
             .collect()
@@ -2323,8 +2324,9 @@ fn update_tls_upserts_and_removes_sni_entries_without_replacing_the_map() {
     assert_eq!(res["ok"], true);
     assert_eq!(sni_names(&server), vec!["a.example", "b.example"]);
 
-    // Removal is case-insensitive and reports how many entries actually went.
-    let payload = serde_json::json!({ "sniRemove": ["A.EXAMPLE", "absent.example"] }).to_string();
+    // Removal is case-insensitive and reports how many entries went. An
+    // unknown name is refused instead (covered by its own test).
+    let payload = serde_json::json!({ "sniRemove": ["A.EXAMPLE"] }).to_string();
     let res: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&payload)).expect("remove result");
     assert_eq!(res["ok"], true);
@@ -2351,10 +2353,19 @@ fn update_tls_upserts_and_removes_sni_entries_without_replacing_the_map() {
         serde_json::json!({ "sniRemove": "b.example" }),
         serde_json::json!({ "sniRemove": [1] }),
         serde_json::json!({ "sniUpsert": [{ "serverName": "", "certPem": a.cert_pem, "keyPem": a.key_pem }] }),
+        serde_json::json!({ "unknownSniPolicy": "bogus" }),
+        serde_json::json!({ "certPem": a.cert_pem }),
+        serde_json::json!({ "keyPem": a.key_pem }),
     ] {
         let res: serde_json::Value =
             serde_json::from_str(&server.update_tls_json(&bad.to_string())).expect("bad result");
-        assert!(res["error"].as_str().expect("error").contains("E_TLS"));
+        assert!(
+            res["error"]
+                .as_str()
+                .expect("error")
+                .starts_with("E_INVALID_ARGUMENT:"),
+            "{res}"
+        );
     }
     assert_eq!(sni_names(&server), vec!["b.example"]);
 }
@@ -2400,7 +2411,10 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     .to_string();
     let res: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&payload)).expect("overflow result");
-    assert!(res["error"].as_str().expect("error").contains("E_TLS"));
+    assert!(res["error"]
+        .as_str()
+        .expect("error")
+        .starts_with("E_LIMIT_EXCEEDED:"));
 
     // Replacing an existing name stays at the cap and is allowed.
     let payload = serde_json::json!({
@@ -2443,7 +2457,75 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         &server.update_tls_json(&serde_json::json!({ "sni": over }).to_string()),
     )
     .expect("over result");
-    assert!(res["error"].as_str().expect("error").contains("E_TLS"));
+    assert!(res["error"]
+        .as_str()
+        .expect("error")
+        .starts_with("E_LIMIT_EXCEEDED:"));
+}
+
+#[test]
+fn update_tls_refuses_removing_an_unknown_sni_name_and_applies_nothing() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
+    let (server, _) = WtEndpoint::new_with_generated_cert_with_limits(
+        caddr,
+        "localhost",
+        14,
+        now_unix,
+        WasmLimits::default(),
+    )
+    .expect("generated cert server");
+    let gen = crate::cert::generate("rm.example", 14, now_unix).expect("rm cert");
+    let entry = |name: &str| serde_json::json!({ "serverName": name, "certPem": gen.cert_pem, "keyPem": gen.key_pem });
+    let apply = |payload: serde_json::Value| -> serde_json::Value {
+        serde_json::from_str(&server.update_tls_json(&payload.to_string())).expect("json")
+    };
+    let names = || -> Vec<String> {
+        let snap: serde_json::Value =
+            serde_json::from_str(&server.tls_snapshot_json()).expect("snapshot");
+        snap["sniServerNames"]
+            .as_array()
+            .expect("names")
+            .iter()
+            .map(|n| n.as_str().expect("name").to_string())
+            .collect()
+    };
+    assert_eq!(
+        apply(serde_json::json!({ "sni": [entry("keep.example")] }))["ok"],
+        true
+    );
+
+    let res = apply(serde_json::json!({ "sniRemove": ["nope.example"] }));
+    assert!(
+        res["error"]
+            .as_str()
+            .expect("error")
+            .starts_with("E_INVALID_ARGUMENT: unknown serverName entry"),
+        "{res}"
+    );
+    // A mixed batch is refused wholesale: neither the valid removal nor the
+    // upsert lands.
+    let res = apply(serde_json::json!({
+        "sniRemove": ["KEEP.example", "nope.example"],
+        "sniUpsert": [entry("added.example")],
+    }));
+    assert!(res["error"]
+        .as_str()
+        .expect("error")
+        .starts_with("E_INVALID_ARGUMENT:"));
+    assert_eq!(names(), vec!["keep.example".to_string()]);
+
+    // A known name, in any case, still removes; a name carried by the same
+    // call's whole-map replacement counts as known.
+    let res = apply(serde_json::json!({ "sniRemove": ["KEEP.example"] }));
+    assert_eq!(res["ok"], true);
+    assert!(names().is_empty());
+    let res = apply(serde_json::json!({
+        "sni": [entry("fresh.example")],
+        "sniRemove": ["fresh.example"],
+    }));
+    assert_eq!(res["ok"], true);
+    assert!(names().is_empty());
 }
 
 #[test]
@@ -2455,14 +2537,14 @@ fn tls_snapshot_json_on_client_endpoint_has_no_live_resolver() {
     let snapshot: serde_json::Value =
         serde_json::from_str(&client.tls_snapshot_json()).expect("client snapshot json");
     assert_eq!(snapshot["defaultCertPresent"], false);
-    assert_eq!(snapshot["sniNames"], serde_json::json!([]));
+    assert_eq!(snapshot["sniServerNames"], serde_json::json!([]));
 
     let update_result: serde_json::Value =
         serde_json::from_str(&client.update_tls_json("{}")).expect("client update result json");
     assert!(update_result["error"]
         .as_str()
         .expect("error string")
-        .contains("E_TLS"));
+        .starts_with("E_UNSUPPORTED_ARGUMENT:"));
 }
 
 #[test]
@@ -3386,7 +3468,8 @@ fn close_conn_protocol_error_and_release_budget_are_safe() {
         e,
         WtEvent::ConnectionClosed {
             conn: 9,
-            code: H3_INTERNAL_ERROR
+            code: H3_INTERNAL_ERROR,
+            ..
         }
     )));
     assert!(endpoint.handshake_reservations.get(&h).is_none());
@@ -3692,10 +3775,14 @@ fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
         endpoint.take_last_error().as_deref(),
         Some("E_SESSION_IDLE_TIMEOUT: connection idle timeout")
     );
-    assert!(endpoint
-        .events
-        .iter()
-        .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 3, code: 0 })));
+    assert!(endpoint.events.iter().any(|e| matches!(
+        e,
+        WtEvent::ConnectionClosed {
+            conn: 3,
+            code: 0,
+            ..
+        }
+    )));
     assert!(endpoint.handle_to_id.is_empty());
 
     // LocallyClosed must not emit a second Closed.
@@ -3737,7 +3824,8 @@ fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
         e,
         WtEvent::ConnectionClosed {
             conn: 5,
-            code: 0x11
+            code: 0x11,
+            ..
         }
     )));
 }
@@ -4161,7 +4249,9 @@ fn dynamic_qpack_wasm_to_wasm_session_and_peer_ici_krc() {
     let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
     server.set_qpack_settings(settings);
     client.set_qpack_settings(settings);
-    let _cid = client.connect("localhost") as u32;
+    server.set_wt_max_sessions(2);
+    client.set_wt_max_sessions(2);
+    let cid = client.connect("localhost") as u32;
 
     let mut server_est = false;
     let mut client_est = false;
@@ -4186,6 +4276,10 @@ fn dynamic_qpack_wasm_to_wasm_session_and_peer_ici_krc() {
         server_est && client_est,
         "dynamic QPACK session must establish"
     );
+
+    // The first CONNECT goes out before the peer's SETTINGS, so it is literal;
+    // a second session is the first request the client can index.
+    assert!(client.open_wt_session(cid) >= 0);
 
     // Flush decoder-stream ICI / section-acks so KRC can advance.
     for _ in 0..64 {
@@ -4560,7 +4654,8 @@ fn server_post_accept_connect_deadline_fires() {
         },
     );
     server.handle_timeout(t0 + std::time::Duration::from_millis(1));
-    assert!(server.sessions.get(&h).unwrap().connect_closed);
+    // The failed connection is reaped by the same call.
+    assert!(server.sessions.get(&h).is_none());
     assert!(server
         .events
         .iter()
@@ -4897,12 +4992,20 @@ fn parse_client_connect_blocked_fail_closed() {
 }
 
 fn establish_pair(max_sessions: u64) -> (WtEndpoint, WtEndpoint, u32) {
+    establish_pair_with(max_sessions, |_, _| {})
+}
+
+fn establish_pair_with(
+    max_sessions: u64,
+    configure: impl FnOnce(&mut WtEndpoint, &mut WtEndpoint),
+) -> (WtEndpoint, WtEndpoint, u32) {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
     let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
     server.set_wt_max_sessions(max_sessions);
     client.set_wt_max_sessions(max_sessions);
+    configure(&mut server, &mut client);
     let cid = client.connect("localhost") as u32;
     let mut ok = false;
     for _ in 0..600 {
@@ -4925,6 +5028,48 @@ fn establish_pair(max_sessions: u64) -> (WtEndpoint, WtEndpoint, u32) {
     }
     assert!(ok, "primary session must establish");
     (server, client, cid)
+}
+
+fn peer_settings_of(ep: &WtEndpoint) -> &h3::PeerSettings {
+    ep.sessions
+        .values()
+        .next()
+        .unwrap()
+        .peer_settings
+        .as_ref()
+        .expect("peer SETTINGS received")
+}
+
+#[test]
+fn each_side_sees_the_peers_max_sessions_and_no_flow_limits_by_default() {
+    let (server, client, _cid) = establish_pair(2);
+    for peer in [peer_settings_of(&client), peer_settings_of(&server)] {
+        assert_eq!(peer.max_sessions, 2);
+        assert_eq!(
+            (
+                peer.wt_initial_max_streams_uni,
+                peer.wt_initial_max_streams_bidi,
+                peer.wt_initial_max_data
+            ),
+            (0, 0, 0)
+        );
+    }
+}
+
+#[test]
+fn extra_settings_reach_the_peer() {
+    let (_server, client, _cid) = establish_pair_with(2, |server, _| {
+        server.set_test_extra_settings(vec![
+            (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 1u64 << 60),
+            (h3::setting::WT_INITIAL_MAX_STREAMS_BIDI, 1u64 << 59),
+            (h3::setting::WT_INITIAL_MAX_DATA, (1u64 << 62) - 1),
+        ]);
+    });
+    let peer = peer_settings_of(&client);
+    assert_eq!(peer.wt_initial_max_streams_uni, 1 << 60);
+    assert_eq!(peer.wt_initial_max_streams_bidi, 1 << 59);
+    assert_eq!(peer.wt_initial_max_data, (1 << 62) - 1);
+    assert_eq!(peer.max_sessions, 2);
 }
 
 #[test]
@@ -5213,7 +5358,7 @@ fn parse_pending_qpack_blocked_waits_when_max_blocked_nonzero() {
 }
 
 #[test]
-fn server_datagram_ingress_rate_limit_and_event_budget_close() {
+fn server_datagram_ingress_rate_limit_and_event_budget_drop_keeps_the_connection() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let limits = WasmLimits {
@@ -5260,17 +5405,28 @@ fn server_datagram_ingress_rate_limit_and_event_budget_close() {
             .rate_limiter
             .check_connection(now, server_conn, RateLimitDimension::DatagramIngress);
     assert!(client.send_datagram(cid, 0, b"rate-me"));
+    let mut closed = false;
     for _ in 0..80 {
         let _ = relay_client_to_server(&mut client, &mut server);
         let _ = relay_server_to_client(&mut server, &mut client);
-        while server.poll_event().is_some() {}
-        while client.poll_event().is_some() {}
+        while let Some(ev) = server.poll_event() {
+            closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
+        }
+        while let Some(ev) = client.poll_event() {
+            closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
+        }
     }
     let err = server.take_last_error().unwrap_or_default();
     assert!(
         err.contains("E_RATE_LIMITED") || err.contains("budget") || err.contains("E_QUEUE_FULL"),
         "ingress datagram must hit rate-limit or budget arm, got {err}"
     );
+    // Was: the budget arm closed the connection. M2: drop, keep the connection.
+    assert!(
+        !closed,
+        "an over-limit datagram must not close the connection"
+    );
+    assert_eq!(server.conns.len(), 1);
 }
 
 // Native drops a datagram over the per-IP ingress rate and counts it; the
@@ -5363,6 +5519,146 @@ fn server_datagram_ingress_rate_limit_drops_and_keeps_the_connection() {
     let (datagrams, client_closed) = pump(&mut client, &mut server);
     assert_eq!(datagrams, vec![b"after-refill".to_vec()]);
     assert!(!client_closed);
+}
+
+// M2: a datagram that does not fit the byte budget is dropped and counted; the
+// connection and every session on it survive, and delivery resumes once the
+// application releases budget.
+#[test]
+fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let limits = WasmLimits {
+        max_queued_bytes_global: 1500,
+        max_queued_bytes_per_session: 1500,
+        max_queued_bytes_per_stream: 1500,
+        max_datagram_size: 1200,
+        ..WasmLimits::default()
+    };
+    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, limits.clone()).unwrap();
+    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
+    server.set_wt_max_sessions(2);
+    client.set_wt_max_sessions(2);
+    let cid = client.connect("localhost") as u32;
+    let mut client_est = 0;
+    let mut secondary: Option<i64> = None;
+    let mut client_closed = false;
+    let mut server_events: Vec<WtEvent> = Vec::new();
+    for _ in 0..800 {
+        let moved = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => client_est += 1,
+                WtEvent::ConnectionClosed { .. } => client_closed = true,
+                _ => {}
+            }
+        }
+        while let Some(ev) = server.poll_event() {
+            server_events.push(ev);
+        }
+        if client_est == 1 && secondary.is_none() {
+            let sid = client.open_wt_session(cid);
+            assert!(
+                sid >= 0,
+                "secondary session: {:?}",
+                client.take_last_error()
+            );
+            secondary = Some(sid);
+        }
+        if client_est >= 2 {
+            break;
+        }
+        if !moved {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert!(client_est >= 2, "both sessions must establish");
+    let secondary = secondary.expect("secondary session") as u64;
+    server_events.clear();
+
+    let one = vec![1u8; 1000];
+    let two = vec![2u8; 1000];
+    assert!(client.send_datagram(cid, 0, &one));
+    assert!(client.send_datagram(cid, 0, &two));
+    for _ in 0..80 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            client_closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
+        }
+    }
+    // The application has not polled yet: exactly one fit, one was dropped.
+    let queued: Vec<&WtEvent> = server
+        .events
+        .iter()
+        .filter(|e| matches!(e, WtEvent::Datagram { .. }))
+        .collect();
+    assert_eq!(
+        queued.len(),
+        1,
+        "exactly one datagram fits the 1500 B budget"
+    );
+    assert!(
+        !server
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })),
+        "overflow must not close the connection"
+    );
+    assert!(!client_closed, "peer must not see a connection close");
+    assert_eq!(server.conns.len(), 1);
+    assert!(server
+        .governor_snapshot_json()
+        .contains("\"datagramsDroppedCount\":1"));
+
+    // The app releases the first datagram; a later one on the primary session
+    // and one on the sibling session both arrive.
+    while let Some(ev) = server.poll_event() {
+        server_events.push(ev);
+    }
+    let first: Vec<&WtEvent> = server_events
+        .iter()
+        .filter(|e| matches!(e, WtEvent::Datagram { .. }))
+        .collect();
+    assert_eq!(first.len(), 1);
+    server_events.clear();
+    assert!(client.send_datagram(cid, 0, b"later-primary"));
+    assert!(client.send_datagram(cid, secondary, b"later-sibling"));
+    for _ in 0..80 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            server_events.push(ev);
+        }
+        while let Some(ev) = client.poll_event() {
+            client_closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
+        }
+    }
+    let mut got: Vec<(u64, Vec<u8>)> = server_events
+        .iter()
+        .filter_map(|e| match e {
+            WtEvent::Datagram {
+                session_id, data, ..
+            } => Some((*session_id, data.clone())),
+            _ => None,
+        })
+        .collect();
+    got.sort();
+    assert_eq!(
+        got,
+        vec![
+            (0, b"later-primary".to_vec()),
+            (secondary, b"later-sibling".to_vec())
+        ]
+    );
+    assert!(!client_closed);
+    assert_eq!(server.conns.len(), 1);
+    assert!(server
+        .governor_snapshot_json()
+        .contains("\"datagramsDroppedCount\":1"));
 }
 
 #[test]
@@ -5583,6 +5879,51 @@ fn parse_qpack_decoder_oversized_buffer_fails_closed() {
             ..
         }
     )));
+}
+
+#[test]
+fn invalid_decoder_stream_instructions_close_with_decoder_stream_error() {
+    use quinn_proto::{Dir, Side};
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut overlong = vec![0x3f];
+    overlong.extend(std::iter::repeat_n(0x80u8, 12));
+    // Zero increment, increment past the (empty) table, overflowing integer.
+    for instruction in [vec![0x00], vec![0x05], overlong] {
+        let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+        let h = ConnectionHandle(0);
+        server.handle_to_id.insert(h, 3);
+        server.id_to_handle.insert(3, h);
+        let qdec = StreamId::new(Side::Client, Dir::Uni, 2);
+        let mut sess = Session::default();
+        sess.in_streams.insert(
+            qdec,
+            InStream {
+                kind: None,
+                is_bidi: false,
+                sid_read: false,
+                wt_session_id: None,
+                handle: None,
+                connect_admitted: false,
+                buf: Vec::new(),
+            },
+        );
+        server.sessions.insert(h, sess);
+        let mut bytes = Vec::new();
+        crate::varint::encode(h3::stream_type::QPACK_DECODER, &mut bytes);
+        bytes.extend(&instruction);
+        server.process_in_stream(h, qdec, &bytes, false, Instant::now());
+        assert!(
+            server.events.iter().any(|e| matches!(
+                e,
+                WtEvent::ConnectionClosed {
+                    code: QPACK_DECODER_STREAM_ERROR,
+                    ..
+                }
+            )),
+            "{instruction:02x?}"
+        );
+    }
 }
 
 #[test]
@@ -6005,19 +6346,19 @@ fn parse_sni_entries_rejects_batches_missing_required_fields() {
     let missing_name = serde_json::json!([{ "certPem": gen.cert_pem, "keyPem": gen.key_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_name)).unwrap_err(),
-        "E_TLS: sni.serverName missing"
+        "E_INVALID_ARGUMENT: sni.serverName missing"
     );
 
     let missing_cert = serde_json::json!([{ "serverName": "a.test", "keyPem": gen.key_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_cert)).unwrap_err(),
-        "E_TLS: sni.certPem missing"
+        "E_INVALID_ARGUMENT: sni.certPem missing"
     );
 
     let missing_key = serde_json::json!([{ "serverName": "a.test", "certPem": gen.cert_pem }]);
     assert_eq!(
         parse_sni_entries(Some(&missing_key)).unwrap_err(),
-        "E_TLS: sni.keyPem missing"
+        "E_INVALID_ARGUMENT: sni.keyPem missing"
     );
 
     let ok = serde_json::json!([{
@@ -6131,13 +6472,22 @@ fn stream_resume_on_an_unpaused_stream_is_a_no_op() {
 #[test]
 fn failing_a_session_before_establish_emits_connection_closed_once() {
     let (mut server, h, _sid) = server_with_request(h3::encode_connect_request("localhost", "/"));
-    server.fail_session_before_establish(h);
-    server.fail_session_before_establish(h);
+    server.fail_session_before_establish(h, "E_TEST: first".into());
+    server.fail_session_before_establish(h, "E_TEST: second".into());
 
     let closed = server
         .events
         .iter()
-        .filter(|ev| matches!(ev, WtEvent::ConnectionClosed { conn: 1, code: 0 }))
+        .filter(|ev| {
+            matches!(
+                ev,
+                WtEvent::ConnectionClosed {
+                    conn: 1,
+                    code: 0,
+                    ..
+                }
+            )
+        })
         .count();
     assert_eq!(closed, 1, "a second failure must not re-emit");
     assert!(server.sessions[&h].connect_closed);
@@ -6249,7 +6599,11 @@ fn drain_wt_session_refuses_sessions_that_are_not_established() {
 fn open_stream_fails_closed_when_the_handle_space_is_exhausted() {
     let (mut server, h, connect_sid) =
         server_with_request(h3::encode_connect_request("localhost", "/"));
-    server.sessions.get_mut(&h).expect("session").connect_stream = Some(connect_sid);
+    {
+        let s = server.sessions.get_mut(&h).expect("session");
+        s.connect_stream = Some(connect_sid);
+        s.established = true;
+    }
     server.next_stream = u32::MAX;
 
     assert_eq!(server.open_stream(1, u64::from(connect_sid), true), -1);
@@ -6305,4 +6659,3123 @@ fn read_streams_skips_self_opened_connect_streams() {
             .is_empty(),
         "read_streams must not buffer capsule bytes"
     );
+}
+
+/// Connections closed by the engine itself (CONNECT deadline, protocol error)
+/// and by the peer or the idle timer must leave nothing behind, and report
+/// `ConnectionClosed` exactly once.
+mod reclaim {
+    use super::*;
+    use std::time::Duration;
+
+    fn pump(client: &mut WtEndpoint, server: &mut WtEndpoint, rounds: usize) {
+        for _ in 0..rounds {
+            let a = relay_client_to_server(client, server);
+            let b = relay_server_to_client(server, client);
+            if !a && !b {
+                break;
+            }
+        }
+    }
+
+    fn count_closed(ep: &mut WtEndpoint) -> usize {
+        let mut n = 0;
+        while let Some(ev) = ep.poll_event() {
+            if matches!(ev, WtEvent::ConnectionClosed { .. }) {
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// Run `ticks` timer ticks 10 s apart starting at `from`, returning how
+    /// many `ConnectionClosed` events they produced.
+    fn tick(ep: &mut WtEndpoint, from: Instant, ticks: u64) -> usize {
+        let mut closed = 0;
+        for step in 1..=ticks {
+            let now = from + Duration::from_secs(step * 10);
+            ep.handle_timeout(now);
+            let mut out = Vec::new();
+            ep.poll_transmits(now, &mut out);
+            closed += count_closed(ep);
+        }
+        closed
+    }
+
+    fn assert_engine_empty(ep: &WtEndpoint) {
+        assert!(ep.conns.is_empty(), "conns retained: {}", ep.conns.len());
+        assert!(
+            ep.sessions.is_empty(),
+            "sessions retained: {}",
+            ep.sessions.len()
+        );
+        assert!(ep.handle_to_id.is_empty(), "handle_to_id retained");
+        assert!(ep.id_to_handle.is_empty(), "id_to_handle retained");
+        assert!(ep.stream_index.is_empty(), "stream_index retained");
+        assert!(ep.stream_sessions.is_empty(), "stream_sessions retained");
+    }
+
+    /// Server accepts the QUIC connection, then the peer never sends CONNECT.
+    fn silent_client_past_deadline() -> (WtEndpoint, usize, Instant) {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let limits = WasmLimits {
+            handshake_timeout_ms: 500,
+            ..WasmLimits::default()
+        };
+        let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, limits).unwrap();
+        let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+        let _ = client.connect("localhost");
+        let t0 = Instant::now();
+        let mut pkts = Vec::new();
+        client.poll_transmits(t0, &mut pkts);
+        for (p, _) in pkts {
+            server.recv(t0, caddr, &p);
+        }
+        assert_eq!(
+            server.conns.len(),
+            1,
+            "server must have accepted the Initial"
+        );
+        // Deadline fires at t0 + 500 ms; the first tick lands past it.
+        server.handle_timeout(t0 + Duration::from_secs(1));
+        let mut out = Vec::new();
+        server.poll_transmits(t0 + Duration::from_secs(1), &mut out);
+        let closed = count_closed(&mut server);
+        (server, closed, t0)
+    }
+
+    fn protocol_error_close() -> (WtEndpoint, WtEndpoint, usize, u32) {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let ch = client.id_to_handle[&cid];
+        let ctrl = client.sessions[&ch].control_send_stream.unwrap();
+        // Oversized control frame header: type 0x21, length 2 MiB.
+        let mut bad = Vec::new();
+        crate::varint::encode(0x21, &mut bad);
+        crate::varint::encode(2 << 20, &mut bad);
+        client
+            .conns
+            .get_mut(&ch)
+            .unwrap()
+            .send_stream(ctrl)
+            .write(&bad)
+            .unwrap();
+        pump(&mut client, &mut server, 50);
+        let closed = count_closed(&mut server);
+        (server, client, closed, cid)
+    }
+
+    fn peer_close() -> (WtEndpoint, WtEndpoint) {
+        let (mut server, mut client, cid) = establish_pair(2);
+        client.close_conn(cid, 0, b"bye", Instant::now());
+        pump(&mut client, &mut server, 50);
+        (server, client)
+    }
+
+    #[test]
+    fn deadline_close_reclaims_connection_and_reports_once() {
+        let (mut server, closed, t0) = silent_client_past_deadline();
+        assert_eq!(
+            closed, 1,
+            "the deadline close must report ConnectionClosed once"
+        );
+        assert_engine_empty(&server);
+        let later = tick(&mut server, t0 + Duration::from_secs(1), 360);
+        assert_eq!(later, 0, "no ConnectionClosed after the first one");
+        assert_engine_empty(&server);
+    }
+
+    #[test]
+    fn protocol_error_close_reclaims_connection_and_reports_once() {
+        let (mut server, _client, closed, _) = protocol_error_close();
+        assert_eq!(closed, 1, "one ConnectionClosed for the protocol error");
+        assert_engine_empty(&server);
+        let later = tick(&mut server, Instant::now(), 360);
+        assert_eq!(
+            later, 0,
+            "ConnectionClosed must not be re-emitted on timer ticks"
+        );
+        assert_engine_empty(&server);
+    }
+
+    #[test]
+    fn protocol_error_close_reaches_the_peer() {
+        let (_server, mut client, _, _) = protocol_error_close();
+        assert!(
+            count_closed(&mut client) >= 1,
+            "the client must observe the server's CONNECTION_CLOSE"
+        );
+    }
+
+    #[test]
+    fn peer_close_reclaims_connection_and_reports_once() {
+        let (mut server, client) = peer_close();
+        assert_engine_empty(&server);
+        assert_engine_empty(&client);
+        assert_eq!(count_closed(&mut server), 1);
+        assert_eq!(tick(&mut server, Instant::now(), 360), 0);
+    }
+
+    fn idle_timeout() -> (WtEndpoint, usize) {
+        let (mut server, _client, _cid) = establish_pair(2);
+        let t0 = Instant::now();
+        // The peer goes silent; only server timers run.
+        let closed = tick(&mut server, t0, 360);
+        (server, closed)
+    }
+
+    #[test]
+    fn idle_timeout_reclaims_connection_and_reports_once() {
+        let (server, closed) = idle_timeout();
+        assert_eq!(closed, 1, "idle timeout reports ConnectionClosed once");
+        assert_engine_empty(&server);
+    }
+
+    #[test]
+    fn deadline_close_leaves_quinn_endpoint_empty() {
+        let (server, _, _) = silent_client_past_deadline();
+        assert_eq!(server.inner.open_connections(), 0);
+    }
+
+    #[test]
+    fn protocol_error_close_leaves_quinn_endpoint_empty() {
+        let (server, _client, _, _) = protocol_error_close();
+        assert_eq!(server.inner.open_connections(), 0);
+    }
+
+    #[test]
+    fn peer_close_leaves_quinn_endpoints_empty() {
+        let (server, client) = peer_close();
+        assert_eq!(server.inner.open_connections(), 0);
+        assert_eq!(client.inner.open_connections(), 0);
+    }
+
+    #[test]
+    fn idle_timeout_leaves_quinn_endpoint_empty() {
+        let (server, _) = idle_timeout();
+        assert_eq!(server.inner.open_connections(), 0);
+    }
+
+    #[test]
+    fn many_unanswered_initials_retain_nothing_after_the_deadline() {
+        let saddr: SocketAddr = "127.0.0.1:443".parse().unwrap();
+        let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+        let t0 = Instant::now();
+        for i in 0..200usize {
+            let addr: SocketAddr = format!("10.0.{}.1:5000", i).parse().unwrap();
+            let mut c = WtEndpoint::new(false, addr, saddr).unwrap();
+            let _ = c.connect("localhost");
+            let mut pkts = Vec::new();
+            c.poll_transmits(t0, &mut pkts);
+            if let Some((p, _)) = pkts.first() {
+                server.recv(t0, addr, p);
+            }
+        }
+        assert_eq!(server.conns.len(), 200, "every Initial is accepted");
+        // Default handshake timeout is 10 s.
+        let closed = tick(&mut server, t0, 12);
+        assert_eq!(closed, 200, "one ConnectionClosed per abandoned handshake");
+        assert_engine_empty(&server);
+        assert_eq!(server.inner.open_connections(), 0);
+        let later = tick(&mut server, t0 + Duration::from_secs(120), 60);
+        assert_eq!(later, 0);
+    }
+
+    #[test]
+    fn teardown_removes_stream_sessions_on_both_sides() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        for _ in 0..20 {
+            let s = client.open_stream(cid, 0, true);
+            assert!(s > 0);
+            client.stream_write(s as u32, b"x");
+        }
+        pump(&mut client, &mut server, 50);
+        while server.poll_event().is_some() {}
+        assert!(
+            !server.stream_sessions.is_empty(),
+            "streams must be tracked"
+        );
+        client.close_conn(cid, 0, b"", Instant::now());
+        pump(&mut client, &mut server, 50);
+        while server.poll_event().is_some() {}
+        assert!(server.stream_sessions.is_empty(), "server stream_sessions");
+        assert!(client.stream_sessions.is_empty(), "client stream_sessions");
+    }
+
+    /// Write `bytes` onto the client's CONNECT stream and relay them to the
+    /// server on a virtual clock: every round advances time by 1 ms and fires
+    /// both endpoints' timers, so QUIC pacing can never leave data unsent
+    /// because the wall clock did not move. Bounded rounds.
+    fn send_on_connect_stream(
+        client: &mut WtEndpoint,
+        server: &mut WtEndpoint,
+        cid: u32,
+        bytes: &[u8],
+    ) {
+        let ch = client.id_to_handle[&cid];
+        let connect = client.sessions[&ch].connect_stream.unwrap();
+        let mut now = Instant::now();
+        let step = std::time::Duration::from_millis(1);
+        let mut off = 0;
+        let mut quiet_rounds = 0;
+        for _ in 0..8000 {
+            now += step;
+            if off < bytes.len() {
+                let Some(conn) = client.conns.get_mut(&ch) else {
+                    return; // the connection was torn down; callers assert on events
+                };
+                if let Ok(n) = conn.send_stream(connect).write(&bytes[off..]) {
+                    off += n;
+                }
+            }
+            client.handle_timeout(now);
+            server.handle_timeout(now);
+            let mut moved = false;
+            let mut to_server = Vec::new();
+            client.poll_transmits(now, &mut to_server);
+            moved |= !to_server.is_empty();
+            for (p, _dest) in to_server {
+                server.recv(now, CADDR.parse().unwrap(), &p);
+            }
+            let mut to_client = Vec::new();
+            server.poll_transmits(now, &mut to_client);
+            moved |= !to_client.is_empty();
+            for (p, _dest) in to_client {
+                client.recv(now, SADDR.parse().unwrap(), &p);
+            }
+            quiet_rounds = if moved { 0 } else { quiet_rounds + 1 };
+            if off >= bytes.len() && quiet_rounds >= 50 {
+                return;
+            }
+        }
+        panic!("relay did not settle: wrote {off} of {}", bytes.len());
+    }
+
+    fn server_events(server: &mut WtEndpoint) -> Vec<WtEvent> {
+        let mut out = Vec::new();
+        while let Some(ev) = server.poll_event() {
+            out.push(ev);
+        }
+        out
+    }
+
+    #[test]
+    fn one_mib_of_empty_unknown_capsules_fails_the_session_not_the_connection() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        // One DATA frame of ~1 MiB: unknown capsules of 2 bytes each. (Header
+        // plus payload must stay under the 1 MiB buffered-frame cap, or the
+        // stream is rejected before any capsule is parsed.)
+        let payload: Vec<u8> = std::iter::repeat_n([0x3fu8, 0x00], 512 * 1024 - 16)
+            .flatten()
+            .collect();
+        let frame = crate::capsule::into_data_frame(&payload);
+        send_on_connect_stream(&mut client, &mut server, cid, &frame);
+        let events = server_events(&mut server);
+        let closed: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed { code, .. } => Some(*code),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![H3_MESSAGE_ERROR], "events: {events:?}");
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })),
+            "the QUIC connection must survive a capsule-count violation"
+        );
+        assert_eq!(server.conns.len(), 1);
+        assert_eq!(
+            server.take_last_error().as_deref(),
+            Some("E_PROTOCOL: malformed WebTransport capsule")
+        );
+    }
+
+    #[test]
+    fn repeated_drain_capsules_emit_one_session_draining_and_leave_the_queue_free() {
+        let (mut server, _client, _cid) = establish_pair(2);
+        server_events(&mut server);
+        let h = *server.id_to_handle.values().next().unwrap();
+        let sid = server.sessions[&h].connect_stream.unwrap();
+        // 80 frames x 1000 drain capsules: 80,000 events if each one is queued,
+        // more than the 65,536 event queue.
+        let frame = crate::capsule::encode_drain().repeat(1000);
+        for _ in 0..80 {
+            server.feed_session_capsules(h, sid, &frame);
+        }
+        // Another connection's close arriving now must not be dropped.
+        server.push_event(WtEvent::ConnectionClosed {
+            conn: 4242,
+            code: 0,
+            detail: String::new(),
+        });
+        assert_eq!(server.take_last_error(), None);
+        let events = server_events(&mut server);
+        let draining = events
+            .iter()
+            .filter(|ev| matches!(ev, WtEvent::SessionDraining { .. }))
+            .count();
+        assert_eq!(draining, 1);
+        assert!(events
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { conn: 4242, .. })));
+    }
+
+    #[test]
+    fn one_mib_of_drain_capsules_end_to_end_yields_one_session_draining() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        let payload = crate::capsule::encode_drain().repeat(200_000); // 5 bytes each, ~1 MB, under the frame cap
+        let frame = crate::capsule::into_data_frame(&payload);
+        send_on_connect_stream(&mut client, &mut server, cid, &frame);
+        let err = server.take_last_error();
+        let events = server_events(&mut server);
+        let draining = events
+            .iter()
+            .filter(|ev| matches!(ev, WtEvent::SessionDraining { .. }))
+            .count();
+        assert_eq!(draining, 1, "{} events, err: {err:?}", events.len());
+    }
+
+    #[test]
+    fn drain_capsule_with_a_payload_is_malformed() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        // WT_DRAIN_SESSION (0x78ae) carrying one byte; the draft gives it none.
+        let mut capsule = Vec::new();
+        crate::varint::encode(crate::capsule::CAPSULE_DRAIN_WT_SESSION, &mut capsule);
+        crate::varint::encode(1, &mut capsule);
+        capsule.push(0);
+        send_on_connect_stream(
+            &mut client,
+            &mut server,
+            cid,
+            &crate::capsule::into_data_frame(&capsule),
+        );
+        let events = server_events(&mut server);
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, WtEvent::SessionDraining { .. })),
+            "{events:?}"
+        );
+        let closed: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed { code, .. } => Some(*code),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![H3_MESSAGE_ERROR], "{events:?}");
+        assert_eq!(server.conns.len(), 1);
+    }
+
+    #[test]
+    fn unknown_capsule_then_split_close_capsule_still_closes_the_session() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        let mut capsules = crate::capsule::encode_drain();
+        let mut grease = Vec::new();
+        crate::varint::encode(0x29 * 7 + 0x17, &mut grease);
+        crate::varint::encode(3, &mut grease);
+        grease.extend_from_slice(b"abc");
+        capsules.extend_from_slice(&grease);
+        let close = crate::capsule::encode_close(77, b"bye");
+        let (first, rest) = close.split_at(3);
+        // The close capsule is split over two DATA frames, so two packets.
+        let mut first_payload = capsules.clone();
+        first_payload.extend_from_slice(first);
+        send_on_connect_stream(
+            &mut client,
+            &mut server,
+            cid,
+            &crate::capsule::into_data_frame(&first_payload),
+        );
+        let early = server_events(&mut server);
+        assert!(
+            !early
+                .iter()
+                .any(|ev| matches!(ev, WtEvent::SessionClosed { .. })),
+            "{early:?}"
+        );
+        send_on_connect_stream(
+            &mut client,
+            &mut server,
+            cid,
+            &crate::capsule::into_data_frame(rest),
+        );
+        let mut events = early;
+        events.extend(server_events(&mut server));
+        let draining = events
+            .iter()
+            .filter(|ev| matches!(ev, WtEvent::SessionDraining { .. }))
+            .count();
+        assert_eq!(draining, 1);
+        let closed: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed { code, reason, .. } => Some((*code, reason.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![(77, "bye".to_string())], "{events:?}");
+    }
+
+    #[test]
+    fn capsule_cap_session_end_carries_detail_while_a_peer_close_keeps_its_reason() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        let payload: Vec<u8> = std::iter::repeat_n([0x3fu8, 0x00], 512 * 1024 - 16)
+            .flatten()
+            .collect();
+        let frame = crate::capsule::into_data_frame(&payload);
+        send_on_connect_stream(&mut client, &mut server, cid, &frame);
+        let events = server_events(&mut server);
+        let details: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed {
+                    code,
+                    reason,
+                    detail,
+                    ..
+                } => Some((*code, reason.clone(), detail.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            details,
+            vec![(
+                H3_MESSAGE_ERROR,
+                String::new(),
+                "E_PROTOCOL: malformed WebTransport capsule".to_string()
+            )],
+            "{events:?}"
+        );
+
+        let (mut server, mut client, cid) = establish_pair(2);
+        server_events(&mut server);
+        let close = crate::capsule::encode_close(77, b"go away");
+        send_on_connect_stream(
+            &mut client,
+            &mut server,
+            cid,
+            &crate::capsule::into_data_frame(&close),
+        );
+        let closed: Vec<_> = server_events(&mut server)
+            .into_iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed {
+                    code,
+                    reason,
+                    detail,
+                    ..
+                } => Some((code, reason, detail)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![(77, "go away".to_string(), String::new())]);
+    }
+}
+
+fn establish_client_at(
+    server: &mut WtEndpoint,
+    addr: SocketAddr,
+    saddr: SocketAddr,
+) -> (WtEndpoint, u32, u64) {
+    let mut c = WtEndpoint::new(false, addr, saddr).unwrap();
+    c.set_wt_max_sessions(2);
+    let cid = c.connect("localhost") as u32;
+    let mut ok = None;
+    for _ in 0..600 {
+        let a = relay_step_addr(&mut c, server, addr);
+        let b = relay_step_addr(server, &mut c, saddr);
+        while let Some(ev) = c.poll_event() {
+            if let WtEvent::SessionEstablished { session_id, .. } = ev {
+                ok = Some(session_id);
+            }
+        }
+        while server.poll_event().is_some() {}
+        if ok.is_some() {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            c.handle_timeout(now);
+        }
+    }
+    (c, cid, ok.expect("client must establish"))
+}
+
+#[test]
+fn unattributed_datagram_does_not_drive_any_connection() {
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+    server.set_wt_max_sessions(2);
+    let mut clients = Vec::new();
+    for i in 0..50 {
+        let addr: SocketAddr = format!("10.1.0.{}:5000", i + 1).parse().unwrap();
+        clients.push((addr, establish_client_at(&mut server, addr, saddr)));
+    }
+    assert_eq!(server.conns.len(), 50);
+    let drives = |s: &WtEndpoint| s.drive_counts.values().sum::<u64>();
+    let before = drives(&server);
+
+    let junk_src: SocketAddr = "203.0.113.9:9".parse().unwrap();
+    // Short header with an unknown CID (stateless reset path), a long-header
+    // garbage packet, and a tiny datagram.
+    for junk in [&[0x40u8; 30][..], &[0xc0u8; 40][..], &[0x01u8][..]] {
+        server.recv(Instant::now(), junk_src, junk);
+    }
+    assert_eq!(
+        drives(&server),
+        before,
+        "unattributable datagrams must not drive any connection"
+    );
+
+    // A valid packet for one connection still drives exactly that connection.
+    let (addr, (client, cconn, sid)) = &mut clients[7];
+    let addr = *addr;
+    assert!(client.send_datagram(*cconn, *sid, b"ping"));
+    let snapshot = server.drive_counts.clone();
+    assert!(relay_step_addr(client, &mut server, addr));
+    let changed: Vec<_> = server
+        .drive_counts
+        .iter()
+        .filter(|(h, n)| snapshot.get(h) != Some(n))
+        .collect();
+    assert_eq!(changed.len(), 1, "exactly the owning connection is driven");
+
+    // A new legitimate handshake still completes after junk.
+    let late: SocketAddr = "10.1.9.9:5000".parse().unwrap();
+    let _late = establish_client_at(&mut server, late, saddr);
+    assert_eq!(server.conns.len(), 51);
+}
+
+/// Fill the server's send window with bulk uni streams nobody relays yet.
+fn exhaust_send_window(server: &mut WtEndpoint, sconn: u32) -> Vec<u32> {
+    let chunk = vec![0xabu8; 64 * 1024];
+    let mut bulk = Vec::new();
+    for _ in 0..12 {
+        let s = server.open_stream(sconn, server_primary_session(server), false);
+        assert!(s > 0);
+        loop {
+            let n = server.stream_write(s as u32, &chunk);
+            assert!(n >= 0);
+            if n == 0 {
+                break;
+            }
+        }
+        bulk.push(s as u32);
+    }
+    bulk
+}
+
+fn server_primary_session(server: &WtEndpoint) -> u64 {
+    let sess = server.sessions.values().next().unwrap();
+    u64::from(sess.connect_stream.unwrap())
+}
+
+fn has_pending_out(ep: &WtEndpoint) -> bool {
+    ep.sessions.values().any(|s| !s.pending_out.is_empty())
+}
+
+#[test]
+fn stream_header_opened_under_backpressure_reaches_peer_before_payload() {
+    let (mut server, mut client, _cid) = establish_pair(2);
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let sid = server_primary_session(&server);
+    let bulk = exhaust_send_window(&mut server, sconn);
+
+    let victim = server.open_stream(sconn, sid, false);
+    assert!(
+        victim > 0,
+        "open must succeed or fail, never lose the header"
+    );
+    assert!(
+        has_pending_out(&server),
+        "the stream-type header must be queued, not dropped"
+    );
+    let victim = victim as u32;
+    // Payload must not overtake the queued header.
+    assert_eq!(server.stream_write(victim, b"IMPORTANT"), 0);
+
+    let mut accepted = false;
+    let mut opened = 0usize;
+    let mut per_stream: HashMap<u32, Vec<u8>> = HashMap::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut quiet = 0;
+    while std::time::Instant::now() < deadline {
+        let a = relay_server_to_client(&mut server, &mut client);
+        let b = relay_client_to_server(&mut client, &mut server);
+        if !accepted && server.stream_write(victim, b"IMPORTANT") > 0 {
+            accepted = true;
+            server.stream_finish(victim);
+        }
+        for s in &bulk {
+            let _ = server.stream_write(*s, &[]);
+        }
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::StreamOpened { .. } => opened += 1,
+                WtEvent::StreamData { stream, data, .. } => {
+                    per_stream.entry(stream).or_default().extend(data);
+                }
+                _ => {}
+            }
+        }
+        while server.poll_event().is_some() {}
+        if !a && !b && accepted {
+            quiet += 1;
+            if quiet > 50 {
+                break;
+            }
+        } else {
+            quiet = 0;
+        }
+    }
+    assert!(
+        accepted,
+        "payload write must be accepted once the window opens"
+    );
+    assert_eq!(opened, bulk.len() + 1, "peer must see every opened stream");
+    assert_eq!(
+        per_stream
+            .values()
+            .filter(|d| d.as_slice() == b"IMPORTANT")
+            .count(),
+        1,
+        "exactly the payload, intact, on the late stream"
+    );
+    assert!(!has_pending_out(&server), "queued prefix fully flushed");
+}
+
+#[test]
+fn session_close_under_backpressure_delivers_code_and_reason() {
+    let (mut server, mut client, _cid) = establish_pair(2);
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let sid = server_primary_session(&server);
+    let _bulk = exhaust_send_window(&mut server, sconn);
+
+    assert!(server.close_wt_session(sconn, sid, 77, b"going away"));
+    assert!(
+        has_pending_out(&server),
+        "close capsule must be queued while the window is closed"
+    );
+
+    let mut closed = None;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while closed.is_none() && std::time::Instant::now() < deadline {
+        relay_server_to_client(&mut server, &mut client);
+        relay_client_to_server(&mut client, &mut server);
+        while let Some(ev) = client.poll_event() {
+            if let WtEvent::SessionClosed { code, reason, .. } = ev {
+                closed = Some((code, reason));
+            }
+        }
+        while server.poll_event().is_some() {}
+    }
+    assert_eq!(closed, Some((77, "going away".to_string())));
+    assert!(!has_pending_out(&server));
+}
+
+#[test]
+fn pending_protocol_prefix_is_discarded_on_reset() {
+    let (mut server, _client, _cid) = establish_pair(2);
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let sid = server_primary_session(&server);
+    let _bulk = exhaust_send_window(&mut server, sconn);
+    let pending_count = |ep: &WtEndpoint| {
+        ep.sessions
+            .values()
+            .map(|s| s.pending_out.len())
+            .sum::<usize>()
+    };
+    let before = pending_count(&server);
+    let victim = server.open_stream(sconn, sid, false) as u32;
+    assert_eq!(pending_count(&server), before + 1);
+    server.stream_reset(victim, 5);
+    assert_eq!(pending_count(&server), before);
+}
+
+mod session_lifecycle {
+    use super::*;
+    use std::time::Duration;
+
+    fn pump(a: &mut WtEndpoint, b: &mut WtEndpoint, rounds: usize) {
+        for _ in 0..rounds {
+            let x = relay_client_to_server(a, b);
+            let y = relay_server_to_client(b, a);
+            if !x && !y {
+                break;
+            }
+        }
+    }
+
+    fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
+        let mut out = Vec::new();
+        while let Some(ev) = ep.poll_event() {
+            out.push(ev);
+        }
+        out
+    }
+
+    fn primary_id(ep: &WtEndpoint) -> u64 {
+        u64::from(ep.sessions.values().next().unwrap().connect_stream.unwrap())
+    }
+
+    fn only_conn(ep: &WtEndpoint) -> u32 {
+        *ep.id_to_handle.keys().next().unwrap()
+    }
+
+    fn session_closed_count(events: &[WtEvent]) -> usize {
+        events
+            .iter()
+            .filter(|ev| matches!(ev, WtEvent::SessionClosed { .. }))
+            .count()
+    }
+
+    #[test]
+    fn operations_on_a_closed_session_fail_and_a_second_close_is_a_noop() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sid = primary_id(&client);
+        let sconn = only_conn(&server);
+        drain(&mut client);
+        drain(&mut server);
+
+        assert!(client.close_wt_session(cid, sid, 9, b"done"));
+        pump(&mut client, &mut server, 30);
+        assert_eq!(session_closed_count(&drain(&mut client)), 1);
+        assert_eq!(session_closed_count(&drain(&mut server)), 1);
+
+        for (ep, conn) in [(&mut client, cid), (&mut server, sconn)] {
+            assert!(!ep.send_datagram(conn, sid, b"zombie"));
+            assert!(ep
+                .take_last_error()
+                .is_some_and(|e| e.starts_with("E_SESSION_CLOSED")),);
+            assert_eq!(ep.open_stream(conn, sid, true), -1);
+            assert_eq!(ep.open_stream(conn, sid, false), -1);
+            assert!(!ep.drain_wt_session(conn, sid));
+            assert!(!ep.close_wt_session(conn, sid, 1, b"again"));
+            assert!(ep
+                .take_last_error()
+                .is_some_and(|e| e.starts_with("E_SESSION_CLOSED")));
+            assert_eq!(ep.max_datagram_size(conn, sid), None);
+        }
+        pump(&mut client, &mut server, 30);
+        let events = [drain(&mut client), drain(&mut server)].concat();
+        assert!(
+            events.is_empty(),
+            "a second close or a rejected operation must emit nothing: {events:?}"
+        );
+    }
+
+    #[test]
+    fn datagrams_for_a_closed_session_are_not_delivered() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sid = primary_id(&client);
+        assert!(client.close_wt_session(cid, sid, 0, b""));
+        pump(&mut client, &mut server, 30);
+        drain(&mut client);
+        drain(&mut server);
+
+        // The peer still has a live QUIC connection and can send a datagram
+        // that names the dead session; the engine must drop it.
+        let ch = client.id_to_handle[&cid];
+        let framed = h3::wrap_datagram(sid, b"zombie");
+        client
+            .conns
+            .get_mut(&ch)
+            .unwrap()
+            .datagrams()
+            .send(Bytes::from(framed), true)
+            .unwrap();
+        pump(&mut client, &mut server, 30);
+        let events = drain(&mut server);
+        assert!(
+            !events
+                .iter()
+                .any(|ev| matches!(ev, WtEvent::Datagram { .. })),
+            "{events:?}"
+        );
+    }
+
+    #[test]
+    fn a_connect_awaiting_its_answer_is_not_a_usable_session() {
+        let (mut server, mut client, cid) = establish_pair(4);
+        drain(&mut client);
+        drain(&mut server);
+        let sid = client.open_wt_session(cid);
+        assert!(sid > 0);
+        // Not relayed yet: the 200 has not arrived.
+        let sid = sid as u64;
+        assert!(!client.send_datagram(cid, sid, b"early"));
+        assert_eq!(client.open_stream(cid, sid, true), -1);
+        assert!(!client.drain_wt_session(cid, sid));
+        assert_eq!(client.max_datagram_size(cid, sid), None);
+        // Aborting it is still allowed.
+        assert!(client.close_wt_session(cid, sid, 0, b""));
+        assert_eq!(session_closed_count(&drain(&mut client)), 1);
+        assert!(!client.close_wt_session(cid, sid, 0, b""));
+        assert!(drain(&mut client).is_empty());
+    }
+
+    /// Open a secondary session from the client and settle the handshake.
+    /// Returns (session id, server-side connection id).
+    fn open_session(client: &mut WtEndpoint, server: &mut WtEndpoint, cid: u32) -> (u64, u32) {
+        let sid = client.open_wt_session(cid);
+        assert!(sid > 0, "open_wt_session: {:?}", client.take_last_error());
+        pump(client, server, 40);
+        let established = drain(client)
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::SessionEstablished { session_id, .. } if *session_id == sid as u64));
+        assert!(established, "client session {sid} established");
+        let sconn = drain(server)
+            .into_iter()
+            .find_map(|ev| match ev {
+                WtEvent::SessionEstablished { conn, session_id } if session_id == sid as u64 => {
+                    Some(conn)
+                }
+                _ => None,
+            })
+            .expect("server accepted the session");
+        (sid as u64, sconn)
+    }
+
+    #[test]
+    fn a_session_count_announced_only_on_the_draft_13_codepoint_is_honoured() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let h = client.id_to_handle[&cid];
+        let peer = client
+            .sessions
+            .get_mut(&h)
+            .unwrap()
+            .peer_settings
+            .as_mut()
+            .unwrap();
+        peer.max_sessions = 0;
+        peer.max_sessions_d13 = 2;
+
+        open_session(&mut client, &mut server, cid);
+        assert_eq!(client.open_wt_session(cid), -1);
+        assert_eq!(
+            client.take_last_error().as_deref(),
+            Some("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded")
+        );
+    }
+
+    /// The first session is closed so the connection carries no session between
+    /// cycles: every later session reuses it, and each one leaves its CONNECT
+    /// stream behind unless the engine releases it.
+    #[test]
+    fn client_closed_sessions_return_their_bidi_stream_credit() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let first = primary_id(&client);
+        assert!(client.close_wt_session(cid, first, 0, b""));
+        pump(&mut client, &mut server, 40);
+        drain(&mut client);
+        drain(&mut server);
+
+        for cycle in 0..200 {
+            let sid = client.open_wt_session(cid);
+            assert!(
+                sid > 0,
+                "cycle {cycle}: open_wt_session failed: {:?}",
+                client.take_last_error()
+            );
+            pump(&mut client, &mut server, 40);
+            let established = drain(&mut client)
+                .iter()
+                .any(|ev| matches!(ev, WtEvent::SessionEstablished { .. }));
+            assert!(established, "cycle {cycle}: session established");
+            drain(&mut server);
+            assert!(client.close_wt_session(cid, sid as u64, 0, b""));
+            pump(&mut client, &mut server, 40);
+            drain(&mut client);
+            drain(&mut server);
+        }
+    }
+
+    /// At the default per-connection cap (2) one live session leaves room for
+    /// exactly one more. A session the server closed must stop occupying that
+    /// room, or admission wedges after the first close.
+    #[test]
+    fn server_closed_sessions_stop_counting_toward_connect_admission() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        drain(&mut client);
+        drain(&mut server);
+
+        for cycle in 0..200 {
+            let (sid, sconn) = open_session(&mut client, &mut server, cid);
+            assert!(
+                server.close_wt_session(sconn, sid, 5, b"bye"),
+                "cycle {cycle}: server close failed: {:?}",
+                server.take_last_error()
+            );
+            pump(&mut client, &mut server, 40);
+            let closed = drain(&mut client)
+                .into_iter()
+                .filter(|ev| matches!(ev, WtEvent::SessionClosed { code: 5, .. }))
+                .count();
+            assert_eq!(closed, 1, "cycle {cycle}: client saw the close");
+            drain(&mut server);
+            let sh = *server.id_to_handle.values().next().unwrap();
+            assert_eq!(
+                count_unlatched_connect_streams(&server.sessions[&sh]),
+                0,
+                "cycle {cycle}: ended session still counts as an unlatched CONNECT"
+            );
+        }
+    }
+
+    #[test]
+    fn client_closed_extra_session_leaves_no_connect_stream_state_on_the_server() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let (sid, _) = open_session(&mut client, &mut server, cid);
+        assert!(client.close_wt_session(cid, sid, 0, b""));
+        pump(&mut client, &mut server, 40);
+        let sh = *server.id_to_handle.values().next().unwrap();
+        let ended = StreamId::from(VarInt::from_u64(sid).unwrap());
+        let st = &server.sessions[&sh];
+        assert!(!st.in_streams.contains_key(&ended));
+        assert_eq!(count_unlatched_connect_streams(st), 0);
+    }
+
+    /// A peer that never answers the close (no FIN, no ACK) must not keep the
+    /// server's CONNECT stream counted or open: the server retires its side as
+    /// soon as it closes the session.
+    #[test]
+    fn server_closed_session_is_released_without_waiting_for_the_peer() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let (sid, sconn) = open_session(&mut client, &mut server, cid);
+        let sh = *server.id_to_handle.values().next().unwrap();
+        let stream = StreamId::from(VarInt::from_u64(sid).unwrap());
+        assert_eq!(server.sessions[&sh].active_wt_count(), 2);
+
+        assert!(server.close_wt_session(sconn, sid, 5, b"bye"));
+        // Only the server's packets move: the client never replies.
+        for _ in 0..20 {
+            if !relay_server_to_client(&mut server, &mut client) {
+                break;
+            }
+        }
+        let state = &server.sessions[&sh];
+        assert!(!state.in_streams.contains_key(&stream));
+        assert_eq!(count_unlatched_connect_streams(state), 0);
+        assert_eq!(state.active_wt_count(), 1);
+    }
+
+    /// Chromium reports "Connection lost." instead of the close code when a
+    /// STOP_SENDING for the CONNECT stream reaches it alongside the close
+    /// capsule, so the server holds the STOP_SENDING back until the peer has
+    /// acknowledged the capsule and FIN.
+    #[test]
+    fn server_close_stops_the_connect_stream_only_after_the_peer_acks_the_capsule() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let (sid, sconn) = open_session(&mut client, &mut server, cid);
+        let sh = *server.id_to_handle.values().next().unwrap();
+        let stream = StreamId::from(VarInt::from_u64(sid).unwrap());
+
+        assert!(server.close_wt_session(sconn, sid, 5, b"bye"));
+        // The capsule is on the wire but nothing has come back yet.
+        for _ in 0..20 {
+            if !relay_server_to_client(&mut server, &mut client) {
+                break;
+            }
+        }
+        assert!(
+            server.sessions[&sh]
+                .connect_stop_after_fin_ack
+                .contains(&stream),
+            "STOP_SENDING must wait for the peer's acknowledgement"
+        );
+
+        pump(&mut client, &mut server, 40);
+        let closed = drain(&mut client)
+            .into_iter()
+            .filter(|ev| matches!(ev, WtEvent::SessionClosed { code: 5, .. }))
+            .count();
+        assert_eq!(closed, 1, "client saw the close code");
+        assert!(server.sessions[&sh].connect_stop_after_fin_ack.is_empty());
+        // Both halves are done, so quinn no longer knows the stream.
+        let conn = server.conns.get_mut(&sh).unwrap();
+        assert!(conn.recv_stream(stream).stop(VarInt::from_u32(0)).is_err());
+    }
+
+    /// The server answers a secondary CONNECT and closes the session at once,
+    /// so the 200, the close capsule and the FIN reach the client in one flight.
+    #[test]
+    fn close_capsule_arriving_with_the_200_keeps_its_code_and_reason() {
+        let (mut server, mut client, cid) = establish_pair(4);
+        drain(&mut client);
+        drain(&mut server);
+        let sid = client.open_wt_session(cid);
+        assert!(sid > 0);
+        // Client to server only: the server accepts and the client has not
+        // heard back yet.
+        for _ in 0..10 {
+            if !relay_client_to_server(&mut client, &mut server) {
+                break;
+            }
+        }
+        let sconn = drain(&mut server)
+            .into_iter()
+            .find_map(|ev| match ev {
+                WtEvent::SessionEstablished { conn, session_id } if session_id == sid as u64 => {
+                    Some(conn)
+                }
+                _ => None,
+            })
+            .expect("server accepted the secondary session");
+        assert!(server.close_wt_session(sconn, sid as u64, 77, b"go away"));
+
+        pump(&mut client, &mut server, 40);
+        let events = drain(&mut client);
+        let closed: Vec<_> = events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed {
+                    session_id,
+                    code,
+                    reason,
+                    ..
+                } if *session_id == sid as u64 => Some((*code, reason.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, vec![(77, "go away".to_string())], "{events:?}");
+        let established = events
+            .iter()
+            .position(|ev| matches!(ev, WtEvent::SessionEstablished { session_id, .. } if *session_id == sid as u64));
+        let closed_at = events
+            .iter()
+            .position(|ev| matches!(ev, WtEvent::SessionClosed { .. }));
+        assert!(
+            established < closed_at,
+            "established before closed: {events:?}"
+        );
+    }
+
+    const GRACE: Duration = Duration::from_millis(10_000);
+
+    /// Move `from`'s packets into `to` at the explicit time `now`.
+    fn relay_at(from: &mut WtEndpoint, to: &mut WtEndpoint, from_addr: &str, now: Instant) -> bool {
+        let mut pkts = Vec::new();
+        from.poll_transmits(now, &mut pkts);
+        let moved = !pkts.is_empty();
+        for (p, _dest) in pkts {
+            to.recv(now, from_addr.parse().unwrap(), &p);
+        }
+        moved
+    }
+
+    /// Run both endpoints at the explicit time `now` until they go quiet,
+    /// collecting every event each one emits.
+    fn settle_at(
+        client: &mut WtEndpoint,
+        server: &mut WtEndpoint,
+        now: Instant,
+        client_events: &mut Vec<WtEvent>,
+        server_events: &mut Vec<WtEvent>,
+    ) {
+        for _ in 0..40 {
+            client.handle_timeout(now);
+            server.handle_timeout(now);
+            let a = relay_at(client, server, CADDR, now);
+            let b = relay_at(server, client, SADDR, now);
+            client_events.extend(drain(client));
+            server_events.extend(drain(server));
+            if !a && !b {
+                break;
+            }
+        }
+    }
+
+    fn connection_closed_count(events: &[WtEvent]) -> usize {
+        events
+            .iter()
+            .filter(|ev| matches!(ev, WtEvent::ConnectionClosed { .. }))
+            .count()
+    }
+
+    #[test]
+    fn a_connection_closes_after_the_grace_period_once_its_last_session_ends() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        drain(&mut client);
+        drain(&mut server);
+        let t0 = Instant::now();
+        let sid = primary_id(&client);
+        assert!(client.close_wt_session(cid, sid, 3, b"bye"));
+        let (mut cev, mut sev) = (Vec::new(), Vec::new());
+        settle_at(&mut client, &mut server, t0, &mut cev, &mut sev);
+        let _ = (client.take_last_error(), server.take_last_error());
+
+        // The peer saw the close capsule, and nothing has closed the
+        // connection yet: it may be reused.
+        assert!(
+            sev.iter().any(|ev| matches!(
+                ev,
+                WtEvent::SessionClosed { code: 3, reason, .. } if reason == "bye"
+            )),
+            "{sev:?}"
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (1, 1));
+        assert_eq!(connection_closed_count(&cev), 0);
+        assert_eq!(connection_closed_count(&sev), 0);
+        let wait = client.next_timeout_ms();
+        assert!(
+            wait > 0.0 && wait <= GRACE.as_secs_f64() * 1000.0,
+            "grace deadline must be scheduled, got {wait}"
+        );
+
+        settle_at(
+            &mut client,
+            &mut server,
+            t0 + GRACE - Duration::from_secs(1),
+            &mut cev,
+            &mut sev,
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (1, 1));
+
+        settle_at(
+            &mut client,
+            &mut server,
+            t0 + GRACE + Duration::from_secs(1),
+            &mut cev,
+            &mut sev,
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (0, 0));
+        assert_eq!(connection_closed_count(&cev), 1, "{cev:?}");
+        assert_eq!(connection_closed_count(&sev), 1, "{sev:?}");
+        let closed_at = sev
+            .iter()
+            .position(|ev| matches!(ev, WtEvent::ConnectionClosed { .. }))
+            .unwrap();
+        let session_closed_at = sev
+            .iter()
+            .position(|ev| matches!(ev, WtEvent::SessionClosed { .. }))
+            .unwrap();
+        assert!(session_closed_at < closed_at, "{sev:?}");
+        assert!(
+            cev.iter()
+                .any(|ev| matches!(ev, WtEvent::ConnectionClosed { code: 0, .. })),
+            "{cev:?}"
+        );
+        // Going idle is not a handshake failure.
+        assert_eq!(client.take_last_error(), None);
+        assert_eq!(server.take_last_error(), None);
+    }
+
+    #[test]
+    fn a_session_opened_before_the_deadline_keeps_the_connection_alive() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        drain(&mut client);
+        drain(&mut server);
+        let t0 = Instant::now();
+        let first = primary_id(&client);
+        assert!(client.close_wt_session(cid, first, 0, b""));
+        let (mut cev, mut sev) = (Vec::new(), Vec::new());
+        settle_at(&mut client, &mut server, t0, &mut cev, &mut sev);
+
+        // A new session inside the grace period disarms the deadline.
+        let sid = client.open_wt_session(cid);
+        assert!(sid > 0, "{:?}", client.take_last_error());
+        settle_at(
+            &mut client,
+            &mut server,
+            t0 + Duration::from_secs(5),
+            &mut cev,
+            &mut sev,
+        );
+        assert!(cev
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::SessionEstablished { .. })));
+
+        // Well past the original deadline the connection is still up, and the
+        // session still works.
+        settle_at(
+            &mut client,
+            &mut server,
+            t0 + GRACE + Duration::from_secs(4),
+            &mut cev,
+            &mut sev,
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (1, 1));
+        assert!(client.send_datagram(cid, sid as u64, b"alive"));
+        assert_eq!(connection_closed_count(&cev), 0, "{cev:?}");
+        assert_eq!(connection_closed_count(&sev), 0, "{sev:?}");
+
+        // Ending it re-arms a fresh grace period measured from that moment.
+        let ended = t0 + GRACE + Duration::from_secs(4);
+        assert!(client.close_wt_session(cid, sid as u64, 0, b""));
+        settle_at(
+            &mut client,
+            &mut server,
+            ended + GRACE - Duration::from_secs(1),
+            &mut cev,
+            &mut sev,
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (1, 1));
+        settle_at(
+            &mut client,
+            &mut server,
+            ended + GRACE + Duration::from_secs(1),
+            &mut cev,
+            &mut sev,
+        );
+        assert_eq!((client.conns.len(), server.conns.len()), (0, 0));
+        assert_eq!(connection_closed_count(&cev), 1, "{cev:?}");
+        assert_eq!(connection_closed_count(&sev), 1, "{sev:?}");
+    }
+
+    #[test]
+    fn an_explicit_close_does_not_wait_for_the_grace_period() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        drain(&mut client);
+        drain(&mut server);
+        let first = primary_id(&client);
+        assert!(client.close_wt_session(cid, first, 0, b""));
+        pump(&mut client, &mut server, 30);
+        drain(&mut client);
+        drain(&mut server);
+        assert_eq!(client.conns.len(), 1);
+
+        client.close_conn(cid, 7, b"explicit", Instant::now());
+        assert_eq!(client.conns.len(), 0);
+        assert_eq!(connection_closed_count(&drain(&mut client)), 1);
+    }
+
+    #[test]
+    fn idle_deadline_applies_only_to_a_session_less_connection_that_finished_its_handshake() {
+        let now = Instant::now();
+        let due = Some(now);
+        assert!(idle_deadline_expired(true, 0, due, now));
+        assert!(!idle_deadline_expired(true, 0, Some(now + GRACE), now));
+        assert!(!idle_deadline_expired(true, 0, None, now));
+        // A live session or a CONNECT awaiting its answer keeps it open.
+        assert!(!idle_deadline_expired(true, 1, due, now));
+        // Before the handshake finished the CONNECT deadline rules instead.
+        assert!(!idle_deadline_expired(false, 0, due, now));
+    }
+    #[test]
+    fn idle_close_after_the_last_session_has_no_detail_and_the_peer_close_keeps_its_reason() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        drain(&mut client);
+        drain(&mut server);
+        let t0 = Instant::now();
+        let sid = primary_id(&client);
+        assert!(client.close_wt_session(cid, sid, 3, b"bye"));
+        let (mut cev, mut sev) = (Vec::new(), Vec::new());
+        settle_at(&mut client, &mut server, t0, &mut cev, &mut sev);
+        settle_at(
+            &mut client,
+            &mut server,
+            t0 + GRACE + Duration::from_secs(1),
+            &mut cev,
+            &mut sev,
+        );
+        let session_closed: Vec<_> = sev
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed { reason, detail, .. } => Some((reason, detail)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(session_closed, vec![(&"bye".to_string(), &String::new())]);
+        for events in [&cev, &sev] {
+            let closed: Vec<_> = events
+                .iter()
+                .filter_map(|ev| match ev {
+                    WtEvent::ConnectionClosed { detail, .. } => Some(detail.clone()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(closed, vec![String::new()], "{events:?}");
+        }
+    }
+
+    const CAP_MAX_DATA: u64 = 0x190B_4D3D;
+    const CAP_MAX_STREAMS_BIDI: u64 = 0x190B_4D3F;
+    const CAP_MAX_STREAMS_UNI: u64 = 0x190B_4D40;
+
+    /// What a peer with default limits leaves in a session's send flow: a window
+    /// of 200 streams per type and the maximum data limit.
+    const GRANTED: (Option<u64>, Option<u64>, Option<u64>) =
+        (Some(200), Some(200), Some((1 << 62) - 1));
+
+    fn limits(flow: &crate::flow_control::SendFlow) -> (Option<u64>, Option<u64>, Option<u64>) {
+        (
+            flow.streams_bidi_limit(),
+            flow.streams_uni_limit(),
+            flow.data_limit(),
+        )
+    }
+
+    #[test]
+    fn every_established_session_gets_three_grant_capsules_from_each_side() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        pump(&mut client, &mut server, 40);
+        let primary = primary_id(&client);
+        assert_eq!(limits(flow_of(&client, primary)), GRANTED);
+        assert_eq!(limits(flow_of(&server, primary)), GRANTED);
+
+        let (sid, _) = open_session(&mut client, &mut server, cid);
+        pump(&mut client, &mut server, 40);
+        assert_eq!(limits(flow_of(&client, sid)), GRANTED);
+        assert_eq!(limits(flow_of(&server, sid)), GRANTED);
+    }
+
+    #[test]
+    fn a_single_session_endpoint_writes_no_flow_capsule() {
+        let (mut server, mut client, _cid) = establish_pair(1);
+        pump(&mut client, &mut server, 40);
+        let primary = primary_id(&client);
+        assert_eq!(limits(flow_of(&client, primary)), (None, None, None));
+        assert_eq!(limits(flow_of(&server, primary)), (None, None, None));
+    }
+
+    #[test]
+    fn the_servers_grants_follow_its_2xx_and_break_nothing() {
+        let (mut server, mut client, _cid) = establish_pair(2);
+        let sconn = only_conn(&server);
+        pump(&mut client, &mut server, 40);
+        // The client drops a DATA frame that arrives before the 2xx, so its
+        // flow record holding the three grants proves they were written after
+        // the response headers.
+        assert_eq!(limits(flow_of(&client, primary_id(&client))), GRANTED);
+        let cev = drain(&mut client);
+        assert!(client.sessions.values().next().unwrap().established);
+        assert!(!cev.iter().any(|ev| matches!(
+            ev,
+            WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
+        )));
+        assert!(client.take_last_error().is_none());
+        assert!(server.take_last_error().is_none());
+        assert!(only_conn(&server) == sconn);
+    }
+
+    #[test]
+    fn only_the_first_settings_frame_applies() {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+        let h = ConnectionHandle(0);
+        server.handle_to_id.insert(h, 1);
+        server.id_to_handle.insert(1, h);
+        let frames = |max_sessions: u64| {
+            let preamble = h3::encode_control_preamble(max_sessions);
+            let (_stype, n) = crate::varint::decode(&preamble).unwrap();
+            preamble[n..].to_vec()
+        };
+        let mut sess = Session::default();
+        sess.control_rx = frames(2);
+        server.sessions.insert(h, sess);
+        server.parse_control(h);
+        assert_eq!(
+            server.sessions[&h]
+                .peer_settings
+                .as_ref()
+                .unwrap()
+                .max_sessions,
+            2
+        );
+
+        server.sessions.get_mut(&h).unwrap().control_rx = frames(7);
+        server.parse_control(h);
+        let s = &server.sessions[&h];
+        assert_eq!(s.peer_settings.as_ref().unwrap().max_sessions, 2);
+        assert!(s.control_rx.is_empty(), "the second frame is consumed");
+        assert!(server.events.is_empty(), "and the connection survives it");
+    }
+
+    fn flow_records(ep: &WtEndpoint) -> usize {
+        ep.sessions.values().map(|s| s.flow.len()).sum()
+    }
+
+    const D13: u64 = 0x14e9_cd29;
+
+    fn multi_session_settings() -> Vec<(u64, u64)> {
+        vec![
+            (D13, 2),
+            (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 3),
+            (h3::setting::WT_INITIAL_MAX_STREAMS_BIDI, 2),
+            (h3::setting::WT_INITIAL_MAX_DATA, 1000),
+        ]
+    }
+
+    #[test]
+    fn a_flow_record_lives_exactly_as_long_as_its_session() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sconn = only_conn(&server);
+        let (second, _) = open_session(&mut client, &mut server, cid);
+        pump(&mut client, &mut server, 40);
+        assert_eq!(flow_records(&client), 2);
+        assert_eq!(flow_records(&server), 2);
+
+        // Local close removes the record before the close capsule is written.
+        assert!(client.close_wt_session(cid, second, 0, b""));
+        assert_eq!(flow_records(&client), 1);
+        // The peer's close removes it on the other side.
+        pump(&mut client, &mut server, 40);
+        assert_eq!(flow_records(&server), 1);
+
+        // Aborting removes it and ends the session with the given code.
+        let primary = primary_id(&server);
+        drain(&mut server);
+        let h = server.id_to_handle[&sconn];
+        let sid = server.sessions[&h].connect_stream.unwrap();
+        server.abort_wt_session(
+            h,
+            sid,
+            crate::wt_error::WT_FLOW_CONTROL_ERROR,
+            "E_PROTOCOL: x",
+        );
+        assert_eq!(flow_records(&server), 0);
+        let sev = drain(&mut server);
+        assert!(
+            sev.iter().any(|ev| matches!(
+                ev,
+                WtEvent::SessionClosed { session_id, code, .. }
+                    if *session_id == primary && *code == crate::wt_error::WT_FLOW_CONTROL_ERROR
+            )),
+            "{sev:?}"
+        );
+        pump(&mut client, &mut server, 40);
+        assert_eq!(flow_records(&client), 0);
+    }
+
+    #[test]
+    fn an_ordinary_peer_leaves_every_dimension_unlimited() {
+        let (server, _client, _cid) = establish_pair(2);
+        let flow = server
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .flow
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(
+            (
+                flow.streams_bidi_limit(),
+                flow.streams_uni_limit(),
+                flow.data_limit()
+            ),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn a_true_multi_session_peer_starts_the_session_at_its_initial_limits() {
+        let (server, _client, _cid) = establish_pair_with(2, |_, client| {
+            // One session locally: the client grants nothing that would raise
+            // the limits under test.
+            client.set_wt_max_sessions(1);
+            client.set_test_extra_settings(multi_session_settings());
+        });
+        let flow = server
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .flow
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(
+            (
+                flow.streams_bidi_limit(),
+                flow.streams_uni_limit(),
+                flow.data_limit()
+            ),
+            (Some(2), Some(3), Some(1000))
+        );
+    }
+
+    #[test]
+    fn the_draft_07_codepoint_alone_never_counts_as_multi_session() {
+        // An older build of this engine sends 0xc671706a = 2 and never grants.
+        let (server, _client, _cid) = establish_pair_with(2, |_, client| {
+            client.set_test_extra_settings(vec![
+                (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 3),
+                (h3::setting::WT_INITIAL_MAX_DATA, 1000),
+            ]);
+        });
+        let flow = server
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .flow
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(flow.streams_uni_limit(), None);
+        assert_eq!(flow.data_limit(), None);
+    }
+
+    #[test]
+    fn a_single_session_local_endpoint_never_limits_itself_by_settings() {
+        let (server, _client, _cid) = establish_pair_with(1, |server, client| {
+            server.set_test_extra_settings(Vec::new());
+            client.set_test_extra_settings(multi_session_settings());
+        });
+        let flow = server
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .flow
+            .values()
+            .next()
+            .unwrap();
+        assert_eq!(flow.data_limit(), None);
+    }
+
+    const CAP_MAX_STREAM_DATA: u64 = 0x190B_4D3E;
+    const CAP_DATA_BLOCKED: u64 = 0x190B_4D41;
+    const CAP_STREAMS_BLOCKED_BIDI: u64 = 0x190B_4D43;
+    const CAP_STREAMS_BLOCKED_UNI: u64 = 0x190B_4D44;
+    const LIMIT_ERROR: &str = "E_LIMIT_EXCEEDED: WebTransport stream limit reached";
+    const WRITE_BLOCKED: &str = "E_BACKPRESSURE_TIMEOUT: stream write blocked";
+
+    /// Server (the side under test) with two sessions allowed; the client
+    /// allows one, so it grants nothing and the server's first limit for a
+    /// dimension is the first capsule the test sends.
+    fn ungranted_pair() -> (WtEndpoint, WtEndpoint, u32, u32) {
+        let (server, client, cid) = establish_pair_with(2, |_, client| {
+            client.set_wt_max_sessions(1);
+        });
+        let sconn = only_conn(&server);
+        (server, client, cid, sconn)
+    }
+
+    fn peer_capsule(
+        client: &mut WtEndpoint,
+        server: &mut WtEndpoint,
+        cid: u32,
+        session: u64,
+        kind: u64,
+        value: u64,
+    ) {
+        assert!(client.send_test_session_capsule(cid, session, kind, value));
+        pump(client, server, 40);
+    }
+
+    fn flow_of(server: &WtEndpoint, session: u64) -> &crate::flow_control::SendFlow {
+        let s = server.sessions.values().next().unwrap();
+        &s.flow[&s.resolve_wt_session(session).unwrap()]
+    }
+
+    #[test]
+    fn a_stream_limit_stops_opens_of_that_kind_only_and_a_larger_one_resumes_them() {
+        let (mut server, mut client, cid, sconn) = ungranted_pair();
+        let sid = primary_id(&server);
+        for _ in 0..2 {
+            assert!(server.open_stream(sconn, sid, false) > 0);
+        }
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAMS_UNI, 4);
+        for _ in 0..2 {
+            assert!(server.open_stream(sconn, sid, false) > 0);
+        }
+
+        let governor = server.governor.snapshot(sconn, None);
+        let next = server.next_stream;
+        let indexed = server.stream_index.len();
+        let reservations = server.stream_reservations.len();
+        assert_eq!(server.open_stream(sconn, sid, false), -1);
+        assert_eq!(server.take_last_error().as_deref(), Some(LIMIT_ERROR));
+        assert_eq!(server.governor.snapshot(sconn, None), governor);
+        assert_eq!(server.next_stream, next);
+        assert_eq!(server.stream_index.len(), indexed);
+        assert_eq!(server.stream_reservations.len(), reservations);
+        assert_eq!(flow_of(&server, sid).uni_opened(), 4);
+
+        // Bidi has no limit yet (the Safari 26 case) and still opens and writes.
+        let bidi = server.open_stream(sconn, sid, true);
+        assert!(bidi > 0);
+        assert_eq!(server.stream_write(bidi as u32, b"still fine"), 10);
+
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAMS_UNI, 6);
+        assert!(server.open_stream(sconn, sid, false) > 0);
+        assert!(server.open_stream(sconn, sid, false) > 0);
+        assert_eq!(server.open_stream(sconn, sid, false), -1);
+        assert_eq!(server.take_last_error().as_deref(), Some(LIMIT_ERROR));
+    }
+
+    #[test]
+    fn a_bidi_limit_leaves_uni_opens_alone() {
+        let (mut server, mut client, cid, sconn) = ungranted_pair();
+        let sid = primary_id(&server);
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAMS_BIDI, 1);
+        assert!(server.open_stream(sconn, sid, true) > 0);
+        assert_eq!(server.open_stream(sconn, sid, true), -1);
+        for _ in 0..5 {
+            assert!(server.open_stream(sconn, sid, false) > 0);
+        }
+    }
+
+    #[test]
+    fn the_data_limit_clamps_writes_across_streams_and_never_blocks_a_stream_header() {
+        let (mut server, mut client, cid, sconn) = ungranted_pair();
+        let sid = primary_id(&server);
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_DATA, 10);
+        let a = server.open_stream(sconn, sid, false) as u32;
+        assert_eq!(server.stream_write(a, &[1u8; 8]), 8);
+        assert_eq!(
+            server.stream_write(a, &[1u8; 8]),
+            2,
+            "exactly the credit left"
+        );
+        assert_eq!(server.stream_write(a, b"x"), 0);
+        assert_eq!(server.take_last_error().as_deref(), Some(WRITE_BLOCKED));
+        assert_eq!(flow_of(&server, sid).written(), 10);
+
+        // A new stream's header goes out at zero credit and is not counted.
+        let b = server.open_stream(sconn, sid, false) as u32;
+        assert!(b > 0);
+        assert_eq!(server.stream_write(b, b"x"), 0);
+        assert_eq!(server.stream_write(b, b""), 0);
+        assert_eq!(flow_of(&server, sid).written(), 10);
+
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_DATA, 25);
+        assert_eq!(
+            server.stream_write(b, &[2u8; 100]),
+            15,
+            "credit is per session"
+        );
+        assert_eq!(server.stream_write(a, b"x"), 0);
+        assert_eq!(flow_of(&server, sid).written(), 25);
+    }
+
+    #[test]
+    fn a_zero_data_limit_still_lets_streams_open() {
+        let (mut server, mut client, cid, sconn) = ungranted_pair();
+        let sid = primary_id(&server);
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_DATA, 0);
+        let a = server.open_stream(sconn, sid, true) as u32;
+        assert!(a > 0);
+        assert_eq!(server.stream_write(a, b"x"), 0);
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_DATA, 5);
+        assert_eq!(server.stream_write(a, b"abcdefgh"), 5);
+    }
+
+    fn raw_capsule_frame(kind: u64, value: &[u8]) -> Vec<u8> {
+        let mut capsule = Vec::new();
+        crate::varint::encode(kind, &mut capsule);
+        crate::varint::encode(value.len() as u64, &mut capsule);
+        capsule.extend_from_slice(value);
+        crate::capsule::into_data_frame(&capsule)
+    }
+
+    enum Bad {
+        Capsule(u64, u64),
+        Raw(Vec<u8>),
+    }
+
+    fn violation_ends_only_that_session(first: Option<(u64, u64)>, bad: Bad) {
+        let (mut server, mut client, cid, sconn) = ungranted_pair();
+        let primary = primary_id(&server);
+        let (second, _) = open_session(&mut client, &mut server, cid);
+        drain(&mut server);
+        drain(&mut client);
+        if let Some((kind, value)) = first {
+            peer_capsule(&mut client, &mut server, cid, primary, kind, value);
+        }
+        match bad {
+            Bad::Capsule(kind, value) => {
+                peer_capsule(&mut client, &mut server, cid, primary, kind, value)
+            }
+            Bad::Raw(frame) => {
+                let ch = client.id_to_handle[&cid];
+                let connect = client.sessions[&ch].connect_stream.unwrap();
+                client.write_protocol(ch, connect, &frame, false);
+                pump(&mut client, &mut server, 40);
+            }
+        }
+        pump(&mut client, &mut server, 40);
+
+        let sev = drain(&mut server);
+        let closed: Vec<_> = sev
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed {
+                    session_id, code, ..
+                } => Some((*session_id, *code)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            closed,
+            vec![(primary, crate::wt_error::WT_FLOW_CONTROL_ERROR)],
+            "{sev:?}"
+        );
+        assert!(!sev
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })));
+        assert!(server
+            .take_last_error()
+            .is_some_and(|e| e.starts_with("E_PROTOCOL: WebTransport flow control violated")));
+        assert_eq!(flow_records(&server), 1);
+        assert!(
+            server.open_stream(sconn, second, true) > 0,
+            "the other session lives"
+        );
+
+        let cev = drain(&mut client);
+        assert!(
+            cev.iter().any(|ev| matches!(
+                ev,
+                WtEvent::SessionClosed { session_id, .. } if *session_id == primary
+            )),
+            "the peer sees its session end: {cev:?}"
+        );
+        assert!(!cev
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })));
+    }
+
+    #[test]
+    fn a_decreasing_stream_limit_ends_the_session_with_a_flow_control_error() {
+        violation_ends_only_that_session(
+            Some((CAP_MAX_STREAMS_BIDI, 10)),
+            Bad::Capsule(CAP_MAX_STREAMS_BIDI, 9),
+        );
+        violation_ends_only_that_session(
+            Some((CAP_MAX_STREAMS_UNI, 10)),
+            Bad::Capsule(CAP_MAX_STREAMS_UNI, 9),
+        );
+    }
+
+    #[test]
+    fn a_decreasing_data_limit_ends_the_session_with_a_flow_control_error() {
+        violation_ends_only_that_session(Some((CAP_MAX_DATA, 100)), Bad::Capsule(CAP_MAX_DATA, 99));
+    }
+
+    #[test]
+    fn a_stream_limit_above_2_pow_60_ends_the_session() {
+        violation_ends_only_that_session(None, Bad::Capsule(CAP_MAX_STREAMS_UNI, (1 << 60) + 1));
+    }
+
+    #[test]
+    fn a_malformed_flow_capsule_ends_the_session_with_a_flow_control_error() {
+        violation_ends_only_that_session(None, Bad::Raw(raw_capsule_frame(CAP_MAX_DATA, &[0, 0])));
+    }
+
+    #[test]
+    fn an_equal_limit_and_blocked_capsules_change_nothing() {
+        let (mut server, mut client, cid, sconn) = ungranted_pair();
+        let sid = primary_id(&server);
+        drain(&mut server);
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAMS_UNI, 5);
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAMS_UNI, 5);
+        for (kind, value) in [
+            (CAP_DATA_BLOCKED, 3),
+            (CAP_STREAMS_BLOCKED_BIDI, 0),
+            (CAP_STREAMS_BLOCKED_UNI, 9),
+        ] {
+            peer_capsule(&mut client, &mut server, cid, sid, kind, value);
+        }
+        let flow = flow_of(&server, sid);
+        assert_eq!(
+            (
+                flow.streams_bidi_limit(),
+                flow.streams_uni_limit(),
+                flow.data_limit()
+            ),
+            (None, Some(5), None)
+        );
+        assert!(drain(&mut server).is_empty());
+        assert!(server.open_stream(sconn, sid, true) > 0);
+    }
+
+    #[test]
+    fn a_true_multi_session_peer_starts_us_at_its_initial_limits() {
+        let (mut server, _client, _cid) = establish_pair_with(2, |_, client| {
+            client.set_wt_max_sessions(1);
+            client.set_test_extra_settings(multi_session_settings());
+        });
+        let sconn = only_conn(&server);
+        let sid = primary_id(&server);
+        for _ in 0..3 {
+            assert!(server.open_stream(sconn, sid, false) > 0);
+        }
+        assert_eq!(server.open_stream(sconn, sid, false), -1);
+        let bidi = server.open_stream(sconn, sid, true);
+        assert!(bidi > 0);
+        assert!(server.open_stream(sconn, sid, true) > 0);
+        assert_eq!(server.open_stream(sconn, sid, true), -1);
+        assert_eq!(server.stream_write(bidi as u32, &[0u8; 1500]), 1000);
+        assert_eq!(server.stream_write(bidi as u32, b"x"), 0);
+    }
+
+    #[test]
+    fn a_peer_with_only_the_draft_07_codepoint_does_not_limit_us() {
+        let (mut server, _client, _cid) = establish_pair_with(2, |_, client| {
+            client.set_wt_max_sessions(1);
+            client.set_test_extra_settings(vec![
+                (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 1),
+                (h3::setting::WT_INITIAL_MAX_DATA, 10),
+            ]);
+        });
+        let sconn = only_conn(&server);
+        let sid = primary_id(&server);
+        let a = server.open_stream(sconn, sid, false) as u32;
+        assert!(server.open_stream(sconn, sid, false) > 0);
+        assert_eq!(server.stream_write(a, &[0u8; 100]), 100);
+    }
+
+    #[test]
+    fn a_per_stream_capsule_is_ignored_for_an_ordinary_peer() {
+        let (mut server, mut client, cid, sconn) = ungranted_pair();
+        let sid = primary_id(&server);
+        drain(&mut server);
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAM_DATA, 5);
+        assert!(drain(&mut server).is_empty());
+        assert!(server.open_stream(sconn, sid, true) > 0);
+    }
+
+    #[test]
+    fn a_per_stream_capsule_ends_the_session_for_a_true_multi_session_peer() {
+        let (mut server, mut client, cid) = establish_pair_with(2, |_, client| {
+            client.set_wt_max_sessions(1);
+            client.set_test_extra_settings(multi_session_settings());
+        });
+        let sid = primary_id(&server);
+        drain(&mut server);
+        peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_STREAM_DATA, 5);
+        let sev = drain(&mut server);
+        assert!(sev.iter().any(|ev| matches!(
+            ev,
+            WtEvent::SessionClosed { code, .. } if *code == crate::wt_error::WT_FLOW_CONTROL_ERROR
+        )), "{sev:?}");
+        assert!(server
+            .take_last_error()
+            .is_some_and(|e| e.contains("per-stream flow-control capsule")));
+    }
+
+    fn server_with_flow_session(
+        local_max_sessions: u64,
+    ) -> (WtEndpoint, ConnectionHandle, StreamId) {
+        use quinn_proto::{Dir, Side};
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+        server.set_wt_max_sessions(local_max_sessions);
+        let h = ConnectionHandle(0);
+        server.handle_to_id.insert(h, 1);
+        server.id_to_handle.insert(1, h);
+        let sid = StreamId::new(Side::Client, Dir::Bi, 0);
+        let mut sess = Session::default();
+        sess.flow
+            .insert(sid, crate::flow_control::SendFlow::new(None));
+        server.sessions.insert(h, sess);
+        (server, h, sid)
+    }
+
+    fn settings_frames(extra: &[(u64, u64)]) -> Vec<u8> {
+        let preamble =
+            h3::encode_control_preamble_with_extra(2, &h3::QpackLocalSettings::disabled(), extra);
+        let (_stype, n) = crate::varint::decode(&preamble).unwrap();
+        preamble[n..].to_vec()
+    }
+
+    #[test]
+    fn late_settings_hand_their_initial_limits_to_existing_sessions() {
+        let (mut server, h, sid) = server_with_flow_session(2);
+        server.sessions.get_mut(&h).unwrap().control_rx =
+            settings_frames(&multi_session_settings());
+        server.parse_control(h);
+        let flow = &server.sessions[&h].flow[&sid];
+        assert_eq!(
+            (
+                flow.streams_bidi_limit(),
+                flow.streams_uni_limit(),
+                flow.data_limit()
+            ),
+            (Some(2), Some(3), Some(1000))
+        );
+    }
+
+    #[test]
+    fn late_settings_without_the_draft_13_codepoint_or_locally_single_session_change_nothing() {
+        let (mut server, h, sid) = server_with_flow_session(2);
+        let mut d07_only = multi_session_settings();
+        d07_only.remove(0);
+        server.sessions.get_mut(&h).unwrap().control_rx = settings_frames(&d07_only);
+        server.parse_control(h);
+        assert_eq!(server.sessions[&h].flow[&sid].data_limit(), None);
+
+        let (mut server, h, sid) = server_with_flow_session(1);
+        server.sessions.get_mut(&h).unwrap().control_rx =
+            settings_frames(&multi_session_settings());
+        server.parse_control(h);
+        assert_eq!(server.sessions[&h].flow[&sid].data_limit(), None);
+    }
+
+    // --- stage 2: what we grant the peer ---
+
+    fn limits_with(bidi: usize, uni: usize) -> WasmLimits {
+        WasmLimits {
+            max_streams_per_session_bidi: bidi,
+            max_streams_per_session_uni: uni,
+            ..WasmLimits::default()
+        }
+    }
+
+    /// A paired server (two sessions allowed) and client, built from the given
+    /// endpoints and driven until the primary session is established.
+    fn pair_from(mut server: WtEndpoint, mut client: WtEndpoint) -> (WtEndpoint, WtEndpoint, u32) {
+        server.set_wt_max_sessions(2);
+        let cid = client.connect("localhost") as u32;
+        let mut ok = false;
+        for _ in 0..600 {
+            let moved = relay_client_to_server(&mut client, &mut server)
+                | relay_server_to_client(&mut server, &mut client);
+            while let Some(ev) = client.poll_event() {
+                ok |= matches!(ev, WtEvent::SessionEstablished { .. });
+            }
+            while server.poll_event().is_some() {}
+            if ok && !moved {
+                break;
+            }
+            if !moved {
+                let now = Instant::now();
+                server.handle_timeout(now);
+                client.handle_timeout(now);
+            }
+        }
+        assert!(ok, "primary session must establish");
+        pump(&mut client, &mut server, 40);
+        (server, client, cid)
+    }
+
+    fn pair_with(
+        server_limits: WasmLimits,
+        client_limits: WasmLimits,
+        client_sessions: u64,
+    ) -> (WtEndpoint, WtEndpoint, u32) {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let server = WtEndpoint::new_with_limits(true, saddr, caddr, server_limits).unwrap();
+        let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, client_limits).unwrap();
+        client.set_wt_max_sessions(client_sessions);
+        pair_from(server, client)
+    }
+
+    fn recv_of(ep: &WtEndpoint, session: u64) -> &crate::flow_control::RecvFlow {
+        let s = ep.sessions.values().next().unwrap();
+        s.recv_flow
+            .iter()
+            .find(|(k, _)| u64::from(**k) == session)
+            .map(|(_, rec)| &rec.flow)
+            .expect("a receive record for the session")
+    }
+
+    fn stream_limits(ep: &WtEndpoint, session: u64) -> (Option<u64>, Option<u64>) {
+        let flow = flow_of(ep, session);
+        (flow.streams_bidi_limit(), flow.streams_uni_limit())
+    }
+
+    /// Open a QUIC stream that names `session` the way a WebTransport peer
+    /// would, bypassing our own send-side limits.
+    fn raw_stream(
+        client: &mut WtEndpoint,
+        cid: u32,
+        session: u64,
+        bidi: bool,
+        fin: bool,
+    ) -> StreamId {
+        let ch = client.id_to_handle[&cid];
+        let conn = client.conns.get_mut(&ch).unwrap();
+        let id = conn
+            .streams()
+            .open(if bidi { Dir::Bi } else { Dir::Uni })
+            .expect("a free stream");
+        let mut bytes = Vec::new();
+        let kind = if bidi {
+            h3::frame::WT_BIDI
+        } else {
+            h3::stream_type::WT_UNI
+        };
+        crate::varint::encode(kind, &mut bytes);
+        crate::varint::encode(session, &mut bytes);
+        bytes.extend_from_slice(b"x");
+        let mut send = conn.send_stream(id);
+        send.write(&bytes).unwrap();
+        if fin {
+            send.finish().unwrap();
+        }
+        id
+    }
+
+    /// A raw uni stream that carries only `bytes` before its FIN or reset.
+    fn raw_prefix_stream(client: &mut WtEndpoint, cid: u32, bytes: &[u8], reset: bool) {
+        let ch = client.id_to_handle[&cid];
+        let conn = client.conns.get_mut(&ch).unwrap();
+        let id = conn.streams().open(Dir::Uni).expect("a free stream");
+        let mut send = conn.send_stream(id);
+        if !bytes.is_empty() {
+            send.write(bytes).unwrap();
+        }
+        if reset {
+            send.reset(VarInt::from_u32(5)).unwrap();
+        } else {
+            send.finish().unwrap();
+        }
+    }
+
+    fn opened_streams(events: &[WtEvent]) -> Vec<(u32, bool)> {
+        events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::StreamOpened { stream, bidi, .. } => Some((*stream, *bidi)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn closed_codes(events: &[WtEvent]) -> Vec<(u64, u32)> {
+        events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::SessionClosed {
+                    session_id, code, ..
+                } => Some((*session_id, *code)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_first_grants_are_the_configured_windows_and_data_stays_maximum() {
+        let (server, client, _cid) = pair_with(limits_with(4, 7), WasmLimits::default(), 2);
+        let sid = primary_id(&client);
+        assert_eq!(
+            limits(flow_of(&client, sid)),
+            (Some(4), Some(7), Some((1 << 62) - 1))
+        );
+        assert_eq!(limits(flow_of(&server, sid)), GRANTED);
+        assert_eq!(recv_of(&server, sid).advertised(true), 4);
+        assert_eq!(recv_of(&server, sid).advertised(false), 7);
+        assert_eq!(recv_of(&client, sid).advertised(true), 200);
+    }
+
+    fn churn_through_a_small_window(bidi: bool) {
+        const WINDOW: u64 = 4;
+        const TOTAL: usize = 14;
+        let (mut server, mut client, cid) = pair_with(limits_with(4, 4), WasmLimits::default(), 2);
+        let sid = primary_id(&client);
+        drain(&mut client);
+        drain(&mut server);
+
+        let (mut opened, mut seen_by_server, mut ran_ahead) = (0usize, 0usize, false);
+        let (b, u) = stream_limits(&client, sid);
+        let mut limits_seen: Vec<u64> = vec![if bidi { b } else { u }.expect("granted")];
+        for _ in 0..400 {
+            while opened < TOTAL {
+                let handle = client.open_stream(cid, sid, bidi);
+                if handle < 0 {
+                    assert_eq!(client.take_last_error().as_deref(), Some(LIMIT_ERROR));
+                    ran_ahead = true;
+                    break;
+                }
+                assert_eq!(client.stream_write(handle as u32, b"x"), 1);
+                client.stream_finish(handle as u32);
+                opened += 1;
+            }
+            pump(&mut client, &mut server, 40);
+            for (stream, is_bidi) in opened_streams(&drain(&mut server)) {
+                seen_by_server += 1;
+                if is_bidi {
+                    server.stream_finish(stream);
+                }
+            }
+            pump(&mut client, &mut server, 40);
+            drain(&mut client);
+            let (b, u) = stream_limits(&client, sid);
+            let limit = if bidi { b } else { u }.expect("granted");
+            if limits_seen.last() != Some(&limit) {
+                limits_seen.push(limit);
+                assert!(
+                    limit - WINDOW <= recv_of(&server, sid).released(bidi),
+                    "limit {limit} was granted before its streams were released"
+                );
+            }
+            if seen_by_server == TOTAL && server.stream_index.is_empty() {
+                break;
+            }
+        }
+        pump(&mut client, &mut server, 40);
+        let (b, u) = stream_limits(&client, sid);
+        let last = if bidi { b } else { u }.unwrap();
+        if limits_seen.last() != Some(&last) {
+            limits_seen.push(last);
+        }
+
+        assert_eq!((opened, seen_by_server), (TOTAL, TOTAL));
+        assert!(ran_ahead, "the opener must have run ahead of the grant");
+        assert_eq!(limits_seen[0], WINDOW);
+        assert!(
+            limits_seen.windows(2).all(|w| w[0] < w[1]),
+            "{limits_seen:?}"
+        );
+        let rec = recv_of(&server, sid);
+        assert_eq!(
+            (rec.opened(bidi), rec.released(bidi)),
+            (TOTAL as u64, TOTAL as u64)
+        );
+        assert_eq!(rec.advertised(bidi), last);
+        assert!(last > 3 * WINDOW, "{limits_seen:?}");
+        assert!(last <= TOTAL as u64 + WINDOW);
+        assert!(server.stream_index.is_empty() && server.half_done.is_empty());
+    }
+
+    #[test]
+    fn uni_streams_beyond_three_windows_flow_through_a_small_window() {
+        churn_through_a_small_window(false);
+    }
+
+    #[test]
+    fn bidi_streams_beyond_three_windows_flow_through_a_small_window() {
+        churn_through_a_small_window(true);
+    }
+
+    #[test]
+    fn a_grant_waits_for_a_backlogged_connect_stream_and_carries_the_newest_value() {
+        let (mut server, mut client, cid) =
+            pair_with(limits_with(4, 200), WasmLimits::default(), 2);
+        let (sconn, sid) = (only_conn(&server), primary_id(&client));
+        drain(&mut client);
+        drain(&mut server);
+        for _ in 0..4 {
+            let handle = client.open_stream(cid, sid, true);
+            assert!(handle > 0);
+            assert_eq!(client.stream_write(handle as u32, b"x"), 1);
+            client.stream_finish(handle as u32);
+        }
+        pump(&mut client, &mut server, 40);
+        let streams = opened_streams(&drain(&mut server));
+        assert_eq!(streams.len(), 4);
+
+        exhaust_send_window(&mut server, sconn);
+        assert!(server.drain_wt_session(sconn, sid));
+        let connect = server
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .connect_stream
+            .unwrap();
+        let backlogged = |server: &WtEndpoint| {
+            server
+                .sessions
+                .values()
+                .next()
+                .unwrap()
+                .pending_out
+                .contains_key(&connect)
+        };
+        assert!(backlogged(&server));
+
+        for (stream, _) in &streams[..3] {
+            server.stream_finish(*stream);
+        }
+        assert_eq!(recv_of(&server, sid).released(true), 3);
+        let now = Instant::now();
+        server.handle_timeout(now);
+        server.poll_transmits(now, &mut Vec::new());
+        assert!(backlogged(&server), "the window is still closed");
+        assert_eq!(
+            recv_of(&server, sid).advertised(true),
+            4,
+            "a grant must not be taken while the CONNECT stream has a backlog"
+        );
+        assert_eq!(recv_of(&server, sid).clone().take_due_grant(true), Some(7));
+
+        let mut seen = vec![stream_limits(&client, sid).0.unwrap()];
+        for _ in 0..1000 {
+            let a = relay_client_to_server(&mut client, &mut server);
+            let b = relay_server_to_client(&mut server, &mut client);
+            drain(&mut client);
+            drain(&mut server);
+            let limit = stream_limits(&client, sid).0.unwrap();
+            if seen.last() != Some(&limit) {
+                seen.push(limit);
+            }
+            if limit == 7 && !backlogged(&server) {
+                break;
+            }
+            if !a && !b {
+                std::thread::sleep(Duration::from_millis(2));
+                let now = Instant::now();
+                server.handle_timeout(now);
+                client.handle_timeout(now);
+            }
+        }
+        assert_eq!(seen, vec![4, 7], "one capsule, with the newest value");
+        assert_eq!(recv_of(&server, sid).advertised(true), 7);
+    }
+
+    #[test]
+    fn nothing_is_granted_after_the_session_is_closed() {
+        let (mut server, mut client, cid) = pair_with(limits_with(4, 4), WasmLimits::default(), 2);
+        let (sconn, sid) = (only_conn(&server), primary_id(&client));
+        let h = server.id_to_handle[&sconn];
+        drain(&mut client);
+        drain(&mut server);
+        for _ in 0..4 {
+            let handle = client.open_stream(cid, sid, true);
+            assert_eq!(client.stream_write(handle as u32, b"x"), 1);
+            client.stream_finish(handle as u32);
+        }
+        pump(&mut client, &mut server, 40);
+        let streams = opened_streams(&drain(&mut server));
+        for (stream, _) in &streams[..3] {
+            server.stream_finish(*stream);
+        }
+        assert_eq!(recv_of(&server, sid).released(true), 3);
+
+        assert!(server.close_wt_session(sconn, sid, 0, b"bye"));
+        assert!(server.sessions[&h].recv_flow.is_empty());
+        server.emit_flow_grants(h);
+        assert!(server.sessions[&h].pending_out.is_empty());
+        pump(&mut client, &mut server, 40);
+        let cev = drain(&mut client);
+        assert_eq!(closed_codes(&cev), vec![(sid, 0)], "{cev:?}");
+        assert!(client.take_last_error().is_none());
+        assert!(server.take_last_error().is_none());
+    }
+
+    #[test]
+    fn a_peer_that_ignores_our_limit_keeps_working_unless_it_runs_flow_control() {
+        // The client allows one session: it grants nothing and sends no
+        // flow-control capsule, like Chromium, Firefox or Safari on macOS 27.
+        let (mut server, mut client, cid) = pair_with(limits_with(4, 4), WasmLimits::default(), 1);
+        let sid = primary_id(&client);
+        drain(&mut server);
+        for _ in 0..12 {
+            raw_stream(&mut client, cid, sid, false, true);
+            pump(&mut client, &mut server, 40);
+        }
+        let sev = drain(&mut server);
+        assert_eq!(opened_streams(&sev).len(), 12);
+        assert!(closed_codes(&sev).is_empty(), "{sev:?}");
+        assert_eq!(recv_of(&server, sid).opened(false), 12);
+        assert!(server.stream_index.is_empty());
+    }
+
+    #[test]
+    fn the_per_connection_cap_still_rejects_only_the_excess_stream() {
+        let (mut server, mut client, cid) = pair_with(limits_with(4, 4), WasmLimits::default(), 1);
+        let sid = primary_id(&client);
+        drain(&mut server);
+        for _ in 0..5 {
+            raw_stream(&mut client, cid, sid, false, false);
+        }
+        pump(&mut client, &mut server, 40);
+        let sev = drain(&mut server);
+        assert_eq!(opened_streams(&sev).len(), 4, "{sev:?}");
+        assert!(closed_codes(&sev).is_empty());
+        assert!(server
+            .take_last_error()
+            .is_some_and(|e| e.contains("maxStreamsPerSessionUni")));
+        // The rejected stream was counted and its credit came straight back.
+        let rec = recv_of(&server, sid);
+        assert_eq!((rec.opened(false), rec.released(false)), (5, 1));
+        assert_eq!(rec.advertised(false), 5, "the grant for it was taken");
+    }
+
+    #[test]
+    fn a_stream_rejected_by_the_rate_limiter_gives_its_credit_back_at_once() {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let server = WtEndpoint::new_with_limits_and_rate_limits(
+            true,
+            saddr,
+            caddr,
+            limits_with(10, 10),
+            WasmRateLimits {
+                stream_opens_per_sec: 1,
+                stream_opens_burst: 2,
+                ..WasmRateLimits::default()
+            },
+        )
+        .unwrap();
+        let client = WtEndpoint::new(false, caddr, saddr).unwrap();
+        let (mut server, mut client, cid) = {
+            let mut client = client;
+            client.set_wt_max_sessions(1);
+            pair_from(server, client)
+        };
+        let sid = primary_id(&client);
+        drain(&mut server);
+        for _ in 0..3 {
+            raw_stream(&mut client, cid, sid, false, false);
+        }
+        pump(&mut client, &mut server, 40);
+        let sev = drain(&mut server);
+        assert_eq!(opened_streams(&sev).len(), 2, "{sev:?}");
+        let rec = recv_of(&server, sid);
+        assert_eq!((rec.opened(false), rec.released(false)), (3, 1));
+    }
+
+    #[test]
+    fn a_flow_control_peer_that_overruns_its_credit_loses_only_that_session() {
+        let (mut server, mut client, cid) = pair_with(limits_with(4, 4), WasmLimits::default(), 2);
+        let primary = primary_id(&client);
+        let (second, _) = open_session(&mut client, &mut server, cid);
+        let sconn = only_conn(&server);
+        pump(&mut client, &mut server, 40);
+        drain(&mut server);
+        drain(&mut client);
+        for _ in 0..5 {
+            raw_stream(&mut client, cid, primary, false, false);
+        }
+        pump(&mut client, &mut server, 40);
+        let sev = drain(&mut server);
+        assert_eq!(
+            closed_codes(&sev),
+            vec![(primary, crate::wt_error::WT_FLOW_CONTROL_ERROR)],
+            "{sev:?}"
+        );
+        assert!(server
+            .take_last_error()
+            .is_some_and(|e| e.contains("stream limit exceeded")));
+        assert!(!sev
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { .. })));
+        assert!(
+            server.open_stream(sconn, second, true) > 0,
+            "the other session lives"
+        );
+        assert_eq!(flow_records(&server), 1);
+    }
+
+    #[test]
+    fn a_true_multi_session_peer_is_held_to_its_credit_even_before_it_sends_a_capsule() {
+        let (mut server, mut client, cid) = pair_with(limits_with(4, 4), WasmLimits::default(), 1);
+        let sid = primary_id(&client);
+        // Announce the draft-13 codepoint with two sessions, as Safari does.
+        let h = server.id_to_handle[&only_conn(&server)];
+        server
+            .sessions
+            .get_mut(&h)
+            .unwrap()
+            .peer_settings
+            .as_mut()
+            .unwrap()
+            .max_sessions_d13 = 2;
+        drain(&mut server);
+        for _ in 0..5 {
+            raw_stream(&mut client, cid, sid, false, false);
+        }
+        pump(&mut client, &mut server, 40);
+        let sev = drain(&mut server);
+        assert_eq!(
+            closed_codes(&sev),
+            vec![(sid, crate::wt_error::WT_FLOW_CONTROL_ERROR)],
+            "{sev:?}"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_ends_before_its_session_id_is_counted_and_released_on_every_session() {
+        let (mut server, mut client, cid) = pair_with(limits_with(4, 4), WasmLimits::default(), 2);
+        let primary = primary_id(&client);
+        let (second, _) = open_session(&mut client, &mut server, cid);
+        pump(&mut client, &mut server, 40);
+        drain(&mut server);
+
+        let mut wt_type = Vec::new();
+        crate::varint::encode(h3::stream_type::WT_UNI, &mut wt_type);
+        raw_prefix_stream(&mut client, cid, &wt_type, true);
+        raw_prefix_stream(&mut client, cid, &[], false);
+        // An unknown stream type is not a WebTransport stream.
+        let mut grease = Vec::new();
+        crate::varint::encode(0x40, &mut grease);
+        raw_prefix_stream(&mut client, cid, &grease, false);
+        pump(&mut client, &mut server, 40);
+
+        for session in [primary, second] {
+            let rec = recv_of(&server, session);
+            assert_eq!(
+                (rec.opened(false), rec.released(false)),
+                (2, 2),
+                "session {session}"
+            );
+            assert_eq!((rec.opened(true), rec.released(true)), (0, 0));
+        }
+        assert!(opened_streams(&drain(&mut server)).is_empty());
+    }
+
+    #[test]
+    fn a_locally_opened_stream_is_never_counted() {
+        let (mut server, mut client, _cid) = pair_with(limits_with(4, 4), limits_with(9, 9), 2);
+        let (sconn, sid) = (only_conn(&server), primary_id(&client));
+        drain(&mut server);
+        drain(&mut client);
+        let uni = server.open_stream(sconn, sid, false) as u32;
+        let bidi = server.open_stream(sconn, sid, true) as u32;
+        assert_eq!(server.stream_write(uni, b"u"), 1);
+        assert_eq!(server.stream_write(bidi, b"b"), 1);
+        pump(&mut client, &mut server, 40);
+        assert_eq!(opened_streams(&drain(&mut client)).len(), 2);
+
+        for h in [uni, bidi] {
+            assert_eq!(server.half_done[&h] & STREAM_COUNTED, 0);
+        }
+        server.stream_finish(uni);
+        server.stream_finish(bidi);
+        let rec = recv_of(&server, sid);
+        assert_eq!((rec.opened(true), rec.released(true)), (0, 0));
+        assert_eq!((rec.opened(false), rec.released(false)), (0, 0));
+        // The client, on the other hand, counted the peer's streams.
+        let rec = recv_of(&client, sid);
+        assert_eq!((rec.opened(true), rec.opened(false)), (1, 1));
+    }
+}
+
+/// The encoder is sized from the peer's SETTINGS, never from the local policy.
+mod qpack_peer_settings {
+    use super::*;
+
+    const QPACK_ENCODER_STREAM_ERROR: u32 = 0x201;
+
+    fn dynamic(capacity: u64, blocked: u64) -> h3::QpackLocalSettings {
+        h3::QpackLocalSettings {
+            max_table_capacity: capacity,
+            max_blocked_streams: blocked,
+        }
+    }
+
+    /// Pump both directions until quiet, returning every event each side saw.
+    fn run(client: &mut WtEndpoint, server: &mut WtEndpoint) -> (Vec<WtEvent>, Vec<WtEvent>) {
+        let mut cev = Vec::new();
+        let mut sev = Vec::new();
+        for _ in 0..400 {
+            let moved =
+                relay_client_to_server(client, server) | relay_server_to_client(server, client);
+            while let Some(ev) = client.poll_event() {
+                cev.push(ev);
+            }
+            while let Some(ev) = server.poll_event() {
+                sev.push(ev);
+            }
+            if !moved {
+                let now = Instant::now();
+                client.handle_timeout(now);
+                server.handle_timeout(now);
+                if !relay_client_to_server(client, server)
+                    && !relay_server_to_client(server, client)
+                {
+                    break;
+                }
+            }
+        }
+        (cev, sev)
+    }
+
+    fn established(events: &[WtEvent]) -> bool {
+        events
+            .iter()
+            .any(|e| matches!(e, WtEvent::SessionEstablished { .. }))
+    }
+
+    fn closed_codes(events: &[WtEvent]) -> Vec<u32> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                WtEvent::ConnectionClosed { code, .. } => Some(*code),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn pair(
+        client_qpack: Option<h3::QpackLocalSettings>,
+        server_qpack: Option<h3::QpackLocalSettings>,
+    ) -> (WtEndpoint, WtEndpoint, u32) {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+        let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+        server.set_wt_max_sessions(4);
+        client.set_wt_max_sessions(4);
+        if let Some(s) = client_qpack {
+            client.set_qpack_settings(s);
+        }
+        if let Some(s) = server_qpack {
+            server.set_qpack_settings(s);
+        }
+        let cid = client.connect("localhost") as u32;
+        (client, server, cid)
+    }
+
+    fn enc(ep: &WtEndpoint) -> &h3::QpackEncoder {
+        &ep.sessions.values().next().expect("session").qpack_encoder
+    }
+
+    #[test]
+    fn dynamic_client_against_a_static_only_server_never_emits_encoder_instructions() {
+        let (mut client, mut server, _cid) = pair(Some(dynamic(4096, 16)), None);
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev), "{cev:?} {sev:?}");
+        assert!(!closed_codes(&cev).contains(&QPACK_ENCODER_STREAM_ERROR));
+        assert!(!closed_codes(&sev).contains(&QPACK_ENCODER_STREAM_ERROR));
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        assert_eq!(enc(&client).table().insert_count(), 0);
+        assert_eq!(enc(&client).table().capacity(), 0);
+    }
+
+    #[test]
+    fn static_client_against_a_dynamic_server_never_emits_encoder_instructions() {
+        let (mut client, mut server, _cid) = pair(None, Some(dynamic(4096, 16)));
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev), "{cev:?} {sev:?}");
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        assert_eq!(enc(&server).table().insert_count(), 0);
+        assert_eq!(enc(&server).table().capacity(), 0);
+    }
+
+    #[test]
+    fn dynamic_peers_with_different_capacities_use_the_smaller_and_reuse_entries() {
+        let (mut client, mut server, cid) = pair(Some(dynamic(4096, 16)), Some(dynamic(1024, 16)));
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev));
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        assert_eq!(enc(&client).table().max_capacity(), 1024);
+        assert_eq!(enc(&server).table().max_capacity(), 1024);
+        assert_eq!(
+            enc(&client).table().insert_count(),
+            0,
+            "first CONNECT is literal"
+        );
+
+        // The second session is the first the client may index; the third reuses it.
+        assert!(client.open_wt_session(cid) >= 0);
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev), "{cev:?} {sev:?}");
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        let inserts = enc(&client).table().insert_count();
+        assert!(inserts > 0, "the client must use the dynamic table");
+        assert!(enc(&client).known_received_count() > 0);
+
+        assert!(client.open_wt_session(cid) >= 0);
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev), "{cev:?} {sev:?}");
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        assert_eq!(
+            enc(&client).table().insert_count(),
+            inserts,
+            "the second CONNECT must reuse acknowledged entries"
+        );
+    }
+
+    #[test]
+    fn a_peer_allowing_no_blocked_streams_never_sees_an_unacknowledged_reference() {
+        let (mut client, mut server, cid) = pair(Some(dynamic(4096, 16)), Some(dynamic(4096, 0)));
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev));
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        let s = client.sessions.values().next().unwrap();
+        assert_eq!(enc(&client).table().insert_count(), 0);
+        assert!(s.pending_section_ric.is_empty());
+
+        assert!(client.open_wt_session(cid) >= 0);
+        let (cev, sev) = run(&mut client, &mut server);
+        assert!(established(&cev) && established(&sev));
+        assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
+        assert!(client
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .pending_section_ric
+            .is_empty());
+    }
+
+    #[test]
+    fn an_oversized_field_section_closes_only_its_connection() {
+        use quinn_proto::{Dir, Side};
+        let oversized = h3::encode_connect_request("localhost", &"p".repeat(70_000));
+        let (mut server, h, sid) = server_with_request(oversized);
+        server.parse_server_connect(h, sid);
+        assert!(
+            server.events.iter().any(|e| matches!(
+                e,
+                WtEvent::ConnectionClosed {
+                    conn: 1,
+                    code: H3_EXCESSIVE_LOAD,
+                    ..
+                }
+            )),
+            "{:?}",
+            server.events
+        );
+        assert!(!server.sessions[&h].established);
+
+        // Another connection on the same endpoint is unaffected.
+        let h2 = ConnectionHandle(1);
+        server.handle_to_id.insert(h2, 2);
+        server.id_to_handle.insert(2, h2);
+        let sid2 = StreamId::new(Side::Client, Dir::Bi, 0);
+        let mut sess = Session::default();
+        sess.in_streams.insert(
+            sid2,
+            InStream {
+                kind: Some(h3::frame::HEADERS),
+                is_bidi: true,
+                sid_read: false,
+                wt_session_id: None,
+                handle: None,
+                connect_admitted: false,
+                buf: h3::encode_connect_request("localhost", "/ok"),
+            },
+        );
+        server.sessions.insert(h2, sess);
+        server.parse_server_connect(h2, sid2);
+        assert!(server.sessions[&h2].established);
+    }
+}
+
+mod close_event_detail {
+    use super::*;
+
+    fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
+        let mut out = Vec::new();
+        while let Some(ev) = ep.poll_event() {
+            out.push(ev);
+        }
+        out
+    }
+
+    fn details(events: &[WtEvent], conn: u32) -> (Vec<String>, Vec<String>) {
+        let mut sessions = Vec::new();
+        let mut conns = Vec::new();
+        for ev in events {
+            match ev {
+                WtEvent::SessionClosed {
+                    conn: c, detail, ..
+                } if *c == conn => sessions.push(detail.clone()),
+                WtEvent::ConnectionClosed {
+                    conn: c, detail, ..
+                } if *c == conn => conns.push(detail.clone()),
+                _ => {}
+            }
+        }
+        (sessions, conns)
+    }
+
+    #[test]
+    fn a_clean_close_on_one_connection_is_not_blamed_for_a_stale_error_from_another() {
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+        server.set_wt_max_sessions(2);
+        let addr_a: SocketAddr = "10.2.0.1:5000".parse().unwrap();
+        let addr_b: SocketAddr = "10.2.0.2:5000".parse().unwrap();
+        let (_client_a, _cid_a, _) = establish_client_at(&mut server, addr_a, saddr);
+        let (mut client_b, cid_b, sid_b) = establish_client_at(&mut server, addr_b, saddr);
+        drain(&mut server);
+        let mut conns: Vec<u32> = server.id_to_handle.keys().copied().collect();
+        conns.sort_unstable();
+        let (conn_a, conn_b) = (conns[0], conns[1]);
+
+        // A hits a non-fatal error: its stream write blocks on a full window.
+        let session_a = u64::from(
+            server.sessions[&server.id_to_handle[&conn_a]]
+                .connect_stream
+                .unwrap(),
+        );
+        let chunk = vec![0xabu8; 64 * 1024];
+        'fill: for _ in 0..12 {
+            let stream = server.open_stream(conn_a, session_a, false);
+            assert!(stream > 0);
+            loop {
+                let n = server.stream_write(stream as u32, &chunk);
+                assert!(n >= 0);
+                if n == 0 {
+                    break 'fill;
+                }
+            }
+        }
+        assert!(
+            server
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")),
+            "{:?}",
+            server.last_error
+        );
+
+        // B then closes cleanly: session, then connection.
+        assert!(client_b.close_wt_session(cid_b, sid_b, 0, b""));
+        for _ in 0..20 {
+            relay_step_addr(&mut client_b, &mut server, addr_b);
+            relay_step_addr(&mut server, &mut client_b, saddr);
+        }
+        client_b.close_conn(cid_b, 0, b"", Instant::now());
+        for _ in 0..20 {
+            relay_step_addr(&mut client_b, &mut server, addr_b);
+            relay_step_addr(&mut server, &mut client_b, saddr);
+        }
+        let events = drain(&mut server);
+        let (sessions, closed) = details(&events, conn_b);
+        assert_eq!(sessions, vec![String::new()], "{events:?}");
+        assert_eq!(closed, vec![String::new()], "{events:?}");
+        assert!(
+            server.last_error.is_some(),
+            "the stale slot is still set; the events must not depend on it"
+        );
+    }
+
+    #[test]
+    fn a_protocol_error_close_names_its_cause_in_the_detail() {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+        let h = ConnectionHandle(0);
+        endpoint.handle_to_id.insert(h, 9);
+        endpoint.id_to_handle.insert(9, h);
+        endpoint.close_conn_protocol_error(h, H3_INTERNAL_ERROR, b"boom");
+        let (_, closed) = details(&drain(&mut endpoint), 9);
+        assert_eq!(closed, vec!["E_PROTOCOL: boom".to_string()]);
+    }
+
+    #[test]
+    fn a_connect_deadline_failure_carries_the_handshake_timeout_text() {
+        let caddr: SocketAddr = CADDR.parse().unwrap();
+        let saddr: SocketAddr = SADDR.parse().unwrap();
+        let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+        let h = ConnectionHandle(0);
+        client.handle_to_id.insert(h, 4);
+        client.id_to_handle.insert(4, h);
+        let t0 = Instant::now();
+        client.sessions.insert(
+            h,
+            Session {
+                connect_self_opened: true,
+                connect_deadline: Some(t0),
+                ..Session::default()
+            },
+        );
+        client.handle_timeout(t0 + std::time::Duration::from_millis(1));
+        let (_, closed) = details(&drain(&mut client), 4);
+        assert_eq!(
+            closed,
+            vec!["E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_rejected_secondary_connect_carries_its_status_in_the_detail() {
+        use quinn_proto::{Dir, Side};
+        let (mut client, h, conn_id) = client_with_established_peer(2);
+        let pending_sid = StreamId::new(Side::Client, Dir::Bi, 4);
+        client
+            .sessions
+            .get_mut(&h)
+            .unwrap()
+            .pending_client_connects
+            .insert(
+                pending_sid,
+                PendingClientConnect {
+                    rx: h3::encode_status_response("404"),
+                    deadline: None,
+                },
+            );
+        client.parse_pending_client_connect(h, pending_sid);
+        let (sessions, _) = details(&drain(&mut client), conn_id);
+        assert_eq!(
+            sessions,
+            vec!["E_SESSION_CLOSED: WebTransport CONNECT rejected with status 404".to_string()]
+        );
+    }
+}
+
+#[test]
+fn update_tls_unknown_removal_echoes_the_normalized_name_like_native() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
+    let (server, _) = WtEndpoint::new_with_generated_cert_with_limits(
+        caddr,
+        "localhost",
+        14,
+        now_unix,
+        WasmLimits::default(),
+    )
+    .expect("generated cert server");
+    let rules: serde_json::Value =
+        serde_json::from_str(include_str!("../../conformance/sni-server-names.json"))
+            .expect("sni rules fixture");
+    for row in rules["unknownRemovals"].as_array().expect("rows") {
+        let payload = serde_json::json!({ "sniRemove": [row["remove"]] }).to_string();
+        let res: serde_json::Value =
+            serde_json::from_str(&server.update_tls_json(&payload)).expect("result json");
+        assert_eq!(
+            res["error"].as_str(),
+            Some(format!("E_INVALID_ARGUMENT: {}", row["detail"].as_str().unwrap()).as_str())
+        );
+    }
+}
+
+/// Stopping a stream's receive half drops its read-side entry, so the stream
+/// is released exactly once and is never read (or reported) afterwards.
+mod stream_release {
+    use super::*;
+
+    fn pump(client: &mut WtEndpoint, server: &mut WtEndpoint, rounds: usize) {
+        for _ in 0..rounds {
+            let x = relay_client_to_server(client, server);
+            let y = relay_server_to_client(server, client);
+            if !x && !y {
+                break;
+            }
+        }
+    }
+
+    fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
+        let mut out = Vec::new();
+        while let Some(ev) = ep.poll_event() {
+            out.push(ev);
+        }
+        out
+    }
+
+    fn session(ep: &WtEndpoint) -> u64 {
+        u64::from(ep.sessions.values().next().unwrap().connect_stream.unwrap())
+    }
+
+    fn conn(ep: &WtEndpoint) -> u32 {
+        *ep.id_to_handle.keys().next().unwrap()
+    }
+
+    fn opened_handle(events: &[WtEvent]) -> u32 {
+        events
+            .iter()
+            .find_map(|ev| match ev {
+                WtEvent::StreamOpened { stream, .. } => Some(*stream),
+                _ => None,
+            })
+            .expect("a stream was opened")
+    }
+
+    fn events_for(events: &[WtEvent], handle: u32) -> Vec<&WtEvent> {
+        events
+            .iter()
+            .filter(|ev| match ev {
+                WtEvent::StreamData { stream, .. }
+                | WtEvent::StreamReset { stream, .. }
+                | WtEvent::StreamStopped { stream, .. } => *stream == handle,
+                _ => false,
+            })
+            .collect()
+    }
+
+    fn assert_released(ep: &WtEndpoint, handle: u32) {
+        assert!(
+            !ep.half_done.contains_key(&handle),
+            "stale half_done entry for {handle}: {:?}",
+            ep.half_done
+        );
+        assert!(!ep.stream_index.contains_key(&handle));
+        assert!(!ep.stream_sessions.contains_key(&handle));
+        assert!(!ep.stream_reservations.contains_key(&handle));
+        assert!(
+            ep.sessions.values().all(
+                |s| s.in_streams.values().all(|st| st.handle != Some(handle))
+                    && !s.self_bidi.values().any(|&hd| hd == handle)
+            ),
+            "the read-side entry for {handle} must be gone"
+        );
+    }
+
+    /// Everything that settles after a stop: more rounds plus timers.
+    fn settle(client: &mut WtEndpoint, server: &mut WtEndpoint) {
+        for _ in 0..6 {
+            pump(client, server, 20);
+            let now = Instant::now();
+            client.handle_timeout(now);
+            server.handle_timeout(now);
+        }
+    }
+
+    #[test]
+    fn a_stopped_peer_uni_stream_is_released_once_and_never_read_again() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let (sconn, sid) = (conn(&server), session(&client));
+        drain(&mut client);
+        drain(&mut server);
+        let s = client.open_stream(cid, sid, false);
+        assert!(s > 0);
+        assert_eq!(client.stream_write(s as u32, b"hello"), 5);
+        pump(&mut client, &mut server, 40);
+        let handle = opened_handle(&drain(&mut server));
+        assert_eq!(server.stream_index.len(), 1);
+
+        server.stream_stop(handle, 7);
+        assert_released(&server, handle);
+        assert!(server.stream_index.is_empty());
+        assert_eq!(
+            server.governor.snapshot(sconn, None).streams_active_global,
+            0
+        );
+
+        assert!(client.stream_write(s as u32, b"more") >= 0);
+        client.stream_finish(s as u32);
+        settle(&mut client, &mut server);
+        let sev = drain(&mut server);
+        assert!(events_for(&sev, handle).is_empty(), "{sev:?}");
+        assert_released(&server, handle);
+        assert!(server.half_done.is_empty());
+    }
+
+    #[test]
+    fn a_stopped_then_finished_peer_bidi_stream_is_released_once() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sid = session(&client);
+        drain(&mut client);
+        drain(&mut server);
+        let s = client.open_stream(cid, sid, true);
+        assert!(s > 0);
+        assert_eq!(client.stream_write(s as u32, b"ping"), 4);
+        pump(&mut client, &mut server, 40);
+        let handle = opened_handle(&drain(&mut server));
+
+        server.stream_finish(handle);
+        server.stream_stop(handle, 3);
+        assert_released(&server, handle);
+        assert!(server.stream_index.is_empty());
+
+        client.stream_finish(s as u32);
+        settle(&mut client, &mut server);
+        let sev = drain(&mut server);
+        assert!(events_for(&sev, handle).is_empty(), "{sev:?}");
+        assert_released(&server, handle);
+        assert!(server.half_done.is_empty());
+    }
+
+    #[test]
+    fn a_stopped_peer_bidi_stream_that_is_finished_afterwards_is_released_once() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let sid = session(&client);
+        drain(&mut client);
+        drain(&mut server);
+        let s = client.open_stream(cid, sid, true);
+        assert_eq!(client.stream_write(s as u32, b"ping"), 4);
+        pump(&mut client, &mut server, 40);
+        let handle = opened_handle(&drain(&mut server));
+
+        server.stream_stop(handle, 3);
+        assert!(
+            server.stream_index.contains_key(&handle),
+            "send half is open"
+        );
+        settle(&mut client, &mut server);
+        server.stream_finish(handle);
+        settle(&mut client, &mut server);
+        let sev = drain(&mut server);
+        assert!(events_for(&sev, handle).is_empty(), "{sev:?}");
+        assert_released(&server, handle);
+        assert!(server.half_done.is_empty());
+    }
+
+    #[test]
+    fn a_stopped_then_finished_local_bidi_stream_is_released_once() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let (sconn, sid) = (conn(&server), session(&client));
+        drain(&mut client);
+        drain(&mut server);
+        let handle = server.open_stream(sconn, sid, true);
+        assert!(handle > 0);
+        let handle = handle as u32;
+        assert_eq!(server.stream_write(handle, b"hi"), 2);
+        pump(&mut client, &mut server, 40);
+        let chandle = opened_handle(&drain(&mut client));
+        assert!(client.stream_write(chandle, b"reply") > 0);
+        pump(&mut client, &mut server, 40);
+        let _ = cid;
+        drain(&mut server);
+
+        server.stream_stop(handle, 4);
+        server.stream_finish(handle);
+        assert_released(&server, handle);
+        settle(&mut client, &mut server);
+        client.stream_finish(chandle);
+        settle(&mut client, &mut server);
+        let sev = drain(&mut server);
+        assert!(events_for(&sev, handle).is_empty(), "{sev:?}");
+        assert_released(&server, handle);
+        assert!(server.half_done.is_empty());
+    }
+
+    #[test]
+    fn marking_a_released_handle_creates_no_entry() {
+        let (mut server, _client, _cid) = establish_pair(2);
+        server.mark_stream_half_done(4242, HALF_RECV);
+        assert!(server.half_done.is_empty());
+        server.mark_stream_half_done(4242, HALF_SEND);
+        assert!(server.half_done.is_empty());
+    }
+
+    #[test]
+    fn a_stream_is_released_exactly_once_across_stop_finish_and_reset() {
+        let (mut server, mut client, cid) = establish_pair(2);
+        let (sconn, sid) = (conn(&server), session(&client));
+        drain(&mut client);
+        drain(&mut server);
+        let before = server.governor.snapshot(sconn, None).streams_active_global;
+        let mut handles = Vec::new();
+        for _ in 0..3 {
+            let s = client.open_stream(cid, sid, true);
+            assert_eq!(client.stream_write(s as u32, b"x"), 1);
+            handles.push(s as u32);
+        }
+        pump(&mut client, &mut server, 40);
+        let sev = drain(&mut server);
+        let opened: Vec<u32> = sev
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::StreamOpened { stream, .. } => Some(*stream),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(opened.len(), 3);
+        assert_eq!(
+            server.governor.snapshot(sconn, None).streams_active_global,
+            before + 3
+        );
+
+        server.stream_stop(opened[0], 1);
+        server.stream_finish(opened[0]);
+        server.stream_finish(opened[1]);
+        server.stream_stop(opened[1], 1);
+        server.stream_reset(opened[2], 1);
+        server.stream_stop(opened[2], 1);
+        for _ in 0..3 {
+            server.stream_stop(opened[0], 1);
+            server.stream_finish(opened[0]);
+            server.stream_reset(opened[1], 1);
+        }
+        for h in &handles {
+            client.stream_finish(*h);
+        }
+        settle(&mut client, &mut server);
+
+        assert_eq!(
+            server.governor.snapshot(sconn, None).streams_active_global,
+            before,
+            "each reservation is returned once"
+        );
+        assert!(server.stream_index.is_empty());
+        assert!(server.stream_reservations.is_empty());
+        assert!(server.half_done.is_empty());
+        for h in opened {
+            assert_released(&server, h);
+        }
+    }
 }

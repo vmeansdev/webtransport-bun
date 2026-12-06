@@ -25,7 +25,12 @@ import {
 	SINK_DATA_OFFSET,
 	type StreamSinkDescriptor,
 } from "./sink-layout.js";
-import { FrameCutter, RingWriter, wasmRingFlags } from "./sink-ring-writer.js";
+import {
+	FrameCutter,
+	RingWriter,
+	ringMaxPayloadBytes,
+	wasmRingFlags,
+} from "./sink-ring-writer.js";
 
 /** The slice of a WasmStream the sink producer drives. */
 export interface WasmSinkStream {
@@ -58,6 +63,24 @@ function clockNowNs(wall: boolean): bigint {
 }
 
 /**
+ * Reject framing the ring cannot carry (native parity, stream_sink.rs): a
+ * frame is one record, so `maxFrameBytes` may not exceed the per-record cap.
+ * The facade calls this before it gives up the readable, so a rejected open
+ * leaves the stream untouched.
+ */
+export function validateWasmSinkFraming(opts: StreamSinkOptions = {}): void {
+	const framing = opts.framing;
+	if (!framing) return;
+	new FrameCutter(framing); // header/width/offset rules
+	const cap = ringMaxPayloadBytes(normalizeRingBytes(opts.ringBytes));
+	if (framing.maxFrameBytes > cap) {
+		throw new Error(
+			`E_SINK_BAD_OPTIONS: maxFrameBytes ${framing.maxFrameBytes} exceeds the ${cap} byte cap for this ring`,
+		);
+	}
+}
+
+/**
  * Open a sink over a wasm stream. `captured` hands over chunks an existing
  * readable adapter had already buffered (their reservations transfer here),
  * keeping the takeover lossless.
@@ -68,6 +91,7 @@ export function openWasmReadSink(
 	captured: CapturedWasmChunk[] = [],
 ): StreamSinkHandle {
 	validateStreamSinkOptions(opts);
+	validateWasmSinkFraming(opts);
 	const ringBytes = normalizeRingBytes(opts.ringBytes);
 	const framing = opts.framing ?? null;
 	const dropNewest = opts.overflow === "drop-newest";
@@ -75,6 +99,7 @@ export function openWasmReadSink(
 	const backpressureTimeoutMs =
 		opts.backpressureTimeoutMs ?? DEFAULT_BACKPRESSURE_TIMEOUT_MS;
 	const idleTimeoutMs = opts.idleTimeoutMs ?? 0;
+	const maxRecordPayload = ringMaxPayloadBytes(ringBytes);
 	const cutter = framing ? new FrameCutter(framing) : null;
 	const flags = wasmRingFlags(framing, dropNewest, wall);
 	const sab = new SharedArrayBuffer(SINK_DATA_OFFSET + ringBytes);
@@ -179,9 +204,15 @@ export function openWasmReadSink(
 						if (!ok) return;
 					}
 				} else {
-					const ok = await pushRecord(REC_DATA, timestamp, offset, item.data);
-					offset += BigInt(item.data.length);
-					if (!ok) return;
+					// The engine hands over whatever buffered behind a pause, far
+					// beyond one record's cap: cut it into cap-sized records, each
+					// through the same block/drop policy.
+					for (let at = 0; at < item.data.length; at += maxRecordPayload) {
+						const piece = item.data.subarray(at, at + maxRecordPayload);
+						const ok = await pushRecord(REC_DATA, timestamp, offset, piece);
+						offset += BigInt(piece.length);
+						if (!ok) return;
+					}
 				}
 				// Drop-newest liveness (block mode has the fullness deadline).
 				if (dropNewest && idleTimeoutMs > 0) {
@@ -211,6 +242,13 @@ export function openWasmReadSink(
 				const item = backlog.shift();
 				if (item) await processChunk(item);
 			}
+		} catch (err) {
+			// A reader must never wait on an internal fault: end the sink with
+			// the error's stable code (or E_SINK_INTERNAL) and stop the wire.
+			const code = /^(E_[A-Z0-9_]+)/.exec(
+				err instanceof Error ? err.message : "",
+			)?.[1];
+			finish(REC_ERROR, code ?? "E_SINK_INTERNAL", 0, "error", true);
 		} finally {
 			draining = false;
 		}

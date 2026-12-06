@@ -2,11 +2,70 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
+use idna::uts46::{DnsLength, Hyphens, Uts46};
 use idna::AsciiDenyList;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
+
+/// A refused TLS configuration together with the stable `E_*` code it maps to:
+/// `E_TLS` when the certificate/key material is unusable, `E_INVALID_ARGUMENT`
+/// when the request itself is malformed, `E_LIMIT_EXCEEDED` when the SNI map
+/// would pass its entry cap, `E_UNSUPPORTED_ARGUMENT` when the option is not
+/// available on this build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TlsRefusal {
+    pub(crate) code: &'static str,
+    pub(crate) detail: String,
+}
+
+/// Most SNI entries a server's certificate map may hold, so a caller cannot
+/// grow parsed key material without bound.
+pub(crate) const MAX_SNI_ENTRIES: usize = 1024;
+
+impl TlsRefusal {
+    pub(crate) fn material(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_TLS",
+            detail: detail.into(),
+        }
+    }
+
+    pub(crate) fn invalid_argument(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_INVALID_ARGUMENT",
+            detail: detail.into(),
+        }
+    }
+
+    pub(crate) fn limit_exceeded(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_LIMIT_EXCEEDED",
+            detail: detail.into(),
+        }
+    }
+
+    pub(crate) fn internal(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_INTERNAL",
+            detail: detail.into(),
+        }
+    }
+
+    pub(crate) fn unsupported_argument(detail: impl Into<String>) -> Self {
+        Self {
+            code: "E_UNSUPPORTED_ARGUMENT",
+            detail: detail.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for TlsRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.detail)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UnknownSniPolicy {
@@ -27,6 +86,17 @@ pub(crate) struct ResolverConfig {
     pub(crate) default_key_pem: String,
     pub(crate) sni_certs: Vec<SniCertConfig>,
     pub(crate) unknown_sni_policy: UnknownSniPolicy,
+}
+
+/// A validated partial TLS update. `None` / empty fields leave that part of
+/// the live configuration as it is; names are already normalized.
+#[derive(Default)]
+pub(crate) struct ResolverPatch {
+    pub(crate) default_cert: Option<Arc<CertifiedKey>>,
+    pub(crate) unknown_sni_policy: Option<UnknownSniPolicy>,
+    pub(crate) replace_sni: Option<HashMap<String, Arc<CertifiedKey>>>,
+    pub(crate) remove_sni: Vec<String>,
+    pub(crate) upsert_sni: HashMap<String, Arc<CertifiedKey>>,
 }
 
 type ParsedResolverConfig = (
@@ -105,20 +175,42 @@ impl LiveServerCertResolver {
         Ok(())
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn replace_all(
-        &self,
-        default_cert: Arc<CertifiedKey>,
-        certs_by_name: HashMap<String, Arc<CertifiedKey>>,
-        unknown_sni_policy: UnknownSniPolicy,
-    ) -> std::result::Result<(), String> {
+    /// Applies a validated TLS patch under one write lock: whole-map
+    /// replacement, then removals (checked against the map after the
+    /// replacement), then upserts, with the cap enforced on the resulting
+    /// map. A refusal returns before anything is stored.
+    pub(crate) fn apply_patch(&self, patch: ResolverPatch) -> std::result::Result<(), TlsRefusal> {
         let mut inner = self
             .inner
             .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
-        inner.default_cert = default_cert;
-        inner.certs_by_name = certs_by_name;
-        inner.unknown_sni_policy = unknown_sni_policy;
+            .map_err(|_| TlsRefusal::internal("server cert resolver lock poisoned"))?;
+        let mut next = match patch.replace_sni {
+            Some(replacement) => replacement,
+            None => inner.certs_by_name.clone(),
+        };
+        if let Some(unknown) = patch
+            .remove_sni
+            .iter()
+            .find(|name| !next.contains_key(name.as_str()))
+        {
+            return Err(TlsRefusal::invalid_argument(format!(
+                "unknown serverName entry: {unknown}"
+            )));
+        }
+        for name in &patch.remove_sni {
+            next.remove(name);
+        }
+        next.extend(patch.upsert_sni);
+        if next.len() > MAX_SNI_ENTRIES {
+            return Err(sni_cap_refusal());
+        }
+        if let Some(default_cert) = patch.default_cert {
+            inner.default_cert = default_cert;
+        }
+        if let Some(policy) = patch.unknown_sni_policy {
+            inner.unknown_sni_policy = policy;
+        }
+        inner.certs_by_name = next;
         Ok(())
     }
 
@@ -138,12 +230,18 @@ impl LiveServerCertResolver {
         &self,
         server_name: &str,
         certified_key: Arc<CertifiedKey>,
-    ) -> std::result::Result<String, String> {
-        let normalized = normalize_server_name(server_name)?;
+    ) -> std::result::Result<String, TlsRefusal> {
+        let normalized =
+            normalize_server_name(server_name).map_err(TlsRefusal::invalid_argument)?;
         let mut inner = self
             .inner
             .write()
-            .map_err(|_| "server cert resolver lock poisoned".to_string())?;
+            .map_err(|_| TlsRefusal::internal("server cert resolver lock poisoned"))?;
+        if !inner.certs_by_name.contains_key(&normalized)
+            && inner.certs_by_name.len() >= MAX_SNI_ENTRIES
+        {
+            return Err(sni_cap_refusal());
+        }
         inner
             .certs_by_name
             .insert(normalized.clone(), certified_key);
@@ -184,6 +282,11 @@ impl LiveServerCertResolver {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn default_cert_for_test(&self) -> Arc<CertifiedKey> {
+        Arc::clone(&self.inner.read().expect("resolver lock").default_cert)
+    }
+
     pub(crate) fn metrics_snapshot(&self) -> ResolverMetricsSnapshot {
         ResolverMetricsSnapshot {
             sni_cert_selections: self.sni_cert_selections.load(Ordering::Relaxed),
@@ -197,15 +300,18 @@ impl ResolvesServerCert for LiveServerCertResolver {
     fn resolve(&self, client_hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
         let inner = self.inner.read().ok()?;
         if let Some(server_name) = client_hello.server_name() {
-            let key = normalize_server_name(server_name).ok()?;
-            if let Some(cert) = inner.certs_by_name.get(&key) {
-                self.sni_cert_selections.fetch_add(1, Ordering::Relaxed);
-                return Some(Arc::clone(cert));
-            }
-            if let Some(wildcard_key) = wildcard_lookup_key(&key) {
-                if let Some(cert) = inner.certs_by_name.get(&wildcard_key) {
+            // A name that does not normalize can match no entry, so it is an
+            // unknown name and follows the unknown-SNI policy.
+            if let Ok(key) = normalize_server_name(server_name) {
+                if let Some(cert) = inner.certs_by_name.get(&key) {
                     self.sni_cert_selections.fetch_add(1, Ordering::Relaxed);
                     return Some(Arc::clone(cert));
+                }
+                if let Some(wildcard_key) = wildcard_lookup_key(&key) {
+                    if let Some(cert) = inner.certs_by_name.get(&wildcard_key) {
+                        self.sni_cert_selections.fetch_add(1, Ordering::Relaxed);
+                        return Some(Arc::clone(cert));
+                    }
                 }
             }
             if !inner.certs_by_name.is_empty()
@@ -229,15 +335,34 @@ pub(crate) fn normalize_server_name(server_name: &str) -> std::result::Result<St
     if normalized.contains('*') {
         validate_wildcard_server_name(normalized)?;
         let suffix = normalize_ascii_domain(&normalized[2..])?;
+        if suffix.len() + 2 > 253 {
+            return Err(format!("invalid serverName: {}", &normalized[2..]));
+        }
         return Ok(format!("*.{}", suffix));
     }
     normalize_ascii_domain(normalized)
 }
 
 fn normalize_ascii_domain(server_name: &str) -> std::result::Result<String, String> {
-    idna::domain_to_ascii_cow(server_name.as_bytes(), AsciiDenyList::URL)
-        .map(|domain| domain.into_owned().to_ascii_lowercase())
-        .map_err(|_| format!("invalid serverName: {}", server_name))
+    let invalid = || format!("invalid serverName: {server_name}");
+    let ascii = Uts46::new()
+        .to_ascii(
+            server_name.as_bytes(),
+            AsciiDenyList::URL,
+            Hyphens::CheckFirstLast,
+            DnsLength::Verify,
+        )
+        .map_err(|_| invalid())?
+        .to_ascii_lowercase();
+    // An all-digit last label can only be an IPv4 literal, which never arrives
+    // as SNI (RFC 6066 forbids literal addresses).
+    let last_label = ascii.rsplit('.').next().unwrap_or_default();
+    if last_label.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(format!(
+            "serverName must be a DNS name, not an IP address: {server_name}"
+        ));
+    }
+    Ok(ascii)
 }
 
 fn validate_wildcard_server_name(server_name: &str) -> std::result::Result<(), String> {
@@ -332,21 +457,31 @@ pub(crate) fn build_live_resolver_from_pem(
     )))
 }
 
+pub(crate) fn sni_cap_refusal() -> TlsRefusal {
+    TlsRefusal::limit_exceeded(format!("sni map exceeds the {MAX_SNI_ENTRIES} entry cap"))
+}
+
 pub(crate) fn parse_resolver_config(
     config: &ResolverConfig,
-) -> std::result::Result<ParsedResolverConfig, String> {
-    let default_cert = parse_certified_key(&config.default_cert_pem, &config.default_key_pem)?;
+) -> std::result::Result<ParsedResolverConfig, TlsRefusal> {
+    if config.sni_certs.len() > MAX_SNI_ENTRIES {
+        return Err(sni_cap_refusal());
+    }
+    let default_cert = parse_certified_key(&config.default_cert_pem, &config.default_key_pem)
+        .map_err(TlsRefusal::material)?;
     let mut certs_by_name = HashMap::new();
     let mut original_names_by_normalized = HashMap::new();
     for sni_cert in &config.sni_certs {
-        let server_name = normalize_server_name(&sni_cert.server_name)?;
+        let server_name =
+            normalize_server_name(&sni_cert.server_name).map_err(TlsRefusal::invalid_argument)?;
         if let Some(existing_original) = original_names_by_normalized.get(&server_name) {
-            return Err(format!(
+            return Err(TlsRefusal::invalid_argument(format!(
                 "duplicate serverName entry after normalization: \"{}\" conflicts with \"{}\" as \"{}\"",
                 sni_cert.server_name, existing_original, server_name
-            ));
+            )));
         }
-        let certified_key = parse_certified_key(&sni_cert.cert_pem, &sni_cert.key_pem)?;
+        let certified_key = parse_certified_key(&sni_cert.cert_pem, &sni_cert.key_pem)
+            .map_err(TlsRefusal::material)?;
         original_names_by_normalized.insert(server_name.clone(), sni_cert.server_name.clone());
         certs_by_name.insert(server_name, certified_key);
     }
@@ -355,7 +490,7 @@ pub(crate) fn parse_resolver_config(
 
 pub(crate) fn build_live_resolver_from_config(
     config: &ResolverConfig,
-) -> std::result::Result<Arc<LiveServerCertResolver>, String> {
+) -> std::result::Result<Arc<LiveServerCertResolver>, TlsRefusal> {
     let (default_cert, certs_by_name, unknown_sni_policy) = parse_resolver_config(config)?;
     Ok(Arc::new(LiveServerCertResolver::new(
         default_cert,
@@ -381,10 +516,13 @@ pub(crate) fn build_default_dev_resolver(
 #[cfg(test)]
 mod tests {
     use super::{
-        build_default_dev_resolver, build_server_tls_config, normalize_server_name,
-        parse_certified_key, parse_private_key, parse_resolver_config, wildcard_lookup_key,
-        LiveServerCertResolver, ResolverConfig, SniCertConfig, UnknownSniPolicy,
+        build_default_dev_resolver, build_live_resolver_from_config, build_server_tls_config,
+        normalize_server_name, parse_certified_key, parse_private_key, parse_resolver_config,
+        wildcard_lookup_key, LiveServerCertResolver, ResolverConfig, SniCertConfig,
+        UnknownSniPolicy,
     };
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::CertificateDer;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -502,10 +640,12 @@ mod tests {
             unknown_sni_policy: UnknownSniPolicy::Reject,
         })
         .expect_err("expected duplicate serverName error");
-        assert!(err.contains("duplicate serverName entry after normalization"));
-        assert!(err.contains("\"FOO.test\""));
-        assert!(err.contains("\"foo.test\""));
-        assert!(err.contains("\"foo.test\""));
+        assert_eq!(err.code, "E_INVALID_ARGUMENT");
+        assert!(err
+            .detail
+            .contains("duplicate serverName entry after normalization"));
+        assert!(err.detail.contains("\"FOO.test\""));
+        assert!(err.detail.contains("\"foo.test\""));
     }
 
     #[test]
@@ -573,5 +713,283 @@ mod tests {
         );
         assert_eq!(wildcard_lookup_key("example.com"), None);
         assert_eq!(wildcard_lookup_key("localhost"), None);
+    }
+
+    const SNI_RULES: &str = include_str!("../../conformance/sni-server-names.json");
+
+    fn identity_pems(name: &str) -> (String, String) {
+        let identity = wtransport::Identity::self_signed([name]).expect("identity");
+        let cert_pem = identity
+            .certificate_chain()
+            .as_slice()
+            .iter()
+            .map(wtransport::tls::Certificate::to_pem)
+            .collect::<Vec<_>>()
+            .join("");
+        (cert_pem, identity.private_key().to_secret_pem())
+    }
+
+    fn rules() -> serde_json::Value {
+        serde_json::from_str(SNI_RULES).expect("sni rules fixture")
+    }
+
+    fn strings(value: &serde_json::Value) -> Vec<String> {
+        value
+            .as_array()
+            .expect("array")
+            .iter()
+            .map(|v| v.as_str().expect("string").to_string())
+            .collect()
+    }
+
+    fn config_for(
+        names: &[String],
+        policy: UnknownSniPolicy,
+    ) -> (ResolverConfig, Vec<String>, String) {
+        let (default_cert, default_key) = identity_pems("default.test");
+        let mut sni_certs = Vec::new();
+        let mut leaf_pems = Vec::new();
+        for name in names {
+            let (cert_pem, key_pem) = identity_pems("entry.test");
+            leaf_pems.push(cert_pem.clone());
+            sni_certs.push(SniCertConfig {
+                server_name: name.clone(),
+                cert_pem,
+                key_pem,
+            });
+        }
+        (
+            ResolverConfig {
+                default_cert_pem: default_cert.clone(),
+                default_key_pem: default_key,
+                sni_certs,
+                unknown_sni_policy: policy,
+            },
+            leaf_pems,
+            default_cert,
+        )
+    }
+
+    #[test]
+    fn sni_rules_normalize_rows_match_the_shared_fixture() {
+        for row in rules()["normalize"].as_array().expect("rows") {
+            let input = row["input"].as_str().expect("input");
+            let got = normalize_server_name(input);
+            match (row.get("normalized"), row.get("refusal")) {
+                (Some(want), None) => {
+                    assert_eq!(got, Ok(want.as_str().unwrap().to_string()), "{input:?}")
+                }
+                (None, Some(want)) => {
+                    assert_eq!(got, Err(want.as_str().unwrap().to_string()), "{input:?}")
+                }
+                _ => panic!("row needs exactly one of normalized/refusal: {row}"),
+            }
+        }
+    }
+
+    #[test]
+    fn sni_rules_batches_match_the_shared_fixture() {
+        for row in rules()["batches"].as_array().expect("batches") {
+            let names = strings(&row["names"]);
+            let (config, _, _) = config_for(&names, UnknownSniPolicy::Reject);
+            let got = parse_resolver_config(&config);
+            match (row.get("normalized"), row.get("refusal")) {
+                (Some(want), None) => {
+                    let (_, certs, _) = got.unwrap_or_else(|e| panic!("{names:?}: {e}"));
+                    let mut keys = certs.keys().cloned().collect::<Vec<_>>();
+                    keys.sort();
+                    assert_eq!(keys, strings(want), "{names:?}");
+                }
+                (None, Some(want)) => {
+                    let err = got
+                        .err()
+                        .unwrap_or_else(|| panic!("{names:?} should be refused"));
+                    assert_eq!(err.code, "E_INVALID_ARGUMENT", "{names:?}");
+                    assert_eq!(err.detail, want.as_str().unwrap(), "{names:?}");
+                }
+                _ => panic!("row needs exactly one of normalized/refusal: {row}"),
+            }
+        }
+    }
+
+    #[test]
+    fn sni_rules_removals_match_the_shared_fixture() {
+        for row in rules()["removals"].as_array().expect("removals") {
+            let names = strings(&row["configured"]);
+            let remove = row["remove"].as_str().expect("remove");
+            let (config, _, _) = config_for(&names, UnknownSniPolicy::Reject);
+            let resolver = build_live_resolver_from_config(&config).expect("resolver");
+            let got = resolver.remove_sni_cert(remove);
+            match (row.get("removed"), row.get("refusal")) {
+                (Some(want), None) => assert_eq!(got, Ok(want.as_bool().unwrap()), "{remove:?}"),
+                (None, Some(want)) => {
+                    assert_eq!(got, Err(want.as_str().unwrap().to_string()), "{remove:?}")
+                }
+                _ => panic!("row needs exactly one of removed/refusal: {row}"),
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct AcceptAnyCert;
+
+    impl rustls::client::danger::ServerCertVerifier for AcceptAnyCert {
+        fn verify_server_cert(
+            &self,
+            _: &CertificateDer<'_>,
+            _: &[CertificateDer<'_>],
+            _: &rustls::pki_types::ServerName<'_>,
+            _: &[u8],
+            _: rustls::pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn verify_tls13_signature(
+            &self,
+            _: &[u8],
+            _: &CertificateDer<'_>,
+            _: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        }
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            rustls::crypto::ring::default_provider()
+                .signature_verification_algorithms
+                .supported_schemes()
+        }
+    }
+
+    /// Runs an in-memory TLS 1.3 handshake as a client sending `hello` and
+    /// returns the leaf DER the server presented, or `None` when it refused.
+    fn served_leaf(config: &rustls::ServerConfig, hello: &str) -> Option<Vec<u8>> {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let mut client_config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .expect("client versions")
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(AcceptAnyCert))
+            .with_no_client_auth();
+        client_config.alpn_protocols = config.alpn_protocols.clone();
+        let name = rustls::pki_types::ServerName::try_from(hello.to_string()).expect("hello name");
+        let mut client =
+            rustls::ClientConnection::new(Arc::new(client_config), name).expect("client");
+        let mut server = rustls::ServerConnection::new(Arc::new(config.clone())).expect("server");
+        for _ in 0..16 {
+            let mut buf = Vec::new();
+            while client.wants_write() {
+                client.write_tls(&mut buf).expect("client write");
+            }
+            if !buf.is_empty() {
+                server.read_tls(&mut buf.as_slice()).expect("server read");
+                if server.process_new_packets().is_err() {
+                    return None;
+                }
+            }
+            let mut buf = Vec::new();
+            while server.wants_write() {
+                server.write_tls(&mut buf).expect("server write");
+            }
+            if !buf.is_empty() {
+                client.read_tls(&mut buf.as_slice()).expect("client read");
+                if client.process_new_packets().is_err() {
+                    return None;
+                }
+            }
+            if !client.is_handshaking() {
+                break;
+            }
+        }
+        client
+            .peer_certificates()
+            .and_then(|certs| certs.first().map(|c| c.as_ref().to_vec()))
+    }
+
+    fn leaf_der(pem: &str) -> Vec<u8> {
+        CertificateDer::pem_slice_iter(pem.as_bytes())
+            .next()
+            .expect("cert")
+            .expect("cert pem")
+            .as_ref()
+            .to_vec()
+    }
+
+    #[test]
+    fn sni_rules_handshakes_match_the_shared_fixture() {
+        for row in rules()["handshakes"].as_array().expect("handshakes") {
+            let names = strings(&row["configured"]);
+            let policy = match row["policy"].as_str().unwrap() {
+                "default" => UnknownSniPolicy::Default,
+                _ => UnknownSniPolicy::Reject,
+            };
+            let hello = row["hello"].as_str().expect("hello");
+            let (config, leaves, default_pem) = config_for(&names, policy);
+            let resolver = build_live_resolver_from_config(&config).expect("resolver");
+            let tls = build_server_tls_config(resolver).expect("tls config");
+            let got = served_leaf(&tls, hello);
+            let want = match &row["serves"] {
+                serde_json::Value::Number(n) => {
+                    Some(leaf_der(&leaves[n.as_u64().unwrap() as usize]))
+                }
+                serde_json::Value::String(s) if s == "default" => Some(leaf_der(&default_pem)),
+                serde_json::Value::String(s) if s == "rejected" => None,
+                other => panic!("bad serves: {other}"),
+            };
+            assert_eq!(got, want, "{names:?} hello {hello:?}");
+        }
+    }
+
+    /// rustls accepts this as a DNS name and puts it in the ClientHello, but it
+    /// is a malformed punycode label our rules refuse.
+    const UNNORMALIZABLE_HELLO: &str = "xn--0.example";
+
+    fn unnormalizable_hello_handshake(
+        names: &[String],
+        policy: UnknownSniPolicy,
+    ) -> (Option<Vec<u8>>, super::ResolverMetricsSnapshot, Vec<u8>) {
+        assert!(
+            normalize_server_name(UNNORMALIZABLE_HELLO).is_err(),
+            "the probe name must not normalize, or this test covers nothing"
+        );
+        let (config, _, default_pem) = config_for(names, policy);
+        let resolver = build_live_resolver_from_config(&config).expect("resolver");
+        let tls = build_server_tls_config(Arc::clone(&resolver)).expect("tls config");
+        let leaf = served_leaf(&tls, UNNORMALIZABLE_HELLO);
+        (leaf, resolver.metrics_snapshot(), leaf_der(&default_pem))
+    }
+
+    #[test]
+    fn unnormalizable_client_name_gets_the_default_cert_under_the_default_policy() {
+        let names = vec!["known.example".to_string()];
+        let (leaf, metrics, default_leaf) =
+            unnormalizable_hello_handshake(&names, UnknownSniPolicy::Default);
+        assert_eq!(leaf, Some(default_leaf));
+        assert_eq!(metrics.default_cert_selections, 1);
+        assert_eq!(metrics.unknown_sni_rejected_count, 0);
+    }
+
+    #[test]
+    fn unnormalizable_client_name_is_rejected_and_counted_under_the_reject_policy() {
+        let names = vec!["known.example".to_string()];
+        let (leaf, metrics, _) = unnormalizable_hello_handshake(&names, UnknownSniPolicy::Reject);
+        assert_eq!(leaf, None);
+        assert_eq!(metrics.unknown_sni_rejected_count, 1);
+        assert_eq!(metrics.default_cert_selections, 0);
+    }
+
+    #[test]
+    fn unnormalizable_client_name_gets_the_default_cert_when_no_sni_entries_exist() {
+        let (leaf, metrics, default_leaf) =
+            unnormalizable_hello_handshake(&[], UnknownSniPolicy::Reject);
+        assert_eq!(leaf, Some(default_leaf));
+        assert_eq!(metrics.default_cert_selections, 1);
+        assert_eq!(metrics.unknown_sni_rejected_count, 0);
     }
 }

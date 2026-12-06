@@ -476,7 +476,7 @@ pub fn wt_new_server_with_options(config_json: &str) -> String {
         }
         _ => {
             return serde_json::json!({
-                "error": "E_TLS: certPem and keyPem must both be set or both omitted"
+                "error": "E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted"
             })
             .to_string()
         }
@@ -940,6 +940,23 @@ mod tests {
                 max_blocked_streams: super::QPACK_MAX_BLOCKED_STREAMS_HARD_CAP,
             }
         );
+    }
+
+    #[test]
+    fn half_specified_server_cert_is_an_invalid_argument() {
+        for field in ["certPem", "keyPem"] {
+            let config = serde_json::json!({
+                "isServer": true,
+                "addr": "127.0.0.1:4433",
+                "peerAddr": "127.0.0.1:5544",
+                field: "pem",
+            })
+            .to_string();
+            let created: serde_json::Value =
+                serde_json::from_str(&wt_new_endpoint_with_options(&config)).expect("json");
+            let error = created["error"].as_str().expect("error string");
+            assert!(error.starts_with("E_INVALID_ARGUMENT:"), "{field}: {error}");
+        }
     }
 
     #[test]

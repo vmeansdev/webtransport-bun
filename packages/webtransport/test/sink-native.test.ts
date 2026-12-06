@@ -13,7 +13,7 @@ import {
 } from "../src/sink-layout.js";
 import { SinkReader, type SinkRecord } from "../src/sink-reader.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../src/sink.js";
-import { nextWithTimeout } from "./helpers/harness.js";
+import { nextWithTimeout, readWithTimeout } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
 
 /** Byte-exact dump pinned by stream_sink.rs golden_vector_layout_v1. */
@@ -239,7 +239,7 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 					const reader = pair.readable.getReader();
 					let readError: Error | null = null;
 					try {
-						await reader.read();
+						await readWithTimeout(reader, 5000, "sink-owned facade read");
 					} catch (err) {
 						readError = err as Error;
 					}
@@ -285,7 +285,11 @@ describe("native stream sink (RFC_STREAM_SINK)", () => {
 					};
 					// Start facade consumption, then attempt a sink.
 					const reader = pair.readable.getReader();
-					const first = await reader.read();
+					const first = await readWithTimeout(
+						reader,
+						5000,
+						"first facade read before sink",
+					);
 					expect(first.done).toBe(false);
 					expect(() => pair.openReadSink({ ringBytes: 65536 })).toThrow(
 						"E_SINK_READ_ACTIVE",

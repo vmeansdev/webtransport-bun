@@ -8,27 +8,62 @@ on:
         description: "Exact commit SHA to build"
         required: true
         type: string
+      only_target:
+        description: "Build just this matrix target (e.g. linux-x64); empty builds all"
+        required: false
+        default: ""
+        type: string
 
 permissions: {}
 
+env:
+  # Highest glibc symbol version the linux-x64 addon may require. The Linux
+  # leg builds inside a glibc 2.28 container and fails if the binary needs
+  # more. docs/COMPATIBILITY.md states this same number.
+  GLIBC_FLOOR: "2.28"
+
 jobs:
+  plan:
+    # `jobs.<id>.if` cannot read `matrix`, so the only_target filter is applied
+    # here and the build matrix is fed from this job's output.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - id: matrix
+        env:
+          ONLY_TARGET: ${{ inputs.only_target }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/all.json" <<'JSON'
+          [
+            {
+              "os": "ubuntu-24.04",
+              "target": "linux-x64",
+              "rust_target": "",
+              "container": "quay.io/pypa/manylinux_2_28_x86_64@sha256:d9d8d09287b28dfe379b4398704f96753344924da416bbabacbdbf953993a05a"
+            },
+            { "os": "macos-latest", "target": "darwin-arm64", "rust_target": "", "container": "" },
+            { "os": "macos-latest", "target": "darwin-x64", "rust_target": "x86_64-apple-darwin", "container": "" },
+            { "os": "windows-latest", "target": "win32-x64-msvc", "rust_target": "x86_64-pc-windows-msvc", "container": "" }
+          ]
+          JSON
+          matrix="$(jq -c --arg only "$ONLY_TARGET" '[.[] | select($only == "" or .target == $only)]' "$RUNNER_TEMP/all.json")"
+          if [ "$(jq length <<<"$matrix")" -eq 0 ]; then
+            echo "::error::only_target '$ONLY_TARGET' matches no prebuild target"
+            exit 1
+          fi
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
     strategy:
       matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux-x64
-            rust_target: ""
-          - os: macos-latest
-            target: darwin-arm64
-            rust_target: ""
-          - os: macos-latest
-            target: darwin-x64
-            rust_target: x86_64-apple-darwin
-          - os: windows-latest
-            target: win32-x64-msvc
-            rust_target: x86_64-pc-windows-msvc
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -36,6 +71,9 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Install build prerequisites (glibc floor container)
+        if: matrix.container != ''
+        run: dnf install -y unzip cmake clang binutils
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.ref }}
@@ -63,6 +101,25 @@ jobs:
           cd packages/webtransport && bun run prebuild:native
           cd ../..
           bun scripts/write-sha256sums.ts packages/webtransport/prebuilds
+      - name: Enforce glibc floor (linux-x64)
+        if: matrix.target == 'linux-x64'
+        run: |
+          set -euo pipefail
+          addon=packages/webtransport/prebuilds/webtransport-native.linux-x64-gnu.node
+          test -f "$addon"
+          objdump -T "$addon" > "$RUNNER_TEMP/dynsyms.txt"
+          versions="$(grep -oE 'GLIBC_[0-9]+(\.[0-9]+)*' "$RUNNER_TEMP/dynsyms.txt" | sed 's/^GLIBC_//' | sort -Vu)"
+          max="$(printf '%s\n' "$versions" | tail -1)"
+          echo "Highest required GLIBC symbol version: ${max:-none} (floor $GLIBC_FLOOR)"
+          bad=0
+          for v in $versions; do
+            if [ "$(printf '%s\n%s\n' "$v" "$GLIBC_FLOOR" | sort -V | tail -1)" != "$GLIBC_FLOOR" ]; then
+              echo "::error::$addon requires GLIBC_$v, above the documented floor $GLIBC_FLOOR"
+              grep "GLIBC_$v)" "$RUNNER_TEMP/dynsyms.txt" || true
+              bad=1
+            fi
+          done
+          exit "$bad"
       - name: Upload prebuilds
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
         with:

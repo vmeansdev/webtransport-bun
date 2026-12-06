@@ -5,6 +5,7 @@ import {
 	createServer,
 	DEFAULT_LIMITS,
 } from "../src/index.js";
+import { readWithTimeout } from "./helpers/harness.ts";
 import { nextPort } from "./helpers/network.ts";
 
 // The QUIC windows used to be a pure function of the application byte
@@ -34,12 +35,20 @@ async function drainOneUniStream(
 			void (async () => {
 				try {
 					const reader = session.incomingUnidirectionalStreams.getReader();
-					const first = await reader.read();
+					const first = await readWithTimeout(
+						reader,
+						20_000,
+						"incoming uni stream",
+					);
 					if (first.done) throw new Error("no incoming stream");
 					const body = first.value.getReader();
 					let received = 0;
 					while (true) {
-						const chunk = await body.read();
+						const chunk = await readWithTimeout(
+							body,
+							20_000,
+							"uni stream body chunk",
+						);
 						if (chunk.done) break;
 						received += chunk.value.byteLength;
 					}

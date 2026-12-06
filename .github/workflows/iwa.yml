@@ -136,7 +136,7 @@ jobs:
           WT_IWA_ORIGIN_PATH: .release-evidence/iwa/origin.txt
           WT_IWA_PROFILE_DIR: ${{ runner.temp }}/iwa-chromium-profile
           WT_IWA_EVIDENCE_PATH: .release-evidence/iwa/evidence.json
-          WT_PLAYWRIGHT_VERSION: "1.58.2"
+          WT_PLAYWRIGHT_VERSION: "1.65.2"
         run: |
           xvfb-run node tools/interop/run-iwa.mjs
 
@@ -148,7 +148,7 @@ jobs:
           WT_IWA_PROFILE_DIR: ${{ runner.temp }}/iwa-chrome-beta-profile
           WT_IWA_EVIDENCE_PATH: .release-evidence/iwa/evidence-chrome-beta.json
           WT_IWA_BROWSER_CHANNEL: chrome-beta
-          WT_PLAYWRIGHT_VERSION: "1.58.2"
+          WT_PLAYWRIGHT_VERSION: "1.65.2"
         run: |
           xvfb-run node tools/interop/run-iwa.mjs
 

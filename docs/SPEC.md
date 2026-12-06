@@ -18,7 +18,9 @@ Both backends speak the draft-02/07 wire format, because that is what Chromium
 interoperates with and interop is the bar. Elements of draft-16 are adopted
 **additively, where they are free** — a session close now travels as a
 `WT_CLOSE_SESSION` capsule, drains as `WT_DRAIN_SESSION`, and stream error
-codes go through the §4.4 `WT_APPLICATION_ERROR` mapping. None of that changes
+codes go through the §4.4 `WT_APPLICATION_ERROR` mapping. The wasm backend
+also grants and honours session flow-control credit by capsule
+(`docs/WASM_PROTOCOL_SCOPE.md`), which Safari on macOS 26 requires. None of that changes
 the wire format Chromium sees, and all of it is verified against a real browser
 (`tools/interop/`).
 
@@ -51,8 +53,13 @@ When `allowPooling: true`, the runtime uses **endpoint-level pooling**:
 
 - **What is pooled:** `Endpoint` instances (UDP socket + TLS config) are reused per compatibility key.
 - **What is not pooled:** Each `connect()` still creates a new `Connection` (new QUIC handshake + WebTransport CONNECT); sessions are independent.
-- **Compatibility key dimensions:** scheme, host, port, SNI (`serverName`), TLS mode (`insecureSkipVerify`, `caPem`, `serverCertificateHashes`), `requireUnreliable`, and requested congestion preference. Connects with identical key reuse the pooled endpoint; differing key creates a new pool entry.
+- **Compatibility key dimensions:** scheme, host, port, SNI (`serverName`), TLS mode (`insecureSkipVerify`, `caPem`, `serverCertificateHashes`), `requireUnreliable`, requested congestion preference, and every option applied once when the endpoint is created: `limits.idleTimeoutMs`, `limits.keepAliveIntervalMs`, the QUIC flow-control windows (`streamReceiveWindow`, `receiveWindow`, `sendWindow`, including the values derived from the queued-byte limits), the per-session stream caps (`maxStreamsPerSessionBidi`/`Uni`), and `qpackMaxTableCapacity`/`enableDynamicQpack`. The key uses effective values (after defaults and clamping), so equivalent settings share an endpoint. Connects with identical key reuse the pooled endpoint; a differing value creates a separate pooled endpoint instead of inheriting the first caller's. The pool holds at most 256 endpoints: idle ones are evicted least-recently-used first, and a connect that needs a new endpoint while all 256 are in use fails with `E_LIMIT_EXCEEDED`.
 - **Non-reuse conditions:** Different origin, TLS config, or transport options; `serverCertificateHashes` is incompatible with pooling (rejected at validation).
+- **wasm client pool (`connectWasm` with `allowPooling`).** The pool key is built from effective (normalised) values, so equivalent settings share a manager: scheme, host, port, SNI, `requireUnreliable`, `congestionControl`, the TLS mode (accept-any, a `certHashBase64` pin, or the SHA-256 of `caPem`), the local `addr` and the `peerAddr` the endpoint talks to, the full normalised `limits` and `rateLimits`, `wtMaxSessions`, the effective `qpackMaxTableCapacity`/`qpackBlockedStreams` (`enableDynamicQpack` folds into them), `enable0Rtt`, `shareProcess0RttTicketStore`, and the `ticketStore` object (by identity). A pool hit never applies the first caller's values to a caller that asked for different ones, its destination included. `enable0Rtt` together with `allowPooling` is rejected with `E_UNSUPPORTED_ARGUMENT`, as on native.
+  - **Lifetime.** A pooled manager that has been closed leaves the pool and is never handed out again. Each pooled connect holds a lease on its manager until its session closes (or the connect fails); eviction closes only idle managers (no lease, no live session), least recently used first. At the cap (32) with every manager in use, a connect that needs a new endpoint fails with `E_LIMIT_EXCEEDED`.
+  - **Transport ownership.** After option validation `connectWasm` owns the `UdpTransport` it was given. A new manager closes it when the manager closes (explicitly, by eviction, or on a failed connect); on a pool hit the caller's unused transport is closed before `connectWasm` returns, and the pooled manager keeps its own. Validation errors are thrown before ownership moves. A manager that is not pooled closes itself, and releases its transport, once its QUIC connection has ended (the engine ends it one handshake timeout after the last session closes), so a program that only calls `session.close()` can exit; it is a single-connection manager. A pooled manager stays in the pool, with its socket, until it is closed or evicted.
+  - **`connectWasmUnified` / `createUnifiedClient`** validate the W3C facade options (`allowPooling`, `requireUnreliable`, `congestionControl`, `datagramsReadableType`) before connecting, so an invalid option leaves nothing established on the server.
+  - **Ticket store (client).** `ticketStore.take()` that rejects or does not settle within `limits.handshakeTimeoutMs` degrades the connect to a full handshake (no 0-RTT) and is reported through the manager's callback-error reporting (`onCallbackError`, `takeResourceError()`); a `put()` that rejects or does not settle within the same bound cannot hang `manager.close()`, which rejects and reports. A wasm server rejects `ticketStore` with `E_UNSUPPORTED_ARGUMENT` (it is a client-ticket option; the server keeps its ticket keys inside the engine).
 - **Terminology:** Use "endpoint pooling" (reuse of `Endpoint`) — not "connection pooling" or "session pooling."
 
 See `docs/PARITY_MATRIX.md` for parity status.
@@ -68,6 +75,7 @@ On supported targets (Bun/Node/Deno on macOS/Linux/Windows), the transport backe
 - **Deterministic browser name for validation:** `allowPooling + serverCertificateHashes` throws with `name: "NotSupportedError"` and `code: E_UNSUPPORTED_ARGUMENT`, whether or not `strictW3CErrors` is set (W3C mandates `NotSupportedError` here).
 - **strictW3CErrors option:** When `strictW3CErrors: true` is passed to `connect()` or `new WebTransport()`, connect-path, session, and Web Streams facade errors use browser-style DOMException names while retaining `code: E_*`. Default is `false` for backward compatibility. Strict mode affects error surface only, not transport internals.
 - **Mapping rules (when strictW3CErrors):** E_TLS → NetworkError; E_HANDSHAKE_TIMEOUT/E_BACKPRESSURE_TIMEOUT → TimeoutError; E_SESSION_CLOSED/E_SESSION_IDLE_TIMEOUT → InvalidStateError; E_STREAM_RESET/E_STOP_SENDING → AbortError; E_LIMIT_EXCEEDED/E_QUEUE_FULL/E_RATE_LIMITED → QuotaExceededError; E_INVALID_ARGUMENT → TypeError; E_UNSUPPORTED_ARGUMENT → NotSupportedError; E_INTERNAL → OperationError.
+- **Session end on incoming-stream iteration:** A local `close()`, a peer application close and an idle timeout all end the Node-style incoming-stream iterators (`ClientSession.incomingBidirectionalStreams()` and its uni twin) and the `ServerSession` incoming readables cleanly, without throwing; the cause is read from `closed` (`E_SESSION_IDLE_TIMEOUT` for an idle timeout). The browser-shaped client facades (`WebTransport`, `WasmWebTransport`) follow the W3C cleanup algorithm instead: a local `close()` or a peer application close closes `incomingBidirectionalStreams` / `incomingUnidirectionalStreams` (`done: true`), while an idle timeout errors them, so a pending or later `read()` rejects with `WebTransportError` `code: E_SESSION_IDLE_TIMEOUT` (named `InvalidStateError` under `strictW3CErrors`). `closed` still resolves with the close info. The facade `datagrams.readable` ends cleanly on an idle timeout. Only an unexpected transport failure throws, with one stable code and a single message. Opening a stream on an ended session rejects with `E_SESSION_CLOSED` (or `E_SESSION_IDLE_TIMEOUT` when the call raced the idle close); `E_LIMIT_EXCEEDED` is unchanged.
 - **Unknown errors:** No broad catch-all; unmapped cases keep `name: "WebTransportError"`.
 - **Close-reason-only codes:** `E_SERVER_CLOSING` is in the `ErrorCode` union and exported like its peers, but it is only ever produced as a `CloseInfo.reason` (with close code `3993`), never as a thrown `WebTransportError.code` — so it has no `strictW3CErrors` mapping. See "Server shutdown close semantics".
 
@@ -79,7 +87,7 @@ On supported targets (Bun/Node/Deno on macOS/Linux/Windows), the transport backe
 export type TlsOptions = {
   certPem: string | Uint8Array;
   keyPem: string | Uint8Array;
-  /** Not supported for server. Passing caPem to createServer rejects with E_TLS. */
+  /** Not supported for server. Passing caPem to createServer rejects with E_UNSUPPORTED_ARGUMENT. */
   caPem?: string | Uint8Array;
   serverName?: string; // for server: used in logs/metrics only; for client: SNI override
   /** Additional hostname-specific certificates for server mode. */
@@ -108,7 +116,10 @@ export type RateLimitOptions = {
   // streams/datagrams limits are keyed PER PEER IP, not per session: N
   // sessions from one address (NAT/CGNAT, proxies, load tests from one
   // host) share a single budget. Size the limits for the address, not the
-  // session, when many clients can share an IP.
+  // session, when many clients can share an IP. On the native engine IPv6
+  // peers are keyed by /64, so every client in one /64 shares one budget;
+  // each table holds at most 65,536 keys and further keys share one
+  // per-server overflow bucket. A burst of 0 admits nothing.
   streamsPerSec: number; streamsBurst: number;
   datagramsPerSec: number; datagramsBurst: number;
 };
@@ -222,12 +233,12 @@ export interface WebTransportServer {
    */
   updateCert(tls: { certPem: string | Uint8Array; keyPem: string | Uint8Array }): Promise<void>;
   /**
-   * Atomically replace the full server TLS configuration in place.
+   * Patch the server TLS configuration atomically, in place. Every field is
+   * optional and an omitted field keeps its current value; `sni: []` clears the map.
    * Existing sessions stay open; only new handshakes observe the new configuration.
-   * Supports replacing the default cert/key, SNI cert map, and unknown-SNI policy.
    * Transport-config or bind-address changes still require rebuilding/restarting the server.
    */
-  updateTls(tls: TlsOptions): Promise<void>;
+  updateTls(tls: ServerTlsUpdate): Promise<void>;
   /** Replace only the full SNI cert map, preserving the default cert/key and unknown-SNI policy. */
   replaceSniCerts(sni: Array<{
     serverName: string;
@@ -297,6 +308,22 @@ the default.
 | `idleTimeoutMs` | 1000 |
 | `keepAliveIntervalMs` (0 disables) | 0 |
 
+**Ceilings.** Both engines also reject values above a ceiling:
+`maxStreamsPerSessionBidi` and `maxStreamsPerSessionUni` are at most 65,536
+(quinn allocates one map entry per permitted remote stream when a connection
+is created, so the cost of a cap is linear in its value and a cap near 1e9
+hangs the runtime), and `backpressureTimeoutMs`, `handshakeTimeoutMs`,
+`idleTimeoutMs` and `keepAliveIntervalMs` are at most 2,147,483,647 (2^31 - 1;
+JS timers take a signed 32-bit delay and larger values fire after 1 ms). An
+out-of-range value throws `E_INVALID_ARGUMENT` on both backends; on the wasm
+backend `normalizeWasmEndpointOptions` throws a `WebTransportError` whose
+message names the field (every wasm options-validation failure uses this code,
+including non-integer values, the cross-field checks and `rateLimits`). This
+is a change from earlier candidates, which accepted any value.
+The wasm engine does not pass these caps to quinn (they are application-level
+governor limits there), so for wasm the ceiling keeps the two engines'
+accepted ranges identical rather than preventing a hang.
+
 `rateLimits` rates (`handshakesPerSec`, `streamsPerSec`, `datagramsPerSec`)
 are finite numbers `>= 0` and may be fractional; bursts (`handshakesBurst`,
 `handshakesBurstPerPrefix`, `streamsBurst`, `datagramsBurst`) are integers
@@ -308,19 +335,20 @@ are finite numbers `>= 0` and may be fractional; bursts (`handshakesBurst`,
 - `tls.certPem` / `tls.keyPem` are the default server certificate and key.
 - `tls.keyPem` accepts unencrypted PKCS#8 (`BEGIN PRIVATE KEY`), SEC1 ECDSA (`BEGIN EC PRIVATE KEY`), and PKCS#1 RSA (`BEGIN RSA PRIVATE KEY`) PEM. Encrypted keys are not supported. A key that does not match the leaf certificate's public key fails server construction.
 - `tls.sni` adds hostname-specific certificates chosen from the client SNI value.
-- Server names are IDNA-normalized to canonical ASCII after trimming a trailing `.`, so Unicode inputs are matched by their punycode form.
+- Server names are normalized identically on native and wasm: surrounding whitespace and trailing dots are dropped, then IDNA (punycode, lowercase) is applied, so Unicode, mixed-case and already-punycode spellings of one name are the same entry. The normalized name is what is stored, matched at handshake time, matched by `removeSniCert()` / `sniRemove`, reported by `tlsSnapshot().sniServerNames` (sorted) and echoed in an unknown-name refusal. Two entries of one `sni` or `sniUpsert` batch (or `replaceSniCerts()`/`createServer`) that normalize to the same name are refused with `E_INVALID_ARGUMENT` (`duplicate serverName entry after normalization: "<later>" conflicts with "<earlier>" as "<normalized>"`), and nothing is applied. Both engines run the cases in `crates/conformance/sni-server-names.json`. Names that could never match a real handshake are refused with `E_INVALID_ARGUMENT` on both engines: a label over 63 octets or a name over 253 octets (after IDNA; a wildcard counts its `*.`), an empty label, a label with a leading or trailing hyphen (hyphens in other positions, as in `r3---sn-abc.example.com`, are accepted), and an IPv4-literal-shaped name whose last label is all digits (`serverName must be a DNS name, not an IP address: <name>`). Underscores are accepted. A client SNI that does not normalize matches no entry, so it is an unknown name and follows `unknownSniPolicy` like any other (counted in `unknownSniRejectedCount` under `"reject"`).
 - Wildcards are supported only in the left-most label, for example `*.example.com`.
 - Wildcards match exactly one label: `*.example.com` matches `api.example.com`, but not `example.com` or `a.b.example.com`.
 - Exact hostname entries take precedence over wildcard entries.
 - If `tls.sni` is empty, the server always serves the default certificate.
-- If `tls.sni` is non-empty and `unknownSniPolicy` is `"reject"` (default), unknown SNI names are rejected during TLS handshake.
-- If `tls.sni` is non-empty and `unknownSniPolicy` is `"default"`, unknown SNI names fall back to the default certificate.
+- If `tls.sni` is non-empty and `unknownSniPolicy` is `"reject"` (default), unknown SNI names, including names that fail normalization, are rejected during TLS handshake.
+- If `tls.sni` is non-empty and `unknownSniPolicy` is `"default"`, unknown SNI names, including names that fail normalization, fall back to the default certificate.
 - Clients that send no SNI still receive the default certificate.
 - `updateCert()` changes only the default certificate/key.
-- `updateTls()` atomically replaces the default certificate/key, full SNI map, and `unknownSniPolicy`.
+- `updateTls()` is a patch with the same shape and semantics on native and wasm. `ServerTlsUpdate` has the optional fields `certPem`/`keyPem` (both or neither), `sni` (replaces the whole map; `[]` clears it), `sniUpsert`, `sniRemove` and `unknownSniPolicy`; an omitted field keeps its current value, so `updateTls({ certPem, keyPem })` leaves the SNI map and policy alone. The edits apply in the order `sni` replacement, then `sniRemove`, then `sniUpsert`. Every `sniRemove` name must exist (after normalization) in the map as it stands after the `sni` replacement, and the 1024-entry cap applies to the resulting map. The whole patch is validated first and applied under one lock, so a refused patch changes nothing and a handshake never sees a half-applied state. On native, a patch that touches `sni`, `sniUpsert`, `sniRemove` or `unknownSniPolicy` on a server without an explicit default certificate is refused with `E_INVALID_ARGUMENT` unless the same patch supplies `certPem`/`keyPem`.
 - `replaceSniCerts()` atomically replaces only the SNI cert map, preserving the default certificate/key and `unknownSniPolicy`.
 - `upsertSniCert()` adds or replaces one SNI hostname mapping in place.
-- `removeSniCert()` removes one SNI hostname mapping in place.
+- `removeSniCert()` removes one SNI hostname mapping in place. An unknown name is refused with `E_INVALID_ARGUMENT` on native and wasm alike (on wasm also for `updateTls({ sniRemove })`, which then applies nothing).
+- The SNI map holds at most 1024 entries; going over is `E_LIMIT_EXCEEDED` and leaves the live map unchanged.
 - `setUnknownSniPolicy()` changes only unknown-SNI behavior in place.
 - `tlsSnapshot()` returns sorted active SNI hostnames in canonical ASCII form plus the current `unknownSniPolicy`.
 - Operators should review configured Unicode hostnames for homograph/confusable risk; IDNA normalization makes names protocol-correct, not human-safe.
@@ -330,10 +358,10 @@ Server construction and TLS management errors:
 
 - `createServer()` throws synchronously, and the TLS methods reject, with a `WebTransportError` whose `code` is the stable `E_*` (never a raw Node-API error).
 - `port` must be an integer in `0..65535` (`0` picks an ephemeral port); anything else, including a missing `port`, is `E_INVALID_ARGUMENT`. Other malformed options are `E_INVALID_ARGUMENT` too, and an option this build or platform cannot honor is `E_UNSUPPORTED_ARGUMENT`.
-- Unusable TLS material at construction (no certificate in the PEM, a key that does not match the certificate, server `tls.caPem`) is `E_TLS`.
+- TLS configuration refusals follow one rule on native and wasm. `E_TLS`: the certificate/key/CA material itself is missing, unparseable, mismatched or unusable (no certificate in the PEM, a key that does not match the certificate, a required `certPem`/`keyPem` absent). `E_INVALID_ARGUMENT`: the request is malformed (an invalid, duplicate or unknown `serverName`, an invalid `unknownSniPolicy`, malformed update JSON, SNI entries without an explicit default certificate, a `certPem` without a `keyPem` or the reverse on the root, `/portable` and wasm `createServer` alike (and in `updateCert()` / `updateTls()`), a client `serverCertificateHashes` (`certHashBase64` on wasm) together with `caPem`, an unparsable client URL). `E_LIMIT_EXCEEDED`: an SNI map over its 1024-entry cap, on native and wasm alike (`createServer`, `updateTls`, `replaceSniCerts`, or an `upsertSniCert` of a new name); replacing an existing name at the cap is allowed. `E_UNSUPPORTED_ARGUMENT`: the build or endpoint cannot honor the option (server `tls.caPem`; a wasm endpoint with no live TLS resolver). `E_INTERNAL` is kept for genuine internal failures only.
 - A server that cannot start (for example the port is already in use) is `E_INTERNAL` with a `server startup failed` message.
 - `unknownSniPolicy` other than `"reject"` or `"default"` is `E_INVALID_ARGUMENT`, in `createServer()`, `updateTls()` and `setUnknownSniPolicy()` alike; the policy in force is left unchanged.
-- A rotation the resolver refuses (unparseable PEM, an unknown name passed to `removeSniCert()`, SNI management without a default certificate) rejects with `E_INTERNAL` and a `tls rotation failed` / `certificate rotation failed` message. On a closed server the TLS methods reject with `E_SESSION_CLOSED`.
+- A rotation (`updateCert()`, `updateTls()`, `replaceSniCerts()`, `upsertSniCert()`) refused because the certificate or key material is invalid (unparseable PEM, no certificate or key in the PEM, a key that does not match the certificate, an unsupported key type, a certificate the TLS stack rejects, or an SNI entry with such material) rejects with `E_TLS`, the same code `createServer()` reports for the same input. The message keeps its `tls rotation failed` / `certificate rotation failed` wording and the live identity is left unchanged. A refusal that is about the request rather than the material (an unknown name passed to `removeSniCert()`, an invalid or duplicate `serverName`, an invalid TLS config JSON, SNI management without an explicit default certificate) rejects with `E_INVALID_ARGUMENT`, and `tls.caPem` with `E_UNSUPPORTED_ARGUMENT`, both with a `tls rotation failed` message on native. On a closed server the TLS methods reject with `E_SESSION_CLOSED`. Earlier candidates reported every refused rotation, including invalid material, as `E_INTERNAL`; invalid material is `E_TLS` and a malformed request is `E_INVALID_ARGUMENT`.
 
 ### Client
 
@@ -367,7 +395,12 @@ export type ClientOptions = {
 export function connect(url: string, opts?: ClientOptions): Promise<ClientSession>;
 
 /** Move this process's in-memory 0-RTT tickets between client identities.
- * Tokens are not durable across restarts. */
+ * Tokens are not durable across restarts. A token is a process-local handle,
+ * not a secret: it is only ever presented by code in the same process.
+ * Bounds: at most 64 client TLS identities keep a ticket store (an identity is
+ * the trust inputs, with `serverCertificateHashes` compared as a set), and at
+ * most 256 exported tokens are held; past either bound the least recently used
+ * entry and its tickets are dropped, which only costs a full handshake. */
 export function exportTicketVault(opts?: ClientOptions, serverName?: string): string | null;
 export function importTicketVault(token: string, opts?: ClientOptions): boolean;
 
@@ -482,6 +515,24 @@ is `E_STREAM_RESET` / `E_STOP_SENDING`, `source` is `"stream"`, and
 facade streams and server streams on both backends. Local resets and session
 loss leave `streamErrorCode` null.
 
+Every stream must be finished by the application. A stream holds a slot
+against the per-session and global stream caps until it is read to the end,
+destroyed or stopped (an outgoing unidirectional stream: ended or destroyed),
+or its session closes. On the native engine a stream dropped without any of
+these keeps its slot until the garbage collector finalises it, and is counted
+in `streamsAbandoned` on its session and, for a server session, on the server
+(docs/OPERATIONS.md, "Abandoned streams").
+
+A failed write ends the stream. When a write or the closing `finish` fails
+(the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or
+promise carries that error, the send half is reset natively (RESET_STREAM
+echoing the peer's code for a STOP_SENDING, otherwise 0), every queued write
+fails, and a Node `Duplex` is destroyed with the error, which closes it and
+releases its accounting. Because the native bidirectional reset ends both
+directions, the receive half of that `Duplex` ends with it, on the Node and
+the browser-shaped client facade alike. This is a behaviour change: earlier
+releases left the stream open with its later write callbacks never invoked.
+
 ### Metrics
 
 The block below lists the core fields. `docs/METRICS.md` is the full
@@ -519,6 +570,8 @@ export type MetricsSnapshot = {
 
   rateLimitedCount: number;
   limitExceededCount: number;
+  /** Native only. Stream slots released by garbage collection. */
+  streamsAbandoned?: number;
   sniCertSelections: number;
   defaultCertSelections: number;
   unknownSniRejectedCount: number;
@@ -539,6 +592,8 @@ export type SessionMetricsSnapshot = {
   datagramsOut: number;
   streamsActive: number;
   queuedBytes: number;
+  /** Native only. This session's stream slots released by garbage collection. */
+  streamsAbandoned?: number;
 };
 ```
 
@@ -548,8 +603,10 @@ export type SessionMetricsSnapshot = {
 - Incoming datagrams are delivered via AsyncIterable on both server/client sessions. See "Incoming datagram delivery" below for the delivery contract and the native batching knob.
 - Incoming streams are delivered as ReadableStream properties on `ServerSession` and as AsyncIterable methods on `ClientSession`.
 - On session close, iterators/streams must terminate promptly.
+- At session end (peer close, idle timeout or local `close()`) every server-side receive stream that has not delivered its end errors with `E_SESSION_CLOSED` (or `E_STREAM_RESET` if the peer reset it first); bytes received but not yet read are discarded. This matches the W3C session cleanup. Only a delivered FIN closes a readable normally, and a local `cancel()` still resolves. Holds with the read group on or off.
 - Node stream backpressure:
 * writing beyond buffer returns `false`, then `'drain'` fires when writable resumes.
+- `close(info)` on a server session, a client session and the `WebTransport` facade validates its argument before changing any state: `code` (facade: `closeCode`) must be an integer in `0..4294967295` and `reason` a string of at most 1024 UTF-8 bytes. Anything else throws `E_INVALID_ARGUMENT` synchronously and leaves the session open. A missing, `undefined` or empty `info` means code `0` and an empty reason; a repeated valid `close()` stays a no-op. The session is marked closed only once the native close has been issued, so a native failure cannot leave it closed in JS but alive on the wire.
 - Idle timeout: a session with no activity (configurable definition) must close with `E_SESSION_IDLE_TIMEOUT` / close info.
 - Server shutdown: sessions the server ends during `server.close()` close with code `3993` / reason `E_SERVER_CLOSING`. See "Server shutdown close semantics" below.
 - Limits and rate limits must be enforced before allocating unbounded buffers.
@@ -830,6 +887,17 @@ methods are reject-free: data, EOF, closure, and an out-of-range `max` all
 resolve rather than throw. Only a runtime panic or an unrecoverable Node-API
 allocation failure can still reject, exactly as on the pre-existing single-read
 path.
+
+Receive overflow policy (both engines):
+
+1. When the session byte budget is full, the engine stops pulling datagrams
+   from QUIC.
+2. A datagram that has been pulled but cannot be queued for the application
+   (the incoming channel is full) is dropped and counted under
+   `datagramsDropped` (queue-session reason).
+3. Overflow never closes the connection, and the engine never awaits an
+   enqueue without also watching for close, so an application that does not
+   read datagrams cannot keep its session alive after the peer closes.
 
 ### `WEBTRANSPORT_DATAGRAM_BATCH`
 

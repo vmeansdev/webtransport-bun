@@ -7,8 +7,11 @@ All metrics are exposed via `server.metricsSnapshot()` and `session.metricsSnaps
 Use `metricsToPrometheus(snapshot, labels?)` to produce Prometheus exposition format. See `docs/OPERATIONS.md` for scrape setup.
 
 It emits exactly these series (prefix `webtransport_`, overridable with
-`WEBTRANSPORT_METRICS_PREFIX`; `labels` such as `{ serverId }` are added to
-every series). Snapshot fields not listed here are available from
+`WEBTRANSPORT_METRICS_PREFIX`; `labels` such as `{ server_id: "main" }` are added to
+every series). Label names are emitted exactly as given (no camelCase
+conversion), and the shipped alert rules in `ops/prometheus-alerts.yml`
+aggregate `by (server_id)`: use `server_id`, or those aggregations collapse
+every server into one group. Snapshot fields not listed here are available from
 `metricsSnapshot()` only.
 
 | Series | Type | Meaning |
@@ -26,6 +29,7 @@ every series). Snapshot fields not listed here are available from
 | `webtransport_backpressure_timeout_total` | counter | Times the backpressure timeout fired |
 | `webtransport_rate_limited_total` | counter | Handshakes, stream opens and incoming datagrams refused by a per-IP rate limit |
 | `webtransport_limit_exceeded_total` | counter | Sessions rejected by limits |
+| `webtransport_streams_abandoned_total` | counter | Native only: stream slots released by garbage collection because the application never read the stream to the end, stopped it or destroyed it. Not emitted on WASM. |
 | `webtransport_tls_sni_cert_selections_total` | counter | Handshakes served by a hostname-specific SNI cert |
 | `webtransport_tls_default_cert_selections_total` | counter | Handshakes served by the default certificate |
 | `webtransport_tls_unknown_sni_rejected_total` | counter | Handshakes rejected because SNI matched no configured hostname |
@@ -60,6 +64,7 @@ every series). Snapshot fields not listed here are available from
 | datagramMirrorPacedTargets | number? | Native only: targets those paced calls **offered to admission**. `offered − admitted` is the pacer's own `refusedTargets`; delivery stays per-session `datagramsOut`. Omitted on WASM. |
 | mirrorReportsDropped | number? | Native only: deferred mirror reports lost to overflow of the fixed 4,096-entry ring `server.readMirrorReports()` drains — the visible cost of polling too slowly. Process-wide, like the pacer's schedule, so a second server in the process reads the same number. `drained + this` reconciles against the pacer's `deferredFailures`. Omitted on WASM. |
 | datagramSendsAsync | number? | Native only: datagram sends that fell back to the parking Node-API call. Each one hands JavaScript a promise backed by a ThreadsafeFunction, a reference on the host event loop, so this meters exposure to that class. It is not a latency signal. Omitted on WASM. |
+| streamsAbandoned | number? | Native only: streams whose slot was released only when the garbage collector finalised them, because the application never read them to the end, stopped them or destroyed them. Above zero is a stream leak in the application (docs/OPERATIONS.md, "Abandoned streams"). Omitted on WASM. |
 | sessionsClosedByIdle | number? | Native only: sessions the QUIC idle timeout ended (peer went away). Omitted on WASM. |
 | sessionsClosedByReap | number? | Native only: sessions this server ended itself while shutting down. Omitted on WASM. |
 | sessionsClosedOther | number? | Native only: every other way a session ended (peer close, transport error). Omitted on WASM. |
@@ -84,6 +89,7 @@ every series). Snapshot fields not listed here are available from
 | datagramsOut | number | Datagrams this session sent |
 | streamsActive | number | Open streams (bidi + uni) on this session |
 | queuedBytes | number | Server session: this session's queued receive bytes plus queued stream-send bytes, the per-session counterpart of `queuedBytesGlobal` (so it can exceed `maxQueuedBytesPerSession` the same way). Client session: the queued bytes charged to its datagram budget. |
+| streamsAbandoned | number? | Native only: this session's streams whose slot was released only by garbage collection, on server and client sessions alike. A server session's count is also part of the server's `streamsAbandoned`. Omitted on WASM. |
 
 The session counters are cumulative for the session's lifetime and reset with
 it; they are not labelled per session in `metricsToPrometheus()` (that would
