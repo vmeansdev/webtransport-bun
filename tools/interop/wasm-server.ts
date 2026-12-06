@@ -68,40 +68,6 @@ const { manager, certHashBase64 } = await serveOverUdp(
 		onSession: (session) => {
 			const decoder = new TextDecoder();
 			trace("session opened");
-			trace(
-				`peer settings ${JSON.stringify(manager.endpoint.peerSettings(session.conn))}`,
-			);
-			// WT_INTEROP_GRANT_CAPSULES=1 grants stream and data credit with
-			// flow-control capsules as soon as the session opens, without
-			// advertising any flow-control setting (phase-0 instrumentation).
-			if (process.env.WT_INTEROP_GRANT_CAPSULES === "1") {
-				const grants: [string, bigint, bigint][] = [
-					["WT_MAX_STREAMS bidi", 0x190b4d3fn, 1n << 30n],
-					["WT_MAX_STREAMS uni", 0x190b4d40n, 1n << 30n],
-					["WT_MAX_DATA", 0x190b4d3dn, (1n << 62n) - 1n],
-				];
-				for (const [name, kind, value] of grants) {
-					const sent = manager.endpoint.debugSendSessionCapsule(
-						session.conn,
-						session.sessionId,
-						kind,
-						value,
-					);
-					trace(`granted ${name}: ${sent}`);
-				}
-			}
-			// With tracing on, report the capsules the peer sends that the
-			// engine does not understand (flow-control credit, for one).
-			if (process.env.WT_INTEROP_TRACE === "1") {
-				const poll = setInterval(() => {
-					for (const c of manager.endpoint.debugTakeSkippedCapsules(
-						session.conn,
-					)) {
-						trace(`peer capsule session=${c[0]} type=${c[1]} value=${c[2]}`);
-					}
-				}, 100);
-				void session.closed.finally(() => clearInterval(poll)).catch(() => {});
-			}
 			let armedReset: Promise<() => void> | undefined;
 			// Datagram echo, minus the command channel.
 			session.onDatagram((d) => {
@@ -121,8 +87,9 @@ const { manager, certHashBase64 } = await serveOverUdp(
 					armedReset.catch(() => {});
 					return;
 				}
-				// Phase-0 probes: how the browser treats a server that goes past
-				// the limits the browser announced.
+				// Server-side helpers for checks that send more than Safari's
+				// announced 100 streams and 8 MiB: a uni-stream burst and a bulk
+				// push. Neither is an echo, so the client only counts what arrives.
 				const burst = /^__WT_UNI_BURST_(\d+)__$/.exec(text);
 				if (burst) {
 					void (async () => {
@@ -225,17 +192,6 @@ const { manager, certHashBase64 } = await serveOverUdp(
 		},
 	},
 );
-
-// WT_INTEROP_EXTRA_SETTINGS="0x2b64=100,0x2b65=100" appends those pairs to the
-// SETTINGS the server sends (phase-0 instrumentation).
-if (process.env.WT_INTEROP_EXTRA_SETTINGS) {
-	manager.endpoint.debugSetExtraSettings(
-		process.env.WT_INTEROP_EXTRA_SETTINGS.split(",").map((pair) => {
-			const [id, value] = pair.split("=");
-			return [BigInt(id ?? ""), BigInt(value ?? "")] as [bigint, bigint];
-		}),
-	);
-}
 
 const healthServer = Bun.serve({
 	hostname: "127.0.0.1",

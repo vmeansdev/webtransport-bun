@@ -3,8 +3,12 @@
  * machine, not a Playwright build of its engine.
  *
  * The browser is opened on a local page that runs the same checks as
- * tests-wasm/wasm-server.spec.ts and posts the results back. No WebDriver:
- * `safaridriver` needs "Allow Remote Automation", a system setting, while
+ * tests-wasm/wasm-server.spec.ts and posts the results back, plus two checks
+ * the spec cannot make: the server opens 150 uni streams and pushes 24 MiB,
+ * both past what Safari announces (100 streams, 8 MiB). The browser must
+ * still receive all of it with the session intact, which shows that the
+ * server may exceed the announced limits and that flow control interoperates
+ * in both directions. No WebDriver: `safaridriver` needs "Allow Remote Automation", a system setting, while
  * `open -a Safari` needs nothing. Firefox runs headless on a throwaway
  * profile, so a Firefox the user has open is left alone.
  *
@@ -22,7 +26,9 @@ const HEALTH_URL = "http://127.0.0.1:4436";
 const QUIC_URL = "https://127.0.0.1:4435";
 const PAGE_PORT = 4437;
 const SERVER_START_MS = 30_000;
-const RESULT_MS = process.env.WT_INTEROP_PROBES === "1" ? 240_000 : 60_000;
+// Eight checks, each bounded to 60 s in the page; they normally finish in well
+// under a minute, so this only has to outlast a slow run, not the sum of bounds.
+const RESULT_MS = 180_000;
 const RESET_CODE = 211;
 
 type Outcome = { ok: boolean; got: unknown };
@@ -38,7 +44,6 @@ async function runInPage(
 	hashBase64: string,
 	resetCode: number,
 	resetCodeMayBeZero: boolean,
-	runProbes: boolean,
 ): Promise<Report> {
 	const bounded = <T>(
 		promise: PromiseLike<T>,
@@ -207,13 +212,13 @@ async function runInPage(
 				got,
 			};
 		},
-	};
 
-	// Probes are measurements, not checks: how the browser treats a server that
-	// goes past the stream and data limits the browser announced (100 streams,
-	// 8 MiB for Safari). Run only when asked for.
-	const probes: Record<string, () => Promise<Outcome>> = {
-		async probeServerUniBurst() {
+		// The server may go past the limits Safari announces (100 streams, 8 MiB)
+		// without the session being torn down, and credit flows both ways: the
+		// browser's reads release the server's QUIC credit, the server's grants
+		// let the browser keep receiving. Neither check is an echo; the client
+		// only counts what arrives.
+		async serverUniBurst() {
 			const want = 150;
 			const wt = await connect("uni burst");
 			const incoming = wt.incomingUnidirectionalStreams.getReader();
@@ -247,7 +252,7 @@ async function runInPage(
 			wt.close();
 			return { ok: got === want, got: { got, want, note } };
 		},
-		async probeServerPush() {
+		async serverPush() {
 			const want = 24 * 1024 * 1024;
 			const wt = await connect("push");
 			const incoming = wt.incomingUnidirectionalStreams.getReader();
@@ -281,7 +286,6 @@ async function runInPage(
 		checks: {},
 	};
 	if (!report.hasWebTransport) return report;
-	if (runProbes) Object.assign(checks, probes);
 	for (const [name, check] of Object.entries(checks)) {
 		try {
 			// Bounded as a whole too, so one stalled step cannot hold the report.
@@ -304,6 +308,8 @@ const EXPECTED_CHECKS = [
 	"reconnects",
 	"serverClose",
 	"streamReset",
+	"serverUniBurst",
+	"serverPush",
 ];
 
 const browser = process.argv[2];
@@ -401,7 +407,7 @@ try {
 	const html = `<!doctype html><meta charset="utf-8"><title>${browser} wasm interop</title>
 <pre id="out">running</pre>
 <script>
-(${runInPage.toString()})(${JSON.stringify(QUIC_URL)}, ${JSON.stringify(hashBase64)}, ${RESET_CODE}, ${browser === "safari"}, ${process.env.WT_INTEROP_PROBES === "1"})
+(${runInPage.toString()})(${JSON.stringify(QUIC_URL)}, ${JSON.stringify(hashBase64)}, ${RESET_CODE}, ${browser === "safari"})
 	.catch((e) => ({ userAgent: navigator.userAgent, hasWebTransport: false, checks: {}, error: String(e) }))
 	.then((report) => {
 		document.getElementById("out").textContent = JSON.stringify(report, null, 1);
@@ -451,12 +457,6 @@ try {
 		if (!ok) failed += 1;
 		console.log(
 			`  ${ok ? "PASS" : "FAIL"} ${name} ${JSON.stringify(outcome?.got ?? "not run")}`,
-		);
-	}
-	for (const [name, outcome] of Object.entries(report.checks)) {
-		if (EXPECTED_CHECKS.includes(name)) continue;
-		console.log(
-			`  INFO ${name} ok=${outcome.ok} ${JSON.stringify(outcome.got)}`,
 		);
 	}
 	console.log(
