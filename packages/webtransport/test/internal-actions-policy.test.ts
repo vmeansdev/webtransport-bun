@@ -354,30 +354,36 @@ describe("GitHub Actions release policy", () => {
 		);
 	});
 
-	it("runs the WASM interop checks in the installed Safari on macOS", () => {
+	it("runs the WASM interop checks in the installed Safari and Firefox on macOS", () => {
 		const job = TEST_WORKFLOW.slice(
-			TEST_WORKFLOW.indexOf("\n  wasm-safari:"),
+			TEST_WORKFLOW.indexOf("\n  wasm-installed-browsers:"),
 			TEST_WORKFLOW.indexOf("\n  wasm-i686:"),
 		);
 		expect(job).toContain("needs: [wasm]");
 		expect(job).toContain("runs-on: macos-latest");
+		expect(job).toContain("browser: [safari, firefox]");
+		expect(job).toContain("fail-fast: false");
 		expect(job).toContain("name: wasm-pkg");
-		expect(job).toContain("bun run test:wasm-server:safari");
+		expect(job).toContain('bun run "test:wasm-server:$BROWSER"');
 		const interopPackage = JSON.parse(
 			readFileSync(
 				join(PROJECT_ROOT, "tools", "interop", "package.json"),
 				"utf8",
 			),
 		) as { scripts?: Record<string, string> };
-		expect(interopPackage.scripts?.["test:wasm-server:safari"]).toBe(
-			"bun run safari-wasm.ts",
-		);
+		for (const browser of ["safari", "firefox"]) {
+			expect(interopPackage.scripts?.[`test:wasm-server:${browser}`]).toBe(
+				`bun run installed-browser-wasm.ts ${browser}`,
+			);
+		}
 		const runner = readFileSync(
-			join(PROJECT_ROOT, "tools", "interop", "safari-wasm.ts"),
+			join(PROJECT_ROOT, "tools", "interop", "installed-browser-wasm.ts"),
 			"utf8",
 		);
-		// The real browser, opened without WebDriver, with every wait bounded.
-		expect(runner).toContain('["open", "-a", "Safari"');
+		// The real browsers, opened without WebDriver, with every wait bounded,
+		// and Firefox on a throwaway profile.
+		expect(runner).toContain('["open", "-a", "Safari", url]');
+		expect(runner).toContain('"-profile"');
 		expect(runner).toContain("Bun.sleep(RESULT_MS)");
 	});
 

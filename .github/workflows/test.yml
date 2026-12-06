@@ -216,14 +216,19 @@ jobs:
           bun run playwright install webkit
           WASM_INTEROP_BROWSER=webkit bun run playwright test -c playwright.wasm.config.ts
         timeout-minutes: 8
-  wasm-safari:
-    # The installed Safari itself, not Playwright's WebKit build: a script opens
-    # Safari on a local page that runs the checks and posts the results back.
-    # Its own job so a runner without a usable Safari fails here alone.
-    name: WASM backend + Safari interop (macOS)
+  wasm-installed-browsers:
+    # The Safari and Firefox installed on the runner, not Playwright's builds of
+    # their engines: a script opens the browser on a local page that runs the
+    # checks and posts the results back. One job per browser, so a runner
+    # without a usable one fails that job alone.
+    name: WASM backend + installed ${{ matrix.browser }} interop (macOS)
     needs: [wasm]
     runs-on: macos-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [safari, firefox]
     permissions:
       contents: read
     env:
@@ -241,12 +246,15 @@ jobs:
         with:
           name: wasm-pkg
           path: crates/wasm/pkg
-      - name: Interop (Safari native client -> wasm server)
+      - name: Interop (installed ${{ matrix.browser }} -> wasm server)
+        env:
+          BROWSER: ${{ matrix.browser }}
         run: |
-          defaults read /Applications/Safari.app/Contents/Info CFBundleShortVersionString
+          if [ "$BROWSER" = safari ]; then app=Safari; else app=Firefox; fi
+          defaults read "/Applications/$app.app/Contents/Info" CFBundleShortVersionString
           cd tools/interop
           bun install --frozen-lockfile
-          bun run test:wasm-server:safari
+          bun run "test:wasm-server:$BROWSER"
         timeout-minutes: 5
   wasm-i686:
     # The WASM crate's parser code runs on a 32-bit usize in the browser, so run

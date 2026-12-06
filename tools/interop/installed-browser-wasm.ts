@@ -1,14 +1,22 @@
 /**
- * Real Safari -> wasm server interop (macOS only).
+ * Installed browser -> wasm server interop: the Safari or Firefox on this
+ * machine, not a Playwright build of its engine.
  *
- * Playwright's WebKit build is Safari's engine, not Safari. This opens the
- * installed Safari on a local page that runs the same checks as
+ * The browser is opened on a local page that runs the same checks as
  * tests-wasm/wasm-server.spec.ts and posts the results back. No WebDriver:
  * `safaridriver` needs "Allow Remote Automation", a system setting, while
- * `open -a Safari` needs nothing.
+ * `open -a Safari` needs nothing. Firefox runs headless on a throwaway
+ * profile, so a Firefox the user has open is left alone.
  *
- * Usage: bun run safari-wasm.ts   (after `bun run build:wasm` at the repo root)
+ * Usage: bun run installed-browser-wasm.ts safari|firefox
+ *        (after `bun run build:wasm` at the repo root)
+ *        FIREFOX_BIN overrides the Firefox binary.
  */
+
+import { existsSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const HEALTH_URL = "http://127.0.0.1:4436";
 const QUIC_URL = "https://127.0.0.1:4435";
@@ -24,11 +32,12 @@ type Report = {
 	checks: Record<string, Outcome>;
 };
 
-/** Runs in Safari. Kept dependency-free: it is serialized into the page. */
+/** Runs in the browser. Kept dependency-free: it is serialized into the page. */
 async function runInPage(
 	quicUrl: string,
 	hashBase64: string,
 	resetCode: number,
+	resetCodeMayBeZero: boolean,
 ): Promise<Report> {
 	const bounded = <T>(
 		promise: PromiseLike<T>,
@@ -54,7 +63,7 @@ async function runInPage(
 		await bounded(wt.ready, `${label} ready`);
 		return wt;
 	};
-	// Safari offers only createWritable(); older engines only `writable`.
+	// Safari offers only createWritable(); Firefox still has `writable`.
 	const datagramWriter = (wt: WebTransport) =>
 		(
 			wt.datagrams.writable ??
@@ -171,7 +180,8 @@ async function runInPage(
 			return {
 				ok:
 					got.errorName === "WebTransportError" &&
-					(got.streamErrorCode === 0 || got.streamErrorCode === resetCode),
+					(got.streamErrorCode === resetCode ||
+						(resetCodeMayBeZero && got.streamErrorCode === 0)),
 				got,
 			};
 		},
@@ -206,9 +216,64 @@ const EXPECTED_CHECKS = [
 	"streamReset",
 ];
 
-if (process.platform !== "darwin") {
-	console.error("safari-wasm: Safari only exists on macOS");
+const browser = process.argv[2];
+if (browser !== "safari" && browser !== "firefox") {
+	console.error("usage: bun run installed-browser-wasm.ts safari|firefox");
+	process.exit(2);
+}
+const tag = `${browser}-wasm`;
+const firefoxBin =
+	process.env.FIREFOX_BIN ?? "/Applications/Firefox.app/Contents/MacOS/firefox";
+if (browser === "safari" && process.platform !== "darwin") {
+	console.error(`${tag}: Safari only exists on macOS`);
 	process.exit(1);
+}
+if (browser === "firefox" && !existsSync(firefoxBin)) {
+	console.error(`${tag}: no Firefox at ${firefoxBin} (set FIREFOX_BIN)`);
+	process.exit(1);
+}
+
+/** Opens `url` in the browser; the returned function closes what it started. */
+async function openBrowser(url: string): Promise<() => Promise<void>> {
+	if (browser === "safari") {
+		const opened = Bun.spawn(["open", "-a", "Safari", url], {
+			stdout: "inherit",
+			stderr: "inherit",
+		});
+		if ((await opened.exited) !== 0) throw new Error("could not open Safari");
+		// The tab stays: closing it would need an automation permission.
+		return async () => {};
+	}
+	const profile = await mkdtemp(join(tmpdir(), "wt-firefox-profile-"));
+	// A first run otherwise opens welcome pages and asks to be the default.
+	await writeFile(
+		join(profile, "user.js"),
+		[
+			'user_pref("browser.shell.checkDefaultBrowser", false);',
+			'user_pref("browser.aboutwelcome.enabled", false);',
+			'user_pref("datareporting.policy.dataSubmissionEnabled", false);',
+			'user_pref("toolkit.telemetry.reportingpolicy.firstRun", false);',
+			'user_pref("app.update.enabled", false);',
+			"",
+		].join("\n"),
+	);
+	const firefox = Bun.spawn(
+		[
+			firefoxBin,
+			"-headless",
+			"-no-remote",
+			"-new-instance",
+			"-profile",
+			profile,
+			url,
+		],
+		{ stdout: "ignore", stderr: "ignore" },
+	);
+	return async () => {
+		firefox.kill();
+		await Promise.race([firefox.exited, Bun.sleep(5_000)]);
+		await rm(profile, { recursive: true, force: true });
+	};
 }
 
 const server = Bun.spawn(["bun", "run", "wasm-server.ts"], {
@@ -220,6 +285,7 @@ const server = Bun.spawn(["bun", "run", "wasm-server.ts"], {
 
 let exitCode = 1;
 let page: ReturnType<typeof Bun.serve> | undefined;
+let closeBrowser: () => Promise<void> = async () => {};
 try {
 	let hashBase64: string | undefined;
 	const startDeadline = Date.now() + SERVER_START_MS;
@@ -242,10 +308,10 @@ try {
 	}
 	if (!hashBase64) throw new Error("wasm server did not report a cert hash");
 
-	const html = `<!doctype html><meta charset="utf-8"><title>Safari wasm interop</title>
+	const html = `<!doctype html><meta charset="utf-8"><title>${browser} wasm interop</title>
 <pre id="out">running</pre>
 <script>
-(${runInPage.toString()})(${JSON.stringify(QUIC_URL)}, ${JSON.stringify(hashBase64)}, ${RESET_CODE})
+(${runInPage.toString()})(${JSON.stringify(QUIC_URL)}, ${JSON.stringify(hashBase64)}, ${RESET_CODE}, ${browser === "safari"})
 	.catch((e) => ({ userAgent: navigator.userAgent, hasWebTransport: false, checks: {}, error: String(e) }))
 	.then((report) => {
 		document.getElementById("out").textContent = JSON.stringify(report, null, 1);
@@ -271,22 +337,22 @@ try {
 		},
 	});
 
-	const opened = Bun.spawn(
-		["open", "-a", "Safari", `http://127.0.0.1:${PAGE_PORT}/`],
-		{ stdout: "inherit", stderr: "inherit" },
-	);
-	if ((await opened.exited) !== 0) throw new Error("could not open Safari");
+	closeBrowser = await openBrowser(`http://127.0.0.1:${PAGE_PORT}/`);
 
 	const report = await Promise.race([
 		delivered,
 		Bun.sleep(RESULT_MS).then(() => {
-			throw new Error(`Safari posted no result within ${RESULT_MS} ms`);
+			throw new Error(`${browser} posted no result within ${RESULT_MS} ms`);
 		}),
 	]);
 
-	console.log(`safari-wasm: ${report.userAgent}`);
+	console.log(`${tag}: ${report.userAgent}`);
 	if (!report.hasWebTransport) {
-		throw new Error("this Safari has no WebTransport (needs Safari 26.4+)");
+		throw new Error(
+			browser === "safari"
+				? "this Safari has no WebTransport (needs Safari 26.4+)"
+				: "this Firefox has no WebTransport",
+		);
 	}
 	let failed = 0;
 	for (const name of EXPECTED_CHECKS) {
@@ -298,12 +364,13 @@ try {
 		);
 	}
 	console.log(
-		`safari-wasm: ${EXPECTED_CHECKS.length - failed} passed, ${failed} failed`,
+		`${tag}: ${EXPECTED_CHECKS.length - failed} passed, ${failed} failed`,
 	);
 	exitCode = failed === 0 ? 0 : 1;
 } catch (e) {
-	console.error(`safari-wasm: ${(e as Error).message}`);
+	console.error(`${tag}: ${(e as Error).message}`);
 } finally {
+	await closeBrowser();
 	page?.stop(true);
 	server.kill();
 }
