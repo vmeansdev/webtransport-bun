@@ -104,16 +104,6 @@ pub fn encode_control_preamble(max_sessions: u64) -> Vec<u8> {
 /// Encode control preamble with explicit QPACK SETTINGS (use
 /// [`QpackLocalSettings::disabled`] for zero-capacity compat).
 pub fn encode_control_preamble_with(max_sessions: u64, qpack: &QpackLocalSettings) -> Vec<u8> {
-    encode_control_preamble_with_extra(max_sessions, qpack, &[])
-}
-
-/// Like [`encode_control_preamble_with`], appending `extra` (id, value) pairs
-/// after the standard SETTINGS.
-pub fn encode_control_preamble_with_extra(
-    max_sessions: u64,
-    qpack: &QpackLocalSettings,
-    extra: &[(u64, u64)],
-) -> Vec<u8> {
     let mut payload = Vec::new();
     let pairs = [
         (setting::QPACK_MAX_TABLE_CAPACITY, qpack.max_table_capacity),
@@ -127,9 +117,9 @@ pub fn encode_control_preamble_with_extra(
         (setting::ENABLE_WEBTRANSPORT, 1),
         (setting::WEBTRANSPORT_MAX_SESSIONS, max_sessions),
     ];
-    for (id, val) in pairs.iter().chain(extra) {
-        varint::encode(*id, &mut payload);
-        varint::encode(*val, &mut payload);
+    for (id, val) in pairs {
+        varint::encode(id, &mut payload);
+        varint::encode(val, &mut payload);
     }
     let mut out = Vec::new();
     varint::encode(stream_type::CONTROL, &mut out);
@@ -137,6 +127,39 @@ pub fn encode_control_preamble_with_extra(
     varint::encode(payload.len() as u64, &mut out);
     out.extend_from_slice(&payload);
     out
+}
+
+/// Test-only: append `extra` (id, value) pairs to the SETTINGS frame of a
+/// control preamble produced by [`encode_control_preamble_with`].
+#[cfg(test)]
+pub fn append_settings(preamble: Vec<u8>, extra: &[(u64, u64)]) -> Vec<u8> {
+    if extra.is_empty() {
+        return preamble;
+    }
+    let (stream_type, n0) = varint::decode(&preamble).unwrap();
+    let (frame_type, n1) = varint::decode(&preamble[n0..]).unwrap();
+    let (_, n2) = varint::decode(&preamble[n0 + n1..]).unwrap();
+    let mut payload = preamble[n0 + n1 + n2..].to_vec();
+    for (id, val) in extra {
+        varint::encode(*id, &mut payload);
+        varint::encode(*val, &mut payload);
+    }
+    let mut out = Vec::new();
+    varint::encode(stream_type, &mut out);
+    varint::encode(frame_type, &mut out);
+    varint::encode(payload.len() as u64, &mut out);
+    out.extend_from_slice(&payload);
+    out
+}
+
+/// Test-only: [`encode_control_preamble_with`] with `extra` pairs appended.
+#[cfg(test)]
+pub fn encode_control_preamble_with_extra(
+    max_sessions: u64,
+    qpack: &QpackLocalSettings,
+    extra: &[(u64, u64)],
+) -> Vec<u8> {
+    append_settings(encode_control_preamble_with(max_sessions, qpack), extra)
 }
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -157,9 +180,6 @@ pub struct PeerSettings {
     pub qpack_max_table_capacity: u64,
     /// Peer's SETTINGS_QPACK_BLOCKED_STREAMS (0 if absent).
     pub qpack_blocked_streams: u64,
-    /// Every (id, value) pair in the order received, at most
-    /// [`MAX_RAW_SETTINGS`].
-    pub raw: Vec<(u64, u64)>,
 }
 
 impl PeerSettings {
@@ -169,9 +189,6 @@ impl PeerSettings {
     }
 }
 
-/// Cap on [`PeerSettings::raw`] entries.
-pub const MAX_RAW_SETTINGS: usize = 64;
-
 /// Parse a SETTINGS frame payload (after type+length already stripped).
 pub fn parse_settings(mut payload: &[u8]) -> Option<PeerSettings> {
     let mut s = PeerSettings::default();
@@ -180,9 +197,6 @@ pub fn parse_settings(mut payload: &[u8]) -> Option<PeerSettings> {
         payload = &payload[n1..];
         let (val, n2) = varint::decode(payload)?;
         payload = &payload[n2..];
-        if s.raw.len() < MAX_RAW_SETTINGS {
-            s.raw.push((id, val));
-        }
         match id {
             setting::ENABLE_WEBTRANSPORT => s.webtransport = val == 1,
             setting::H3_DATAGRAM => s.h3_datagram = val == 1,
@@ -1669,7 +1683,6 @@ mod tests {
         assert_eq!(s.qpack_max_table_capacity, 16383);
         assert_eq!(s.qpack_blocked_streams, 100);
         assert!(s.h3_datagram);
-        assert_eq!(s.raw.len(), 9);
     }
 
     #[test]
@@ -1706,57 +1719,23 @@ mod tests {
     }
 
     #[test]
-    fn parse_settings_records_raw_pairs_in_order_and_caps_them() {
-        let mut payload = Vec::new();
-        for (id, val) in [
-            (0x99u64, 7u64),
-            (setting::ENABLE_WEBTRANSPORT, 1),
-            (0x5, 1 << 60),
-        ] {
-            varint::encode(id, &mut payload);
-            varint::encode(val, &mut payload);
-        }
-        let s = parse_settings(&payload).unwrap();
-        assert_eq!(
-            s.raw,
-            vec![(0x99, 7), (setting::ENABLE_WEBTRANSPORT, 1), (0x5, 1 << 60)]
-        );
-        assert!(s.webtransport);
-
-        let mut many = Vec::new();
-        for i in 0..(MAX_RAW_SETTINGS as u64 + 10) {
-            varint::encode(0x100 + i, &mut many);
-            varint::encode(i, &mut many);
-        }
-        let s = parse_settings(&many).unwrap();
-        assert_eq!(s.raw.len(), MAX_RAW_SETTINGS);
-        assert_eq!(s.raw[MAX_RAW_SETTINGS - 1], (0x100 + 63, 63));
-    }
-
-    #[test]
     fn extra_settings_are_appended_and_round_trip() {
         let qpack = QpackLocalSettings::disabled();
         let extra = [
             (setting::WT_INITIAL_MAX_STREAMS_UNI, 1u64 << 60),
-            (setting::WT_INITIAL_MAX_STREAMS_BIDI, 1 << 60),
+            (setting::WT_INITIAL_MAX_STREAMS_BIDI, 1 << 59),
             (setting::WT_INITIAL_MAX_DATA, (1 << 62) - 1),
         ];
         let buf = encode_control_preamble_with_extra(2, &qpack, &extra);
         let s = parse_settings(settings_payload(&buf)).unwrap();
-        assert_eq!(&s.raw[s.raw.len() - 3..], &extra);
         assert_eq!(s.max_sessions, 2);
+        assert_eq!(s.wt_initial_max_streams_uni, 1 << 60);
+        assert_eq!(s.wt_initial_max_streams_bidi, 1 << 59);
+        assert_eq!(s.wt_initial_max_data, (1 << 62) - 1);
         let plain =
             parse_settings(settings_payload(&encode_control_preamble_with(2, &qpack))).unwrap();
-        assert_eq!(plain.raw.len() + 3, s.raw.len());
-    }
-
-    #[test]
-    fn empty_extra_is_byte_identical_to_the_plain_encoder() {
-        let qpack = QpackLocalSettings::default();
-        assert_eq!(
-            encode_control_preamble_with_extra(5, &qpack, &[]),
-            encode_control_preamble_with(5, &qpack)
-        );
+        assert_eq!(plain.wt_initial_max_data, 0);
+        assert_eq!(plain.max_sessions, 2);
     }
 
     #[test]

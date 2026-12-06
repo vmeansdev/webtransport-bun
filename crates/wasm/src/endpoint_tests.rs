@@ -5030,50 +5030,46 @@ fn establish_pair_with(
     (server, client, cid)
 }
 
-fn flow_setting_ids() -> [u64; 3] {
-    [
-        h3::setting::WT_INITIAL_MAX_STREAMS_UNI,
-        h3::setting::WT_INITIAL_MAX_STREAMS_BIDI,
-        h3::setting::WT_INITIAL_MAX_DATA,
-    ]
+fn peer_settings_of(ep: &WtEndpoint) -> &h3::PeerSettings {
+    ep.sessions
+        .values()
+        .next()
+        .unwrap()
+        .peer_settings
+        .as_ref()
+        .expect("peer SETTINGS received")
 }
 
 #[test]
-fn peer_settings_raw_reports_max_sessions_and_no_flow_limits_by_default() {
-    let (server, client, cid) = establish_pair(2);
-    let seen_by_client = client
-        .peer_settings_raw(cid)
-        .expect("client sees server settings");
-    assert!(seen_by_client.contains(&(h3::setting::WEBTRANSPORT_MAX_SESSIONS, 2)));
-    let server_conn = *server.id_to_handle.keys().next().unwrap();
-    let seen_by_server = server
-        .peer_settings_raw(server_conn)
-        .expect("server sees client settings");
-    assert!(seen_by_server.contains(&(h3::setting::WEBTRANSPORT_MAX_SESSIONS, 2)));
-    for pairs in [&seen_by_client, &seen_by_server] {
-        assert!(pairs.iter().all(|(id, _)| !flow_setting_ids().contains(id)));
+fn each_side_sees_the_peers_max_sessions_and_no_flow_limits_by_default() {
+    let (server, client, _cid) = establish_pair(2);
+    for peer in [peer_settings_of(&client), peer_settings_of(&server)] {
+        assert_eq!(peer.max_sessions, 2);
+        assert_eq!(
+            (
+                peer.wt_initial_max_streams_uni,
+                peer.wt_initial_max_streams_bidi,
+                peer.wt_initial_max_data
+            ),
+            (0, 0, 0)
+        );
     }
-    assert_eq!(client.peer_settings_raw(cid + 1000), None);
 }
 
 #[test]
-fn debug_switch_advertises_the_three_flow_limits() {
-    let (_server, client, cid) = establish_pair_with(2, |server, _| {
-        server.set_debug_extra_settings(vec![
+fn extra_settings_reach_the_peer() {
+    let (_server, client, _cid) = establish_pair_with(2, |server, _| {
+        server.set_test_extra_settings(vec![
             (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 1u64 << 60),
-            (h3::setting::WT_INITIAL_MAX_STREAMS_BIDI, 1u64 << 60),
+            (h3::setting::WT_INITIAL_MAX_STREAMS_BIDI, 1u64 << 59),
             (h3::setting::WT_INITIAL_MAX_DATA, (1u64 << 62) - 1),
         ]);
     });
-    let pairs = client.peer_settings_raw(cid).unwrap();
-    for (id, val) in [
-        (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 1u64 << 60),
-        (h3::setting::WT_INITIAL_MAX_STREAMS_BIDI, 1u64 << 60),
-        (h3::setting::WT_INITIAL_MAX_DATA, (1u64 << 62) - 1),
-    ] {
-        assert!(pairs.contains(&(id, val)), "missing {id:#x}");
-    }
-    assert!(pairs.contains(&(h3::setting::WEBTRANSPORT_MAX_SESSIONS, 2)));
+    let peer = peer_settings_of(&client);
+    assert_eq!(peer.wt_initial_max_streams_uni, 1 << 60);
+    assert_eq!(peer.wt_initial_max_streams_bidi, 1 << 59);
+    assert_eq!(peer.wt_initial_max_data, (1 << 62) - 1);
+    assert_eq!(peer.max_sessions, 2);
 }
 
 #[test]
@@ -8005,49 +8001,50 @@ mod session_lifecycle {
     const CAP_MAX_STREAMS_BIDI: u64 = 0x190B_4D3F;
     const CAP_MAX_STREAMS_UNI: u64 = 0x190B_4D40;
 
-    fn grants(sid: u64) -> Vec<(u64, u64, u64)> {
-        vec![
-            (sid, CAP_MAX_STREAMS_BIDI, 1 << 60),
-            (sid, CAP_MAX_STREAMS_UNI, 1 << 60),
-            (sid, CAP_MAX_DATA, (1 << 62) - 1),
-        ]
+    /// What a peer that granted everything leaves in a session's send flow.
+    const GRANTED: (Option<u64>, Option<u64>, Option<u64>) =
+        (Some(1 << 60), Some(1 << 60), Some((1 << 62) - 1));
+
+    fn limits(flow: &crate::flow_control::SendFlow) -> (Option<u64>, Option<u64>, Option<u64>) {
+        (
+            flow.streams_bidi_limit(),
+            flow.streams_uni_limit(),
+            flow.data_limit(),
+        )
     }
 
     #[test]
     fn every_established_session_gets_three_grant_capsules_from_each_side() {
         let (mut server, mut client, cid) = establish_pair(2);
-        let sconn = only_conn(&server);
         pump(&mut client, &mut server, 40);
         let primary = primary_id(&client);
-        assert_eq!(client.debug_take_skipped_capsules(cid), grants(primary));
-        assert_eq!(server.debug_take_skipped_capsules(sconn), grants(primary));
+        assert_eq!(limits(flow_of(&client, primary)), GRANTED);
+        assert_eq!(limits(flow_of(&server, primary)), GRANTED);
 
         let (sid, _) = open_session(&mut client, &mut server, cid);
         pump(&mut client, &mut server, 40);
-        assert_eq!(client.debug_take_skipped_capsules(cid), grants(sid));
-        assert_eq!(server.debug_take_skipped_capsules(sconn), grants(sid));
+        assert_eq!(limits(flow_of(&client, sid)), GRANTED);
+        assert_eq!(limits(flow_of(&server, sid)), GRANTED);
     }
 
     #[test]
     fn a_single_session_endpoint_writes_no_flow_capsule() {
-        let (mut server, mut client, cid) = establish_pair(1);
-        let sconn = only_conn(&server);
+        let (mut server, mut client, _cid) = establish_pair(1);
         pump(&mut client, &mut server, 40);
-        assert!(client.debug_take_skipped_capsules(cid).is_empty());
-        assert!(server.debug_take_skipped_capsules(sconn).is_empty());
+        let primary = primary_id(&client);
+        assert_eq!(limits(flow_of(&client, primary)), (None, None, None));
+        assert_eq!(limits(flow_of(&server, primary)), (None, None, None));
     }
 
     #[test]
     fn the_servers_grants_follow_its_2xx_and_break_nothing() {
-        let (mut server, mut client, cid) = establish_pair(2);
+        let (mut server, mut client, _cid) = establish_pair(2);
         let sconn = only_conn(&server);
         pump(&mut client, &mut server, 40);
-        // The client drops a DATA frame that arrives before the 2xx, so seeing
-        // the three grants proves they were written after the response headers.
-        assert_eq!(
-            client.debug_take_skipped_capsules(cid),
-            grants(primary_id(&client))
-        );
+        // The client drops a DATA frame that arrives before the 2xx, so its
+        // flow record holding the three grants proves they were written after
+        // the response headers.
+        assert_eq!(limits(flow_of(&client, primary_id(&client))), GRANTED);
         let cev = drain(&mut client);
         assert!(client.sessions.values().next().unwrap().established);
         assert!(!cev.iter().any(|ev| matches!(
@@ -8177,7 +8174,7 @@ mod session_lifecycle {
             // One session locally: the client grants nothing that would raise
             // the limits under test.
             client.set_wt_max_sessions(1);
-            client.set_debug_extra_settings(multi_session_settings());
+            client.set_test_extra_settings(multi_session_settings());
         });
         let flow = server
             .sessions
@@ -8202,7 +8199,7 @@ mod session_lifecycle {
     fn the_draft_07_codepoint_alone_never_counts_as_multi_session() {
         // An older build of this engine sends 0xc671706a = 2 and never grants.
         let (server, _client, _cid) = establish_pair_with(2, |_, client| {
-            client.set_debug_extra_settings(vec![
+            client.set_test_extra_settings(vec![
                 (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 3),
                 (h3::setting::WT_INITIAL_MAX_DATA, 1000),
             ]);
@@ -8223,8 +8220,8 @@ mod session_lifecycle {
     #[test]
     fn a_single_session_local_endpoint_never_limits_itself_by_settings() {
         let (server, _client, _cid) = establish_pair_with(1, |server, client| {
-            server.set_debug_extra_settings(Vec::new());
-            client.set_debug_extra_settings(multi_session_settings());
+            server.set_test_extra_settings(Vec::new());
+            client.set_test_extra_settings(multi_session_settings());
         });
         let flow = server
             .sessions
@@ -8264,11 +8261,11 @@ mod session_lifecycle {
         kind: u64,
         value: u64,
     ) {
-        assert!(client.debug_send_session_capsule(cid, session, kind, value));
+        assert!(client.send_test_session_capsule(cid, session, kind, value));
         pump(client, server, 40);
     }
 
-    fn server_flow(server: &WtEndpoint, session: u64) -> &crate::flow_control::SendFlow {
+    fn flow_of(server: &WtEndpoint, session: u64) -> &crate::flow_control::SendFlow {
         let s = server.sessions.values().next().unwrap();
         &s.flow[&s.resolve_wt_session(session).unwrap()]
     }
@@ -8295,7 +8292,7 @@ mod session_lifecycle {
         assert_eq!(server.next_stream, next);
         assert_eq!(server.stream_index.len(), indexed);
         assert_eq!(server.stream_reservations.len(), reservations);
-        assert_eq!(server_flow(&server, sid).uni_opened(), 4);
+        assert_eq!(flow_of(&server, sid).uni_opened(), 4);
 
         // Bidi has no limit yet (the Safari 26 case) and still opens and writes.
         let bidi = server.open_stream(sconn, sid, true);
@@ -8335,14 +8332,14 @@ mod session_lifecycle {
         );
         assert_eq!(server.stream_write(a, b"x"), 0);
         assert_eq!(server.take_last_error().as_deref(), Some(WRITE_BLOCKED));
-        assert_eq!(server_flow(&server, sid).written(), 10);
+        assert_eq!(flow_of(&server, sid).written(), 10);
 
         // A new stream's header goes out at zero credit and is not counted.
         let b = server.open_stream(sconn, sid, false) as u32;
         assert!(b > 0);
         assert_eq!(server.stream_write(b, b"x"), 0);
         assert_eq!(server.stream_write(b, b""), 0);
-        assert_eq!(server_flow(&server, sid).written(), 10);
+        assert_eq!(flow_of(&server, sid).written(), 10);
 
         peer_capsule(&mut client, &mut server, cid, sid, CAP_MAX_DATA, 25);
         assert_eq!(
@@ -8351,7 +8348,7 @@ mod session_lifecycle {
             "credit is per session"
         );
         assert_eq!(server.stream_write(a, b"x"), 0);
-        assert_eq!(server_flow(&server, sid).written(), 25);
+        assert_eq!(flow_of(&server, sid).written(), 25);
     }
 
     #[test]
@@ -8482,7 +8479,7 @@ mod session_lifecycle {
         ] {
             peer_capsule(&mut client, &mut server, cid, sid, kind, value);
         }
-        let flow = server_flow(&server, sid);
+        let flow = flow_of(&server, sid);
         assert_eq!(
             (
                 flow.streams_bidi_limit(),
@@ -8499,7 +8496,7 @@ mod session_lifecycle {
     fn a_true_multi_session_peer_starts_us_at_its_initial_limits() {
         let (mut server, _client, _cid) = establish_pair_with(2, |_, client| {
             client.set_wt_max_sessions(1);
-            client.set_debug_extra_settings(multi_session_settings());
+            client.set_test_extra_settings(multi_session_settings());
         });
         let sconn = only_conn(&server);
         let sid = primary_id(&server);
@@ -8519,7 +8516,7 @@ mod session_lifecycle {
     fn a_peer_with_only_the_draft_07_codepoint_does_not_limit_us() {
         let (mut server, _client, _cid) = establish_pair_with(2, |_, client| {
             client.set_wt_max_sessions(1);
-            client.set_debug_extra_settings(vec![
+            client.set_test_extra_settings(vec![
                 (h3::setting::WT_INITIAL_MAX_STREAMS_UNI, 1),
                 (h3::setting::WT_INITIAL_MAX_DATA, 10),
             ]);
@@ -8545,7 +8542,7 @@ mod session_lifecycle {
     fn a_per_stream_capsule_ends_the_session_for_a_true_multi_session_peer() {
         let (mut server, mut client, cid) = establish_pair_with(2, |_, client| {
             client.set_wt_max_sessions(1);
-            client.set_debug_extra_settings(multi_session_settings());
+            client.set_test_extra_settings(multi_session_settings());
         });
         let sid = primary_id(&server);
         drain(&mut server);

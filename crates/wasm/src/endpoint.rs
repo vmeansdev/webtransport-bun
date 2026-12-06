@@ -335,8 +335,9 @@ pub struct WtEndpoint {
     /// `1..=WT_MAX_SESSIONS_HARD_CAP`. Independent of governor `maxSessions`
     /// (global concurrent admission).
     wt_max_sessions: u64,
-    // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
-    debug_extra_settings: Vec<(u64, u64)>,
+    /// Test-only: extra (id, value) pairs appended to our SETTINGS.
+    #[cfg(test)]
+    test_extra_settings: Vec<(u64, u64)>,
     /// Opt-in QUIC TLS 1.3 early data (0-RTT). When true, client/server rustls
     /// configs accept/offer early data with an [`InMemoryTicketStore`].
     enable_0rtt: bool,
@@ -1323,7 +1324,8 @@ impl WtEndpoint {
             handshake_timeout_ms,
             idle_timeout_ms,
             wt_max_sessions: WT_MAX_SESSIONS_DEFAULT,
-            debug_extra_settings: Vec::new(),
+            #[cfg(test)]
+            test_extra_settings: Vec::new(),
             enable_0rtt,
             ticket_store,
             nst_flush_remaining: HashMap::new(),
@@ -1411,36 +1413,17 @@ impl WtEndpoint {
         self.wt_max_sessions = clamp_wt_max_sessions(max_sessions);
     }
 
-    // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
-    /// Extra (id, value) pairs appended to our SETTINGS. Must be set before
-    /// the connection is made.
-    pub fn set_debug_extra_settings(&mut self, pairs: Vec<(u64, u64)>) {
-        self.debug_extra_settings = pairs;
+    /// Test-only: extra (id, value) pairs appended to our SETTINGS. Must be
+    /// set before the connection is made.
+    #[cfg(test)]
+    pub fn set_test_extra_settings(&mut self, pairs: Vec<(u64, u64)>) {
+        self.test_extra_settings = pairs;
     }
 
-    // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
-    /// Unknown capsules seen on this connection's sessions since the last
-    /// call, as (session id, capsule type, first varint of the value).
-    pub fn debug_take_skipped_capsules(&mut self, conn_id: u32) -> Vec<(u64, u64, u64)> {
-        let Some(&h) = self.id_to_handle.get(&conn_id) else {
-            return Vec::new();
-        };
-        let Some(session) = self.sessions.get_mut(&h) else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        for (sid, assembler) in session.capsules.iter_mut() {
-            for (kind, value) in assembler.take_skipped() {
-                out.push((u64::from(*sid), kind, value));
-            }
-        }
-        out
-    }
-
-    // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
-    /// Write one varint-valued capsule on an established session's CONNECT
-    /// stream. Returns false when the session does not resolve.
-    pub fn debug_send_session_capsule(
+    /// Test-only: write one varint-valued capsule on an established session's
+    /// CONNECT stream. Returns false when the session does not resolve.
+    #[cfg(test)]
+    pub fn send_test_session_capsule(
         &mut self,
         conn_id: u32,
         session_id: u64,
@@ -1460,14 +1443,6 @@ impl WtEndpoint {
         let frame = crate::capsule::varint_capsule_data_frame(kind, value);
         self.write_protocol(h, sid, &frame, false);
         true
-    }
-
-    // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
-    /// Raw (id, value) pairs of the peer's HTTP/3 SETTINGS, if received.
-    pub fn peer_settings_raw(&self, conn_id: u32) -> Option<Vec<(u64, u64)>> {
-        let handle = self.id_to_handle.get(&conn_id)?;
-        let ps = self.sessions.get(handle)?.peer_settings.as_ref()?;
-        Some(ps.raw.clone())
     }
 
     pub fn wt_max_sessions(&self) -> u64 {
@@ -2408,11 +2383,10 @@ impl WtEndpoint {
             return;
         };
         if let Some(ctrl) = conn.streams().open(Dir::Uni) {
-            let preamble = h3::encode_control_preamble_with_extra(
-                self.wt_max_sessions,
-                &self.qpack_settings,
-                &self.debug_extra_settings,
-            );
+            let preamble =
+                h3::encode_control_preamble_with(self.wt_max_sessions, &self.qpack_settings);
+            #[cfg(test)]
+            let preamble = h3::append_settings(preamble, &self.test_extra_settings);
             self.write_protocol(h, ctrl, &preamble, false);
             if let Some(s) = self.sessions.get_mut(&h) {
                 s.control_send_stream = Some(ctrl);

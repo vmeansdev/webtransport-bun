@@ -174,9 +174,8 @@ pub fn flow_capsule_data_frame(kind: FlowCapsule, value: u64) -> Vec<u8> {
     varint_capsule_data_frame(kind.type_code(), value)
 }
 
-/// A capsule whose value is one varint, wrapped in its DATA frame. Phase 0
-/// instrumentation for the flow-control work; replaced in phase 1.
-pub fn varint_capsule_data_frame(kind: u64, value: u64) -> Vec<u8> {
+/// A capsule whose value is one varint, wrapped in its DATA frame.
+pub(crate) fn varint_capsule_data_frame(kind: u64, value: u64) -> Vec<u8> {
     let mut encoded = Vec::with_capacity(8);
     varint::encode(value, &mut encoded);
     into_data_frame(&encode_capsule(kind, &encoded))
@@ -290,9 +289,6 @@ pub struct CapsuleAssembler {
     handled: usize,
     /// Set once a `WT_DRAIN_SESSION` has been surfaced for this session.
     drain_reported: bool,
-    /// Phase 0 instrumentation for the flow-control work: (type, first varint
-    /// of the value) of the last capsules that were skipped as unknown.
-    skipped: Vec<(u64, u64)>,
     /// Test-only: bytes memmoved by buffer compaction, so a test can assert the
     /// work done is linear without timing anything.
     #[cfg(test)]
@@ -331,27 +327,6 @@ impl CapsuleAssembler {
         !std::mem::replace(&mut self.drain_reported, true)
     }
 
-    /// Phase 0 instrumentation: remember the capsule at the cursor.
-    fn note_skipped(&mut self) {
-        const KEEP: usize = 64;
-        let buf = &self.buf[self.start..];
-        let Some((kind, n1)) = varint::decode(buf) else {
-            return;
-        };
-        let Some((_, n2)) = varint::decode(&buf[n1..]) else {
-            return;
-        };
-        let value = varint::decode(&buf[n1 + n2..]).map_or(u64::MAX, |(v, _)| v);
-        if self.skipped.len() < KEEP {
-            self.skipped.push((kind, value));
-        }
-    }
-
-    /// Phase 0 instrumentation: take the skipped capsules recorded so far.
-    pub fn take_skipped(&mut self) -> Vec<(u64, u64)> {
-        std::mem::take(&mut self.skipped)
-    }
-
     /// Bytes currently buffered awaiting more input.
     pub fn buffered(&self) -> usize {
         self.buf.len() - self.start
@@ -382,16 +357,10 @@ impl CapsuleAssembler {
         loop {
             match parse_capsule(&self.buf[self.start..]) {
                 CapsuleParse::Parsed { capsule, consumed } => {
-                    if matches!(capsule, Capsule::Flow { .. } | Capsule::PerStreamFlow) {
-                        // Flow capsules used to be skipped as unknown; keep them
-                        // in the interop trace.
-                        self.note_skipped();
-                    }
                     self.consume(consumed)?;
                     return Ok(Some(capsule));
                 }
                 CapsuleParse::Skipped { consumed } => {
-                    self.note_skipped();
                     self.consume(consumed)?;
                     // Keep scanning for a capsule we care about.
                     continue;
@@ -841,23 +810,5 @@ mod tests {
             }))
         );
         assert_eq!(asm.next(), Ok(None));
-    }
-
-    #[test]
-    fn assembler_records_flow_capsules_for_the_interop_trace() {
-        let mut asm = CapsuleAssembler::new();
-        let mut input = flow_capsule_data_frame(FlowCapsule::MaxData, 77);
-        input = unwrap_data_frame(&input).to_vec();
-        input.extend(raw_capsule(CAPSULE_WT_MAX_STREAM_DATA, &[]));
-        asm.push(&input);
-        assert!(matches!(asm.next(), Ok(Some(Capsule::Flow { .. }))));
-        assert_eq!(asm.next(), Ok(Some(Capsule::PerStreamFlow)));
-        assert_eq!(
-            asm.take_skipped(),
-            vec![
-                (CAPSULE_WT_MAX_DATA, 77),
-                (CAPSULE_WT_MAX_STREAM_DATA, u64::MAX)
-            ]
-        );
     }
 }

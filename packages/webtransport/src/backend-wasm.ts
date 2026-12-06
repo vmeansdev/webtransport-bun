@@ -163,20 +163,6 @@ export interface WasmModule {
 	wt_stream_reset(eid: number, stream: number, code: number): void;
 	wt_stream_stop(eid: number, stream: number, code: number): void;
 	wt_conn_has_0rtt(eid: number, conn: number): boolean;
-	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
-	wt_debug_set_extra_settings?(eid: number, pairs: BigUint64Array): void;
-	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
-	wt_debug_take_skipped_capsules?(eid: number, conn: number): string;
-	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
-	wt_debug_send_session_capsule?(
-		eid: number,
-		conn: number,
-		sessionId: bigint,
-		kind: bigint,
-		value: bigint,
-	): boolean;
-	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
-	wt_peer_settings_json?(eid: number, conn: number): string;
 	wt_conn_accepted_0rtt(eid: number, conn: number): boolean;
 	wt_conn_stats(eid: number, conn: number): string;
 	/** Optional: absent on wasm packages built before the `peer` accessor landed. */
@@ -957,81 +943,6 @@ export class WasmEndpoint {
 		const ok = this.wasm.wt_drain_session(this.eid, conn, sessionId);
 		this.pump();
 		return ok;
-	}
-
-	/**
-	 * @internal Phase-0 instrumentation for the flow-control work. Appends
-	 * extra `[id, value]` pairs to the SETTINGS this endpoint sends; call before
-	 * any connection is made. No effect on a wasm build without the export.
-	 */
-	debugSetExtraSettings(pairs: [bigint, bigint][]): void {
-		if (this.closed) return;
-		if (typeof this.wasm.wt_debug_set_extra_settings !== "function") return;
-		this.wasm.wt_debug_set_extra_settings(
-			this.eid,
-			BigUint64Array.from(pairs.flat()),
-		);
-	}
-
-	/**
-	 * @internal Phase-0 instrumentation. Unknown capsules the peer sent on this
-	 * connection since the last call: `[sessionId, typeHex, value]`.
-	 */
-	debugTakeSkippedCapsules(conn: number): [string, string, string][] {
-		if (this.closed) return [];
-		if (typeof this.wasm.wt_debug_take_skipped_capsules !== "function") {
-			return [];
-		}
-		try {
-			const parsed: unknown = JSON.parse(
-				this.wasm.wt_debug_take_skipped_capsules(this.eid, conn),
-			);
-			return Array.isArray(parsed)
-				? (parsed as [string, string, string][])
-				: [];
-		} catch {
-			return [];
-		}
-	}
-
-	/**
-	 * @internal Phase-0 instrumentation. Writes one varint-valued capsule on an
-	 * established session's CONNECT stream.
-	 */
-	debugSendSessionCapsule(
-		conn: number,
-		sessionId: bigint,
-		kind: bigint,
-		value: bigint,
-	): boolean {
-		if (this.closed) return false;
-		if (typeof this.wasm.wt_debug_send_session_capsule !== "function") {
-			return false;
-		}
-		return this.wasm.wt_debug_send_session_capsule(
-			this.eid,
-			conn,
-			sessionId,
-			kind,
-			value,
-		);
-	}
-
-	/**
-	 * @internal Phase-0 instrumentation. The peer's raw HTTP/3 SETTINGS as
-	 * `[idHex, valueDecimalString]` pairs, or null when unknown.
-	 */
-	peerSettings(conn: number): [string, string][] | null {
-		if (this.closed) return null;
-		if (typeof this.wasm.wt_peer_settings_json !== "function") return null;
-		try {
-			const parsed: unknown = JSON.parse(
-				this.wasm.wt_peer_settings_json(this.eid, conn),
-			);
-			return Array.isArray(parsed) ? (parsed as [string, string][]) : null;
-		} catch {
-			return null;
-		}
 	}
 
 	has0Rtt(conn: number): boolean {
