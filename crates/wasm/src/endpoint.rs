@@ -126,6 +126,24 @@ struct InStream {
     buf: Vec<u8>,
 }
 
+/// The credit we grant the peer on one session, and whether that peer has
+/// shown it runs session flow control (sent any flow-control capsule on it).
+struct RecvRecord {
+    flow: crate::flow_control::RecvFlow,
+    peer_sent_capsule: bool,
+}
+
+/// Give back the credit of one peer stream on `session_id`. A session without a
+/// record (single-session endpoint, or already ended) has nothing to give back.
+fn release_recv_credit(recv_flow: &mut HashMap<StreamId, RecvRecord>, session_id: u64, bidi: bool) {
+    if let Some(rec) = recv_flow
+        .iter_mut()
+        .find_map(|(sid, rec)| (u64::from(*sid) == session_id).then_some(rec))
+    {
+        rec.flow.note_released(bidi);
+    }
+}
+
 /// Protocol bytes (and an optional trailing FIN) that did not fit in the
 /// send window when written. They go out ahead of any later byte on the same
 /// stream, so a blocked protocol write is delayed, never truncated.
@@ -205,6 +223,10 @@ struct Session {
     /// What the peer lets us send on each live session, keyed by the CONNECT
     /// stream id like `capsules`. A session without a record is not limited.
     flow: HashMap<StreamId, crate::flow_control::SendFlow>,
+    /// What we grant the peer on each live session, keyed like `flow`. Exists
+    /// only when local `wt_max_sessions > 1`; a missing record means flow
+    /// control does nothing for that session.
+    recv_flow: HashMap<StreamId, RecvRecord>,
     /// Client secondary CONNECT streams after their 200: undecoded H3 frame
     /// bytes. Unlike the primary/server paths these have no other rx buffer.
     extra_rx: HashMap<StreamId, Vec<u8>>,
@@ -383,10 +405,12 @@ const WT_MAX_SESSIONS_HARD_CAP: u64 = 256;
 /// Credit we grant by capsule when a session is established (all three
 /// capsules, on every session, whenever local `wt_max_sessions > 1`). Safari on
 /// macOS 26 waits for it before opening any stream; no browser objects to it.
-/// 2^60 and 2^62-1 are the largest values the draft allows. Measured in
-/// `.scratch/wasm-flow-control/evidence-2026-12-06.md` (the Safari 26 run used
-/// 2^30 for the stream limits).
-const GRANT_MAX_STREAMS: u64 = 1 << 60;
+/// The stream limits start at the configured per-session stream caps and are
+/// replenished as the peer's streams finish (`RecvFlow`). The data limit is the
+/// largest value the draft allows (2^62-1) and stays there: quinn-proto does
+/// not expose the final size of a stream the peer resets, so a real data
+/// window would drift. Measured in
+/// `.scratch/wasm-flow-control/evidence-2026-12-06.md`.
 const GRANT_MAX_DATA: u64 = (1 << 62) - 1;
 
 /// The initial limits of a true multi-session peer: both sides allow more than
@@ -714,6 +738,9 @@ fn headers_are_webtransport_connect(headers: &[h3::HeaderField]) -> bool {
 /// Stream-half completion bits for `WtEndpoint::half_done`.
 const HALF_RECV: u8 = 1;
 const HALF_SEND: u8 = 2;
+/// Set on a peer stream that was counted against its session's stream credit;
+/// its credit is given back when both halves are done.
+const STREAM_COUNTED: u8 = 4;
 /// Keep-alive ping cadence — well under the idle timeout so healthy sessions
 /// never idle out.
 const KEEP_ALIVE_INTERVAL_MS: u64 = 3_000;
@@ -2169,6 +2196,7 @@ impl WtEndpoint {
         self.drain_datagrams(h, now);
         self.read_streams(h, now);
         self.flush_all_pending(h);
+        self.emit_flow_grants(h);
         self.refresh_idle_deadline(h);
     }
 
@@ -2677,9 +2705,13 @@ impl WtEndpoint {
                 }
             }
             match final_outcome {
-                ReadOutcome::Finished => self.retire_in_stream(h, id),
+                ReadOutcome::Finished => {
+                    self.release_unattributed_stream(h, id);
+                    self.retire_in_stream(h, id);
+                }
                 ReadOutcome::Reset(code) => {
                     self.emit_stream_reset(h, id, unmap_wt_app_error(code));
+                    self.release_unattributed_stream(h, id);
                     self.retire_in_stream(h, id);
                 }
                 ReadOutcome::Open => {}
@@ -2835,6 +2867,72 @@ impl WtEndpoint {
         PROTOCOL_READ_CHUNK
     }
 
+    /// A peer stream that ended before its session id was read cannot be
+    /// attributed to a session, yet the peer counted it against one. Count it as
+    /// opened and released on every live session of the connection so the two
+    /// views do not drift (a deliberate over-grant; the governor still caps
+    /// concurrency). Only streams that are WebTransport streams, or whose type
+    /// is still unknown, qualify; control, QPACK and CONNECT streams do not.
+    fn release_unattributed_stream(&mut self, h: ConnectionHandle, id: StreamId) {
+        let Some(s) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        let Some(st) = s.in_streams.get(&id) else {
+            return;
+        };
+        if st.sid_read || st.handle.is_some() {
+            return;
+        }
+        let may_be_wt = st.kind.is_none_or(|kind| {
+            matches!(
+                classify_peer_stream_kind(kind, st.is_bidi),
+                PeerStreamClass::WebTransport
+            )
+        });
+        if !may_be_wt {
+            return;
+        }
+        let bidi = st.is_bidi;
+        for rec in s.recv_flow.values_mut() {
+            rec.flow.note_peer_opened(bidi);
+            rec.flow.note_released(bidi);
+        }
+    }
+
+    /// Write the newest `WT_MAX_STREAMS` limit for every live session that is
+    /// due one. A session whose CONNECT stream has queued bytes keeps its grant
+    /// due (it carries the newest value later); nothing is written for a
+    /// session that no longer resolves.
+    fn emit_flow_grants(&mut self, h: ConnectionHandle) {
+        use crate::capsule::{flow_capsule_data_frame, FlowCapsule};
+        let mut grants: Vec<(StreamId, FlowCapsule, u64)> = Vec::new();
+        if let Some(s) = self.sessions.get_mut(&h) {
+            let live: Vec<StreamId> = s
+                .recv_flow
+                .keys()
+                .copied()
+                .filter(|sid| {
+                    s.resolve_wt_session(u64::from(*sid)).is_some()
+                        && !s.pending_out.contains_key(sid)
+                })
+                .collect();
+            for sid in live {
+                let Some(rec) = s.recv_flow.get_mut(&sid) else {
+                    continue;
+                };
+                if let Some(limit) = rec.flow.take_due_grant(true) {
+                    grants.push((sid, FlowCapsule::MaxStreamsBidi, limit));
+                }
+                if let Some(limit) = rec.flow.take_due_grant(false) {
+                    grants.push((sid, FlowCapsule::MaxStreamsUni, limit));
+                }
+            }
+        }
+        for (sid, kind, limit) in grants {
+            self.write_protocol(h, sid, &flow_capsule_data_frame(kind, limit), false);
+        }
+    }
+
     /// Drop the read-side state of a finished/reset peer-accepted stream so it
     /// is no longer polled. Recv-only (uni) WT streams also release their
     /// write-side index entry — there is nothing left to address.
@@ -2861,11 +2959,29 @@ impl WtEndpoint {
         }
         let bits = self.half_done.entry(handle).or_insert(0);
         *bits |= bit;
-        if *bits == HALF_RECV | HALF_SEND {
+        if *bits & (HALF_RECV | HALF_SEND) == HALF_RECV | HALF_SEND {
+            let counted = *bits & STREAM_COUNTED != 0;
             self.half_done.remove(&handle);
+            if counted {
+                self.release_counted_stream(handle);
+            }
             self.index_remove(handle);
             self.paused.remove(&handle);
             self.stream_reservations.remove(&handle);
+        }
+    }
+
+    /// Give the credit of a finished, counted peer stream back to its session.
+    /// Must run before `index_remove` erases where the stream lived.
+    fn release_counted_stream(&mut self, handle: u32) {
+        let Some(&(h, id)) = self.stream_index.get(&handle) else {
+            return;
+        };
+        let Some(&session_id) = self.stream_sessions.get(&handle) else {
+            return;
+        };
+        if let Some(s) = self.sessions.get_mut(&h) {
+            release_recv_credit(&mut s.recv_flow, session_id, id.dir() == Dir::Bi);
         }
     }
 
@@ -2997,6 +3113,13 @@ impl WtEndpoint {
                     continue;
                 }
                 Ok(Some(crate::capsule::Capsule::Flow { kind, value })) => {
+                    if let Some(rec) = self
+                        .sessions
+                        .get_mut(&h)
+                        .and_then(|s| s.recv_flow.get_mut(&sid))
+                    {
+                        rec.peer_sent_capsule = true;
+                    }
                     let verdict = self
                         .sessions
                         .get_mut(&h)
@@ -3071,6 +3194,7 @@ impl WtEndpoint {
     /// grant the peer credit when we run with more than one session.
     fn on_session_established(&mut self, h: ConnectionHandle, sid: StreamId) {
         let local_max_sessions = self.wt_max_sessions;
+        let limits = self.governor.limits();
         let Some(s) = self.sessions.get_mut(&h) else {
             return;
         };
@@ -3082,11 +3206,23 @@ impl WtEndpoint {
             .insert(sid, crate::flow_control::SendFlow::new(initial));
         if local_max_sessions > 1 {
             use crate::capsule::{flow_capsule_data_frame, FlowCapsule};
-            for (kind, value) in [
-                (FlowCapsule::MaxStreamsBidi, GRANT_MAX_STREAMS),
-                (FlowCapsule::MaxStreamsUni, GRANT_MAX_STREAMS),
+            let flow = crate::flow_control::RecvFlow::new(
+                limits.max_streams_per_session_bidi as u64,
+                limits.max_streams_per_session_uni as u64,
+            );
+            let grants = [
+                (FlowCapsule::MaxStreamsBidi, flow.advertised(true)),
+                (FlowCapsule::MaxStreamsUni, flow.advertised(false)),
                 (FlowCapsule::MaxData, GRANT_MAX_DATA),
-            ] {
+            ];
+            s.recv_flow.insert(
+                sid,
+                RecvRecord {
+                    flow,
+                    peer_sent_capsule: false,
+                },
+            );
+            for (kind, value) in grants {
                 self.write_protocol(h, sid, &flow_capsule_data_frame(kind, value), false);
             }
         }
@@ -3117,6 +3253,7 @@ impl WtEndpoint {
                 };
                 s.capsules.remove(&sid);
                 s.flow.remove(&sid);
+                s.recv_flow.remove(&sid);
                 s.extra_rx.remove(&sid);
                 removed
             }
@@ -3264,6 +3401,12 @@ impl WtEndpoint {
                 /// WT_BUFFERED_STREAM_REJECTED for a WT stream we cannot take).
                 code: u32,
             },
+            /// The peer opened a stream past the limit we granted it, and it
+            /// runs flow control: the whole session ends.
+            FlowViolation {
+                session: StreamId,
+                bidi: bool,
+            },
             None,
         }
         let route = 'route: {
@@ -3282,6 +3425,12 @@ impl WtEndpoint {
             let unlatched_connects = count_unlatched_connect_streams(s);
             let active_wt = s.active_wt_count();
             let connect_cap = self.wt_max_sessions.max(1) as usize;
+            // A peer that negotiated more than one session runs session flow
+            // control, so it can be held to the limits we granted.
+            let multi_session_peer = self.wt_max_sessions > 1
+                && s.peer_settings
+                    .as_ref()
+                    .is_some_and(|peer| peer.max_sessions_d13 > 1);
             let Some(st) = s.in_streams.get_mut(&id) else {
                 return;
             };
@@ -3364,6 +3513,20 @@ impl WtEndpoint {
                                 st.sid_read = true;
                                 st.wt_session_id = Some(sid);
                                 st.buf.drain(..n);
+                                // Count the stream against its session's credit,
+                                // once, before any limiter can reject it.
+                                let record =
+                                    s.recv_flow.iter_mut().find(|(k, _)| u64::from(**k) == sid);
+                                if let Some((&session, rec)) = record {
+                                    let within = rec.flow.note_peer_opened(st.is_bidi);
+                                    if !within && (multi_session_peer || rec.peer_sent_capsule) {
+                                        st.buf.clear();
+                                        break 'route Route::FlowViolation {
+                                            session,
+                                            bidi: st.is_bidi,
+                                        };
+                                    }
+                                }
                             } else if !finished {
                                 return;
                             }
@@ -3372,7 +3535,9 @@ impl WtEndpoint {
                             let mut opened: Option<(u32, u64, u32, bool)> = None;
                             if st.handle.is_none() {
                                 let handle = self.next_stream;
+                                let session_id = st.wt_session_id.unwrap_or(0);
                                 let Some(next_stream) = self.next_stream.checked_add(1) else {
+                                    release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
                                     st.buf.clear();
                                     break 'route Route::RejectWt {
                                         error: "E_LIMIT_EXCEEDED: stream handle space exhausted"
@@ -3384,7 +3549,6 @@ impl WtEndpoint {
                                 let Some(&conn_id) = self.handle_to_id.get(&h) else {
                                     return;
                                 };
-                                let session_id = st.wt_session_id.unwrap_or(0);
                                 let stream_kind = if st.is_bidi {
                                     StreamKind::Bidi
                                 } else {
@@ -3396,6 +3560,11 @@ impl WtEndpoint {
                                         conn_id,
                                         RateLimitDimension::StreamOpen,
                                     ) {
+                                        release_recv_credit(
+                                            &mut s.recv_flow,
+                                            session_id,
+                                            st.is_bidi,
+                                        );
                                         st.buf.clear();
                                         break 'route Route::RejectWt {
                                             error: err.into(),
@@ -3411,6 +3580,11 @@ impl WtEndpoint {
                                 ) {
                                     Ok(reservation) => reservation,
                                     Err(err) => {
+                                        release_recv_credit(
+                                            &mut s.recv_flow,
+                                            session_id,
+                                            st.is_bidi,
+                                        );
                                         st.buf.clear();
                                         break 'route Route::RejectWt {
                                             error: err,
@@ -3429,8 +3603,13 @@ impl WtEndpoint {
                                 self.stream_sessions.insert(handle, session_id);
                                 self.stream_reservations.insert(handle, reservation);
                                 // Peer-opened uni has no send half on our side.
-                                self.half_done
-                                    .insert(handle, if st.is_bidi { 0 } else { HALF_SEND });
+                                let counted =
+                                    s.recv_flow.keys().any(|k| u64::from(*k) == session_id);
+                                let halves = if st.is_bidi { 0 } else { HALF_SEND };
+                                self.half_done.insert(
+                                    handle,
+                                    halves | if counted { STREAM_COUNTED } else { 0 },
+                                );
                                 opened = Some((conn_id, session_id, handle, st.is_bidi));
                             }
                             // st.handle is Some here (set above or on a prior pass);
@@ -3500,16 +3679,31 @@ impl WtEndpoint {
             }
             Route::RejectWt { error, bidi, code } => {
                 self.set_last_error(error);
-                if let Some(conn) = self.conns.get_mut(&h) {
-                    let _ = conn.recv_stream(id).stop(VarInt::from_u32(code));
-                    if should_reset_send_on_wt_reject(bidi) {
-                        let _ = conn.send_stream(id).reset(VarInt::from_u32(code));
-                    }
-                }
-                self.retire_in_stream(h, id);
+                self.reject_in_stream(h, id, bidi, code);
+            }
+            Route::FlowViolation { session, bidi } => {
+                self.reject_in_stream(h, id, bidi, crate::wt_error::WT_BUFFERED_STREAM_REJECTED);
+                self.abort_wt_session(
+                    h,
+                    session,
+                    crate::wt_error::WT_FLOW_CONTROL_ERROR,
+                    "E_PROTOCOL: WebTransport flow control violated: stream limit exceeded",
+                );
             }
             Route::Ignore | Route::None => {}
         }
+    }
+
+    /// Refuse a peer stream: stop its receive half, reset our send half when it
+    /// has one, and forget it.
+    fn reject_in_stream(&mut self, h: ConnectionHandle, id: StreamId, bidi: bool, code: u32) {
+        if let Some(conn) = self.conns.get_mut(&h) {
+            let _ = conn.recv_stream(id).stop(VarInt::from_u32(code));
+            if should_reset_send_on_wt_reject(bidi) {
+                let _ = conn.send_stream(id).reset(VarInt::from_u32(code));
+            }
+        }
+        self.retire_in_stream(h, id);
     }
 
     fn parse_control(&mut self, h: ConnectionHandle) {
@@ -4567,6 +4761,7 @@ impl WtEndpoint {
         if let Some(s) = self.sessions.get_mut(&h) {
             // Nothing may be written on the CONNECT stream after the close capsule.
             s.flow.remove(&sid);
+            s.recv_flow.remove(&sid);
         }
         if established {
             let frame = crate::capsule::close_data_frame(code, reason);
@@ -4817,6 +5012,9 @@ impl WtEndpoint {
         out.append(&mut self.endpoint_tx);
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in handles {
+            // A stream finished or stopped by a public call returned its credit
+            // since the last `drive`; send the grant with this flight.
+            self.emit_flow_grants(h);
             if let Some(conn) = self.conns.get_mut(&h) {
                 drain_conn_transmits(conn, now, out);
             }
