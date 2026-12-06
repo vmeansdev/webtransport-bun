@@ -166,6 +166,8 @@ export interface WasmModule {
 	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
 	wt_debug_set_extra_settings?(eid: number, pairs: BigUint64Array): void;
 	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
+	wt_debug_take_skipped_capsules?(eid: number, conn: number): string;
+	/** Optional: phase-0 instrumentation, absent on older wasm builds. */
 	wt_debug_send_session_capsule?(
 		eid: number,
 		conn: number,
@@ -969,6 +971,27 @@ export class WasmEndpoint {
 			this.eid,
 			BigUint64Array.from(pairs.flat()),
 		);
+	}
+
+	/**
+	 * @internal Phase-0 instrumentation. Unknown capsules the peer sent on this
+	 * connection since the last call: `[sessionId, typeHex, value]`.
+	 */
+	debugTakeSkippedCapsules(conn: number): [string, string, string][] {
+		if (this.closed) return [];
+		if (typeof this.wasm.wt_debug_take_skipped_capsules !== "function") {
+			return [];
+		}
+		try {
+			const parsed: unknown = JSON.parse(
+				this.wasm.wt_debug_take_skipped_capsules(this.eid, conn),
+			);
+			return Array.isArray(parsed)
+				? (parsed as [string, string, string][])
+				: [];
+		} catch {
+			return [];
+		}
 	}
 
 	/**

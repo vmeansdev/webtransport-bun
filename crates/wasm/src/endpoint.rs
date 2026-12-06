@@ -1389,6 +1389,25 @@ impl WtEndpoint {
     }
 
     // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
+    /// Unknown capsules seen on this connection's sessions since the last
+    /// call, as (session id, capsule type, first varint of the value).
+    pub fn debug_take_skipped_capsules(&mut self, conn_id: u32) -> Vec<(u64, u64, u64)> {
+        let Some(&h) = self.id_to_handle.get(&conn_id) else {
+            return Vec::new();
+        };
+        let Some(session) = self.sessions.get_mut(&h) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (sid, assembler) in session.capsules.iter_mut() {
+            for (kind, value) in assembler.take_skipped() {
+                out.push((u64::from(*sid), kind, value));
+            }
+        }
+        out
+    }
+
+    // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
     /// Write one varint-valued capsule on an established session's CONNECT
     /// stream. Returns false when the session does not resolve.
     pub fn debug_send_session_capsule(

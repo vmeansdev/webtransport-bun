@@ -22,7 +22,7 @@ const HEALTH_URL = "http://127.0.0.1:4436";
 const QUIC_URL = "https://127.0.0.1:4435";
 const PAGE_PORT = 4437;
 const SERVER_START_MS = 30_000;
-const RESULT_MS = 60_000;
+const RESULT_MS = process.env.WT_INTEROP_PROBES === "1" ? 240_000 : 60_000;
 const RESET_CODE = 211;
 
 type Outcome = { ok: boolean; got: unknown };
@@ -38,6 +38,7 @@ async function runInPage(
 	hashBase64: string,
 	resetCode: number,
 	resetCodeMayBeZero: boolean,
+	runProbes: boolean,
 ): Promise<Report> {
 	const bounded = <T>(
 		promise: PromiseLike<T>,
@@ -208,16 +209,83 @@ async function runInPage(
 		},
 	};
 
+	// Probes are measurements, not checks: how the browser treats a server that
+	// goes past the stream and data limits the browser announced (100 streams,
+	// 8 MiB for Safari). Run only when asked for.
+	const probes: Record<string, () => Promise<Outcome>> = {
+		async probeServerUniBurst() {
+			const want = 150;
+			const wt = await connect("uni burst");
+			const incoming = wt.incomingUnidirectionalStreams.getReader();
+			const writer = datagramWriter(wt);
+			await bounded(
+				writer.write(encode(`__WT_UNI_BURST_${want}__`)),
+				"burst signal write",
+			);
+			let got = 0;
+			let note = "complete";
+			try {
+				while (got < want) {
+					const { value: stream, done } = await bounded(
+						incoming.read(),
+						`uni ${got + 1}`,
+					);
+					if (done || !stream) {
+						note = "incoming streams ended";
+						break;
+					}
+					const reader = (stream as ReadableStream<Uint8Array>).getReader();
+					for (;;) {
+						const part = await bounded(reader.read(), `uni ${got + 1} body`);
+						if (part.done) break;
+					}
+					got += 1;
+				}
+			} catch (e) {
+				note = String(e);
+			}
+			wt.close();
+			return { ok: got === want, got: { got, want, note } };
+		},
+		async probeServerPush() {
+			const want = 24 * 1024 * 1024;
+			const wt = await connect("push");
+			const incoming = wt.incomingUnidirectionalStreams.getReader();
+			const writer = datagramWriter(wt);
+			await bounded(
+				writer.write(encode(`__WT_PUSH_${want}__`)),
+				"push signal write",
+			);
+			let got = 0;
+			let note = "complete";
+			try {
+				const { value: stream } = await bounded(incoming.read(), "push stream");
+				if (!stream) throw new Error("no push stream");
+				const reader = (stream as ReadableStream<Uint8Array>).getReader();
+				for (;;) {
+					const part = await bounded(reader.read(), `push at ${got}`);
+					if (part.done) break;
+					got += part.value.length;
+				}
+			} catch (e) {
+				note = String(e);
+			}
+			wt.close();
+			return { ok: got === want, got: { got, want, note } };
+		},
+	};
+
 	const report: Report = {
 		userAgent: navigator.userAgent,
 		hasWebTransport: typeof WebTransport === "function",
 		checks: {},
 	};
 	if (!report.hasWebTransport) return report;
+	if (runProbes) Object.assign(checks, probes);
 	for (const [name, check] of Object.entries(checks)) {
 		try {
 			// Bounded as a whole too, so one stalled step cannot hold the report.
-			report.checks[name] = await bounded(check(), name, 20_000);
+			report.checks[name] = await bounded(check(), name, 60_000);
 		} catch (e) {
 			const err = e as { name?: string; message?: string };
 			report.checks[name] = {
@@ -333,7 +401,7 @@ try {
 	const html = `<!doctype html><meta charset="utf-8"><title>${browser} wasm interop</title>
 <pre id="out">running</pre>
 <script>
-(${runInPage.toString()})(${JSON.stringify(QUIC_URL)}, ${JSON.stringify(hashBase64)}, ${RESET_CODE}, ${browser === "safari"})
+(${runInPage.toString()})(${JSON.stringify(QUIC_URL)}, ${JSON.stringify(hashBase64)}, ${RESET_CODE}, ${browser === "safari"}, ${process.env.WT_INTEROP_PROBES === "1"})
 	.catch((e) => ({ userAgent: navigator.userAgent, hasWebTransport: false, checks: {}, error: String(e) }))
 	.then((report) => {
 		document.getElementById("out").textContent = JSON.stringify(report, null, 1);
@@ -383,6 +451,12 @@ try {
 		if (!ok) failed += 1;
 		console.log(
 			`  ${ok ? "PASS" : "FAIL"} ${name} ${JSON.stringify(outcome?.got ?? "not run")}`,
+		);
+	}
+	for (const [name, outcome] of Object.entries(report.checks)) {
+		if (EXPECTED_CHECKS.includes(name)) continue;
+		console.log(
+			`  INFO ${name} ok=${outcome.ok} ${JSON.stringify(outcome.got)}`,
 		);
 	}
 	console.log(

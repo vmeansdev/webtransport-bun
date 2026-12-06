@@ -211,6 +211,9 @@ pub struct CapsuleAssembler {
     handled: usize,
     /// Set once a `WT_DRAIN_SESSION` has been surfaced for this session.
     drain_reported: bool,
+    /// Phase 0 instrumentation for the flow-control work: (type, first varint
+    /// of the value) of the last capsules that were skipped as unknown.
+    skipped: Vec<(u64, u64)>,
     /// Test-only: bytes memmoved by buffer compaction, so a test can assert the
     /// work done is linear without timing anything.
     #[cfg(test)]
@@ -249,6 +252,27 @@ impl CapsuleAssembler {
         !std::mem::replace(&mut self.drain_reported, true)
     }
 
+    /// Phase 0 instrumentation: remember the capsule at the cursor.
+    fn note_skipped(&mut self) {
+        const KEEP: usize = 64;
+        let buf = &self.buf[self.start..];
+        let Some((kind, n1)) = varint::decode(buf) else {
+            return;
+        };
+        let Some((_, n2)) = varint::decode(&buf[n1..]) else {
+            return;
+        };
+        let value = varint::decode(&buf[n1 + n2..]).map_or(u64::MAX, |(v, _)| v);
+        if self.skipped.len() < KEEP {
+            self.skipped.push((kind, value));
+        }
+    }
+
+    /// Phase 0 instrumentation: take the skipped capsules recorded so far.
+    pub fn take_skipped(&mut self) -> Vec<(u64, u64)> {
+        std::mem::take(&mut self.skipped)
+    }
+
     /// Bytes currently buffered awaiting more input.
     pub fn buffered(&self) -> usize {
         self.buf.len() - self.start
@@ -283,6 +307,7 @@ impl CapsuleAssembler {
                     return Ok(Some(capsule));
                 }
                 CapsuleParse::Skipped { consumed } => {
+                    self.note_skipped();
                     self.consume(consumed)?;
                     // Keep scanning for a capsule we care about.
                     continue;

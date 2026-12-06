@@ -789,6 +789,25 @@ pub fn wt_debug_set_extra_settings(eid: u32, pairs: Vec<u64>) {
 }
 
 // Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
+/// JSON array of `[sessionId, typeHex, valueDecimalString]`.
+#[wasm_bindgen]
+pub fn wt_debug_take_skipped_capsules(eid: u32, conn: u32) -> String {
+    let capsules = with_endpoint_mut(eid, |endpoint| endpoint.debug_take_skipped_capsules(conn))
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    serde_json::Value::Array(
+        capsules
+            .into_iter()
+            .map(|(sid, kind, value)| {
+                serde_json::json!([sid.to_string(), format!("{kind:#x}"), value.to_string()])
+            })
+            .collect(),
+    )
+    .to_string()
+}
+
+// Phase 0 instrumentation for the flow-control work; replaced in phase 3/5.
 #[wasm_bindgen]
 pub fn wt_debug_send_session_capsule(
     eid: u32,

@@ -90,6 +90,18 @@ const { manager, certHashBase64 } = await serveOverUdp(
 					trace(`granted ${name}: ${sent}`);
 				}
 			}
+			// With tracing on, report the capsules the peer sends that the
+			// engine does not understand (flow-control credit, for one).
+			if (process.env.WT_INTEROP_TRACE === "1") {
+				const poll = setInterval(() => {
+					for (const c of manager.endpoint.debugTakeSkippedCapsules(
+						session.conn,
+					)) {
+						trace(`peer capsule session=${c[0]} type=${c[1]} value=${c[2]}`);
+					}
+				}, 100);
+				void session.closed.finally(() => clearInterval(poll)).catch(() => {});
+			}
 			let armedReset: Promise<() => void> | undefined;
 			// Datagram echo, minus the command channel.
 			session.onDatagram((d) => {
@@ -107,6 +119,59 @@ const { manager, certHashBase64 } = await serveOverUdp(
 						.writeAll(new Uint8Array([0x01]))
 						.then(() => () => out.reset(code));
 					armedReset.catch(() => {});
+					return;
+				}
+				// Phase-0 probes: how the browser treats a server that goes past
+				// the limits the browser announced.
+				const burst = /^__WT_UNI_BURST_(\d+)__$/.exec(text);
+				if (burst) {
+					void (async () => {
+						let opened = 0;
+						try {
+							const deadline = Date.now() + 20_000;
+							for (let i = 0; i < Number(burst[1]); i += 1) {
+								// QUIC's own stream credit comes back as the browser
+								// reads; wait for it rather than fail the probe.
+								let out: ReturnType<typeof session.createUnidirectionalStream>;
+								for (;;) {
+									try {
+										out = session.createUnidirectionalStream();
+										break;
+									} catch (e) {
+										if (Date.now() > deadline) throw e;
+										await Bun.sleep(10);
+									}
+								}
+								await out.writeAll(new Uint8Array([i & 0xff]));
+								out.finish();
+								opened += 1;
+							}
+							trace(`uni burst: opened ${opened}`);
+						} catch (e) {
+							trace(`uni burst: stopped at ${opened}: ${String(e)}`);
+						}
+					})();
+					return;
+				}
+				const push = /^__WT_PUSH_(\d+)__$/.exec(text);
+				if (push) {
+					void (async () => {
+						const total = Number(push[1]);
+						const chunk = new Uint8Array(64 * 1024);
+						let sent = 0;
+						try {
+							const out = session.createUnidirectionalStream();
+							while (sent < total) {
+								const n = Math.min(chunk.length, total - sent);
+								await out.writeAll(chunk.subarray(0, n));
+								sent += n;
+							}
+							out.finish();
+							trace(`push: sent ${sent}`);
+						} catch (e) {
+							trace(`push: stopped at ${sent}: ${String(e)}`);
+						}
+					})();
 					return;
 				}
 				if (text === RESET_FIRE_SIGNAL) {
