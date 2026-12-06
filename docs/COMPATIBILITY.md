@@ -126,6 +126,14 @@ Constraints that apply regardless of environment:
   Chromium, Firefox, Playwright's WebKit, and the Safari, Firefox and Chrome
   installed on the macOS runner (`tools/interop/WASM_INTEROP.md`). Only the Chromium run
   is release evidence.
+- **Firefox and stream credit:** Firefox 161 never resolves a
+  `createUnidirectionalStream()` call that had to wait for QUIC stream credit,
+  even after the server has sent the credit and Firefox has acknowledged it.
+  A second call on the same session succeeds at once. It shows when a page
+  opens streams faster than the server returns credit (about a hundred in
+  flight, or a burst past the stream-open rate limit). It is a Firefox bug,
+  seen against the wasm server; a page that must be robust should put a
+  timeout on the call and make it again.
 - **Protocol bar:** dynamic QPACK, multi-session, and 0-RTT are coupled 1.0
   requirements (`wasm-dynamic-qpack`, `wasm-multi-session`, `wasm-0rtt`). All
   three are implemented; their release claims are **pending** in
