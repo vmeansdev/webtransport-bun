@@ -1,6 +1,10 @@
 import {
 	E_INTERNAL,
+	E_INVALID_ARGUMENT,
+	E_LIMIT_EXCEEDED,
+	E_SESSION_CLOSED,
 	E_TLS,
+	E_UNSUPPORTED_ARGUMENT,
 	type ErrorCode,
 	WebTransportError,
 } from "./errors.js";
@@ -14,6 +18,28 @@ export type WasmClientTrust =
 	| { certHashesBase64: string; caPem?: never }
 	| { caPem: string; certHashesBase64?: never };
 
+const WASM_TLS_REFUSAL_CODES: readonly ErrorCode[] = [
+	E_TLS,
+	E_INVALID_ARGUMENT,
+	E_LIMIT_EXCEEDED,
+	E_UNSUPPORTED_ARGUMENT,
+	E_SESSION_CLOSED,
+	E_INTERNAL,
+];
+
+/**
+ * The code a wasm TLS refusal carries as its `E_*:` message prefix, or
+ * `undefined` when it has none. The Rust side picks the code by cause:
+ * `E_TLS` for unusable certificate/key/CA material, `E_INVALID_ARGUMENT` for a
+ * malformed request, `E_LIMIT_EXCEEDED` for an SNI map over its entry cap,
+ * `E_UNSUPPORTED_ARGUMENT` when the endpoint cannot do it.
+ */
+export function wasmTlsRefusalCode(message: string): ErrorCode | undefined {
+	return WASM_TLS_REFUSAL_CODES.find(
+		(code) => message === code || message.startsWith(`${code}:`),
+	);
+}
+
 /**
  * Map a wasm client-construction failure onto the same error codes native
  * reports, so a bad `caPem` surfaces as E_TLS on both backends rather than as
@@ -21,7 +47,7 @@ export type WasmClientTrust =
  */
 function clientConstructionError(error: string | undefined): WebTransportError {
 	const message = error ?? "unknown error";
-	const code = message.startsWith("E_TLS") ? E_TLS : E_INTERNAL;
+	const code = wasmTlsRefusalCode(message) ?? E_INTERNAL;
 	return new WebTransportError(
 		code as ErrorCode,
 		message.startsWith("E_") ? message : `${code}: ${message}`,
@@ -230,7 +256,13 @@ export type DecodedWasmEvent =
 			payload: Uint8Array;
 			hostToken?: number;
 	  }
-	| { type: "closed"; conn: number; code: number }
+	| {
+			type: "closed";
+			conn: number;
+			code: number;
+			/** Engine's own explanation when it closed the connection; empty otherwise. */
+			detail: string;
+	  }
 	| {
 			type: "session-closed";
 			conn: number;
@@ -238,6 +270,8 @@ export type DecodedWasmEvent =
 			code: number;
 			/** Peer's WT_CLOSE_SESSION reason; empty when it sent none. */
 			reason: string;
+			/** Engine's own explanation when it closed the session; empty otherwise. */
+			detail: string;
 	  }
 	| { type: "session-draining"; conn: number; sessionId: bigint }
 	| {
@@ -318,7 +352,12 @@ export function decodeWasmEvent(ev: Uint8Array): DecodedWasmEvent | null {
 		case EVENT.CLOSED: {
 			const codeResult = decodeVarintSafe(ev, off);
 			if (!codeResult) return null;
-			return { type: "closed", conn, code: codeResult[0] };
+			return {
+				type: "closed",
+				conn,
+				code: codeResult[0],
+				detail: decodeOptionalDetail(ev, codeResult[1]),
+			};
 		}
 		case EVENT.SESSION_CLOSED: {
 			const sid = decodeVarintBig(ev, off);
@@ -341,6 +380,7 @@ export function decodeWasmEvent(ev: Uint8Array): DecodedWasmEvent | null {
 				sessionId,
 				code,
 				reason: TEXT_DECODER.decode(ev.subarray(off, off + len)),
+				detail: decodeOptionalDetail(ev, off + len),
 			};
 		}
 		case EVENT.SESSION_DRAINING: {
@@ -466,7 +506,7 @@ export function dispatchDecodedWasmEvent(
 			return;
 		}
 		case "closed":
-			events.onClosed?.(decoded.conn, decoded.code);
+			events.onClosed?.(decoded.conn, decoded.code, decoded.detail);
 			return;
 		case "session-closed":
 			events.onSessionClosed?.(
@@ -474,6 +514,7 @@ export function dispatchDecodedWasmEvent(
 				decoded.sessionId,
 				decoded.code,
 				decoded.reason,
+				decoded.detail,
 			);
 			return;
 		case "session-draining":
@@ -518,6 +559,20 @@ export function dispatchDecodedWasmEvent(
 	}
 }
 
+/**
+ * The engine appends a `detail` string (varint length + UTF-8) to CLOSED and
+ * SESSION_CLOSED records. A record from an older wasm artifact ends before it;
+ * a missing or truncated field reads as empty.
+ */
+function decodeOptionalDetail(ev: Uint8Array, off: number): string {
+	if (off >= ev.length) return "";
+	const lenResult = decodeVarintSafe(ev, off);
+	if (!lenResult) return "";
+	const [len, start] = lenResult;
+	if (start + len > ev.length) return "";
+	return TEXT_DECODER.decode(ev.subarray(start, start + len));
+}
+
 export interface WasmSessionEvents {
 	onConnected?: (conn: number) => void;
 	onEstablished?: (conn: number, sessionId: bigint) => void;
@@ -527,13 +582,14 @@ export interface WasmSessionEvents {
 		data: Uint8Array,
 		hostToken?: number,
 	) => void;
-	onClosed?: (conn: number, code: number) => void;
+	onClosed?: (conn: number, code: number, detail: string) => void;
 	onSessionDraining?: (conn: number, sessionId: bigint) => void;
 	onSessionClosed?: (
 		conn: number,
 		sessionId: bigint,
 		code: number,
 		reason: string,
+		detail: string,
 	) => void;
 	onStreamOpened?: (
 		conn: number,
@@ -826,7 +882,10 @@ export class WasmEndpoint {
 		const ok = this.wasm.wt_send_datagram(this.eid, conn, sessionId, data);
 		// Capture the operation-scoped diagnostic before pump() dispatches any
 		// unrelated close callback that might consume the endpoint's last error.
-		if (!ok) this.datagramSendError = this.wasm.wt_take_last_error(this.eid);
+		// Always drain the slot: a refused or dropped datagram can leave text
+		// behind even when the call reports success, and nothing else clears it.
+		const error = this.wasm.wt_take_last_error(this.eid);
+		if (!ok) this.datagramSendError = error;
 		this.pump();
 		return ok;
 	}
@@ -952,7 +1011,8 @@ export class WasmEndpoint {
 		const fn = this.wasm.wt_update_tls;
 		if (typeof fn !== "function") {
 			return JSON.stringify({
-				error: "E_TLS: live TLS resolver unavailable on this endpoint",
+				error:
+					"E_UNSUPPORTED_ARGUMENT: live TLS resolver unavailable on this endpoint",
 			});
 		}
 		return fn.call(this.wasm, this.eid, configJson);
@@ -963,7 +1023,7 @@ export class WasmEndpoint {
 			return JSON.stringify({
 				unknownSniPolicy: "reject",
 				defaultCertPresent: false,
-				sniNames: [],
+				sniServerNames: [],
 			});
 		}
 		const fn = this.wasm.wt_tls_snapshot;
@@ -971,7 +1031,7 @@ export class WasmEndpoint {
 			return JSON.stringify({
 				unknownSniPolicy: "reject",
 				defaultCertPresent: true,
-				sniNames: [],
+				sniServerNames: [],
 			});
 		}
 		return fn.call(this.wasm, this.eid);
@@ -1009,7 +1069,9 @@ export class WasmEndpoint {
 			return -1;
 		}
 		const n = this.wasm.wt_stream_write(this.eid, stream, data);
-		if (n < 0) this.streamWriteError = this.wasm.wt_take_last_error(this.eid);
+		// A blocked write (0) sets the slot too; drain it so it cannot leak.
+		const error = this.wasm.wt_take_last_error(this.eid);
+		if (n < 0) this.streamWriteError = error;
 		this.pump();
 		return n;
 	}

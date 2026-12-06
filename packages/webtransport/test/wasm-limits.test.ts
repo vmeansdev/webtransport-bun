@@ -1091,7 +1091,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		expect(firstChunk.released).toBe(true);
 	});
 
-	test("zero-byte datagram pressure closes the public session instead of dropping silently", async () => {
+	test("zero-byte datagram pressure drops and counts the datagram without closing the session", async () => {
 		const tokens = new Set([1, 2]);
 		const events: Uint8Array[] = [];
 		const manager = WasmTransportManager.create(
@@ -1127,9 +1127,18 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		);
 
 		manager.endpoint.pump();
-		const closeInfo = await settlesPromptly(session.closed);
-		expect(closeInfo.reason ?? "").toContain("E_QUEUE_FULL");
-		expect(retained?.released).toBe(true);
+		let closed = false;
+		void session.closed.then(() => {
+			closed = true;
+		});
+		await Bun.sleep(50);
+		expect(closed).toBe(false);
+		expect(manager.metricsSnapshot().datagramsDropped).toBe(1);
+		// The refused datagram's token is released at once; the delivered one
+		// stays retained until the consumer releases it.
+		expect(retained?.released).toBe(false);
+		expect(tokens.size).toBe(1);
+		retained?.release();
 		expect(tokens.size).toBe(0);
 		expect(manager.resourceSnapshot()).toMatchObject({
 			hostReservationsActive: 0,
@@ -1606,7 +1615,24 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			});
 			const facade = new WasmWebTransport(pair.clientSession);
 
+			// The facade subscribes on the first read, so start one and let the
+			// first datagram flow through it before checking retention.
+			const datagramReader = facade.datagrams.readable.getReader();
+			const primer = readWithTimeout(
+				datagramReader,
+				3_000,
+				"wasm limits real datagram primer pull",
+			);
+			await Bun.sleep(20);
 			pair.clientSession.sendDatagram(new Uint8Array([1, 2, 3, 4]));
+			expect((await primer).value).toEqual(new Uint8Array([1, 2, 3, 4]));
+			await waitForSnapshot(
+				pair.clientManager,
+				(snapshot) => snapshot.hostQueuedBytesGlobal === 0,
+				"primer datagram did not release its token",
+			);
+
+			pair.clientSession.sendDatagram(new Uint8Array([5, 6, 7, 8]));
 			const held = await waitForSnapshot(
 				pair.clientManager,
 				(snapshot) =>
@@ -1616,7 +1642,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			);
 			expect(held.hostReservationsActive).toBe(1);
 
-			pair.clientSession.sendDatagram(new Uint8Array([5, 6, 7, 8]));
+			pair.clientSession.sendDatagram(new Uint8Array([9, 10, 11, 12]));
 			await Bun.sleep(100);
 			expect(pair.clientManager.resourceSnapshot().hostQueuedBytesGlobal).toBe(
 				4,
@@ -1631,20 +1657,19 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				4,
 			);
 
-			const datagramReader = facade.datagrams.readable.getReader();
 			const first = await readWithTimeout(
 				datagramReader,
 				100,
 				"wasm limits real datagram retained pull",
 			);
-			expect(first.value).toEqual(new Uint8Array([1, 2, 3, 4]));
+			expect(first.value).toEqual(new Uint8Array([5, 6, 7, 8]));
 			const second = await readWithTimeout(
 				datagramReader,
 				3_000,
 				"wasm limits real datagram resumed pull",
 			);
 			datagramReader.releaseLock();
-			expect(second.value).toEqual(new Uint8Array([5, 6, 7, 8]));
+			expect(second.value).toEqual(new Uint8Array([9, 10, 11, 12]));
 			await waitForSnapshot(
 				pair.clientManager,
 				(snapshot) =>
@@ -1653,7 +1678,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				"datagram pull did not release the original token",
 			);
 
-			pair.clientSession.sendDatagram(new Uint8Array([9, 10, 11, 12]));
+			pair.clientSession.sendDatagram(new Uint8Array([13, 14, 15, 16]));
 			await waitForSnapshot(
 				pair.clientManager,
 				(snapshot) => snapshot.hostQueuedBytesGlobal === 4,

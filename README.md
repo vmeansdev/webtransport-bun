@@ -112,9 +112,9 @@ Detailed migration playbook:
   `/portable` and `/sink-reader` do not exist there.
 - The 1.0 surface this README documents is published only under the `canary`
   and `nightly` dist-tags (`bun add @webtransport-bun/webtransport@canary`).
-  No 1.0 release candidate is on npm: the `v1.0.0-rc.N` releases (up to
-  `v1.0.0-rc.5`) exist only as git tags and GitHub pre-releases. No 1.0
-  release date is set.
+  No 1.0 release candidate is on npm: the git tags `v1.0.0-rc.2` to
+  `v1.0.0-rc.5` exist (there is no `rc.1` tag) and only `v1.0.0-rc.5` has a
+  GitHub release, a pre-release. No 1.0 release date is set.
 - The committed package version is the base `1.0.0`; the release and channel
   workflows stamp the published version. The canonical release status lives in
   `docs/release-status.json`; the native root entrypoint and `/wasm` are

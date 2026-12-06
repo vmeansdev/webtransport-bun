@@ -55,7 +55,10 @@ use crate::client_stream::{
     spawn_uni_send_bridge_on, ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle,
     StreamBudget,
 };
-use crate::error::{from_upstream_error as wt_from_upstream_error, WtResult};
+use crate::error::{
+    connection_error_message, from_upstream_error as wt_from_upstream_error,
+    is_session_end_message, stream_opening_error_message, WtResult,
+};
 use crate::server_metrics::ServerMetrics;
 use crate::session_registry::SessionMetrics;
 use crate::CLIENT_RUNTIME;
@@ -880,6 +883,16 @@ pub(crate) fn apply_congestion_controller(
     config.congestion_controller_factory(factory);
 }
 
+/// Keep-alive interval that actually reaches quinn: clamped to idle/2, and 0
+/// when there is no idle timeout (keep-alive is only configured under one).
+pub(crate) fn effective_keep_alive_ms(idle_timeout_ms: u64, keep_alive_interval_ms: u64) -> u64 {
+    if idle_timeout_ms == 0 {
+        0
+    } else {
+        keep_alive_interval_ms.min(idle_timeout_ms / 2)
+    }
+}
+
 fn build_quic_transport_config(
     mode: CongestionControlMode,
     idle_timeout_ms: u64,
@@ -895,12 +908,12 @@ fn build_quic_transport_config(
         wtransport::quinn::VarInt::from_u64(n.min(wtransport::quinn::VarInt::MAX.into_inner()))
             .unwrap_or(wtransport::quinn::VarInt::MAX)
     };
-    config.max_concurrent_bidi_streams(clamp_varint(
-        limits.max_streams_per_session_bidi.saturating_add(16),
-    ));
-    config.max_concurrent_uni_streams(clamp_varint(
-        limits.max_streams_per_session_uni.saturating_add(16),
-    ));
+    config.max_concurrent_bidi_streams(clamp_varint(crate::limits::quinn_stream_cap(
+        limits.max_streams_per_session_bidi,
+    )));
+    config.max_concurrent_uni_streams(clamp_varint(crate::limits::quinn_stream_cap(
+        limits.max_streams_per_session_uni,
+    )));
     memory_policy.apply_flow_control(&mut config);
     memory_policy.apply_datagram_buffers(&mut config);
     apply_congestion_controller(&mut config, mode);
@@ -924,7 +937,7 @@ fn build_quic_transport_config(
         // live connection gets idle-killed before a ping can refresh it. Clamp
         // to at most idle/2 (tolerates one lost ping) regardless of the caller's
         // value; 0 (after clamping) disables keep-alive, still bounded by idle.
-        let keep_alive_ms = keep_alive_interval_ms.min(idle_timeout_ms / 2);
+        let keep_alive_ms = effective_keep_alive_ms(idle_timeout_ms, keep_alive_interval_ms);
         if keep_alive_ms > 0 {
             config.keep_alive_interval(Some(std::time::Duration::from_millis(keep_alive_ms)));
         }
@@ -1391,7 +1404,10 @@ impl ClientSessionHandle {
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
         {
             Ok(h) => Ok(Some(h)),
-            Err(e) if e == "E_SESSION_CLOSED" => Ok(None),
+            // A session end is not a failure of the accept: resolving with
+            // null ends the iterator, and a rejected async call leaks its
+            // self-reference under Bun.
+            Err(e) if is_session_end_message(&e) => Ok(None),
             Err(e) => Err(wt_from_upstream_error(e)),
         }
     }
@@ -1410,7 +1426,10 @@ impl ClientSessionHandle {
             .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"))?
         {
             Ok(h) => Ok(Some(h)),
-            Err(e) if e == "E_SESSION_CLOSED" => Ok(None),
+            // A session end is not a failure of the accept: resolving with
+            // null ends the iterator, and a rejected async call leaks its
+            // self-reference under Bun.
+            Err(e) if is_session_end_message(&e) => Ok(None),
             Err(e) => Err(wt_from_upstream_error(e)),
         }
     }
@@ -1616,9 +1635,9 @@ impl ClientSessionHandle {
                                         crate::client_stream::BridgeRuntime::Client,
                                     ))
                                 }
-                                Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                                Err(e) => Err(stream_opening_error_message(&e)),
                             },
-                            Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                            Err(e) => Err(connection_error_message(&e)),
                         };
                         if resp_tx.send(r).is_err() {
                             crate::report_channel_failure("client open_bidi response");
@@ -1659,9 +1678,9 @@ impl ClientSessionHandle {
                                         write_err_slot,
                                     ))
                                 }
-                                Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                                Err(e) => Err(stream_opening_error_message(&e)),
                             },
-                            Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                            Err(e) => Err(connection_error_message(&e)),
                         };
                         if resp_tx.send(r).is_err() {
                             crate::report_channel_failure("client open_uni response");
@@ -1704,7 +1723,7 @@ impl ClientSessionHandle {
                                     crate::client_stream::BridgeRuntime::Client,
                                 ))
                             }
-                            Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                            Err(e) => Err(connection_error_message(&e)),
                         };
                         if resp_tx.send(r).is_err() {
                             crate::report_channel_failure("client accept_bidi response");
@@ -1740,7 +1759,7 @@ impl ClientSessionHandle {
                                     crate::client_stream::BridgeRuntime::Client,
                                 ))
                             }
-                            Err(e) => Err(wt_from_upstream_error(e.to_string()).to_string()),
+                            Err(e) => Err(connection_error_message(&e)),
                         };
                         if resp_tx.send(r).is_err() {
                             crate::report_channel_failure("client accept_uni response");
@@ -1974,7 +1993,8 @@ fn connect_url_and_resolver(
     url: &str,
     server_name: Option<&str>,
 ) -> std::result::Result<(String, Option<StaticSocketResolver>), String> {
-    let parsed = url::Url::parse(url).map_err(|e| format!("E_TLS: invalid URL: {}", e))?;
+    let parsed =
+        url::Url::parse(url).map_err(|e| format!("E_INVALID_ARGUMENT: invalid URL: {}", e))?;
     let port = parsed.port().unwrap_or(443);
 
     let (connect_url, resolver) = match (parsed.host_str(), server_name) {
@@ -1985,7 +2005,7 @@ fn connect_url_and_resolver(
             };
             let mut p = parsed.clone();
             p.set_host(Some(sni))
-                .map_err(|_| format!("E_TLS: invalid serverName for SNI: {}", sni))?;
+                .map_err(|_| format!("E_INVALID_ARGUMENT: invalid serverName for SNI: {}", sni))?;
             (p.to_string(), Some(resolver))
         }
         _ => (url.to_string(), None),
@@ -2426,7 +2446,8 @@ async fn run_connect(
     );
 
     if allow_pooling {
-        let parsed = url::Url::parse(url).map_err(|e| format!("E_TLS: invalid URL: {}", e))?;
+        let parsed =
+            url::Url::parse(url).map_err(|e| format!("E_INVALID_ARGUMENT: invalid URL: {}", e))?;
         let pool_key = PoolKey {
             scheme: parsed.scheme().to_string(),
             host: parsed.host_str().unwrap_or("").to_string(),
@@ -2441,6 +2462,12 @@ async fn run_connect(
                 .and_then(|v| v.as_str())
                 .unwrap_or("default")
                 .to_string(),
+            shape: client_pool::EndpointShape::new(
+                idle_timeout_ms,
+                keep_alive_interval_ms,
+                qpack_max_table_capacity,
+                &client_limits,
+            ),
         };
         let ca_pem_owned = ca_pem.map(String::from);
         let pinned_hashes_clone = pinned_hashes.clone();
@@ -2981,6 +3008,17 @@ mod tests {
     }
 
     #[test]
+    fn an_unparsable_connect_url_is_a_malformed_request_not_a_tls_failure() {
+        for bad in ["not a url", "", "https://", "https://[::1"] {
+            let err = super::connect_url_and_resolver(bad, None).unwrap_err();
+            assert!(
+                err.starts_with("E_INVALID_ARGUMENT: invalid URL:"),
+                "{bad:?} gave {err}"
+            );
+        }
+    }
+
+    #[test]
     fn the_connect_destination_is_named_from_the_resolver_or_an_ip_host_and_not_from_a_name() {
         // The SNI-override shape every cohort connect takes: an IP host plus a
         // serverName, which becomes a StaticSocketResolver aimed at that IP while the
@@ -3114,6 +3152,16 @@ mod tests {
             Some(super::StaticSocketResolver::Host(ref h)) if h == "localhost:4433"
         ));
         assert_eq!(connect_destination_ip(&url, resolver.as_ref()), None);
+    }
+
+    #[test]
+    fn an_unusable_server_name_override_is_an_invalid_argument() {
+        let err = super::connect_url_and_resolver("https://localhost:4433/", Some("bad name"))
+            .expect_err("a space is not a host");
+        assert!(
+            err.starts_with("E_INVALID_ARGUMENT: invalid serverName"),
+            "{err}"
+        );
     }
 
     #[test]

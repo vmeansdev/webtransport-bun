@@ -128,3 +128,63 @@ async fn unaccepted_streams_are_reset_with_session_gone() -> Result<()> {
 
     Ok(())
 }
+
+/// Firefox ends a session by writing the close capsule and closing the QUIC connection
+/// about a hundred microseconds later. Both then reach this endpoint before its driver
+/// has run, and the code and reason must still come from the capsule rather than from
+/// the connection close that overtook it.
+#[cfg(feature = "quinn")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_connection_close_right_behind_the_capsule_does_not_hide_its_code() -> Result<()> {
+    const ROUNDS: usize = 40;
+    const H3_NO_ERROR: u32 = 0x100;
+
+    let mut lost = Vec::new();
+
+    for round in 0..ROUNDS {
+        let (_server, client, session) = connected().await?;
+        let quic = client.quic_connection().clone();
+
+        // Wait out the handshake's own stream traffic, so that the next stream frame
+        // this client sends is the capsule.
+        let mut stream_frames_before = quic.stats().frame_tx.stream;
+        let mut quiet_checks = 0;
+        while quiet_checks < 3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            let now = quic.stats().frame_tx.stream;
+            quiet_checks = if now == stream_frames_before {
+                quiet_checks + 1
+            } else {
+                0
+            };
+            stream_frames_before = now;
+        }
+
+        client.close_session(7, "done");
+
+        // Close the connection as soon as the capsule has been put on the wire.
+        let sent = tokio::time::timeout(Duration::from_secs(5), async {
+            while quic.stats().frame_tx.stream == stream_frames_before {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        assert!(sent.is_ok(), "round {round}: the capsule was never sent");
+        quic.close(H3_NO_ERROR.into(), b"");
+
+        match peer_close(&session).await {
+            ConnectionError::ApplicationClosed(close)
+                if close.code().into_inner() == 7 && close.reason() == b"done" => {}
+            other => lost.push(format!("round {round}: {other:?}")),
+        }
+    }
+
+    assert!(
+        lost.is_empty(),
+        "{} of {ROUNDS} closes lost the capsule's code: {:?}",
+        lost.len(),
+        &lost[..lost.len().min(3)]
+    );
+
+    Ok(())
+}

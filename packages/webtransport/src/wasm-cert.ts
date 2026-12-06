@@ -48,46 +48,96 @@ export function serverCertificateHashes(
 	return [{ algorithm: "sha-256", value: base64ToBytes(cert.hashBase64) }];
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Browsers accept `serverCertificateHashes` certs valid for at most 14 days. */
+const MAX_CERT_VALIDITY_DAYS = 14;
+/** Longest delay `setTimeout` honours; larger values fire after 1 ms. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
+const MIN_ROTATE_DELAY_MS = 1000;
+const ROTATE_RETRY_DELAY_MS = 60 * 1000;
+
 /**
  * Helper to manage the 14-day P-256 certificate rotation treadmill for wasm servers.
  * Generates a new certificate ahead of expiry and surfaces it for distribution.
+ * A failed rotation is reported through `onError` (or `console.error`) and
+ * retried after a short delay; it never stops the treadmill.
  */
 export class WasmCertRotator {
 	public currentCert: GeneratedCert;
 	private timer: ReturnType<typeof setTimeout> | null = null;
 	private stopped = false;
+	private readonly effectiveValidityDays: number;
 
 	constructor(
 		private wasm: WasmCertModule,
 		private commonName = "localhost",
-		private validityDays = 14,
+		validityDays = 14,
 		/** Callback invoked when a new cert is generated (for server update and hash redistribution). */
 		private onRotate: (cert: GeneratedCert) => void,
+		/** Called when generating or distributing a rotated cert throws; rotation is retried. */
+		private onError?: (error: unknown) => void,
 	) {
+		if (!Number.isFinite(validityDays) || validityDays <= 0) {
+			throw new RangeError("validityDays must be a finite number > 0");
+		}
+		// Mirror the Rust side: whole days, clamped to 1..=14.
+		this.effectiveValidityDays = Math.min(
+			MAX_CERT_VALIDITY_DAYS,
+			Math.max(1, Math.floor(validityDays)),
+		);
 		this.currentCert = generateCert(
 			this.wasm,
 			this.commonName,
-			this.validityDays,
+			this.effectiveValidityDays,
 		);
-		this.scheduleNext();
+		this.schedule(this.rotationDelayMs());
 	}
 
-	private scheduleNext() {
-		// Rotate 2 days before the certificate expires.
-		const rotateInDays = Math.max(1, this.validityDays - 2);
-		const rotateInMs = rotateInDays * 24 * 60 * 60 * 1000;
-		this.timer = setTimeout(() => this.rotate(), rotateInMs);
+	private rotationDelayMs(): number {
+		// Rotate 2 days before the certificate expires (a quarter of the lifetime
+		// for certs shorter than 8 days).
+		const lifetime = this.effectiveValidityDays * DAY_MS;
+		const margin = Math.min(2 * DAY_MS, lifetime / 4);
+		return lifetime - margin;
+	}
+
+	private schedule(delayMs: number) {
+		if (this.stopped) return;
+		const delay = Math.min(
+			MAX_TIMER_MS,
+			Math.max(MIN_ROTATE_DELAY_MS, delayMs),
+		);
+		this.timer = setTimeout(() => this.rotate(), delay);
 	}
 
 	private rotate() {
+		this.timer = null;
 		if (this.stopped) return;
-		this.currentCert = generateCert(
-			this.wasm,
-			this.commonName,
-			this.validityDays,
-		);
-		this.onRotate(this.currentCert);
-		this.scheduleNext();
+		let nextDelay = this.rotationDelayMs();
+		try {
+			this.currentCert = generateCert(
+				this.wasm,
+				this.commonName,
+				this.effectiveValidityDays,
+			);
+			this.onRotate(this.currentCert);
+		} catch (error) {
+			nextDelay = ROTATE_RETRY_DELAY_MS;
+			this.reportError(error);
+		}
+		this.schedule(nextDelay);
+	}
+
+	private reportError(error: unknown) {
+		if (this.onError) {
+			try {
+				this.onError(error);
+				return;
+			} catch {
+				// Fall through so the original failure is not swallowed.
+			}
+		}
+		console.error("WasmCertRotator: certificate rotation failed:", error);
 	}
 
 	/** Stop the rotation timer. */

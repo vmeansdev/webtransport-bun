@@ -512,7 +512,7 @@ impl FramingConfig {
                 "E_SINK_BAD_OPTIONS: framing lengthWidth must be 1, 2, 4, or 8".to_string(),
             );
         }
-        if self.length_offset + self.length_width > self.header_bytes {
+        if self.length_offset.saturating_add(self.length_width) > self.header_bytes {
             return Err(
                 "E_SINK_BAD_OPTIONS: framing length field does not fit in the header".to_string(),
             );
@@ -539,24 +539,35 @@ impl FramingConfig {
                 value = (value << 8) | *b as u64;
             }
         }
-        let total = if self.length_includes_header {
-            if (value as usize) < self.header_bytes {
+        // All arithmetic stays in u64: `value` is peer-controlled and a
+        // usize sum can wrap (to a tiny or zero total) before the cap check.
+        let header = self.header_bytes as u64;
+        let total: u64 = if self.length_includes_header {
+            if value < header {
                 return Err(format!(
                     "E_SINK_FRAME_FAULT: claimed length {value} is shorter than the {} byte header",
                     self.header_bytes
                 ));
             }
-            value as usize
+            value
         } else {
-            self.header_bytes + value as usize
+            header.checked_add(value).ok_or_else(|| {
+                format!("E_SINK_FRAME_FAULT: claimed length {value} overflows the frame size")
+            })?
         };
-        if total > self.max_frame_bytes {
+        if total > self.max_frame_bytes as u64 {
             return Err(format!(
                 "E_SINK_FRAME_FAULT: frame of {total} bytes exceeds maxFrameBytes {}",
                 self.max_frame_bytes
             ));
         }
-        Ok(total)
+        // Never hand the frame loops a total that cannot advance them.
+        match usize::try_from(total) {
+            Ok(total) if total >= self.header_bytes => Ok(total),
+            _ => Err(format!(
+                "E_SINK_FRAME_FAULT: frame of {total} bytes is not a valid frame size"
+            )),
+        }
     }
 }
 
@@ -921,13 +932,61 @@ async fn push_absorbing_fullness(
 /// makes the Bun rejected-async self-ref leak class structurally impossible
 /// here. `retain` is dropped on exit (stream guard, sink slot, and whatever
 /// else must live exactly as long as the task).
-pub async fn run_sink_task<R: Send + 'static>(
+///
+/// `exit` fires `exited` and runs its callback exactly once when the task is
+/// finished with the ring, on every way out: normal return, panic, or the
+/// future being dropped (abort, runtime shutdown). It runs after `exited` fires and after the
+/// body (the only code that touches the ring) is gone, so a callback that
+/// releases the ring's backing memory can never race a write.
+pub async fn run_sink_task<R, F>(
+    source: SinkSource,
+    ring: SinkRing,
+    config: SinkTaskConfig,
+    counters: std::sync::Arc<SinkCounters>,
+    stop: std::sync::Arc<SinkStop>,
+    exit: SinkExitGuard<F>,
+    retain: R,
+) where
+    R: Send + 'static,
+    F: FnOnce() + Send + 'static,
+{
+    // A parameter, so it drops after the body future below: the ring and
+    // `retain` (owned by the body) are gone by the time it fires. It also
+    // fires if this future is dropped without ever being polled.
+    let _exit = exit;
+    sink_task_body(source, ring, config, counters, stop, retain).await;
+}
+
+/// Fires the `exited` signal, then runs the exit callback once, when dropped.
+pub struct SinkExitGuard<F: FnOnce()> {
+    exited: std::sync::Arc<SinkStop>,
+    on_exit: Option<F>,
+}
+
+impl<F: FnOnce()> SinkExitGuard<F> {
+    pub fn new(exited: std::sync::Arc<SinkStop>, on_exit: F) -> Self {
+        Self {
+            exited,
+            on_exit: Some(on_exit),
+        }
+    }
+}
+
+impl<F: FnOnce()> Drop for SinkExitGuard<F> {
+    fn drop(&mut self) {
+        self.exited.fire();
+        if let Some(on_exit) = self.on_exit.take() {
+            on_exit();
+        }
+    }
+}
+
+async fn sink_task_body<R: Send + 'static>(
     mut source: SinkSource,
     mut ring: SinkRing,
     config: SinkTaskConfig,
     counters: std::sync::Arc<SinkCounters>,
     stop: std::sync::Arc<SinkStop>,
-    exited: std::sync::Arc<SinkStop>,
     retain: R,
 ) {
     let mut deframer = config.framing;
@@ -941,9 +1000,18 @@ pub async fn run_sink_task<R: Send + 'static>(
 
     // (terminal kind, code payload, aux, final task state)
     let outcome: (RecordType, &'static str, u32, u32) = 'run: loop {
+        // Register for the stop wake-up before checking the flag: a stop
+        // fired earlier is caught by the check, one fired later by the
+        // registered `Notified`; none can fall between the two.
+        let stopped = stop.notify.notified();
+        tokio::pin!(stopped);
+        stopped.as_mut().enable();
+        if stop.fired() {
+            break 'run (RecordType::Error, "E_SINK_CLOSED", 0, TASK_CLOSED);
+        }
         let chunk = tokio::select! {
             chunk = source.read(read_cap) => chunk,
-            _ = stop.notify.notified() => break 'run (RecordType::Error, "E_SINK_CLOSED", 0, TASK_CLOSED),
+            _ = &mut stopped => break 'run (RecordType::Error, "E_SINK_CLOSED", 0, TASK_CLOSED),
         };
         if stop.fired() {
             break 'run (RecordType::Error, "E_SINK_CLOSED", 0, TASK_CLOSED);
@@ -1071,7 +1139,6 @@ pub async fn run_sink_task<R: Send + 'static>(
     ring.set_exited();
     counters.task_state.store(task_state, Ordering::Release);
     drop(retain);
-    exited.fire();
 }
 
 // ---------------------------------------------------------------------------
@@ -1684,6 +1751,111 @@ mod tests {
         .is_err());
     }
 
+    fn wide_config(includes_header: bool, little_endian: bool) -> FramingConfig {
+        FramingConfig {
+            header_bytes: 8,
+            length_offset: 0,
+            length_width: 8,
+            little_endian,
+            length_includes_header: includes_header,
+            max_frame_bytes: 1024,
+        }
+    }
+
+    fn encode_len(value: u64, little_endian: bool) -> [u8; 8] {
+        if little_endian {
+            value.to_le_bytes()
+        } else {
+            value.to_be_bytes()
+        }
+    }
+
+    /// Run a header through every deframer entry point and require a frame fault.
+    fn assert_frame_fault(config: &FramingConfig, header: [u8; 8]) {
+        let mut deframer = Deframer::new(config.clone()).unwrap();
+        let err = deframer
+            .push::<String>(&header, |_| Ok(()))
+            .expect_err("push must fault");
+        assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+        let mut deframer = Deframer::new(config.clone()).unwrap();
+        let mut out = Vec::new();
+        let err = deframer
+            .push_bytes(&bytes::Bytes::copy_from_slice(&header), &mut out)
+            .expect_err("push_bytes must fault");
+        assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+        assert!(out.is_empty());
+        // Same header arriving split across the staging path.
+        let mut deframer = Deframer::new(config.clone()).unwrap();
+        deframer.push::<String>(&header[..3], |_| Ok(())).unwrap();
+        let err = deframer
+            .push::<String>(&header[3..], |_| Ok(()))
+            .expect_err("staged push must fault");
+        assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+    }
+
+    #[test]
+    fn frame_len_rejects_wrapping_and_oversized_lengths() {
+        for little_endian in [false, true] {
+            let config = wide_config(false, little_endian);
+            let header = config.header_bytes as u64;
+            for value in [
+                u64::MAX,
+                u64::MAX - header + 1,
+                u64::MAX - header,
+                u64::MAX - header - 1,
+                config.max_frame_bytes as u64 - header + 1,
+            ] {
+                assert_frame_fault(&config, encode_len(value, little_endian));
+            }
+            // Exactly at the cap is accepted.
+            let ok = config.max_frame_bytes as u64 - header;
+            assert_eq!(
+                config.frame_len(&encode_len(ok, little_endian)),
+                Ok(config.max_frame_bytes)
+            );
+            // Zero-length payload is legitimate and advances by the header.
+            assert_eq!(config.frame_len(&encode_len(0, little_endian)), Ok(8));
+        }
+    }
+
+    #[test]
+    fn frame_len_rejects_wrapping_lengths_that_include_the_header() {
+        for little_endian in [false, true] {
+            let config = wide_config(true, little_endian);
+            for value in [0u64, 7, u64::MAX, u64::MAX - 7, 1025] {
+                assert_frame_fault(&config, encode_len(value, little_endian));
+            }
+            assert_eq!(config.frame_len(&encode_len(8, little_endian)), Ok(8));
+            assert_eq!(config.frame_len(&encode_len(1024, little_endian)), Ok(1024));
+        }
+    }
+
+    #[test]
+    fn zero_payload_frames_advance_without_looping() {
+        let config = wide_config(false, false);
+        let mut wire = Vec::new();
+        for _ in 0..5 {
+            wire.extend_from_slice(&0u64.to_be_bytes());
+        }
+        let mut deframer = Deframer::new(config.clone()).unwrap();
+        let mut seen = 0;
+        deframer
+            .push::<String>(&wire, |f| {
+                assert_eq!(f.len(), 8);
+                seen += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(seen, 5);
+        let mut deframer = Deframer::new(config).unwrap();
+        let mut out = Vec::new();
+        deframer
+            .push_bytes(&bytes::Bytes::from(wire), &mut out)
+            .unwrap();
+        assert_eq!(out.len(), 5);
+        assert_eq!(deframer.pending_bytes(), 0);
+    }
+
     struct TaskHarness {
         tx: tokio::sync::mpsc::Sender<std::result::Result<bytes::Bytes, SinkWireError>>,
         counters: std::sync::Arc<SinkCounters>,
@@ -1724,7 +1896,7 @@ mod tests {
             config,
             std::sync::Arc::clone(&counters),
             std::sync::Arc::clone(&stop),
-            std::sync::Arc::clone(&exited),
+            SinkExitGuard::new(std::sync::Arc::clone(&exited), || {}),
             (),
         ));
         TaskHarness {
@@ -1917,6 +2089,151 @@ mod tests {
             last = Some(record);
         }
         assert_eq!(last.unwrap().payload, b"E_SINK_CLOSED");
+    }
+
+    #[test]
+    fn exit_guard_fires_exited_then_callback_once_on_normal_drop() {
+        let exited = std::sync::Arc::new(SinkStop::new());
+        let calls = std::sync::Arc::new(AtomicU32::new(0));
+        let seen_exited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let (callback_calls, seen, callback_exited) = (
+                std::sync::Arc::clone(&calls),
+                std::sync::Arc::clone(&seen_exited),
+                std::sync::Arc::clone(&exited),
+            );
+            let _guard = SinkExitGuard::new(std::sync::Arc::clone(&exited), move || {
+                seen.store(callback_exited.fired(), Ordering::SeqCst);
+                callback_calls.fetch_add(1, Ordering::SeqCst);
+            });
+            assert!(!exited.fired());
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+        }
+        assert!(exited.fired());
+        assert!(seen_exited.load(Ordering::SeqCst));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn exit_guard_fires_on_panic_unwind() {
+        let exited = std::sync::Arc::new(SinkStop::new());
+        let calls = std::sync::Arc::new(AtomicU32::new(0));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let calls = std::sync::Arc::clone(&calls);
+            let _guard = SinkExitGuard::new(std::sync::Arc::clone(&exited), move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+            });
+            panic!("task body panicked");
+        }));
+        assert!(result.is_err());
+        assert!(exited.fired());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// The task future dropped before it ever ran (abort / runtime teardown)
+    /// still reports exit and runs the callback once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn task_exit_callback_runs_once_when_the_future_is_cancelled() {
+        let cap: u32 = 4096;
+        let mut buffer = TestBuffer::new(cap);
+        let ring = unsafe {
+            SinkRing::init(buffer.base(), buffer.len(), cap, 0, OverflowMode::Block).unwrap()
+        };
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let calls = std::sync::Arc::new(AtomicU32::new(0));
+        let exited = std::sync::Arc::new(SinkStop::new());
+        let task = tokio::spawn(run_sink_task(
+            SinkSource::Test(rx),
+            ring,
+            SinkTaskConfig {
+                clock: SinkClock::Monotonic,
+                framing: None,
+                backpressure_timeout: std::time::Duration::from_secs(5),
+                idle_timeout: None,
+                base_offset: 0,
+            },
+            std::sync::Arc::new(SinkCounters::default()),
+            std::sync::Arc::new(SinkStop::new()),
+            SinkExitGuard::new(std::sync::Arc::clone(&exited), {
+                let calls = std::sync::Arc::clone(&calls);
+                move || {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                }
+            }),
+            (),
+        ));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        task.abort();
+        let _ = task.await;
+        assert!(exited.fired());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        drop(tx);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn task_exit_callback_runs_once_after_eof() {
+        let cap: u32 = 4096;
+        let mut buffer = TestBuffer::new(cap);
+        let ring = unsafe {
+            SinkRing::init(buffer.base(), buffer.len(), cap, 0, OverflowMode::Block).unwrap()
+        };
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        let calls = std::sync::Arc::new(AtomicU32::new(0));
+        let exited = std::sync::Arc::new(SinkStop::new());
+        let task = tokio::spawn(run_sink_task(
+            SinkSource::Test(rx),
+            ring,
+            SinkTaskConfig {
+                clock: SinkClock::Monotonic,
+                framing: None,
+                backpressure_timeout: std::time::Duration::from_secs(5),
+                idle_timeout: None,
+                base_offset: 0,
+            },
+            std::sync::Arc::new(SinkCounters::default()),
+            std::sync::Arc::new(SinkStop::new()),
+            SinkExitGuard::new(std::sync::Arc::clone(&exited), {
+                let calls = std::sync::Arc::clone(&calls);
+                move || {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                }
+            }),
+            (),
+        ));
+        drop(tx);
+        task.await.unwrap();
+        assert!(exited.fired());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// A stop that lands before the task ever parks must still end it: the
+    /// source stays idle, so only the stop can wake the task.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn task_stop_fired_before_first_poll_exits_on_idle_source() {
+        for _ in 0..50 {
+            let cap: u32 = 4096;
+            let mut buffer = TestBuffer::new(cap);
+            let harness = spawn_task_harness(
+                &mut buffer,
+                cap,
+                0,
+                OverflowMode::Block,
+                None,
+                std::time::Duration::from_secs(5),
+                None,
+            );
+            harness.stop.fire();
+            let exited = tokio::time::timeout(std::time::Duration::from_millis(500), harness.task)
+                .await
+                .is_ok();
+            assert!(exited, "stop fired right after spawn did not end the task");
+            assert!(harness.exited.fired());
+            assert_eq!(
+                harness.counters.task_state.load(Ordering::Acquire),
+                TASK_CLOSED
+            );
+            drop(harness.tx);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -19,6 +19,7 @@ pub mod cert;
 pub mod congestion;
 pub mod endpoint;
 pub mod event;
+pub mod flow_control;
 pub mod governor;
 pub mod h3;
 #[cfg(any(target_arch = "wasm32", test))]

@@ -50,13 +50,20 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
 - maxDatagramSize cap
 3. Rate limits per peer IP and per prefix
 - RateLimitOptions: per-IP handshakesBurst, per-prefix handshakesBurstPerPrefix (/24 IPv4, /64 IPv6). Both also cap the sessions open at once from that IP or prefix (defaults 40 and 100)
-- Over-rate traffic is refused, not punished: a handshake is refused, a stream open is reset, and a datagram over the ingress rate is dropped and counted in `rateLimitedCount` and `datagramsDropped`. The session survives, on both the native and wasm engines.
+- Over-rate traffic is refused, not punished: a handshake is refused, a stream open is reset, and a datagram over the ingress rate, or one that does not fit the queued-byte budget, is dropped and counted in `datagramsDropped` (the rate case also in `rateLimitedCount`). The session survives, on both the native and wasm engines.
 - The handshake token bucket and the per-IP / per-prefix session caps are
   charged once the QUIC and TLS handshake has finished and the CONNECT
   request has been read, and a refused peer gets HTTP 429 (`E_RATE_LIMITED`).
   They are not charged earlier on purpose: the server sends no QUIC Retry, so
   the source address of an Initial is unvalidated and spoofable, and charging
   it would let anyone drain a victim's budget.
+- On the native engine the per-IP token buckets (handshake, stream open,
+  datagram ingress) are keyed per IPv4 address and per IPv6 /64, because one
+  IPv6 client can rotate through its whole /64 for free and would otherwise
+  get a fresh budget for every connection. An IPv4-mapped IPv6 peer counts as
+  its IPv4 address. Each table holds at most 65,536 entries (on top of the
+  idle sweep); once full, new keys share one overflow bucket per server, so
+  existing peers keep their budgets and memory stays bounded.
 4. Connection churn protection
 - maxHandshakesInFlight (default 200) caps handshakes in progress, counted
   from the first Initial packet, before any cryptographic work. Overflow is
@@ -66,6 +73,13 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
   that sends Initials and never finishes (one packet each is enough) can keep
   the cap occupied, but each packet holds a slot for at most
   handshakeTimeoutMs. Lower handshakeTimeoutMs to shrink that window.
+- Known limitation (the WASM server; the native server behaves the same, see
+  above): the server does not issue QUIC Retry, so a spoofed-source Initial
+  flood can still occupy `maxHandshakesInFlight` slots for up to
+  `handshakeTimeoutMs` and delay legitimate handshakes. Memory stays bounded,
+  because a handshake that fails or times out is reclaimed. A pressure-gated
+  Retry (sent only while handshakes in flight are near the cap) is planned
+  after 1.0.
 - Per-IP and per-prefix limits prevent single-source exhaustion of sessions
 5. Panic containment
 - Rust panics must be caught at task boundaries where possible
@@ -96,7 +110,16 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
 - Respond to CVEs quickly; publish security advisories if needed.
 
 ## Security reporting
-- Report vulnerabilities via GitHub Security Advisories or a dedicated contact (see CONTRIBUTING).
+- Report a vulnerability privately through GitHub private vulnerability
+  reporting: open
+  <https://github.com/vmeansdev/webtransport-bun/security/advisories/new>
+  (the repository's Security tab, "Report a vulnerability"). Do not open a
+  public issue or pull request for it.
+- Include the affected version or commit, the runtime and platform, a minimal
+  reproduction (or the packet or message sequence that triggers it), what you
+  expect to happen, what happens, and the impact you believe it has.
+- This project does not publish a separate security email address or a response
+  time commitment; the advisory thread is the channel.
 
 ## CI scan triage and suppressions
 - CodeQL and Trivy findings are triaged in PRs; `CRITICAL`/`HIGH` are blocking by default.

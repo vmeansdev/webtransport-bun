@@ -19,6 +19,7 @@ import { createRequire } from "node:module";
 import { connect, createServer } from "../src/index.js";
 import { __TESTING__ } from "../src/internal.js";
 import { generateCertForNames } from "./helpers/certs.js";
+import { forEachWithTimeout } from "./helpers/harness.js";
 
 const addon = __TESTING__.tryLoadNativeAddonForTests(
 	createRequire(import.meta.url),
@@ -55,10 +56,15 @@ describe("client promise-free datagram send", () => {
 			host: "127.0.0.1",
 			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 			onSession: async (session) => {
-				for await (const _datagram of session.incomingDatagrams()) {
-					received += 1;
-					if (received === COUNT) resolveDone();
-				}
+				await forEachWithTimeout(
+					session.incomingDatagrams(),
+					60_000,
+					"client-sync-datagram server receive",
+					async () => {
+						received += 1;
+						if (received === COUNT) resolveDone();
+					},
+				);
 			},
 		});
 

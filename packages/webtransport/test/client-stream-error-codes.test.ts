@@ -6,6 +6,7 @@ import {
 	WebTransportError,
 } from "../src/index.js";
 import { generateCertForNames } from "./helpers/certs.js";
+import { readWithTimeout } from "./helpers/harness.js";
 
 // Client Node streams used to fail with plain Errors whose message began with
 // the code, so `err.code` read undefined; the server's web streams and the
@@ -20,8 +21,12 @@ describe("client stream errors carry their stable code", () => {
 			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 			onSession: async (session) => {
 				const reader = session.incomingBidirectionalStreams.getReader();
-				const next = await Promise.race([reader.read(), Bun.sleep(5000)]);
-				if (!next || next.done) return;
+				const next = await readWithTimeout(
+					reader,
+					5000,
+					"server incoming bidi stream",
+				);
+				if (next.done) return;
 				await next.value.writable.abort(7);
 			},
 		});

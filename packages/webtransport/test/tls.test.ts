@@ -471,7 +471,7 @@ describe("TLS contract (P0.3)", () => {
 					keyPem:
 						"-----BEGIN PRIVATE KEY-----\n!!not-base64!!\n-----END PRIVATE KEY-----",
 				}),
-			).rejects.toThrow(/E_INTERNAL: certificate rotation failed/);
+			).rejects.toThrow(/E_TLS: certificate rotation failed/);
 
 			await client.sendDatagram(new Uint8Array([7, 8, 9]));
 			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();
@@ -493,6 +493,76 @@ describe("TLS contract (P0.3)", () => {
 			await server.close();
 		}
 	}, 25000);
+
+	it("the same invalid PEM is E_TLS from createServer and from every rotation call", async () => {
+		const badCert =
+			"-----BEGIN CERTIFICATE-----\n!!not-base64!!\n-----END CERTIFICATE-----";
+		const badKey =
+			"-----BEGIN PRIVATE KEY-----\n!!not-base64!!\n-----END PRIVATE KEY-----";
+		expect(() =>
+			createServer({
+				port: nextPort(24460, 2000),
+				tls: { certPem: badCert, keyPem: badKey },
+				onSession: () => {},
+			}),
+		).toThrow(/E_TLS/);
+
+		const port = nextPort(24460, 2000);
+		const server = createServer({
+			port,
+			tls: { certPem: "", keyPem: "" },
+			onSession: () => {},
+		});
+		try {
+			await expect(
+				server.updateCert({ certPem: badCert, keyPem: badKey }),
+			).rejects.toMatchObject({ code: "E_TLS" });
+			await expect(
+				server.updateTls({ certPem: badCert, keyPem: badKey }),
+			).rejects.toMatchObject({ code: "E_TLS" });
+		} finally {
+			await server.close();
+		}
+
+		if (!generatedCert) return;
+		const withDefault = createServer({
+			port: nextPort(24460, 2000),
+			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
+			onSession: () => {},
+		});
+		try {
+			await expect(
+				withDefault.upsertSniCert({
+					serverName: "api.bad.test",
+					certPem: badCert,
+					keyPem: badKey,
+				}),
+			).rejects.toMatchObject({ code: "E_TLS" });
+			await expect(
+				withDefault.replaceSniCerts([
+					{ serverName: "api.bad.test", certPem: badCert, keyPem: badKey },
+				]),
+			).rejects.toMatchObject({ code: "E_TLS" });
+		} finally {
+			await withDefault.close();
+		}
+	}, 20000);
+
+	it("a rotation refused for a reason other than TLS material is E_INVALID_ARGUMENT", async () => {
+		if (!generatedCert) return;
+		const server = createServer({
+			port: nextPort(24460, 2000),
+			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
+			onSession: () => {},
+		});
+		try {
+			await expect(
+				server.removeSniCert("never-added.example.test"),
+			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
+		} finally {
+			await server.close();
+		}
+	}, 20000);
 
 	it("server.updateCert does not close sessions owned by another server instance", async () => {
 		const portA = nextPort(24760, 2000);
@@ -662,7 +732,7 @@ describe("TLS contract (P0.3)", () => {
 				},
 				onSession: () => {},
 			}),
-		).toThrow(/E_TLS: .*wildcard serverName/);
+		).toThrow(/E_INVALID_ARGUMENT: .*wildcard serverName/);
 	});
 
 	it("rejects duplicate SNI names after normalization with both original inputs in the error", () => {
@@ -689,7 +759,7 @@ describe("TLS contract (P0.3)", () => {
 				onSession: () => {},
 			}),
 		).toThrow(
-			/E_TLS: .*duplicate serverName entry after normalization: "xn--bcher-kva\.example\.test" conflicts with "bücher\.example\.test" as "xn--bcher-kva\.example\.test"/,
+			/E_INVALID_ARGUMENT: .*duplicate serverName entry after normalization: "xn--bcher-kva\.example\.test" conflicts with "bücher\.example\.test" as "xn--bcher-kva\.example\.test"/,
 		);
 	});
 
@@ -864,7 +934,7 @@ describe("TLS contract (P0.3)", () => {
 			});
 
 			await expect(server.removeSniCert("api.two.test")).rejects.toThrow(
-				/E_INTERNAL: tls rotation failed: unknown serverName entry/,
+				/E_INVALID_ARGUMENT: tls rotation failed: unknown serverName entry/,
 			);
 
 			const postRemovalFallback = await connectWithRetry(
@@ -906,13 +976,13 @@ describe("TLS contract (P0.3)", () => {
 					keyPem: apiCert.keyPem,
 				}),
 			).rejects.toThrow(
-				/E_INTERNAL: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
+				/E_INVALID_ARGUMENT: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
 			);
 			await expect(server.setUnknownSniPolicy("default")).rejects.toThrow(
-				/E_INTERNAL: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
+				/E_INVALID_ARGUMENT: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
 			);
 			await expect(server.replaceSniCerts([])).rejects.toThrow(
-				/E_INTERNAL: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
+				/E_INVALID_ARGUMENT: tls rotation failed: SNI management requires a non-empty default certPem\/keyPem/,
 			);
 		} finally {
 			await server.close();
@@ -946,8 +1016,99 @@ describe("TLS contract (P0.3)", () => {
 					},
 				]),
 			).rejects.toThrow(
-				/E_INTERNAL: tls rotation failed: duplicate serverName entry after normalization: "xn--bcher-kva\.example\.test" conflicts with "bücher\.example\.test" as "xn--bcher-kva\.example\.test"/,
+				/E_INVALID_ARGUMENT: tls rotation failed: duplicate serverName entry after normalization: "xn--bcher-kva\.example\.test" conflicts with "bücher\.example\.test" as "xn--bcher-kva\.example\.test"/,
 			);
+		} finally {
+			await server.close();
+		}
+	}, 20000);
+
+	// The same cases run against the WASM server in wasm-create-server.test.ts;
+	// both engines follow crates/conformance/sni-server-names.json.
+	it("SNI names are stored normalized and every entry point refuses a twin after normalization", async () => {
+		if (!generatedCert) return;
+		const pems = {
+			certPem: generatedCert.certPem,
+			keyPem: generatedCert.keyPem,
+		};
+		const entry = (serverName: string) => ({ serverName, ...pems });
+		const server = createServer({
+			port: nextPort(24460, 2000),
+			tls: { ...pems, sni: [entry("  Seed.EXAMPLE. ")] },
+			onSession: () => {},
+		});
+		const dup = (twin: string, name: string, normalized: string) =>
+			new RegExp(
+				`E_INVALID_ARGUMENT: .*duplicate serverName entry after normalization: "${twin}" conflicts with "${name}" as "${normalized}"`,
+			);
+		try {
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
+			await expect(
+				server.updateTls({
+					sni: [entry("bücher.example"), entry("xn--bcher-kva.example")],
+				}),
+			).rejects.toThrow(
+				dup("xn--bcher-kva.example", "bücher.example", "xn--bcher-kva.example"),
+			);
+			await expect(
+				server.updateTls({
+					sniUpsert: [entry("bücher.example"), entry("xn--bcher-kva.example")],
+				}),
+			).rejects.toThrow(
+				dup("xn--bcher-kva.example", "bücher.example", "xn--bcher-kva.example"),
+			);
+			await expect(
+				server.updateTls({
+					sniRemove: ["seed.example"],
+					sniUpsert: [entry("Foo.example"), entry(" foo.EXAMPLE. ")],
+				}),
+			).rejects.toThrow(dup(" foo.EXAMPLE. ", "Foo.example", "foo.example"));
+			await expect(
+				server.replaceSniCerts([entry("A.example"), entry("a.EXAMPLE")]),
+			).rejects.toThrow(dup("a.EXAMPLE", "A.example", "a.example"));
+			// Nothing from the refused batches was applied.
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
+
+			await server.upsertSniCert(entry("BÜCHER.Example"));
+			await server.upsertSniCert(entry("*.Wild.EXAMPLE."));
+			expect(server.tlsSnapshot().sniServerNames).toEqual([
+				"*.wild.example",
+				"seed.example",
+				"xn--bcher-kva.example",
+			]);
+
+			await server.removeSniCert("bücher.EXAMPLE.");
+			await server.updateTls({ sniRemove: ["*.WILD.example"] });
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
+
+			await expect(server.removeSniCert(" Missing.EXAMPLE. ")).rejects.toThrow(
+				/unknown serverName entry: missing\.example$/,
+			);
+			await expect(
+				server.updateTls({ sniRemove: ["BÜCHER.missing"] }),
+			).rejects.toThrow(/unknown serverName entry: xn--bcher-kva\.missing$/);
+			await expect(server.removeSniCert("bad name")).rejects.toThrow(
+				/E_INVALID_ARGUMENT: .*invalid serverName: bad name/,
+			);
+			// Names that could never match a handshake are refused too.
+			for (const [bad, detail] of [
+				[
+					"127.0.0.1",
+					/serverName must be a DNS name, not an IP address: 127\.0\.0\.1/,
+				],
+				["a.123", /serverName must be a DNS name, not an IP address: a\.123/],
+				["-a.example", /invalid serverName: -a\.example/],
+				["a..example", /invalid serverName: a\.\.example/],
+				[`${"a".repeat(64)}.example`, /invalid serverName: a{64}\.example/],
+			] as const) {
+				await expect(server.upsertSniCert(entry(bad))).rejects.toThrow(
+					new RegExp(`E_INVALID_ARGUMENT: .*${detail.source}`),
+				);
+				await expect(server.removeSniCert(bad)).rejects.toThrow(
+					new RegExp(`E_INVALID_ARGUMENT: .*${detail.source}`),
+				);
+			}
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
 		} finally {
 			await server.close();
 		}
@@ -1017,6 +1178,89 @@ describe("TLS contract (P0.3)", () => {
 			initialApi.cleanup();
 			nextDefault.cleanup();
 			nextApi.cleanup();
+		}
+	}, 30000);
+
+	it("server.updateTls is a patch: omitted fields keep their value, sni: [] clears the map", async () => {
+		const initialDefault = generateCertForNames(["initial.test", "127.0.0.1"]);
+		const api = generateCertForNames(["api.patch.test"]);
+		const extra = generateCertForNames(["extra.patch.test"]);
+		const nextDefault = generateCertForNames([
+			"next.test",
+			"unmatched.test",
+			"127.0.0.1",
+		]);
+		if (!initialDefault || !api || !extra || !nextDefault) {
+			throw new Error("failed to generate updateTls patch certificates");
+		}
+		const port = nextPort(24460, 2000);
+		const server = createServer({
+			port,
+			tls: {
+				certPem: initialDefault.certPem,
+				keyPem: initialDefault.keyPem,
+				unknownSniPolicy: "default",
+				sni: [
+					{
+						serverName: "api.patch.test",
+						certPem: api.certPem,
+						keyPem: api.keyPem,
+					},
+				],
+			},
+			onSession: () => {},
+		});
+		try {
+			// The hazard case: a default-pair-only update used to drop the SNI map
+			// and reset the policy.
+			await server.updateTls({
+				certPem: nextDefault.certPem,
+				keyPem: nextDefault.keyPem,
+			});
+			expect(server.tlsSnapshot()).toEqual({
+				sniServerNames: ["api.patch.test"],
+				unknownSniPolicy: "default",
+			});
+			const sni = await connectWithRetry(`https://127.0.0.1:${port}`, {
+				tls: { caPem: api.certPem, serverName: "api.patch.test" },
+			});
+			sni.close();
+			const fallback = await connectWithRetry(`https://127.0.0.1:${port}`, {
+				tls: { caPem: nextDefault.certPem, serverName: "unmatched.test" },
+			});
+			fallback.close();
+
+			await server.updateTls({ unknownSniPolicy: "reject" });
+			expect(server.tlsSnapshot()).toEqual({
+				sniServerNames: ["api.patch.test"],
+				unknownSniPolicy: "reject",
+			});
+
+			await server.updateTls({
+				sniRemove: ["API.patch.test"],
+				sniUpsert: [
+					{
+						serverName: "extra.patch.test",
+						certPem: extra.certPem,
+						keyPem: extra.keyPem,
+					},
+				],
+			});
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["extra.patch.test"]);
+
+			await server.updateTls({});
+			expect(server.tlsSnapshot().sniServerNames).toEqual(["extra.patch.test"]);
+			await server.updateTls({ sni: [] });
+			expect(server.tlsSnapshot()).toEqual({
+				sniServerNames: [],
+				unknownSniPolicy: "reject",
+			});
+		} finally {
+			await server.close();
+			initialDefault.cleanup();
+			api.cleanup();
+			extra.cleanup();
+			nextDefault.cleanup();
 		}
 	}, 30000);
 

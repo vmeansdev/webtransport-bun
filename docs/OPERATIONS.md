@@ -45,6 +45,29 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   `wtMaxSessions` for CONNECT storm resistance; do not assume handshake
   rate limits alone throttle Extended CONNECT floods.
 
+- **Session flow control (wasm)**: with `wtMaxSessions > 1` (the default is
+  2) the engine grants each session stream and data credit with
+  `WT_MAX_STREAMS` / `WT_MAX_DATA` capsules as soon as the session is
+  established. It advertises no flow-control SETTINGS: Safari closes the
+  connection when it sees any. The stream grant is a per-session window of
+  `maxStreamsPerSessionBidi` / `maxStreamsPerSessionUni` (default 200 each),
+  raised with a new capsule as the peer's streams finish. It is a grant, not
+  a guarantee: those two limits are still enforced per connection, across
+  all its sessions and our own streams, and a stream over that cap is reset
+  as before. Only a peer known to run flow control (one that has sent a
+  flow-control capsule, or a true multi-session peer) is held to the window;
+  opening past it ends that session with `WT_FLOW_CONTROL_ERROR`. Chromium,
+  Firefox and Safari on macOS 27 ignore the capsules and are limited by QUIC
+  and the per-connection cap alone. The data grant is the maximum value, so
+  the queued-byte budgets remain the real cap on memory. Capsules the peer sends are honoured per dimension
+  (bidirectional streams, unidirectional streams, data): once the peer has
+  sent a limit for one, opening past it fails with `E_LIMIT_EXCEEDED:
+  WebTransport stream limit reached` and writes past it wait like any closed
+  window (`E_BACKPRESSURE_TIMEOUT` after `backpressureTimeoutMs`). A peer
+  that lowers a limit, or sends one above 2^60, has that session closed with
+  `WT_FLOW_CONTROL_ERROR`; its other sessions stay up. `wtMaxSessions: 1`
+  turns all of this off.
+
 ## Enforced caps
 - Datagram size: maxDatagramSize (must respect negotiated QUIC max)
 - Stream opens: maxStreamsPerSessionBidi, maxStreamsPerSessionUni, maxStreamsGlobal
@@ -114,31 +137,49 @@ Recommended panels for Grafana (or equivalent):
 
 Configure Prometheus alerts. Severity: **page** for Sev-2, **ticket** for Sev-3.
 
-| Alert | Condition | Severity | Runbook |
-|-------|-----------|----------|---------|
-| WebTransportHandshakeP99High | `histogram_quantile(0.99, rate(webtransport_handshake_latency_seconds_bucket[5m])) > 0.3` | page | Handshake latency |
-| WebTransportDatagramEnqueueP99High | `histogram_quantile(0.99, rate(webtransport_datagram_enqueue_latency_seconds_bucket[5m])) > 0.01` | page | Datagram enqueue |
-| WebTransportStreamOpenP99High | `histogram_quantile(0.99, rate(webtransport_stream_open_latency_seconds_bucket[5m])) > 0.02` | page | Stream open latency |
-| WebTransportQueuedBytesHigh | `webtransport_queued_bytes_global > 0.4 * maxQueuedBytesGlobal` for 10m | ticket | Queued bytes climb |
-| WebTransportBackpressureTimeouts | `rate(webtransport_backpressure_timeout_total[5m]) > 1` | ticket | Backpressure timeouts |
-| WebTransportRateLimited | `rate(webtransport_rate_limited_total[5m]) > 10` | ticket | Rate limited |
-| WebTransportLimitExceeded | `rate(webtransport_limit_exceeded_total[5m]) > 5` | ticket | Limit exceeded |
+The shipped rules file `ops/prometheus-alerts.yml` is the single alert set; this
+table mirrors it name for name (a doc-truth test compares them). The last
+column is the `metric_owner` label: `webtransport` series come from
+`metricsToPrometheus()`; `application` and `host` series
+(`webtransport_service_*`, `webtransport_host_*`, `process_resident_memory_bytes`)
+are NOT emitted by this package and must be exported by your service or
+process collector, or those alerts never fire. Package alerts aggregate
+`by (server_id)`, so pass `{ server_id: "..." }` to `metricsToPrometheus()`.
 
-Replace `0.4 * maxQueuedBytesGlobal` with your configured value (e.g.
-`214748365` for 40% of 512 MiB). `queued_bytes_global` is a sum of two
-separately capped counters, not one budget, so a percentage of the cap does not
-read as "how full":
+| Alert | Expression | For | Severity | Metric owner |
+|-------|-----------|-----|----------|--------------|
+| `WebTransportQueuePressureHigh` | `max by (server_id) (webtransport_queued_bytes_global) > 214748365` | 10m | ticket | webtransport |
+| `WebTransportBackpressureTimeoutRateHigh` | `sum by (server_id) (rate(webtransport_backpressure_timeout_total[5m])) > 0.1` | 10m | page | webtransport |
+| `WebTransportRateLimitingHigh` | `sum by (server_id) (rate(webtransport_rate_limited_total[5m])) > 10` | 10m | ticket | webtransport |
+| `WebTransportLimitExceededRateHigh` | `sum by (server_id) (rate(webtransport_limit_exceeded_total[5m])) > 5` | 10m | ticket | webtransport |
+| `WebTransportHandshakeLatencyP99High` | `histogram_quantile(0.99, sum by (le, server_id) (rate(webtransport_handshake_latency_seconds_bucket[5m]))) > 0.3` | 10m | page | webtransport |
+| `WebTransportDatagramEnqueueLatencyP99High` | `histogram_quantile(0.99, sum by (le, server_id) (rate(webtransport_datagram_enqueue_latency_seconds_bucket[5m]))) > 0.01` | 10m | page | webtransport |
+| `WebTransportStreamOpenLatencyP99High` | `histogram_quantile(0.99, sum by (le, server_id) (rate(webtransport_stream_open_latency_seconds_bucket[5m]))) > 0.02` | 10m | page | webtransport |
+| `WebTransportTaskLeakSuspected` | `(sum by (server_id) (webtransport_session_tasks_active + webtransport_stream_tasks_active) > 0) and on (server_id) (max by (server_id) (webtransport_sessions_active) == 0)` | 10m | page | webtransport |
+| `WebTransportHandshakeFailureRatioHigh` | `sum by (service) (rate(webtransport_service_handshake_failures_total[5m])) / clamp_min(sum by (service) (rate(webtransport_service_handshake_attempts_total[5m])), 1) > 0.05` | 10m | page | application |
+| `WebTransportCloseLatencyP99High` | `histogram_quantile(0.99, sum by (le, service) (rate(webtransport_service_close_latency_seconds_bucket[5m]))) > 2` | 10m | page | application |
+| `WebTransportSocketLeakSuspected` | `max by (service) (webtransport_service_udp_sockets_open - webtransport_service_servers_expected) > 0` | 10m | page | application |
+| `WebTransportRssGrowthSustained` | `deriv(process_resident_memory_bytes{service=~"webtransport.*"}[30m]) > 87381` | 30m | ticket | host |
+| `WebTransportEventLoopLagHigh` | `max by (service) (webtransport_host_event_loop_lag_seconds) > 0.1` | 10m | page | host |
+
+`214748365` is 40% of the default 512 MiB `maxQueuedBytesGlobal`; scale it to
+your configured value. `queued_bytes_global` is a sum of two separately
+capped counters, not one budget, so a percentage of the cap does not read as
+"how full":
 
 - the receive counter holds datagrams in both directions (up to the whole
   `maxQueuedBytesGlobal`) and stream receives (up to half of it);
 - the send counter holds stream sends (up to half of it).
 
-A server whose stream receives have exhausted their budget therefore reads
-only 50%, and one with datagrams and stream sends both saturated reads up to
-150%. An 80% threshold never fires for a stream-only workload. Alert on a
-sustained 40% as the early warning, and treat
-`webtransport_backpressure_timeout_total` (below) as the signal that a budget
-actually ran out.
+Stream receives and stream sends each cap at 50% independently, so a server
+exhausted in only one stream direction reads 50% and an 80% threshold never
+sees it; only a workload saturated in both directions (or one that also fills
+the datagram budget) can read above 80%. The shipped alert therefore fires at
+a sustained 40% as the early warning, and
+`webtransport_backpressure_timeout_total` is the signal that a budget actually
+ran out. That alert pages (>0.1/s for 10m) because the queue runbook already
+says to page when pressure comes with timeouts, and each timeout is a failed
+send (`E_BACKPRESSURE_TIMEOUT`) that users see.
 
 The 0.3 s handshake threshold includes the clients' round trips (see "Runbook:
 handshake p99 high"); raise it when your clients are far from the server.
@@ -336,6 +377,18 @@ startup on them.
 - **Throughput**: raise `maxQueuedBytesPerStream` / `maxQueuedBytesPerSession` (and the
   QUIC windows that derive from them, see "Flow-control windows"), write larger chunks
 - **queuedBytesGlobal rising**: slow consumers or too many concurrent streams; reduce limits or scale out
+
+### Stream limits and per-connection cost
+
+`maxStreamsPerSessionBidi` and `maxStreamsPerSessionUni` are not free numbers:
+on the native engine quinn allocates one map entry for every permitted remote
+stream when the connection is created, so a higher cap costs more time and
+memory on every handshake, whether or not the peer ever opens that many streams.
+The accepted ceiling is 65,536 (above it `E_INVALID_ARGUMENT`); the default is
+200. Choose the cap from real peak concurrency, not as a large safety margin.
+Per-connection bytes are not quoted here because they have not been measured.
+Millisecond limits (`backpressureTimeoutMs`, `handshakeTimeoutMs`,
+`idleTimeoutMs`, `keepAliveIntervalMs`) are capped at 2,147,483,647.
 
 ### Flow-control windows
 
@@ -858,7 +911,14 @@ Use when a release introduces critical regressions (crashes, data corruption, se
 ./scripts/rollback-drill.sh v0.3.0
 ```
 
-Requires `gh` CLI authenticated. Verifies artifact checksums and prints the runbook.
+Requires the `gh` CLI (authenticated) and `npm`. The drill is read-only. It
+validates the tag shape, fails if the target version is not on npm, verifies the
+release assets against `SHA256SUMS`, compares the release tarball with the
+integrity npm reports (skipped when the release has no `.tgz`), and prints the
+dist-tag and deprecate commands as a dry run that it does not execute.
+`--no-npm` skips the registry checks and `--npm-only` skips the asset download.
+The rollback procedure itself, and the first API-compatible target for a bad
+`1.0.0`, are in [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) ("Rollback").
 
 ### Operator action (after validation)
 
@@ -882,7 +942,9 @@ yarn add @webtransport-bun/webtransport@0.3.0
 
 ### Expected validation signals
 
+- **Target is on npm**: the drill exits non-zero if `@webtransport-bun/webtransport@<VERSION>` is not published
 - **Checksum verification passes**: `shasum -a 256 -c SHA256SUMS` exits 0
+- **Tarball matches npm**: the release `.tgz` integrity equals npm's `dist.integrity`
 - **Assets present**: `SHA256SUMS`, the package tarball
   `webtransport-bun-webtransport-<VERSION>.tgz`,
   `webtransport-native.{darwin-arm64,darwin-x64,linux-x64-gnu,win32-x64-msvc}.node`,

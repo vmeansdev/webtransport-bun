@@ -69,7 +69,7 @@ await server.updateTls({
 });
 ```
 
-`updateTls()` atomically replaces the default cert/key, the full SNI cert map, and the unknown-SNI policy without dropping existing sessions. By default, unknown SNI names are rejected when SNI certs are configured; clients that send no SNI still receive the default certificate. Changes to bind address or transport configuration still require rebuilding or restarting the server.
+`updateTls()` atomically patches the default cert/key, the SNI cert map, and the unknown-SNI policy without dropping existing sessions; a field you omit keeps its current value (`sni: []` clears the map). By default, unknown SNI names are rejected when SNI certs are configured; clients that send no SNI still receive the default certificate. Changes to bind address or transport configuration still require rebuilding or restarting the server.
 
 ## Incremental SNI management
 

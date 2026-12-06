@@ -530,4 +530,292 @@ export async function consume(stream: AsyncIterable<Uint8Array>) {
 		expect(result.stderr).toContain("for await loop without deadline guard");
 		expect(result.stderr).toContain("for-await.test.ts");
 	});
+
+	it("allows a synchronous next(deadlineMs) call that is not awaited", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/sync-next.test.ts",
+			`
+export function drain(reader: { next(ms: number): unknown }) {
+	const record = reader.next(50);
+	return record === null ? reader.next(10) : record;
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.stderr).toBe("");
+		expect(result.status).toBe(0);
+	});
+
+	it("still rejects an awaited argument-less next()", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/await-next.test.ts",
+			`
+export async function pull(iter: AsyncIterator<Uint8Array>) {
+	return await iter.next();
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("await-next.test.ts");
+		expect(result.stderr).toContain("next() outside canonical bounded helper");
+	});
+
+	it("still rejects an awaited next(deadlineMs) because it may be an async iterator", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/await-next-arg.test.ts",
+			`
+export async function pull(reader: { next(ms: number): unknown }) {
+	return await reader.next(50);
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("await-next-arg.test.ts");
+	});
+
+	it("still rejects an argument-less next() held in a variable and awaited later", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/held-next.test.ts",
+			`
+export async function pull(iter: AsyncIterator<Uint8Array>) {
+	const pending = iter.next();
+	return await pending;
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("held-next.test.ts");
+	});
+
+	it("rejects a next(deadlineMs) result that is returned, raced, chained or asserted on", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/promise-next-arg.test.ts",
+			`
+export async function viaReturn(reader: { next(ms: number): Promise<unknown> }) {
+	return reader.next(50);
+}
+export async function viaRace(reader: { next(ms: number): Promise<unknown> }) {
+	return Promise.race([reader.next(50), new Promise(() => {})]);
+}
+export function viaThen(reader: { next(ms: number): Promise<unknown> }) {
+	return reader.next(50).then((value) => value);
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr.match(/next\(\) outside canonical/g)?.length).toBe(3);
+	});
+
+	it("still rejects an awaited read()", () => {
+		const root = makeTempRoot();
+		writeFixture(
+			root,
+			"packages/webtransport/test/await-read.test.ts",
+			`
+export async function pull(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	return await reader.read();
+}
+export function syncLooking(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	return reader.read();
+}
+`,
+		);
+
+		const result = runScanner(root);
+		expect(result.status).toBe(1);
+		expect(result.stderr.match(/read\(\) outside canonical/g)?.length).toBe(2);
+	});
+
+	describe("open-ended annotation in example code", () => {
+		const APP = "examples/webtransport-wasm-iwa/app.js";
+
+		it("exempts an annotated open-ended wait under examples/ and counts it in the summary", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				APP,
+				`
+export async function serve(reader) {
+	// bounded-wait: open-ended \u2014 server echo loop runs for the life of the session
+	const { done } = await reader.read();
+	return done;
+}
+export async function serveHyphen(reader) {
+	// bounded-wait: open-ended - accept loop waits for peers while the session lives
+	for await (const chunk of reader) {
+		return chunk;
+	}
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(0);
+			expect(result.stderr).toBe("");
+			expect(result.stdout).toContain(`${APP}: 2 annotated open-ended`);
+		});
+
+		it("accepts the annotation on the same line as the wait", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				APP,
+				`
+export async function serve(reader) {
+	return await reader.read(); // bounded-wait: open-ended \u2014 echo loop outlives idle periods
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(0);
+			expect(result.stdout).toContain(`${APP}: 1 annotated open-ended`);
+		});
+
+		it("ignores the annotation in test files and still flags the wait", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				"packages/webtransport/test/annotated.test.ts",
+				`
+export async function pull(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	// bounded-wait: open-ended \u2014 tests must never use this escape hatch
+	return await reader.read();
+}
+`,
+			);
+			writeFixture(
+				root,
+				"tools/interop/tests/annotated.ts",
+				`
+export async function pull(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	// bounded-wait: open-ended \u2014 tools must never use this escape hatch
+	return await reader.read();
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("annotated.test.ts");
+			expect(result.stderr).toContain("tools/interop/tests/annotated.ts");
+			expect(result.stderr.match(/read\(\) outside canonical/g)?.length).toBe(
+				2,
+			);
+		});
+
+		it("rejects an annotation without a reason", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				APP,
+				`
+export async function a(reader) {
+	// bounded-wait: open-ended \u2014
+	return await reader.read();
+}
+export async function b(reader) {
+	// bounded-wait: open-ended
+	return await reader.read();
+}
+export async function c(reader) {
+	// bounded-wait: open-ended - too short
+	return await reader.read();
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(1);
+			expect(
+				result.stderr.match(/bounded-wait annotation needs a reason/g)?.length,
+			).toBe(3);
+		});
+
+		it("exempts only the first wait after an annotation", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				APP,
+				`
+export async function serve(reader) {
+	// bounded-wait: open-ended \u2014 echo loop runs for the life of the session
+	const first = await reader.read();
+	const second = await reader.read();
+	return [first, second];
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(1);
+			expect(result.stderr.match(/read\(\) outside canonical/g)?.length).toBe(
+				1,
+			);
+			expect(result.stderr).toContain(`${APP}:5:`);
+		});
+
+		it("trusts a local readWithTimeout helper in example code but not a raw read beside it", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				APP,
+				`
+async function readWithTimeout(reader, ms, label) {
+	return await Promise.race([reader.read(), new Promise((_, r) => setTimeout(() => r(new Error(label)), ms))]);
+}
+export async function good(reader) {
+	return await readWithTimeout(reader, 1000, "good");
+}
+export async function bad(reader) {
+	return await reader.read();
+}
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(1);
+			expect(result.stderr.match(/read\(\) outside canonical/g)?.length).toBe(
+				1,
+			);
+			expect(result.stderr).toContain("(in bad)");
+		});
+
+		it("does not trust a local readWithTimeout helper outside examples/", () => {
+			const root = makeTempRoot();
+			writeFixture(
+				root,
+				"packages/webtransport/test/local-helper.test.ts",
+				`
+async function readWithTimeout(reader: ReadableStreamDefaultReader<Uint8Array>) {
+	return await reader.read();
+}
+export const x = readWithTimeout;
+`,
+			);
+
+			const result = runScanner(root);
+			expect(result.status).toBe(1);
+			expect(result.stderr).toContain("local-helper.test.ts");
+		});
+	});
 });

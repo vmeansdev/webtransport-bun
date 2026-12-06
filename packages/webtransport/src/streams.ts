@@ -87,6 +87,14 @@ function normalizeError(err: unknown): Error {
 const STREAM_ERROR_CODE_RE = /\bE_[A-Z0-9_]+/;
 
 /**
+ * The code a failed write resets the send half with: the peer's own code when
+ * it stopped us (STOP_SENDING echoes back as RESET_STREAM), else 0.
+ */
+function sendResetCode(err: Error): number {
+	return err instanceof WebTransportError ? (err.streamErrorCode ?? 0) : 0;
+}
+
+/**
  * A stream failure that carries its stable E_* code on `.code`, as the
  * server's web streams and the open/connect paths already do. Native
  * stream calls report failures as `E_CODE[: detail]` strings.
@@ -119,6 +127,8 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 	#readableEnded = false;
 	#writableFinished = false;
 	#nativeTerminationRequested = false;
+	/** The write or finish failure that ended the send half, if any. */
+	#sendError: Error | null = null;
 	#directRead = false;
 	/** A direct web readable began reading the handle (sink exclusivity). */
 	#directReadStarted = false;
@@ -177,6 +187,21 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 		if (this.#readableEnded && this.#writableFinished && !this.#destroyed) {
 			this.destroy();
 		}
+	}
+
+	/**
+	 * A failed write or finish terminates the stream: it is destroyed with the
+	 * error, which resets the send half (echoing the peer's STOP_SENDING code
+	 * when that is the failure) and later writes fail with the same error.
+	 * Node's own handling is insufficient here: with autoDestroy off it errors
+	 * the writable without destroying it, so later writes buffer forever with
+	 * their callbacks never run. The receive half goes too, because the
+	 * native bidi reset ends both directions of the stream.
+	 */
+	#failSend(err: Error): void {
+		if (this.#sendError || this.#destroyed) return;
+		this.#sendError = err;
+		this.destroy(err);
 	}
 
 	/**
@@ -252,15 +277,24 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 		callback: (error?: Error | null) => void,
 	): void {
 		const h = this.#nativeHandle;
+		if (this.#sendError) {
+			callback(this.#sendError);
+			return;
+		}
 		if (!h || this.#destroyed) {
 			callback(streamError("E_STREAM_RESET"));
 			return;
 		}
+		const fail = (reason: unknown): void => {
+			const err = streamError(reason);
+			this.#failSend(err);
+			callback(err);
+		};
 		h.write(chunk)
 			.then((code: string | null | undefined) =>
-				typeof code === "string" ? callback(streamError(code)) : callback(),
+				typeof code === "string" ? fail(code) : callback(),
 			)
-			.catch((err: unknown) => callback(streamError(err)));
+			.catch(fail);
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
@@ -269,6 +303,11 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 			callback();
 			return;
 		}
+		const fail = (reason: unknown): void => {
+			const err = streamError(reason);
+			this.#failSend(err);
+			callback(err);
+		};
 		try {
 			const finishFn = h.finishWait ?? h.finish;
 			if (typeof finishFn !== "function") {
@@ -279,14 +318,14 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 			if (ret && typeof ret.then === "function") {
 				ret.then(
 					(code: string | null | undefined) =>
-						typeof code === "string" ? callback(streamError(code)) : callback(),
-					(err: unknown) => callback(streamError(err)),
+						typeof code === "string" ? fail(code) : callback(),
+					fail,
 				);
 				return;
 			}
 			callback();
 		} catch (err) {
-			callback(streamError(err));
+			fail(err);
 		}
 	}
 
@@ -311,7 +350,9 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 					// Session teardown may already have closed the native stream.
 				}
 				try {
-					nativeHandle?.reset?.(0);
+					nativeHandle?.reset?.(
+						this.#sendError ? sendResetCode(this.#sendError) : 0,
+					);
 				} catch (err) {
 					const msg = err instanceof Error ? err.message : String(err);
 					console.warn(
@@ -383,6 +424,8 @@ export class SendStream extends Writable implements Resettable {
 	private readonly _handleId: StreamHandleId;
 	#nativeHandle: any;
 	#destroyed = false;
+	/** The failure whose peer code the destroy-time reset echoes. */
+	#sendError: Error | null = null;
 	#strictStreamErrors = DEFAULT_STRICT_STREAM_ERRORS;
 
 	constructor(opts: SendStreamOptions) {
@@ -420,11 +463,16 @@ export class SendStream extends Writable implements Resettable {
 			callback(streamError("E_STREAM_RESET"));
 			return;
 		}
+		const fail = (reason: unknown): void => {
+			const err = streamError(reason);
+			this.#sendError = err;
+			callback(err);
+		};
 		h.write(chunk)
 			.then((code: string | null | undefined) =>
-				typeof code === "string" ? callback(streamError(code)) : callback(),
+				typeof code === "string" ? fail(code) : callback(),
 			)
-			.catch((err: unknown) => callback(streamError(err)));
+			.catch(fail);
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
@@ -433,6 +481,11 @@ export class SendStream extends Writable implements Resettable {
 			callback();
 			return;
 		}
+		const fail = (reason: unknown): void => {
+			const err = streamError(reason);
+			this.#sendError = err;
+			callback(err);
+		};
 		try {
 			const finishFn = h.finishWait ?? h.finish;
 			if (typeof finishFn !== "function") {
@@ -443,14 +496,14 @@ export class SendStream extends Writable implements Resettable {
 			if (ret && typeof ret.then === "function") {
 				ret.then(
 					(code: string | null | undefined) =>
-						typeof code === "string" ? callback(streamError(code)) : callback(),
-					(err: unknown) => callback(streamError(err)),
+						typeof code === "string" ? fail(code) : callback(),
+					fail,
 				);
 				return;
 			}
 			callback();
 		} catch (err) {
-			callback(streamError(err));
+			fail(err);
 		}
 	}
 
@@ -463,7 +516,9 @@ export class SendStream extends Writable implements Resettable {
 			const nativeHandle = this.#nativeHandle;
 			if (error) {
 				try {
-					nativeHandle?.reset?.(0);
+					nativeHandle?.reset?.(
+						this.#sendError ? sendResetCode(this.#sendError) : 0,
+					);
 				} catch (err) {
 					const msg = err instanceof Error ? err.message : String(err);
 					console.warn(

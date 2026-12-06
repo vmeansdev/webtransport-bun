@@ -117,6 +117,23 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 		});
 	});
 
+	test("different endpoint limits do not reuse (idleTimeoutMs differs)", async () => {
+		if (skipPooledConnectOnWasm()) return;
+		await withHarness(async (harness) => {
+			const before = harness.poolMetrics();
+			await harness.openAndClose({
+				allowPooling: true,
+				limits: { idleTimeoutMs: 20_000 },
+			});
+			await harness.openAndClose({
+				allowPooling: true,
+				limits: { idleTimeoutMs: 40_000 },
+			});
+			const after = harness.poolMetrics();
+			expect(after.misses).toBeGreaterThanOrEqual(before.misses + 2);
+		});
+	});
+
 	test("same non-default congestionControl reuses pooled endpoint", async () => {
 		if (skipPooledConnectOnWasm()) return;
 		await withHarness(async (harness) => {

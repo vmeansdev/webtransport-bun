@@ -1,6 +1,13 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	mkdtempSync,
+	openSync,
+	readFileSync,
+	rmSync,
+} from "node:fs";
 import {
 	access,
 	cp,
@@ -486,7 +493,36 @@ function normalizedPackFiles(result: PackResult): string[] {
 		.sort();
 }
 
-function assertPackageManifest(result: PackResult): string[] {
+function packageManifestExports(): unknown {
+	return (
+		JSON.parse(readFileSync(path.join(packageDir, "package.json"), "utf8")) as {
+			exports?: unknown;
+		}
+	).exports;
+}
+
+/** Every `exports` target as `[subpath, file]`, across all conditions. */
+function exportTargets(exportsMap: unknown): Array<[string, string]> {
+	const targets: Array<[string, string]> = [];
+	const walk = (subpath: string, value: unknown): void => {
+		if (typeof value === "string") {
+			targets.push([subpath, value.replace(/^\.\//, "")]);
+		} else if (value && typeof value === "object") {
+			for (const nested of Object.values(value)) walk(subpath, nested);
+		}
+	};
+	if (exportsMap && typeof exportsMap === "object") {
+		for (const [subpath, value] of Object.entries(exportsMap)) {
+			walk(subpath, value);
+		}
+	}
+	return targets;
+}
+
+export function assertPackageManifest(
+	result: PackResult,
+	manifestExports: unknown = packageManifestExports(),
+): string[] {
 	const files = normalizedPackFiles(result);
 	const fileSet = new Set(files);
 	const required = [
@@ -508,6 +544,13 @@ function assertPackageManifest(result: PackResult): string[] {
 		"wasm-dist/web/webtransport_wasm_bg.wasm",
 	];
 	const missing = required.filter((file) => !fileSet.has(file));
+	const targets = exportTargets(manifestExports);
+	if (targets.length === 0) {
+		missing.push("package.json exports map (empty or unreadable)");
+	}
+	for (const [subpath, file] of targets) {
+		if (!fileSet.has(file)) missing.push(`${file} (exports "${subpath}")`);
+	}
 	const currentLane = new RegExp(
 		`^prebuilds/webtransport-native\\.${process.platform}-${process.arch}(?:-(?:msvc|gnu|musl))?\\.node$`,
 	);

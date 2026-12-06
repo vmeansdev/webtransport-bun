@@ -39,14 +39,13 @@ describe("wasm client <-> native server interop (P5)", () => {
 				// Native addon unavailable: nothing to interop against here.
 				return;
 			}
-			// Own port: webtransport-like.test.ts binds 47844 in the same `bun test`
-			// process, and both claiming it failed coverage with AddrInUse.
-			const PORT = 47849;
 			const cert = generateCert(wasm, "localhost", 14);
 
 			const server = createServer({
 				host: "127.0.0.1",
-				port: PORT,
+				// The OS picks the port: a fixed one has collided twice in CI
+				// (AddrInUse), with another test and then with something else.
+				port: 0,
 				tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 				onSession: async (session) => {
 					await forEachWithTimeout(
@@ -59,6 +58,8 @@ describe("wasm client <-> native server interop (P5)", () => {
 					);
 				},
 			});
+
+			const PORT = server.address.port;
 
 			try {
 				const udp = await BunUdpTransport.connect("127.0.0.1", PORT);

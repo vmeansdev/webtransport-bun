@@ -6,6 +6,12 @@ import {
 	promiseWithTimeout,
 } from "../browser-helpers.js";
 
+// WebKit implements only `datagrams.createWritable()`; Chromium and Firefox
+// still offer the older `datagrams.writable`. The specs take whichever exists.
+type DatagramsWithCreateWritable = {
+	createWritable(): WritableStream<Uint8Array>;
+};
+
 const HEALTH_URL = "http://127.0.0.1:4436";
 const QUIC_URL = "https://127.0.0.1:4435";
 
@@ -95,7 +101,12 @@ test("datagram echo via native WebTransport -> wasm server", async ({
 				await withTimeout(wt.ready, 5_000, "wasm datagram ready");
 
 				const text = "Datagram echo test!";
-				const writer = wt.datagrams.writable.getWriter();
+				const writer = (
+					wt.datagrams.writable ??
+					(
+						wt.datagrams as unknown as DatagramsWithCreateWritable
+					).createWritable()
+				).getWriter();
 				await writer.write(new TextEncoder().encode(text));
 				writer.releaseLock();
 
@@ -149,13 +160,21 @@ test("bidi stream echo via native WebTransport -> wasm server", async ({
 				const wt = new WebTransport(url, opts);
 				await withTimeout(wt.ready, 5_000, "wasm bidi ready");
 
-				const stream = await wt.createBidirectionalStream();
+				const stream = await withTimeout(
+					wt.createBidirectionalStream(),
+					5_000,
+					"wasm bidi open",
+				);
 				const writer = stream.writable.getWriter();
 				const reader = stream.readable.getReader();
 
 				const text = "Hello WebTransport from Bun!";
-				await writer.write(new TextEncoder().encode(text));
-				await writer.close();
+				await withTimeout(
+					writer.write(new TextEncoder().encode(text)),
+					5_000,
+					"wasm bidi write",
+				);
+				await withTimeout(writer.close(), 5_000, "wasm bidi close");
 
 				const { value } = await readWithTimeout(
 					reader,
@@ -207,10 +226,18 @@ test("unidirectional stream echo via native WebTransport -> wasm server", async 
 				await withTimeout(wt.ready, 5_000, "wasm uni ready");
 
 				const text = "Uni stream echo test!";
-				const writable = await wt.createUnidirectionalStream();
+				const writable = await withTimeout(
+					wt.createUnidirectionalStream(),
+					5_000,
+					"wasm uni open",
+				);
 				const writer = writable.getWriter();
-				await writer.write(new TextEncoder().encode(text));
-				await writer.close();
+				await withTimeout(
+					writer.write(new TextEncoder().encode(text)),
+					5_000,
+					"wasm uni write",
+				);
+				await withTimeout(writer.close(), 5_000, "wasm uni close");
 
 				const reader = wt.incomingUnidirectionalStreams.getReader();
 				const { value: stream } = await readWithTimeout(
@@ -313,7 +340,12 @@ test("server close code and reason reach Chromium from the wasm server", async (
 				serverCertificateHashes: [{ algorithm: "sha-256", value: bin }],
 			});
 			await withTimeout(wt.ready, 5_000, "wasm close ready");
-			const w = wt.datagrams.writable.getWriter();
+			const w = (
+				wt.datagrams.writable ??
+				(
+					wt.datagrams as unknown as DatagramsWithCreateWritable
+				).createWritable()
+			).getWriter();
 			await w.write(new TextEncoder().encode("__WT_CLOSE_4001__"));
 			w.releaseLock();
 			try {
@@ -340,8 +372,92 @@ test("server close code and reason reach Chromium from the wasm server", async (
 	expect(result.reason).toBe("interop-close");
 });
 
+test("more client streams than the server's session window all open", async ({
+	page,
+	browserName,
+}) => {
+	await page.goto(HEALTH_URL);
+	const hashBase64 = await fetchCertHash();
+
+	// 450 is more than twice the default per-session window (200). A browser
+	// that runs session flow control (WebKit on macOS 26) only finishes if the
+	// server keeps granting stream credit as streams close; the others are
+	// limited by QUIC alone.
+	const WANT = 450;
+	const result = await page.evaluate(
+		async ({ url, h, want }) => {
+			const withTimeout = (
+				globalThis as typeof globalThis & {
+					__wtWithTimeout?: <T>(
+						promise: PromiseLike<T>,
+						timeoutMs: number,
+						label: string,
+					) => Promise<T>;
+				}
+			).__wtWithTimeout;
+			if (!withTimeout) throw new Error("bounded browser helpers missing");
+			const bin = Uint8Array.from(atob(h), (c) => c.charCodeAt(0));
+			const wt = new WebTransport(url, {
+				serverCertificateHashes: [{ algorithm: "sha-256", value: bin }],
+			});
+			await withTimeout(wt.ready, 5_000, "past window ready");
+			let opened = 0;
+			let reopened = 0;
+			let note = "complete";
+			// Firefox 161 never resolves a createUnidirectionalStream() that had
+			// to wait for QUIC stream credit, even once the credit has arrived;
+			// a second call on the same session succeeds within milliseconds.
+			// An open that does not resolve is abandoned and made again, a
+			// bounded number of times.
+			const open = async (label: string) => {
+				for (let attempt = 0; ; attempt += 1) {
+					try {
+						return await withTimeout(
+							wt.createUnidirectionalStream(),
+							2_000,
+							`${label} open`,
+						);
+					} catch (e) {
+						if (attempt === 2) throw e;
+						reopened += 1;
+					}
+				}
+			};
+			try {
+				while (opened < want) {
+					const label = `past window stream ${opened + 1}`;
+					const writable = await open(label);
+					const writer = writable.getWriter();
+					// The marker tells the harness not to echo the stream back.
+					await withTimeout(
+						writer.write(new TextEncoder().encode("__WT_NOECHO__")),
+						5_000,
+						`${label} write`,
+					);
+					await withTimeout(writer.close(), 5_000, `${label} close`);
+					opened += 1;
+				}
+			} catch (e) {
+				note = (e as Error).message;
+			}
+			wt.close();
+			return { opened, reopened, note };
+		},
+		{ url: QUIC_URL, h: hashBase64, want: WANT },
+	);
+
+	// Abandoned opens are only expected from Firefox; anywhere else one would
+	// mean the server withheld stream credit.
+	expect({ opened: result.opened, note: result.note }).toEqual({
+		opened: WANT,
+		note: "complete",
+	});
+	if (browserName !== "firefox") expect(result.reopened).toBe(0);
+});
+
 test("stream reset code round-trips from the wasm server through the remap", async ({
 	page,
+	browserName,
 }) => {
 	await page.goto(HEALTH_URL);
 	const hashBase64 = await fetchCertHash();
@@ -380,7 +496,12 @@ test("stream reset code round-trips from the wasm server through the remap", asy
 			await withTimeout(wt.ready, 5_000, "wasm reset ready");
 
 			const incoming = wt.incomingUnidirectionalStreams.getReader();
-			const w = wt.datagrams.writable.getWriter();
+			const w = (
+				wt.datagrams.writable ??
+				(
+					wt.datagrams as unknown as DatagramsWithCreateWritable
+				).createWritable()
+			).getWriter();
 			await w.write(new TextEncoder().encode(`__WT_RESET_${code}__`));
 
 			const { value: stream } = await readWithTimeout(
@@ -416,5 +537,10 @@ test("stream reset code round-trips from the wasm server through the remap", asy
 	);
 
 	expect(result?.errorName).toBe("WebTransportError");
-	expect(result?.streamErrorCode).toBe(RESET_CODE);
+	// WebKit 27.2 reports 0 for a reset that Chromium and Firefox read as the
+	// code sent, against both servers. Pinned here so an engine that starts
+	// reporting the code shows up when Playwright is next upgraded.
+	expect(result?.streamErrorCode).toBe(
+		browserName === "webkit" ? 0 : RESET_CODE,
+	);
 });

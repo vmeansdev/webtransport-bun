@@ -5,13 +5,15 @@
 // `UdpTransport` (Direct Sockets in production, InMemoryRelay in tests).
 
 import {
+	MemoryTicketStoreHost,
+	type TicketStoreHost,
 	WasmEndpoint,
 	type WasmEndpointConstructorOptions,
 	type WasmModule,
 	type WasmSessionEvents,
-	MemoryTicketStoreHost,
-	type TicketStoreHost,
+	wasmTlsRefusalCode,
 } from "./backend-wasm.js";
+import { toUint8Array } from "./buffer-source.js";
 export type { TicketStoreHost };
 export { MemoryTicketStoreHost };
 export {
@@ -22,6 +24,7 @@ export {
 	toWasmServerSession,
 	WasmServerSession,
 } from "./wasm-server-session.js";
+
 import { createMonotonicDeadline } from "./deadline.js";
 import type {
 	ErrorCode,
@@ -30,11 +33,14 @@ import type {
 	WasmNormalizedRateLimits,
 	WasmRateLimitOptions,
 } from "./types.js";
+
 export type { MetricsSnapshot, SessionMetricsSnapshot } from "./types.js";
+
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
 	E_INTERNAL,
+	E_INVALID_ARGUMENT,
 	E_LIMIT_EXCEEDED,
 	E_QUEUE_FULL,
 	E_RATE_LIMITED,
@@ -46,23 +52,28 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "./errors.js";
+
 export type { WasmRateLimitOptions } from "./types.js";
+
+import type { WebTransportLike, WtCloseInfo } from "./shared.js";
 import {
 	createW3CMappedError,
+	validateW3CClientOptions,
 	withW3CBrowserName,
 } from "./w3c-client-options.js";
-import type { WebTransportLike, WtCloseInfo } from "./shared.js";
+import {
+	__resetWasmClientPoolForTests,
+	wasmCaFingerprint,
+	wasmClientPoolMetricsSnapshot,
+	wasmPoolKey,
+	wasmPoolMakeRoom,
+	wasmPoolPut,
+	wasmPoolRelease,
+	wasmPoolTake,
+} from "./wasm-endpoint-pool.js";
 import type { UdpTransport } from "./wasm-relay.js";
 import { WasmWebTransport } from "./wasm-webtransport.js";
 import { wasmToWebTransportLike } from "./webtransport-like-wasm.js";
-import {
-	__resetWasmClientPoolForTests,
-	wasmClientPoolMetricsSnapshot,
-	wasmCaFingerprint,
-	wasmPoolKey,
-	wasmPoolPut,
-	wasmPoolTake,
-} from "./wasm-endpoint-pool.js";
 
 export { WasmWebTransport } from "./wasm-webtransport.js";
 export { __resetWasmClientPoolForTests, wasmClientPoolMetricsSnapshot };
@@ -165,6 +176,10 @@ export type WasmNormalizedEndpointOptions = {
 
 const WASM_U32_MAX = 0xffff_ffff;
 const HOST_TIMER_MAX_MS = 0x7fff_ffff;
+// Same number as MAX_STREAMS_PER_SESSION in index.ts (not exported there): quinn
+// allocates per permitted remote stream, so an unbounded cap costs O(limit) per
+// connection.
+const MAX_STREAMS_PER_SESSION = 65_536;
 const WASM_STABLE_ERROR_CODES: readonly ErrorCode[] = [
 	E_TLS,
 	E_HANDSHAKE_TIMEOUT,
@@ -194,20 +209,33 @@ function wasmOperationError(
 	});
 }
 
+/** Same code and `E_INVALID_ARGUMENT: <detail>` message shape the native engine uses. */
+function invalidOption(detail: string): WebTransportError {
+	return new WebTransportError(
+		E_INVALID_ARGUMENT as ErrorCode,
+		`E_INVALID_ARGUMENT: ${detail}`,
+	);
+}
+
 function normalizePositiveInteger(
 	name: string,
 	value: number,
 	maximum = WASM_U32_MAX,
 ): number {
 	if (!Number.isFinite(value) || !Number.isInteger(value)) {
-		throw new TypeError(`${name} must be a finite integer`);
+		throw invalidOption(`${name} must be a finite integer`);
 	}
 	if (value <= 0) {
-		throw new RangeError(`${name} must be a positive integer`);
+		throw invalidOption(`${name} must be a positive integer`);
 	}
 	if (value > maximum) {
-		const range = maximum === HOST_TIMER_MAX_MS ? "host timer" : "WASM integer";
-		throw new RangeError(`${name} exceeds the supported ${range} range`);
+		const range =
+			maximum === HOST_TIMER_MAX_MS
+				? "host timer"
+				: maximum === MAX_STREAMS_PER_SESSION
+					? `stream limit (<= ${MAX_STREAMS_PER_SESSION})`
+					: "WASM integer";
+		throw invalidOption(`${name} exceeds the supported ${range} range`);
 	}
 	return value;
 }
@@ -218,17 +246,23 @@ function normalizeNonNegativeInteger(
 	maximum = WASM_U32_MAX,
 ): number {
 	if (!Number.isFinite(value) || !Number.isInteger(value)) {
-		throw new TypeError(`${name} must be a finite integer`);
+		throw invalidOption(`${name} must be a finite integer`);
 	}
 	if (value < 0) {
-		throw new RangeError(`${name} must be a non-negative integer`);
+		throw invalidOption(`${name} must be a non-negative integer`);
 	}
 	if (value > maximum) {
-		throw new RangeError(`${name} exceeds the supported WASM integer range`);
+		throw invalidOption(`${name} exceeds the supported WASM integer range`);
 	}
 	return value;
 }
 
+/**
+ * Validate and default the endpoint options. Every failure (non-integer,
+ * non-positive, over a ceiling, a cross-field or `rateLimits` burst < rate
+ * violation, `wtMaxSessions`) throws `WebTransportError` with
+ * `E_INVALID_ARGUMENT`, the code native uses for the same mistakes.
+ */
 export function normalizeWasmEndpointOptions(
 	options: WasmEndpointOptions = {},
 ): WasmNormalizedEndpointOptions {
@@ -246,11 +280,13 @@ export function normalizeWasmEndpointOptions(
 			"limits.maxStreamsPerSessionBidi",
 			options.limits?.maxStreamsPerSessionBidi ??
 				DEFAULT_WASM_LIMITS.maxStreamsPerSessionBidi,
+			MAX_STREAMS_PER_SESSION,
 		),
 		maxStreamsPerSessionUni: normalizePositiveInteger(
 			"limits.maxStreamsPerSessionUni",
 			options.limits?.maxStreamsPerSessionUni ??
 				DEFAULT_WASM_LIMITS.maxStreamsPerSessionUni,
+			MAX_STREAMS_PER_SESSION,
 		),
 		maxStreamsGlobal: normalizePositiveInteger(
 			"limits.maxStreamsGlobal",
@@ -295,27 +331,27 @@ export function normalizeWasmEndpointOptions(
 	} as const;
 
 	if (limits.maxQueuedBytesPerStream > limits.maxQueuedBytesPerSession) {
-		throw new RangeError(
+		throw invalidOption(
 			"limits.maxQueuedBytesPerStream must be <= limits.maxQueuedBytesPerSession",
 		);
 	}
 	if (limits.maxQueuedBytesPerSession > limits.maxQueuedBytesGlobal) {
-		throw new RangeError(
+		throw invalidOption(
 			"limits.maxQueuedBytesPerSession must be <= limits.maxQueuedBytesGlobal",
 		);
 	}
 	if (limits.maxStreamsPerSessionBidi > limits.maxStreamsGlobal) {
-		throw new RangeError(
+		throw invalidOption(
 			"limits.maxStreamsPerSessionBidi must be <= limits.maxStreamsGlobal",
 		);
 	}
 	if (limits.maxStreamsPerSessionUni > limits.maxStreamsGlobal) {
-		throw new RangeError(
+		throw invalidOption(
 			"limits.maxStreamsPerSessionUni must be <= limits.maxStreamsGlobal",
 		);
 	}
 	if (limits.handshakeTimeoutMs > limits.idleTimeoutMs) {
-		throw new RangeError(
+		throw invalidOption(
 			"limits.handshakeTimeoutMs must be <= limits.idleTimeoutMs",
 		);
 	}
@@ -354,17 +390,17 @@ export function normalizeWasmEndpointOptions(
 	} as const;
 
 	if (rateLimits.handshakesBurst < rateLimits.handshakesPerSec) {
-		throw new RangeError(
+		throw invalidOption(
 			"rateLimits.handshakesBurst must be >= rateLimits.handshakesPerSec",
 		);
 	}
 	if (rateLimits.streamOpensBurst < rateLimits.streamOpensPerSec) {
-		throw new RangeError(
+		throw invalidOption(
 			"rateLimits.streamOpensBurst must be >= rateLimits.streamOpensPerSec",
 		);
 	}
 	if (rateLimits.datagramsIngressBurst < rateLimits.datagramsIngressPerSec) {
-		throw new RangeError(
+		throw invalidOption(
 			"rateLimits.datagramsIngressBurst must be >= rateLimits.datagramsIngressPerSec",
 		);
 	}
@@ -522,7 +558,7 @@ export class WasmStream {
 	}
 
 	write(data: Uint8Array): number {
-		return this.mgr.endpoint.streamWrite(this.handle, data);
+		return this.mgr.endpoint.streamWrite(this.handle, toUint8Array(data));
 	}
 	/**
 	 * Write ALL bytes, waiting out closed flow-control windows. Unlike
@@ -530,7 +566,10 @@ export class WasmStream {
 	 * the full chunk), this never silently drops a tail. Rejects if the stream
 	 * is closed or reset mid-write.
 	 */
-	async writeAll(data: Uint8Array): Promise<void> {
+	async writeAll(source: Uint8Array): Promise<void> {
+		// Bytes of the BufferSource, not element values: wasm-bindgen copies a
+		// non-Uint8Array view into `&[u8]` element by element.
+		const data = toUint8Array(source);
 		// wt_stream_write copies into wasm synchronously, so the FAST path (the
 		// whole chunk accepted by the first write, no yield) needs no copy. Only
 		// once we must yield do we snapshot the remainder, since the caller
@@ -784,6 +823,27 @@ export class WasmStream {
 }
 
 /** A WebTransport session (one QUIC connection) through the wasm facade. */
+/**
+ * Settle with `operation`, or reject once `ms` pass. The operation is left to
+ * finish (or not) on its own; its late result is ignored.
+ */
+function withTicketStoreBound<T>(
+	operation: Promise<T>,
+	ms: number,
+	label: string,
+): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const bound = new Promise<never>((_, reject) => {
+		timer = setTimeout(
+			() => reject(new Error(`${label} did not settle within ${ms}ms`)),
+			ms,
+		);
+	});
+	return Promise.race([operation, bound]).finally(() => {
+		if (timer) clearTimeout(timer);
+	});
+}
+
 export class WasmSession {
 	/** Resolves once established; REJECTS if the connection fails first. */
 	readonly ready: Promise<void>;
@@ -902,6 +962,15 @@ export class WasmSession {
 		this._sessionId = sessionId;
 	}
 
+	/**
+	 * Effective per-session cap on inbound bytes this session may retain
+	 * (`limits.maxQueuedBytesPerSession`). Consumers that queue on top of the
+	 * session, such as the W3C facade, keep their own bound within it.
+	 */
+	get maxQueuedBytesPerSession(): number {
+		return this.mgr.options.limits.maxQueuedBytesPerSession;
+	}
+
 	get maxDatagramSize(): number {
 		return this.mgr._effectiveMaxDatagramSize(
 			this.conn,
@@ -920,7 +989,8 @@ export class WasmSession {
 		return this.mgr.endpoint.accepted0Rtt(this.conn);
 	}
 
-	async sendDatagram(data: Uint8Array): Promise<void> {
+	async sendDatagram(source: Uint8Array): Promise<void> {
+		const data = toUint8Array(source);
 		this.assertOpen("send a datagram");
 		if (data.byteLength > this.maxDatagramSize) {
 			this.mgr.emitLog("limit_exceeded", {
@@ -988,6 +1058,15 @@ export class WasmSession {
 				throw error;
 			}
 		}
+	}
+
+	/**
+	 * @internal Count one inbound datagram dropped above the session (for
+	 * example by the W3C facade's bounded queue) in the manager's
+	 * `datagramsDropped`. Internal-stability: not part of the public contract.
+	 */
+	recordDatagramDropped(): void {
+		this.mgr._recordDatagramDropped();
 	}
 
 	metricsSnapshot(): SessionMetricsSnapshot {
@@ -1206,9 +1285,16 @@ export class WasmTransportManager {
 	readonly endpoint: WasmEndpoint;
 	private sessions = new Map<string, WasmSession>();
 	/** Keys for secondary opens that failed before SessionEstablished. */
-	private failedPendingOpens = new Set<string>();
-	/** stream handle → sessionId for demux of stream-data/reset/stopped. */
-	private streamSessionIds = new Map<number, bigint>();
+	private failedPendingOpens = new Map<string, string>();
+	/**
+	 * stream handle → owning connection and session, for demux of
+	 * stream-data/reset/stopped. A session id alone is not unique: every
+	 * connection's first session has the same id.
+	 */
+	private streamSessionIds = new Map<
+		number,
+		{ conn: number; sessionId: bigint }
+	>();
 	private streams = new Map<number, WasmStream>();
 	private onSession: ((session: WasmSession) => void) | null;
 	/** Transport the manager owns and closes on {@link close}, if any. */
@@ -1216,6 +1302,11 @@ export class WasmTransportManager {
 	readonly options: WasmNormalizedEndpointOptions;
 	readonly ticketStore: TicketStoreHost | null;
 	private lastAuthority: string | null = null;
+	private closeStarted = false;
+	private readonly closeListeners = new Set<() => void>();
+	/** QUIC connections this client manager opened and has not seen close. */
+	private readonly liveClientConns = new Set<number>();
+	private releaseWhenIdle = false;
 	private hostReservations = new Set<ManagerHostReservation>();
 	private hostQueuedBytesGlobal = 0;
 	private hostQueuedBytesPerSession = new Map<number, number>();
@@ -1286,7 +1377,10 @@ export class WasmTransportManager {
 					sessionId,
 				);
 				if (!reservation) {
-					this._closeSessionForInboundPressure(conn, sessionId);
+					// Over budget: adoption already released the token and reported
+					// the error. A datagram that does not fit is dropped and
+					// counted; it never closes the session.
+					this._recordDatagramDropped();
 					return;
 				}
 				const session = this.sessions.get(sessionKey(conn, sessionId));
@@ -1294,12 +1388,11 @@ export class WasmTransportManager {
 					reservation.release();
 					return;
 				}
-				if (!session._pushDatagram(data, reservation)) {
-					this._closeSessionForInboundPressure(conn, sessionId);
-				}
+				// A refused datagram releases its own reservation and is counted
+				// by the session; there is nothing left to clean up here.
+				session._pushDatagram(data, reservation);
 			},
-			onClosed: (conn, code) => {
-				const detail = this.endpoint.takeLastError();
+			onClosed: (conn, code, detail) => {
 				const matching = [...this.sessions.values()].filter(
 					(s) => s.conn === conn,
 				);
@@ -1325,6 +1418,13 @@ export class WasmTransportManager {
 						this.streamSessionIds.delete(handle);
 					}
 				}
+				this.liveClientConns.delete(conn);
+				if (this.releaseWhenIdle && this.liveClientConns.size === 0) {
+					// Not inline: this runs inside the endpoint's event dispatch.
+					queueMicrotask(() => {
+						if (this.liveClientConns.size === 0) this.close().catch(() => {});
+					});
+				}
 			},
 			onSessionDraining: (conn, sessionId) => {
 				this.emitLog("session_draining", {
@@ -1333,8 +1433,7 @@ export class WasmTransportManager {
 				});
 				this.sessions.get(sessionKey(conn, sessionId))?._markDraining();
 			},
-			onSessionClosed: (conn, sessionId, code, reason) => {
-				const detail = this.endpoint.takeLastError();
+			onSessionClosed: (conn, sessionId, code, reason, detail) => {
 				const key = sessionKey(conn, sessionId);
 				const s = this.sessions.get(key);
 				this.emitLog("session_closed", {
@@ -1352,29 +1451,28 @@ export class WasmTransportManager {
 					this.sessions.delete(key);
 				} else {
 					// Secondary CONNECT failed/timed out before establish.
-					this.failedPendingOpens.add(key);
+					this.failedPendingOpens.set(key, detail);
 				}
 				this._releaseSessionHostReservations(conn, sessionId);
-				for (const [handle, sid] of [...this.streamSessionIds]) {
-					if (sid === sessionId) {
-						const ws = this.streams.get(handle);
-						if (ws && ws.conn === conn) {
-							try {
-								ws._closeFromConnection(code);
-							} catch (err) {
-								this.onCallbackError?.(err);
-							}
-							this.streams.delete(handle);
+				for (const [handle, owner] of [...this.streamSessionIds]) {
+					if (owner.conn !== conn || owner.sessionId !== sessionId) continue;
+					const ws = this.streams.get(handle);
+					if (ws) {
+						try {
+							ws._closeFromConnection(code);
+						} catch (err) {
+							this.onCallbackError?.(err);
 						}
-						this.streamSessionIds.delete(handle);
+						this.streams.delete(handle);
 					}
+					this.streamSessionIds.delete(handle);
 				}
 			},
 			onStreamOpened: (conn, sessionId, stream, bidi) => {
 				const s = this.ensureSession(conn, sessionId);
 				const ws = new WasmStream(this, conn, stream, bidi, true);
 				this.streams.set(stream, ws);
-				this.streamSessionIds.set(stream, sessionId);
+				this.streamSessionIds.set(stream, { conn, sessionId });
 				s._pushIncomingStream(ws);
 			},
 			onStreamData: (_conn, stream, data, fin, hostToken) => {
@@ -1693,9 +1791,10 @@ export class WasmTransportManager {
 		const deadline = Date.now() + this.options.limits.handshakeTimeoutMs;
 		while (Date.now() < deadline) {
 			this.endpoint.pump();
-			if (this.failedPendingOpens.has(key)) {
+			const failedDetail = this.failedPendingOpens.get(key);
+			if (failedDetail !== undefined) {
 				this.failedPendingOpens.delete(key);
-				const detail = this.endpoint.takeLastError();
+				const detail = failedDetail || this.endpoint.takeLastError();
 				this.emitLog("handshake_failed", {
 					conn,
 					stage: "openSessionConnect",
@@ -1748,7 +1847,10 @@ export class WasmTransportManager {
 		}
 		const ws = new WasmStream(this, session.conn, handle, bidi, false);
 		this.streams.set(handle, ws);
-		this.streamSessionIds.set(handle, session.sessionId);
+		this.streamSessionIds.set(handle, {
+			conn: session.conn,
+			sessionId: session.sessionId,
+		});
 		return ws;
 	}
 
@@ -1774,10 +1876,9 @@ export class WasmTransportManager {
 	/** @internal Count live (not yet released) streams belonging to one session. */
 	_activeStreamCount(conn: number, sessionId: bigint): number {
 		let count = 0;
-		for (const [handle, sid] of this.streamSessionIds) {
-			if (sid !== sessionId) continue;
-			const stream = this.streams.get(handle);
-			if (stream?.conn === conn) count += 1;
+		for (const [handle, owner] of this.streamSessionIds) {
+			if (owner.conn !== conn || owner.sessionId !== sessionId) continue;
+			if (this.streams.has(handle)) count += 1;
 		}
 		return count;
 	}
@@ -1796,7 +1897,34 @@ export class WasmTransportManager {
 				"wasm connect failed because the endpoint rejected the connection",
 			);
 		}
+		this.liveClientConns.add(conn);
 		return this.ensureSession(conn, PENDING_SESSION_ID);
+	}
+
+	/** True once {@link close} has started; a closed manager is never reused. */
+	get isClosed(): boolean {
+		return this.closeStarted;
+	}
+
+	/** Sessions currently tracked (pending or established) on this endpoint. */
+	get activeSessionCount(): number {
+		return this.sessions.size;
+	}
+
+	/** @internal Run `listener` once when {@link close} starts. */
+	onClosed(listener: () => void): void {
+		if (this.closeStarted) listener();
+		else this.closeListeners.add(listener);
+	}
+
+	/**
+	 * @internal Close this client manager (and release the transport it owns)
+	 * as soon as it has no QUIC connection left. For managers that are not
+	 * pooled: the engine ends a connection one handshake timeout after its last
+	 * session, so a script that only closes its session can exit.
+	 */
+	_releaseWhenIdle(): void {
+		this.releaseWhenIdle = true;
 	}
 
 	/**
@@ -1806,7 +1934,21 @@ export class WasmTransportManager {
 	async hydrateTicketsFromHost(authority: string): Promise<boolean> {
 		this.lastAuthority = authority;
 		if (!this.ticketStore || !this.options.enable0Rtt) return false;
-		const blob = await this.ticketStore.take(authority);
+		// A failing or stalled host must not fail or hang the connect: it
+		// degrades to a full handshake and is reported. The bound is the
+		// handshake budget, because the handshake timer starts after this.
+		let blob: Uint8Array | null;
+		try {
+			blob = await withTicketStoreBound(
+				this.ticketStore.take(authority),
+				this.options.limits.handshakeTimeoutMs,
+				"ticketStore.take",
+			);
+		} catch (error) {
+			this.emitLog("ticket_hydrate_failed", { authority });
+			this._reportResourceError(error);
+			return false;
+		}
 		if (!blob || blob.length === 0) return false;
 		return this.endpoint.importClientTicket(authority, blob);
 	}
@@ -1825,7 +1967,11 @@ export class WasmTransportManager {
 		if (!this.ticketStore || !this.options.enable0Rtt) return false;
 		const blob = this.endpoint.dumpClientTicket(authority);
 		if (!blob || blob.length === 0) return false;
-		await this.ticketStore.put(authority, blob);
+		await withTicketStoreBound(
+			this.ticketStore.put(authority, blob),
+			this.options.limits.handshakeTimeoutMs,
+			"ticketStore.put",
+		);
 		return true;
 	}
 
@@ -1842,10 +1988,13 @@ export class WasmTransportManager {
 			streamsActive: this.streams.size,
 			datagramsIn: this.datagramsIn,
 			datagramsOut: this.datagramsOut,
-			// The endpoint drops over-rate datagrams before they reach the
-			// host, so they are counted there, not in this.datagramsDropped.
+			// The endpoint drops over-rate and over-budget datagrams before
+			// they reach the host, so they are counted there (manager-level,
+			// not per session), not in this.datagramsDropped.
 			datagramsDropped:
-				this.datagramsDropped + (rust.rateLimitedDatagramIngressCount ?? 0),
+				this.datagramsDropped +
+				(rust.rateLimitedDatagramIngressCount ?? 0) +
+				(rust.datagramsDroppedCount ?? 0),
 			queuedBytesGlobal: this.hostQueuedBytesGlobal,
 			backpressureWaitCount: this.backpressureWaitCount,
 			backpressureTimeoutCount: this.backpressureTimeoutCount,
@@ -1964,7 +2113,9 @@ export class WasmTransportManager {
 				(s) => s.conn === conn && s.sessionId !== sessionId,
 			);
 		}
-		return this.streamSessionIds.get(reservation.stream) === sessionId;
+		return (
+			this.streamSessionIds.get(reservation.stream)?.sessionId === sessionId
+		);
 	}
 
 	/**
@@ -1980,20 +2131,6 @@ export class WasmTransportManager {
 			}
 		}
 		return total;
-	}
-
-	private _closeSessionForInboundPressure(
-		conn: number,
-		sessionId: bigint,
-	): void {
-		const detail =
-			this.hostResourceError ||
-			"E_QUEUE_FULL: inbound datagram delivery budget exhausted";
-		const key = sessionKey(conn, sessionId);
-		this.sessions.get(key)?._markClosed({ code: 0, reason: detail }, detail);
-		this.sessions.delete(key);
-		this._releaseConnectionHostReservations(conn);
-		this.endpoint.closeConn(conn, 0, detail);
 	}
 
 	/** Take ownership of a transport so {@link close} releases its socket. */
@@ -2040,6 +2177,7 @@ export class WasmTransportManager {
 	 * session, not the manager, and stays synchronous and void.
 	 */
 	close(): Promise<void> {
+		this.closeStarted = true;
 		const authority = this.lastAuthority;
 		const persisted = this._persistTicketsOnClose();
 		this.emitLog("endpoint_close", { authority });
@@ -2067,6 +2205,8 @@ export class WasmTransportManager {
 		}
 		this.sessions.clear();
 		this.streams.clear();
+		this.streamSessionIds.clear();
+		this.failedPendingOpens.clear();
 		// First close wins: a second close() runs after finishClose() freed the
 		// endpoint, so governorSnapshot() would report zeros and clobber the
 		// diagnostic captured at real teardown time.
@@ -2076,6 +2216,9 @@ export class WasmTransportManager {
 		guard(() => this.endpoint.finishClose());
 		guard(() => this.ownedTransport?.close?.());
 		this.ownedTransport = null;
+		const listeners = [...this.closeListeners];
+		this.closeListeners.clear();
+		for (const listener of listeners) guard(listener);
 		return persisted;
 	}
 
@@ -2115,7 +2258,10 @@ export class WasmTransportManager {
 		};
 		if (result.error) {
 			this.emitLog("tls_update_failed", { error: result.error });
-			throw new WebTransportError(E_TLS as ErrorCode, result.error);
+			throw new WebTransportError(
+				wasmTlsRefusalCode(result.error) ?? E_TLS,
+				result.error,
+			);
 		}
 		// A rotated default cert changes the hash pin clients trust; surface it
 		// via the structured log so operators can redistribute it out-of-band.
@@ -2131,7 +2277,7 @@ export class WasmTransportManager {
 	tlsSnapshot(): {
 		unknownSniPolicy: "reject" | "default";
 		defaultCertPresent: boolean;
-		sniNames: string[];
+		sniServerNames: string[];
 		defaultCertHashBase64?: string;
 	} {
 		const fn = (
@@ -2143,21 +2289,21 @@ export class WasmTransportManager {
 			return {
 				unknownSniPolicy: "reject",
 				defaultCertPresent: true,
-				sniNames: [],
+				sniServerNames: [],
 			};
 		}
 		try {
 			return JSON.parse(fn.call(this.endpoint)) as {
 				unknownSniPolicy: "reject" | "default";
 				defaultCertPresent: boolean;
-				sniNames: string[];
+				sniServerNames: string[];
 				defaultCertHashBase64?: string;
 			};
 		} catch {
 			return {
 				unknownSniPolicy: "reject",
 				defaultCertPresent: true,
-				sniNames: [],
+				sniServerNames: [],
 			};
 		}
 	}
@@ -2263,7 +2409,24 @@ async function awaitClientReady(
 	}
 }
 
-/** Client: connect to a WebTransport server over the given UDP transport. */
+/**
+ * Client: connect to a WebTransport server over the given UDP transport.
+ *
+ * Ownership: once the options have been validated, `udp` belongs to the
+ * library. The manager returned for a new endpoint closes it when the manager
+ * closes; on a pool hit (`allowPooling`) the pooled manager keeps using the
+ * transport it was created with and the unused `udp` passed here is closed
+ * before this returns. Option validation errors are thrown before ownership
+ * moves, so the caller still owns `udp` then.
+ *
+ * A manager that is not pooled closes itself (and releases `udp`) once its
+ * QUIC connection has ended, which the engine does one handshake timeout after
+ * the last session closes; it is a single-connection manager. A pooled manager
+ * stays in the pool until it is closed or evicted.
+ *
+ * With `allowPooling`, every option that shapes the endpoint takes part in the
+ * pool key (see `wasmPoolKey`); `enable0Rtt` cannot be combined with pooling.
+ */
 export async function connectWasm(
 	wasm: WasmModule,
 	udp: UdpTransport,
@@ -2280,15 +2443,45 @@ export async function connectWasm(
 			"E_UNSUPPORTED_ARGUMENT: serverCertificateHashes cannot be used with allowPooling=true",
 		);
 	}
+	if (allowPooling && normalized.enable0Rtt === true) {
+		throw new WebTransportError(
+			E_UNSUPPORTED_ARGUMENT as ErrorCode,
+			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
+		);
+	}
 	if (opts.certHashBase64 && opts.caPem) {
 		throw new WebTransportError(
-			E_TLS as ErrorCode,
-			"E_TLS: certHashBase64 and caPem are mutually exclusive",
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: certHashBase64 and caPem are mutually exclusive",
 		);
 	}
 
-	let mgr: WasmTransportManager | null = null;
-	let pooled = false;
+	const createManager = (): WasmTransportManager => {
+		try {
+			const created = WasmTransportManager.create(
+				wasm,
+				udp,
+				false,
+				addr,
+				peerAddr,
+				null,
+				normalized,
+				opts.certHashBase64,
+				opts.ticketStore ?? null,
+				opts.caPem,
+			);
+			created.ownTransport(udp);
+			return created;
+		} catch (error) {
+			try {
+				udp.close?.();
+			} catch {}
+			throw error;
+		}
+	};
+
+	let mgr: WasmTransportManager;
+	let lease: (() => void) | null = null;
 	if (allowPooling) {
 		const url = (() => {
 			try {
@@ -2320,39 +2513,46 @@ export async function connectWasm(
 				: caFingerprint
 					? `ca:${caFingerprint}`
 					: "accept-any",
-		});
-		mgr = wasmPoolTake(key) ?? null;
-		if (mgr) {
-			pooled = true;
-		} else {
-			mgr = WasmTransportManager.create(
-				wasm,
-				udp,
-				false,
-				addr,
-				peerAddr,
-				null,
-				normalized,
-				opts.certHashBase64,
-				opts.ticketStore ?? null,
-				opts.caPem,
-			);
-			wasmPoolPut(key, mgr);
-			pooled = true;
-		}
-	} else {
-		mgr = WasmTransportManager.create(
-			wasm,
-			udp,
-			false,
-			addr,
 			peerAddr,
-			null,
-			normalized,
-			opts.certHashBase64,
-			opts.ticketStore ?? null,
-			opts.caPem,
-		);
+			addr,
+			limits: normalized.limits,
+			rateLimits: normalized.rateLimits,
+			wtMaxSessions: normalized.wtMaxSessions,
+			qpackMaxTableCapacity: normalized.qpackMaxTableCapacity,
+			qpackBlockedStreams: normalized.qpackBlockedStreams,
+			enable0Rtt: normalized.enable0Rtt,
+			shareProcess0RttTicketStore: normalized.shareProcess0RttTicketStore,
+			ticketStore: opts.ticketStore,
+		});
+		const hit = wasmPoolTake(key);
+		if (hit) {
+			mgr = hit;
+			// The pooled endpoint keeps its own socket; this one will never be used.
+			try {
+				udp.close?.();
+			} catch {}
+		} else {
+			try {
+				wasmPoolMakeRoom();
+			} catch (error) {
+				try {
+					udp.close?.();
+				} catch {}
+				throw error;
+			}
+			mgr = createManager();
+			wasmPoolPut(key, mgr);
+		}
+		const pooledMgr = mgr;
+		let leased = true;
+		lease = () => {
+			if (!leased) return;
+			leased = false;
+			wasmPoolRelease(pooledMgr);
+		};
+	} else {
+		mgr = createManager();
+		mgr._releaseWhenIdle();
 	}
 
 	try {
@@ -2360,17 +2560,31 @@ export async function connectWasm(
 		await mgr.hydrateTicketsFromHost(authority);
 		const session = mgr.connectClient(authority);
 		await awaitClientReady(session, mgr, opts.strictW3CErrors);
+		if (lease) session.closed.then(lease, lease);
 		return { session, manager: mgr };
 	} catch (err) {
-		if (!pooled) {
+		if (lease) lease();
+		else {
 			try {
-				void mgr.close();
-			} catch {}
-			try {
-				udp.close?.();
+				void mgr.close().catch(() => {});
 			} catch {}
 		}
 		throw err;
+	}
+}
+
+/**
+ * `ticketStore` hydrates and persists CLIENT tickets for 0-RTT resumption. The
+ * wasm server keeps its ticket-encryption state inside the engine and has no
+ * host-side store to feed, so the option would do nothing; refuse it rather
+ * than ignore it.
+ */
+function assertNoServerTicketStore(opts: WasmEndpointOptions): void {
+	if (opts.ticketStore !== undefined) {
+		throw new WebTransportError(
+			E_UNSUPPORTED_ARGUMENT as ErrorCode,
+			"E_UNSUPPORTED_ARGUMENT: ticketStore is a client option (0-RTT ticket hydrate/persist); the wasm server does not take one",
+		);
 	}
 }
 
@@ -2383,6 +2597,7 @@ export function createWasmServer(
 	peerAddr = "127.0.0.1:0",
 	opts: WasmEndpointOptions = {},
 ): WasmTransportManager {
+	assertNoServerTicketStore(opts);
 	const normalized = normalizeWasmEndpointOptions(opts);
 	const mgr = WasmTransportManager.create(
 		wasm,
@@ -2422,6 +2637,7 @@ export async function serveOverUdp(
 	certHashBase64: string;
 	localPort: number;
 }> {
+	assertNoServerTicketStore(opts);
 	const normalized = normalizeWasmEndpointOptions(opts);
 	const udp = await bind(opts.localAddress ?? "0.0.0.0", opts.localPort);
 	// With the ephemeral port 0 the OS picks; the endpoint must be told the real
@@ -2462,6 +2678,10 @@ export async function serveOverUdp(
 			throw new Error("wt_new_server returned invalid JSON", { cause });
 		}
 		if (parsed.error || parsed.eid == null || parsed.hashBase64 == null) {
+			const refusalCode = wasmTlsRefusalCode(parsed.error ?? "");
+			if (refusalCode !== undefined) {
+				throw new WebTransportError(refusalCode, parsed.error as string);
+			}
 			throw new Error(`wt_new_server failed: ${parsed.error ?? "unknown"}`);
 		}
 		// From here the wasm side owns an endpoint. Until `adopted`, nothing
@@ -2512,6 +2732,16 @@ export async function connectWasmUnified(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ transport: WebTransportLike; manager: WasmTransportManager }> {
+	// The facade validates these in its constructor, which is too late: by then
+	// the session is established. Check them before anything is dialed.
+	const facadeOptions = {
+		allowPooling: opts.allowPooling,
+		requireUnreliable: opts.requireUnreliable,
+		congestionControl: opts.congestionControl,
+		strictW3CErrors: opts.strictW3CErrors,
+		datagramsReadableType: opts.datagramsReadableType,
+	};
+	validateW3CClientOptions(facadeOptions, opts.strictW3CErrors);
 	const { session, manager } = await connectWasm(
 		wasm,
 		udp,
@@ -2520,18 +2750,26 @@ export async function connectWasmUnified(
 		peerAddr,
 		opts,
 	);
-	return {
-		transport: wasmToWebTransportLike(
-			new WasmWebTransport(session, {
-				allowPooling: opts.allowPooling,
-				requireUnreliable: opts.requireUnreliable,
-				congestionControl: opts.congestionControl,
-				strictW3CErrors: opts.strictW3CErrors,
-				datagramsReadableType: opts.datagramsReadableType,
-			}),
-		),
-		manager,
-	};
+	try {
+		return {
+			transport: wasmToWebTransportLike(
+				new WasmWebTransport(session, facadeOptions),
+			),
+			manager,
+		};
+	} catch (error) {
+		// Wrapping should not fail after the checks above, but if it does the
+		// caller has no handle on what was created, so tear it down.
+		try {
+			session.close();
+		} catch {}
+		if (opts.allowPooling !== true) {
+			try {
+				void manager.close().catch(() => {});
+			} catch {}
+		}
+		throw error;
+	}
 }
 
 /** Construction args for the wasm side of {@link createUnifiedClient}. */

@@ -27,6 +27,15 @@ function isErrno(error: unknown, code: string): boolean {
 	);
 }
 
+/** Best-effort cleanup: a failure here must never replace the operation's own outcome. */
+function quietly(cleanup: () => void): void {
+	try {
+		cleanup();
+	} catch {
+		// Intentionally ignored.
+	}
+}
+
 function rejectUnsafeTicketPath(path: string): void {
 	const stat = lstatSync(path);
 	if (stat.isSymbolicLink()) {
@@ -68,7 +77,10 @@ function readTicket(path: string): Uint8Array | null {
 		}
 		throw error;
 	} finally {
-		if (fd !== undefined) closeSync(fd);
+		if (fd !== undefined) {
+			const open = fd;
+			quietly(() => closeSync(open));
+		}
 	}
 }
 
@@ -129,14 +141,11 @@ export class FileTicketStoreHost implements TicketStoreHost {
 			renameSync(tmp, path);
 			renamed = true;
 		} finally {
-			if (fd !== undefined) closeSync(fd);
-			if (!renamed) {
-				try {
-					unlinkSync(tmp);
-				} catch (error) {
-					if (!isErrno(error, "ENOENT")) throw error;
-				}
+			if (fd !== undefined) {
+				const open = fd;
+				quietly(() => closeSync(open));
 			}
+			if (!renamed) quietly(() => unlinkSync(tmp));
 		}
 	}
 
@@ -157,11 +166,7 @@ export class FileTicketStoreHost implements TicketStoreHost {
 		try {
 			return readTicket(claim);
 		} finally {
-			try {
-				unlinkSync(claim);
-			} catch (error) {
-				if (!isErrno(error, "ENOENT")) throw error;
-			}
+			quietly(() => unlinkSync(claim));
 		}
 	}
 }
@@ -189,8 +194,11 @@ type IDBTransactionLike = {
 	error: Error | null;
 	oncomplete: (() => void) | null;
 	onerror: (() => void) | null;
+	onabort: (() => void) | null;
 };
 type IDBDatabaseLike = {
+	close(): void;
+	onversionchange: (() => void) | null;
 	objectStoreNames: { contains(name: string): boolean };
 	createObjectStore(name: string): void;
 	transaction(
@@ -200,6 +208,7 @@ type IDBDatabaseLike = {
 };
 type IDBOpenDBRequestLike = IDBRequestLike<IDBDatabaseLike> & {
 	onupgradeneeded: (() => void) | null;
+	onblocked: (() => void) | null;
 };
 type IDBFactoryLike = {
 	open(name: string, version?: number): IDBOpenDBRequestLike;
@@ -207,6 +216,8 @@ type IDBFactoryLike = {
 
 /**
  * Browser/IWA IndexedDB TicketStoreHost. Requires global `indexedDB`.
+ * Every operation settles: a failed open is not cached, and aborted or errored
+ * transactions reject instead of leaving the caller pending.
  */
 export class IndexedDBTicketStoreHost implements TicketStoreHost {
 	private dbPromise: Promise<IDBDatabaseLike> | null = null;
@@ -222,7 +233,7 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 		if (!factory) {
 			return Promise.reject(new Error("indexedDB is not available"));
 		}
-		this.dbPromise = new Promise((resolve, reject) => {
+		const pending = new Promise<IDBDatabaseLike>((resolve, reject) => {
 			const req = factory.open(this.dbName, 1);
 			req.onupgradeneeded = () => {
 				const db = req.result;
@@ -230,33 +241,67 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 					db.createObjectStore(this.storeName);
 				}
 			};
-			req.onsuccess = () => resolve(req.result);
+			req.onsuccess = () => {
+				const db = req.result;
+				// Another tab upgrading or deleting the database waits on this
+				// connection; close it and reopen lazily on the next call.
+				db.onversionchange = () => {
+					db.close();
+					if (this.dbPromise === pending) this.dbPromise = null;
+				};
+				resolve(db);
+			};
 			req.onerror = () =>
 				reject(req.error ?? new Error("indexedDB open failed"));
+			req.onblocked = () => reject(new Error("indexedDB open blocked"));
 		});
-		return this.dbPromise;
+		this.dbPromise = pending;
+		// A failed open must not poison the host for the process lifetime.
+		pending.catch(() => {
+			if (this.dbPromise === pending) this.dbPromise = null;
+		});
+		return pending;
+	}
+
+	/**
+	 * Run one transaction and settle with `collect()` once it commits. Rejects on
+	 * transaction error and abort (quota, eviction) and on a synchronous failure
+	 * to start it (e.g. the connection was closed by a versionchange).
+	 */
+	private async run<T>(
+		mode: "readonly" | "readwrite",
+		failure: string,
+		body: (store: IDBObjectStoreLike) => () => T,
+	): Promise<T> {
+		const db = await this.db();
+		return new Promise<T>((resolve, reject) => {
+			try {
+				const tx = db.transaction(this.storeName, mode);
+				const collect = body(tx.objectStore(this.storeName));
+				tx.oncomplete = () => resolve(collect());
+				tx.onerror = () => reject(tx.error ?? new Error(failure));
+				tx.onabort = () =>
+					reject(tx.error ?? new DOMException(failure, "AbortError"));
+			} catch (error) {
+				reject(error);
+			}
+		});
 	}
 
 	async get(key: string): Promise<Uint8Array | null> {
-		const db = await this.db();
-		return new Promise((resolve, reject) => {
-			const tx = db.transaction(this.storeName, "readonly");
-			const req = tx.objectStore(this.storeName).get(key);
-			req.onsuccess = () => {
+		return this.run("readonly", "indexedDB ticket read failed", (store) => {
+			const req = store.get(key);
+			return () => {
 				const value = req.result;
-				resolve(value instanceof Uint8Array ? value.slice() : null);
+				return value instanceof Uint8Array ? value.slice() : null;
 			};
-			req.onerror = () => reject(req.error);
 		});
 	}
 
 	async put(key: string, ticket: Uint8Array): Promise<void> {
-		const db = await this.db();
-		return new Promise((resolve, reject) => {
-			const tx = db.transaction(this.storeName, "readwrite");
-			tx.objectStore(this.storeName).put(ticket.slice(), key);
-			tx.oncomplete = () => resolve();
-			tx.onerror = () => reject(tx.error);
+		return this.run("readwrite", "indexedDB ticket write failed", (store) => {
+			store.put(ticket.slice(), key);
+			return () => undefined;
 		});
 	}
 
@@ -266,10 +311,7 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 	 * letting a concurrent `take()` observe the same ticket and replay it.
 	 */
 	async take(key: string): Promise<Uint8Array | null> {
-		const db = await this.db();
-		return new Promise((resolve, reject) => {
-			const tx = db.transaction(this.storeName, "readwrite");
-			const store = tx.objectStore(this.storeName);
+		return this.run("readwrite", "indexedDB ticket take failed", (store) => {
 			const req = store.get(key);
 			let taken: Uint8Array | null = null;
 			req.onsuccess = () => {
@@ -284,11 +326,7 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 				taken = value.slice();
 				store.delete(key);
 			};
-			req.onerror = () =>
-				reject(req.error ?? new Error("indexedDB ticket read failed"));
-			tx.oncomplete = () => resolve(taken);
-			tx.onerror = () =>
-				reject(tx.error ?? new Error("indexedDB ticket take failed"));
+			return () => taken;
 		});
 	}
 }

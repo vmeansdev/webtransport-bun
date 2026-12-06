@@ -30,9 +30,9 @@
 import {
 	type ByteController,
 	closeByteStream,
-	closeQuietly,
 	createNativeByteReadable,
 	type NativeReadableOwner,
+	settleReleased,
 } from "./native-readable.js";
 import {
 	type StreamBatchDiagnostics,
@@ -449,7 +449,7 @@ export class ReadGroupPump {
 		// Cancel first: see the readable's cancel.
 		if (sink.started) this.#cancelFeeder(key);
 		this.#detach(key);
-		if (sink.controller) closeQuietly(sink.controller);
+		if (sink.controller) settleReleased(sink.owner, sink.controller);
 	}
 
 	#detach(key: number): Sink | undefined {
@@ -548,7 +548,7 @@ export class ReadGroupPump {
 		if (!sink || !sink.controller) return;
 		// A released stream (an owner without the `released` hook, or one
 		// that dropped its handle without releasing) settles a waiting reader
-		// the way the direct readable's next pull would — it closes — and its
+		// the way the direct readable's next pull would (`settleReleased`) and its
 		// feeder is told to stop (a no-op natively if it already ended).
 		if (sink.owner.current() === null) {
 			this.#released(key);

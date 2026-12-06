@@ -40,6 +40,7 @@ export type WasmCreateServerTls = {
 	commonName?: string;
 	/** Validity days for generated certs (default 14, clamped by wasm). */
 	validityDays?: number;
+	/** SNI entries; names are normalized as on the native server (see `updateTls`). */
 	sni?: WasmSniEntry[];
 	unknownSniPolicy?: "reject" | "default";
 };
@@ -81,25 +82,29 @@ export interface WasmWebTransportServer {
 	updateTls(tls: {
 		certPem?: string | Uint8Array;
 		keyPem?: string | Uint8Array;
-		/** Whole-map replacement. Applied before `sniRemove`/`sniUpsert`. */
+		/**
+		 * Whole-map replacement. Applied before `sniRemove`/`sniUpsert`. Names are
+		 * normalized (trim, trailing dots, IDNA, lowercase) as on the native server;
+		 * two entries that normalize alike reject with `E_INVALID_ARGUMENT`.
+		 */
 		sni?: WasmSniEntry[];
-		/** Insert-or-replace individual entries, leaving the rest of the map. */
+		/** Insert-or-replace individual entries, leaving the rest of the map. Duplicate-after-normalization names in one batch are refused. */
 		sniUpsert?: WasmSniEntry[];
-		/** Remove individual entries by name (case-insensitive). */
+		/** Remove individual entries; names match after normalization, so any spelling of an entry removes it. */
 		sniRemove?: string[];
 		unknownSniPolicy?: "reject" | "default";
 	}): Promise<void>;
-	/** Replace the whole SNI map. Prefer the incremental ops for rotation. */
+	/** Replace the whole SNI map (names normalized, duplicates after normalization refused). Prefer the incremental ops for rotation. */
 	replaceSniCerts(sni: WasmSniEntry[]): Promise<void>;
 	/** Insert or replace one SNI entry without disturbing the others. */
 	upsertSniCert(entry: WasmSniEntry): Promise<void>;
-	/** Drop one SNI entry. Removing an absent name is a no-op. */
+	/** Drop one SNI entry, matched after normalization. A name that is not in the map rejects with `E_INVALID_ARGUMENT` naming the normalized form. */
 	removeSniCert(serverName: string): Promise<void>;
 	setUnknownSniPolicy(policy: "reject" | "default"): Promise<void>;
 	tlsSnapshot(): {
 		unknownSniPolicy: "reject" | "default";
 		defaultCertPresent: boolean;
-		sniNames: string[];
+		sniServerNames: string[];
 		defaultCertHashBase64?: string;
 	};
 	close(): Promise<void>;
@@ -341,16 +346,16 @@ export async function createServer(
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
 	const hasPem = certPem.trim().length > 0 && keyPem.trim().length > 0;
+	if (certPem.trim().length > 0 !== keyPem.trim().length > 0) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted",
+		);
+	}
 	if (!hasPem && opts.tls.allowSelfSigned !== true) {
 		throw new WebTransportError(
 			E_TLS as ErrorCode,
 			"E_TLS: certPem/keyPem required (or set tls.allowSelfSigned=true to generate)",
-		);
-	}
-	if (certPem.trim().length > 0 !== keyPem.trim().length > 0) {
-		throw new WebTransportError(
-			E_TLS as ErrorCode,
-			"E_TLS: certPem and keyPem must both be set or both omitted",
 		);
 	}
 

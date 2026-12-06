@@ -173,6 +173,7 @@ export {
 export type { ErrorCode, ExperimentalSinkErrorCode } from "./types.js";
 
 import { normalizeBindHost } from "./bind-host.js";
+import { toUint8Array } from "./buffer-source.js";
 import {
 	DATAGRAM_BATCH_MAX,
 	type NativeDatagramBatchResult,
@@ -207,12 +208,14 @@ import {
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 	extractStreamErrorCode,
+	isIdleTimeoutReason,
 	peerStreamErrorCode,
 	unwrapNativeValue,
 	unwrapNativeVoid,
 	WebTransportError,
 } from "./errors.js";
 import { isPlainOptionsObject } from "./options.js";
+import { type SendPolicy, SendScheduler } from "./send-scheduler.js";
 import {
 	createServerCloseContract,
 	SERVER_CLOSING_CLOSE_CODE,
@@ -483,6 +486,31 @@ export type ServerTlsSnapshot = {
 	unknownSniPolicy: UnknownSniPolicy;
 };
 
+/**
+ * A partial server TLS update for `server.updateTls()`. Every field is
+ * optional and an omitted field keeps its current value; the same shape and
+ * semantics apply on the native and wasm servers. The update is validated as a
+ * whole and applied atomically: a refused update changes nothing.
+ */
+export type ServerTlsUpdate = {
+	/** New default certificate. Must be given together with `keyPem`. */
+	certPem?: string | Uint8Array;
+	/** New default private key. Must be given together with `certPem`. */
+	keyPem?: string | Uint8Array;
+	/** Replaces the whole SNI map; `[]` clears it. Applied before `sniRemove` and `sniUpsert`. */
+	sni?: ServerTlsSniEntry[];
+	/** Inserts or replaces individual SNI entries, leaving the rest of the map. */
+	sniUpsert?: ServerTlsSniEntry[];
+	/**
+	 * Removes individual SNI entries by name (case-insensitive). Each name must
+	 * exist in the map as it stands after any `sni` replacement, else the whole
+	 * update is refused with `E_INVALID_ARGUMENT`.
+	 */
+	sniRemove?: string[];
+	/** Unknown SNI handling. */
+	unknownSniPolicy?: UnknownSniPolicy;
+};
+
 export type TlsOptions = {
 	/** PEM-encoded certificate (server) or CA (client). */
 	certPem: string | Uint8Array;
@@ -494,8 +522,8 @@ export type TlsOptions = {
 	keyPem: string | Uint8Array;
 	/**
 	 * Client only: extra CA certificates (PEM) to trust when verifying the
-	 * server. `createServer` rejects it with `E_TLS` (no client-certificate
-	 * verification on the server).
+	 * server. `createServer` rejects it with `E_UNSUPPORTED_ARGUMENT` (no
+	 * client-certificate verification on the server).
 	 */
 	caPem?: string | Uint8Array;
 	/** SNI for client mode; for server, used in logs/metrics. */
@@ -856,8 +884,13 @@ export interface WebTransportServer {
 		certPem: string | Uint8Array;
 		keyPem: string | Uint8Array;
 	}): Promise<void>;
-	/** Atomically replace the full server TLS configuration, including SNI certs and unknown-SNI policy. */
-	updateTls(tls: TlsOptions): Promise<void>;
+	/**
+	 * Patch the server TLS configuration atomically. Every field is optional and
+	 * an omitted field keeps its current value (`sni: []` clears the SNI map).
+	 * The same semantics apply on the wasm server. A refused update changes
+	 * nothing. Existing sessions stay alive.
+	 */
+	updateTls(tls: ServerTlsUpdate): Promise<void>;
 	/** Replace only the full SNI cert map, preserving the default cert/key and unknown-SNI policy. */
 	replaceSniCerts(sni: ServerTlsSniEntry[]): Promise<void>;
 	/** Add or replace one hostname-specific SNI certificate. */
@@ -1049,6 +1082,58 @@ export type ClientOptions = {
 
 export type { CloseInfo } from "./types.js";
 
+const MAX_CLOSE_CODE = 0xffff_ffff;
+const MAX_CLOSE_REASON_BYTES = 1024;
+const closeReasonEncoder = new TextEncoder();
+
+/**
+ * Reject a malformed `close()` argument before any session state changes.
+ * Native reads `code` as a u32 and cuts `reason` at 1024 UTF-8 bytes, so
+ * out-of-range values would otherwise wrap or be silently truncated while the
+ * local `closed` reports the original. `closeCode` is the W3C facade's name
+ * for `code`.
+ */
+function validateCloseInfo(
+	info: unknown,
+	strictW3CErrors?: boolean,
+	codeField = "code",
+): void {
+	if (info === undefined || info === null) return;
+	const fail = (msg: string): never => {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			`E_INVALID_ARGUMENT: ${msg}`,
+			strictW3CErrors,
+		);
+	};
+	if (typeof info !== "object") fail("close info must be an object");
+	const record = info as Record<string, unknown>;
+	const code = record[codeField];
+	if (code !== undefined) {
+		if (
+			typeof code !== "number" ||
+			!Number.isInteger(code) ||
+			code < 0 ||
+			code > MAX_CLOSE_CODE
+		)
+			fail(
+				`${codeField} must be an integer in 0..${MAX_CLOSE_CODE}, got ${String(code)}`,
+			);
+	}
+	const reason = record.reason;
+	if (reason !== undefined) {
+		if (typeof reason !== "string") fail("reason must be a string");
+		// A UTF-16 length of up to 1024 can never exceed 1024 * 3 bytes; only
+		// encode when the cheap bound cannot decide.
+		if (
+			(reason as string).length * 3 > MAX_CLOSE_REASON_BYTES &&
+			closeReasonEncoder.encode(reason as string).length >
+				MAX_CLOSE_REASON_BYTES
+		)
+			fail(`reason must be at most ${MAX_CLOSE_REASON_BYTES} UTF-8 bytes`);
+	}
+}
+
 function normalizeCloseInfo(
 	info: CloseInfo | undefined,
 	fallback?: CloseInfo,
@@ -1138,7 +1223,7 @@ interface CommonSession {
 	drain(): void;
 
 	// Datagrams
-	sendDatagram(data: Uint8Array): Promise<void>;
+	sendDatagram(data: BufferSource): Promise<void>;
 
 	/**
 	 * Send many datagrams across one native crossing.
@@ -1423,7 +1508,7 @@ function sanitizePromLabelName(k: string): string {
  * @example
  * ```ts
  * const snapshot = server.metricsSnapshot();
- * const text = metricsToPrometheus(snapshot, { serverId: "main" });
+ * const text = metricsToPrometheus(snapshot, { server_id: "main" });
  * response.end(text); // Content-Type: text/plain; version=0.0.4
  * ```
  */
@@ -1555,19 +1640,42 @@ export function metricsToPrometheus(
 // Native addon loader
 // ---------------------------------------------------------------------------
 
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import {
+	candidateAddonPaths,
+	detectLibc,
+	devAddonDir,
+	legacyDevBinaries,
+	NATIVE_ADDON_OVERRIDE_ENV,
+	moduleDirOf,
+	resolveNativeTarget,
+	unsupportedPlatformMessage,
+} from "./native-loader.js";
 
 const _require = createRequire(import.meta.url);
 const PLATFORM = process.platform;
 const ARCH = process.arch;
-const NATIVE_ADDON_OVERRIDE_ENV = "WEBTRANSPORT_NATIVE_ADDON_PATH";
-const binaryCandidates = [
-	`webtransport-native.${PLATFORM}-${ARCH}.node`,
-	`webtransport-native.${PLATFORM}-${ARCH}-msvc.node`,
-	`webtransport-native.${PLATFORM}-${ARCH}-gnu.node`,
-	`webtransport-native.${PLATFORM}-${ARCH}-musl.node`,
-];
-const basePaths = ["../../../crates/native", "../prebuilds"];
+const NATIVE_LIBC = detectLibc(
+	PLATFORM,
+	(process as unknown as { report?: Parameters<typeof detectLibc>[1] }).report,
+	existsSync,
+	ARCH,
+);
+const NATIVE_TARGET = resolveNativeTarget(PLATFORM, ARCH, NATIVE_LIBC);
+const NATIVE_MODULE_DIR = moduleDirOf(fileURLToPath(import.meta.url));
+// Only the test helper's default search uses this; the real load goes through
+// NATIVE_CANDIDATES, which gates the development directory on the workspace.
+const NATIVE_DEV_DIR = devAddonDir(NATIVE_MODULE_DIR);
+const NATIVE_CANDIDATES = candidateAddonPaths({
+	moduleDir: NATIVE_MODULE_DIR,
+	platform: PLATFORM,
+	arch: ARCH,
+	libc: NATIVE_LIBC,
+	env: process.env,
+	exists: existsSync,
+});
 type RequireLike = (id: string) => unknown;
 type NativeLoadFailure = { request: string; message: string };
 type NativeLoadResult = {
@@ -1844,8 +1952,8 @@ interface NativeConnectOnlyAddon {
 
 function tryLoadNativeAddon(
 	requireFn: RequireLike,
-	bases = basePaths,
-	candidates = binaryCandidates,
+	bases: string[] = [NATIVE_DEV_DIR],
+	candidates: string[] = legacyDevBinaries(PLATFORM, ARCH),
 	explicitRequests: string[] = [],
 ): NativeLoadResult {
 	const failures: NativeLoadFailure[] = [];
@@ -1901,9 +2009,9 @@ function buildNativeAddonLoadErrorMessage(
 
 const nativeLoad = tryLoadNativeAddon(
 	_require,
-	basePaths,
-	binaryCandidates,
-	nativeAddonOverrideRequestsFromEnv(),
+	[],
+	[],
+	NATIVE_CANDIDATES.paths,
 );
 const native = nativeLoad.addon as NativeAddon | undefined;
 const nativeLoadFailures = nativeLoad.failures;
@@ -1919,6 +2027,17 @@ const nativeLoadFailures = nativeLoad.failures;
 
 function getNativeOrThrow(): NativeAddon {
 	if (native) return native;
+	if (!NATIVE_TARGET.supported && !NATIVE_CANDIDATES.overridden) {
+		throw new WebTransportError(
+			E_INTERNAL,
+			unsupportedPlatformMessage(
+				PLATFORM,
+				ARCH,
+				NATIVE_LIBC,
+				NATIVE_TARGET.reason,
+			),
+		);
+	}
 	throw new Error(buildNativeAddonLoadErrorMessage(nativeLoadFailures));
 }
 
@@ -2197,8 +2316,11 @@ class NativeServerSession implements ServerSession {
 		// Snapshot: fixed for the session's lifetime, and must survive the
 		// native registry entry being removed at close.
 		this.#has0Rtt = nativeHandle.has0Rtt ?? false;
-		this.#closedPromise = closedPromise.then((info) =>
-			normalizeCloseInfo(info, this.#requestedCloseInfo ?? undefined),
+		// A session this side closed reports what it asked for: the native
+		// event carries the transport's own code (H3_NO_ERROR, 256) for a
+		// locally initiated close, not the application code.
+		this.#closedPromise = closedPromise.then(
+			(info) => this.#requestedCloseInfo ?? normalizeCloseInfo(info, undefined),
 		);
 		this.#closedPromise.then(() => {
 			this.#closed = true;
@@ -2259,10 +2381,16 @@ class NativeServerSession implements ServerSession {
 	}
 
 	close(info?: CloseInfo): void {
+		validateCloseInfo(info);
 		if (!this.#closed) {
-			this.#closed = true;
 			this.#requestedCloseInfo = normalizeCloseInfo(info);
-			this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			try {
+				this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			} catch (err) {
+				this.#requestedCloseInfo = null;
+				throw err;
+			}
+			this.#closed = true;
 		}
 	}
 
@@ -2274,11 +2402,12 @@ class NativeServerSession implements ServerSession {
 		if (!this.#closed) this.#nativeHandle.goAway?.();
 	}
 
-	async sendDatagram(data: Uint8Array): Promise<void> {
+	async sendDatagram(data: BufferSource): Promise<void> {
 		if (this.#closed)
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		const bytes = toUint8Array(data);
 		try {
-			const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+			const buf = Buffer.isBuffer(data) ? data : Buffer.from(bytes);
 			if (sendDatagramWithoutPromise(this.#nativeHandle, buf)) return;
 			unwrapNativeVoid(await this.#nativeHandle.sendDatagram(buf));
 		} catch (err) {
@@ -2554,13 +2683,17 @@ function pacerStatsForwards(handle: {
  * Create an in-process WebTransport server.
  *
  * @param opts - Server configuration. Requires `port`, `tls` (certPem, keyPem), and `onSession` callback.
+ * A `certPem` without a `keyPem` (or the reverse) is `E_INVALID_ARGUMENT`; the SNI map holds at most 1024 entries (`E_LIMIT_EXCEEDED`).
  * @returns WebTransportServer with address, live TLS management methods, `close()`, and `metricsSnapshot()`.
  * @throws Error if native addon is not loaded.
  * @throws WebTransportError with a stable `code` for every other failure:
  *   `E_INVALID_ARGUMENT` (malformed options, including a missing or
- *   out-of-range `port`), `E_UNSUPPORTED_ARGUMENT`, `E_TLS` (unusable
- *   certificate/key) or `E_INTERNAL` (the server could not start, e.g. the
- *   port is in use). The TLS methods reject the same way.
+ *   out-of-range `port`, an invalid or duplicate SNI `serverName`, a bad
+ *   `unknownSniPolicy`, SNI management without an explicit default
+ *   certificate), `E_UNSUPPORTED_ARGUMENT` (e.g. server `tls.caPem`), `E_TLS`
+ *   (the certificate/key material itself is missing, unparseable or
+ *   mismatched) or `E_INTERNAL` (the server could not start, e.g. the port is
+ *   in use). The TLS methods reject the same way.
  *
  * @example
  * ```ts
@@ -2602,6 +2735,12 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 				: "";
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
+	if (certPem.trim().length === 0 !== (keyPem.trim().length === 0)) {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted",
+		);
+	}
 	if (
 		process.env.NODE_ENV === "production" &&
 		opts.tls.allowSelfSigned !== true &&
@@ -2613,6 +2752,28 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		);
 	}
 	const caPem = decodePem(opts.tls.caPem);
+	const decodeSniEntries = (entries: ServerTlsSniEntry[]) =>
+		entries.map((entry) => ({
+			serverName: entry.serverName,
+			certPem: decodePem(entry.certPem),
+			keyPem: decodePem(entry.keyPem),
+		}));
+	// An omitted field stays out of the JSON, which is how native tells "keep"
+	// from "clear".
+	const tlsUpdateToJson = (tls: ServerTlsUpdate): string => {
+		const given = tls as ServerTlsUpdate & {
+			caPem?: string | Uint8Array;
+		};
+		return JSON.stringify({
+			certPem: tls.certPem == null ? undefined : decodePem(tls.certPem),
+			keyPem: tls.keyPem == null ? undefined : decodePem(tls.keyPem),
+			caPem: given.caPem == null ? undefined : decodePem(given.caPem),
+			unknownSniPolicy: tls.unknownSniPolicy,
+			sni: tls.sni && decodeSniEntries(tls.sni),
+			sniUpsert: tls.sniUpsert && decodeSniEntries(tls.sniUpsert),
+			sniRemove: tls.sniRemove,
+		});
+	};
 	const tlsConfigToJson = (tls: TlsOptions): string =>
 		JSON.stringify({
 			certPem: decodePem(tls.certPem),
@@ -2939,19 +3100,11 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		updateTls: (tls) =>
 			mapNative(async () => {
 				validateUnknownSniPolicy(tls.unknownSniPolicy);
-				await handle.updateTls(tlsConfigToJson(tls));
+				await handle.updateTls(tlsUpdateToJson(tls));
 			}),
 		replaceSniCerts: (sni) =>
 			mapNative(() =>
-				handle.replaceSniCerts(
-					JSON.stringify(
-						sni.map((entry) => ({
-							serverName: entry.serverName,
-							certPem: decodePem(entry.certPem),
-							keyPem: decodePem(entry.keyPem),
-						})),
-					),
-				),
+				handle.replaceSniCerts(JSON.stringify(decodeSniEntries(sni))),
 			),
 		upsertSniCert: (entry) =>
 			mapNative(() =>
@@ -3172,11 +3325,17 @@ class NativeClientSession implements ClientSession {
 	}
 
 	close(info?: CloseInfo): void {
+		validateCloseInfo(info, this.#strictW3CErrors);
 		if (!this.#closed) {
-			this.#closed = true;
 			this.#requestedCloseInfo = normalizeCloseInfo(info);
 			flushClientClosesOnExit();
-			this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			try {
+				this.#nativeHandle.close(info?.code ?? null, info?.reason ?? null);
+			} catch (err) {
+				this.#requestedCloseInfo = null;
+				throw err;
+			}
+			this.#closed = true;
 		}
 	}
 
@@ -3184,11 +3343,12 @@ class NativeClientSession implements ClientSession {
 		if (!this.#closed) this.#nativeHandle.drain?.();
 	}
 
-	async sendDatagram(data: Uint8Array): Promise<void> {
+	async sendDatagram(data: BufferSource): Promise<void> {
 		if (this.#closed)
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		const bytes = toUint8Array(data);
 		try {
-			const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
+			const buf = Buffer.isBuffer(data) ? data : Buffer.from(bytes);
 			if (sendDatagramWithoutPromise(this.#nativeHandle, buf)) return;
 			unwrapNativeVoid(await this.#nativeHandle.sendDatagram(buf));
 		} catch (err) {
@@ -3385,6 +3545,38 @@ function validateConnectUrl(url: string, strictW3CErrors?: boolean): void {
 			E_INVALID_ARGUMENT as ErrorCode,
 			"E_INVALID_ARGUMENT: connect URL must include a host",
 			strictW3CErrors,
+		);
+	}
+}
+
+/**
+ * `new WebTransport(url)` URL rules (W3C 6.2): an unparsable URL, a non-https
+ * scheme and a fragment all throw synchronously. The stable `E_*` code is kept;
+ * with `strictW3CErrors` the error is named `SyntaxError`, as the draft says.
+ * `connect()` keeps using {@link validateConnectUrl} alone (async, no fragment
+ * rule), so its behaviour is unchanged.
+ */
+function validateW3CConstructorUrl(
+	url: string,
+	strictW3CErrors?: boolean,
+): void {
+	const asSyntaxError = (err: WebTransportError): WebTransportError =>
+		strictW3CErrors === true
+			? new WebTransportError(err.code, err.message, {
+					browserName: "SyntaxError",
+				})
+			: err;
+	try {
+		validateConnectUrl(url);
+	} catch (err) {
+		throw err instanceof WebTransportError ? asSyntaxError(err) : err;
+	}
+	if (url.includes("#")) {
+		throw asSyntaxError(
+			createMappedError(
+				E_INVALID_ARGUMENT as ErrorCode,
+				"E_INVALID_ARGUMENT: WebTransport URL must not contain a fragment",
+			),
 		);
 	}
 }
@@ -3785,6 +3977,24 @@ const LIMIT_FLOORS: Readonly<Record<string, number>> = Object.freeze({
 	keepAliveIntervalMs: 0,
 });
 
+/**
+ * Largest accepted value of a bounded `limits` field. Stream caps: quinn
+ * allocates per permitted remote stream when a connection is created, so an
+ * unbounded cap costs O(limit) time and memory per connection. Millisecond
+ * options: JS timers take a signed 32-bit delay and fire after 1 ms above it.
+ * Mirrored by the native parser (`crates/native/src/limits.rs`).
+ */
+const MAX_STREAMS_PER_SESSION = 65_536;
+const MAX_TIMER_MS = 2_147_483_647;
+const LIMIT_CEILINGS: Readonly<Record<string, number>> = Object.freeze({
+	maxStreamsPerSessionBidi: MAX_STREAMS_PER_SESSION,
+	maxStreamsPerSessionUni: MAX_STREAMS_PER_SESSION,
+	backpressureTimeoutMs: MAX_TIMER_MS,
+	handshakeTimeoutMs: MAX_TIMER_MS,
+	idleTimeoutMs: MAX_TIMER_MS,
+	keepAliveIntervalMs: MAX_TIMER_MS,
+});
+
 /** Every numeric `limits` field native reads (the windows are checked below). */
 const NUMERIC_LIMIT_KEYS = Object.keys(LIMIT_FLOORS);
 
@@ -3821,6 +4031,9 @@ function validateLimitsShape(
 			const floor = LIMIT_FLOORS[key] ?? 0;
 			if (!Number.isSafeInteger(n) || n < floor)
 				fail(`${field}.${key} must be an integer >= ${floor}, got ${n}`);
+			const ceiling = LIMIT_CEILINGS[key];
+			if (ceiling !== undefined && n > ceiling)
+				fail(`${field}.${key} must be <= ${ceiling}, got ${n}`);
 		} else if (key.endsWith("PerSec")) {
 			if (n < 0) fail(`${field}.${key} must be >= 0, got ${n}`);
 		} else if (!Number.isSafeInteger(n) || n < 0) {
@@ -3904,7 +4117,12 @@ function validateQpackOptions(
  * options only the native client reads.
  */
 function validateClientOptions(
-	opts: (W3CClientOptionSurface & { enable0Rtt?: unknown }) | undefined,
+	opts:
+		| (W3CClientOptionSurface & {
+				enable0Rtt?: unknown;
+				tls?: { caPem?: string | Uint8Array };
+		  })
+		| undefined,
 	strictW3CErrors?: boolean,
 ): void {
 	if (!opts) return;
@@ -3914,6 +4132,15 @@ function validateClientOptions(
 			opts.serverCertificateHashes,
 			strictW3CErrors,
 		);
+		// Trust is either a pin or a CA chain, never both (the wasm engine
+		// refuses the same pair).
+		if (opts.serverCertificateHashes.length > 0 && opts.tls?.caPem?.length) {
+			throw createMappedError(
+				E_INVALID_ARGUMENT as ErrorCode,
+				"E_INVALID_ARGUMENT: serverCertificateHashes and tls.caPem are mutually exclusive",
+				strictW3CErrors,
+			);
+		}
 	}
 	if (opts.enable0Rtt !== undefined && typeof opts.enable0Rtt !== "boolean") {
 		throw createMappedError(
@@ -3963,96 +4190,6 @@ type WebTransportState =
 	| "closed"
 	| "failed";
 
-type SendPolicy = {
-	groupId: number;
-	sendOrder: number;
-};
-
-type ScheduledTask = {
-	groupId: number;
-	sendOrder: number;
-	seq: number;
-	run: () => Promise<void>;
-	resolve: () => void;
-	reject: (err: unknown) => void;
-};
-
-class SendScheduler {
-	#queues = new Map<number, ScheduledTask[]>();
-	#groupOrder: number[] = [];
-	#rrIdx = 0;
-	#running = false;
-	#seq = 0;
-
-	enqueue(policy: SendPolicy, run: () => Promise<void>): Promise<void> {
-		return new Promise<void>((resolve, reject) => {
-			const task: ScheduledTask = {
-				groupId: policy.groupId,
-				sendOrder: policy.sendOrder,
-				seq: this.#seq++,
-				run,
-				resolve,
-				reject,
-			};
-			const q = this.#queues.get(policy.groupId) ?? [];
-			q.push(task);
-			q.sort((a, b) => a.sendOrder - b.sendOrder || a.seq - b.seq);
-			this.#queues.set(policy.groupId, q);
-			if (!this.#groupOrder.includes(policy.groupId)) {
-				this.#groupOrder.push(policy.groupId);
-			}
-			void this.#drain();
-		});
-	}
-
-	async #drain(): Promise<void> {
-		if (this.#running) return;
-		this.#running = true;
-		try {
-			// Yield one microtask so writes enqueued in the same tick are all
-			// visible and can be dispatched in sendOrder-priority order.
-			await Promise.resolve();
-			while (this.#groupOrder.length > 0) {
-				const groupId = this.#nextGroup();
-				if (groupId == null) break;
-				const q = this.#queues.get(groupId);
-				if (!q || q.length === 0) {
-					this.#removeGroup(groupId);
-					continue;
-				}
-				const task = q.shift()!;
-				if (q.length === 0) this.#removeGroup(groupId);
-				// Dispatch WITHOUT awaiting completion: QUIC streams are
-				// independent, and per-stream write ordering is already
-				// guaranteed by the WritableStream sink contract (the next
-				// sink write starts only after this task's promise settles).
-				// Awaiting here would head-of-line-block every other stream
-				// and all datagrams behind one backpressured peer stream.
-				// Backpressure is enforced per stream by the native layer.
-				task.run().then(task.resolve, task.reject);
-			}
-		} finally {
-			this.#running = false;
-		}
-	}
-
-	#nextGroup(): number | null {
-		if (this.#groupOrder.length === 0) return null;
-		if (this.#rrIdx >= this.#groupOrder.length) this.#rrIdx = 0;
-		const groupId = this.#groupOrder[this.#rrIdx];
-		this.#rrIdx = (this.#rrIdx + 1) % Math.max(1, this.#groupOrder.length);
-		return groupId ?? null;
-	}
-
-	#removeGroup(groupId: number): void {
-		this.#queues.delete(groupId);
-		const idx = this.#groupOrder.indexOf(groupId);
-		if (idx >= 0) this.#groupOrder.splice(idx, 1);
-		if (this.#rrIdx > idx && idx >= 0) this.#rrIdx--;
-		if (this.#rrIdx < 0) this.#rrIdx = 0;
-	}
-}
-
 /**
  * Browser-style WebTransport client (W3C facade).
  *
@@ -4086,6 +4223,10 @@ export class WebTransport {
 	#state: WebTransportState;
 	/** Close info captured when close() races an in-flight connect. */
 	#pendingCloseInfo: WebTransportCloseInfo | null = null;
+	/** Settles `ready` and `closed` with an error; set only while connecting. */
+	#failConnecting: ((err: WebTransportError) => void) | null = null;
+	#rejectClosed: ((err: unknown) => void) | null = null;
+	#closedWhileConnecting = false;
 	#datagramsCache: WebTransportDatagramDuplexStream | null = null;
 	readonly #datagramsReadableType: "bytes" | "default";
 	#incomingBidiCache: ReadableStream<{
@@ -4117,30 +4258,50 @@ export class WebTransport {
 			const requestedCongestion = options?.congestionControl ?? "default";
 			this.#congestionControl = requestedCongestion;
 			this.#strictW3CErrors = options?.strictW3CErrors ?? false;
+			validateW3CConstructorUrl(urlOrSession, this.#strictW3CErrors);
 			const clientOpts = mapToClientOptions(options);
 			this.#sessionPromise = connect(urlOrSession, clientOpts);
 			this.#state = "connecting";
-			this.#ready = this.#sessionPromise.then(
-				(s) => {
-					this.#session = s;
-					if (this.#state === "draining") {
-						// close() was called while connecting: the session must not
-						// outlive the transport. Close it now so `closed` settles and
-						// the QUIC connection is released instead of leaking until
-						// idle timeout.
-						s.close({
-							code: this.#pendingCloseInfo?.closeCode,
-							reason: this.#pendingCloseInfo?.reason,
-						});
-					} else {
-						this.#state = "connected";
-					}
-				},
-				(err) => {
+			this.#ready = new Promise<void>((resolve, reject) => {
+				this.#failConnecting = (err) => {
 					this.#state = "failed";
-					throw err;
-				},
-			);
+					reject(err);
+					this.#rejectClosed?.(err);
+				};
+				this.#sessionPromise.then(
+					(s) => {
+						this.#session = s;
+						if (this.#state === "failed") {
+							// close() ran while connecting and already rejected
+							// `ready`/`closed`; the session that raced in must not
+							// outlive the transport, so release the QUIC connection
+							// now instead of leaving it until idle timeout.
+							s.close({
+								code: this.#pendingCloseInfo?.closeCode,
+								reason: this.#pendingCloseInfo?.reason,
+							});
+							return;
+						}
+						this.#state = "connected";
+						resolve();
+					},
+					(err) => {
+						if (this.#closedWhileConnecting) {
+							// `ready` already rejected because of close(); the late
+							// connect error has nowhere to go but this warning.
+							if (!SUPPRESS_READY_REJECTION_WARN) {
+								const msg = err instanceof Error ? err.message : String(err);
+								console.warn(
+									`[webtransport] connect failed after close() during connect: ${msg}`,
+								);
+							}
+							return;
+						}
+						this.#state = "failed";
+						reject(err);
+					},
+				);
+			});
 			// Symmetric to `#closed` below: a consumer may observe only `closed`
 			// (e.g. via nativeToWebTransportLike, which forwards `ready`
 			// untouched) and never await `ready`. Attach a no-op handler so a
@@ -4149,24 +4310,29 @@ export class WebTransport {
 			// --unhandled-rejections=strict). The getter returns this same
 			// rejecting promise, so awaiters still see the error.
 			this.#ready.catch(() => {});
-			this.#closed = this.#sessionPromise.then(
-				(s) =>
-					s.closed.then((info) => {
-						this.#state = "closed";
-						return toCloseInfo(info);
-					}),
-				(err) => {
-					// Connect failed: per W3C, `closed` rejects with the same
-					// error as `ready` (a resolved {closeCode:0} was
-					// indistinguishable from a clean close). Keep the "failed"
-					// state that the `ready` handler set — don't mask it as a
-					// clean "closed", which callers like getStats() guard on.
-					if (this.#state !== "failed") {
-						this.#state = "closed";
-					}
-					throw err;
-				},
-			);
+			this.#closed = new Promise<WebTransportCloseInfo>((resolve, reject) => {
+				this.#rejectClosed = reject;
+				this.#sessionPromise.then(
+					(s) =>
+						s.closed.then((info) => {
+							// A close() during connect already rejected `closed`; keep
+							// the "failed" state it set.
+							if (this.#state !== "failed") this.#state = "closed";
+							resolve(toCloseInfo(info));
+						}, reject),
+					(err) => {
+						// Connect failed: per W3C, `closed` rejects with the same
+						// error as `ready` (a resolved {closeCode:0} was
+						// indistinguishable from a clean close). Keep the "failed"
+						// state that the `ready` handler set — don't mask it as a
+						// clean "closed", which callers like getStats() guard on.
+						if (this.#state !== "failed") {
+							this.#state = "closed";
+						}
+						reject(err);
+					},
+				);
+			});
 			// A consumer may await only `ready` (which also rejects on connect
 			// failure); attach a no-op handler so the spec-correct `closed`
 			// rejection does not surface as an unhandled rejection.
@@ -4254,7 +4420,10 @@ export class WebTransport {
 		return this.#datagramsCache;
 	}
 
-	/** Incoming bidirectional streams as ReadableStream of { readable, writable }. */
+	/**
+	 * Incoming bidirectional streams as ReadableStream of { readable, writable }.
+	 * Closes on a local or peer-application close; errors with `E_SESSION_IDLE_TIMEOUT` when the session idles out (W3C cleanup algorithm).
+	 */
 	get incomingBidirectionalStreams(): ReadableStream<{
 		readable: ReadableStream<Uint8Array>;
 		writable: WritableStream<Uint8Array>;
@@ -4265,7 +4434,10 @@ export class WebTransport {
 		return this.#incomingBidiCache;
 	}
 
-	/** Incoming unidirectional streams as ReadableStream of ReadableStream. */
+	/**
+	 * Incoming unidirectional streams as ReadableStream of ReadableStream.
+	 * Closes on a local or peer-application close; errors with `E_SESSION_IDLE_TIMEOUT` when the session idles out (W3C cleanup algorithm).
+	 */
 	get incomingUnidirectionalStreams(): ReadableStream<
 		ReadableStream<Uint8Array>
 	> {
@@ -4382,25 +4554,29 @@ export class WebTransport {
 
 	/** Initiate graceful close. Idempotent after first call. */
 	close(info?: WebTransportCloseInfo): void {
+		validateCloseInfo(info, this.#strictW3CErrors, "closeCode");
 		this.#drainingResolve(); // Resolves draining as soon as close() is called
-		if (this.#state === "connected" || this.#state === "connecting") {
-			this.#state = "draining";
-		}
+		if (this.#state === "closed" || this.#state === "failed") return;
 		if (info) this.#pendingCloseInfo = info;
+		if (this.#state === "connecting" && this.#failConnecting) {
+			// W3C close() step 3: no session exists yet, so clean up with a
+			// "session" WebTransportError. Both `ready` and `closed` reject; a
+			// session that finishes connecting afterwards is closed on arrival.
+			this.#closedWhileConnecting = true;
+			this.#failConnecting(
+				createMappedError(
+					E_SESSION_CLOSED as ErrorCode,
+					"E_SESSION_CLOSED: close() was called before the session was established",
+					this.#strictW3CErrors,
+				),
+			);
+			return;
+		}
+		if (this.#state === "connected") this.#state = "draining";
 		if (this.#session) {
 			this.#session.close({
 				code: info?.closeCode,
 				reason: info?.reason,
-			});
-		} else {
-			// Still connecting: absorb eventual connect failure to prevent unhandled rejection (S4).
-			this.#ready.catch((err) => {
-				if (!SUPPRESS_READY_REJECTION_WARN) {
-					const msg = err instanceof Error ? err.message : String(err);
-					console.warn(
-						`[webtransport] ready rejection observed after close() during connect: ${msg}`,
-					);
-				}
 			});
 		}
 	}
@@ -4516,7 +4692,7 @@ function createDatagramWritable(
 ): WritableStream<Uint8Array> {
 	return new WritableStream<Uint8Array>({
 		async write(chunk) {
-			await wt._sendDatagramWithPolicy(chunk, policy);
+			await wt._sendDatagramWithPolicy(toUint8Array(chunk), policy);
 		},
 	});
 }
@@ -4635,6 +4811,9 @@ function attachServerRecvControls(
 
 type ServerIncomingStreamResource = {
 	dispose(): void;
+	/** The session ended: release the handle; the readable errors with
+	 * E_SESSION_CLOSED instead of closing as if the peer had finished. */
+	endWithSession(): void;
 	reset(code?: number): void;
 	stopSending(code?: number): void;
 };
@@ -4642,6 +4821,8 @@ type ServerIncomingStreamResource = {
 class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	handle: NativeBidiStreamHandle | null;
 	disposed = false;
+	/** Set when the session ended before this stream finished by itself. */
+	sessionEnded = false;
 	readableDone = false;
 	writableDone = false;
 	/** True once the W3C readable began reading the handle (its first direct
@@ -4659,7 +4840,8 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	}
 
 	getWritable(): WritableStream<Uint8Array> {
-		return (this.writableStream ??= new WritableStream<Uint8Array>(this));
+		this.writableStream ??= new WritableStream<Uint8Array>(this);
+		return this.writableStream;
 	}
 
 	release(abort: boolean, code = 0): void {
@@ -4691,6 +4873,12 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 		this.readOwner.released?.();
 	}
 
+	endWithSession(): void {
+		if (this.disposed) return;
+		this.sessionEnded = true;
+		this.release(true);
+	}
+
 	dispose(): void {
 		this.release(true);
 	}
@@ -4710,6 +4898,10 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	/** The readable half's view of this resource (see native-readable.ts). */
 	readonly readOwner: NativeReadableOwner = {
 		current: () => (this.disposed ? null : this.handle),
+		releasedError: () =>
+			this.sessionEnded
+				? new WebTransportError(E_SESSION_CLOSED as ErrorCode)
+				: undefined,
 		onRead: () => {
 			this.didRead = true;
 		},
@@ -4751,7 +4943,7 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
 		}
 		try {
-			unwrapNativeVoid(await current.write(Buffer.from(chunk)));
+			unwrapNativeVoid(await current.write(Buffer.from(toUint8Array(chunk))));
 		} catch (err) {
 			this.writableDone = true;
 			try {
@@ -4852,6 +5044,8 @@ function attachServerBidiResourceControls(
 class ServerIncomingUniResource implements ServerIncomingStreamResource {
 	handle: NativeRecvStreamHandle | null;
 	disposed = false;
+	/** Set when the session ended before this stream finished by itself. */
+	sessionEnded = false;
 	/** True once the W3C readable began reading the handle (its first direct
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
@@ -4889,6 +5083,12 @@ class ServerIncomingUniResource implements ServerIncomingStreamResource {
 		this.readOwner.released?.();
 	}
 
+	endWithSession(): void {
+		if (this.disposed) return;
+		this.sessionEnded = true;
+		this.release(true);
+	}
+
 	dispose(): void {
 		this.release(true);
 	}
@@ -4908,6 +5108,10 @@ class ServerIncomingUniResource implements ServerIncomingStreamResource {
 	/** The readable's view of this resource (see native-readable.ts). */
 	readonly readOwner: NativeReadableOwner = {
 		current: () => (this.disposed ? null : this.handle),
+		releasedError: () =>
+			this.sessionEnded
+				? new WebTransportError(E_SESSION_CLOSED as ErrorCode)
+				: undefined,
 		onRead: () => {
 			this.didRead = true;
 		},
@@ -4967,16 +5171,16 @@ function createServerIncomingBidiStreams(
 	const activeStreams = new Set<ServerIncomingStreamResource>();
 	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
 		activeStreams.delete(resource);
-	const disposeActiveStreams = () => {
-		for (const stream of activeStreams) stream.dispose();
+	const endActiveStreams = () => {
+		for (const stream of activeStreams) stream.endWithSession();
 		activeStreams.clear();
 	};
-	void closedPromise?.then(disposeActiveStreams, disposeActiveStreams);
+	void closedPromise?.then(endActiveStreams, endActiveStreams);
 	return new ReadableStream({
 		async pull(controller) {
 			if (cancelled) return;
 			if (isClosed()) {
-				disposeActiveStreams();
+				endActiveStreams();
 				controller.close();
 				return;
 			}
@@ -4998,7 +5202,7 @@ function createServerIncomingBidiStreams(
 				controller.enqueue(direct.stream);
 			} catch (err) {
 				if (isClosed() || isSessionCloseError(err)) {
-					disposeActiveStreams();
+					endActiveStreams();
 					controller.close();
 					return;
 				}
@@ -5024,16 +5228,16 @@ function createServerIncomingUniStreams(
 	const activeStreams = new Set<ServerIncomingStreamResource>();
 	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
 		activeStreams.delete(resource);
-	const disposeActiveStreams = () => {
-		for (const stream of activeStreams) stream.dispose();
+	const endActiveStreams = () => {
+		for (const stream of activeStreams) stream.endWithSession();
 		activeStreams.clear();
 	};
-	void closedPromise?.then(disposeActiveStreams, disposeActiveStreams);
+	void closedPromise?.then(endActiveStreams, endActiveStreams);
 	return new ReadableStream({
 		async pull(controller) {
 			if (cancelled) return;
 			if (isClosed()) {
-				disposeActiveStreams();
+				endActiveStreams();
 				controller.close();
 				return;
 			}
@@ -5055,7 +5259,7 @@ function createServerIncomingUniStreams(
 				controller.enqueue(direct.readable);
 			} catch (err) {
 				if (isClosed() || isSessionCloseError(err)) {
-					disposeActiveStreams();
+					endActiveStreams();
 					controller.close();
 					return;
 				}
@@ -5069,6 +5273,31 @@ function createServerIncomingUniStreams(
 			cancelled = true;
 		},
 	});
+}
+
+/**
+ * Ends a facade incoming-stream readable once the session's accept loop is
+ * over. Per the W3C cleanup algorithm the readable closes on a clean close
+ * (local, or a peer's application close) and errors on an abrupt end such as
+ * an idle timeout, so the cause is read from `closed`, the one place it lives.
+ * The Node-style iterators this wraps keep ending cleanly either way.
+ */
+async function endIncomingStreams(
+	wt: WebTransport,
+	controller: ReadableStreamDefaultController<any>,
+): Promise<void> {
+	const info = await wt.closed.catch(() => null);
+	if (info && isIdleTimeoutReason(info.reason)) {
+		controller.error(
+			createMappedError(
+				E_SESSION_IDLE_TIMEOUT as ErrorCode,
+				info.reason ?? E_SESSION_IDLE_TIMEOUT,
+				wt._isStrictW3CErrors(),
+			),
+		);
+		return;
+	}
+	controller.close();
 }
 
 function createIncomingBidiStreams(wt: WebTransport): ReadableStream<{
@@ -5085,7 +5314,7 @@ function createIncomingBidiStreams(wt: WebTransport): ReadableStream<{
 			}
 			const { value: duplex, done } = await iter.next();
 			if (done) {
-				controller.close();
+				await endIncomingStreams(wt, controller);
 				return;
 			}
 			controller.enqueue(
@@ -5120,7 +5349,7 @@ function createIncomingUniStreams(
 			}
 			const { value: readable, done } = await iter.next();
 			if (done) {
-				controller.close();
+				await endIncomingStreams(wt, controller);
 				return;
 			}
 			controller.enqueue(
@@ -5249,9 +5478,10 @@ function nodeWritableToWebWritable(
 	const resettable = w as unknown as Partial<Resettable>;
 	return new WritableStream<Uint8Array>({
 		async write(chunk) {
+			const bytes = toUint8Array(chunk);
 			const run = () =>
 				new Promise<void>((resolve, reject) => {
-					w.write(Buffer.from(chunk), (err: Error | null | undefined) =>
+					w.write(Buffer.from(bytes), (err: Error | null | undefined) =>
 						err ? reject(err) : resolve(),
 					);
 				});
@@ -5264,7 +5494,7 @@ function nodeWritableToWebWritable(
 			} catch (err) {
 				throw toWebTransportError(err, strictW3CErrors);
 			}
-			if (onWriteBytes) onWriteBytes(chunk.byteLength);
+			if (onWriteBytes) onWriteBytes(bytes.byteLength);
 		},
 		close() {
 			return new Promise<void>((resolve, reject) => {

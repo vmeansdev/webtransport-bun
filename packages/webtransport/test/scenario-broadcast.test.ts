@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { runBroadcastClients } from "../../../examples/scenarios/broadcast/client.js";
 import { startBroadcastServer } from "../../../examples/scenarios/broadcast/server.js";
 import { generateDevTls } from "../../../examples/scenarios/shared/dev-tls.js";
+import { forEachWithTimeout } from "./helpers/harness.js";
 
 const SERVER_CLI = resolve(
 	import.meta.dir,
@@ -18,12 +19,17 @@ function collectLines(stream: ReadableStream<Uint8Array>): string[] {
 	let partial = "";
 	const decoder = new TextDecoder();
 	void (async () => {
-		for await (const chunk of stream) {
-			partial += decoder.decode(chunk, { stream: true });
-			const parts = partial.split("\n");
-			partial = parts.pop() ?? "";
-			lines.push(...parts);
-		}
+		await forEachWithTimeout(
+			stream,
+			60_000,
+			"broadcast child stdout chunk",
+			async (chunk) => {
+				partial += decoder.decode(chunk, { stream: true });
+				const parts = partial.split("\n");
+				partial = parts.pop() ?? "";
+				lines.push(...parts);
+			},
+		);
 	})().catch(() => {});
 	return lines;
 }

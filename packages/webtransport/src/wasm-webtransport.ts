@@ -8,14 +8,17 @@ import type {
 	WasmSession,
 	WasmStream,
 } from "./backend.js";
+import { toUint8Array } from "./buffer-source.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_INVALID_ARGUMENT,
 	E_LIMIT_EXCEEDED,
 	E_QUEUE_FULL,
 	E_SESSION_CLOSED,
+	E_SESSION_IDLE_TIMEOUT,
 	E_STREAM_RESET,
 	extractStreamErrorCode,
+	isIdleTimeoutReason,
 	WebTransportError,
 } from "./errors.js";
 import { type SendPolicy, SendScheduler } from "./send-scheduler.js";
@@ -33,7 +36,11 @@ import {
 	type W3CDatagramsReadableType,
 	withW3CBrowserName,
 } from "./w3c-client-options.js";
-import { type CapturedWasmChunk, openWasmReadSink } from "./wasm-sink.js";
+import {
+	type CapturedWasmChunk,
+	openWasmReadSink,
+	validateWasmSinkFraming,
+} from "./wasm-sink.js";
 
 /** A bidirectional stream as a pair of WHATWG streams. */
 export interface WebTransportBidirectionalStream {
@@ -269,6 +276,7 @@ function streamReadable(
 		// Before anything is taken over: a rejected option must leave the
 		// readable exactly as it was.
 		validateStreamSinkOptions(opts);
+		validateWasmSinkFraming(opts);
 		if (didPull || cancelled || sinkTaken) {
 			throw new Error("E_SINK_READ_ACTIVE");
 		}
@@ -294,9 +302,13 @@ function streamWritable(
 ): WritableStream<Uint8Array> {
 	return new WritableStream<Uint8Array>({
 		write(chunk) {
+			// Taken by underlying bytes once, before any length arithmetic. No
+			// copy: the sink's write promise stays pending until writeAll has
+			// handed every byte to the engine (which snapshots before yielding).
+			const bytes = toUint8Array(chunk);
 			const run = async () => {
-				await stream.writeAll(chunk);
-				onBytesSent?.(chunk.byteLength);
+				await stream.writeAll(bytes);
+				onBytesSent?.(bytes.byteLength);
 			};
 			if (scheduler && policy) {
 				return scheduler.enqueue(policy, run);
@@ -325,6 +337,24 @@ function toBidi(
 	};
 }
 
+/**
+ * Fixed internal bounds of the incoming datagram queue: the fixed equivalent of
+ * W3C `incomingHighWaterMark`, which is not exposed. Both are small next to the
+ * per-session byte budget (2 MiB by default) the queue draws from, so a slow
+ * reader can never pin the whole budget. When either is exceeded the OLDEST
+ * entry is dropped and its reservation released at once.
+ */
+export const DATAGRAM_QUEUE_MAX_ITEMS = 256;
+export const DATAGRAM_QUEUE_MAX_BYTES = 256 * 1024;
+
+/**
+ * Count a datagram dropped at the facade in the manager's `datagramsDropped`.
+ * A scripted session double may omit the hook; its drops go uncounted.
+ */
+function recordFacadeDatagramDrop(session: WasmSession): void {
+	session.recordDatagramDropped?.();
+}
+
 function createDatagramReadable(
 	session: WasmSession,
 	readableType: W3CDatagramsReadableType,
@@ -333,7 +363,22 @@ function createDatagramReadable(
 	close: () => void;
 	fail: (error: unknown) => void;
 } {
+	// Within the session's own byte budget: half of it at most, so a small
+	// configured budget is never exceeded by the facade queue. Never below one
+	// datagram (or the whole budget if that is smaller), or nothing could queue.
+	const sessionBudget = session.maxQueuedBytesPerSession ?? Infinity;
+	let oneDatagram = 0;
+	try {
+		oneDatagram = session.maxDatagramSize ?? 0;
+	} catch {
+		// A scripted session double without a manager has no live path size.
+	}
+	const maxQueuedBytes = Math.max(
+		Math.min(DATAGRAM_QUEUE_MAX_BYTES, Math.floor(sessionBudget / 2)),
+		Math.min(sessionBudget, oneDatagram),
+	);
 	let datagramPullPending = false;
+	let queuedBytes = 0;
 	const pendingDatagrams: Array<{
 		data: Uint8Array;
 		reservation?: WasmPayloadReservation;
@@ -342,16 +387,27 @@ function createDatagramReadable(
 		| ReadableStreamDefaultController<Uint8Array>
 		| ReadableByteStreamController
 		| null = null;
+	let terminated = false;
 
 	const releasePending = () => {
 		for (const item of pendingDatagrams) item.reservation?.release();
 		pendingDatagrams.length = 0;
+		queuedBytes = 0;
+	};
+
+	const dropOldest = () => {
+		const oldest = pendingDatagrams.shift();
+		if (!oldest) return;
+		queuedBytes -= oldest.data.byteLength;
+		oldest.reservation?.release();
+		recordFacadeDatagramDrop(session);
 	};
 
 	const deliverDatagram = () => {
 		if (!datagramPullPending || pendingDatagrams.length === 0) return;
 		const item = pendingDatagrams.shift();
 		if (!item || !datagramsController) return;
+		queuedBytes -= item.data.byteLength;
 		datagramPullPending = false;
 		try {
 			const byteController =
@@ -378,19 +434,43 @@ function createDatagramReadable(
 		}
 	};
 
-	session.onDatagram(
-		(data, reservation) => {
-			pendingDatagrams.push({ data, reservation });
+	// Subscribed at construction, so datagrams that arrive before the app starts
+	// reading are queued (up to the bound) the way the native engine queues
+	// them. The bound keeps a consumer that never reads from pinning the
+	// connection's inbound byte budget, which streams share.
+	const onArrival = (
+		data: Uint8Array,
+		reservation?: WasmPayloadReservation,
+	) => {
+		if (terminated) {
+			reservation?.release();
+			recordFacadeDatagramDrop(session);
+			return;
+		}
+		pendingDatagrams.push({ data, reservation });
+		queuedBytes += data.byteLength;
+		while (
+			pendingDatagrams.length > DATAGRAM_QUEUE_MAX_ITEMS ||
+			queuedBytes > maxQueuedBytes
+		) {
+			dropOldest();
+		}
+		try {
+			deliverDatagram();
+		} catch (error) {
 			try {
-				deliverDatagram();
-			} catch (error) {
-				try {
-					datagramsController?.error(error);
-				} catch {}
-			}
-		},
-		{ retainReservation: true },
-	);
+				datagramsController?.error(error);
+			} catch {}
+		}
+	};
+	session.onDatagram(onArrival, { retainReservation: true });
+
+	// After cancel, close or failure nothing can consume a datagram. The session
+	// needs a callback installed to release them on arrival: without one it
+	// queues them itself and closes the session once its own byte budget is full.
+	const dropUnread = (_data: Uint8Array) => {
+		recordFacadeDatagramDrop(session);
+	};
 
 	const pull = (
 		controller:
@@ -403,7 +483,9 @@ function createDatagramReadable(
 	};
 
 	const cancel = () => {
+		terminated = true;
 		releasePending();
+		session.onDatagram(dropUnread);
 	};
 
 	// Bun's `UnderlyingSource` type doesn't model `type: "bytes"` sources (its
@@ -415,6 +497,9 @@ function createDatagramReadable(
 			? new ReadableStream<Uint8Array>(
 					{
 						type: "bytes",
+						start(c: ReadableByteStreamController) {
+							datagramsController = c;
+						},
 						pull,
 						cancel,
 					} as unknown as object,
@@ -434,13 +519,23 @@ function createDatagramReadable(
 	return {
 		readable,
 		close() {
+			terminated = true;
 			releasePending();
+			session.onDatagram(dropUnread);
 			try {
+				// A BYOB read pending at close is only answered by respond(0)
+				// after close(); without it the read never settles.
+				const byobRequest = (
+					datagramsController as ReadableByteStreamController
+				)?.byobRequest;
 				datagramsController?.close();
+				byobRequest?.respond(0);
 			} catch {}
 		},
 		fail(error: unknown) {
+			terminated = true;
 			releasePending();
+			session.onDatagram(dropUnread);
 			try {
 				datagramsController?.error(error);
 			} catch {}
@@ -602,7 +697,7 @@ export class WasmWebTransport {
 		);
 
 		this.closed
-			.then(() => {
+			.then((info) => {
 				datagrams.close();
 				for (const stream of pendingBidi) {
 					stream.stop(0);
@@ -611,6 +706,23 @@ export class WasmWebTransport {
 				pendingBidi.length = 0;
 				for (const stream of pendingUni) stream.stop(0);
 				pendingUni.length = 0;
+				// W3C cleanup algorithm: a clean close closes the incoming readables,
+				// an abrupt end (idle timeout) errors them. The datagram readable
+				// keeps closing cleanly either way.
+				if (isIdleTimeoutReason(info.reason)) {
+					const idle = createW3CMappedError(
+						E_SESSION_IDLE_TIMEOUT,
+						info.reason ?? E_SESSION_IDLE_TIMEOUT,
+						this.#strictW3CErrors,
+					);
+					try {
+						bidiController.error(idle);
+					} catch {}
+					try {
+						uniController.error(idle);
+					} catch {}
+					return;
+				}
 				try {
 					bidiController.close();
 				} catch {}
@@ -690,9 +802,11 @@ export class WasmWebTransport {
 
 	/** @internal */
 	async _sendDatagramWithPolicy(
-		chunk: Uint8Array,
+		source: Uint8Array,
 		policy: SendPolicy,
 	): Promise<void> {
+		// Outside the try: a non-BufferSource is a TypeError, not a session error.
+		const chunk = toUint8Array(source);
 		try {
 			await this.#sendScheduler.enqueue(policy, async () => {
 				// W3C: a datagram larger than maxDatagramSize is discarded and

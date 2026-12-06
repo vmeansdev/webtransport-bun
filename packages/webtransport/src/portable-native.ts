@@ -5,7 +5,12 @@
 // Chromium Isolated Web App bundle.
 
 import { Duplex, Writable } from "node:stream";
-import { E_TLS, E_UNSUPPORTED_ARGUMENT, WebTransportError } from "./errors.js";
+import {
+	E_INVALID_ARGUMENT,
+	E_TLS,
+	E_UNSUPPORTED_ARGUMENT,
+	WebTransportError,
+} from "./errors.js";
 import {
 	createServer as createNativeServer,
 	type ServerSession,
@@ -77,6 +82,12 @@ export async function createNativePortableServer(
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
 	const hasPem = certPem.trim().length > 0 && keyPem.trim().length > 0;
+	if (certPem.trim().length > 0 !== keyPem.trim().length > 0) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT,
+			"E_INVALID_ARGUMENT: portable createServer: tls.certPem and tls.keyPem must both be set or both omitted",
+		);
+	}
 	if (opts.tls.allowSelfSigned && !hasPem) {
 		throw new WebTransportError(
 			E_UNSUPPORTED_ARGUMENT,

@@ -16,7 +16,15 @@ const HEALTH_PORT = 4436;
 
 // Command channel, mirroring addon-server.ts so both backends get the same
 // Chromium close/reset coverage. Datagrams that are not commands are echoed.
+// WT_INTEROP_TRACE=1 logs what the server sees, to tell a browser that never
+// opened a stream from a server that never answered one.
+const trace: (message: string) => void =
+	process.env.WT_INTEROP_TRACE === "1"
+		? (message) => console.error(`[wasm-server] ${message}`)
+		: () => {};
 const CLOSE_SIGNAL = "__WT_CLOSE_4001__";
+/** A unidirectional stream that starts with this is consumed and not echoed. */
+const NO_ECHO = "__WT_NOECHO__";
 /** `__WT_RESET_<code>__` — open a uni stream to the client, write one byte, and arm a reset with `code`. */
 const RESET_SIGNAL = /^__WT_RESET_(\d+)__$/;
 // The reset waits for __WT_RESET_FIRE__, which the client sends once it holds
@@ -47,12 +55,33 @@ const { manager, certHashBase64 } = await serveOverUdp(
 		localPort: QUIC_PORT,
 		commonName: "localhost",
 		validityDays: 14,
+		// The past-the-window checks open hundreds of streams in well under a
+		// second. The default stream-open rate limit (200/s, burst 400) would
+		// reject the excess with STOP_SENDING, which is the limiter doing its
+		// job and not what these checks are about. Rejected streams also make
+		// Firefox wait for stream credit, which is where it loses a pending
+		// open (see the past-the-window check).
+		rateLimits: { streamOpensPerSec: 20_000, streamOpensBurst: 40_000 },
+		// With tracing on, print the engine's own log events (closes, rejects).
+		...(process.env.WT_INTEROP_TRACE === "1"
+			? {
+					log: (event: { type: string }) =>
+						trace(`log ${JSON.stringify(event)}`),
+				}
+			: {}),
+		// WT_INTEROP_WT_MAX_SESSIONS overrides the sessions-per-connection
+		// setting the server advertises (default: the engine's own).
+		...(process.env.WT_INTEROP_WT_MAX_SESSIONS
+			? { wtMaxSessions: Number(process.env.WT_INTEROP_WT_MAX_SESSIONS) }
+			: {}),
 		onSession: (session) => {
 			const decoder = new TextDecoder();
+			trace("session opened");
 			let armedReset: Promise<() => void> | undefined;
 			// Datagram echo, minus the command channel.
 			session.onDatagram((d) => {
 				const text = decoder.decode(d);
+				trace(`datagram ${d.length}B`);
 				if (text === CLOSE_SIGNAL) {
 					session.close({ code: 4001, reason: "interop-close" });
 					return;
@@ -67,6 +96,60 @@ const { manager, certHashBase64 } = await serveOverUdp(
 					armedReset.catch(() => {});
 					return;
 				}
+				// Server-side helpers for checks that send more than Safari's
+				// announced 100 streams and 8 MiB: a uni-stream burst and a bulk
+				// push. Neither is an echo, so the client only counts what arrives.
+				const burst = /^__WT_UNI_BURST_(\d+)__$/.exec(text);
+				if (burst) {
+					void (async () => {
+						let opened = 0;
+						try {
+							const deadline = Date.now() + 20_000;
+							for (let i = 0; i < Number(burst[1]); i += 1) {
+								// QUIC's own stream credit comes back as the browser
+								// reads; wait for it rather than fail the probe.
+								let out: ReturnType<typeof session.createUnidirectionalStream>;
+								for (;;) {
+									try {
+										out = session.createUnidirectionalStream();
+										break;
+									} catch (e) {
+										if (Date.now() > deadline) throw e;
+										await Bun.sleep(10);
+									}
+								}
+								await out.writeAll(new Uint8Array([i & 0xff]));
+								out.finish();
+								opened += 1;
+							}
+							trace(`uni burst: opened ${opened}`);
+						} catch (e) {
+							trace(`uni burst: stopped at ${opened}: ${String(e)}`);
+						}
+					})();
+					return;
+				}
+				const push = /^__WT_PUSH_(\d+)__$/.exec(text);
+				if (push) {
+					void (async () => {
+						const total = Number(push[1]);
+						const chunk = new Uint8Array(64 * 1024);
+						let sent = 0;
+						try {
+							const out = session.createUnidirectionalStream();
+							while (sent < total) {
+								const n = Math.min(chunk.length, total - sent);
+								await out.writeAll(chunk.subarray(0, n));
+								sent += n;
+							}
+							out.finish();
+							trace(`push: sent ${sent}`);
+						} catch (e) {
+							trace(`push: stopped at ${sent}: ${String(e)}`);
+						}
+					})();
+					return;
+				}
 				if (text === RESET_FIRE_SIGNAL) {
 					armedReset?.then((fire) => fire()).catch(() => {});
 					armedReset = undefined;
@@ -76,6 +159,7 @@ const { manager, certHashBase64 } = await serveOverUdp(
 			});
 			// Stream echo
 			session.onIncomingStream((stream) => {
+				trace(`incoming ${stream.bidi ? "bidi" : "uni"} stream`);
 				if (stream.bidi) {
 					// Echo received data back on the same bidi stream. writeAll
 					// waits out closed flow-control windows (bare write() may
@@ -84,6 +168,7 @@ const { manager, certHashBase64 } = await serveOverUdp(
 					// reading to completion hangs forever.
 					let queue = Promise.resolve();
 					stream.onData((data, fin) => {
+						trace(`bidi data ${data.length}B fin=${fin}`);
 						queue = queue
 							.then(async () => {
 								if (data.length > 0) await stream.writeAll(data);
@@ -95,6 +180,7 @@ const { manager, certHashBase64 } = await serveOverUdp(
 					// Uni: collect inbound, then echo back on a NEW uni stream.
 					const chunks: Uint8Array[] = [];
 					stream.onData((data, fin) => {
+						trace(`uni data ${data.length}B fin=${fin}`);
 						if (data.length > 0) chunks.push(data.slice());
 						if (fin) {
 							const total = chunks.reduce((n, c) => n + c.length, 0);
@@ -103,6 +189,12 @@ const { manager, certHashBase64 } = await serveOverUdp(
 							for (const c of chunks) {
 								buf.set(c, off);
 								off += c.length;
+							}
+							// A stream that starts with the marker is only counted:
+							// the past-the-window checks open hundreds of them and
+							// must not need the client to read as many back.
+							if (decoder.decode(buf.subarray(0, NO_ECHO.length)) === NO_ECHO) {
+								return;
 							}
 							const out = session.createUnidirectionalStream();
 							(buf.length > 0 ? out.writeAll(buf) : Promise.resolve())

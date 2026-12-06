@@ -800,8 +800,16 @@ mod tests {
         assert!(!pair2.client_conns[&ch2].accepted_0rtt());
     }
 
+    /// The client ticket vault is one per process, and the test harness runs
+    /// tests in parallel threads. A test that needs its own entry to survive
+    /// holds this for reading; a test that clears or overfills the vault holds
+    /// it for writing, so it cannot evict an entry another test is about to
+    /// import.
+    static VAULT_TESTS: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
     #[test]
     fn export_import_client_tickets_round_trips_across_stores() {
+        let _vault = VAULT_TESTS.read().unwrap_or_else(|e| e.into_inner());
         let client_store = Arc::new(InMemoryTicketStore::new(64));
         let server_store = Arc::new(InMemoryTicketStore::new(64));
         let (server_cfg, client_cfg) =
@@ -828,7 +836,7 @@ mod tests {
 
     #[test]
     fn vault_blob_rejects_sequential_u64_forge() {
-        super::client_ticket_vault_clear_for_test();
+        let _vault = VAULT_TESTS.read().unwrap_or_else(|e| e.into_inner());
         let client_store = Arc::new(InMemoryTicketStore::new(64));
         let server_store = Arc::new(InMemoryTicketStore::new(64));
         let (server_cfg, client_cfg) =
@@ -864,6 +872,7 @@ mod tests {
 
     #[test]
     fn vault_evicts_oldest_when_at_capacity() {
+        let _vault = VAULT_TESTS.write().unwrap_or_else(|e| e.into_inner());
         super::client_ticket_vault_clear_for_test();
         let mut blobs = Vec::new();
         for i in 0..(super::MAX_CLIENT_TICKET_VAULT_ENTRIES + 2) {

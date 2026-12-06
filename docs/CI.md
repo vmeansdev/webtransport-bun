@@ -21,7 +21,7 @@ Canonical release truth: `docs/release-status.json`. CI evidence feeds that mani
 
 ### Runner image pin
 
-Every Linux job in every workflow runs on `ubuntu-24.04`, never `ubuntu-latest`. In November 2026 GitHub moved `ubuntu-latest` to Ubuntu 26.04, and the pinned Playwright (`@playwright/test` 1.58.2 in `tools/interop`) refuses to install Chromium there ("Playwright does not support chromium on ubuntu26.04-x64"), which broke every Chromium job (release `interop`, test `test`/`wasm`/`fault-matrix`, `iwa`). The pin also keeps release evidence reproducible on one image. Upgrading Playwright to a release that supports Ubuntu 26.04 can lift the pin later; that change moves the producer workflow sha256s in `docs/release-claims.json`, so it is a reviewed change made before a candidate is tagged, never during evidence collection.
+Every Linux job in every workflow runs on `ubuntu-24.04`, never `ubuntu-latest`. In November 2026 GitHub moved `ubuntu-latest` to Ubuntu 26.04, and the Playwright pinned then (`@playwright/test` 1.58.2 in `tools/interop`) refused to install Chromium there ("Playwright does not support chromium on ubuntu26.04-x64"), which broke every Chromium job (release `interop`, test `test`/`wasm`/`fault-matrix`, `iwa`). The pin also keeps release evidence reproducible on one image. Playwright is now 1.65.2 (upgraded for its WebKit build, the first with WebTransport); it has not been tried on Ubuntu 26.04, so the image pin stays. Lifting it later is its own change; that change moves the producer workflow sha256s in `docs/release-claims.json`, so it is a reviewed change made before a candidate is tagged, never during evidence collection.
 
 ### test.yml (push, pull_request, workflow_dispatch)
 
@@ -32,8 +32,8 @@ dedicated `load` job below so shared-runner UDP contention cannot fail the
 six-way matrix.
 
 0. Repository hygiene: `scripts/check-tracked-hygiene.sh` fails if any tracked path is under `.release-evidence/`, `.bench-evidence/`, `.scratch/` or `docs/superpowers/`, or is a `*.jsonl` outside a test-fixture directory (the same check runs in `.githooks/pre-commit`)
-1. Rust quality gates: `cargo fmt --check`, `cargo audit`, `cargo clippy -- -D clippy::all`, `cargo test --workspace`
-2. Build native addon + install deps
+1. Rust quality gates: `cargo fmt --check`, `cargo audit`, `cargo clippy -- -D clippy::all`, `cargo test --workspace`; then the same three for the WASM crate, which is not a workspace member and so is skipped by the workspace steps: `cargo fmt --manifest-path crates/wasm/Cargo.toml --check`, `cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all`, `cargo test --manifest-path crates/wasm/Cargo.toml` (steps "cargo fmt --check (wasm crate)", "cargo clippy (wasm crate)", "cargo test (wasm crate)")
+2. Install deps, then the bounded-wait policy check (`bun scripts/check-bounded-waits.ts`, AGENTS.md rule 8). The step is blocking: an unbounded awaited read in a test fails the job. Then build the native addon
 3. Typecheck (`bun run typecheck`)
 4. Unit tests (`bun test packages/`)
 5. Interop — Playwright Chromium (`cd tools/interop && bun run playwright test`)
@@ -77,9 +77,11 @@ Test log hygiene:
    suite (`playwright.wasm.config.ts`) with `INTEROP_EVIDENCE=1`
    (`release-evidence-wasm-interop`).
 
-The `wasm-*.test.ts` files are excluded from the OS matrix above; eight of them
-are not in `test:wasm` either and run only in `coverage.yml` (see
-docs/COMPATIBILITY.md, "CI scope").
+The `wasm-*.test.ts` files are excluded from the OS matrix above; `test:wasm`
+runs every `packages/webtransport/test/wasm-*.test.ts` (a count guard fails the
+script if fewer than 22 exist) plus `webtransport-like.test.ts`, so a new WASM
+test file is picked up without editing the script
+(see docs/COMPATIBILITY.md, "CI scope").
 
 **parity** job — `ubuntu-24.04`
 
@@ -129,15 +131,17 @@ docs/RELEASE_CHECKLIST.md: it does not replace the 24h/72h release soak.
 1. **security** — cargo audit, Trivy filesystem scan, Trivy library vulnerability scan (CRITICAL/HIGH blocking)
 2. **codeql** — CodeQL analysis (JS/TS + Rust)
 
-3. **parity** — every `parity-*.test.ts` suite against the native and the wasm backend via `scripts/parity-evidence.ts`; produces `parity-evidence.json` from the runs' JUnit reports (per backend: exact command, exit code, per-suite and per-test results, sha256 of the raw report). `passed` is computed and the job fails unless both backends exited 0, reported tests, failed none, and every suite in the checkout had a passing test
-4. **interop** — Chromium WebTransport interop (P3.3); runs reconnect storms, mixed concurrency, close/reset semantics; uploads `interop-evidence.json`
+3. **parity** — needs [security, codeql, build]; loads the run's own linux-x64 prebuild (downloaded `prebuilds-linux-x64`, checksum-verified against its `SHA256SUMS`) through `WEBTRANSPORT_NATIVE_ADDON_PATH` and does not build the addon itself; every `parity-*.test.ts` suite against the native and the wasm backend via `scripts/parity-evidence.ts`; produces `parity-evidence.json` from the runs' JUnit reports (per backend: exact command, exit code, per-suite and per-test results, sha256 of the raw report). `passed` is computed and the job fails unless both backends exited 0, reported tests, failed none, and every suite in the checkout had a passing test
+4. **interop** — needs [security, codeql, build]; Chromium WebTransport interop (P3.3) against the same downloaded, checksum-verified linux-x64 prebuild (`WEBTRANSPORT_NATIVE_ADDON_PATH`; no local addon build, and a step fails the job if any other addon exists for the loader to fall back to); runs reconnect storms, mixed concurrency, close/reset semantics; uploads `interop-evidence.json`
 5. **build** — matrix: `{linux-x64, darwin-arm64, darwin-x64, win32-x64-msvc}` — builds native addon, generates prebuilds + SHA256 checksums, uploads artifacts
 5a. **fuzz**, **coverage** — blocking. fuzz runs the release fuzz smoke with fuzz.yml's setup; coverage is coverage.yml's job verbatim (native, wasm and Bun coverage plus the risk-module floor check) on the pinned 1.95.0 toolchain
 5b. **bench-regress**, **distributed-scale** — advisory (step-level `continue-on-error`): they run and upload `bench-regress-evidence` / `distributed-scale-evidence`, which the release job requires to exist, but a failing measurement cannot block a release. There is no approved bench baseline, and `scale-10k-multisource` is not GA-required; a hosted runner cannot carry 10k sessions.
-6. **package-consumers** — needs [build]; builds the exact tarball from the downloaded release prebuilds and runs the native addon, datagram, unidirectional-stream, bidirectional-stream, and deterministic-close smoke under Bun, Deno, and the supported Node engine floor/current versions across Linux, macOS, and Windows.
+6. **package-consumers** — needs [build]; builds the exact tarball from the downloaded release prebuilds and runs the native addon, datagram, unidirectional-stream, bidirectional-stream, and deterministic-close smoke under Bun, Deno, and the supported Node engine floor/current versions across Linux, macOS, and Windows. On the macOS / Node 22.23.1 leg one extra step ("Smoke the exact tarball's darwin-x64 prebuild under Rosetta 2") installs that tarball and runs the Bun smoke with a SHA-256-pinned x64 Bun under `arch -x86_64`, so the darwin-x64 prebuild (cross-compiled on arm64) is actually loaded. test.yml's lane builds only the host-arch addon and has no darwin-x64 prebuild to load.
 7. **release** — tag pushes only (a `workflow_dispatch` on a branch exercises every gate without cutting a release); needs [build, interop, parity, coverage, bench-regress, distributed-scale, fuzz, package-consumers]; verifies required evidence and all four target prebuilds, regenerates and checks SHA256SUMS, builds and smokes the exact package under Bun/Node/Deno, then uploads the tarball plus a run/attempt/commit/tag/digest-bound `candidate-identity.json` as the immutable, attempt-qualified `npm-publish-input-<run_attempt>` Actions artifact before creating the GitHub release. A hyphenated tag (`vX.Y.Z-rc.N`) creates a pre-release.
    On a stable tag the release job first runs the **GA evidence gate**: `release-evidence.ts verify --ga-tag <tag> --require-ready` against the evidence record on `main`, which requires readiness `ready`, the GA tag on the candidate commit, and the candidate pre-release unchanged since the promotion lock.
 8. **evidence-assets** — needs [release, distributed-scale]; pre-release tags only; `continue-on-error`. Takes the run's interop, fuzz, distributed-scale (only when the advisory campaign passed) and npm-publish-input artifacts, privacy-scrubs and packages them per claim with `bun scripts/release-evidence.ts fetch --run <this run> --artifact <name>` (which reads this run and its artifact listing back from the Actions API, downloads the named artifact itself, records its id/name/digest, and applies the claim's registered proof validator), and attaches the `evidence-*` assets plus a `release-evidence-fragment-release-<run>-<attempt>.json` manifest fragment to the candidate pre-release with `bun scripts/release-evidence.ts upload --execute` (`contents: write`, job-scoped), which re-runs verify's member, privacy, content, proof and fragment checks on the exact bytes and uploads nothing if any fails. The release job scans the interop report and parity record it attaches to every release with `release-evidence.ts scan` (privacy re-scan + content allowlist) before "Create release". It runs after the release job, so a refused bundle never blocks the existing release assets. The fragment is recorded in `docs/release-evidence-manifest.json` with `release-evidence.ts import --from-release`; see docs/RELEASE_CHECKLIST.md § Where release evidence lives.
+
+Limit: the release run's gates now test that run's own prebuilds, so the binary that passes parity and interop is the one in the tarball. Soak evidence stays bound to the commit, not to the binary, and promoting release-candidate binaries into the GA tarball is deferred. fuzz and coverage still build their own targets (cargo-fuzz and instrumented builds respectively), and the advisory load jobs build their own addon.
 
 The blocking **fuzz** job runs `bun run fuzz:release-smoke`, which now covers cargo-fuzz targets, stable Rust parser/property tests, and the Bun-side `WASM event decoder property harness` from `packages/webtransport/test/wasm-limits.test.ts`. Its canonical artifact path is `.release-evidence/fuzz/release-smoke.json`.
 
@@ -193,9 +197,12 @@ Bandwidth saturation ladder for an exact `candidate_commit` on the self-hosted
 **RELEASE-OPS-A**: Rollback drill for known-good release restore.
 
 - **rollback-drill** — workflow_dispatch with input `rollback_target` (e.g. `v0.3.0`; the target must be a version that is on npm)
-  1. Downloads release assets from GitHub
-  2. Verifies SHA256 checksums against SHA256SUMS
-  3. Outputs operator runbook with pin command
+  1. Validates the tag shape and requires the target version to be published on npm
+  2. Downloads release assets from GitHub and verifies SHA256 checksums against SHA256SUMS
+  3. Compares the release tarball's integrity with npm's
+  4. Prints the pin command and the dist-tag/deprecate commands as a dry run (read-only: nothing is published, moved or deprecated)
+
+  `scripts/rollback-drill.sh` also takes `--no-npm` and `--npm-only`; see docs/RELEASE_CHECKLIST.md § Rollback.
 - Run via **Actions → rollback → Run workflow**. See docs/OPERATIONS.md § Runbook: Rollback to known-good release.
 
 ## CI-EVIDENCE-A: Sustained evidence closure
@@ -220,6 +227,25 @@ Bandwidth saturation ladder for an exact `candidate_commit` on the self-hosted
 - Apply with GitHub CLI (repo admin):
   - `gh api --method POST repos/<owner>/<repo>/rulesets --input .github/rulesets/<file>.json`
 
+### Applying the integration-branches ruleset (maintainer only)
+
+`.github/rulesets/integration-branches.json` is the reviewed source; merging it changes nothing on GitHub until it is applied to the live ruleset (id 27714051).
+
+- The nine `Exact package consumers (<os> / Node <version>)` lanes are required directly. The `Collect matrix release evidence` job `needs` them, and a job whose dependency failed is skipped, which GitHub counts as passing, so requiring the collector alone never blocked a failing lane. Changing the consumer OS/Node matrix in `test.yml` requires editing these contexts in the same change.
+- `WASM crate tests (32-bit i686)` and `Linux prebuild loads on Debian 12 (glibc 2.36)` are also listed. Both are plain jobs, so the context is the job `name:`.
+- Not listed yet: `Linux prebuild (glibc floor)` (`linux-glibc-floor-build`) calls the reusable `build-prebuilds.yml`, so its contexts are `<caller name> / <called job name>` (a `plan` job and the matrix `build (...)` job). Read the exact strings from the first run on `development`: `gh api repos/<owner>/<repo>/commits/<development head sha>/check-runs --paginate -q '.check_runs[].name' | sort -u`. Add them to the JSON with `"integration_id": 15368` before applying.
+
+Order matters: a required context that never reports blocks every pull request. Apply only after the pull requests that add `wasm-i686`, `linux-glibc-floor-build` and `linux-old-distro-smoke` have merged and those checks have reported on `development`:
+1. Merge the phase pull requests that add the jobs.
+2. Confirm the new check names appear in the check-runs of the `development` head (command above).
+3. Add the reusable-workflow contexts to the JSON and merge that change.
+4. Apply: `gh api --method PUT repos/<owner>/<repo>/rulesets/27714051 --input .github/rulesets/integration-branches.json`
+5. Verify read-only: `gh api repos/<owner>/<repo>/rulesets/27714051 -q '.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'` and compare with the JSON.
+
+The JSON's pull_request rule carries `required_reviewers: []` and `require_extra_approval_for_unattributed_changes: true`, matching the live ruleset, so a PUT does not drop that setting.
+
+`release-evidence-verify.yml` runs on a schedule, which always executes on the default branch; its checkout therefore pins `ref: main` for scheduled runs, where the bound manifest and promotion lock live.
+
 ## Immutable workflow and toolchain policy
 
 - Every third-party action is pinned to a full 40-character commit SHA with a human-readable release comment.
@@ -234,6 +260,24 @@ Bandwidth saturation ladder for an exact `candidate_commit` on the self-hosted
 2. In npm package settings, configure the GitHub Actions trusted publisher for repository `vmeansdev/webtransport-bun`, workflow `publish.yml`, and environment `npm-publish`.
 3. Protect the GitHub `npm-publish` environment according to the release-approver policy.
 4. Verify the registry configuration with a release-candidate workflow run before creating the stable tag. The workflow intentionally has no fallback npm token path.
+
+### Diagnosis of the `v1.0.0-rc.5` publish failure
+
+The only publish run that reached npm (run 42548019871, tag `v1.0.0-rc.5`) passed every step through "Dry-run the exact tarball" and then failed in "Stage on npm with trusted publishing and provenance" two seconds into `npm stage publish` with `npm error code ENEEDAUTH` / `This command requires you to be logged in to https://registry.npmjs.org/`. The workflow is not defective: the job requests `id-token: write` and sets `environment: npm-publish`, installs npm 11.18.0, and has no `.npmrc`, `registry-url` or `NODE_AUTH_TOKEN` that could shadow OIDC (the dry-run needs no credentials, which is why only the real stage step failed). The cause is therefore maintainer-side: npm has no trusted publisher bound to `publish.yml` + environment `npm-publish` for this package, so the OIDC exchange yields no credential and npm falls through to ENEEDAUTH. `publish.yml` is unchanged. The log carries no OIDC-exchange error text, so this is an inference from the file and the log; only a run after the prerequisites below proves it.
+
+### Maintainer-only prerequisites (before the next release-candidate tag)
+
+1. On npmjs.com, package `@webtransport-bun/webtransport` -> Settings -> Trusted publisher: GitHub Actions, repository `vmeansdev/webtransport-bun`, workflow filename `publish.yml`, environment `npm-publish` (stage-only, matching the `npm stage publish` step).
+2. On GitHub, add protection rules to the `npm-publish` environment (required reviewers, deployment branches/tags limited to `main` and `v*`).
+
+### What the next release-candidate publish run must show
+
+Push `vX.Y.Z-rc.N` (the `rc.6` run is the first to prove this path), let `release.yml` finish green, then the `publish` workflow (`workflow_run`) must show:
+
+- Job `Publish immutable release-run artifact to npm`: every step green through "Dry-run the exact tarball", and "Stage on npm with trusted publishing and provenance" green. Its log must contain no `ENEEDAUTH`, a `::notice::Staged @webtransport-bun/webtransport@<version> (dist-tag next) as stage id <id>` line, and a step summary "Staged on npm (awaiting maintainer approval)" with package, dist-tag `next` and stage id. Pre-releases never target `latest`.
+- Job output `stage_id` is non-empty. If the step ends with "staged but npm reported no stage id", the version is staged: find it with `npm stage list` and do not rerun.
+- After a maintainer approves the stage (`npm stage approve <stage-id>` or npmjs.com, 2FA): `npm view @webtransport-bun/webtransport@<version>` resolves, `npm view @webtransport-bun/webtransport dist-tags` shows `next` -> `<version>` and `latest` unchanged, and the version page shows a provenance attestation tied to `publish.yml` at the tag commit.
+- Only then dispatch `supply-chain.yml` on the tag.
 
 ## Canary and nightly channels
 - `channels.yml` builds `canary` from every development commit whose push `test` run is green and `nightly` once a day from development's newest green commit, publishing to the rolling `channel-canary` / `channel-nightly` pre-releases and, when the repository variable `CHANNELS_NPM_PUBLISH` is `true`, to npm `@canary` / `@nightly` (docs/BRANCHING.md).

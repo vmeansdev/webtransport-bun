@@ -14,6 +14,11 @@ const E_STREAM_RESET: &str = "E_STREAM_RESET";
 const E_STOP_SENDING: &str = "E_STOP_SENDING";
 const E_SESSION_CLOSED: &str = "E_SESSION_CLOSED";
 
+/// `WEBTRANSPORT_SESSION_GONE` (draft-ietf-webtrans-http3 §9.5): the reset code
+/// for a stream whose session ended before the application handled it. It is a
+/// raw QUIC code, outside the `WT_APPLICATION_ERROR` range.
+pub(crate) const WT_SESSION_GONE: u32 = 0x170d_7b68;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StreamFault {
     /// A failure without a peer code: local aborts, budgets, session loss.
@@ -25,12 +30,21 @@ pub(crate) enum StreamFault {
 }
 
 impl StreamFault {
+    /// A peer's RESET_STREAM. `WT_SESSION_GONE` is not an application reset but
+    /// the peer saying the session ended under the stream, so it reads as the
+    /// session closing, the same as a connection that dropped mid-read.
+    fn peer_reset(raw: u64) -> Self {
+        if raw == u64::from(WT_SESSION_GONE) {
+            Self::Code(E_SESSION_CLOSED)
+        } else {
+            Self::PeerReset(peer_app_code(raw))
+        }
+    }
+
     /// The failure from quinn's chunk-level reads (deferred-direct lane).
     pub fn from_quic_read(err: &wtransport::quinn::ReadError) -> Self {
         match err {
-            wtransport::quinn::ReadError::Reset(code) => {
-                Self::PeerReset(peer_app_code(code.into_inner()))
-            }
+            wtransport::quinn::ReadError::Reset(code) => Self::peer_reset(code.into_inner()),
             wtransport::quinn::ReadError::ConnectionLost(_)
             | wtransport::quinn::ReadError::ClosedStream
             | wtransport::quinn::ReadError::IllegalOrderedRead
@@ -41,7 +55,7 @@ impl StreamFault {
     /// The failure from wtransport's coalescing reads (bridge lane).
     pub fn from_read(err: &StreamReadError) -> Self {
         match err {
-            StreamReadError::Reset(code) => Self::PeerReset(peer_app_code(code.into_inner())),
+            StreamReadError::Reset(code) => Self::peer_reset(code.into_inner()),
             StreamReadError::NotConnected | StreamReadError::QuicProto => {
                 Self::Code(E_SESSION_CLOSED)
             }
@@ -139,6 +153,24 @@ mod tests {
         assert_eq!(
             fault.message(),
             "E_STREAM_RESET: stream reset by peer (code 42)"
+        );
+    }
+
+    #[test]
+    fn session_gone_reset_reads_as_the_session_closing() {
+        let gone = wtransport::quinn::VarInt::from_u32(WT_SESSION_GONE);
+        assert_eq!(
+            StreamFault::from_quic_read(&wtransport::quinn::ReadError::Reset(gone)),
+            StreamFault::Code("E_SESSION_CLOSED")
+        );
+        assert_eq!(
+            StreamFault::from_read(&StreamReadError::Reset(VarInt::from_u32(WT_SESSION_GONE))),
+            StreamFault::Code("E_SESSION_CLOSED")
+        );
+        // An application code that merely looks similar stays a stream reset.
+        assert_eq!(
+            StreamFault::from_read(&StreamReadError::Reset(VarInt::from_u32(0x170d_7b69))),
+            StreamFault::PeerReset(0x170d_7b69)
         );
     }
 

@@ -22,6 +22,24 @@ pub const CAPSULE_CLOSE_WT_SESSION: u64 = 0x2843;
 /// `WT_DRAIN_SESSION` capsule type.
 pub const CAPSULE_DRAIN_WT_SESSION: u64 = 0x78ae;
 
+/// `WT_MAX_DATA` capsule type (session data limit, cumulative stream body bytes).
+pub const CAPSULE_WT_MAX_DATA: u64 = 0x190B_4D3D;
+/// `WT_MAX_STREAM_DATA` capsule type. Per-stream credit is not part of session
+/// flow control; it is recognized only so it can be told apart from unknown ones.
+pub const CAPSULE_WT_MAX_STREAM_DATA: u64 = 0x190B_4D3E;
+/// `WT_MAX_STREAMS` capsule type for bidirectional streams.
+pub const CAPSULE_WT_MAX_STREAMS_BIDI: u64 = 0x190B_4D3F;
+/// `WT_MAX_STREAMS` capsule type for unidirectional streams.
+pub const CAPSULE_WT_MAX_STREAMS_UNI: u64 = 0x190B_4D40;
+/// `WT_DATA_BLOCKED` capsule type.
+pub const CAPSULE_WT_DATA_BLOCKED: u64 = 0x190B_4D41;
+/// `WT_STREAM_DATA_BLOCKED` capsule type (per-stream, see `WT_MAX_STREAM_DATA`).
+pub const CAPSULE_WT_STREAM_DATA_BLOCKED: u64 = 0x190B_4D42;
+/// `WT_STREAMS_BLOCKED` capsule type for bidirectional streams.
+pub const CAPSULE_WT_STREAMS_BLOCKED_BIDI: u64 = 0x190B_4D43;
+/// `WT_STREAMS_BLOCKED` capsule type for unidirectional streams.
+pub const CAPSULE_WT_STREAMS_BLOCKED_UNI: u64 = 0x190B_4D44;
+
 /// Maximum length, in bytes, of a session-close reason (§6).
 pub const MAX_REASON_LEN: usize = 1024;
 
@@ -33,6 +51,13 @@ const H3_DATA_FRAME: u64 = 0x00;
 /// long before it can grow the buffer without bound.
 const MAX_CAPSULE_VALUE_LEN: u64 = (4 + MAX_REASON_LEN) as u64;
 
+/// Most capsules (recognized or skipped) handled per [`CapsuleAssembler::push`].
+/// A legitimate peer sends a close or drain, perhaps with a GREASE capsule or
+/// two; a DATA frame can carry up to 1 MiB, i.e. half a million empty capsules,
+/// so this bounds the work one frame can cost the single-threaded engine while
+/// leaving three orders of magnitude of headroom for unknown capsules.
+pub const MAX_CAPSULES_PER_PUSH: usize = 1024;
+
 /// A parsed session-lifecycle capsule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Capsule {
@@ -40,6 +65,39 @@ pub enum Capsule {
     Close { code: u32, reason: String },
     /// `WT_DRAIN_SESSION`.
     Drain,
+    /// A session-level flow-control capsule. `value` is `Some` only when the
+    /// capsule value is exactly one varint; otherwise it is malformed and the
+    /// endpoint decides what that means (the parser never judges flow control).
+    Flow {
+        kind: FlowCapsule,
+        value: Option<u64>,
+    },
+    /// `WT_MAX_STREAM_DATA` or `WT_STREAM_DATA_BLOCKED`; the value is ignored.
+    PerStreamFlow,
+}
+
+/// The session-level flow-control capsules, each carrying one varint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowCapsule {
+    MaxData,
+    MaxStreamsBidi,
+    MaxStreamsUni,
+    DataBlocked,
+    StreamsBlockedBidi,
+    StreamsBlockedUni,
+}
+
+impl FlowCapsule {
+    const fn type_code(self) -> u64 {
+        match self {
+            Self::MaxData => CAPSULE_WT_MAX_DATA,
+            Self::MaxStreamsBidi => CAPSULE_WT_MAX_STREAMS_BIDI,
+            Self::MaxStreamsUni => CAPSULE_WT_MAX_STREAMS_UNI,
+            Self::DataBlocked => CAPSULE_WT_DATA_BLOCKED,
+            Self::StreamsBlockedBidi => CAPSULE_WT_STREAMS_BLOCKED_BIDI,
+            Self::StreamsBlockedUni => CAPSULE_WT_STREAMS_BLOCKED_UNI,
+        }
+    }
 }
 
 /// A capsule-layer protocol violation. The peer's CONNECT stream must be reset
@@ -52,6 +110,10 @@ pub enum CapsuleError {
     CloseUtf8,
     /// A capsule length exceeded the hard accumulation cap.
     TooLarge,
+    /// One DATA frame carried more than [`MAX_CAPSULES_PER_PUSH`] capsules.
+    TooMany,
+    /// A `WT_DRAIN_SESSION` capsule carried a payload; the draft defines none.
+    DrainPayload,
 }
 
 /// Truncate `reason` to at most [`MAX_REASON_LEN`] bytes on a UTF-8 character
@@ -106,6 +168,19 @@ pub fn drain_data_frame() -> Vec<u8> {
     into_data_frame(&encode_drain())
 }
 
+/// A session flow-control capsule wrapped in its DATA frame, ready to write to
+/// the CONNECT stream.
+pub fn flow_capsule_data_frame(kind: FlowCapsule, value: u64) -> Vec<u8> {
+    varint_capsule_data_frame(kind.type_code(), value)
+}
+
+/// A capsule whose value is one varint, wrapped in its DATA frame.
+pub(crate) fn varint_capsule_data_frame(kind: u64, value: u64) -> Vec<u8> {
+    let mut encoded = Vec::with_capacity(8);
+    varint::encode(value, &mut encoded);
+    into_data_frame(&encode_capsule(kind, &encoded))
+}
+
 fn encode_capsule(kind: u64, value: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(value.len() + 8);
     varint::encode(kind, &mut out);
@@ -155,11 +230,36 @@ pub fn parse_capsule(buf: &[u8]) -> CapsuleParse {
             },
             Err(e) => CapsuleParse::Error(e),
         },
+        CAPSULE_DRAIN_WT_SESSION if !value.is_empty() => {
+            CapsuleParse::Error(CapsuleError::DrainPayload)
+        }
         CAPSULE_DRAIN_WT_SESSION => CapsuleParse::Parsed {
             capsule: Capsule::Drain,
             consumed: total,
         },
+        CAPSULE_WT_MAX_STREAM_DATA | CAPSULE_WT_STREAM_DATA_BLOCKED => CapsuleParse::Parsed {
+            capsule: Capsule::PerStreamFlow,
+            consumed: total,
+        },
+        CAPSULE_WT_MAX_DATA => parsed_flow(FlowCapsule::MaxData, value, total),
+        CAPSULE_WT_MAX_STREAMS_BIDI => parsed_flow(FlowCapsule::MaxStreamsBidi, value, total),
+        CAPSULE_WT_MAX_STREAMS_UNI => parsed_flow(FlowCapsule::MaxStreamsUni, value, total),
+        CAPSULE_WT_DATA_BLOCKED => parsed_flow(FlowCapsule::DataBlocked, value, total),
+        CAPSULE_WT_STREAMS_BLOCKED_BIDI => {
+            parsed_flow(FlowCapsule::StreamsBlockedBidi, value, total)
+        }
+        CAPSULE_WT_STREAMS_BLOCKED_UNI => parsed_flow(FlowCapsule::StreamsBlockedUni, value, total),
         _ => CapsuleParse::Skipped { consumed: total },
+    }
+}
+
+fn parsed_flow(kind: FlowCapsule, value: &[u8], consumed: usize) -> CapsuleParse {
+    let value = varint::decode(value)
+        .filter(|&(_, n)| n == value.len())
+        .map(|(v, _)| v);
+    CapsuleParse::Parsed {
+        capsule: Capsule::Flow { kind, value },
+        consumed,
     }
 }
 
@@ -180,37 +280,88 @@ fn parse_close_value(value: &[u8]) -> Result<Capsule, CapsuleError> {
 #[derive(Debug, Default)]
 pub struct CapsuleAssembler {
     buf: Vec<u8>,
+    /// Start of the unparsed bytes in `buf`. Parsed capsules are skipped by
+    /// advancing this cursor; the consumed prefix is dropped once per `push`
+    /// (or for free when everything was consumed), so a payload made of many
+    /// tiny capsules costs linear time instead of one memmove per capsule.
+    start: usize,
+    /// Capsules handled since the last `push`.
+    handled: usize,
+    /// Set once a `WT_DRAIN_SESSION` has been surfaced for this session.
+    drain_reported: bool,
+    /// Test-only: bytes memmoved by buffer compaction, so a test can assert the
+    /// work done is linear without timing anything.
+    #[cfg(test)]
+    bytes_moved: usize,
 }
 
 impl CapsuleAssembler {
     pub fn new() -> Self {
-        Self { buf: Vec::new() }
+        Self::default()
     }
 
     /// Append DATA-frame payload bytes.
     pub fn push(&mut self, data: &[u8]) {
+        self.compact();
+        self.handled = 0;
         self.buf.extend_from_slice(data);
+    }
+
+    /// Drop the consumed prefix. Moves only the unparsed remainder (at most one
+    /// partial capsule), and nothing at all when the buffer was fully consumed.
+    fn compact(&mut self) {
+        if self.start == 0 {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.bytes_moved += self.buf.len() - self.start;
+        }
+        self.buf.drain(..self.start);
+        self.start = 0;
+    }
+
+    /// Record a `WT_DRAIN_SESSION` and report whether it is the first one. The
+    /// session is draining or it is not, so only the first is worth an event.
+    pub fn note_drain(&mut self) -> bool {
+        !std::mem::replace(&mut self.drain_reported, true)
     }
 
     /// Bytes currently buffered awaiting more input.
     pub fn buffered(&self) -> usize {
-        self.buf.len()
+        self.buf.len() - self.start
+    }
+
+    fn consume(&mut self, consumed: usize) -> Result<(), CapsuleError> {
+        if self.handled == MAX_CAPSULES_PER_PUSH {
+            return Err(CapsuleError::TooMany);
+        }
+        self.handled += 1;
+        self.start += consumed;
+        if self.start == self.buf.len() {
+            self.buf.clear();
+            self.start = 0;
+        }
+        Ok(())
     }
 
     /// Pop the next complete capsule, if any. Returns:
     /// * `Ok(Some(capsule))` for a recognized capsule (unknown types are
     ///   silently skipped, matching the native receiver),
     /// * `Ok(None)` when more bytes are needed,
-    /// * `Err(_)` on a protocol violation (reset the CONNECT stream).
+    /// * `Err(_)` on a protocol violation, including more than
+    ///   [`MAX_CAPSULES_PER_PUSH`] capsules in one push (reset the CONNECT
+    ///   stream).
+    #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self) -> Result<Option<Capsule>, CapsuleError> {
         loop {
-            match parse_capsule(&self.buf) {
+            match parse_capsule(&self.buf[self.start..]) {
                 CapsuleParse::Parsed { capsule, consumed } => {
-                    self.buf.drain(..consumed);
+                    self.consume(consumed)?;
                     return Ok(Some(capsule));
                 }
                 CapsuleParse::Skipped { consumed } => {
-                    self.buf.drain(..consumed);
+                    self.consume(consumed)?;
                     // Keep scanning for a capsule we care about.
                     continue;
                 }
@@ -394,6 +545,88 @@ mod tests {
     }
 
     #[test]
+    fn many_tiny_capsules_in_one_feed_move_a_bounded_number_of_bytes() {
+        // Back-to-back feeds of empty unknown capsules (2 bytes each), under the
+        // per-push cap. With front-draining each capsule memmoved the whole
+        // remainder; a cursor moves nothing for a fully consumed feed.
+        let feed: Vec<u8> = std::iter::repeat_n([0x3fu8, 0x00], MAX_CAPSULES_PER_PUSH - 1)
+            .flatten()
+            .collect();
+        let mut asm = CapsuleAssembler::new();
+        for _ in 0..512 {
+            asm.push(&feed);
+            assert_eq!(asm.next().unwrap(), None);
+            assert_eq!(asm.buffered(), 0);
+        }
+        assert_eq!(asm.bytes_moved, 0);
+    }
+
+    #[test]
+    fn partial_capsule_is_compacted_once_per_feed_not_once_per_capsule() {
+        let mut payload: Vec<u8> = std::iter::repeat_n([0x3fu8, 0x00], 1000)
+            .flatten()
+            .collect();
+        let close = encode_close(7, b"split");
+        payload.extend_from_slice(&close[..3]);
+        let mut asm = CapsuleAssembler::new();
+        asm.push(&payload);
+        assert_eq!(asm.next().unwrap(), None);
+        assert_eq!(asm.buffered(), 3);
+        asm.push(&close[3..]);
+        assert_eq!(
+            asm.next().unwrap(),
+            Some(Capsule::Close {
+                code: 7,
+                reason: "split".to_string()
+            })
+        );
+        assert_eq!(asm.buffered(), 0);
+        assert!(asm.bytes_moved <= 3, "moved {}", asm.bytes_moved);
+    }
+
+    #[test]
+    fn capsule_count_per_push_is_capped_and_resets_on_the_next_push() {
+        let unknown = encode_capsule(0x3f, &[]);
+        let close = encode_close(1, b"x");
+        let mut asm = CapsuleAssembler::new();
+        // The cap-th capsule is still handled.
+        let mut feed = unknown.repeat(MAX_CAPSULES_PER_PUSH - 1);
+        feed.extend_from_slice(&close);
+        asm.push(&feed);
+        assert!(matches!(asm.next(), Ok(Some(Capsule::Close { .. }))));
+
+        let mut asm = CapsuleAssembler::new();
+        let mut feed = unknown.repeat(MAX_CAPSULES_PER_PUSH);
+        feed.extend_from_slice(&close);
+        asm.push(&feed);
+        assert_eq!(asm.next(), Err(CapsuleError::TooMany));
+
+        // A fresh push starts a fresh budget.
+        let mut asm = CapsuleAssembler::new();
+        asm.push(&unknown.repeat(MAX_CAPSULES_PER_PUSH - 1));
+        assert_eq!(asm.next().unwrap(), None);
+        asm.push(&close);
+        assert!(matches!(asm.next(), Ok(Some(Capsule::Close { .. }))));
+    }
+
+    #[test]
+    fn only_the_first_drain_is_reported() {
+        let mut asm = CapsuleAssembler::new();
+        assert!(asm.note_drain());
+        assert!(!asm.note_drain());
+        assert!(!asm.note_drain());
+    }
+
+    #[test]
+    fn drain_with_a_payload_is_rejected() {
+        let bytes = encode_capsule(CAPSULE_DRAIN_WT_SESSION, b"x");
+        assert_eq!(
+            parse_capsule(&bytes),
+            CapsuleParse::Error(CapsuleError::DrainPayload)
+        );
+    }
+
+    #[test]
     fn data_frame_wrapping_round_trips() {
         let frame = close_data_frame(0x11, b"hi");
         // DATA frame: type(0x00) + len + capsule bytes.
@@ -449,5 +682,133 @@ mod tests {
             }
             assert!(asm.buffered() <= buf.len());
         }
+    }
+
+    const ALL_FLOW: [(FlowCapsule, u64); 6] = [
+        (FlowCapsule::MaxData, CAPSULE_WT_MAX_DATA),
+        (FlowCapsule::MaxStreamsBidi, CAPSULE_WT_MAX_STREAMS_BIDI),
+        (FlowCapsule::MaxStreamsUni, CAPSULE_WT_MAX_STREAMS_UNI),
+        (FlowCapsule::DataBlocked, CAPSULE_WT_DATA_BLOCKED),
+        (
+            FlowCapsule::StreamsBlockedBidi,
+            CAPSULE_WT_STREAMS_BLOCKED_BIDI,
+        ),
+        (
+            FlowCapsule::StreamsBlockedUni,
+            CAPSULE_WT_STREAMS_BLOCKED_UNI,
+        ),
+    ];
+
+    fn raw_capsule(kind: u64, value: &[u8]) -> Vec<u8> {
+        encode_capsule(kind, value)
+    }
+
+    /// The capsule bytes inside a DATA frame produced by an encoder.
+    fn unwrap_data_frame(frame: &[u8]) -> &[u8] {
+        let (ty, n1) = varint::decode(frame).unwrap();
+        assert_eq!(ty, H3_DATA_FRAME);
+        let (len, n2) = varint::decode(&frame[n1..]).unwrap();
+        assert_eq!(frame.len(), n1 + n2 + len as usize);
+        &frame[n1 + n2..]
+    }
+
+    #[test]
+    fn flow_capsule_type_codes_match_the_draft() {
+        assert_eq!(CAPSULE_WT_MAX_DATA, 0x190B_4D3D);
+        assert_eq!(CAPSULE_WT_MAX_STREAM_DATA, 0x190B_4D3E);
+        assert_eq!(CAPSULE_WT_MAX_STREAMS_BIDI, 0x190B_4D3F);
+        assert_eq!(CAPSULE_WT_MAX_STREAMS_UNI, 0x190B_4D40);
+        assert_eq!(CAPSULE_WT_DATA_BLOCKED, 0x190B_4D41);
+        assert_eq!(CAPSULE_WT_STREAM_DATA_BLOCKED, 0x190B_4D42);
+        assert_eq!(CAPSULE_WT_STREAMS_BLOCKED_BIDI, 0x190B_4D43);
+        assert_eq!(CAPSULE_WT_STREAMS_BLOCKED_UNI, 0x190B_4D44);
+    }
+
+    #[test]
+    fn every_flow_capsule_round_trips_including_extreme_values() {
+        for (kind, _) in ALL_FLOW {
+            for v in [0u64, 1, 1 << 60, (1 << 62) - 1] {
+                let frame = flow_capsule_data_frame(kind, v);
+                let bytes = unwrap_data_frame(&frame);
+                assert_eq!(
+                    parse_capsule(bytes),
+                    CapsuleParse::Parsed {
+                        capsule: Capsule::Flow {
+                            kind,
+                            value: Some(v)
+                        },
+                        consumed: bytes.len()
+                    },
+                    "{kind:?} {v}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn flow_capsule_with_trailing_bytes_empty_or_truncated_value_is_malformed() {
+        for (kind, ty) in ALL_FLOW {
+            let mut trailing = Vec::new();
+            varint::encode(5, &mut trailing);
+            trailing.push(0);
+            let truncated = [0x80u8, 0x00]; // 4-byte varint cut short
+            for value in [&trailing[..], &[][..], &truncated[..]] {
+                let bytes = raw_capsule(ty, value);
+                assert_eq!(
+                    parse_capsule(&bytes),
+                    CapsuleParse::Parsed {
+                        capsule: Capsule::Flow { kind, value: None },
+                        consumed: bytes.len()
+                    },
+                    "{kind:?} {value:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn per_stream_flow_capsules_parse_as_per_stream_whatever_the_value() {
+        for ty in [CAPSULE_WT_MAX_STREAM_DATA, CAPSULE_WT_STREAM_DATA_BLOCKED] {
+            for value in [&[][..], &[1, 2, 3][..]] {
+                let bytes = raw_capsule(ty, value);
+                assert_eq!(
+                    parse_capsule(&bytes),
+                    CapsuleParse::Parsed {
+                        capsule: Capsule::PerStreamFlow,
+                        consumed: bytes.len()
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unrelated_unknown_capsule_is_still_skipped() {
+        let bytes = raw_capsule(0x190B_4D45, &[1]);
+        assert_eq!(
+            parse_capsule(&bytes),
+            CapsuleParse::Skipped {
+                consumed: bytes.len()
+            }
+        );
+    }
+
+    #[test]
+    fn flow_capsule_split_across_pushes_is_returned_once_complete() {
+        let frame = flow_capsule_data_frame(FlowCapsule::MaxStreamsUni, 1 << 40);
+        let bytes = unwrap_data_frame(&frame);
+        let (a, b) = bytes.split_at(bytes.len() / 2);
+        let mut asm = CapsuleAssembler::new();
+        asm.push(a);
+        assert_eq!(asm.next(), Ok(None));
+        asm.push(b);
+        assert_eq!(
+            asm.next(),
+            Ok(Some(Capsule::Flow {
+                kind: FlowCapsule::MaxStreamsUni,
+                value: Some(1 << 40)
+            }))
+        );
+        assert_eq!(asm.next(), Ok(None));
     }
 }
