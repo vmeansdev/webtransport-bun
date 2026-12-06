@@ -22,6 +22,24 @@ pub const CAPSULE_CLOSE_WT_SESSION: u64 = 0x2843;
 /// `WT_DRAIN_SESSION` capsule type.
 pub const CAPSULE_DRAIN_WT_SESSION: u64 = 0x78ae;
 
+/// `WT_MAX_DATA` capsule type (session data limit, cumulative stream body bytes).
+pub const CAPSULE_WT_MAX_DATA: u64 = 0x190B_4D3D;
+/// `WT_MAX_STREAM_DATA` capsule type. Per-stream credit is not part of session
+/// flow control; it is recognized only so it can be told apart from unknown ones.
+pub const CAPSULE_WT_MAX_STREAM_DATA: u64 = 0x190B_4D3E;
+/// `WT_MAX_STREAMS` capsule type for bidirectional streams.
+pub const CAPSULE_WT_MAX_STREAMS_BIDI: u64 = 0x190B_4D3F;
+/// `WT_MAX_STREAMS` capsule type for unidirectional streams.
+pub const CAPSULE_WT_MAX_STREAMS_UNI: u64 = 0x190B_4D40;
+/// `WT_DATA_BLOCKED` capsule type.
+pub const CAPSULE_WT_DATA_BLOCKED: u64 = 0x190B_4D41;
+/// `WT_STREAM_DATA_BLOCKED` capsule type (per-stream, see `WT_MAX_STREAM_DATA`).
+pub const CAPSULE_WT_STREAM_DATA_BLOCKED: u64 = 0x190B_4D42;
+/// `WT_STREAMS_BLOCKED` capsule type for bidirectional streams.
+pub const CAPSULE_WT_STREAMS_BLOCKED_BIDI: u64 = 0x190B_4D43;
+/// `WT_STREAMS_BLOCKED` capsule type for unidirectional streams.
+pub const CAPSULE_WT_STREAMS_BLOCKED_UNI: u64 = 0x190B_4D44;
+
 /// Maximum length, in bytes, of a session-close reason (§6).
 pub const MAX_REASON_LEN: usize = 1024;
 
@@ -47,6 +65,39 @@ pub enum Capsule {
     Close { code: u32, reason: String },
     /// `WT_DRAIN_SESSION`.
     Drain,
+    /// A session-level flow-control capsule. `value` is `Some` only when the
+    /// capsule value is exactly one varint; otherwise it is malformed and the
+    /// endpoint decides what that means (the parser never judges flow control).
+    Flow {
+        kind: FlowCapsule,
+        value: Option<u64>,
+    },
+    /// `WT_MAX_STREAM_DATA` or `WT_STREAM_DATA_BLOCKED`; the value is ignored.
+    PerStreamFlow,
+}
+
+/// The session-level flow-control capsules, each carrying one varint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlowCapsule {
+    MaxData,
+    MaxStreamsBidi,
+    MaxStreamsUni,
+    DataBlocked,
+    StreamsBlockedBidi,
+    StreamsBlockedUni,
+}
+
+impl FlowCapsule {
+    const fn type_code(self) -> u64 {
+        match self {
+            Self::MaxData => CAPSULE_WT_MAX_DATA,
+            Self::MaxStreamsBidi => CAPSULE_WT_MAX_STREAMS_BIDI,
+            Self::MaxStreamsUni => CAPSULE_WT_MAX_STREAMS_UNI,
+            Self::DataBlocked => CAPSULE_WT_DATA_BLOCKED,
+            Self::StreamsBlockedBidi => CAPSULE_WT_STREAMS_BLOCKED_BIDI,
+            Self::StreamsBlockedUni => CAPSULE_WT_STREAMS_BLOCKED_UNI,
+        }
+    }
 }
 
 /// A capsule-layer protocol violation. The peer's CONNECT stream must be reset
@@ -117,6 +168,12 @@ pub fn drain_data_frame() -> Vec<u8> {
     into_data_frame(&encode_drain())
 }
 
+/// A session flow-control capsule wrapped in its DATA frame, ready to write to
+/// the CONNECT stream.
+pub fn flow_capsule_data_frame(kind: FlowCapsule, value: u64) -> Vec<u8> {
+    varint_capsule_data_frame(kind.type_code(), value)
+}
+
 /// A capsule whose value is one varint, wrapped in its DATA frame. Phase 0
 /// instrumentation for the flow-control work; replaced in phase 1.
 pub fn varint_capsule_data_frame(kind: u64, value: u64) -> Vec<u8> {
@@ -181,7 +238,29 @@ pub fn parse_capsule(buf: &[u8]) -> CapsuleParse {
             capsule: Capsule::Drain,
             consumed: total,
         },
+        CAPSULE_WT_MAX_STREAM_DATA | CAPSULE_WT_STREAM_DATA_BLOCKED => CapsuleParse::Parsed {
+            capsule: Capsule::PerStreamFlow,
+            consumed: total,
+        },
+        CAPSULE_WT_MAX_DATA => parsed_flow(FlowCapsule::MaxData, value, total),
+        CAPSULE_WT_MAX_STREAMS_BIDI => parsed_flow(FlowCapsule::MaxStreamsBidi, value, total),
+        CAPSULE_WT_MAX_STREAMS_UNI => parsed_flow(FlowCapsule::MaxStreamsUni, value, total),
+        CAPSULE_WT_DATA_BLOCKED => parsed_flow(FlowCapsule::DataBlocked, value, total),
+        CAPSULE_WT_STREAMS_BLOCKED_BIDI => {
+            parsed_flow(FlowCapsule::StreamsBlockedBidi, value, total)
+        }
+        CAPSULE_WT_STREAMS_BLOCKED_UNI => parsed_flow(FlowCapsule::StreamsBlockedUni, value, total),
         _ => CapsuleParse::Skipped { consumed: total },
+    }
+}
+
+fn parsed_flow(kind: FlowCapsule, value: &[u8], consumed: usize) -> CapsuleParse {
+    let value = varint::decode(value)
+        .filter(|&(_, n)| n == value.len())
+        .map(|(v, _)| v);
+    CapsuleParse::Parsed {
+        capsule: Capsule::Flow { kind, value },
+        consumed,
     }
 }
 
@@ -303,6 +382,11 @@ impl CapsuleAssembler {
         loop {
             match parse_capsule(&self.buf[self.start..]) {
                 CapsuleParse::Parsed { capsule, consumed } => {
+                    if matches!(capsule, Capsule::Flow { .. } | Capsule::PerStreamFlow) {
+                        // Flow capsules used to be skipped as unknown; keep them
+                        // in the interop trace.
+                        self.note_skipped();
+                    }
                     self.consume(consumed)?;
                     return Ok(Some(capsule));
                 }
@@ -629,5 +713,151 @@ mod tests {
             }
             assert!(asm.buffered() <= buf.len());
         }
+    }
+
+    const ALL_FLOW: [(FlowCapsule, u64); 6] = [
+        (FlowCapsule::MaxData, CAPSULE_WT_MAX_DATA),
+        (FlowCapsule::MaxStreamsBidi, CAPSULE_WT_MAX_STREAMS_BIDI),
+        (FlowCapsule::MaxStreamsUni, CAPSULE_WT_MAX_STREAMS_UNI),
+        (FlowCapsule::DataBlocked, CAPSULE_WT_DATA_BLOCKED),
+        (
+            FlowCapsule::StreamsBlockedBidi,
+            CAPSULE_WT_STREAMS_BLOCKED_BIDI,
+        ),
+        (
+            FlowCapsule::StreamsBlockedUni,
+            CAPSULE_WT_STREAMS_BLOCKED_UNI,
+        ),
+    ];
+
+    fn raw_capsule(kind: u64, value: &[u8]) -> Vec<u8> {
+        encode_capsule(kind, value)
+    }
+
+    /// The capsule bytes inside a DATA frame produced by an encoder.
+    fn unwrap_data_frame(frame: &[u8]) -> &[u8] {
+        let (ty, n1) = varint::decode(frame).unwrap();
+        assert_eq!(ty, H3_DATA_FRAME);
+        let (len, n2) = varint::decode(&frame[n1..]).unwrap();
+        assert_eq!(frame.len(), n1 + n2 + len as usize);
+        &frame[n1 + n2..]
+    }
+
+    #[test]
+    fn flow_capsule_type_codes_match_the_draft() {
+        assert_eq!(CAPSULE_WT_MAX_DATA, 0x190B_4D3D);
+        assert_eq!(CAPSULE_WT_MAX_STREAM_DATA, 0x190B_4D3E);
+        assert_eq!(CAPSULE_WT_MAX_STREAMS_BIDI, 0x190B_4D3F);
+        assert_eq!(CAPSULE_WT_MAX_STREAMS_UNI, 0x190B_4D40);
+        assert_eq!(CAPSULE_WT_DATA_BLOCKED, 0x190B_4D41);
+        assert_eq!(CAPSULE_WT_STREAM_DATA_BLOCKED, 0x190B_4D42);
+        assert_eq!(CAPSULE_WT_STREAMS_BLOCKED_BIDI, 0x190B_4D43);
+        assert_eq!(CAPSULE_WT_STREAMS_BLOCKED_UNI, 0x190B_4D44);
+    }
+
+    #[test]
+    fn every_flow_capsule_round_trips_including_extreme_values() {
+        for (kind, _) in ALL_FLOW {
+            for v in [0u64, 1, 1 << 60, (1 << 62) - 1] {
+                let frame = flow_capsule_data_frame(kind, v);
+                let bytes = unwrap_data_frame(&frame);
+                assert_eq!(
+                    parse_capsule(bytes),
+                    CapsuleParse::Parsed {
+                        capsule: Capsule::Flow {
+                            kind,
+                            value: Some(v)
+                        },
+                        consumed: bytes.len()
+                    },
+                    "{kind:?} {v}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn flow_capsule_with_trailing_bytes_empty_or_truncated_value_is_malformed() {
+        for (kind, ty) in ALL_FLOW {
+            let mut trailing = Vec::new();
+            varint::encode(5, &mut trailing);
+            trailing.push(0);
+            let truncated = [0x80u8, 0x00]; // 4-byte varint cut short
+            for value in [&trailing[..], &[][..], &truncated[..]] {
+                let bytes = raw_capsule(ty, value);
+                assert_eq!(
+                    parse_capsule(&bytes),
+                    CapsuleParse::Parsed {
+                        capsule: Capsule::Flow { kind, value: None },
+                        consumed: bytes.len()
+                    },
+                    "{kind:?} {value:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn per_stream_flow_capsules_parse_as_per_stream_whatever_the_value() {
+        for ty in [CAPSULE_WT_MAX_STREAM_DATA, CAPSULE_WT_STREAM_DATA_BLOCKED] {
+            for value in [&[][..], &[1, 2, 3][..]] {
+                let bytes = raw_capsule(ty, value);
+                assert_eq!(
+                    parse_capsule(&bytes),
+                    CapsuleParse::Parsed {
+                        capsule: Capsule::PerStreamFlow,
+                        consumed: bytes.len()
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn unrelated_unknown_capsule_is_still_skipped() {
+        let bytes = raw_capsule(0x190B_4D45, &[1]);
+        assert_eq!(
+            parse_capsule(&bytes),
+            CapsuleParse::Skipped {
+                consumed: bytes.len()
+            }
+        );
+    }
+
+    #[test]
+    fn flow_capsule_split_across_pushes_is_returned_once_complete() {
+        let frame = flow_capsule_data_frame(FlowCapsule::MaxStreamsUni, 1 << 40);
+        let bytes = unwrap_data_frame(&frame);
+        let (a, b) = bytes.split_at(bytes.len() / 2);
+        let mut asm = CapsuleAssembler::new();
+        asm.push(a);
+        assert_eq!(asm.next(), Ok(None));
+        asm.push(b);
+        assert_eq!(
+            asm.next(),
+            Ok(Some(Capsule::Flow {
+                kind: FlowCapsule::MaxStreamsUni,
+                value: Some(1 << 40)
+            }))
+        );
+        assert_eq!(asm.next(), Ok(None));
+    }
+
+    #[test]
+    fn assembler_records_flow_capsules_for_the_interop_trace() {
+        let mut asm = CapsuleAssembler::new();
+        let mut input = flow_capsule_data_frame(FlowCapsule::MaxData, 77);
+        input = unwrap_data_frame(&input).to_vec();
+        input.extend(raw_capsule(CAPSULE_WT_MAX_STREAM_DATA, &[]));
+        asm.push(&input);
+        assert!(matches!(asm.next(), Ok(Some(Capsule::Flow { .. }))));
+        assert_eq!(asm.next(), Ok(Some(Capsule::PerStreamFlow)));
+        assert_eq!(
+            asm.take_skipped(),
+            vec![
+                (CAPSULE_WT_MAX_DATA, 77),
+                (CAPSULE_WT_MAX_STREAM_DATA, u64::MAX)
+            ]
+        );
     }
 }

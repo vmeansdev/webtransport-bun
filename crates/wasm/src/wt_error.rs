@@ -16,6 +16,9 @@ pub const WT_APP_ERROR_LAST: u64 = 0x52e5_ac98_3162;
 pub const WT_SESSION_GONE: u32 = 0x170d_7b68;
 /// WT_BUFFERED_STREAM_REJECTED (§9.5): a buffered stream was dropped at capacity.
 pub const WT_BUFFERED_STREAM_REJECTED: u32 = 0x3994_bd84;
+/// WT_FLOW_CONTROL_ERROR: the peer broke session flow control (limit lowered,
+/// stream limit above 2^60, malformed or per-stream flow capsule).
+pub const WT_FLOW_CONTROL_ERROR: u32 = 0x045d_4487;
 
 /// Remap a 32-bit WebTransport application error code into the QUIC error range
 /// per §4.4 Figure 4: `first + n + floor(n / 0x1e)`.
@@ -50,6 +53,11 @@ pub fn unmap_application_error(v: u64) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flow_control_error_code_matches_the_draft() {
+        assert_eq!(WT_FLOW_CONTROL_ERROR, 0x045d_4487);
+    }
 
     #[test]
     fn endpoints_match_spec() {

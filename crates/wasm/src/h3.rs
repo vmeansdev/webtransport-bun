@@ -41,6 +41,8 @@ pub mod setting {
     // no draft and no implementation, so our advertised session cap was silently
     // ignored by native and Chromium alike.
     pub const WEBTRANSPORT_MAX_SESSIONS: u64 = 0xc671_706a;
+    /// Draft-13 SETTINGS_WT_MAX_SESSIONS (Safari sends it next to the draft-07 id).
+    pub const WT_MAX_SESSIONS_D13: u64 = 0x14e9_cd29;
     pub const WT_INITIAL_MAX_DATA: u64 = 0x2b61;
     pub const WT_INITIAL_MAX_STREAMS_UNI: u64 = 0x2b64;
     pub const WT_INITIAL_MAX_STREAMS_BIDI: u64 = 0x2b65;
@@ -143,6 +145,14 @@ pub struct PeerSettings {
     pub h3_datagram: bool,
     pub connect_protocol: bool,
     pub max_sessions: u64,
+    /// Peer's draft-13 SETTINGS_WT_MAX_SESSIONS (0 if absent).
+    pub max_sessions_d13: u64,
+    /// Peer's SETTINGS_WT_INITIAL_MAX_STREAMS_UNI (0 if absent).
+    pub wt_initial_max_streams_uni: u64,
+    /// Peer's SETTINGS_WT_INITIAL_MAX_STREAMS_BIDI (0 if absent).
+    pub wt_initial_max_streams_bidi: u64,
+    /// Peer's SETTINGS_WT_INITIAL_MAX_DATA (0 if absent).
+    pub wt_initial_max_data: u64,
     /// Peer's SETTINGS_QPACK_MAX_TABLE_CAPACITY (0 if absent).
     pub qpack_max_table_capacity: u64,
     /// Peer's SETTINGS_QPACK_BLOCKED_STREAMS (0 if absent).
@@ -150,6 +160,13 @@ pub struct PeerSettings {
     /// Every (id, value) pair in the order received, at most
     /// [`MAX_RAW_SETTINGS`].
     pub raw: Vec<(u64, u64)>,
+}
+
+impl PeerSettings {
+    /// The session limit the peer announced on either max-sessions codepoint.
+    pub fn max_sessions_any(&self) -> u64 {
+        self.max_sessions.max(self.max_sessions_d13)
+    }
 }
 
 /// Cap on [`PeerSettings::raw`] entries.
@@ -171,6 +188,10 @@ pub fn parse_settings(mut payload: &[u8]) -> Option<PeerSettings> {
             setting::H3_DATAGRAM => s.h3_datagram = val == 1,
             setting::ENABLE_CONNECT_PROTOCOL => s.connect_protocol = val == 1,
             setting::WEBTRANSPORT_MAX_SESSIONS => s.max_sessions = val,
+            setting::WT_MAX_SESSIONS_D13 => s.max_sessions_d13 = val,
+            setting::WT_INITIAL_MAX_STREAMS_UNI => s.wt_initial_max_streams_uni = val,
+            setting::WT_INITIAL_MAX_STREAMS_BIDI => s.wt_initial_max_streams_bidi = val,
+            setting::WT_INITIAL_MAX_DATA => s.wt_initial_max_data = val,
             setting::QPACK_MAX_TABLE_CAPACITY => s.qpack_max_table_capacity = val,
             setting::QPACK_BLOCKED_STREAMS => s.qpack_blocked_streams = val,
             _ => {}
@@ -1615,6 +1636,73 @@ mod tests {
         let rest = &rest[n1..];
         let (len, n2) = varint::decode(rest).unwrap();
         &rest[n2..n2 + len as usize]
+    }
+
+    fn encode_pairs(pairs: &[(u64, u64)]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        for &(id, val) in pairs {
+            varint::encode(id, &mut payload);
+            varint::encode(val, &mut payload);
+        }
+        payload
+    }
+
+    #[test]
+    fn safari_settings_fill_the_flow_control_fields() {
+        let s = parse_settings(&encode_pairs(&[
+            (0x1, 16383),
+            (0x7, 100),
+            (0x33, 1),
+            (0x1f * 12345 + 0x21, 0),
+            (setting::WEBTRANSPORT_MAX_SESSIONS, 1),
+            (setting::WT_MAX_SESSIONS_D13, 1),
+            (setting::WT_INITIAL_MAX_DATA, 8_388_608),
+            (setting::WT_INITIAL_MAX_STREAMS_UNI, 100),
+            (setting::WT_INITIAL_MAX_STREAMS_BIDI, 100),
+        ]))
+        .unwrap();
+        assert_eq!(s.max_sessions, 1);
+        assert_eq!(s.max_sessions_d13, 1);
+        assert_eq!(s.wt_initial_max_data, 8_388_608);
+        assert_eq!(s.wt_initial_max_streams_uni, 100);
+        assert_eq!(s.wt_initial_max_streams_bidi, 100);
+        assert_eq!(s.qpack_max_table_capacity, 16383);
+        assert_eq!(s.qpack_blocked_streams, 100);
+        assert!(s.h3_datagram);
+        assert_eq!(s.raw.len(), 9);
+    }
+
+    #[test]
+    fn firefox_settings_leave_the_flow_control_fields_zero() {
+        let s = parse_settings(&encode_pairs(&[
+            (0x1, 65536),
+            (0x7, 20),
+            (setting::ENABLE_WEBTRANSPORT, 1),
+            (0xffd277, 1),
+            (0x33, 1),
+            (0x8, 1),
+        ]))
+        .unwrap();
+        assert!(s.webtransport);
+        assert_eq!(s.max_sessions, 0);
+        assert_eq!(s.max_sessions_d13, 0);
+        assert_eq!(s.wt_initial_max_data, 0);
+        assert_eq!(s.wt_initial_max_streams_uni, 0);
+        assert_eq!(s.wt_initial_max_streams_bidi, 0);
+        assert_eq!(s.max_sessions_any(), 0);
+    }
+
+    #[test]
+    fn max_sessions_any_is_the_larger_codepoint() {
+        let with = |a, b| PeerSettings {
+            max_sessions: a,
+            max_sessions_d13: b,
+            ..PeerSettings::default()
+        };
+        assert_eq!(with(2, 0).max_sessions_any(), 2);
+        assert_eq!(with(0, 3).max_sessions_any(), 3);
+        assert_eq!(with(5, 3).max_sessions_any(), 5);
+        assert_eq!(with(1, 1).max_sessions_any(), 1);
     }
 
     #[test]

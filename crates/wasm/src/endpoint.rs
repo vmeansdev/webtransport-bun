@@ -2988,6 +2988,10 @@ impl WtEndpoint {
                     }
                     continue;
                 }
+                // Flow-control capsules are handled in phase 4.
+                Ok(Some(
+                    crate::capsule::Capsule::Flow { .. } | crate::capsule::Capsule::PerStreamFlow,
+                )) => continue,
                 Ok(None) => return,
                 Err(_) => {
                     if let Some(conn) = self.conns.get_mut(&h) {
