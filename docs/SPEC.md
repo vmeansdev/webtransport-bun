@@ -515,6 +515,13 @@ is `E_STREAM_RESET` / `E_STOP_SENDING`, `source` is `"stream"`, and
 facade streams and server streams on both backends. Local resets and session
 loss leave `streamErrorCode` null.
 
+Every stream must be finished by the application. A stream holds a slot
+against the per-session and global stream caps until it is read to the end,
+destroyed or stopped (an outgoing unidirectional stream: ended or destroyed),
+or its session closes. On the native engine a stream dropped without any of
+these keeps its slot until the garbage collector finalises it, and the server
+counts it in `streamsAbandoned` (docs/OPERATIONS.md, "Abandoned streams").
+
 A failed write ends the stream. When a write or the closing `finish` fails
 (the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or
 promise carries that error, the send half is reset natively (RESET_STREAM
@@ -562,6 +569,8 @@ export type MetricsSnapshot = {
 
   rateLimitedCount: number;
   limitExceededCount: number;
+  /** Native only. Stream slots released by garbage collection. */
+  streamsAbandoned?: number;
   sniCertSelections: number;
   defaultCertSelections: number;
   unknownSniRejectedCount: number;

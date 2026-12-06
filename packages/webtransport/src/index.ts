@@ -1403,6 +1403,13 @@ export type MetricsSnapshot = {
 	 * @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
 	 */
 	sinkDroppedRecords?: number;
+	/**
+	 * Native only, cumulative. Streams whose slot was released only when the
+	 * garbage collector finalised them, because the application never read
+	 * them to the end, stopped them or destroyed them. Anything above zero is
+	 * a stream leak in the application (docs/OPERATIONS.md, "Abandoned streams").
+	 */
+	streamsAbandoned?: number;
 	/** Native only. Sessions the QUIC idle timeout ended (peer went away). */
 	sessionsClosedByIdle?: number;
 	/** Native only. Sessions this server ended itself while shutting down. */
@@ -1576,6 +1583,14 @@ export function metricsToPrometheus(
 		`# TYPE ${p}tls_unknown_sni_rejected_total counter`,
 		`${p}tls_unknown_sni_rejected_total${metricLabels} ${m.unknownSniRejectedCount}`,
 	];
+
+	if (m.streamsAbandoned !== undefined) {
+		lines.push(
+			`# HELP ${p}streams_abandoned_total Streams released by garbage collection (application stream leak)`,
+			`# TYPE ${p}streams_abandoned_total counter`,
+			`${p}streams_abandoned_total${metricLabels} ${m.streamsAbandoned}`,
+		);
+	}
 
 	function emitHistogram(
 		name: string,

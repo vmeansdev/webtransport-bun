@@ -43,6 +43,11 @@ pub enum ReflectSendErrorReason {
     TooLarge,
 }
 
+/// Logged once per server, on the first stream counted in `streams_abandoned`.
+pub(crate) const ABANDONED_STREAM_WARNING: &str = "a stream was released by garbage collection: \
+the application never read it to the end, stopped it or destroyed it, so it held a stream slot \
+until then (counted in streamsAbandoned)";
+
 #[derive(Default)]
 pub struct ServerMetrics {
     pub sessions_active: AtomicU64,
@@ -115,6 +120,12 @@ pub struct ServerMetrics {
     pub(crate) datagram_capacity_notify: Arc<Notify>,
     pub rate_limited_count: AtomicU64,
     pub limit_exceeded_count: AtomicU64,
+    /// Streams whose slot came back only when the garbage collector finalised
+    /// a stream the application never read to the end, stopped or destroyed.
+    pub streams_abandoned: AtomicU64,
+    /// Where the first abandoned-stream warning goes; set once at server start.
+    // Weak, so this never keeps the log channel open past the server's close.
+    abandoned_stream_log: std::sync::OnceLock<tokio::sync::mpsc::WeakSender<crate::LogEvent>>,
     /// Sessions the QUIC idle timeout ended — the peer stopped speaking and
     /// never came back.
     pub sessions_closed_by_idle: AtomicU64,
@@ -263,6 +274,32 @@ impl ServerMetrics {
             return false;
         }
         true
+    }
+
+    /// Route the abandoned-stream warning to the server's log callback.
+    pub(crate) fn set_abandoned_stream_log(&self, tx: &tokio::sync::mpsc::Sender<crate::LogEvent>) {
+        let _ = self.abandoned_stream_log.set(tx.downgrade());
+    }
+
+    /// Count a stream slot released by garbage collection, and warn on the
+    /// first one: a leak in the application that the counter then tracks.
+    pub fn record_stream_abandoned(&self) {
+        if self.streams_abandoned.fetch_add(1, Ordering::Relaxed) != 0 {
+            return;
+        }
+        // The text names no peer and no payload, so it is never redacted.
+        crate::emit_log(
+            &self
+                .abandoned_stream_log
+                .get()
+                .and_then(tokio::sync::mpsc::WeakSender::upgrade),
+            false,
+            "warn",
+            format_args!("{ABANDONED_STREAM_WARNING}"),
+            None,
+            None,
+            None,
+        );
     }
 
     /// Count one inbound datagram drop. Increments `datagrams_dropped` and the
@@ -423,6 +460,7 @@ impl ServerMetrics {
             },
             rate_limited_count: self.rate_limited_count.load(Ordering::Relaxed) as f64,
             limit_exceeded_count: self.limit_exceeded_count.load(Ordering::Relaxed) as f64,
+            streams_abandoned: Some(self.streams_abandoned.load(Ordering::Relaxed) as f64),
             sessions_closed_by_idle: Some(
                 self.sessions_closed_by_idle.load(Ordering::Relaxed) as f64
             ),
@@ -628,6 +666,30 @@ mod tests {
         m.streams_active.fetch_sub(1, Ordering::Relaxed);
         session.fetch_sub(1, Ordering::Relaxed);
         assert!(m.try_admit_stream_with_session(&session, 1, 1));
+    }
+
+    #[test]
+    fn only_the_first_abandoned_stream_is_logged_and_all_are_counted() {
+        let metrics = ServerMetrics::default();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+        metrics.set_abandoned_stream_log(&tx);
+
+        metrics.record_stream_abandoned();
+        metrics.record_stream_abandoned();
+
+        let event = rx.try_recv().expect("the first one is logged");
+        assert_eq!(event.level, "warn");
+        assert_eq!(event.msg, super::ABANDONED_STREAM_WARNING);
+        assert!(rx.try_recv().is_err(), "logged once");
+        assert_eq!(metrics.snapshot(None).streams_abandoned, Some(2.0));
+
+        // The metrics outlive the server; they must not hold its log open.
+        drop(tx);
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+        ));
+        metrics.record_stream_abandoned();
     }
 
     #[tokio::test(flavor = "current_thread")]

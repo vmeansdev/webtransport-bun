@@ -218,6 +218,12 @@ enum StreamGuardAction {
 /// Holds the accounting action that runs when a bridge-owned stream is dropped.
 pub struct StreamGuard {
     action: Option<StreamGuardAction>,
+    /// Set when the handle that owns this guard is finalised by the garbage
+    /// collector with the stream still open; see [`StreamGuard::mark_abandoned`].
+    abandoned: bool,
+    /// The same mark for a guard that has moved into a bridge task, where the
+    /// handle can no longer reach it. Allocated only when a bridge starts.
+    abandoned_watch: Option<Arc<AtomicBool>>,
 }
 
 impl StreamGuard {
@@ -225,6 +231,8 @@ impl StreamGuard {
     pub fn client(metrics: Arc<crate::client::ClientMetrics>, bidi: bool) -> Self {
         Self {
             action: Some(StreamGuardAction::Client { metrics, bidi }),
+            abandoned: false,
+            abandoned_watch: None,
         }
     }
 
@@ -241,7 +249,25 @@ impl StreamGuard {
                 bidi,
                 capacity_notify,
             }),
+            abandoned: false,
+            abandoned_watch: None,
         }
+    }
+
+    /// Records that the slot is being given back by garbage collection: the
+    /// application dropped the stream without reading it to the end, stopping
+    /// it or destroying it. Counted in `streamsAbandoned` when the guard drops.
+    pub fn mark_abandoned(&mut self) {
+        self.abandoned = true;
+    }
+
+    /// A flag the owning handle keeps once the guard moves into a bridge task;
+    /// setting it has the effect of [`StreamGuard::mark_abandoned`].
+    pub fn abandoned_watch(&mut self) -> Arc<AtomicBool> {
+        Arc::clone(
+            self.abandoned_watch
+                .get_or_insert_with(|| Arc::new(AtomicBool::new(false))),
+        )
     }
 }
 
@@ -250,6 +276,11 @@ impl Drop for StreamGuard {
         let Some(action) = self.action.take() else {
             return;
         };
+        let abandoned = self.abandoned
+            || self
+                .abandoned_watch
+                .as_ref()
+                .is_some_and(|watch| watch.load(Ordering::Acquire));
         match action {
             StreamGuardAction::Client { metrics, bidi } => {
                 metrics.streams_active.fetch_sub(1, Ordering::Relaxed);
@@ -273,6 +304,9 @@ impl Drop for StreamGuard {
                     &session.streams_uni_active
                 };
                 counter.fetch_sub(1, Ordering::Relaxed);
+                if abandoned {
+                    metrics.record_stream_abandoned();
+                }
                 if let Some(notify) = capacity_notify {
                     notify.notify_waiters();
                 }
@@ -1630,6 +1664,9 @@ pub struct ClientBidiStreamHandle {
     /// can outlive its transport use until JS finalization, so resource release
     /// and the live-handle diagnostic must be idempotent.
     released: AtomicBool,
+    /// Reaches the slot guard after it moved into a bridge task, so a
+    /// finalised handle can still mark the stream abandoned.
+    slot_watch: std::sync::OnceLock<Arc<AtomicBool>>,
 }
 
 impl ClientBidiStreamHandle {
@@ -1661,6 +1698,7 @@ impl ClientBidiStreamHandle {
             finished: AtomicBool::new(false),
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
+            slot_watch: std::sync::OnceLock::new(),
         }
     }
 
@@ -1704,6 +1742,7 @@ impl ClientBidiStreamHandle {
             finished: AtomicBool::new(false),
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
+            slot_watch: std::sync::OnceLock::new(),
         }
     }
 
@@ -1740,6 +1779,7 @@ impl ClientBidiStreamHandle {
             finished: AtomicBool::new(false),
             delivered: AtomicBool::new(false),
             released: AtomicBool::new(false),
+            slot_watch: std::sync::OnceLock::new(),
         }
     }
 
@@ -1778,6 +1818,7 @@ impl ClientBidiStreamHandle {
             finished: AtomicBool::new(false),
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
+            slot_watch: std::sync::OnceLock::new(),
         }
     }
 
@@ -2010,10 +2051,11 @@ impl ClientBidiStreamHandle {
             .lock()
             .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
             .take();
-        let Some((recv_stream, guard)) = pending else {
+        let Some((recv_stream, mut guard)) = pending else {
             drop(permit);
             return Ok(());
         };
+        let _ = self.slot_watch.set(guard.abandoned_watch());
         // `installed_budget`, not a bare `deferred_budget.take()`: handles
         // with an already-materialized budget (client streams, server-created
         // streams) would otherwise hand the bridge an unbudgeted read loop,
@@ -2088,8 +2130,38 @@ impl ClientBidiStreamHandle {
     }
 }
 
+/// Called from a receive handle's finaliser. If the application was handed
+/// the stream and never read it to the end, stopped it or disposed it, the
+/// slot it holds is only now coming back, by garbage collection: mark the
+/// guard so the release is counted as an abandoned stream.
+fn mark_abandoned_receive(
+    deferred_recv: &Mutex<Option<(wtransport::RecvStream, StreamGuard)>>,
+    slot_watch: &std::sync::OnceLock<Arc<AtomicBool>>,
+    handled: bool,
+) {
+    if handled {
+        return;
+    }
+    if let Ok(mut deferred) = deferred_recv.lock() {
+        if let Some((_, guard)) = deferred.as_mut() {
+            guard.mark_abandoned();
+            return;
+        }
+    }
+    if let Some(watch) = slot_watch.get() {
+        watch.store(true, Ordering::Release);
+    }
+}
+
 impl Drop for ClientBidiStreamHandle {
     fn drop(&mut self) {
+        mark_abandoned_receive(
+            &self.deferred_recv,
+            &self.slot_watch,
+            !self.delivered.load(Ordering::Acquire)
+                || self.released.load(Ordering::Acquire)
+                || self.read_aborted.load(Ordering::Acquire),
+        );
         abort_undelivered_send(&self.lazy_send_stream, &self.delivered, &self.finished);
         self.release_live_counter();
     }
@@ -2512,6 +2584,9 @@ pub struct ClientUniSendHandle {
     /// See `ClientBidiStreamHandle::finished`.
     finished: AtomicBool,
     released: AtomicBool,
+    /// Reaches the slot guard after it moved into a bridge task, so a
+    /// finalised handle can still mark the stream abandoned.
+    slot_watch: std::sync::OnceLock<Arc<AtomicBool>>,
 }
 
 impl ClientUniSendHandle {
@@ -2523,6 +2598,7 @@ impl ClientUniSendHandle {
             write_error_slot: None,
             finished: AtomicBool::new(false),
             released: AtomicBool::new(false),
+            slot_watch: std::sync::OnceLock::new(),
         }
     }
 
@@ -2546,7 +2622,14 @@ impl ClientUniSendHandle {
             write_error_slot,
             finished: AtomicBool::new(false),
             released: AtomicBool::new(false),
+            slot_watch: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Lets the finaliser mark the slot guard, which the write bridge owns.
+    pub fn watching_slot(self, watch: Arc<AtomicBool>) -> Self {
+        let _ = self.slot_watch.set(watch);
+        self
     }
 
     fn dispose_resources(&self) {
@@ -2565,6 +2648,13 @@ impl ClientUniSendHandle {
 
 impl Drop for ClientUniSendHandle {
     fn drop(&mut self) {
+        // Never finished, reset or disposed: the write bridge holds the slot
+        // until this finaliser closes its channel.
+        if !self.finished.load(Ordering::Acquire) && !self.released.load(Ordering::Acquire) {
+            if let Some(watch) = self.slot_watch.get() {
+                watch.store(true, Ordering::Release);
+            }
+        }
         self.release_live_counter();
     }
 }
@@ -2716,7 +2806,13 @@ pub struct ClientUniRecvHandle {
     deferred_read_error_slot: Mutex<Option<ReadErrorSlot>>,
     read_abort: Notify,
     read_aborted: AtomicBool,
+    /// False only for a server-accepted stream still sitting in the accept
+    /// queue; set by `mark_delivered` when it is handed to JS.
+    delivered: AtomicBool,
     released: AtomicBool,
+    /// Reaches the slot guard after it moved into a bridge task, so a
+    /// finalised handle can still mark the stream abandoned.
+    slot_watch: std::sync::OnceLock<Arc<AtomicBool>>,
 }
 
 impl ClientUniRecvHandle {
@@ -2739,7 +2835,9 @@ impl ClientUniRecvHandle {
             deferred_read_error_slot: Mutex::new(None),
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
+            delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
+            slot_watch: std::sync::OnceLock::new(),
         }
     }
 
@@ -2764,7 +2862,9 @@ impl ClientUniRecvHandle {
             deferred_read_error_slot: Mutex::new(None),
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
+            delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
+            slot_watch: std::sync::OnceLock::new(),
         }
     }
 
@@ -2791,7 +2891,9 @@ impl ClientUniRecvHandle {
             deferred_read_error_slot: Mutex::new(None),
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
+            delivered: AtomicBool::new(false),
             released: AtomicBool::new(false),
+            slot_watch: std::sync::OnceLock::new(),
         }
     }
 
@@ -2820,7 +2922,9 @@ impl ClientUniRecvHandle {
             deferred_read_error_slot: Mutex::new(None),
             read_abort: Notify::new(),
             read_aborted: AtomicBool::new(false),
+            delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
+            slot_watch: std::sync::OnceLock::new(),
         }
     }
 
@@ -2994,10 +3098,11 @@ impl ClientUniRecvHandle {
             .lock()
             .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
             .take();
-        let Some((recv_stream, guard)) = pending else {
+        let Some((recv_stream, mut guard)) = pending else {
             drop(permit);
             return Ok(());
         };
+        let _ = self.slot_watch.set(guard.abandoned_watch());
         // `installed_budget`, not a bare take: see the bidi twin above.
         let budget = installed_budget(&self.budget, &self.deferred_budget)?;
         let (read_rx, stop_tx, read_error_slot) = spawn_uni_recv_bridge_on_with_permit(
@@ -3030,6 +3135,10 @@ impl ClientUniRecvHandle {
         Ok(self.read_deferred_direct().await?.flatten())
     }
 
+    pub(crate) fn mark_delivered(&self) {
+        self.delivered.store(true, Ordering::Release);
+    }
+
     fn release_live_counter(&self) {
         if !self.released.swap(true, Ordering::AcqRel) {
             LIVE_UNI_RECV_HANDLES.fetch_sub(1, Ordering::Relaxed);
@@ -3039,6 +3148,13 @@ impl ClientUniRecvHandle {
 
 impl Drop for ClientUniRecvHandle {
     fn drop(&mut self) {
+        mark_abandoned_receive(
+            &self.deferred_recv,
+            &self.slot_watch,
+            !self.delivered.load(Ordering::Acquire)
+                || self.released.load(Ordering::Acquire)
+                || self.read_aborted.load(Ordering::Acquire),
+        );
         self.release_live_counter();
     }
 }
@@ -4257,6 +4373,150 @@ mod tests {
         while !check() {
             assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
+    type ServerSlot = (
+        Arc<crate::server_metrics::ServerMetrics>,
+        Arc<crate::session_registry::SessionMetrics>,
+    );
+
+    fn server_slot(bidi: bool) -> (ServerSlot, StreamGuard) {
+        let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
+        let session = Arc::new(crate::session_registry::SessionMetrics::default());
+        let counter = if bidi {
+            &session.streams_bidi_active
+        } else {
+            &session.streams_uni_active
+        };
+        assert!(metrics.try_admit_stream_with_session(counter, 8, 8));
+        let guard = StreamGuard::server(Arc::clone(&metrics), Arc::clone(&session), bidi, None);
+        ((metrics, session), guard)
+    }
+
+    async fn deferred_server_bidi(lb: &Loopback) -> (ServerSlot, ClientBidiStreamHandle) {
+        let (send, recv) = lb
+            .server
+            .open_bi()
+            .await
+            .expect("open")
+            .await
+            .expect("bidi");
+        let (slot, guard) = server_slot(true);
+        let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+        (slot, handle)
+    }
+
+    fn abandoned(slot: &ServerSlot) -> u64 {
+        slot.0.streams_abandoned.load(Ordering::Relaxed)
+    }
+
+    async fn slot_released(slot: &ServerSlot) {
+        wait_until("the stream slot is released", || {
+            slot.0.streams_active.load(Ordering::Relaxed) == 0
+        })
+        .await;
+        assert_eq!(slot.1.streams_active(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_delivered_stream_dropped_untouched_is_counted_as_abandoned() {
+        let lb = loopback_pair().await;
+        let (slot, handle) = deferred_server_bidi(&lb).await;
+        handle.mark_delivered();
+        assert_eq!(slot.0.streams_active.load(Ordering::Relaxed), 1);
+        drop(handle);
+        slot_released(&slot).await;
+        assert_eq!(abandoned(&slot), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn streams_the_application_dealt_with_are_not_counted_as_abandoned() {
+        let lb = loopback_pair().await;
+
+        // Never handed to JS: dropped from the accept queue, not by the app.
+        let (slot, handle) = deferred_server_bidi(&lb).await;
+        drop(handle);
+        slot_released(&slot).await;
+        assert_eq!(abandoned(&slot), 0, "undelivered");
+
+        let (slot, handle) = deferred_server_bidi(&lb).await;
+        handle.mark_delivered();
+        handle.dispose().expect("dispose");
+        slot_released(&slot).await;
+        drop(handle);
+        assert_eq!(abandoned(&slot), 0, "disposed");
+
+        let (slot, handle) = deferred_server_bidi(&lb).await;
+        handle.mark_delivered();
+        handle.stop_sending(3).expect("stopSending");
+        slot_released(&slot).await;
+        drop(handle);
+        assert_eq!(abandoned(&slot), 0, "stopped");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_dropped_while_its_read_bridge_runs_is_counted_as_abandoned() {
+        let lb = loopback_pair().await;
+        let (slot, handle) = deferred_server_bidi(&lb).await;
+        handle.mark_delivered();
+        handle.ensure_deferred_read_bridge().await.expect("bridge");
+        // The peer never finishes, so only dropping the handle ends the bridge.
+        assert_eq!(slot.0.streams_active.load(Ordering::Relaxed), 1);
+        drop(handle);
+        slot_released(&slot).await;
+        assert_eq!(abandoned(&slot), 1);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stream_whose_bridge_reached_the_end_is_not_counted_as_abandoned() {
+        let lb = loopback_pair().await;
+        let accept = {
+            let client = lb.client.clone();
+            tokio::spawn(async move { client.accept_bi().await.expect("accept") })
+        };
+        let (slot, handle) = deferred_server_bidi(&lb).await;
+        handle.mark_delivered();
+        // A bidi stream is announced to the peer by its first bytes.
+        handle.write_bytes(vec![1u8]).await.expect("write");
+        let (mut peer_send, _peer_recv) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), accept)
+                .await
+                .expect("the peer sees the stream")
+                .expect("accept task");
+        handle.ensure_deferred_read_bridge().await.expect("bridge");
+        peer_send.finish().await.expect("peer finish");
+        // The bridge reads the end and gives the slot back on its own.
+        slot_released(&slot).await;
+        drop(handle);
+        assert_eq!(abandoned(&slot), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unfinished_send_stream_dropped_is_counted_as_abandoned() {
+        let lb = loopback_pair().await;
+        let b = send_budget(10_000, 1 << 20);
+        for (finish, expected) in [(false, 1), (true, 0)] {
+            let send = lb
+                .server
+                .open_uni()
+                .await
+                .expect("open")
+                .await
+                .expect("uni");
+            let (slot, mut guard) = server_slot(false);
+            let watch = guard.abandoned_watch();
+            let (tx, error_slot) =
+                spawn_uni_send_bridge_on(&RUNTIME, send, Some(guard), Some(b.clone()));
+            let handle =
+                ClientUniSendHandle::new_with_budget_and_slot(tx, Some(b.clone()), error_slot)
+                    .watching_slot(watch);
+            if finish {
+                handle.finish().expect("finish");
+            }
+            drop(handle);
+            slot_released(&slot).await;
+            assert_eq!(abandoned(&slot), expected, "finish={finish}");
         }
     }
 

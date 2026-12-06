@@ -860,6 +860,10 @@ pub(crate) fn spawn_wtransport_server(
     use std::sync::atomic::Ordering;
     use wtransport::{Endpoint, ServerConfig, VarInt};
 
+    if let Some(tx) = &log_tx {
+        metrics.set_abandoned_stream_log(tx);
+    }
+
     RATE_LIMIT_CLEANUP_ONCE.call_once(|| {
         RUNTIME.spawn(async {
             let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
@@ -1691,8 +1695,10 @@ pub(crate) fn spawn_wtransport_server(
                                                                         direction: crate::client_stream::BudgetDirection::Receive,
                                                                         backpressure_timeout_ms: lim_create_uni.backpressure_timeout_ms,
                                                                     };
+                                                                    let mut guard = guard;
+                                                                    let slot_watch = guard.abandoned_watch();
                                                                     let (write_tx, write_err_slot) = crate::client_stream::spawn_uni_send_bridge(send, Some(guard), Some(budget.clone()));
-                                                                    let handle = crate::client_stream::ClientUniSendHandle::new_with_budget_and_slot(write_tx, Some(budget), write_err_slot);
+                                                                    let handle = crate::client_stream::ClientUniSendHandle::new_with_budget_and_slot(write_tx, Some(budget), write_err_slot).watching_slot(slot_watch);
                                                                     if resp_tx.send(Ok(handle)).is_err() {
                                                                         report_channel_failure("create_uni response");
                                                                     }

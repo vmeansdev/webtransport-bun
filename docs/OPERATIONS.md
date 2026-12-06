@@ -83,6 +83,7 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 - datagramsDropped
 - backpressureTimeoutCount
 - rateLimitedCount, limitExceededCount
+- streamsAbandoned (native; above zero is an application stream leak, see "Abandoned streams")
 
 See docs/METRICS.md for full metrics reference and structured log format.
 
@@ -389,6 +390,31 @@ The accepted ceiling is 65,536 (above it `E_INVALID_ARGUMENT`); the default is
 Per-connection bytes are not quoted here because they have not been measured.
 Millisecond limits (`backpressureTimeoutMs`, `handshakeTimeoutMs`,
 `idleTimeoutMs`, `keepAliveIntervalMs`) are capped at 2,147,483,647.
+
+### Abandoned streams
+
+Every open stream holds one slot against `maxStreamsPerSessionBidi` or
+`maxStreamsPerSessionUni` and against `maxStreamsGlobal`. On the native engine
+the slot is released when one of these happens:
+
+- a bidirectional or incoming unidirectional stream is read to the end
+  (consume it, or call `resume()` to discard the data), or the application
+  calls `destroy()` on it or stops its readable side;
+- an outgoing unidirectional stream is ended with `end()` or destroyed;
+- the session closes.
+
+Ending only the writable side of a bidirectional stream does not release it:
+the engine reads the stream only when the application asks, so it never sees
+the peer finish a stream that nobody reads.
+
+A stream the application drops without doing any of this keeps its slot until
+the JavaScript garbage collector finalises the stream object, which has no
+deadline. Enough of them make new streams on that session fail with
+`E_LIMIT_EXCEEDED`. The server counts each slot released this way in
+`streamsAbandoned` (`webtransport_streams_abandoned_total`) and writes one
+`warn` log line for the first. The count should stay at zero; anything above it
+is a stream leak in the application. Client sessions follow the same release
+rule but are not counted.
 
 ### Flow-control windows
 

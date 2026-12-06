@@ -100,6 +100,9 @@ pub struct ServerMetricsSnapshot {
     pub datagram_reflect_hold: Option<HistogramSnapshot>,
     pub rate_limited_count: f64,
     pub limit_exceeded_count: f64,
+    /// Native only. Streams whose slot was released by garbage collection
+    /// because the application never read to the end, stopped or destroyed them.
+    pub streams_abandoned: Option<f64>,
     /// Native only. Sessions the QUIC idle timeout ended.
     pub sessions_closed_by_idle: Option<f64>,
     /// Native only. Sessions this server ended itself on shutdown.

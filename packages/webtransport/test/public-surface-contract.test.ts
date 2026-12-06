@@ -288,6 +288,7 @@ const TYPED_METRICS_KEYS = {
 	nativeAsyncOpsPending: true,
 	sinksActive: true,
 	sinkDroppedRecords: true,
+	streamsAbandoned: true,
 	sessionsClosedByIdle: true,
 	sessionsClosedByReap: true,
 	sessionsClosedOther: true,
