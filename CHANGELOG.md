@@ -121,6 +121,12 @@ what was on the release-candidate branch and is deliberately not public in
   finite number`, `must be <= <ceiling>`). The wasm cross-field checks and the
   u32 ceiling are unchanged. To restore the old behavior, raise a shorter
   timeout to its floor.
+- **Wasm `closed` reports `reason: ""` when there is no reason.** Up to
+  1.0.0-rc.5 a wasm session (and `WasmWebTransport`, `WasmServerSession` and
+  the `/portable` wasm session) resolved `closed` with `reason: undefined`
+  when no reason was given locally or by the peer, and with an undefined
+  `code` if none was known; native reports `""` and `0`. Wasm now does the
+  same. Code that tested `reason === undefined` should test `reason === ""`.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape

@@ -423,6 +423,30 @@ const cases: ParityCase[] = [
 		},
 	},
 	{
+		name: 'closed reports reason "" when no reason was given',
+		async run(engine) {
+			const serverClose = await withRig(engine, {}, async (rig) => {
+				const client = await rig.open();
+				const session = await rig.session();
+				session.close({ code: 5 });
+				return {
+					server: await withTimeout(session.closed, WAIT_MS, "server closed"),
+					client: await withTimeout(client.closed, WAIT_MS, "client closed"),
+				};
+			});
+			const clientClose = await withRig(engine, {}, async (rig) => {
+				const client = await rig.open();
+				const session = await rig.session();
+				client.close({ closeCode: 6, reason: "" });
+				return {
+					server: await withTimeout(session.closed, WAIT_MS, "server closed"),
+					client: await withTimeout(client.closed, WAIT_MS, "client closed"),
+				};
+			});
+			return { serverClose, clientClose };
+		},
+	},
+	{
 		name: "/portable binds loopback when host is omitted",
 		expected: { host: "127.0.0.1" },
 		async run(engine) {

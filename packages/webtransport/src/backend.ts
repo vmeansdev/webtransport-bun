@@ -14,7 +14,7 @@ import {
 	wasmTlsRefusalCode,
 } from "./backend-wasm.js";
 import { toUint8Array } from "./buffer-source.js";
-import { validateCloseInfo } from "./close-info.js";
+import { normalizeCloseInfo, validateCloseInfo } from "./close-info.js";
 import { limitRangeError } from "./limit-ranges.js";
 export type { TicketStoreHost };
 export { MemoryTicketStoreHost };
@@ -1146,14 +1146,10 @@ export class WasmSession {
 				this.rejectClosed(error);
 				return;
 			}
-			const local = this.localCloseInfo;
+			// What was asked for locally wins; an absent code or reason reads
+			// 0 and "", as on native.
 			this.resolveClosed(
-				local
-					? {
-							code: local.code ?? info.code,
-							reason: local.reason ?? info.reason,
-						}
-					: info,
+				normalizeCloseInfo(this.localCloseInfo ?? undefined, info),
 			);
 		}
 	}
