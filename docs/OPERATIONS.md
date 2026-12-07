@@ -41,7 +41,8 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   the caps were counted per QUIC connection and its sessions shared them.
 - **`enable0Rtt`**: default false. Ticket stores are **per-endpoint** unless
   you set `shareProcess0RttTicketStore: true` (loopback / same-process resume
-  only). Optional `ticketStore` (JS `TicketStoreHost`) hydrates opaque client
+  only; the endpoints then share their TLS config, and each keeps its own
+  limits, idle timeout and congestion control). Optional `ticketStore` (JS `TicketStoreHost`) hydrates opaque client
   tickets into the Rust store before connect. Manager `close()` auto-dumps when
   a store is configured; `dumpTicketsToHost(authority)` remains available for
   explicit dump after NST. Hosts: `MemoryTicketStoreHost`, `FileTicketStoreHost`

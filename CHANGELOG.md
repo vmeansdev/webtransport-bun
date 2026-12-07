@@ -1115,6 +1115,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A `/wasm` client with `enable0Rtt` and `shareProcess0RttTicketStore` and no
+  certificate pin applies its own limits to QUIC: `idleTimeoutMs`, the stream
+  limits and flow-control windows derived from `maxStreamsPerSession*` and the
+  queued-byte budgets, `congestionControl` and `wtMaxSessions`. It shared one
+  process-wide QUIC config that kept quinn's defaults (100 streams, its
+  windows, a 30 s idle timeout, default congestion control). Only the TLS
+  config, which 0-RTT resumption needs, is still shared.
+
 - A native stream open with no stream credit from the peer rejects at once
   with `E_LIMIT_EXCEEDED`, as wasm and the W3C draft do. It waited for the
   credit with no bound and held every later open of the session behind it,

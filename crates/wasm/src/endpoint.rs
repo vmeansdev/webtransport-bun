@@ -83,31 +83,22 @@ fn ticket_store_for_0rtt(share_process: bool) -> Arc<InMemoryTicketStore> {
     }
 }
 
-/// Process-shared quinn [`ClientConfig`] for `shareProcess0RttTicketStore`.
-/// Reusing the same config (not only the ticket store) is required for a fresh
-/// endpoint to offer 0-RTT from tickets minted by a prior endpoint.
-fn shared_0rtt_accept_any_client_config() -> Result<ClientConfig, String> {
-    static CFG: OnceLock<ClientConfig> = OnceLock::new();
-    if let Some(cfg) = CFG.get() {
-        return Ok(cfg.clone());
+/// Process-shared client crypto for `shareProcess0RttTicketStore`. A fresh
+/// endpoint offers 0-RTT from tickets a prior endpoint minted only with the
+/// same crypto config (rustls resumes only into a compatible config), so it is
+/// shared; the transport is each endpoint's own, built from its limits.
+fn shared_0rtt_accept_any_client_crypto(
+) -> Result<Arc<quinn_proto::crypto::rustls::QuicClientConfig>, String> {
+    static CRYPTO: OnceLock<Arc<quinn_proto::crypto::rustls::QuicClientConfig>> = OnceLock::new();
+    if let Some(crypto) = CRYPTO.get() {
+        return Ok(Arc::clone(crypto));
     }
     let mut crypto = spike::client_crypto()
         .map_err(|error| format!("E_INTERNAL: client crypto config: {error}"))?;
     configure_client_early_data(&mut crypto, true, shared_0rtt_ticket_store());
     let qcc = quinn_proto::crypto::rustls::QuicClientConfig::try_from(crypto)
         .map_err(|error| format!("E_INTERNAL: invalid QUIC client config: {error}"))?;
-    let mut client_config = ClientConfig::new(Arc::new(qcc));
-    let mut tc = quinn_proto::TransportConfig::default();
-    let idle = IdleTimeout::try_from(std::time::Duration::from_millis(30_000))
-        .map_err(|_| "E_INTERNAL: shared 0-RTT idle timeout".to_string())?;
-    tc.max_idle_timeout(Some(idle));
-    tc.keep_alive_interval(Some(std::time::Duration::from_millis(
-        KEEP_ALIVE_INTERVAL_MS,
-    )));
-    CongestionControlMode::Default.apply(&mut tc);
-    client_config.transport_config(Arc::new(tc));
-    let _ = CFG.set(client_config.clone());
-    Ok(client_config)
+    Ok(Arc::clone(CRYPTO.get_or_init(|| Arc::new(qcc))))
 }
 
 /// A peer-accepted stream being classified and read.
@@ -1441,33 +1432,30 @@ impl WtEndpoint {
                 None,
                 Some(transport_settings),
             )
-        } else if enable_0rtt && share_process_0rtt_ticket_store && client_crypto.is_none() {
-            // Accept-any loopback clients share one ClientConfig so reconnect
-            // across manager instances can offer has_0rtt from prior NST.
-            // Its transport is the shared config's own, so wtMaxSessions
-            // does not rebuild it.
-            let client_config = shared_0rtt_accept_any_client_config()?;
-            (
-                Endpoint::new(ep_cfg, None, true, None),
-                None,
-                Some(client_config),
-                None,
-            )
         } else {
-            // Clone pinned/accept-any crypto so verifier Arcs stay shared across
-            // endpoints (required for rustls compatible_config after hydrate).
-            let mut crypto = match client_crypto {
-                Some(crypto) => crypto,
-                None => spike::client_crypto()
-                    .map_err(|error| format!("E_INTERNAL: client crypto config: {error}"))?,
-            };
-            let store = ticket_store
-                .clone()
-                .unwrap_or_else(|| Arc::new(InMemoryTicketStore::new(1)));
-            configure_client_early_data(&mut crypto, enable_0rtt, store);
-            let qcc = quinn_proto::crypto::rustls::QuicClientConfig::try_from(crypto)
-                .map_err(|error| format!("E_INTERNAL: invalid QUIC client config: {error}"))?;
-            let mut client_config = ClientConfig::new(Arc::new(qcc));
+            let crypto =
+                if enable_0rtt && share_process_0rtt_ticket_store && client_crypto.is_none() {
+                    shared_0rtt_accept_any_client_crypto()?
+                } else {
+                    // Clone pinned/accept-any crypto so verifier Arcs stay shared across
+                    // endpoints (required for rustls compatible_config after hydrate).
+                    let mut crypto = match client_crypto {
+                        Some(crypto) => crypto,
+                        None => spike::client_crypto().map_err(|error| {
+                            format!("E_INTERNAL: client crypto config: {error}")
+                        })?,
+                    };
+                    let store = ticket_store
+                        .clone()
+                        .unwrap_or_else(|| Arc::new(InMemoryTicketStore::new(1)));
+                    configure_client_early_data(&mut crypto, enable_0rtt, store);
+                    Arc::new(
+                        quinn_proto::crypto::rustls::QuicClientConfig::try_from(crypto).map_err(
+                            |error| format!("E_INTERNAL: invalid QUIC client config: {error}"),
+                        )?,
+                    )
+                };
+            let mut client_config = ClientConfig::new(crypto);
             client_config.transport_config(transport);
             (
                 Endpoint::new(ep_cfg, None, true, None),

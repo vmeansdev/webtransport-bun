@@ -4391,12 +4391,16 @@ fn shared_0rtt_ticket_store_second_connect_has_0rtt() {
     }
     drop(client);
 
-    // Fresh endpoint + shared ClientConfig must still offer 0-RTT.
+    // A fresh endpoint sharing the client crypto must still offer 0-RTT, with
+    // its own limits' transport.
     let mut client2 = WtEndpoint::new_with_limits_rate_limits_0rtt_and_ticket_share(
         false,
         caddr,
         saddr,
-        WasmLimits::default(),
+        WasmLimits {
+            max_streams_per_session_bidi: 3,
+            ..WasmLimits::default()
+        },
         WasmRateLimits::default(),
         true,
         true,
@@ -10618,5 +10622,65 @@ fn quic_windows_follow_the_byte_budgets_as_on_native() {
             written <= 2 * per_stream + 16 * 1024,
             "{sessions}: {written}"
         );
+    }
+}
+
+#[test]
+fn every_client_config_applies_the_transport_derived_from_its_limits() {
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let limits = WasmLimits {
+        max_streams_per_session_bidi: 3,
+        max_streams_per_session_uni: 5,
+        ..WasmLimits::default()
+    };
+    let rates = WasmRateLimits::default();
+    let accept_any = |enable_0rtt, share| {
+        WtEndpoint::new_with_limits_rate_limits_0rtt_and_ticket_share(
+            false,
+            caddr,
+            saddr,
+            limits.clone(),
+            rates.clone(),
+            enable_0rtt,
+            share,
+        )
+    };
+    let pinned = |enable_0rtt, share| {
+        WtEndpoint::new_client_pinned_with_limits_rate_limits_0rtt_and_ticket_share(
+            saddr,
+            vec![[7u8; 32]],
+            limits.clone(),
+            rates.clone(),
+            enable_0rtt,
+            share,
+        )
+    };
+    type Build<'a> = Box<dyn Fn() -> Result<WtEndpoint, String> + 'a>;
+    let clients: [(&str, Build); 5] = [
+        ("accept-any", Box::new(|| accept_any(false, false))),
+        ("accept-any 0-RTT", Box::new(|| accept_any(true, false))),
+        (
+            "accept-any shared 0-RTT",
+            Box::new(|| accept_any(true, true)),
+        ),
+        ("pinned", Box::new(|| pinned(false, false))),
+        ("pinned shared 0-RTT", Box::new(|| pinned(true, true))),
+    ];
+    for (name, build) in &clients {
+        for sessions in [1u64, 2] {
+            let mut client = build().unwrap();
+            client.set_wt_max_sessions(sessions);
+            assert!(client.connect("localhost") > 0, "{name}: connect");
+            let conn = client.conns.values().next().unwrap();
+            assert_eq!(
+                (
+                    conn.max_concurrent_streams(Dir::Bi),
+                    conn.max_concurrent_streams(Dir::Uni)
+                ),
+                ((3 + 16) * sessions, (5 + 16) * sessions),
+                "{name}, {sessions} session(s)"
+            );
+        }
     }
 }
