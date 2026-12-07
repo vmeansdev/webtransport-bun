@@ -771,7 +771,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				);
 				await expect(
 					pair.clientSession.sendDatagram(new Uint8Array(64 * 1024)),
-				).rejects.toMatchObject({ code: E_LIMIT_EXCEEDED });
+				).rejects.toMatchObject({ code: E_QUEUE_FULL });
 			} finally {
 				pair.clientManager.close();
 				pair.serverManager.close();

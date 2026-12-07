@@ -101,6 +101,14 @@ what was on the release-candidate branch and is deliberately not public in
   backend bound `127.0.0.1`. Both now bind loopback; the root native
   `createServer` still defaults to `0.0.0.0`. To restore the old behavior,
   pass `host: "0.0.0.0"`.
+- **An oversize wasm `sendDatagram` rejects with `E_QUEUE_FULL`.** Up to
+  1.0.0-rc.5 `WasmSession.sendDatagram` (and so `WasmServerSession` and the
+  `/portable` wasm session) rejected a payload longer than `maxDatagramSize`
+  with `E_LIMIT_EXCEEDED: maxDatagramSize exceeded`; it now rejects with
+  `E_QUEUE_FULL`, the code and message native uses. The `limit_exceeded` log
+  event is still emitted, and the W3C `datagrams.writable` still discards an
+  oversize write and resolves. Code that matched `E_LIMIT_EXCEEDED` there
+  should match `E_QUEUE_FULL`.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape

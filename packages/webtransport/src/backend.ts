@@ -1067,10 +1067,8 @@ export class WasmSession {
 				context: "sendDatagram",
 				detail: "maxDatagramSize exceeded",
 			});
-			throw new WebTransportError(
-				E_LIMIT_EXCEEDED,
-				`${E_LIMIT_EXCEEDED}: maxDatagramSize exceeded`,
-			);
+			// The code and bare message native reports for the same refusal.
+			throw new WebTransportError(E_QUEUE_FULL, E_QUEUE_FULL);
 		}
 		if (!this.mgr.endpoint.sendDatagram(this.conn, this.sessionId, data)) {
 			throw this.mgr._datagramSendError(this.conn, this.sessionId);

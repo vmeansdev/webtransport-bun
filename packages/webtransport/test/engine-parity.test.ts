@@ -267,6 +267,25 @@ const cases: ParityCase[] = [
 		},
 	},
 	{
+		name: "oversize sendDatagram is refused with E_QUEUE_FULL",
+		async run(engine) {
+			return withRig(engine, {}, async (rig) => {
+				const client = await rig.open();
+				const session = await rig.session();
+				const serverSend = await outcome(() =>
+					session.sendDatagram(new Uint8Array(5000)),
+				);
+				const writer = client.datagrams.writable.getWriter();
+				// W3C: an oversize write is discarded and resolves.
+				const facadeWrite = await outcome(() =>
+					writer.write(new Uint8Array(5000)),
+				);
+				writer.releaseLock();
+				return { serverSend, facadeWrite };
+			});
+		},
+	},
+	{
 		name: "/portable binds loopback when host is omitted",
 		expected: { host: "127.0.0.1" },
 		async run(engine) {
