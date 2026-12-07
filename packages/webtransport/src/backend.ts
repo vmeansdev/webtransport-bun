@@ -15,6 +15,7 @@ import {
 } from "./backend-wasm.js";
 import { toUint8Array } from "./buffer-source.js";
 import { validateCloseInfo } from "./close-info.js";
+import { limitRangeError } from "./limit-ranges.js";
 export type { TicketStoreHost };
 export { MemoryTicketStoreHost };
 export {
@@ -230,11 +231,6 @@ export type WasmNormalizedEndpointOptions = {
 };
 
 const WASM_U32_MAX = 0xffff_ffff;
-const HOST_TIMER_MAX_MS = 0x7fff_ffff;
-// Same number as MAX_STREAMS_PER_SESSION in index.ts (not exported there): quinn
-// allocates per permitted remote stream, so an unbounded cap costs O(limit) per
-// connection.
-const MAX_STREAMS_PER_SESSION = 65_536;
 // The engine's hard caps (crates/wasm/src/bridge.rs); the capacity cap is
 // native's too. Native has no blocked-streams option (it always advertises 0).
 const MAX_QPACK_TABLE_CAPACITY = 65_536;
@@ -288,13 +284,27 @@ function normalizePositiveInteger(
 		throw invalidOption(`${name} must be a positive integer`);
 	}
 	if (value > maximum) {
-		const range =
-			maximum === HOST_TIMER_MAX_MS
-				? "host timer"
-				: maximum === MAX_STREAMS_PER_SESSION
-					? `stream limit (<= ${MAX_STREAMS_PER_SESSION})`
-					: "WASM integer";
-		throw invalidOption(`${name} exceeds the supported ${range} range`);
+		throw invalidOption(`${name} exceeds the supported WASM integer range`);
+	}
+	return value;
+}
+
+/**
+ * One `limits` field: the range both engines share (`limit-ranges.ts`), then
+ * the wasm engine's own u32 ceiling, which the wasm32 governor needs for the
+ * fields with no shared ceiling.
+ */
+function normalizeLimit(
+	key: keyof WasmNormalizedLimits,
+	value: number | undefined,
+): number {
+	if (value === undefined) return DEFAULT_WASM_LIMITS[key];
+	const error = limitRangeError(key, value);
+	if (error !== null) throw invalidOption(error);
+	if (value > WASM_U32_MAX) {
+		throw invalidOption(
+			`limits.${key} exceeds the supported WASM integer range`,
+		);
 	}
 	return value;
 }
@@ -345,69 +355,12 @@ function normalizeEndpointOptions(
 		WASM_RATE_LIMIT_OPTION_KEYS,
 		"rateLimits",
 	);
-	const limits = {
-		maxSessions: normalizePositiveInteger(
-			"limits.maxSessions",
-			options.limits?.maxSessions ?? DEFAULT_WASM_LIMITS.maxSessions,
-		),
-		maxHandshakesInFlight: normalizePositiveInteger(
-			"limits.maxHandshakesInFlight",
-			options.limits?.maxHandshakesInFlight ??
-				DEFAULT_WASM_LIMITS.maxHandshakesInFlight,
-		),
-		maxStreamsPerSessionBidi: normalizePositiveInteger(
-			"limits.maxStreamsPerSessionBidi",
-			options.limits?.maxStreamsPerSessionBidi ??
-				DEFAULT_WASM_LIMITS.maxStreamsPerSessionBidi,
-			MAX_STREAMS_PER_SESSION,
-		),
-		maxStreamsPerSessionUni: normalizePositiveInteger(
-			"limits.maxStreamsPerSessionUni",
-			options.limits?.maxStreamsPerSessionUni ??
-				DEFAULT_WASM_LIMITS.maxStreamsPerSessionUni,
-			MAX_STREAMS_PER_SESSION,
-		),
-		maxStreamsGlobal: normalizePositiveInteger(
-			"limits.maxStreamsGlobal",
-			options.limits?.maxStreamsGlobal ?? DEFAULT_WASM_LIMITS.maxStreamsGlobal,
-		),
-		maxDatagramSize: normalizePositiveInteger(
-			"limits.maxDatagramSize",
-			options.limits?.maxDatagramSize ?? DEFAULT_WASM_LIMITS.maxDatagramSize,
-		),
-		maxQueuedBytesGlobal: normalizePositiveInteger(
-			"limits.maxQueuedBytesGlobal",
-			options.limits?.maxQueuedBytesGlobal ??
-				DEFAULT_WASM_LIMITS.maxQueuedBytesGlobal,
-		),
-		maxQueuedBytesPerSession: normalizePositiveInteger(
-			"limits.maxQueuedBytesPerSession",
-			options.limits?.maxQueuedBytesPerSession ??
-				DEFAULT_WASM_LIMITS.maxQueuedBytesPerSession,
-		),
-		maxQueuedBytesPerStream: normalizePositiveInteger(
-			"limits.maxQueuedBytesPerStream",
-			options.limits?.maxQueuedBytesPerStream ??
-				DEFAULT_WASM_LIMITS.maxQueuedBytesPerStream,
-		),
-		backpressureTimeoutMs: normalizePositiveInteger(
-			"limits.backpressureTimeoutMs",
-			options.limits?.backpressureTimeoutMs ??
-				DEFAULT_WASM_LIMITS.backpressureTimeoutMs,
-			HOST_TIMER_MAX_MS,
-		),
-		handshakeTimeoutMs: normalizePositiveInteger(
-			"limits.handshakeTimeoutMs",
-			options.limits?.handshakeTimeoutMs ??
-				DEFAULT_WASM_LIMITS.handshakeTimeoutMs,
-			HOST_TIMER_MAX_MS,
-		),
-		idleTimeoutMs: normalizePositiveInteger(
-			"limits.idleTimeoutMs",
-			options.limits?.idleTimeoutMs ?? DEFAULT_WASM_LIMITS.idleTimeoutMs,
-			HOST_TIMER_MAX_MS,
-		),
-	} as const;
+	const limits = Object.fromEntries(
+		WASM_LIMITS_OPTION_KEYS.map((key) => [
+			key,
+			normalizeLimit(key, options.limits?.[key]),
+		]),
+	) as WasmNormalizedLimits;
 
 	if (limits.maxQueuedBytesPerStream > limits.maxQueuedBytesPerSession) {
 		throw invalidOption(

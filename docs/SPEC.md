@@ -344,20 +344,26 @@ export function createServer(opts: ServerOptions): WebTransportServer;
 ```
 
 **Accepted limit ranges** (`createServer`, `connect` and `new WebTransport` on the native
-backend). Every `limits` field is an integer; a value that is negative,
-fractional, not a number, or below its floor throws `E_INVALID_ARGUMENT`
-rather than being clamped or replaced by the default. An absent field means
-the default.
+backend; `createServer`, `connectWasm` and `normalizeWasmEndpointOptions` on the
+wasm backend). Both engines read one range table
+(`packages/webtransport/src/limit-ranges.ts`), so the per-field rule below is
+the same on both and so are the messages. Every `limits` field is an integer; a
+value that is negative, fractional, not a number, or below its floor throws
+`E_INVALID_ARGUMENT` rather than being clamped or replaced by the default. An
+absent field means the default.
 
 | Field | Floor |
 |---|---|
 | `maxSessions`, `maxHandshakesInFlight`, `maxDatagramSize` | 1 |
 | `maxStreamsPerSessionBidi`, `maxStreamsPerSessionUni`, `maxStreamsGlobal` | 0 |
 | `maxQueuedBytesGlobal`, `maxQueuedBytesPerSession`, `maxQueuedBytesPerStream` | 0 |
-| `streamReceiveWindow`, `receiveWindow`, `sendWindow` (when set) | 1 |
+| `streamReceiveWindow`, `receiveWindow`, `sendWindow` (when set; native only) | 1 |
 | `backpressureTimeoutMs`, `handshakeTimeoutMs` | 100 |
 | `idleTimeoutMs` | 1000 |
-| `keepAliveIntervalMs` (0 disables) | 0 |
+| `keepAliveIntervalMs` (0 disables; native only) | 0 |
+
+A cap of 0 refuses everything it governs: no stream of that kind opens, and no
+byte is queued against that budget.
 
 **Ceilings.** Both engines also reject values above a ceiling:
 `maxStreamsPerSessionBidi` and `maxStreamsPerSessionUni` are at most 65,536
@@ -366,14 +372,29 @@ is created, so the cost of a cap is linear in its value and a cap near 1e9
 hangs the runtime), and `backpressureTimeoutMs`, `handshakeTimeoutMs`,
 `idleTimeoutMs` and `keepAliveIntervalMs` are at most 2,147,483,647 (2^31 - 1;
 JS timers take a signed 32-bit delay and larger values fire after 1 ms). An
-out-of-range value throws `E_INVALID_ARGUMENT` on both backends; on the wasm
-backend `normalizeWasmEndpointOptions` throws a `WebTransportError` whose
-message names the field (every wasm options-validation failure uses this code,
-including non-integer values, the cross-field checks and `rateLimits`). This
-is a change from earlier candidates, which accepted any value.
-The wasm engine does not pass these caps to quinn (they are application-level
-governor limits there), so for wasm the ceiling keeps the two engines'
-accepted ranges identical rather than preventing a hang.
+out-of-range value throws `E_INVALID_ARGUMENT` with the same message on both
+backends (`limits.<field> must be <= <ceiling>, got <value>`). The wasm engine
+does not pass the stream caps to quinn (they are application-level governor
+limits there), so for wasm the ceiling keeps the two engines' accepted ranges
+identical rather than preventing a hang.
+
+**Wasm-only checks.** Two rules remain on the wasm backend alone, both
+`E_INVALID_ARGUMENT`:
+
+- every field without a ceiling above is at most 4,294,967,295 (2^32 - 1),
+  because the wasm32 governor counts in 32-bit integers
+  (`limits.<field> exceeds the supported WASM integer range`);
+- the cross-field checks `maxQueuedBytesPerStream <= maxQueuedBytesPerSession
+  <= maxQueuedBytesGlobal`, `maxStreamsPerSessionBidi` and
+  `maxStreamsPerSessionUni <= maxStreamsGlobal`, and `handshakeTimeoutMs <=
+  idleTimeoutMs`. Native does not apply them: each would refuse a documented
+  native configuration (`idleTimeoutMs` at its floor of 1000 with the default
+  10000 ms handshake timeout; a `maxQueuedBytesPerSession` below the default
+  per-stream budget, whose derived windows native raises to cover one stream
+  window; a per-session stream cap above the default `maxStreamsGlobal` of
+  50,000 up to its 65,536 ceiling; `maxStreamsGlobal: 0` or a small
+  `maxQueuedBytesGlobal` on its own). Whether native adopts them or wasm drops
+  them is an open decision.
 
 `rateLimits` rates (`handshakesPerSec`, `streamsPerSec`, `datagramsPerSec`)
 are finite numbers `>= 0` and may be fractional; bursts (`handshakesBurst`,

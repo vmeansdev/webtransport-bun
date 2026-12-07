@@ -61,22 +61,12 @@ impl Default for WasmLimits {
 
 impl WasmLimits {
     pub fn validate(&self) -> Result<(), String> {
+        // The stream and queued-byte caps may be 0 (refuse everything), as on
+        // native; see LIMIT_FLOORS in packages/webtransport/src/limit-ranges.ts.
         let positive_usize = [
             ("maxSessions", self.max_sessions),
             ("maxHandshakesInFlight", self.max_handshakes_in_flight),
-            (
-                "maxStreamsPerSessionBidi",
-                self.max_streams_per_session_bidi,
-            ),
-            ("maxStreamsPerSessionUni", self.max_streams_per_session_uni),
-            ("maxStreamsGlobal", self.max_streams_global),
             ("maxDatagramSize", self.max_datagram_size),
-            ("maxQueuedBytesGlobal", self.max_queued_bytes_global),
-            (
-                "maxQueuedBytesPerSession",
-                self.max_queued_bytes_per_session,
-            ),
-            ("maxQueuedBytesPerStream", self.max_queued_bytes_per_stream),
         ];
         for (name, value) in positive_usize {
             if value == 0 {
@@ -2072,6 +2062,52 @@ mod tests {
         .validate()
         .unwrap_err()
         .contains("handshakeTimeoutMs"));
+    }
+
+    #[test]
+    fn zero_stream_and_queued_byte_caps_are_accepted_and_refuse_everything() {
+        let governor = Governor::new(WasmLimits {
+            max_streams_per_session_bidi: 0,
+            max_streams_per_session_uni: 0,
+            max_streams_global: 0,
+            max_queued_bytes_global: 0,
+            max_queued_bytes_per_session: 0,
+            max_queued_bytes_per_stream: 0,
+            ..WasmLimits::default()
+        })
+        .expect("zero caps are valid, as on native");
+
+        assert_eq!(
+            governor
+                .reserve_stream(1, 1, StreamKind::Bidi)
+                .err()
+                .as_deref(),
+            Some("E_LIMIT_EXCEEDED: maxStreamsGlobal reached")
+        );
+        assert!(governor.reserve_event_bytes(1, None, 1).is_err());
+        assert!(governor.reserve_event_bytes(1, Some(1), 1).is_err());
+        assert_eq!(governor.available_event_bytes(1, Some(1)), 0);
+        // A zero-length event (a FIN) still fits.
+        assert!(governor.reserve_event_bytes(1, Some(1), 0).is_ok());
+
+        let per_session_only = Governor::new(WasmLimits {
+            max_streams_per_session_bidi: 0,
+            max_queued_bytes_per_stream: 0,
+            ..WasmLimits::default()
+        })
+        .expect("zero per-session caps are valid");
+        assert_eq!(
+            per_session_only
+                .reserve_stream(1, 1, StreamKind::Bidi)
+                .err()
+                .as_deref(),
+            Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
+        );
+        assert!(per_session_only
+            .reserve_stream(1, 2, StreamKind::Uni)
+            .is_ok());
+        assert!(per_session_only.reserve_event_bytes(1, Some(2), 1).is_err());
+        assert!(per_session_only.reserve_event_bytes(1, None, 1).is_ok());
     }
 
     #[test]

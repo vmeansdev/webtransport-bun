@@ -512,7 +512,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 					backpressureTimeoutMs: maxTimerMs + 1,
 				},
 			}),
-		).toThrow(/host timer range/);
+		).toThrow(/limits\.backpressureTimeoutMs must be <= 2147483647/);
 	});
 
 	test("connect validates client options before endpoint construction", async () => {
@@ -815,7 +815,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		});
 
 		const { manager: stalledManager } = fakeManager({
-			backpressureTimeoutMs: 5,
+			backpressureTimeoutMs: 100,
 		});
 		const stalled = new WasmStream(stalledManager, 1, 31, false, false);
 		await expect(stalled.writeAll(new Uint8Array([1]))).rejects.toMatchObject({
@@ -1149,7 +1149,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 	});
 
 	test("configured backpressure timeout rejects a stalled write with a stable code", async () => {
-		const { manager } = fakeManager({ backpressureTimeoutMs: 5 });
+		const { manager } = fakeManager({ backpressureTimeoutMs: 100 });
 		const stream = new WasmStream(manager, 1, 31, false, false);
 		await expect(stream.writeAll(new Uint8Array([1]))).rejects.toThrow(
 			/E_BACKPRESSURE_TIMEOUT/,
@@ -1922,14 +1922,14 @@ describe("wasm resource governor (Task 6 RED)", () => {
 					"localhost",
 					"127.0.0.1:5544",
 					"127.0.0.1:4433",
-					{ limits: { handshakeTimeoutMs: 20, idleTimeoutMs: 50 } },
+					{ limits: { handshakeTimeoutMs: 100, idleTimeoutMs: 1000 } },
 				),
 			).rejects.toThrow(/E_HANDSHAKE_TIMEOUT/);
 			expect(Date.now() - handshakeStarted).toBeLessThan(1_000);
 
 			const transport = droppableTransportPair();
 			const options = normalizeWasmEndpointOptions({
-				limits: { handshakeTimeoutMs: 20, idleTimeoutMs: 50 },
+				limits: { handshakeTimeoutMs: 100, idleTimeoutMs: 1000 },
 			});
 			let resolveServerSession!: (session: WasmSession) => void;
 			const serverSession = new Promise<WasmSession>((resolve) => {
@@ -1963,7 +1963,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			transport.setDrop(true);
 			const closed = await Promise.race([
 				clientSession.closed,
-				Bun.sleep(1_000).then(() => {
+				Bun.sleep(3_000).then(() => {
 					throw new Error("idle timeout did not fire");
 				}),
 			]);

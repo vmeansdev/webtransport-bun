@@ -113,7 +113,7 @@ describe("connection lifecycle", () => {
 			const t0 = Date.now();
 			await expect(
 				connectWasm(wasm, udp, "localhost", "127.0.0.1:0", "127.0.0.1:47859", {
-					limits: { handshakeTimeoutMs: 50, idleTimeoutMs: 100 },
+					limits: { handshakeTimeoutMs: 100, idleTimeoutMs: 1000 },
 				}),
 			).rejects.toThrow(/E_HANDSHAKE_TIMEOUT/);
 			// The configured handshake deadline bounds an unreachable peer.

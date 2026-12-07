@@ -109,6 +109,18 @@ what was on the release-candidate branch and is deliberately not public in
   event is still emitted, and the W3C `datagrams.writable` still discards an
   oversize write and resolves. Code that matched `E_LIMIT_EXCEEDED` there
   should match `E_QUEUE_FULL`.
+- **Wasm `limits` follow native's per-field ranges.** Up to 1.0.0-rc.5 the
+  `/wasm` and `/portable` wasm paths required every `limits` field to be a
+  positive integer and had no timeout floors. Both engines now read one range
+  table: `backpressureTimeoutMs` and `handshakeTimeoutMs` below 100 and
+  `idleTimeoutMs` below 1000 are refused on wasm too, while `0` is now
+  accepted for `maxStreamsPerSessionBidi`, `maxStreamsPerSessionUni`,
+  `maxStreamsGlobal` and the three `maxQueuedBytes*` budgets (it refuses
+  everything the cap governs, as on native). The wasm messages are native's
+  (`limits.<field> must be an integer >= <floor>, got <value>`, `must be a
+  finite number`, `must be <= <ceiling>`). The wasm cross-field checks and the
+  u32 ceiling are unchanged. To restore the old behavior, raise a shorter
+  timeout to its floor.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape

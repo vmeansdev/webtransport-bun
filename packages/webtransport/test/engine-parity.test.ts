@@ -11,13 +11,17 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { connectWasm, WasmWebTransport } from "../src/backend.js";
-import { WebTransport } from "../src/index.js";
+import {
+	createServer as createNativeRootServer,
+	WebTransport,
+} from "../src/index.js";
 import {
 	createServer,
 	type PortableCreateServerOptions,
 	type PortableServer,
 	type PortableServerSession,
 } from "../src/portable.js";
+import { createServer as createWasmRootServer } from "../src/wasm-create-server.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import { sleep, withTimeout } from "./helpers/harness.js";
@@ -213,7 +217,121 @@ const BAD_REASONS: [string, unknown][] = [
 	["non-string reason", 5],
 ];
 
+/**
+ * Start each engine's root server with `limits` and report whether it was
+ * accepted. `/portable` declares only three limits, so the range case goes
+ * through the root entry points, which take every field.
+ */
+async function rootServerAccepts(
+	engine: Engine,
+	limits: Record<string, number>,
+): Promise<Outcome> {
+	return outcome(async () => {
+		if (engine === "native") {
+			const server = createNativeRootServer({
+				host: "127.0.0.1",
+				port: 0,
+				tls: nativeTls,
+				limits,
+				onSession: () => {},
+			});
+			await withTimeout(server.close(), WAIT_MS, "native root close");
+			return "accepted";
+		}
+		if (!wasmModule) throw new Error("wasm pkg unavailable");
+		const relay = new InMemoryRelay();
+		const addr = { address: "127.0.0.1", port: nextPort(37000, 2000) };
+		const server = await createWasmRootServer({
+			host: addr.address,
+			port: addr.port,
+			tls: { allowSelfSigned: true },
+			limits,
+			wasm: wasmModule,
+			bind: async () => relay.endpoint(addr),
+			onSession: () => {},
+		});
+		await withTimeout(server.close(), WAIT_MS, "wasm root close");
+		return "accepted";
+	});
+}
+
+const U32_MAX = 0xffff_ffff;
+const TIMER_MAX = 2_147_483_647;
+
+/**
+ * Boundary values per `limits` field. `base` sets companion fields so the
+ * wasm-only cross-field checks (docs/SPEC.md, "Accepted limit ranges") stay
+ * out of the way and the case compares the per-field ranges alone.
+ */
+const LIMIT_RANGES: {
+	key: string;
+	values: number[];
+	base?: Record<string, number>;
+}[] = [
+	{ key: "maxSessions", values: [-1, 0, 1, 1.5, Number.NaN] },
+	{ key: "maxHandshakesInFlight", values: [-1, 0, 1, 1.5] },
+	{ key: "maxDatagramSize", values: [-1, 0, 1, 1200] },
+	{
+		key: "maxStreamsPerSessionBidi",
+		values: [-1, 0, 1, 1.5, 65_536, 65_537],
+		base: { maxStreamsGlobal: 65_536 },
+	},
+	{
+		key: "maxStreamsPerSessionUni",
+		values: [-1, 0, 1, 65_536, 65_537],
+		base: { maxStreamsGlobal: 65_536 },
+	},
+	{
+		key: "maxStreamsGlobal",
+		values: [-1, 0, 1, 1.5],
+		base: { maxStreamsPerSessionBidi: 0, maxStreamsPerSessionUni: 0 },
+	},
+	{
+		key: "maxQueuedBytesGlobal",
+		values: [-1, 0, 1, U32_MAX],
+		base: { maxQueuedBytesPerSession: 0, maxQueuedBytesPerStream: 0 },
+	},
+	{
+		key: "maxQueuedBytesPerSession",
+		values: [-1, 0, 1, 1.5],
+		base: { maxQueuedBytesPerStream: 0 },
+	},
+	{
+		key: "maxQueuedBytesPerStream",
+		values: [-1, 0, 1, Number.POSITIVE_INFINITY],
+	},
+	{
+		key: "backpressureTimeoutMs",
+		values: [-1, 0, 1, 99, 100, TIMER_MAX, TIMER_MAX + 1],
+	},
+	{
+		key: "handshakeTimeoutMs",
+		values: [0, 99, 100, TIMER_MAX, TIMER_MAX + 1],
+		base: { idleTimeoutMs: TIMER_MAX },
+	},
+	{
+		key: "idleTimeoutMs",
+		values: [0, 999, 1000, TIMER_MAX, TIMER_MAX + 1],
+		base: { handshakeTimeoutMs: 100 },
+	},
+];
+
 const cases: ParityCase[] = [
+	{
+		name: "LIMIT_RANGES: every limits field accepts and refuses the same values",
+		async run(engine) {
+			const results: Record<string, Outcome> = {};
+			for (const { key, values, base } of LIMIT_RANGES) {
+				for (const value of values) {
+					results[`${key}=${value}`] = await rootServerAccepts(engine, {
+						...base,
+						[key]: value,
+					});
+				}
+			}
+			return results;
+		},
+	},
 	{
 		name: "server session close(closeInfo) refuses malformed arguments",
 		async run(engine) {
@@ -264,6 +382,25 @@ const cases: ParityCase[] = [
 				const closed = await withTimeout(client.closed, WAIT_MS, "closed");
 				return { results, stillOpen, closed };
 			});
+		},
+	},
+	{
+		name: "maxStreamsPerSessionBidi: 0 refuses every server-opened bidi stream",
+		expected: { open: "E_LIMIT_EXCEEDED" },
+		async run(engine) {
+			return withRig(
+				engine,
+				{ limits: { maxStreamsPerSessionBidi: 0 } },
+				async (rig) => {
+					await rig.open();
+					const session = await rig.session();
+					const open = await outcome(async () => {
+						await session.createBidirectionalStream();
+						return "opened";
+					});
+					return { open: "error" in open ? open.error.code : open };
+				},
+			);
 		},
 	},
 	{

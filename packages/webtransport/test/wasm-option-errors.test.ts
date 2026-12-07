@@ -18,27 +18,27 @@ const cases: ReadonlyArray<[string, Options, RegExp]> = [
 	[
 		"non-integer limit",
 		{ limits: { maxSessions: 1.5 } },
-		/limits\.maxSessions must be a finite integer/,
+		/limits\.maxSessions must be an integer >= 1, got 1\.5/,
 	],
 	[
 		"NaN limit",
 		{ limits: { maxSessions: Number.NaN } },
-		/limits\.maxSessions must be a finite integer/,
+		/limits\.maxSessions must be a finite number, got NaN/,
 	],
 	[
 		"Infinity limit",
 		{ limits: { maxDatagramSize: Number.POSITIVE_INFINITY } },
-		/limits\.maxDatagramSize must be a finite integer/,
+		/limits\.maxDatagramSize must be a finite number, got Infinity/,
 	],
 	[
-		"non-positive limit",
+		"limit below its floor",
 		{ limits: { maxSessions: 0 } },
-		/limits\.maxSessions must be a positive integer/,
+		/limits\.maxSessions must be an integer >= 1, got 0/,
 	],
 	[
 		"negative limit",
 		{ limits: { maxStreamsGlobal: -1 } },
-		/limits\.maxStreamsGlobal must be a positive integer/,
+		/limits\.maxStreamsGlobal must be an integer >= 0, got -1/,
 	],
 	[
 		"limit over the u32 range",
@@ -48,12 +48,12 @@ const cases: ReadonlyArray<[string, Options, RegExp]> = [
 	[
 		"stream limit over its ceiling",
 		{ limits: { maxStreamsPerSessionBidi: 65_537, maxStreamsGlobal: 100_000 } },
-		/limits\.maxStreamsPerSessionBidi exceeds the supported stream limit/,
+		/limits\.maxStreamsPerSessionBidi must be <= 65536, got 65537/,
 	],
 	[
 		"timer over the host range",
 		{ limits: { backpressureTimeoutMs: 2_147_483_648 } },
-		/exceeds the supported host timer range/,
+		/limits\.backpressureTimeoutMs must be <= 2147483647, got 2147483648/,
 	],
 	[
 		"cross-field per-stream > per-session queue",

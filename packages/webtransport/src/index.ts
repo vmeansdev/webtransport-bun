@@ -216,6 +216,7 @@ import {
 	unwrapNativeVoid,
 	WebTransportError,
 } from "./errors.js";
+import { LIMIT_FLOORS, limitRangeError } from "./limit-ranges.js";
 import {
 	assertBooleanOption,
 	assertKnownEntryKeys,
@@ -4053,46 +4054,6 @@ const VALID_CONGESTION = new Set(["default", "throughput", "low-latency"]);
 /** Hard cap on advertised QPACK dynamic-table capacity (mirrors the native `MAX_QPACK_TABLE_CAPACITY`, 64 KiB). */
 const MAX_QPACK_TABLE_CAPACITY = 65536;
 
-/**
- * The smallest accepted value of every integer `limits` field (the QUIC
- * windows are checked separately). Anything lower, negative or fractional is
- * rejected rather than clamped, so the value in force is the value asked for.
- * Mirrored by the native parser (`crates/native/src/limits.rs`).
- */
-const LIMIT_FLOORS: Readonly<Record<string, number>> = Object.freeze({
-	maxSessions: 1,
-	maxHandshakesInFlight: 1,
-	maxStreamsPerSessionBidi: 0,
-	maxStreamsPerSessionUni: 0,
-	maxStreamsGlobal: 0,
-	maxDatagramSize: 1,
-	maxQueuedBytesGlobal: 0,
-	maxQueuedBytesPerSession: 0,
-	maxQueuedBytesPerStream: 0,
-	backpressureTimeoutMs: 100,
-	handshakeTimeoutMs: 100,
-	idleTimeoutMs: 1000,
-	keepAliveIntervalMs: 0,
-});
-
-/**
- * Largest accepted value of a bounded `limits` field. Stream caps: quinn
- * allocates per permitted remote stream when a connection is created, so an
- * unbounded cap costs O(limit) time and memory per connection. Millisecond
- * options: JS timers take a signed 32-bit delay and fire after 1 ms above it.
- * Mirrored by the native parser (`crates/native/src/limits.rs`).
- */
-const MAX_STREAMS_PER_SESSION = 65_536;
-const MAX_TIMER_MS = 2_147_483_647;
-const LIMIT_CEILINGS: Readonly<Record<string, number>> = Object.freeze({
-	maxStreamsPerSessionBidi: MAX_STREAMS_PER_SESSION,
-	maxStreamsPerSessionUni: MAX_STREAMS_PER_SESSION,
-	backpressureTimeoutMs: MAX_TIMER_MS,
-	handshakeTimeoutMs: MAX_TIMER_MS,
-	idleTimeoutMs: MAX_TIMER_MS,
-	keepAliveIntervalMs: MAX_TIMER_MS,
-});
-
 /** Every numeric `limits` field native reads (the windows are checked below). */
 const NUMERIC_LIMIT_KEYS = Object.keys(LIMIT_FLOORS);
 
@@ -4126,12 +4087,8 @@ function validateLimitsShape(
 			fail(`${field}.${key} must be a finite number, got ${String(value)}`);
 		const n = value as number;
 		if (field === "limits") {
-			const floor = LIMIT_FLOORS[key] ?? 0;
-			if (!Number.isSafeInteger(n) || n < floor)
-				fail(`${field}.${key} must be an integer >= ${floor}, got ${n}`);
-			const ceiling = LIMIT_CEILINGS[key];
-			if (ceiling !== undefined && n > ceiling)
-				fail(`${field}.${key} must be <= ${ceiling}, got ${n}`);
+			const error = limitRangeError(key, n, field);
+			if (error !== null) fail(error);
 		} else if (key.endsWith("PerSec")) {
 			if (n < 0) fail(`${field}.${key} must be >= 0, got ${n}`);
 		} else if (!Number.isSafeInteger(n) || n < 0) {
