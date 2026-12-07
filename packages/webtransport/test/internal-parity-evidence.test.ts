@@ -1,14 +1,19 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	type Backend,
 	type BackendRun,
+	backendEvidence,
 	MIN_PARITY_SUITES,
 	parityEvidence,
 	parityTestFiles,
 	parseJunit,
+	runBackend,
 } from "../../../scripts/parity-evidence.ts";
+import { wasmAvailable } from "./helpers/wasm-availability.js";
 import {
 	JSON_SCHEMAS,
 	schemaProblems,
@@ -217,4 +222,28 @@ describe("parity evidence", () => {
 		expect(result.status).toBe(2);
 		expect(result.stderr).toContain("usage:");
 	});
+});
+
+// `bun run test` runs the parity suites on native only (the backend selector
+// defaults to it), so this is the full suite's run of the release job's wasm
+// leg: same command, same env, same verdict. Without it the release parity
+// runner went red on wasm while the full suite stayed green.
+describe.skipIf(!wasmAvailable)("parity runner, wasm backend", () => {
+	it("passes every parity suite on wasm", async () => {
+		const reportDir = mkdtempSync(join(tmpdir(), "parity-wasm-"));
+		try {
+			const files = parityTestFiles(ROOT);
+			const run = await runBackend("wasm", files, {
+				reportDir,
+				cwd: ROOT,
+				timeoutMs: 150_000,
+			});
+			const evidence = backendEvidence(run, files);
+			expect(evidence.problems).toEqual([]);
+			expect(evidence.totals.failed).toBe(0);
+			expect(evidence.passed).toBe(true);
+		} finally {
+			rmSync(reportDir, { recursive: true, force: true });
+		}
+	}, 180_000);
 });
