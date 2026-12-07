@@ -13,7 +13,7 @@ use crate::session::{
     create_uni_stream_for_session, discard_bidi_streams_for_session, discard_datagram_for_session,
     discard_datagrams_for_session, discard_uni_streams_for_session, handle_bidi_probe_for_session,
     handle_uni_probe_for_session, read_datagram_batch_for_session, read_datagram_for_session,
-    send_datagram_batch_for_session, send_datagram_for_session, session_metrics_snapshot_from,
+    send_datagram_batch_for_session, send_datagram_for_session, session_metrics_for_handle,
     wait_session_stream_capacity,
 };
 use crate::session_registry;
@@ -26,6 +26,9 @@ pub struct SessionHandle {
     peer_port: u32,
     /// This session's owner counter block, resolved once at construction.
     ops: std::sync::Arc<crate::async_ops::OwnerAsyncOps>,
+    /// This session's metrics block, resolved once at construction so the
+    /// counters outlive the registry entry. It holds the atomics only.
+    metrics: Option<std::sync::Arc<session_registry::SessionMetrics>>,
 }
 
 #[napi]
@@ -36,11 +39,13 @@ impl SessionHandle {
             Some(owner) => crate::async_ops::owner_ops(owner),
             None => crate::async_ops::orphan_ops(),
         };
+        let metrics = session_registry::get_session_metrics(&id);
         Self {
             id: id.into(),
             peer_ip,
             peer_port,
             ops,
+            metrics,
         }
     }
 
@@ -473,12 +478,8 @@ impl SessionHandle {
 
     #[napi]
     pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::SessionMetricsSnapshot> {
-        panic_guard::catch_panic(|| {
-            Ok(session_metrics_snapshot_from(
-                session_registry::get_session_metrics(&self.id).as_deref(),
-            ))
-        })
-        .map_err(wt_from_reason)
+        panic_guard::catch_panic(|| Ok(session_metrics_for_handle(self.metrics.as_ref(), &self.id)))
+            .map_err(wt_from_reason)
     }
 }
 

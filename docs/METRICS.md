@@ -93,7 +93,10 @@ every server into one group. Snapshot fields not listed here are available from
 
 The session counters are cumulative for the session's lifetime and reset with
 it; they are not labelled per session in `metricsToPrometheus()` (that would
-be unbounded cardinality).
+be unbounded cardinality). After the session closes, its object keeps
+reporting the last counters on both engines: `datagramsIn`, `datagramsOut`
+and `streamsAbandoned` keep their final values, while `streamsActive` and
+`queuedBytes` read 0 once the session's streams and queues are released.
 
 ## Internal counters (not public)
 

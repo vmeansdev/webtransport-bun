@@ -669,6 +669,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native server session's `metricsSnapshot()` read all zeros once the
+  session had closed, because the handle looked its counters up in the
+  session registry and the entry is removed on close. The handle now keeps
+  its own counter block (the atomics only, not the registry entry), so
+  `datagramsIn`, `datagramsOut` and `streamsAbandoned` keep their final
+  values after close, as on wasm and on native client sessions.
+
 - Safari on macOS 26 can open streams against the wasm server. The server
   allows two sessions per connection by default, which makes that Safari run
   WebTransport session flow control with no initial credit, and the engine

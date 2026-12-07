@@ -141,7 +141,7 @@ the TypeScript signature.
 | `incomingUnidirectionalStreams` | `ReadableStream` of `WebTransportReceiveStream` | `ReadableStream` of `ReadableStream<Uint8Array>` | **Equal within the contract.** The native element type is a superset (a `ReadableStream` carrying extra reset/stop members); `/portable` promises only the `ReadableStream<Uint8Array>` both provide |
 | `createBidirectionalStream(options?)` | Native `Duplex`, adapted to a W3C pair by `portable-native.ts` | Native W3C pair | Equal after adaptation; `waitUntilAvailable` honoured on both |
 | `createUnidirectionalStream(options?)` | Native `Writable`, adapted via `Writable.toWeb` | `WritableStream<Uint8Array>` | Equal after adaptation |
-| `metricsSnapshot()` | `{ datagramsIn, datagramsOut, streamsActive, queuedBytes }` | Same four fields | **Equal, including meaning.** `datagramsIn`/`datagramsOut` are cumulative counters; `streamsActive` is a live gauge; `queuedBytes` is *retained* bytes under the same reserve/release accounting the limit governor charges against on both backends — not cumulative traffic |
+| `metricsSnapshot()` | `{ datagramsIn, datagramsOut, streamsActive, queuedBytes }` | Same four fields | **Equal, including meaning.** `datagramsIn`/`datagramsOut` are cumulative counters; `streamsActive` is a live gauge; `queuedBytes` is *retained* bytes under the same reserve/release accounting the limit governor charges against on both backends — not cumulative traffic. After close both keep the final `datagramsIn`/`datagramsOut` (native server sessions used to read 0) and read `streamsActive`/`queuedBytes` as 0. Pinned by `test/engine-parity.test.ts` |
 
 ### `PortableServer` and options
 

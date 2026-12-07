@@ -447,6 +447,31 @@ const cases: ParityCase[] = [
 		},
 	},
 	{
+		name: "session metricsSnapshot keeps its last counters after close",
+		async run(engine) {
+			return withRig(engine, {}, async (rig) => {
+				await rig.open();
+				const session = await rig.session();
+				for (let i = 0; i < 3; i++) {
+					await session.sendDatagram(Uint8Array.of(i));
+				}
+				const stream = await session.createBidirectionalStream();
+				const writer = stream.writable.getWriter();
+				await writer.write(Uint8Array.of(1, 2, 3));
+				writer.releaseLock();
+				// queuedBytes before close depends on how far the write has
+				// flushed, so only the settled fields are compared there.
+				const { datagramsOut, streamsActive } = session.metricsSnapshot();
+				session.close({ code: 1 });
+				await withTimeout(session.closed, WAIT_MS, "server closed");
+				return {
+					before: { datagramsOut, streamsActive },
+					after: session.metricsSnapshot(),
+				};
+			});
+		},
+	},
+	{
 		name: "/portable binds loopback when host is omitted",
 		expected: { host: "127.0.0.1" },
 		async run(engine) {

@@ -156,6 +156,22 @@ pub(crate) fn session_metrics_snapshot_from(
     }
 }
 
+/// What a session handle's `metricsSnapshot()` reports: the metrics block it
+/// retained when it was built, so a closed session keeps its last counters
+/// after its registry entry is gone; the registry's block when none was
+/// retained (a handle built for an unknown or already-removed session).
+pub(crate) fn session_metrics_for_handle(
+    retained: Option<&Arc<SessionMetrics>>,
+    session_id: &str,
+) -> crate::metrics::SessionMetricsSnapshot {
+    match retained {
+        Some(sm) => session_metrics_snapshot_from(Some(sm)),
+        None => session_metrics_snapshot_from(
+            session_registry::get_session_metrics(session_id).as_deref(),
+        ),
+    }
+}
+
 /// Error code the non-parking send returns when the byte budget cannot fit the
 /// payload right now. Not a failure: the caller is expected to fall back to the
 /// parking send, which is the only path allowed to wait.
@@ -1461,6 +1477,19 @@ mod tests {
         assert_eq!(snap.queued_bytes, 99.0);
         let empty = session_metrics_snapshot_from(None);
         assert_eq!(empty.streams_active, 0);
+    }
+
+    #[test]
+    fn handle_metrics_keep_the_retained_block_once_the_registry_entry_is_gone() {
+        let retained = Arc::new(SessionMetrics::default());
+        retained.datagrams_out.store(3, Ordering::Relaxed);
+        retained.datagrams_in.store(2, Ordering::Relaxed);
+        let snap = session_metrics_for_handle(Some(&retained), "closed-and-removed");
+        assert_eq!(snap.datagrams_out, 3.0);
+        assert_eq!(snap.datagrams_in, 2.0);
+
+        let unresolved = session_metrics_for_handle(None, "closed-and-removed");
+        assert_eq!(unresolved.datagrams_out, 0.0);
     }
 
     #[test]
