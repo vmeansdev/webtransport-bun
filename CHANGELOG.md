@@ -134,6 +134,14 @@ what was on the release-candidate branch and is deliberately not public in
   against. Wasm now reports the same pair, and its open streams no longer see
   the close code as a reset code. Code that matched the old reason with
   `startsWith("E_SESSION_IDLE_TIMEOUT")` keeps working.
+- **A wasm server session's incoming-stream readables end cleanly on idle
+  timeout.** Up to 1.0.0-rc.5 `WasmServerSession` (and so a `/portable` wasm
+  server session) errored a pending `incomingBidirectionalStreams` /
+  `incomingUnidirectionalStreams` read with `E_SESSION_IDLE_TIMEOUT`, the
+  client-facade behavior; native `ServerSession` ends them with `done: true`.
+  Wasm now does the same and the cause stays on `closed`. The client facades
+  (`WebTransport`, `WasmWebTransport`) still error them, per the W3C cleanup
+  algorithm.
 - **The wasm `createServer` accepts IP literals only for `host`.** Up to
   1.0.0-rc.5 the `/wasm` `createServer` (and `createIwaServer` and the
   `/portable` wasm backend) handed any `host` string to the UDP bind, and a

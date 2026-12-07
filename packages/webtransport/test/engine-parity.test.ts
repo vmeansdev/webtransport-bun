@@ -648,6 +648,16 @@ const cases: ParityCase[] = [
 		},
 	},
 	{
+		name: "idle timeout: a server session reports 3990 and its incoming streams end",
+		expected: {
+			closed: { ok: { code: 3990, reason: "E_SESSION_IDLE_TIMEOUT" } },
+			incoming: { ok: { done: true } },
+		},
+		async run(engine) {
+			return (await idleOut(engine)).server;
+		},
+	},
+	{
 		name: "idle timeout: a client reports 3990 and its incoming streams error",
 		expected: {
 			closed: { ok: { closeCode: 3990, reason: "E_SESSION_IDLE_TIMEOUT" } },

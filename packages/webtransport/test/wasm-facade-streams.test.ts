@@ -25,6 +25,7 @@ import {
 	E_SESSION_IDLE_TIMEOUT,
 	WebTransportError,
 } from "../src/errors.js";
+import { WasmServerSession } from "../src/wasm-server-session.js";
 import { WasmWebTransport } from "../src/wasm-webtransport.js";
 import { readWithTimeout } from "./helpers/harness.js";
 
@@ -770,6 +771,26 @@ describe("wasm facade datagram readable cancel", () => {
 		const [b, u] = await pending;
 		expect(b.done).toBe(true);
 		expect(u.done).toBe(true);
+	});
+
+	test("a server session ends incoming readers cleanly on idle timeout, as native does", async () => {
+		const scripted = scriptedSession();
+		const server = new WasmServerSession(scripted.session);
+		const bidi = server.incomingBidirectionalStreams.getReader();
+		const uni = server.incomingUnidirectionalStreams.getReader();
+		const pending = Promise.all([
+			readWithTimeout(bidi, READ_TIMEOUT_MS, "server idle bidi read"),
+			readWithTimeout(uni, READ_TIMEOUT_MS, "server idle uni read"),
+		]);
+		await Bun.sleep(1);
+		scripted.resolveClosed({ code: 3990, reason: "E_SESSION_IDLE_TIMEOUT" });
+		const [b, u] = await pending;
+		expect(b.done).toBe(true);
+		expect(u.done).toBe(true);
+		expect(await server.closed).toEqual({
+			code: 3990,
+			reason: "E_SESSION_IDLE_TIMEOUT",
+		});
 	});
 
 	test("close(info) forwards the W3C close code and reason to the session", () => {

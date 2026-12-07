@@ -571,6 +571,12 @@ export class WasmWebTransport {
 	constructor(
 		private readonly session: WasmSession,
 		options: WasmWebTransportOptions = {},
+		/**
+		 * @internal Set by `WasmServerSession`: a server session's incoming
+		 * readables end cleanly on every session end, idle timeout included, as
+		 * native `ServerSession` does. The cause stays on `closed`.
+		 */
+		serverRole = false,
 	) {
 		validateW3CClientOptions(options, options.strictW3CErrors);
 		this.#congestionControl = options.congestionControl ?? "default";
@@ -713,8 +719,9 @@ export class WasmWebTransport {
 				pendingUni.length = 0;
 				// W3C cleanup algorithm: a clean close closes the incoming readables,
 				// an abrupt end (idle timeout) errors them. The datagram readable
-				// keeps closing cleanly either way.
-				if (isIdleTimeoutReason(info.reason)) {
+				// keeps closing cleanly either way, and a server session closes
+				// the incoming readables too.
+				if (!serverRole && isIdleTimeoutReason(info.reason)) {
 					const idle = createW3CMappedError(
 						E_SESSION_IDLE_TIMEOUT,
 						info.reason ?? E_SESSION_IDLE_TIMEOUT,

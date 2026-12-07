@@ -43,7 +43,7 @@ export class WasmServerSession {
 			);
 		}
 		if (!this.#wt) {
-			this.#wt = new WasmWebTransport(this.#session, this.#options);
+			this.#wt = new WasmWebTransport(this.#session, this.#options, true);
 		}
 		return this.#wt;
 	}
