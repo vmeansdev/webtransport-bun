@@ -134,8 +134,20 @@ impl ServerHandle {
                     ))
                 })?;
 
-            let session_tx = Some(crate::spawn_event_batcher(session_tsfn, 64, 5));
-            let log_tx = Some(crate::spawn_event_batcher(log_tsfn, 128, 10));
+            let session_tx = Some(crate::spawn_event_batcher(
+                crate::RUNTIME.handle(),
+                512,
+                64,
+                5,
+                crate::deliver_to_tsfn(session_tsfn),
+            ));
+            let log_tx = Some(crate::spawn_event_batcher(
+                crate::RUNTIME.handle(),
+                512,
+                128,
+                10,
+                crate::deliver_to_tsfn(log_tsfn),
+            ));
 
             let metrics = Arc::new(ServerMetrics::default());
             let server_opts: serde_json::Value =

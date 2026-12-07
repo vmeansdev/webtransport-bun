@@ -519,18 +519,36 @@ fn send_startup_result(
     }
 }
 
-/// Spawn a background task that batches events from a channel and delivers
-/// them to a ThreadsafeFunction in groups (max_batch items or every flush_ms).
-pub(crate) fn spawn_event_batcher<T: Send + 'static>(
+/// Delivery for [`spawn_event_batcher`]: hand each batch to a JS callback.
+pub(crate) fn deliver_to_tsfn<T: 'static>(
     tsfn: napi::threadsafe_function::ThreadsafeFunction<
         Vec<T>,
         napi::threadsafe_function::ErrorStrategy::Fatal,
     >,
+) -> impl FnMut(Vec<T>) + Send + 'static {
+    move |batch| {
+        let status = tsfn.call(
+            batch,
+            napi::threadsafe_function::ThreadsafeFunctionCallMode::NonBlocking,
+        );
+        report_tsfn_status("event batch", status);
+    }
+}
+
+/// Spawn a task on `runtime` that reads events from a channel of `capacity`
+/// slots and delivers them in groups (max_batch items or every flush_ms).
+///
+/// The task, and with it `deliver` and whatever it owns, ends once every
+/// sender is gone and the queue is flushed.
+pub(crate) fn spawn_event_batcher<T: Send + 'static>(
+    runtime: &tokio::runtime::Handle,
+    capacity: usize,
     max_batch: usize,
     flush_ms: u64,
+    mut deliver: impl FnMut(Vec<T>) + Send + 'static,
 ) -> tokio::sync::mpsc::Sender<T> {
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<T>(512);
-    RUNTIME.spawn(async move {
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<T>(capacity);
+    runtime.spawn(async move {
         let mut batch = Vec::with_capacity(max_batch);
         loop {
             if batch.is_empty() {
@@ -539,8 +557,8 @@ pub(crate) fn spawn_event_batcher<T: Send + 'static>(
                     None => break,
                 }
             }
-            let deadline = tokio::time::Instant::now()
-                + tokio::time::Duration::from_millis(flush_ms);
+            let deadline =
+                tokio::time::Instant::now() + tokio::time::Duration::from_millis(flush_ms);
             loop {
                 if batch.len() >= max_batch {
                     break;
@@ -550,11 +568,7 @@ pub(crate) fn spawn_event_batcher<T: Send + 'static>(
                         match event {
                             Some(e) => batch.push(e),
                             None => {
-                                let status = tsfn.call(
-                                    std::mem::take(&mut batch),
-                                    napi::threadsafe_function::ThreadsafeFunctionCallMode::NonBlocking,
-                                );
-                                report_tsfn_status("event batch", status);
+                                deliver(std::mem::take(&mut batch));
                                 return;
                             }
                         }
@@ -563,23 +577,93 @@ pub(crate) fn spawn_event_batcher<T: Send + 'static>(
                 }
             }
             if !batch.is_empty() {
-                let status = tsfn.call(
-                    std::mem::take(&mut batch),
-                    napi::threadsafe_function::ThreadsafeFunctionCallMode::NonBlocking,
-                );
-                report_tsfn_status("event batch", status);
+                deliver(std::mem::take(&mut batch));
                 batch = Vec::with_capacity(max_batch);
             }
         }
         if !batch.is_empty() {
-            let status = tsfn.call(
-                batch,
-                napi::threadsafe_function::ThreadsafeFunctionCallMode::NonBlocking,
-            );
-            report_tsfn_status("event batch", status);
+            deliver(batch);
         }
     });
     tx
+}
+
+#[cfg(test)]
+mod event_batcher_tests {
+    use super::spawn_event_batcher;
+    use std::sync::{Arc, Mutex};
+
+    type Delivered = Arc<Mutex<Vec<Vec<u32>>>>;
+
+    /// A delivery that records batches and signals when the batcher drops it.
+    fn recorder() -> (
+        Delivered,
+        tokio::sync::oneshot::Receiver<()>,
+        impl FnMut(Vec<u32>) + Send + 'static,
+    ) {
+        let delivered: Delivered = Arc::default();
+        let (dropped_tx, dropped_rx) = tokio::sync::oneshot::channel::<()>();
+        let sink = Arc::clone(&delivered);
+        let deliver = move |batch: Vec<u32>| {
+            let _held_until_the_task_ends = &dropped_tx;
+            sink.lock().unwrap().push(batch);
+        };
+        (delivered, dropped_rx, deliver)
+    }
+
+    #[tokio::test]
+    async fn the_task_flushes_what_is_queued_and_ends_when_every_sender_drops() {
+        let (delivered, dropped, deliver) = recorder();
+        let tx = spawn_event_batcher(&tokio::runtime::Handle::current(), 8, 2, 10_000, deliver);
+        let second = tx.clone();
+        for n in 1..=5 {
+            tx.try_send(n).unwrap();
+        }
+        drop(tx);
+        drop(second);
+        // The flush interval is far away: only the senders dropping can end it.
+        tokio::time::timeout(std::time::Duration::from_secs(2), dropped)
+            .await
+            .expect("the batcher ended and released its delivery")
+            .unwrap_err();
+        let batches = delivered.lock().unwrap().clone();
+        assert!(
+            batches.iter().all(|b| !b.is_empty() && b.len() <= 2),
+            "{batches:?}"
+        );
+        assert_eq!(batches.concat(), vec![1, 2, 3, 4, 5]);
+    }
+
+    #[tokio::test]
+    async fn a_partial_batch_is_delivered_at_the_flush_interval() {
+        let (delivered, _dropped, deliver) = recorder();
+        let tx = spawn_event_batcher(&tokio::runtime::Handle::current(), 8, 32, 10, deliver);
+        tx.try_send(7).unwrap();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        while delivered.lock().unwrap().is_empty() {
+            assert!(tokio::time::Instant::now() < deadline, "no flush");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(delivered.lock().unwrap().concat(), vec![7]);
+        drop(tx);
+    }
+
+    #[test]
+    fn the_channel_holds_exactly_its_capacity() {
+        let (_delivered, _dropped, deliver) = recorder();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        // Spawned on a runtime nobody drives, so nothing is drained.
+        let tx = spawn_event_batcher(rt.handle(), 3, 32, 10, deliver);
+        for n in 0..3 {
+            tx.try_send(n).unwrap();
+        }
+        assert!(tx.try_send(3).is_err());
+        drop(tx);
+        drop(rt);
+    }
 }
 
 // ---------------------------------------------------------------------------
