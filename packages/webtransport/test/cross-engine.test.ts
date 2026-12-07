@@ -329,11 +329,18 @@ type CrossCase = {
 	 * A documented divergence: the PARITY_MATRIX row that records it and the
 	 * value each server engine produces.
 	 */
-	documented?: { row: string; byServer: Record<Engine, unknown> };
+	documented?: {
+		row: string;
+		byServer?: Record<Engine, unknown>;
+		byPair?: Record<string, unknown>;
+	};
 };
 
 const SESSION_CLOSED = {
 	error: { code: "E_SESSION_CLOSED", source: "session", streamErrorCode: null },
+};
+const STOP_SENDING_0 = {
+	error: { code: "E_STOP_SENDING", source: "stream", streamErrorCode: 0 },
 };
 
 const cases: CrossCase[] = [
@@ -441,6 +448,48 @@ const cases: CrossCase[] = [
 			}),
 	},
 	{
+		name: "a client open beyond the server's stream cap: refused at open only where the server grants WebTransport stream credit and the client honours it",
+		documented: {
+			row: 'docs/PARITY_MATRIX.md, "WebTransport stream credit (`WT_MAX_STREAMS`)"',
+			byPair: {
+				"native client → native server": {
+					open: "opened",
+					write: STOP_SENDING_0,
+				},
+				"native client → wasm server": {
+					open: "opened",
+					write: STOP_SENDING_0,
+				},
+				"wasm client → native server": {
+					open: "opened",
+					write: STOP_SENDING_0,
+				},
+				"wasm client → wasm server": { open: "E_LIMIT_EXCEEDED" },
+			},
+		},
+		run: (pair) =>
+			withPair(
+				pair,
+				{ limits: { maxStreamsPerSessionBidi: 1 } },
+				async (rig) => {
+					const { client } = await streamPair(rig);
+					const second = await outcome(() =>
+						withTimeout(
+							client.createBidirectionalStream(),
+							WAIT_MS,
+							"second open",
+						),
+					);
+					if ("error" in second) return { open: second.error.code };
+					const stream = second.ok as { writable: WritableStream<Uint8Array> };
+					return {
+						open: "opened",
+						write: await writeUntilRefused(stream.writable.getWriter()),
+					};
+				},
+			),
+	},
+	{
 		name: "server.close() closes the client's session",
 		documented: {
 			row: 'docs/PARITY_MATRIX.md, "Close code/reason on `server.close()`"',
@@ -525,7 +574,8 @@ describe.skipIf(!wasmAvailable)("cross-engine pairs (client-observed)", () => {
 			const want: Record<string, unknown> = {};
 			for (const pair of PAIRS) {
 				want[label(pair)] = c.documented
-					? c.documented.byServer[pair.server]
+					? (c.documented.byPair?.[label(pair)] ??
+						c.documented.byServer?.[pair.server])
 					: c.expected;
 			}
 			if (c.name.startsWith("datagrams")) {

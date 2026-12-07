@@ -204,6 +204,12 @@ export type LimitsOptions = {
    * wave deeper than the cap has its overflow answered CONNECTION_REFUSED —
    * transient, retry with jittered backoff. */
   maxHandshakesInFlight: number;
+  // A stream open with no stream available (this cap reached, or no stream
+  // credit from the peer) rejects at once with E_LIMIT_EXCEEDED. With
+  // `waitUntilAvailable: true` it waits for a stream instead, at most
+  // backpressureTimeoutMs (then E_BACKPRESSURE_TIMEOUT), and rejects with
+  // E_SESSION_CLOSED if the session ends first. Same on both engines, client
+  // and server.
   /** Max bidi streams per session. At limit, createBidirectionalStream rejects with E_LIMIT_EXCEEDED. */
   maxStreamsPerSessionBidi: number;
   /** Max uni streams per session. At limit, createUnidirectionalStream rejects with E_LIMIT_EXCEEDED. */

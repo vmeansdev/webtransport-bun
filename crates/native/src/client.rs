@@ -1670,7 +1670,7 @@ impl ClientSessionHandle {
                         // The slot is held from here; a failed open gives it back.
                         let slot =
                             crate::client_stream::StreamGuard::client(Arc::clone(&cm_bi), true);
-                        let r = match conn_bi.open_bi().await {
+                        let r = match crate::client_stream::open_with_credit(conn_bi.open_bi()) {
                             Ok(opening) => match opening.await {
                                 Ok((send, recv)) => {
                                     let guard = slot;
@@ -1689,7 +1689,7 @@ impl ClientSessionHandle {
                                 }
                                 Err(e) => Err(stream_opening_error_message(&e)),
                             },
-                            Err(e) => Err(connection_error_message(&e)),
+                            Err(message) => Err(message),
                         };
                         if resp_tx.send(r).is_err() {
                             crate::report_channel_failure("client open_bidi response");
@@ -1716,7 +1716,7 @@ impl ClientSessionHandle {
                         // The slot is held from here; a failed open gives it back.
                         let slot =
                             crate::client_stream::StreamGuard::client(Arc::clone(&cm_uni), false);
-                        let r = match conn_uni.open_uni().await {
+                        let r = match crate::client_stream::open_with_credit(conn_uni.open_uni()) {
                             Ok(opening) => match opening.await {
                                 Ok(send) => {
                                     let mut guard = slot;
@@ -1737,7 +1737,7 @@ impl ClientSessionHandle {
                                 }
                                 Err(e) => Err(stream_opening_error_message(&e)),
                             },
-                            Err(e) => Err(connection_error_message(&e)),
+                            Err(message) => Err(message),
                         };
                         if resp_tx.send(r).is_err() {
                             crate::report_channel_failure("client open_uni response");

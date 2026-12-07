@@ -4,10 +4,7 @@
 //! It owns a dedicated Tokio runtime thread and communicates
 //! with JS via bounded channels + ThreadsafeFunction.
 
-use crate::error::{
-    connection_error_message, from_upstream_error as wt_from_upstream_error,
-    stream_opening_error_message,
-};
+use crate::error::stream_opening_error_message;
 use napi_derive::napi;
 
 /// Route this dylib's Rust allocations through mimalloc. The macOS system
@@ -1778,7 +1775,7 @@ pub(crate) fn spawn_wtransport_server(
                                                         true,
                                                         stream_capacity_notify_create_bi.clone(),
                                                     );
-                                                    let r = match conn_create_bi.open_bi().await {
+                                                    let r = match crate::client_stream::open_with_credit(conn_create_bi.open_bi()) {
                                                         Ok(opening) => match opening.await {
                                                             Ok((send, recv)) => {
                                                                 let stream_queued = Arc::new(AtomicU64::new(0));
@@ -1805,9 +1802,7 @@ pub(crate) fn spawn_wtransport_server(
                                                                 Err(stream_opening_error_message(&e))
                                                             }
                                                         },
-                                                        Err(e) => {
-                                                            Err(connection_error_message(&e))
-                                                        }
+                                                        Err(message) => Err(message),
                                                     };
                                                     if resp_tx.send(r).is_err() {
                                                         report_channel_failure("create_bidi response");
@@ -1842,7 +1837,7 @@ pub(crate) fn spawn_wtransport_server(
                                                         false,
                                                         stream_capacity_notify_create_uni.clone(),
                                                     );
-                                                    match conn_create_uni.open_uni().await {
+                                                    match crate::client_stream::open_with_credit(conn_create_uni.open_uni()) {
                                                         Ok(opening) => {
                                                             match opening.await {
                                                                 Ok(send) => {
@@ -1879,9 +1874,9 @@ pub(crate) fn spawn_wtransport_server(
                                                                 }
                                                             }
                                                         }
-                                                        Err(e) => {
+                                                        Err(message) => {
                                                             if resp_tx
-                                                                .send(Err(connection_error_message(&e)))
+                                                                .send(Err(message))
                                                                 .is_err()
                                                             {
                                                                 report_channel_failure("create_uni response");

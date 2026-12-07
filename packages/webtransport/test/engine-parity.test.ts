@@ -1530,7 +1530,246 @@ function datagramBudgetCases(): ParityCase[] {
 	];
 }
 
+type StreamOpener = {
+	createBidirectionalStream(options?: {
+		waitUntilAvailable?: boolean;
+	}): Promise<unknown>;
+	createUnidirectionalStream(options?: {
+		waitUntilAvailable?: boolean;
+	}): Promise<unknown>;
+	close(): void;
+};
+
+/**
+ * A root server and a W3C client of `engine` with their own `limits` (the
+ * `/portable` server takes no uni cap). `session` is the server's end.
+ */
+async function rootPair(
+	engine: Engine,
+	serverLimits: Record<string, number>,
+	clientLimits: Record<string, number>,
+) {
+	const accepted: StreamOpener[] = [];
+	const cleanup: (() => unknown)[] = [];
+	let client: ClientTransport;
+	if (engine === "native") {
+		const server = createNativeRootServer({
+			host: "127.0.0.1",
+			port: 0,
+			tls: nativeTls,
+			limits: serverLimits,
+			onSession: (session) => {
+				accepted.push(session);
+			},
+		});
+		cleanup.push(() => server.close());
+		client = new WebTransport(`https://127.0.0.1:${server.address.port}`, {
+			tls: { insecureSkipVerify: true },
+			limits: clientLimits,
+		});
+	} else {
+		if (!wasmModule) throw new Error("wasm pkg unavailable");
+		const relay = new InMemoryRelay();
+		const serverAddr = { address: "127.0.0.1", port: nextPort(37000, 2000) };
+		const server = await createWasmRootServer({
+			host: serverAddr.address,
+			port: serverAddr.port,
+			tls: { allowSelfSigned: true },
+			limits: serverLimits,
+			wasm: wasmModule,
+			bind: async () => relay.endpoint(serverAddr),
+			onSession: (session) => {
+				accepted.push(session);
+			},
+		});
+		cleanup.push(() => server.close());
+		const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
+		const { session, manager } = await withTimeout(
+			connectWasm(
+				wasmModule,
+				relay.endpoint(addr),
+				"localhost",
+				`${addr.address}:${addr.port}`,
+				`${serverAddr.address}:${serverAddr.port}`,
+				{ certHashBase64: server.certHashBase64, limits: clientLimits },
+			),
+			WAIT_MS,
+			"wasm client connect",
+		);
+		cleanup.unshift(() => manager.close());
+		client = new WasmWebTransport(session);
+	}
+	cleanup.unshift(() => client.close());
+	const close = async () => {
+		for (const fn of cleanup)
+			await withTimeout(Promise.resolve(fn()), WAIT_MS, "pair close");
+	};
+	try {
+		await withTimeout(client.ready, WAIT_MS, `${engine} client ready`);
+		const deadline = Date.now() + WAIT_MS;
+		while (accepted.length === 0) {
+			if (Date.now() > deadline)
+				throw new Error(`${engine}: no server session`);
+			await sleep(5);
+		}
+	} catch (error) {
+		await close();
+		throw error;
+	}
+	return { client, session: accepted[0] as StreamOpener, close };
+}
+
+type CreditSide = "client" | "server";
+type CreditKind = "bidi" | "uni";
+type CreditMode = "no wait" | "wait" | "wait, then the opener closes";
+
+const CREDIT_TIMEOUT_MS = 500;
+/** Opens tried before the peer's credit must have run out (native: cap + 16 QUIC headroom). */
+const MAX_CREDIT_OPENS = 40;
+
+/**
+ * Open streams of `kind` from `side` until one is refused, the opener's own
+ * cap (`local`) or the peer's stream credit (`peer`) being 1, and report
+ * how the refused open ends under `mode`. Every open is bounded: an open
+ * that neither settles nor times out reads "pending".
+ */
+async function openWithoutCredit(
+	engine: Engine,
+	side: CreditSide,
+	limit: "local" | "peer",
+	kind: CreditKind,
+	mode: CreditMode,
+) {
+	const cap =
+		kind === "bidi" ? "maxStreamsPerSessionBidi" : "maxStreamsPerSessionUni";
+	const opener: Record<string, number> = {
+		backpressureTimeoutMs: CREDIT_TIMEOUT_MS,
+	};
+	const peer: Record<string, number> = {};
+	(limit === "local" ? opener : peer)[cap] = 1;
+	const pair = await rootPair(
+		engine,
+		side === "server" ? opener : peer,
+		side === "client" ? opener : peer,
+	);
+	try {
+		const from: StreamOpener = side === "client" ? pair.client : pair.session;
+		const wait = mode !== "no wait";
+		const open = () =>
+			kind === "bidi"
+				? from.createBidirectionalStream({ waitUntilAvailable: wait })
+				: from.createUnidirectionalStream({ waitUntilAvailable: wait });
+		let opened = 0;
+		for (;;) {
+			const started = performance.now();
+			const attempt = open();
+			attempt.catch(() => {});
+			if (mode === "wait, then the opener closes") {
+				const first = await settledWithin(attempt, 100);
+				if (first === "pending") {
+					// The opener's own close: a peer's close resets the peer's
+					// streams first, which may hand the waiting open a slot.
+					from.close();
+					const ended = await streamOutcome(() =>
+						withTimeout(attempt, WAIT_MS, "open after close"),
+					);
+					return { openedBeforeRefusal: opened > 0, ended };
+				}
+			}
+			const result = await streamOutcome(() =>
+				withTimeout(attempt, CREDIT_TIMEOUT_MS + WAIT_MS, "stream open"),
+			);
+			const ms = performance.now() - started;
+			if ("ok" in result) {
+				opened++;
+				if (opened > MAX_CREDIT_OPENS) return { neverRefused: opened };
+				continue;
+			}
+			return {
+				openedBeforeRefusal: opened > 0,
+				refused: result,
+				settled:
+					mode === "no wait"
+						? ms < 250
+							? "at once"
+							: `after ${Math.round(ms)} ms`
+						: ms >= CREDIT_TIMEOUT_MS - 20 && ms < CREDIT_TIMEOUT_MS + 1500
+							? "after backpressureTimeoutMs"
+							: `after ${Math.round(ms)} ms`,
+			};
+		}
+	} finally {
+		await pair.close();
+	}
+}
+
+const refusedWith = (code: string) => ({
+	error: { code, source: "session", streamErrorCode: null },
+});
+
+/**
+ * The W3C rule for a stream open with no stream available, whether the
+ * opener's own per-session cap is reached or the peer gave no stream credit:
+ * without `waitUntilAvailable` it rejects at once with E_LIMIT_EXCEEDED; with
+ * it, it waits at most backpressureTimeoutMs (E_BACKPRESSURE_TIMEOUT) and
+ * ends with E_SESSION_CLOSED when the session closes first. A client's peer
+ * credit runs out only against a wasm server (native servers grant no
+ * WebTransport stream credit and refuse an over-cap stream after it opens),
+ * so that cell is pinned per pair in `cross-engine.test.ts`.
+ */
+function streamCreditCases(): ParityCase[] {
+	const out: ParityCase[] = [];
+	const cells: [CreditSide, "local" | "peer"][] = [
+		["client", "local"],
+		["server", "local"],
+		["server", "peer"],
+	];
+	for (const [side, limit] of cells) {
+		for (const kind of ["bidi", "uni"] as const) {
+			const what = `${side} ${kind} open ${limit === "local" ? "at its own cap" : "without peer stream credit"}`;
+			out.push(
+				{
+					name: `${what}: rejects at once with E_LIMIT_EXCEEDED`,
+					expected: {
+						openedBeforeRefusal: true,
+						refused: refusedWith("E_LIMIT_EXCEEDED"),
+						settled: "at once",
+					},
+					run: (engine) =>
+						openWithoutCredit(engine, side, limit, kind, "no wait"),
+				},
+				{
+					name: `${what}: waitUntilAvailable waits backpressureTimeoutMs, then E_BACKPRESSURE_TIMEOUT`,
+					expected: {
+						openedBeforeRefusal: true,
+						refused: refusedWith("E_BACKPRESSURE_TIMEOUT"),
+						settled: "after backpressureTimeoutMs",
+					},
+					run: (engine) => openWithoutCredit(engine, side, limit, kind, "wait"),
+				},
+				{
+					name: `${what}: closing the session ends a waiting open with E_SESSION_CLOSED`,
+					expected: {
+						openedBeforeRefusal: true,
+						ended: refusedWith("E_SESSION_CLOSED"),
+					},
+					run: (engine) =>
+						openWithoutCredit(
+							engine,
+							side,
+							limit,
+							kind,
+							"wait, then the opener closes",
+						),
+				},
+			);
+		}
+	}
+	return out;
+}
+
 const cases: ParityCase[] = [
+	...streamCreditCases(),
 	{
 		name: "a facade wrapping a session refuses connect-time options and reports the session's own congestion control",
 		run: (engine) =>

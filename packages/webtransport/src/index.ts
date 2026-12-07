@@ -445,8 +445,10 @@ async function openStreamWithWait<T>(
 	if (!waitUntilAvailable) {
 		return openFn();
 	}
-	const waitForCapacityWithFallback =
-		waitForCapacity ?? createPollingCapacityWaiter(isClosed);
+	const waitForSlot = waitForCapacity ?? createPollingCapacityWaiter(isClosed);
+	// A local slot has a wakeup; the peer's stream credit has none, so a
+	// refusal for lack of it is retried with backoff.
+	const waitForPeerCredit = createPollingCapacityWaiter(isClosed);
 	const deadline = createMonotonicDeadline(backpressureTimeoutMs);
 	const timeoutMs = deadline.timeoutMs;
 	while (true) {
@@ -466,8 +468,11 @@ async function openStreamWithWait<T>(
 				);
 			}
 			const remaining = deadline.remainingMs();
+			const wait = isPeerStreamCreditRefusal(err)
+				? waitForPeerCredit
+				: waitForSlot;
 			await withDeadline(
-				waitForCapacityWithFallback(Math.max(1, remaining)),
+				wait(Math.max(1, remaining)),
 				Math.max(1, remaining),
 				{
 					timeoutMessage: `E_BACKPRESSURE_TIMEOUT: waitUntilAvailable timed out after ${timeoutMs}ms`,
@@ -475,6 +480,14 @@ async function openStreamWithWait<T>(
 			);
 		}
 	}
+}
+
+/** Detail of the addon's refusal of an open the peer gave no stream credit for. */
+const PEER_STREAM_CREDIT_DETAIL = "no stream credit from the peer";
+
+function isPeerStreamCreditRefusal(err: unknown): boolean {
+	const message = err instanceof Error ? err.message : String(err);
+	return message.includes(PEER_STREAM_CREDIT_DETAIL);
 }
 
 function createPollingCapacityWaiter(

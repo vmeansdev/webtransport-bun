@@ -1115,6 +1115,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native stream open with no stream credit from the peer rejects at once
+  with `E_LIMIT_EXCEEDED`, as wasm and the W3C draft do. It waited for the
+  credit with no bound and held every later open of the session behind it,
+  `waitUntilAvailable` included, which waited past `backpressureTimeoutMs`.
+  With `waitUntilAvailable: true` the open now retries until
+  `backpressureTimeoutMs` (`E_BACKPRESSURE_TIMEOUT`) or the session's end
+  (`E_SESSION_CLOSED`), on both engines and from both sides.
+
 - Contributor builds: `bun run build:native` and `crates/wasm/build-wasm.sh`
   always recompile the addon and wasm crates. With a cargo target dir shared
   between checkouts (`build.target-dir`), cargo counted a checkout whose

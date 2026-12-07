@@ -249,6 +249,19 @@ pub fn stream_opening_error_message(err: &wtransport::error::StreamOpeningError)
     WtError::with_code(code, err.to_string()).napi_message()
 }
 
+/// Detail of the refusal of a stream open the peer has given no QUIC stream
+/// credit for. JS reads it to wait for the peer rather than for a local slot.
+pub const PEER_STREAM_CREDIT_DETAIL: &str = "no stream credit from the peer";
+
+/// Wire message for a stream open refused for lack of peer stream credit.
+pub fn peer_stream_credit_message() -> String {
+    WtError::with_code(
+        WtCode::ELimitExceeded,
+        PEER_STREAM_CREDIT_DETAIL.to_string(),
+    )
+    .napi_message()
+}
+
 /// True when a mapped message reports the session having ended (closed
 /// locally, by the peer, or idled out) rather than a failure of the call.
 pub fn is_session_end_message(message: &str) -> bool {

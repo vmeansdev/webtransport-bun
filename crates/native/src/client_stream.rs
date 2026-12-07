@@ -238,6 +238,24 @@ pub(crate) fn refuse_peer_bidi((mut send, recv): (wtransport::SendStream, wtrans
     recv.stop(0);
 }
 
+/// Begin opening a stream only if the peer's QUIC stream credit allows it
+/// now; otherwise refuse with `E_LIMIT_EXCEEDED` instead of waiting (W3C: an
+/// open without `waitUntilAvailable` rejects when no stream is available, and
+/// a waiting open is bounded by its caller). The first await of wtransport's
+/// `open_bi`/`open_uni` is quinn's credit check, which decides on its first
+/// poll and is cancel-safe, so a refused attempt opens nothing.
+pub(crate) fn open_with_credit<T>(
+    open: impl std::future::Future<Output = std::result::Result<T, wtransport::error::ConnectionError>>,
+) -> std::result::Result<T, String> {
+    use std::task::{Context, Poll, Waker};
+    let mut open = std::pin::pin!(open);
+    match open.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(Ok(opening)) => Ok(opening),
+        Poll::Ready(Err(e)) => Err(crate::error::connection_error_message(&e)),
+        Poll::Pending => Err(crate::error::peer_stream_credit_message()),
+    }
+}
+
 /// The stream slot itself: released once, when the last [`StreamGuard`]
 /// sharing it drops.
 struct SlotRelease {
@@ -4635,15 +4653,22 @@ mod tests {
     }
 
     async fn loopback_pair() -> Loopback {
+        loopback_pair_with(None).await
+    }
+
+    /// A loopback pair whose server advertises `server_transport` (QUIC
+    /// defaults when `None`).
+    async fn loopback_pair_with(
+        server_transport: Option<wtransport::config::QuicTransportConfig>,
+    ) -> Loopback {
         use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
         let identity = Identity::self_signed(["localhost", "127.0.0.1"]).expect("identity");
-        let server_endpoint = Endpoint::server(
-            ServerConfig::builder()
-                .with_bind_default(0)
-                .with_identity(identity)
-                .build(),
-        )
-        .expect("server endpoint");
+        let builder = ServerConfig::builder().with_bind_default(0);
+        let config = match server_transport {
+            Some(transport) => builder.with_custom_transport(identity, transport).build(),
+            None => builder.with_identity(identity).build(),
+        };
+        let server_endpoint = Endpoint::server(config).expect("server endpoint");
         let port = server_endpoint.local_addr().expect("addr").port();
         let accept = tokio::spawn(async move {
             let request = server_endpoint.accept().await.await.expect("incoming");
@@ -4671,6 +4696,82 @@ mod tests {
             _client_endpoint: client_endpoint,
             _server_endpoint: server_endpoint,
         }
+    }
+
+    fn credit_limited_transport(bidi: u32, uni: u32) -> wtransport::config::QuicTransportConfig {
+        let mut transport = wtransport::config::QuicTransportConfig::default();
+        transport.max_concurrent_bidi_streams(bidi.into());
+        transport.max_concurrent_uni_streams(uni.into());
+        transport
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_open_without_peer_bidi_credit_is_refused_at_once_and_succeeds_once_credit_returns()
+    {
+        // The session's CONNECT request takes one of the two.
+        let lb = loopback_pair_with(Some(credit_limited_transport(2, 8))).await;
+        let opening = open_with_credit(lb.client.open_bi()).expect("first stream has credit");
+        let (mut send, _recv) = opening.await.expect("bi");
+        assert_eq!(
+            open_with_credit(lb.client.open_bi()).err().as_deref(),
+            Some("E_LIMIT_EXCEEDED: no stream credit from the peer"),
+        );
+
+        send.finish().await.expect("finish");
+        let (mut peer_send, mut peer_recv) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), lb.server.accept_bi())
+                .await
+                .expect("accept in time")
+                .expect("accept");
+        let mut buf = [0u8; 16];
+        while tokio::time::timeout(std::time::Duration::from_secs(5), peer_recv.read(&mut buf))
+            .await
+            .expect("read in time")
+            .expect("read")
+            .is_some()
+        {}
+        peer_send.finish().await.expect("peer finish");
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match open_with_credit(lb.client.open_bi()) {
+                Ok(_) => break,
+                Err(message) => {
+                    assert_eq!(message, "E_LIMIT_EXCEEDED: no stream credit from the peer");
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "credit never returned"
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                }
+            }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_open_without_peer_uni_credit_is_refused_at_once() {
+        // HTTP/3 takes some of the peer's uni credit for its own streams.
+        let lb = loopback_pair_with(Some(credit_limited_transport(8, 6))).await;
+        let mut held = Vec::new();
+        let refusal = loop {
+            match open_with_credit(lb.client.open_uni()) {
+                Ok(opening) => held.push(opening.await.expect("uni")),
+                Err(message) => break message,
+            }
+            assert!(held.len() <= 6, "more uni streams than the peer's credit");
+        };
+        assert_eq!(refusal, "E_LIMIT_EXCEEDED: no stream credit from the peer");
+        assert!(!held.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_open_on_a_closed_connection_reports_the_session_end() {
+        let lb = loopback_pair().await;
+        lb.client.close(0u32.into(), b"");
+        let message = open_with_credit(lb.client.open_bi())
+            .err()
+            .expect("refused");
+        assert!(message.starts_with("E_SESSION_CLOSED"), "{message}");
     }
 
     async fn open_uni_handle(lb: &Loopback, budget: &StreamBudget) -> Arc<ClientUniSendHandle> {
