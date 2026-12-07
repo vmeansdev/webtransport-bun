@@ -208,6 +208,9 @@ export type LimitsOptions = {
   maxStreamsPerSessionBidi: number;
   /** Max uni streams per session. At limit, createUnidirectionalStream rejects with E_LIMIT_EXCEEDED. */
   maxStreamsPerSessionUni: number;
+  // Both stream caps count every stream of the session, the ones the peer
+  // opened and its own, per WebTransport session on both engines, also when
+  // several wasm sessions share one QUIC connection (wtMaxSessions > 1).
   /** Max streams across all sessions. At limit, new streams (accept or create) are rejected. */
   maxStreamsGlobal: number;
 

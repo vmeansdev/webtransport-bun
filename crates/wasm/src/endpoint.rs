@@ -3679,7 +3679,7 @@ impl WtEndpoint {
                                 }
                                 let reservation = match self.governor.reserve_stream(
                                     conn_id,
-                                    handle,
+                                    session_id,
                                     stream_kind,
                                 ) {
                                     Ok(reservation) => reservation,
@@ -4755,7 +4755,10 @@ impl WtEndpoint {
         // Reserve the application-visible capacity before opening the QUIC
         // stream. A rejected limit+1 open must not leave an untracked QUIC
         // stream (and its already-written WT header) alive behind the facade.
-        let reservation = match self.governor.reserve_stream(conn_id, handle, stream_kind) {
+        let reservation = match self
+            .governor
+            .reserve_stream(conn_id, session_id, stream_kind)
+        {
             Ok(reservation) => reservation,
             Err(err) => {
                 self.set_last_error(err);

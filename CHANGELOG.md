@@ -372,6 +372,14 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   `metricsSnapshot().queuedBytes` is the session's own charge. A
   single-session connection (`wtMaxSessions: 1`, or one session open) behaves
   as before.
+- **Wasm `maxStreamsPerSessionBidi` and `maxStreamsPerSessionUni` count per
+  WebTransport session.** Up to 1.0.0-rc.5 the wasm engine counted them per
+  QUIC connection, so with `wtMaxSessions` above 1 a session holding its
+  streams made its siblings' streams be refused with code 0 and their opens
+  fail with `E_LIMIT_EXCEEDED`, even within the credit the engine had granted
+  them. Each session now has its own caps, as on native, counting the peer's
+  streams and its own against one cap per type; `maxStreamsGlobal` is
+  unchanged. A single-session connection behaves as before.
 - **An oversize wasm `sendDatagram` rejects with `E_QUEUE_FULL`.** Up to
   1.0.0-rc.5 `WasmSession.sendDatagram` (and so `WasmServerSession` and the
   `/portable` wasm session) rejected a payload longer than `maxDatagramSize`

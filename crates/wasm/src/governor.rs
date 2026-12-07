@@ -736,6 +736,7 @@ enum ReservationKind {
     },
     Stream {
         conn: u32,
+        session_id: u64,
         kind: StreamKind,
     },
     QueuedBytes {
@@ -752,8 +753,10 @@ struct GovernorInner {
     sessions_active: usize,
     handshakes_in_flight: usize,
     streams_active_global: usize,
-    streams_bidi_per_session: HashMap<u32, usize>,
-    streams_uni_per_session: HashMap<u32, usize>,
+    /// Keyed by (connection, WebTransport session id), like the byte budget:
+    /// each session has its own stream caps, as on native.
+    streams_bidi_per_session: HashMap<(u32, u64), usize>,
+    streams_uni_per_session: HashMap<(u32, u64), usize>,
     queued_bytes_global: usize,
     /// Keyed by (connection, WebTransport session id): like native, each
     /// session has its own `maxQueuedBytesPerSession`, so sibling sessions on
@@ -820,10 +823,13 @@ impl Governor {
         ))
     }
 
+    /// Admit one stream of WebTransport session `session_id` on `conn`,
+    /// whichever side opened it, against the session's cap for its type and
+    /// `maxStreamsGlobal`.
     pub fn reserve_stream(
         &self,
         conn: u32,
-        _stream: u32,
+        session_id: u64,
         kind: StreamKind,
     ) -> Result<Reservation, Cow<'static, str>> {
         let mut inner = self.inner.borrow_mut();
@@ -839,7 +845,7 @@ impl Governor {
             StreamKind::Bidi => &mut inner.streams_bidi_per_session,
             StreamKind::Uni => &mut inner.streams_uni_per_session,
         };
-        let per_session = map.get(&conn).copied().unwrap_or(0);
+        let per_session = map.get(&(conn, session_id)).copied().unwrap_or(0);
         if per_session >= per_session_limit {
             let name = match kind {
                 StreamKind::Bidi => "maxStreamsPerSessionBidi",
@@ -848,11 +854,15 @@ impl Governor {
             inner.count_limit_exceeded();
             return Err(format!("E_LIMIT_EXCEEDED: {name} reached").into());
         }
-        map.insert(conn, per_session + 1);
+        map.insert((conn, session_id), per_session + 1);
         inner.streams_active_global += 1;
         Ok(Reservation::new(
             self.inner.clone(),
-            ReservationKind::Stream { conn, kind },
+            ReservationKind::Stream {
+                conn,
+                session_id,
+                kind,
+            },
         ))
     }
 
@@ -1096,13 +1106,17 @@ impl GovernorInner {
                 let _ = conn;
                 self.sessions_active = self.sessions_active.saturating_sub(1);
             }
-            ReservationKind::Stream { conn, kind, .. } => {
+            ReservationKind::Stream {
+                conn,
+                session_id,
+                kind,
+            } => {
                 self.streams_active_global = self.streams_active_global.saturating_sub(1);
                 let map = match kind {
                     StreamKind::Bidi => &mut self.streams_bidi_per_session,
                     StreamKind::Uni => &mut self.streams_uni_per_session,
                 };
-                Self::decrement_map(map, *conn);
+                Self::decrement_map(map, (*conn, *session_id));
             }
             ReservationKind::QueuedBytes {
                 conn,
@@ -1127,7 +1141,7 @@ impl GovernorInner {
         }
     }
 
-    fn decrement_map(map: &mut HashMap<u32, usize>, key: u32) {
+    fn decrement_map(map: &mut HashMap<(u32, u64), usize>, key: (u32, u64)) {
         if let Some(value) = map.get_mut(&key) {
             if *value <= 1 {
                 map.remove(&key);
@@ -1515,10 +1529,10 @@ mod tests {
         );
 
         let stream = governor
-            .reserve_stream(1, 1, StreamKind::Bidi)
+            .reserve_stream(1, 0, StreamKind::Bidi)
             .expect("stream");
         assert!(
-            governor.reserve_stream(1, 2, StreamKind::Bidi).is_err(),
+            governor.reserve_stream(1, 0, StreamKind::Bidi).is_err(),
             "limit+1 stream must fail"
         );
 
@@ -1592,22 +1606,22 @@ mod tests {
         .expect("governor");
 
         let bidi = governor
-            .reserve_stream(7, 10, StreamKind::Bidi)
+            .reserve_stream(7, 0, StreamKind::Bidi)
             .expect("first bidi within limit");
         assert!(
-            governor.reserve_stream(7, 11, StreamKind::Bidi).is_err(),
+            governor.reserve_stream(7, 0, StreamKind::Bidi).is_err(),
             "second bidi on same session must trip maxStreamsPerSessionBidi"
         );
 
         let uni = governor
-            .reserve_stream(7, 12, StreamKind::Uni)
+            .reserve_stream(7, 0, StreamKind::Uni)
             .expect("first uni within limit");
         assert!(
-            governor.reserve_stream(7, 13, StreamKind::Uni).is_err(),
+            governor.reserve_stream(7, 0, StreamKind::Uni).is_err(),
             "second uni on same session must trip maxStreamsPerSessionUni"
         );
         assert!(
-            governor.reserve_stream(8, 14, StreamKind::Bidi).is_err(),
+            governor.reserve_stream(8, 0, StreamKind::Bidi).is_err(),
             "third concurrent stream must trip maxStreamsGlobal"
         );
 
@@ -1746,21 +1760,21 @@ mod tests {
 
             let streams = [
                 governor
-                    .reserve_stream(1, 1, StreamKind::Bidi)
+                    .reserve_stream(1, 0, StreamKind::Bidi)
                     .expect("bidi 1"),
                 governor
-                    .reserve_stream(1, 2, StreamKind::Bidi)
+                    .reserve_stream(1, 0, StreamKind::Bidi)
                     .expect("bidi 2 exact session limit"),
                 governor
-                    .reserve_stream(2, 3, StreamKind::Uni)
+                    .reserve_stream(2, 0, StreamKind::Uni)
                     .expect("uni 1"),
                 governor
-                    .reserve_stream(2, 4, StreamKind::Uni)
+                    .reserve_stream(2, 0, StreamKind::Uni)
                     .expect("uni 2 exact global limit"),
             ];
             assert_eq!(
                 governor
-                    .reserve_stream(1, 5, StreamKind::Bidi)
+                    .reserve_stream(1, 0, StreamKind::Bidi)
                     .err()
                     .expect("limit+1 error"),
                 "E_LIMIT_EXCEEDED: maxStreamsGlobal reached"
@@ -1769,15 +1783,15 @@ mod tests {
             drop(streams);
             let bidi = [
                 governor
-                    .reserve_stream(1, 6, StreamKind::Bidi)
+                    .reserve_stream(1, 0, StreamKind::Bidi)
                     .expect("bidi 1 after recovery"),
                 governor
-                    .reserve_stream(1, 7, StreamKind::Bidi)
+                    .reserve_stream(1, 0, StreamKind::Bidi)
                     .expect("bidi 2 exact per-session limit"),
             ];
             assert_eq!(
                 governor
-                    .reserve_stream(1, 8, StreamKind::Bidi)
+                    .reserve_stream(1, 0, StreamKind::Bidi)
                     .err()
                     .expect("limit+1 error"),
                 "E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached"
@@ -1786,15 +1800,15 @@ mod tests {
 
             let uni = [
                 governor
-                    .reserve_stream(1, 9, StreamKind::Uni)
+                    .reserve_stream(1, 0, StreamKind::Uni)
                     .expect("uni 1 after recovery"),
                 governor
-                    .reserve_stream(1, 10, StreamKind::Uni)
+                    .reserve_stream(1, 0, StreamKind::Uni)
                     .expect("uni 2 exact per-session limit"),
             ];
             assert_eq!(
                 governor
-                    .reserve_stream(1, 11, StreamKind::Uni)
+                    .reserve_stream(1, 0, StreamKind::Uni)
                     .err()
                     .expect("limit+1 error"),
                 "E_LIMIT_EXCEEDED: maxStreamsPerSessionUni reached"
@@ -1813,6 +1827,59 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn sessions_on_one_connection_have_their_own_stream_caps_under_the_global_one() {
+        let governor = Governor::new(WasmLimits {
+            max_streams_per_session_bidi: 2,
+            max_streams_per_session_uni: 1,
+            max_streams_global: 4,
+            ..WasmLimits::default()
+        })
+        .expect("governor");
+        let (conn, a, b) = (1, 0, 4);
+
+        let a_bidi = [
+            governor.reserve_stream(conn, a, StreamKind::Bidi).unwrap(),
+            governor.reserve_stream(conn, a, StreamKind::Bidi).unwrap(),
+        ];
+        assert_eq!(
+            governor
+                .reserve_stream(conn, a, StreamKind::Bidi)
+                .err()
+                .as_deref(),
+            Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
+        );
+        // Session B on the same connection is not held back by A's cap.
+        let b_uni = governor.reserve_stream(conn, b, StreamKind::Uni).unwrap();
+        assert_eq!(
+            governor
+                .reserve_stream(conn, b, StreamKind::Uni)
+                .err()
+                .as_deref(),
+            Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionUni reached")
+        );
+        let b_bidi = governor.reserve_stream(conn, b, StreamKind::Bidi).unwrap();
+        // Four streams are open: the global cap refuses even a session under
+        // its own caps.
+        assert_eq!(
+            governor
+                .reserve_stream(conn, b, StreamKind::Bidi)
+                .err()
+                .as_deref(),
+            Some("E_LIMIT_EXCEEDED: maxStreamsGlobal reached")
+        );
+
+        // A released stream gives its session the slot back.
+        let [a_first, a_second] = a_bidi;
+        drop(a_first);
+        let a_again = governor.reserve_stream(conn, a, StreamKind::Bidi).unwrap();
+        drop([a_again, a_second, b_bidi, b_uni]);
+        assert_eq!(governor.snapshot(conn, None).streams_active_global, 0);
+        assert_eq!(governor.snapshot(conn, None).limit_exceeded_count, 3);
+        assert!(governor.inner.borrow().streams_bidi_per_session.is_empty());
+        assert!(governor.inner.borrow().streams_uni_per_session.is_empty());
     }
 
     #[test]
@@ -2162,7 +2229,7 @@ mod tests {
 
         assert_eq!(
             governor
-                .reserve_stream(1, 1, StreamKind::Bidi)
+                .reserve_stream(1, 0, StreamKind::Bidi)
                 .err()
                 .as_deref(),
             Some("E_LIMIT_EXCEEDED: maxStreamsGlobal reached")
@@ -2181,13 +2248,13 @@ mod tests {
         .expect("zero per-session caps are valid");
         assert_eq!(
             per_session_only
-                .reserve_stream(1, 1, StreamKind::Bidi)
+                .reserve_stream(1, 0, StreamKind::Bidi)
                 .err()
                 .as_deref(),
             Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
         );
         assert!(per_session_only
-            .reserve_stream(1, 2, StreamKind::Uni)
+            .reserve_stream(1, 0, StreamKind::Uni)
             .is_ok());
         assert!(per_session_only
             .reserve_event_bytes(1, 0, Some(2), 1)
@@ -2616,10 +2683,10 @@ mod tests {
         assert_eq!(governor.available_event_bytes(1, 0, None), 6);
 
         let s1 = governor
-            .reserve_stream(1, 1, StreamKind::Bidi)
+            .reserve_stream(1, 0, StreamKind::Bidi)
             .expect("stream 1");
         let s2 = governor
-            .reserve_stream(1, 2, StreamKind::Bidi)
+            .reserve_stream(1, 0, StreamKind::Bidi)
             .expect("stream 2");
         drop(s1);
         // Dropping one of two streams exercises the >1 decrement path.

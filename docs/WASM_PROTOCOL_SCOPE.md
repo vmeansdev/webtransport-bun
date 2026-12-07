@@ -109,8 +109,9 @@ shaped by what browsers do rather than by one draft:
   initial SETTINGS limits apply from the start.
 - **Stream accounting is approximate where QUIC hides the facts.** A peer
   stream that ends before its session id is read cannot be attributed, so it
-  is counted as opened and released on every session of the connection; the
-  per-connection cap still bounds concurrency.
+  is counted as opened and released on every session of the connection. It
+  never holds a slot of the per-session caps; QUIC's limit on concurrent
+  streams per connection bounds how many such streams can be open.
 - **Not implemented:** a receive-side data window (the data grant is the
   maximum), `WT_*_BLOCKED` capsules from our side, and the draft-17 enabling
   rule. The data counter over-counts when we reset a

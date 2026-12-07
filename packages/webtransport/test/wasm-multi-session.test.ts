@@ -198,4 +198,79 @@ describe("wasm multi-session product surface", () => {
 			}
 		},
 	);
+
+	test.skipIf(!wasmAvailable)(
+		"each session on one connection has its own maxStreamsPerSessionBidi, as on native",
+		async () => {
+			const relay = new InMemoryRelay();
+			const serverSessions: WasmSession[] = [];
+			const server = createWasmServer(
+				wasm,
+				relay.endpoint({ address: "127.0.0.1", port: 4433 }),
+				(session) => serverSessions.push(session),
+				"127.0.0.1:4433",
+				"127.0.0.1:5544",
+				{ wtMaxSessions: 2, limits: { maxStreamsPerSessionBidi: 1 } },
+			);
+			const { session: primary, manager: clientMgr } = await connectWasm(
+				wasm,
+				relay.endpoint({ address: "127.0.0.1", port: 5544 }),
+				"localhost",
+				"127.0.0.1:5544",
+				"127.0.0.1:4433",
+			);
+			try {
+				await primary.ready;
+				const secondary = await clientMgr.openSession(primary.conn);
+				await secondary.ready;
+				const deadline = Date.now() + 3000;
+				while (serverSessions.length < 2 && Date.now() < deadline) {
+					await Bun.sleep(5);
+				}
+				expect(serverSessions.length).toBe(2);
+				const accepted = new Map<bigint, number>();
+				for (const session of serverSessions) {
+					session.onIncomingStream(() => {
+						accepted.set(
+							session.sessionId,
+							(accepted.get(session.sessionId) ?? 0) + 1,
+						);
+					});
+				}
+
+				// One stream on each session: the second session is not held
+				// back by the first session's open stream.
+				const stopped: number[] = [];
+				for (const session of [primary, secondary]) {
+					const stream = session.createBidirectionalStream();
+					stream.onStopped((code) => stopped.push(code));
+					stream.write(new Uint8Array([1]));
+				}
+				const acceptDeadline = Date.now() + 3000;
+				while (
+					(accepted.get(primary.sessionId) ?? 0) +
+						(accepted.get(secondary.sessionId) ?? 0) <
+						2 &&
+					stopped.length === 0 &&
+					Date.now() < acceptDeadline
+				) {
+					await Bun.sleep(5);
+				}
+				expect(stopped).toEqual([]);
+				expect(accepted.get(primary.sessionId)).toBe(1);
+				expect(accepted.get(secondary.sessionId)).toBe(1);
+				for (const session of serverSessions) {
+					expect(session.metricsSnapshot().streamsActive).toBe(1);
+				}
+
+				// The first session's own second stream is over its cap.
+				expect(() => primary.createBidirectionalStream()).toThrow(
+					/E_LIMIT_EXCEEDED/,
+				);
+			} finally {
+				clientMgr.close();
+				server.close();
+			}
+		},
+	);
 });

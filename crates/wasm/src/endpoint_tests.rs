@@ -475,7 +475,7 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
         .attach_connection(1, caddr, Instant::now());
     let held = endpoint
         .governor
-        .reserve_stream(1, 99, StreamKind::Bidi)
+        .reserve_stream(1, u64::from(session_sid), StreamKind::Bidi)
         .expect("fill exact stream limit");
     endpoint.stream_reservations.insert(99, held);
 
@@ -10386,4 +10386,70 @@ fn a_full_session_parks_its_own_streams_and_not_its_siblings() {
     assert!(relay_until(&mut server, &mut client, |s| data_for(s, 1) == 40));
     assert_eq!(server.governor.session_queued_bytes(sconn, first), 40);
     assert_eq!(server.governor.session_queued_bytes(sconn, second), 40);
+}
+
+#[test]
+fn a_session_at_its_stream_cap_refuses_its_own_streams_and_not_its_siblings() {
+    let (mut server, mut client, cid, _sconn, first, second) = establish_two_sessions(|_, _| {});
+    // Caps below the credit already granted, so the client opens past them
+    // and the server's own admission has to refuse.
+    server.governor = Governor::new(WasmLimits {
+        max_streams_per_session_bidi: 2,
+        max_streams_per_session_uni: 3,
+        max_streams_global: 3,
+        ..WasmLimits::default()
+    })
+    .unwrap();
+
+    let pump = |server: &mut WtEndpoint, client: &mut WtEndpoint, opens: &[u64]| {
+        let handles: Vec<u32> = opens
+            .iter()
+            .map(|&session| {
+                let s = client.open_stream(cid, session, true);
+                assert!(s > 0, "{:?}", client.take_last_error());
+                assert_eq!(client.stream_write(s as u32, b"x"), 1);
+                s as u32
+            })
+            .collect();
+        let (mut opened, mut refused) = (Vec::new(), Vec::new());
+        for _ in 0..200 {
+            let moved =
+                relay_client_to_server(client, server) | relay_server_to_client(server, client);
+            while let Some(ev) = server.poll_event() {
+                if let WtEvent::StreamOpened { session_id, .. } = ev {
+                    opened.push(session_id);
+                }
+            }
+            while let Some(ev) = client.poll_event() {
+                if let WtEvent::StreamStopped { stream, code, .. } = ev {
+                    assert!(handles.contains(&stream));
+                    refused.push(code);
+                }
+            }
+            if !moved {
+                let now = Instant::now();
+                server.handle_timeout(now);
+                client.handle_timeout(now);
+                if opened.len() + refused.len() == opens.len() {
+                    break;
+                }
+            }
+        }
+        (opened, refused)
+    };
+
+    // The first session reaches its own cap; its third stream is refused with
+    // code 0, as native refuses an over-cap stream.
+    let (opened, refused) = pump(&mut server, &mut client, &[first, first, first]);
+    assert_eq!(opened, vec![first, first]);
+    assert_eq!(refused, vec![0]);
+    assert_eq!(server.governor.snapshot(0, None).streams_active_global, 2);
+
+    // The sibling is not held back by the first session's cap, only by the
+    // global one: one more stream fits, the next does not.
+    let (opened, refused) = pump(&mut server, &mut client, &[second, second]);
+    assert_eq!(opened, vec![second]);
+    assert_eq!(refused, vec![0]);
+    assert_eq!(server.governor.snapshot(0, None).streams_active_global, 3);
+    assert_eq!(server.governor.snapshot(0, None).limit_exceeded_count, 2);
 }

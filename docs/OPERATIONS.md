@@ -32,6 +32,13 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   sibling sessions on the same QUIC connection keep receiving and sending.
   `maxQueuedBytesGlobal` bounds the sum over every session of the endpoint.
   Until 1.0.0 the budget was per QUIC connection and its sessions shared it.
+- **Stream caps are per session.** `maxStreamsPerSessionBidi` and
+  `maxStreamsPerSessionUni` count each WebTransport session's streams, the
+  peer's and its own, as on native: a session at its cap has its next peer
+  stream refused with code 0 and its next local open fail with
+  `E_LIMIT_EXCEEDED`, while sibling sessions on the same QUIC connection open
+  streams up to their own caps. `maxStreamsGlobal` bounds the sum. Until 1.0.0
+  the caps were counted per QUIC connection and its sessions shared them.
 - **`enable0Rtt`**: default false. Ticket stores are **per-endpoint** unless
   you set `shareProcess0RttTicketStore: true` (loopback / same-process resume
   only). Optional `ticketStore` (JS `TicketStoreHost`) hydrates opaque client
@@ -57,13 +64,13 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   connection when it sees any. The stream grant is a per-session window of
   `maxStreamsPerSessionBidi` / `maxStreamsPerSessionUni` (default 200 each),
   raised with a new capsule as the peer's streams finish. It is a grant, not
-  a guarantee: those two limits are still enforced per connection, across
-  all its sessions and our own streams, and a stream over that cap is reset
-  as before. Only a peer known to run flow control (one that has sent a
+  a guarantee: those two limits are still enforced on each session, counting
+  its own streams too, and a peer stream over them is refused with code 0 as
+  before. Only a peer known to run flow control (one that has sent a
   flow-control capsule, or a true multi-session peer) is held to the window;
   opening past it ends that session with `WT_FLOW_CONTROL_ERROR`. Chromium,
   Firefox and Safari on macOS 27 ignore the capsules and are limited by QUIC
-  and the per-connection cap alone. The data grant is the maximum value, so
+  and the per-session caps alone. The data grant is the maximum value, so
   the queued-byte budgets remain the real cap on memory. Capsules the peer sends are honoured per dimension
   (bidirectional streams, unidirectional streams, data): once the peer has
   sent a limit for one, opening past it fails with `E_LIMIT_EXCEEDED:
