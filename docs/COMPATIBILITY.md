@@ -82,6 +82,16 @@ falling back, if it cannot be loaded.
 The wasm backend (quinn-proto + rustls compiled to `wasm32-unknown-unknown`)
 has its own environment matrix, orthogonal to the prebuild table above.
 
+**Semver:** the names `/wasm` exports and the behavior documented for them are
+under semver, as the root entry point's are. The engine internals it also
+exports (the raw `WasmModule` ABI, the `WasmSession`/`WasmStream` constructors
+and their handle fields, `WasmTransportManager` beyond `close()`,
+`metricsSnapshot()` and `setLog()`, `unwrap()`, and the helpers listed in `docs/SPEC.md`,
+"Experimental surfaces") are `@experimental` and may change in a minor
+release. Separately, `docs/release-status.json` labels `/wasm` `candidate`
+until its release claims pass: that is a statement about release evidence, not
+permission to break documented names.
+
 **CI scope:** the multi-OS/bun matrix excludes every `wasm-*.test.ts` and
 `webtransport-like.test.ts` by design, so a missing `crates/wasm/pkg` cannot
 skip-green. The ubuntu `wasm` job runs every `wasm-*.test.ts` except

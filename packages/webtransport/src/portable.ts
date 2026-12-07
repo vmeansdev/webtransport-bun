@@ -19,6 +19,14 @@ import type {
 export type { BackendKind };
 
 /**
+ * An initialized wasm module, as `loadWasmModule()` or `loadWasmWebModule()`
+ * from `@webtransport-bun/webtransport/wasm` returns it. Opaque on purpose:
+ * its members are the engine's raw ABI, which is not part of this entry
+ * point's contract, so `/portable` only passes the object through.
+ */
+export type PortableWasmModule = object;
+
+/**
  * Stream-open options honoured by both backends. Wasm additionally supports
  * `sendOrder`/`sendGroup`; those are reachable through the wasm-specific API
  * rather than promised here, since the native server has no equivalent.
@@ -195,7 +203,7 @@ export type PortableCreateServerOptions = {
 	 * Wasm-only: pre-initialized wasm module. Defaults to loading
 	 * `wasm-dist/web`. Ignored on the native backend.
 	 */
-	wasmModule?: WasmModule;
+	wasmModule?: PortableWasmModule;
 	/**
 	 * Wasm-only: UDP bind seam. Defaults to Direct Sockets. Supply this to run
 	 * the wasm backend over another transport (Bun UDP, an in-memory relay).
@@ -321,7 +329,7 @@ async function createWasmPortableServer(
 		limits: opts.limits,
 		log: opts.log && ((event) => opts.log?.(wasmLogEventToPortable(event))),
 		debug: opts.debug,
-		...(opts.wasmModule ? { wasm: opts.wasmModule } : {}),
+		...(opts.wasmModule ? { wasm: opts.wasmModule as WasmModule } : {}),
 		...(opts.wasmBind ? { bind: opts.wasmBind } : {}),
 		// WasmServerSession already implements the portable surface. Its W3C
 		// view is built lazily, so re-wrapping the session with the caller's

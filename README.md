@@ -234,7 +234,9 @@ including a **server running inside the browser** (issue #12: bring your own
 UDP socket).
 
 The current release status is pending in `docs/release-status.json`; treat the
-`/wasm` surface as a candidate, not stable/GA.
+`/wasm` surface as a candidate, not stable/GA. Its documented names are under
+semver all the same; the engine internals it exports are `@experimental` (see
+"Know before you ship").
 
 - **Bring your own socket**: the core never touches the network. Any transport
   implementing `UdpTransport` (`send(data, dest)` + `onPacket(data, source)`)
@@ -328,6 +330,12 @@ await server.close();
   still `candidate` is the *stability label*: `docs/release-status.json` marks
   both `native` and `wasm` as `candidate`, and `/wasm` becomes `stable` only
   once its required claims pass. Behavior under those gates may still change.
+  The documented names are under semver; the engine internals `/wasm` also
+  exports (the raw `WasmModule` ABI, the `WasmSession`/`WasmStream`
+  constructors, `WasmTransportManager` beyond `close()`,
+  `metricsSnapshot()` and `setLog()`, `unwrap()`, `selectBackend` and the `W3C*` helpers) are
+  tagged `@experimental` and may change in a minor release (`docs/SPEC.md`,
+  "Experimental surfaces").
   The wasm server session mirrors the native `ServerSession` shape —
   `incomingDatagrams()`, the incoming stream `ReadableStream`s, and `id`/`peer`
   — so one server codebase runs on either backend through

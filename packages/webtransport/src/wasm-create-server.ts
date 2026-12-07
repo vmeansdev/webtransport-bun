@@ -150,7 +150,11 @@ export interface WasmWebTransportServer {
 	};
 	close(): Promise<void>;
 	metricsSnapshot(): ReturnType<WasmTransportManager["metricsSnapshot"]>;
-	/** Underlying manager for advanced use. */
+	/**
+	 * Underlying manager for advanced use.
+	 *
+	 * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+	 */
 	unwrap(): WasmTransportManager;
 }
 

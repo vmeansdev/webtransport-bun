@@ -44,6 +44,11 @@ const VALID_CONGESTION = new Set<string>([
 ]);
 const VALID_DATAGRAMS_READABLE_TYPE = new Set<string>(["bytes", "default"]);
 
+/**
+ * The DOMException name `strictW3CErrors` gives an `E_*` code.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export function normalizeW3CBrowserName(code: ErrorCode): string | undefined {
 	switch (code) {
 		case E_INVALID_ARGUMENT:
@@ -123,6 +128,11 @@ export function withW3CBrowserName(
 	});
 }
 
+/**
+ * A `WebTransportError` named as `strictW3CErrors` asks.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export function createW3CMappedError(
 	code: ErrorCode,
 	message: string,
@@ -141,6 +151,8 @@ export function createW3CMappedError(
  * Validate W3C-shaped constructor options. Throws stable E_* (and optional
  * browser names) — never silently ignores unknown/invalid values for the
  * declared option surface.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
  */
 export function validateW3CClientOptions(
 	opts?: W3CClientOptionSurface,

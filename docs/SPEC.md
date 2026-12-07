@@ -1240,7 +1240,8 @@ stable.
 | Stream chunk batching (`WEBTRANSPORT_STREAM_BATCH_BYTES`, off by default) | the knob's name and its byte-budget semantics | "Incoming stream chunk delivery" above |
 | Egress pacer: `ServerOptions.egressPacer`, `sendDatagramMirrorPaced()`, `readMirrorReports()`, `EgressPacerOptions`, `DatagramMirrorAdmission`, `MirrorReport`, and the metrics `datagramMirrorPacedCalls`, `datagramMirrorPacedTargets`, `mirrorReportsDropped` | the option's shape, admission and report semantics, the ring size, and the `WEBTRANSPORT_PACER_*` fallback | "The paced mirror" above; `crates/native/docs/egress-pacer.md` |
 | Multi-process binds: `ServerOptions.reusePort`, `quicLb` (`QuicLbOptions`), `reusePortSteering`, and the decoders `decodeQuicLbServerId`, `decodeQuicLbConfigRotation`, `quicLbCidLength` | option shapes and validation, and the CID layout version (draft-ietf-quic-load-balancers) | `docs/OPERATIONS.md` ("Multi-process binds", "QUIC-LB connection IDs"); `docs/quic-lb.md` |
-| Native stream sink: `openReadSink()` (and the stream methods of the same name), `SinkReader`, `StreamSink*`, `SinkRecord*`, `SinkTaskStateName`, the `./sink-reader` subpath, and the `E_SINK_*` error codes (`ExperimentalSinkErrorCode`) | options, ring layout version, record types, and the set of `E_SINK_*` codes | `docs/RFC_STREAM_SINK.md` |
+| Wasm engine internals on `/wasm`: the `WasmModule` interface (the raw wasm-bindgen ABI), the `WasmSession` and `WasmStream` constructors and their `conn` and `handle` fields, `WasmTransportManager`, `WasmWebTransportServer.unwrap()`, and the helpers `selectBackend`, `createW3CMappedError`, `normalizeW3CBrowserName` and `validateW3CClientOptions` | anything: they expose the engine's plumbing. The loaders that return a `WasmModule` (`loadWasmModule()`, `loadWasmWebModule()`) are stable, and so are `close()`, `metricsSnapshot()` and `setLog()` on the manager that `serveOverUdp()` and `connectWasm()` return | `packages/webtransport/src/wasm.ts` |
+| Native stream sink: `openReadSink()` (and the stream methods of the same name), `SinkReader`, `StreamSink*`, `SinkRecord*`, `SinkTaskStateName`, the `./sink-reader` subpath, the `E_SINK_*` error codes (`ExperimentalSinkErrorCode`), and the metrics `sinksActive` and `sinkDroppedRecords` | options, ring layout version, record types, and the set of `E_SINK_*` codes | `docs/RFC_STREAM_SINK.md` |
 
 An experimental surface becomes stable when this table stops listing it.
 Removing one outright still takes a major release.
@@ -1270,9 +1271,14 @@ Sockets. `PortableServer.certHashBase64` is the one deliberately optional field:
 wasm clients pin a hash, native clients chain-validate, so it is present on wasm
 and `undefined` on native.
 
-`/wasm` has a frozen export list but a `candidate` stability label; see
-`docs/release-status.json`. Freezing names is not the same as promising
-behavior under gates that have not passed.
+`/wasm` is under semver for its documented names, like the root: its export
+list is frozen, and what this spec, the README's wasm section and
+`docs/WASM_PROTOCOL_SCOPE.md` document for those names changes only in a major
+release. The engine internals it also exports are experimental (see
+"Experimental surfaces"); `normalizeWasmEndpointOptions` and `InMemoryRelay`
+are documented APIs and stay stable. Separately, `docs/release-status.json`
+labels `/wasm` `candidate` until its release claims pass: that records missing
+release evidence, not permission to break documented names.
 
 ### Frozen exports this spec does not spell out
 
@@ -1302,14 +1308,18 @@ in the document named:
   `PortableTlsOptions`, `PortableStreamOpenOptions`, `PortableServerSession`
   and `BackendKind` (`packages/webtransport/src/portable.ts`).
 - **`./wasm`:** the whole entrypoint (`packages/webtransport/src/wasm.ts`, the
-  README's wasm section, `docs/WASM_PROTOCOL_SCOPE.md`).
+  README's wasm section, `docs/WASM_PROTOCOL_SCOPE.md`), except the engine
+  internals listed in "Experimental surfaces".
 
 ### Semver rules
 
 - **Stable surface**: Types and functions in this spec are the public API.
 - **Semver**: Major (X.0.0) for breaking changes; minor (x.Y.0) for additive changes; patch (x.y.Z) for fixes.
-- **Error codes**: E_* codes are stable; do not remove or change meaning.
-  The stable set is `E_TLS`, `E_HANDSHAKE_TIMEOUT`, `E_SESSION_CLOSED`,
+- **Error codes**: E_* codes are stable: none is removed or changes meaning
+  outside a major release. The `ErrorCode` union is **open**: a minor release
+  may add a code, so code that switches over it must have a `default` branch
+  (TypeScript exhaustiveness over `ErrorCode` is not a promise this package
+  makes). The stable set is `E_TLS`, `E_HANDSHAKE_TIMEOUT`, `E_SESSION_CLOSED`,
   `E_SESSION_IDLE_TIMEOUT`, `E_SERVER_CLOSING` (close reason only), `E_STREAM_RESET`,
   `E_STOP_SENDING`, `E_QUEUE_FULL`, `E_BACKPRESSURE_TIMEOUT`, `E_LIMIT_EXCEEDED`,
   `E_RATE_LIMITED`, `E_INVALID_ARGUMENT`, `E_UNSUPPORTED_ARGUMENT` and `E_INTERNAL`.

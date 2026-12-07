@@ -56,8 +56,14 @@ export interface WebTransportLike {
 }
 
 /**
- * Stable error-code union for WebTransport programmatic handling.
- * Defined here to serve both native and wasm/public layers.
+ * Error codes for WebTransport programmatic handling, shared by the native and
+ * wasm layers.
+ *
+ * The union is open: a minor release may add a code, so a `switch` over it
+ * needs a `default` branch. A code is never removed or given a new meaning
+ * outside a major release. The `E_SINK_*` members
+ * ({@link ExperimentalSinkErrorCode}) follow the experimental sink API's
+ * stability instead (docs/SPEC.md, "Semver rules").
  */
 export type ErrorCode =
 	| "E_TLS"

@@ -567,6 +567,12 @@ export type WasmConnectionStats = {
 	};
 };
 
+/**
+ * The backend this runtime would use (`"wasm"` where {@link isWasmRuntime}
+ * is true, else `"native"`).
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export function selectBackend(): BackendKind {
 	return isWasmRuntime() ? "wasm" : "native";
 }
@@ -600,9 +606,12 @@ export class WasmStream {
 	private recvDone: boolean;
 	private sendDone: boolean;
 
+	/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 	constructor(
 		private mgr: WasmTransportManager,
+		/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 		readonly conn: number,
+		/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 		readonly handle: number,
 		readonly bidi: boolean,
 		/** True for a peer-opened stream (via onStreamOpened). */
@@ -953,8 +962,10 @@ export class WasmSession {
 	/** Inbound datagrams dropped above the endpoint, for getStats(). */
 	private datagramsDroppedCount = 0;
 
+	/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 	constructor(
 		private mgr: WasmTransportManager,
+		/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 		readonly conn: number,
 		private _sessionId: bigint,
 		private readonly configuredMaxDatagramSize: number,
@@ -1371,6 +1382,14 @@ function parseCounterSnapshot(
 	}
 }
 
+/**
+ * The wasm engine's connection and session bookkeeping. `serveOverUdp()` and
+ * `connectWasm()` hand one back: its `close()`, `metricsSnapshot()` and
+ * `setLog()` are the stable part; the rest of the class is the engine's own
+ * plumbing.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export class WasmTransportManager {
 	readonly endpoint: WasmEndpoint;
 	private sessions = new Map<string, WasmSession>();

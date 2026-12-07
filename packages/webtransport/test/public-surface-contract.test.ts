@@ -68,6 +68,23 @@ type _AssertPortableServer = Assert<
 type _AssertNoGoAwayOnPortable = Assert<
 	Not<Extends<PortableServerSession, { goAway(): void }>>
 >;
+// `/portable` takes the module the documented `/wasm` loaders return, while
+// its own option type keeps the raw wasm-bindgen ABI off the stable surface.
+type _AssertLoadedModuleIsPortable = Assert<
+	Extends<
+		Awaited<ReturnType<typeof wasmSurface.loadWasmModule>>,
+		portableSurface.PortableWasmModule
+	>
+>;
+type _AssertWebModuleIsPortable = Assert<
+	Extends<
+		Awaited<ReturnType<typeof wasmSurface.loadWasmWebModule>>,
+		NonNullable<portableSurface.PortableCreateServerOptions["wasmModule"]>
+	>
+>;
+type _AssertPortableModuleIsOpaque = Assert<
+	Not<HasKey<portableSurface.PortableWasmModule, "wt_new_endpoint">>
+>;
 type _AssertNoUnwrapOnPortable = Assert<
 	Not<Extends<PortableServerSession, { unwrap(): unknown }>>
 >;

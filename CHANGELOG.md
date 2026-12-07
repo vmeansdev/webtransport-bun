@@ -879,6 +879,18 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Experimental
 
+- **Wasm engine internals on `/wasm`.** `/wasm` is under semver for its
+  documented names. The plumbing it also exports is tagged `@experimental`
+  and listed in `docs/SPEC.md` ("Experimental surfaces"): the raw `WasmModule`
+  ABI, the `WasmSession`/`WasmStream` constructors and their `conn`/`handle`
+  fields, `WasmTransportManager` beyond `close()`, `metricsSnapshot()` and
+  `setLog()`, `WasmWebTransportServer.unwrap()`, `selectBackend`,
+  `createW3CMappedError`, `normalizeW3CBrowserName` and
+  `validateW3CClientOptions`. `/portable`'s `wasmModule` option is typed as the
+  opaque `PortableWasmModule`, so the stable `/portable` surface no longer
+  exposes the ABI; the module `loadWasmModule()` returns is still accepted.
+  `ErrorCode` is documented as an open union. A test now checks that the SPEC
+  table and the `@experimental` tags in the emitted declarations match.
 - **Egress pacer and the paced mirror.** `createServer({ egressPacer: { pps,
   clump?, queueMs? } })` turns on a process-wide native egress pacer.
   `server.sendDatagramMirrorPaced(targets, payload)` hands a fan-out to its

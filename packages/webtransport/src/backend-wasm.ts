@@ -112,8 +112,14 @@ function parseDest(dest: string): UdpAddr {
 	return { address, port };
 }
 
-// The wasm-bindgen (nodejs target) glue built by crates/wasm/build-wasm.sh.
-// Typed structurally so the package does not hard-depend on generated artifacts.
+/**
+ * The raw wasm-bindgen ABI (`wt_*` functions) of the module built by
+ * crates/wasm/build-wasm.sh, typed structurally so the package does not
+ * hard-depend on generated artifacts. Obtain one from `loadWasmModule()` or
+ * `loadWasmWebModule()` and pass it on; do not call its functions.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export interface WasmModule {
 	wt_new_endpoint(isServer: boolean, addr: string, peerAddr: string): number;
 	wt_new_endpoint_with_options(configJson: string): string;
