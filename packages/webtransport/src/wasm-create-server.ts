@@ -9,6 +9,7 @@ import {
 	type WasmTransportManager,
 } from "./backend.js";
 import type { WasmModule } from "./backend-wasm.js";
+import { normalizeBindHost } from "./bind-host.js";
 import { DirectSocketsUdpTransport } from "./direct-sockets.js";
 import {
 	E_INVALID_ARGUMENT,
@@ -53,7 +54,10 @@ export type WasmCreateServerTls = {
 };
 
 export type WasmCreateServerOptions = {
-	/** Bind host. Default "127.0.0.1" (IWA loopback-friendly). */
+	/**
+	 * Bind host: an IPv4 or IPv6 literal (brackets optional), as on native.
+	 * Default "127.0.0.1" (IWA loopback-friendly).
+	 */
 	host?: string;
 	/**
 	 * UDP port. Pass 0 for an OS-assigned ephemeral port; the real port is on
@@ -406,7 +410,14 @@ export async function createServer(
 		);
 	}
 
-	const host = opts.host ?? "127.0.0.1";
+	const bindHost = normalizeBindHost(opts.host ?? "127.0.0.1");
+	if ("error" in bindHost) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			`E_INVALID_ARGUMENT: ${bindHost.error}`,
+		);
+	}
+	const { host } = bindHost;
 	const bind =
 		opts.bind ??
 		((localAddress: string, localPort: number) =>

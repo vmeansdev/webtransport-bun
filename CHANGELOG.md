@@ -127,6 +127,17 @@ what was on the release-candidate branch and is deliberately not public in
   when no reason was given locally or by the peer, and with an undefined
   `code` if none was known; native reports `""` and `0`. Wasm now does the
   same. Code that tested `reason === undefined` should test `reason === ""`.
+- **The wasm `createServer` accepts IP literals only for `host`.** Up to
+  1.0.0-rc.5 the `/wasm` `createServer` (and `createIwaServer` and the
+  `/portable` wasm backend) handed any `host` string to the UDP bind, and a
+  bracketed IPv6 literal came back in `address.host` with its brackets. It now
+  runs native's check: a hostname (`"localhost"` included) or a malformed
+  literal throws `E_INVALID_ARGUMENT` with native's message, and `"[::1]"`
+  binds and reports `"::1"`. On both engines an IPv6 zone id
+  (`"fe80::1%en0"`) is refused by that check; native used to refuse it only
+  at bind time, as `E_INVALID_ARGUMENT` with an `E_INTERNAL: server startup
+  failed` message. To restore the old behavior, pass the IP address the name
+  resolves to.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape

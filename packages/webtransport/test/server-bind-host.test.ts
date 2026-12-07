@@ -1,5 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import { createSocket } from "node:dgram";
+import { readFileSync } from "node:fs";
+import { isIP } from "node:net";
+import { fileURLToPath } from "node:url";
 import { normalizeBindHost } from "../src/bind-host.js";
 import {
 	connect,
@@ -52,6 +55,53 @@ describe("normalizeBindHost", () => {
 			expect("error" in normalizeBindHost(bad)).toBe(true);
 		}
 		expect("error" in normalizeBindHost(4433)).toBe(true);
+	});
+});
+
+describe("normalizeBindHost is web-safe and matches the native bind parser", () => {
+	it("imports no node: builtin, so the wasm createServer can use it in an IWA", () => {
+		const source = readFileSync(
+			fileURLToPath(new URL("../src/bind-host.ts", import.meta.url)),
+			"utf8",
+		);
+		expect(source).not.toMatch(/from\s+"node:/);
+	});
+
+	it("agrees with node:net isIP on every literal the native bind can parse", () => {
+		const corpus = [
+			"0.0.0.0",
+			"255.255.255.255",
+			"256.1.1.1",
+			"01.2.3.4",
+			"1.2.3",
+			"1.2.3.4.5",
+			" 1.2.3.4",
+			"::",
+			"::1",
+			"::ffff:1.2.3.4",
+			"::1.2.3.4",
+			"1:2:3:4:5:6:7:8",
+			"1:2:3:4:5:6:7:8:9",
+			"1::2::3",
+			"FE80::ABCD",
+			"fe80:0000:0000:0000:0000:0000:0000:0001",
+			"00001::",
+			"g::1",
+			":::",
+			"1:2:3:4:5:6:1.2.3.4",
+		];
+		for (const literal of corpus) {
+			expect([literal, "error" in normalizeBindHost(literal)]).toEqual([
+				literal,
+				isIP(literal) === 0,
+			]);
+		}
+	});
+
+	it("refuses an IPv6 zone id, which the native bind parser cannot take", () => {
+		expect(normalizeBindHost("fe80::1%en0")).toEqual({
+			error: expect.stringContaining('got "fe80::1%en0"'),
+		});
 	});
 });
 

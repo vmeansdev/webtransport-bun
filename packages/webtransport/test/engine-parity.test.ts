@@ -472,6 +472,25 @@ const cases: ParityCase[] = [
 		},
 	},
 	{
+		name: "createServer accepts IP literals only for host",
+		async run(engine) {
+			const results: Record<string, Outcome> = {};
+			for (const host of ["not an ip", "localhost", "1.2.3", "fe80::1%en0"]) {
+				results[host] = await outcome(() =>
+					withRig(engine, { host }, async () => "accepted"),
+				);
+			}
+			results["[::1]"] = await outcome(() =>
+				withRig(
+					engine,
+					{ host: "[::1]" },
+					async (rig) => rig.server.address.host,
+				),
+			);
+			return results;
+		},
+	},
+	{
 		name: "/portable binds loopback when host is omitted",
 		expected: { host: "127.0.0.1" },
 		async run(engine) {
