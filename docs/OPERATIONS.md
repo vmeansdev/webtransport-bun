@@ -192,7 +192,15 @@ At `maxHandshakesInFlight`, the server answers a new dial with QUIC
 `E_LIMIT_EXCEEDED` (in 1.0.0-rc.5 and earlier, a code-less `E_INTERNAL`).
 At `maxSessions`, the server completes the handshake and then closes the
 session with code 3992 / reason `E_LIMIT_EXCEEDED`; `connect()` rejects with
-`E_LIMIT_EXCEEDED`. Both increment `limitExceededCount`, as does a handshake
+`E_LIMIT_EXCEEDED`. Both engines do this, and either client reports both
+refusals as `E_LIMIT_EXCEEDED` against either server. The native server sends
+the CONNECT `200` before it closes; the wasm server closes when the CONNECT
+arrives, without answering it. Until 1.0.0 the wasm server refused an
+over-cap connection at the QUIC level instead, and its clients saw
+`E_SESSION_CLOSED`. The cost of the native shape: a peer over `maxSessions`
+now completes a TLS handshake and holds one `maxHandshakesInFlight` slot (no
+session slot, no streams, no datagrams) until its CONNECT arrives or
+`handshakeTimeoutMs` runs out. Both increment `limitExceededCount`, as does a handshake
 that runs out of `handshakeTimeoutMs`. Both are a
 **transient admission signal from a healthy server** — "not right now", never
 "go away". The handshake cap in particular bounds *instantaneous concurrency*

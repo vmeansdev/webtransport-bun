@@ -56,6 +56,12 @@ These are **1.0 requirements**, not permanent product omissions. Treat
   H3_EXCESSIVE_LOAD (see `endpoint.rs`).
 - CONNECT handshake timeout (`connect_deadline`, 10 s) so an unanswered
   handshake fails `ready` instead of hanging.
+- `maxSessions` refusal as native sends it: a connection admitted while the
+  session cap is full holds only its handshake reservation and is closed with
+  application code 3992 / reason `E_LIMIT_EXCEEDED` when its CONNECT arrives
+  (no response is written). The client side maps a 3992 close and a QUIC
+  `CONNECTION_REFUSED` to `E_LIMIT_EXCEEDED`. Unit tests:
+  `endpoint_tests.rs::session_cap_refusal`.
 - Client certificate pinning via `serverCertificateHashes` (ECDSA P-256,
   ≤ 14-day validity — enforced in `verify.rs`). This is the default and the
   only path with end-to-end proof.

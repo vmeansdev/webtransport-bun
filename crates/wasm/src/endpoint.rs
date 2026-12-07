@@ -186,6 +186,10 @@ struct Session {
     /// True when we (client) opened the primary CONNECT stream ourselves.
     connect_self_opened: bool,
     established: bool,
+    /// Server: the QUIC handshake was admitted while `maxSessions` was full.
+    /// The connection holds only its handshake reservation and is closed with
+    /// 3992 when its CONNECT arrives, as native refuses an over-cap session.
+    over_session_limit: bool,
     /// Set once the *primary* WT session has been closed (graceful CONNECT-stream
     /// end), so Closed is emitted exactly once for the connection teardown path.
     connect_closed: bool,
@@ -639,6 +643,10 @@ fn required_slots_for_in_stream(kind: Option<u64>, is_bidi: bool, has_handle: bo
 /// `E_SESSION_IDLE_TIMEOUT`: the same pair the native engine reports.
 const IDLE_TIMEOUT_CLOSE_CODE: u32 = 3990;
 
+/// Close code for a session refused over `maxSessions`, with reason
+/// `E_LIMIT_EXCEEDED`: the pair the native server sends.
+const LIMIT_EXCEEDED_CLOSE_CODE: u32 = 3992;
+
 /// Map a quinn connection-loss reason to an optional last-error + close code.
 /// `None` means the Closed event was already emitted by a local close.
 fn connection_lost_signal(reason: &quinn_proto::ConnectionError) -> Option<(Option<String>, u32)> {
@@ -646,7 +654,24 @@ fn connection_lost_signal(reason: &quinn_proto::ConnectionError) -> Option<(Opti
         quinn_proto::ConnectionError::LocallyClosed => None,
         quinn_proto::ConnectionError::ApplicationClosed(app) => {
             let code = u64::from(app.error_code).try_into().unwrap_or(u32::MAX);
-            Some((None, code))
+            let error = (code == LIMIT_EXCEEDED_CLOSE_CODE).then(|| {
+                format!("E_LIMIT_EXCEEDED: server refused the session (code {code})")
+            });
+            Some((error, code))
+        }
+        // A server at an admission cap (native: maxHandshakesInFlight; wasm:
+        // handshake rate or maxHandshakesInFlight) refuses the connection.
+        // Covered end-to-end only, like the TLS arm below.
+        quinn_proto::ConnectionError::ConnectionClosed(close)
+            if close.error_code == quinn_proto::TransportErrorCode::CONNECTION_REFUSED =>
+        {
+            Some((
+                Some(
+                    "E_LIMIT_EXCEEDED: server refused the connection (admission limit; retry with backoff)"
+                        .to_string(),
+                ),
+                0,
+            ))
         }
         quinn_proto::ConnectionError::TimedOut => Some((
             Some("E_SESSION_IDLE_TIMEOUT".to_string()),
@@ -1896,16 +1921,18 @@ impl WtEndpoint {
                 DatagramEvent::NewConnection(incoming) => {
                     let mut accept_buf = Vec::new();
                     let source_for_admit = self.is_server.then_some(source);
-                    let (handshake, session) =
-                        match self.admit_new_connection(now, source_for_admit) {
-                            Ok(pair) => pair,
-                            Err(err) => {
-                                self.set_last_error(err);
-                                let transmit = self.inner.refuse(incoming, &mut accept_buf);
-                                self.endpoint_tx.push((accept_buf, transmit.destination));
-                                return;
-                            }
-                        };
+                    let handshake = match self.admit_handshake(now, source_for_admit) {
+                        Ok(handshake) => handshake,
+                        Err(err) => {
+                            self.set_last_error(err);
+                            let transmit = self.inner.refuse(incoming, &mut accept_buf);
+                            self.endpoint_tx.push((accept_buf, transmit.destination));
+                            return;
+                        }
+                    };
+                    // Over maxSessions the handshake still completes and the
+                    // session is refused at its CONNECT (parse_server_connect).
+                    let session = self.governor.reserve_session(0).ok();
                     match self.inner.accept(incoming, now, &mut accept_buf, None) {
                         Ok((handle, conn)) => {
                             let id = match self.register(handle) {
@@ -1930,6 +1957,7 @@ impl WtEndpoint {
                             wt_session.connect_deadline = Some(
                                 now + std::time::Duration::from_millis(self.handshake_timeout_ms),
                             );
+                            wt_session.over_session_limit = session.is_none();
                             self.sessions.insert(handle, wt_session);
                             if self.is_server {
                                 if let Err(err) =
@@ -1941,7 +1969,9 @@ impl WtEndpoint {
                                 }
                             }
                             self.handshake_reservations.insert(handle, handshake);
-                            self.session_reservations.insert(handle, session);
+                            if let Some(session) = session {
+                                self.session_reservations.insert(handle, session);
+                            }
                             affected = Some(handle);
                         }
                         Err(err) => {
@@ -2277,13 +2307,23 @@ impl WtEndpoint {
         now: Instant,
         source: Option<SocketAddr>,
     ) -> Result<(Reservation, Reservation), String> {
+        let handshake = self.admit_handshake(now, source)?;
+        let session = self.governor.reserve_session(0)?;
+        Ok((handshake, session))
+    }
+
+    /// The handshake rate limit and `maxHandshakesInFlight`: a refusal here is
+    /// a QUIC CONNECTION_REFUSED, before any TLS work.
+    fn admit_handshake(
+        &mut self,
+        now: Instant,
+        source: Option<SocketAddr>,
+    ) -> Result<Reservation, String> {
         if let Some(source) = source {
             self.rate_limiter
                 .check(now, source, RateLimitDimension::Handshake)?;
         }
-        let handshake = self.governor.reserve_handshake()?;
-        let session = self.governor.reserve_session(0)?;
-        Ok((handshake, session))
+        Ok(self.governor.reserve_handshake()?)
     }
 
     /// Drop all per-connection state so a multi-client server does not leak.
@@ -4053,6 +4093,17 @@ impl WtEndpoint {
                         .unwrap_or(false);
                     if already_this {
                         continue;
+                    }
+
+                    if self.sessions.get(&h).is_some_and(|s| s.over_session_limit) {
+                        self.set_last_error("E_LIMIT_EXCEEDED: maxSessions reached");
+                        self.close_conn_local(
+                            h,
+                            LIMIT_EXCEEDED_CLOSE_CODE,
+                            b"E_LIMIT_EXCEEDED",
+                            "E_LIMIT_EXCEEDED: maxSessions reached".into(),
+                        );
+                        return;
                     }
 
                     let active = self

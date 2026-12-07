@@ -142,6 +142,16 @@ what was on the release-candidate branch and is deliberately not public in
   Wasm now does the same and the cause stays on `closed`. The client facades
   (`WebTransport`, `WasmWebTransport`) still error them, per the W3C cleanup
   algorithm.
+- **A wasm server refuses a session over `maxSessions` with close code 3992,
+  and a wasm client reports admission refusals as `E_LIMIT_EXCEEDED`.** Up to
+  1.0.0-rc.5 the wasm server refused such a connection at the QUIC level, and
+  a wasm client rejected `connect()`/`ready` with `E_SESSION_CLOSED` (code 0)
+  for it, for a native server's 3992 close and for a `CONNECTION_REFUSED`.
+  The wasm server now completes the handshake and closes with 3992 /
+  `E_LIMIT_EXCEEDED` at the CONNECT, as native does, and the wasm client
+  rejects with `E_LIMIT_EXCEEDED`. An over-cap peer now costs the wasm server a
+  TLS handshake (`docs/OPERATIONS.md`, "Admission control"). Retry logic keyed
+  on `E_SESSION_CLOSED` should key on `E_LIMIT_EXCEEDED`.
 - **The wasm `createServer` accepts IP literals only for `host`.** Up to
   1.0.0-rc.5 the `/wasm` `createServer` (and `createIwaServer` and the
   `/portable` wasm backend) handed any `host` string to the UDP bind, and a

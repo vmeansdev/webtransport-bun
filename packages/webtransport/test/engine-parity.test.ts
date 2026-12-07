@@ -342,6 +342,86 @@ async function rootServerAccepts(
 	});
 }
 
+/**
+ * Connect two W3C clients to each engine's root server under
+ * `maxSessions: 1` (`/portable` does not take that limit). Reports how the
+ * second connect fails and whether the first session is still open.
+ */
+async function overSessionCap(engine: Engine) {
+	const limits = { maxSessions: 1 };
+	const clients: ClientTransport[] = [];
+	let open: () => Promise<ClientTransport>;
+	let close: () => Promise<void>;
+	if (engine === "native") {
+		const port = nextPort(39000, 2000);
+		const server = createNativeRootServer({
+			host: "127.0.0.1",
+			port,
+			tls: nativeTls,
+			limits,
+			onSession: () => {},
+		});
+		open = async () => {
+			const wt = new WebTransport(`https://127.0.0.1:${port}`, {
+				tls: { insecureSkipVerify: true },
+			});
+			clients.push(wt);
+			await withTimeout(wt.ready, WAIT_MS, "native client ready");
+			return wt;
+		};
+		close = () => withTimeout(server.close(), WAIT_MS, "native root close");
+	} else {
+		const wasm = wasmModule;
+		if (!wasm) throw new Error("wasm pkg unavailable");
+		const relay = new InMemoryRelay();
+		const serverAddr = { address: "127.0.0.1", port: nextPort(37000, 2000) };
+		const server = await createWasmRootServer({
+			host: serverAddr.address,
+			port: serverAddr.port,
+			tls: { allowSelfSigned: true },
+			limits,
+			wasm,
+			bind: async () => relay.endpoint(serverAddr),
+			onSession: () => {},
+		});
+		const managers: { close(): void }[] = [];
+		open = async () => {
+			const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
+			const { session, manager } = await withTimeout(
+				connectWasm(
+					wasm,
+					relay.endpoint(addr),
+					"localhost",
+					`${addr.address}:${addr.port}`,
+					`${serverAddr.address}:${serverAddr.port}`,
+					{ certHashBase64: server.certHashBase64 },
+				),
+				WAIT_MS,
+				"wasm client connect",
+			);
+			managers.push(manager);
+			const wt = new WasmWebTransport(session);
+			clients.push(wt);
+			return wt;
+		};
+		close = async () => {
+			for (const m of managers) m.close();
+			await withTimeout(server.close(), WAIT_MS, "wasm root close");
+		};
+	}
+	try {
+		const first = await open();
+		const second = await outcome(() => open());
+		return {
+			second: "error" in second ? second.error.code : "connected",
+			first: await settledWithin(first.closed, 200),
+		};
+	} finally {
+		for (const c of clients) c.close();
+		await close();
+	}
+}
+
 const U32_MAX = 0xffff_ffff;
 const TIMER_MAX = 2_147_483_647;
 
@@ -671,6 +751,11 @@ const cases: ParityCase[] = [
 		async run(engine) {
 			return (await idleOut(engine)).client;
 		},
+	},
+	{
+		name: "a connect beyond maxSessions fails with E_LIMIT_EXCEEDED and the first session stays open",
+		expected: { second: "E_LIMIT_EXCEEDED", first: "pending" },
+		run: overSessionCap,
 	},
 ];
 
