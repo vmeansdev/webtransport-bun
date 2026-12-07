@@ -21,6 +21,13 @@ different things, and this document is organised accordingly:
    exactly one backend on purpose, and are therefore *not* parity gaps.
 4. **Environment and distribution evidence** — interop, IWA, and packaging.
 
+`test/engine-parity.test.ts` compares native and wasm with both ends on the
+same engine; `test/cross-engine.test.ts` runs the client-visible cases (session
+and stream refusals, reset and stop codes, close code and reason both ways,
+idle timeout, server shutdown, use after close, datagram echo) with all four
+client × server engine pairs and requires one result, or the per-server value
+a row below records.
+
 ## Reading the matrix
 
 - `implemented`: the behavior exists in the current codebase.
