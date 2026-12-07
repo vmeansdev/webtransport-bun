@@ -148,7 +148,7 @@ the TypeScript signature.
 | Field | Native | WASM | Verdict |
 |---|---|---|---|
 | `backend: BackendKind` | `"native"` | `"wasm"` | Equal |
-| `address: { host, port }` | Bound address; `port: 0` reads back the OS-assigned port | Same | Equal |
+| `address: { host, port }` | Bound address; `port: 0` reads back the OS-assigned port; an omitted `host` binds `127.0.0.1` | Same | Equal (the root native `createServer` alone defaults to `0.0.0.0`). Pinned by `test/engine-parity.test.ts` |
 | `certHashBase64?: string` | `undefined` | SHA-256(DER) of the default cert | **Deliberately optional.** Wasm clients pin a hash; native clients chain-validate. The only optional field in the contract, and typed as such |
 | `close(): Promise<void>` | Wraps `WebTransportServer.close()` | Wraps `WasmWebTransportServer.close()`, which awaits `WasmTransportManager.close()` | Equal — resolves to `undefined` on both |
 | `tls.certPem` / `tls.keyPem` | Required: an empty or missing pair rejects with `E_TLS`, and a half-specified pair with `E_INVALID_ARGUMENT` (the root `createServer`'s development self-signed fallback is not reachable through `/portable`) | Optional when `allowSelfSigned`; otherwise an empty pair rejects with `E_TLS`; a half-specified pair is `E_INVALID_ARGUMENT` | Equal where supplied |

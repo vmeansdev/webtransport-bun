@@ -171,6 +171,11 @@ export type PortableLimits = {
 export type PortableCreateServerOptions = {
 	/** Defaults to the current runtime: wasm under Direct Sockets, else native. */
 	backend?: BackendKind;
+	/**
+	 * IP literal to bind. Defaults to `127.0.0.1` on both backends; pass
+	 * `"0.0.0.0"` or `"::"` to listen on every interface. (The root native
+	 * `createServer` defaults to `0.0.0.0`.)
+	 */
 	host?: string;
 	/** Pass 0 for an OS-assigned ephemeral port; read it back from `address.port`. */
 	port: number;
@@ -292,12 +297,14 @@ export async function createServer(
 		"wasmOptions.requireUnreliable",
 	);
 	const backend = opts.backend ?? selectBackend();
+	// One default for both backends; the root native createServer keeps 0.0.0.0.
+	const resolved = { ...opts, host: opts.host ?? "127.0.0.1" };
 	if (backend === "wasm") {
-		return createWasmPortableServer(opts);
+		return createWasmPortableServer(resolved);
 	}
 	// Dynamic so the native adapter's `node:stream` import never reaches an IWA.
 	const { createNativePortableServer } = await import("./portable-native.js");
-	return createNativePortableServer(opts);
+	return createNativePortableServer(resolved);
 }
 
 async function createWasmPortableServer(
@@ -315,9 +322,8 @@ async function createWasmPortableServer(
 	const { wasmOptions } = opts;
 	// Fail at startup, not on the first stream a session opens.
 	validateW3CClientOptions(wasmOptions);
-	const host = opts.host ?? "127.0.0.1";
 	const server = await createWasmServer({
-		host,
+		host: opts.host,
 		port: opts.port,
 		tls: {
 			certPem: opts.tls.certPem,

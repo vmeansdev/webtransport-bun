@@ -266,6 +266,15 @@ const cases: ParityCase[] = [
 			});
 		},
 	},
+	{
+		name: "/portable binds loopback when host is omitted",
+		expected: { host: "127.0.0.1" },
+		async run(engine) {
+			return withRig(engine, { host: undefined }, async (rig) => ({
+				host: rig.server.address.host,
+			}));
+		},
+	},
 ];
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {

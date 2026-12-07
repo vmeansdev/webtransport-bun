@@ -302,6 +302,7 @@ import { createServer } from "@webtransport-bun/webtransport/portable";
 
 const server = await createServer({
   port: 4433,
+  // Binds 127.0.0.1 unless you pass `host` (for example "0.0.0.0").
   // A PEM pair works on both backends. On wasm only, `{ allowSelfSigned: true }`
   // generates a short-lived browser-pinnable cert instead; native rejects it.
   tls: {

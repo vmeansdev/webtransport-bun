@@ -95,6 +95,12 @@ what was on the release-candidate branch and is deliberately not public in
   state changes and leave the session open; both engines share one validator.
   To restore the old behavior, pass an integer code in `0..2^32-1` and a
   reason of at most 1024 UTF-8 bytes.
+- **`/portable` on native binds `127.0.0.1` when `host` is omitted.** Up to
+  1.0.0-rc.5 the native backend of `/portable` `createServer` fell through to
+  the root default `0.0.0.0` and listened on every interface, while the wasm
+  backend bound `127.0.0.1`. Both now bind loopback; the root native
+  `createServer` still defaults to `0.0.0.0`. To restore the old behavior,
+  pass `host: "0.0.0.0"`.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape
