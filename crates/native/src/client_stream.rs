@@ -1519,6 +1519,9 @@ type WriteErrorSlot = Arc<WriteState>;
 /// handle and the write bridge so whichever is done first gives it back.
 type SendSlot = Arc<Mutex<Option<StreamGuard>>>;
 
+/// A bidi send half nobody has written yet, shared with its idle watcher.
+type LazySend = Arc<Mutex<Option<wtransport::SendStream>>>;
+
 fn release_send_slot(slot: &SendSlot) {
     let share = match slot.lock() {
         Ok(mut guard) => guard.take(),
@@ -1693,7 +1696,10 @@ pub struct ClientBidiStreamHandle {
     sink: Mutex<Option<Arc<ActiveSink>>>,
     read_rx: Mutex<Option<Arc<TokioMutex<mpsc::Receiver<StreamChunk>>>>>,
     write_tx: Mutex<Option<mpsc::Sender<StreamCmd>>>,
-    lazy_send_stream: Mutex<Option<wtransport::SendStream>>,
+    lazy_send_stream: LazySend,
+    /// Dropped to end the idle send half's watcher; see
+    /// [`ClientBidiStreamHandle::watch_idle_send_half`].
+    idle_send_watch: Mutex<Option<oneshot::Sender<()>>>,
     /// The send half's share of the stream slot (the receive half holds the
     /// other). Emptied when the send half ends: by its write bridge, by a
     /// reset while it is lazy, or by `dispose`.
@@ -1747,7 +1753,8 @@ impl ClientBidiStreamHandle {
             sink: Mutex::new(None),
             read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
             write_tx: Mutex::new(Some(write_tx)),
-            lazy_send_stream: Mutex::new(None),
+            lazy_send_stream: Arc::new(Mutex::new(None)),
+            idle_send_watch: Mutex::new(None),
             send_slot: Arc::new(Mutex::new(None)),
             deferred_recv: Mutex::new(None),
             deferred_terminal: TerminalLatch::default(),
@@ -1792,7 +1799,8 @@ impl ClientBidiStreamHandle {
             sink: Mutex::new(None),
             read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
             write_tx: Mutex::new(Some(write_tx)),
-            lazy_send_stream: Mutex::new(None),
+            lazy_send_stream: Arc::new(Mutex::new(None)),
+            idle_send_watch: Mutex::new(None),
             send_slot: Arc::new(Mutex::new(None)),
             deferred_recv: Mutex::new(None),
             deferred_terminal: TerminalLatch::default(),
@@ -1830,7 +1838,8 @@ impl ClientBidiStreamHandle {
             sink: Mutex::new(None),
             read_rx: Mutex::new(None),
             write_tx: Mutex::new(None),
-            lazy_send_stream: Mutex::new(Some(send_stream)),
+            lazy_send_stream: Arc::new(Mutex::new(Some(send_stream))),
+            idle_send_watch: Mutex::new(None),
             send_slot: Arc::new(Mutex::new(Some(guard.share()))),
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
@@ -1870,7 +1879,8 @@ impl ClientBidiStreamHandle {
             sink: Mutex::new(None),
             read_rx: Mutex::new(None),
             write_tx: Mutex::new(None),
-            lazy_send_stream: Mutex::new(Some(send_stream)),
+            lazy_send_stream: Arc::new(Mutex::new(Some(send_stream))),
+            idle_send_watch: Mutex::new(None),
             send_slot: Arc::new(Mutex::new(Some(guard.share()))),
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
@@ -2028,6 +2038,20 @@ impl ClientBidiStreamHandle {
         self.write_error_slot.lock().ok()?.clone()
     }
 
+    fn write_state_or_init(&self) -> Result<WriteErrorSlot> {
+        let mut slot = self
+            .write_error_slot
+            .lock()
+            .map_err(|_| napi::Error::from_reason("E_INTERNAL: write error lock poisoned"))?;
+        Ok(slot.get_or_insert_with(WriteState::new).clone())
+    }
+
+    fn end_idle_send_watch(&self) {
+        if let Ok(mut watch) = self.idle_send_watch.lock() {
+            watch.take();
+        }
+    }
+
     /// The budget whose backpressure timeout bounds a control command's enqueue.
     fn send_budget_for_deadline(&self) -> Option<StreamBudget> {
         let send = self.send_budget.lock().ok()?.clone();
@@ -2042,25 +2066,21 @@ impl ClientBidiStreamHandle {
         if let Some(tx) = tx_guard.as_ref() {
             return Ok(tx.clone());
         }
-        let send_stream = self
+        let taken = self
             .lazy_send_stream
             .lock()
             .map_err(|_| napi::Error::from_reason("E_INTERNAL: lazy stream lock poisoned"))?
-            .take()
-            .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
-        let write_error_slot = {
-            let mut slot = self
-                .write_error_slot
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: write error lock poisoned"))?;
-            if let Some(existing) = slot.as_ref() {
-                existing.clone()
-            } else {
-                let created = WriteState::new();
-                *slot = Some(created.clone());
-                created
-            }
+            .take();
+        let Some(send_stream) = taken else {
+            // The idle watcher may have ended the half on the peer's
+            // STOP_SENDING; it records why before it takes the stream.
+            return Err(match self.write_state().and_then(|state| state.fault()) {
+                Some(fault) => fault.into_napi(),
+                None => napi::Error::from_reason("E_STREAM_RESET"),
+            });
         };
+        self.end_idle_send_watch();
+        let write_error_slot = self.write_state_or_init()?;
         let (write_tx, write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
         spawn_bidi_write_bridge_on(
             self.bridge_runtime.get(),
@@ -2098,25 +2118,42 @@ impl ClientBidiStreamHandle {
         result
     }
 
-    /// Called when a read finds the peer's end of the receive half (FIN or
-    /// reset). An idle send half still holds a slot share, and a peer that
-    /// has gone away (reset plus STOP_SENDING, as a destroyed Node stream
-    /// sends) would otherwise leave it open until the application or the
-    /// garbage collector gets to it. Hand it to a write bridge, which ends it
-    /// on the peer's STOP_SENDING (see `run_write_bridge`), so the slot and the
-    /// QUIC stream credit come back. Not after a local stop: that is teardown,
-    /// and the reset that follows ends the send half.
+    /// Called once the receive half has ended or left JavaScript's hands (a
+    /// read saw the peer's FIN or reset, a local stop, a sink took it). A send
+    /// half nobody has written still holds a slot share, and nothing else
+    /// would notice the peer's STOP_SENDING for it, so the slot would stay
+    /// held until the session ends or the handle is collected. Watch for that
+    /// STOP_SENDING without materialising a write bridge (no command queue
+    /// until the first write); see [`watch_lazy_send_stop`]. Started at most
+    /// once, and ended by a write, a reset or `dispose`.
     fn watch_idle_send_half(&self) {
-        if self.finished.load(Ordering::Acquire) || self.read_aborted.load(Ordering::Acquire) {
+        if self.finished.load(Ordering::Acquire) {
             return;
         }
-        let lazy = self
-            .lazy_send_stream
-            .lock()
-            .is_ok_and(|lazy| lazy.is_some());
-        if lazy {
-            let _ = self.ensure_write_tx();
+        let Ok(lazy) = self.lazy_send_stream.lock() else {
+            return;
+        };
+        let Some(send_stream) = lazy.as_ref() else {
+            return;
+        };
+        let Ok(mut watch) = self.idle_send_watch.lock() else {
+            return;
+        };
+        if watch.is_some() {
+            return;
         }
+        let Ok(state) = self.write_state_or_init() else {
+            return;
+        };
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        *watch = Some(cancel_tx);
+        self.bridge_runtime.get().spawn(watch_lazy_send_stop(
+            send_stream.quic_stream().stopped(),
+            cancel_rx,
+            Arc::clone(&self.lazy_send_stream),
+            Arc::clone(&self.send_slot),
+            state,
+        ));
     }
 
     fn abort_read(&self) {
@@ -2191,6 +2228,7 @@ impl ClientBidiStreamHandle {
         if let Ok(mut lazy) = self.lazy_send_stream.lock() {
             lazy.take();
         }
+        self.end_idle_send_watch();
         release_send_slot(&self.send_slot);
         if let Ok(mut deferred) = self.deferred_recv.lock() {
             deferred.take();
@@ -2346,7 +2384,7 @@ impl ClientBidiStreamHandle {
 
     async fn read_batch_inner(&self, max_bytes: u32) -> Result<Option<CoalescedChunks>> {
         let result = self.read_batch_once(max_bytes).await;
-        if !matches!(result, Ok(Some(_))) {
+        if read_ended_receive_half(&result) {
             self.watch_idle_send_half();
         }
         result
@@ -2395,7 +2433,7 @@ impl ClientBidiStreamHandle {
 
     pub(crate) async fn read_inner(&self) -> Result<Option<crate::payload_buffer::PayloadBuffer>> {
         let result = self.read_once().await;
-        if !matches!(result, Ok(Some(_))) {
+        if read_ended_receive_half(&result) {
             self.watch_idle_send_half();
         }
         result
@@ -2562,7 +2600,7 @@ impl ClientBidiStreamHandle {
         sab: JsTypedArray,
         options: NativeStreamSinkOptions,
     ) -> napi::bindgen_prelude::Either<StreamSinkOpenInfo, String> {
-        open_read_sink_common(
+        let opened = open_read_sink_common(
             env,
             sab,
             options,
@@ -2574,7 +2612,12 @@ impl ClientBidiStreamHandle {
                 sink: &self.sink,
                 runtime: self.bridge_runtime,
             },
-        )
+        );
+        // No read will ever see the receive half end now.
+        if matches!(opened, napi::bindgen_prelude::Either::A(_)) {
+            self.watch_idle_send_half();
+        }
+        opened
     }
 
     /// Signal the sink task to stop. Returns false when no sink is open.
@@ -2624,6 +2667,8 @@ impl ClientBidiStreamHandle {
         // send stream directly while it is still lazy; its slot share goes with it.
         if let Ok(mut lazy) = self.lazy_send_stream.lock() {
             if let Some(mut send_stream) = lazy.take() {
+                drop(lazy);
+                self.end_idle_send_watch();
                 let _ = send_stream.reset(code);
                 release_send_slot(&self.send_slot);
                 return Ok(());
@@ -2655,6 +2700,7 @@ impl ClientBidiStreamHandle {
                 recv_stream.stop(code);
             }
         }
+        self.watch_idle_send_half();
         Ok(())
     }
 
@@ -3597,6 +3643,60 @@ async fn finish_send_stream(
 }
 
 /// What ended a write bridge's wait for its next command.
+/// Whether a read result means the receive half is over for JavaScript: its
+/// end or a stream error, not data. A session that ended takes the send half
+/// with it, so there is nothing to watch for then.
+fn read_ended_receive_half<T>(result: &Result<Option<T>>) -> bool {
+    match result {
+        Ok(Some(_)) => false,
+        Ok(None) => true,
+        Err(error) => !error
+            .reason
+            .starts_with(crate::stream_fault::E_SESSION_CLOSED),
+    }
+}
+
+/// Waits for the peer's STOP_SENDING on a send half nobody has written. On
+/// it, the half ends as the write bridge would end it: the fault is recorded
+/// for the next write, RESET_STREAM goes out with the peer's code and the
+/// slot share comes back. Ends without acting when cancelled, when a write
+/// took the stream first, or when the stream or the connection is gone.
+async fn watch_lazy_send_stop(
+    stopped: impl std::future::Future<
+        Output = std::result::Result<
+            Option<wtransport::quinn::VarInt>,
+            wtransport::quinn::StoppedError,
+        >,
+    >,
+    cancel: oneshot::Receiver<()>,
+    lazy: LazySend,
+    slot: SendSlot,
+    state: WriteErrorSlot,
+) {
+    let raw = tokio::select! {
+        stop = stopped => match stop {
+            Ok(Some(raw)) => raw,
+            _ => return,
+        },
+        _ = cancel => return,
+    };
+    let code = crate::stream_fault::peer_app_code(raw.into_inner());
+    let taken = match lazy.lock() {
+        Ok(mut lazy) => {
+            let taken = lazy.take();
+            if taken.is_some() {
+                state.record_fault(StreamFault::PeerStopped(code));
+            }
+            taken
+        }
+        Err(_) => None,
+    };
+    if let Some(mut send_stream) = taken {
+        let _ = send_stream.reset(code);
+        release_send_slot(&slot);
+    }
+}
+
 enum Idle {
     Command(Option<StreamCmd>),
     Stopped(
@@ -4912,6 +5012,130 @@ mod tests {
         assert_eq!(err.reason, StreamFault::PeerStopped(43).message());
         drop(handle);
         assert_eq!(abandoned(&slot), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_local_stop_lets_an_idle_send_half_end_on_the_peers_stop_sending() {
+        let lb = loopback_pair().await;
+        for peer_stops_first in [true, false] {
+            let (slot, handle, _peer_send, peer_recv) = accepted_server_bidi(&lb).await;
+            if peer_stops_first {
+                peer_recv.stop(10);
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                assert_eq!(active(&slot), 1, "the receive half is still open");
+                handle.stop_sending(8).expect("stop");
+            } else {
+                handle.stop_sending(8).expect("stop");
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                assert_eq!(active(&slot), 1, "the send half is still open");
+                peer_recv.stop(10);
+            }
+            slot_released(&slot).await;
+            let err = handle
+                .write_bytes(vec![1])
+                .await
+                .expect_err("the half is over");
+            assert_eq!(
+                err.reason,
+                StreamFault::PeerStopped(10).message(),
+                "peer_stops_first={peer_stops_first}"
+            );
+            drop(handle);
+            assert_eq!(abandoned(&slot), 0);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_idle_send_watch_starts_once_and_ends_on_a_write_or_dispose() {
+        let lb = loopback_pair().await;
+        let watchers =
+            |handle: &ClientBidiStreamHandle| Arc::strong_count(&handle.lazy_send_stream) - 1;
+
+        let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+        assert_eq!(watchers(&handle), 0, "a lazy send half is not watched");
+        handle.stop_sending(8).expect("stop");
+        handle.watch_idle_send_half();
+        assert_eq!(watchers(&handle), 1);
+        handle.write_bytes(vec![3]).await.expect("write");
+        wait_until("a write ends the watch", || watchers(&handle) == 0).await;
+        handle.finish_wait_inner().await.expect("finish");
+        let (got, outcome) = read_peer_to_end(&mut peer_recv).await;
+        assert_eq!((got, outcome), (vec![3], Ok(())));
+
+        let (slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+        handle.stop_sending(8).expect("stop");
+        assert_eq!(watchers(&handle), 1);
+        handle.dispose().expect("dispose");
+        wait_until("dispose ends the watch", || watchers(&handle) == 0).await;
+        slot_released(&slot).await;
+
+        let (slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+        handle.stop_sending(8).expect("stop");
+        handle.reset(4).expect("reset");
+        wait_until("a reset ends the watch", || watchers(&handle) == 0).await;
+        slot_released(&slot).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_read_that_finds_the_session_gone_starts_no_watch() {
+        let lb = loopback_pair().await;
+        let (_slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+        lb.server.close(0u32.into(), b"bye");
+        let err = handle.read_inner().await.err().expect("session gone");
+        assert!(err.reason.starts_with("E_SESSION_CLOSED"), "{}", err.reason);
+        assert_eq!(Arc::strong_count(&handle.lazy_send_stream), 1);
+    }
+
+    #[test]
+    fn only_a_read_that_ends_the_stream_itself_starts_a_watch() {
+        let data: Result<Option<u8>> = Ok(Some(1));
+        let eof: Result<Option<u8>> = Ok(None);
+        let reset: Result<Option<u8>> = Err(StreamFault::PeerReset(3).into_napi());
+        let gone: Result<Option<u8>> = Err(StreamFault::Code("E_SESSION_CLOSED").into_napi());
+        assert!(!read_ended_receive_half(&data));
+        assert!(read_ended_receive_half(&eof));
+        assert!(read_ended_receive_half(&reset));
+        assert!(!read_ended_receive_half(&gone));
+    }
+
+    /// What an idle send half costs while it waits for the peer, before (a
+    /// write bridge with its 256-slot command queue) and after (the watcher).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_idle_send_watch_costs_less_than_a_write_bridge() {
+        let lb = loopback_pair().await;
+        let (send, _recv) = lb
+            .client
+            .open_bi()
+            .await
+            .expect("open")
+            .await
+            .expect("bidi");
+        let (_tx, rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+        let bridge = run_write_bridge(send, rx, WriteState::new());
+        // tokio allocates the first 32-slot block of a bounded channel up front.
+        let queue_block = 32 * std::mem::size_of::<StreamCmd>();
+        let before = std::mem::size_of_val(&bridge) + queue_block;
+        drop(bridge);
+
+        let (send, _recv) = lb
+            .client
+            .open_bi()
+            .await
+            .expect("open")
+            .await
+            .expect("bidi");
+        let stopped = send.quic_stream().stopped();
+        let (_cancel_tx, cancel_rx) = oneshot::channel();
+        let watch = watch_lazy_send_stop(
+            stopped,
+            cancel_rx,
+            Arc::new(Mutex::new(Some(send))),
+            Arc::new(Mutex::new(None)),
+            WriteState::new(),
+        );
+        let after = std::mem::size_of_val(&watch);
+        eprintln!("idle send half: write bridge {before} bytes (future + queue block), watcher {after} bytes");
+        assert!(after < before, "watcher {after} >= bridge {before}");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -419,8 +419,11 @@ Either half alone does not release a bidirectional stream. The engine reads
 the stream only when the application asks, so it never sees the peer finish a
 stream that nobody reads; and a writable that is never ended holds the slot
 (and the peer's QUIC stream credit) after the readable is done. One exception:
-once a read has seen the peer end the readable side, an untouched writable is
-also ended by the peer's STOP_SENDING, as a destroyed peer stream sends.
+once the readable side has ended by any means (read to the peer's end, reset
+by the peer, stopped locally, or handed to a read sink), an untouched writable
+is also ended by the peer's STOP_SENDING, as a destroyed peer stream sends. A
+small watcher (no write queue) waits for it, and ends with the stream, its
+first write, a reset or the session.
 
 A stream the application drops without doing any of this keeps its slot until
 the JavaScript garbage collector finalises the stream object, which has no

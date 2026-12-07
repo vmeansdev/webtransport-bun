@@ -771,6 +771,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native bidirectional stream whose sending half was never written now gives
+  its slot back when the peer stops that half after the receiving half was
+  stopped locally or handed to a read sink, in either order, as on wasm. Only a
+  read that saw the peer end the receiving half started the watch for the
+  peer's STOP_SENDING, so such a stream held its slot until the session closed
+  (or, on the root API, until garbage collection). The watch is now a small
+  task without a write queue (about 0.3 KB instead of about 4.6 KB per idle
+  stream), and a read that finds the session closed no longer starts one.
+
 - A native peer bidirectional stream refused over a stream cap or the
   stream-open rate now gets STOP_SENDING with WebTransport application code 0
   on its receive half, as its reset half already did and as the wasm server

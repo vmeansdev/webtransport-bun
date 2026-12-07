@@ -12,7 +12,7 @@ use wtransport::VarInt;
 
 const E_STREAM_RESET: &str = "E_STREAM_RESET";
 const E_STOP_SENDING: &str = "E_STOP_SENDING";
-const E_SESSION_CLOSED: &str = "E_SESSION_CLOSED";
+pub(crate) const E_SESSION_CLOSED: &str = "E_SESSION_CLOSED";
 
 /// `WEBTRANSPORT_SESSION_GONE` (draft-ietf-webtrans-http3 §9.5): the reset code
 /// for a stream whose session ended before the application handled it. It is a

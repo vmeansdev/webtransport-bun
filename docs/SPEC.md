@@ -628,9 +628,10 @@ to the end, stopped or destroyed (an outgoing one: ended, reset or destroyed),
 or its session closes. A bidirectional stream holds its slot until both halves
 are done: the receiving half read to the end, reset by the peer or stopped,
 and the sending half finished, reset or stopped by the peer; destroying it
-ends both. On native, once a read has seen the peer end the receiving half, an
+ends both. On native, once the receiving half has ended by any means (read to
+the peer's end, reset by the peer, stopped, or handed to a read sink), an
 untouched sending half also ends on the peer's stop-sending without waiting
-for a write. On the native engine a stream dropped without any of
+for a write, as on wasm. On the native engine a stream dropped without any of
 these keeps its slot until the garbage collector finalises it, and is counted
 in `streamsAbandoned` on its session and, for a server session, on the server
 (docs/OPERATIONS.md, "Abandoned streams").

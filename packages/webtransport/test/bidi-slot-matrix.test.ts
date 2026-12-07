@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
 	createServer,
+	openReadSink,
 	type ServerSession,
 	WebTransport,
 	type WebTransportBidirectionalStream,
@@ -176,27 +177,16 @@ describe("native bidi stream slot", () => {
 					const [firstName, first, secondName, second] = sendFirst
 						? [sendName, endSend, recvName, endRecv]
 						: [recvName, endRecv, sendName, endSend];
-					// A lazy send half has no task watching for the peer's
-					// STOP_SENDING, and a local stop starts none: the slot stays
-					// held until the writable is closed or the session ends.
-					const unwatched =
-						!serverWrote &&
-						sendName === "peer stop" &&
-						recvName === "local stop";
-					(unwatched ? test.todo : test)(
-						`${sendKind} send half: ${firstName}, then ${secondName}`,
-						async () => {
-							await withRig(async (rig) => {
-								const pair = await openPair(rig, serverWrote);
-								await settlesTo(rig, 1, "open");
-								await first(pair);
-								await holds(rig, 1, `after ${firstName}`);
-								await second(pair);
-								await settlesTo(rig, 0, `after ${secondName}`);
-							});
-						},
-						20_000,
-					);
+					test(`${sendKind} send half: ${firstName}, then ${secondName}`, async () => {
+						await withRig(async (rig) => {
+							const pair = await openPair(rig, serverWrote);
+							await settlesTo(rig, 1, "open");
+							await first(pair);
+							await holds(rig, 1, `after ${firstName}`);
+							await second(pair);
+							await settlesTo(rig, 0, `after ${secondName}`);
+						});
+					}, 20_000);
 				}
 			}
 		}
@@ -245,6 +235,64 @@ describe("native bidi stream slot", () => {
 			await settlesTo(rig, CAP, "the freed slots admit as many streams again");
 		});
 	}, 30_000);
+});
+
+describe("native bidi stream slot with a read sink", () => {
+	// The sink owns the receive half, so no read ever observes it ending; a
+	// never-written send half must still notice the peer's STOP_SENDING.
+	async function openSunk(rig: Rig) {
+		const stream = await rig.client.createBidirectionalStream();
+		const client = {
+			reader: stream.readable.getReader(),
+			writer: stream.writable.getWriter(),
+		};
+		await client.writer.write(Uint8Array.of(1));
+		const accepted = await readWithTimeout(rig.incoming, WAIT_MS, "accept");
+		if (accepted.done) throw new Error("no incoming stream");
+		const sink = openReadSink(accepted.value as never, { ringBytes: 65536 });
+		return { client, sink };
+	}
+	type Sunk = Awaited<ReturnType<typeof openSunk>>;
+
+	async function sinkExited(sunk: Sunk): Promise<void> {
+		const deadline = Date.now() + WAIT_MS;
+		while (sunk.sink.stats().state === "active") {
+			if (Date.now() > deadline) throw new Error("sink did not exit");
+			await sleep(10);
+		}
+	}
+
+	const peerStop = (u: Sunk) =>
+		withTimeout(u.client.reader.cancel(10), WAIT_MS, "cancel");
+	const sinkEnds: Record<string, (u: Sunk) => Promise<unknown>> = {
+		"sink close": (u) => withTimeout(u.sink.close(), WAIT_MS, "sink close"),
+		"peer FIN": async (u) => {
+			await withTimeout(u.client.writer.close(), WAIT_MS, "peer close");
+			await sinkExited(u);
+		},
+		"peer reset": async (u) => {
+			await withTimeout(u.client.writer.abort(9), WAIT_MS, "peer abort");
+			await sinkExited(u);
+		},
+	};
+	for (const [recvName, endRecv] of Object.entries(sinkEnds)) {
+		for (const stopFirst of [true, false]) {
+			const [firstName, first, secondName, second] = stopFirst
+				? ["peer stop", peerStop, recvName, endRecv]
+				: [recvName, endRecv, "peer stop", peerStop];
+			test(`never-written send half: ${firstName}, then ${secondName}`, async () => {
+				await withRig(async (rig) => {
+					const sunk = await openSunk(rig);
+					await settlesTo(rig, 1, "open");
+					await first(sunk);
+					await holds(rig, 1, `after ${firstName}`);
+					await second(sunk);
+					await settlesTo(rig, 0, `after ${secondName}`);
+					await withTimeout(sunk.sink.close(), WAIT_MS, "sink close");
+				});
+			}, 20_000);
+		}
+	}
 });
 
 describe("native unidirectional stream slot", () => {
