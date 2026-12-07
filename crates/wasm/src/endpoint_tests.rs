@@ -7334,22 +7334,29 @@ fn unattributed_datagram_does_not_drive_any_connection() {
 }
 
 /// Fill the server's send window with bulk uni streams nobody relays yet.
+/// Fill streams until the connection's send window is closed: the last
+/// stream opened could write nothing.
 fn exhaust_send_window(server: &mut WtEndpoint, sconn: u32) -> Vec<u32> {
     let chunk = vec![0xabu8; 64 * 1024];
     let mut bulk = Vec::new();
-    for _ in 0..12 {
+    for _ in 0..64 {
         let s = server.open_stream(sconn, server_primary_session(server), false);
         assert!(s > 0);
+        let mut wrote = 0;
         loop {
             let n = server.stream_write(s as u32, &chunk);
             assert!(n >= 0);
             if n == 0 {
                 break;
             }
+            wrote += n;
         }
         bulk.push(s as u32);
+        if wrote == 0 {
+            return bulk;
+        }
     }
-    bulk
+    panic!("the send window never closed");
 }
 
 fn server_primary_session(server: &WtEndpoint) -> u64 {
@@ -10559,4 +10566,47 @@ fn a_session_opens_streams_up_to_its_cap_past_quinns_default_of_100() {
         }
     }
     assert_eq!(opened, 150);
+}
+
+#[test]
+fn quic_windows_follow_the_byte_budgets_as_on_native() {
+    let per_stream = 64 * 1024;
+    let limits = WasmLimits {
+        max_queued_bytes_per_stream: per_stream,
+        ..WasmLimits::default()
+    };
+    for sessions in [1, 2] {
+        let (mut server, mut client, cid) =
+            establish_pair_with_limits(limits.clone(), WasmLimits::default(), sessions);
+        let session = u64::from(
+            client
+                .sessions
+                .values()
+                .next()
+                .unwrap()
+                .connect_stream
+                .unwrap(),
+        );
+        let s = client.open_stream(cid, session, false) as u32;
+        // The server application never reads: the server takes one stream
+        // budget into its event queue and its QUIC window holds one more, so
+        // the client can have written at most two stream budgets.
+        let mut written = 0;
+        for _ in 0..400 {
+            written += client.stream_write(s, &[7u8; 16 * 1024]).max(0) as usize;
+            let moved = relay_client_to_server(&mut client, &mut server)
+                | relay_server_to_client(&mut server, &mut client);
+            while client.poll_event().is_some() {}
+            if !moved {
+                let now = Instant::now();
+                server.handle_timeout(now);
+                client.handle_timeout(now);
+            }
+        }
+        assert!(written >= per_stream, "{sessions}: {written}");
+        assert!(
+            written <= 2 * per_stream + 16 * 1024,
+            "{sessions}: {written}"
+        );
+    }
 }

@@ -223,7 +223,10 @@ export type LimitsOptions = {
   // maxQueuedBytesPerSession is charged per WebTransport session on both
   // engines, also when several wasm sessions share one QUIC connection
   // (wtMaxSessions > 1). The wasm engine charges only unread inbound bytes,
-  // each against the full caps; its stream sends are not charged.
+  // each against the full caps; its stream sends are not charged: a write
+  // goes straight into QUIC's send buffer, which the derived sendWindow
+  // bounds, and waits there like a native write (E_BACKPRESSURE_TIMEOUT after
+  // backpressureTimeoutMs).
   maxQueuedBytesGlobal: number;
   maxQueuedBytesPerSession: number;
   maxQueuedBytesPerStream: number;

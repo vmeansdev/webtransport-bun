@@ -1868,7 +1868,60 @@ const cases: ParityCase[] = [
 		expected: { opened: { ok: 150 }, accepted: 150 },
 		run: manyConcurrentPeerStreams,
 	},
+	{
+		name: "a server writer whose peer never reads: writes complete, then one waits backpressureTimeoutMs and fails with E_BACKPRESSURE_TIMEOUT",
+		expected: {
+			refused: {
+				error: {
+					code: "E_BACKPRESSURE_TIMEOUT",
+					source: "session",
+					streamErrorCode: null,
+				},
+			},
+			waitedTheTimeout: true,
+			withinBudget: true,
+		},
+		run: writerAgainstStalledPeer,
+	},
 ];
+
+/**
+ * The server writes 16 KiB chunks on a stream the client never reads. What
+ * the writes may buffer is bounded by the stream budget and the peer's stream
+ * window, both derived from `maxQueuedBytesPerStream` (256 KiB each by
+ * default), and the write that does not fit fails after the timeout.
+ */
+async function writerAgainstStalledPeer(engine: Engine) {
+	const timeoutMs = 500;
+	return withRig(
+		engine,
+		{ limits: { backpressureTimeoutMs: timeoutMs } },
+		async (rig) => {
+			const client = await rig.open();
+			const session = await rig.session();
+			const stream = await session.createBidirectionalStream();
+			const writer = stream.writable.getWriter();
+			const chunk = new Uint8Array(16 * 1024);
+			let written = 0;
+			let started = 0;
+			const refused = await streamOutcome(async () => {
+				for (let i = 0; i < 1000; i++) {
+					started = Date.now();
+					await withTimeout(writer.write(chunk), WAIT_MS, "write");
+					written += chunk.length;
+				}
+				return "never refused";
+			});
+			const waited = Date.now() - started;
+			void client;
+			return {
+				refused,
+				waitedTheTimeout: waited >= timeoutMs - 50 && waited < timeoutMs + 1500,
+				withinBudget: written <= 2 * 256 * 1024 + chunk.length,
+			};
+		},
+	);
+}
 
 /**
  * The client opens 150 bidi streams and keeps them all open: QUIC must not

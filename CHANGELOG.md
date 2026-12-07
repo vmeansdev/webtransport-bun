@@ -380,6 +380,18 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   them. Each session now has its own caps, as on native, counting the peer's
   streams and its own against one cap per type; `maxStreamsGlobal` is
   unchanged. A single-session connection behaves as before.
+- **Wasm QUIC flow-control windows follow the byte budgets, as on native.**
+  Up to 1.0.0-rc.5 the wasm engine kept quinn's default windows: a peer
+  could leave 1.25 MB unread on every stream with no limit per connection,
+  and a writer could buffer up to 10 MB of unacknowledged sends per
+  connection, none of it bounded by `maxQueuedBytesPerStream`,
+  `maxQueuedBytesPerSession` or `maxQueuedBytesGlobal`. The stream window is
+  now `maxQueuedBytesPerStream` (at least `maxDatagramSize` and 16 KiB) and the
+  connection's receive and send windows are `maxQueuedBytesPerSession` (at
+  least one stream window) per session it may carry, as native derives them.
+  A writer whose peer does not read now waits after about 256 KiB at the
+  defaults instead of about 1.2 MB; a single stream over a long path may be
+  slower, as on native.
 - **A wasm session can hold as many streams as its caps allow.** Up to
   1.0.0-rc.5 the wasm engine left quinn's default QUIC limit of 100
   concurrent peer streams of each type per connection in place, so a session

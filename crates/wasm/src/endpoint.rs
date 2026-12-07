@@ -476,6 +476,19 @@ fn quic_stream_concurrency(per_session_cap: usize, max_sessions: u64) -> VarInt 
     VarInt::from_u64(total).unwrap_or(VarInt::MAX)
 }
 
+const QUIC_VARINT_MAX: u64 = (1 << 62) - 1;
+
+/// Smallest QUIC stream window: HTTP/3's own streams (the CONNECT request,
+/// SETTINGS, QPACK) share the windows with stream data and must always fit,
+/// or a tiny byte budget would stall the handshake.
+const MIN_QUIC_STREAM_WINDOW: u64 = 16 * 1024;
+
+fn quic_stream_window(limits: &WasmLimits) -> u64 {
+    (limits.max_queued_bytes_per_stream as u64)
+        .max(limits.max_datagram_size as u64)
+        .clamp(MIN_QUIC_STREAM_WINDOW, QUIC_VARINT_MAX)
+}
+
 /// The inputs of the endpoint's QUIC transport config.
 #[derive(Clone, Copy)]
 struct TransportSettings {
@@ -484,6 +497,12 @@ struct TransportSettings {
     congestion_control: CongestionControlMode,
     streams_bidi: usize,
     streams_uni: usize,
+    /// QUIC window of one stream, as native derives it: the per-stream byte
+    /// budget, never below one datagram or [`MIN_QUIC_STREAM_WINDOW`].
+    stream_window: u64,
+    /// Native's connection windows for its one session: the per-session byte
+    /// budget, never below one stream window.
+    session_window: u64,
 }
 
 impl TransportSettings {
@@ -497,6 +516,16 @@ impl TransportSettings {
         tc.keep_alive_interval(Some(std::time::Duration::from_millis(self.keep_alive_ms)));
         tc.max_concurrent_bidi_streams(quic_stream_concurrency(self.streams_bidi, max_sessions));
         tc.max_concurrent_uni_streams(quic_stream_concurrency(self.streams_uni, max_sessions));
+        // Bytes the peer may send before we read them, and bytes we may have
+        // written that the peer has not acknowledged, are bounded by the byte
+        // budgets as on native, per session the connection may carry.
+        let connection_window = self
+            .session_window
+            .saturating_mul(max_sessions)
+            .min(QUIC_VARINT_MAX);
+        tc.stream_receive_window(VarInt::from_u64(self.stream_window).unwrap_or(VarInt::MAX));
+        tc.receive_window(VarInt::from_u64(connection_window).unwrap_or(VarInt::MAX));
+        tc.send_window(connection_window);
         self.congestion_control.apply(&mut tc);
         Arc::new(tc)
     }
@@ -1365,6 +1394,10 @@ impl WtEndpoint {
             congestion_control,
             streams_bidi: limits.max_streams_per_session_bidi,
             streams_uni: limits.max_streams_per_session_uni,
+            stream_window: quic_stream_window(&limits),
+            session_window: (limits.max_queued_bytes_per_session as u64)
+                .max(quic_stream_window(&limits))
+                .min(QUIC_VARINT_MAX),
         };
         let transport = transport_settings.build(WT_MAX_SESSIONS_DEFAULT);
         let ticket_store = if enable_0rtt {

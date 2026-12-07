@@ -509,9 +509,27 @@ queued datagram is also charged to the per-session byte budget.
 accounting, so a 512 MiB global governor gives no protection at all against
 the window ceiling.
 
-The wasm engine charges only what it has received and the application has
-not read (datagrams and stream data, each against the per-session cap in
-full; stream sends are not charged), per WebTransport session. A QUIC
+The wasm engine derives the same three windows from the same governors (it
+takes no explicit windows), for each of the `wtMaxSessions` sessions a QUIC
+connection may carry: a connection's receive and send windows are
+`wtMaxSessions` times the session window. Unlike native, no wasm stream
+window is below 16 KiB, so HTTP/3's own streams always fit with tiny byte
+budgets. Until 1.0.0 it kept quinn's
+defaults, 1.25 MB per stream and no connection limit on what a peer could
+send it unread, and 10 MB of unacknowledged sends per connection, whatever
+the governors said.
+
+The wasm governors charge only what the engine has received and the
+application has not read (datagrams and stream data, each against the
+per-session cap in full), per WebTransport session. Stream sends are not
+charged and `queuedBytes` does not show them: a wasm write goes straight
+into QUIC's send buffer, bounded by the peer's stream window and the send
+window, where native first queues up to `maxQueuedBytesPerStream` per stream
+ahead of QUIC and counts it. A writer whose peer does not read sees the same
+thing on both engines: writes complete until those bounds are full, then a
+write waits and fails with `E_BACKPRESSURE_TIMEOUT` after
+`backpressureTimeoutMs`; native accepts about one stream budget more before
+it waits. A QUIC
 connection carrying `wtMaxSessions` sessions can therefore hold up to
 `wtMaxSessions × maxQueuedBytesPerSession` of unread bytes (4 MiB at the
 defaults of 2 sessions and 2 MiB), and `maxQueuedBytesGlobal` caps the whole
