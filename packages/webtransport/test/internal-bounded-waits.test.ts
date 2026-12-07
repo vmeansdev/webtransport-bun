@@ -284,20 +284,34 @@ describe("bounded wait helpers", () => {
 
 	it("readWithTimeout releases the reader even when cancel hangs", async () => {
 		let released = false;
+		let cancelCalled = false;
 		const reader = {
 			read: () => new Promise<{ done: boolean; value?: Uint8Array }>(() => {}),
-			cancel: () => new Promise<void>(() => {}),
+			cancel: () => {
+				cancelCalled = true;
+				return new Promise<void>(() => {});
+			},
 			releaseLock: () => {
 				released = true;
 			},
 		};
 
-		const start = performance.now();
-		await expect(readWithTimeout(reader, 40, "reader read")).rejects.toThrow(
+		// The cancel never settles, so settling at all proves the read did not
+		// wait for it. Timers fire in deadline order however loaded the machine
+		// is, so also beating a timer set to the harness's 250 ms cleanup budget
+		// proves it did not wait out that budget either.
+		const read = readWithTimeout(reader, 40, "reader read").then(
+			() => "resolved",
+			(error: Error) => error.message,
+		);
+		const budget = new Promise<string>((resolve) =>
+			setTimeout(() => resolve("cleanup budget elapsed"), 250),
+		);
+		expect(await Promise.race([read, budget])).toBe(
 			"timeout after 40ms: reader read",
 		);
+		expect(cancelCalled).toBe(true);
 		expect(released).toBe(true);
-		expect(performance.now() - start).toBeLessThan(180);
 	});
 
 	it("waitFor uses a monotonic clock even if Date.now jumps forward", async () => {
