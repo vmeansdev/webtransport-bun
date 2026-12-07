@@ -157,6 +157,10 @@ struct PendingOut {
 /// each; a connection that stays blocked past this is peer-induced load.
 const MAX_PENDING_PROTOCOL_BYTES: usize = 64 * 1024;
 
+/// `send_datagram` refused a payload because the queued-byte budget cannot fit
+/// it right now. The host parks a server send on it and fails a client send.
+pub(crate) const DATAGRAM_BUDGET_FULL: &str = "E_WOULD_BLOCK: datagram byte budget full";
+
 /// Client secondary CONNECT awaiting a 200 response.
 struct PendingClientConnect {
     rx: Vec<u8>,
@@ -4605,6 +4609,11 @@ impl WtEndpoint {
     }
 
     /// Send a WebTransport datagram on the given session's CONNECT context.
+    ///
+    /// Like native, the payload must fit the connection's and the endpoint's
+    /// queued-byte budgets at the moment of sending; it holds no reservation
+    /// past this call. When it does not fit the call fails with
+    /// [`DATAGRAM_BUDGET_FULL`] so the host can wait for capacity.
     pub fn send_datagram(&mut self, conn_id: u32, session_id: u64, payload: &[u8]) -> bool {
         if datagram_payload_exceeds_caps(
             payload.len(),
@@ -4643,6 +4652,10 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: session not established");
             return false;
         };
+        if self.governor.available_event_bytes(conn_id, None) < payload.len() {
+            self.set_last_error(DATAGRAM_BUDGET_FULL);
+            return false;
+        }
         let framed = h3::wrap_datagram(session_id, payload);
         match self.conns.get_mut(&h) {
             Some(c) => match c.datagrams().send(Bytes::from(framed), true) {

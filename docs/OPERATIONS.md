@@ -267,19 +267,21 @@ it.
 ## Runbook: datagram enqueue p99 high
 
 When datagram enqueue p99 > 10ms:
-- **Cause**: `sendDatagram()` waits when the session's or the server's queued-bytes
-  budget is full, which happens when datagrams are produced faster than QUIC
+- **Cause**: a server `sendDatagram()` waits (on native and wasm alike) when the
+  session's or the server's queued-bytes budget is full, which happens when datagrams are produced faster than QUIC
   can send them (congestion window, a slow path, CPU contention).
 - **Check**: `backpressureWaitCount` and `backpressureTimeoutCount` (rising
-  together with the p99 confirms budget waits), `datagramSendsAsync` (sends
-  that had to park), `queuedBytesGlobal`, and per-session
+  together with the p99 confirms budget waits), `datagramSendsAsync` (native:
+  sends that had to park), `queuedBytesGlobal`, and per-session
   `session.metricsSnapshot().queuedBytes` to find the sessions holding bytes.
 - **Actions**: Pace the producer (await each `sendDatagram()` promise, or drop
   stale datagrams at the application layer); lower `backpressureTimeoutMs` so
   a stuck session fails fast with `E_BACKPRESSURE_TIMEOUT` instead of
   queueing; scale out. Datagrams use `maxQueuedBytesPerSession` and
   `maxQueuedBytesGlobal`, never `maxQueuedBytesPerStream`, and raising those
-  budgets lengthens the waits rather than shortening them.
+  budgets lengthens the waits rather than shortening them. A budget that unread
+  inbound datagrams or stream data fill is freed by reading them. Client sends
+  never wait: they fail at once with `E_QUEUE_FULL`.
 
 ## Runbook: stream open p99 high
 

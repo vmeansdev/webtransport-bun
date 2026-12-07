@@ -116,6 +116,19 @@ what was on the release-candidate branch and is deliberately not public in
   backend bound `127.0.0.1`. Both now bind loopback; the root native
   `createServer` still defaults to `0.0.0.0`. To restore the old behavior,
   pass `host: "0.0.0.0"`.
+- **A wasm server `sendDatagram` waits for the byte budget, then times out.**
+  Up to 1.0.0-rc.5 a wasm send ignored the queued-byte budgets: it never
+  waited and `backpressureWaitCount` / `backpressureTimeoutCount` stayed 0.
+  Like native, a server send (`WasmSession`, `WasmServerSession`, the
+  `/portable` wasm session) whose payload the session's or server's budget
+  (`maxQueuedBytesPerSession`, `maxQueuedBytesGlobal`) cannot fit now waits up
+  to `backpressureTimeoutMs` and rejects with `E_BACKPRESSURE_TIMEOUT`, or with
+  `E_SESSION_CLOSED` when the session closes first, and the two counters count
+  those waits and timeouts. A wasm client send (`connectWasm`, the W3C
+  `datagrams.writable`) that does not fit now fails at once with
+  `E_QUEUE_FULL`, as native's does. Code that relied on a wasm send never
+  waiting should await it, bound it, or read the datagrams that hold the
+  budget.
 - **An oversize wasm `sendDatagram` rejects with `E_QUEUE_FULL`.** Up to
   1.0.0-rc.5 `WasmSession.sendDatagram` (and so `WasmServerSession` and the
   `/portable` wasm session) rejected a payload longer than `maxDatagramSize`

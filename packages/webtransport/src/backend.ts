@@ -1057,11 +1057,28 @@ export class WasmSession {
 			// The code and bare message native reports for the same refusal.
 			throw new WebTransportError(E_QUEUE_FULL, E_QUEUE_FULL);
 		}
+		if (this._trySendDatagram(data)) return;
+		// As on native: a server send waits for the byte budget, a client send
+		// fails at once.
+		if (!this.mgr.isServer)
+			throw new WebTransportError(E_QUEUE_FULL, E_QUEUE_FULL);
+		// The caller may reuse its buffer once this call yields.
+		return this.mgr._awaitDatagramBudget(this, data.slice());
+	}
+
+	/**
+	 * @internal Send `data` now. False when the queued-byte budget cannot fit
+	 * it; any other refusal throws.
+	 */
+	_trySendDatagram(data: Uint8Array): boolean {
 		if (!this.mgr.endpoint.sendDatagram(this.conn, this.sessionId, data)) {
-			throw this.mgr._datagramSendError(this.conn, this.sessionId);
+			const detail = this.mgr.endpoint.takeDatagramSendError();
+			if (detail.startsWith(DATAGRAM_BUDGET_FULL)) return false;
+			throw this.mgr._datagramSendError(this.conn, this.sessionId, detail);
 		}
 		this.datagramsOutCount += 1;
 		this.mgr._recordDatagramOut();
+		return true;
 	}
 
 	/**
@@ -1091,6 +1108,7 @@ export class WasmSession {
 		// local close. Keep the caller's info so our own `closed` reports what
 		// was asked for, matching native.
 		this.localCloseInfo = info ?? {};
+		this.mgr._rejectDatagramWaiters(this);
 		this.mgr.closeSession(this, info);
 	}
 	onDatagram(
@@ -1169,6 +1187,7 @@ export class WasmSession {
 			// A session that closed without ever draining still leaves the
 			// closing phase behind it; never leave `draining` pending.
 			this.resolveDraining();
+			this.mgr._rejectDatagramWaiters(this);
 			this._dropRetained();
 			if (!this.established) {
 				const error = wasmOperationError(
@@ -1320,6 +1339,18 @@ function sessionKey(conn: number, sessionId: bigint): string {
 	return `${conn}:${sessionId}`;
 }
 
+/** Prefix of the engine's refusal of a datagram the byte budget cannot fit. */
+const DATAGRAM_BUDGET_FULL = "E_WOULD_BLOCK";
+
+/** A server datagram send parked until the byte budget can fit it. */
+type DatagramWaiter = {
+	session: WasmSession;
+	data: Uint8Array;
+	resolve: () => void;
+	reject: (error: Error) => void;
+	timer: ReturnType<typeof setTimeout> | undefined;
+};
+
 /** Placeholder session id for a client connect before SessionEstablished. */
 const PENDING_SESSION_ID = -1n;
 
@@ -1370,6 +1401,8 @@ export class WasmTransportManager {
 	private datagramsDropped = 0;
 	private backpressureWaitCount = 0;
 	private backpressureTimeoutCount = 0;
+	private datagramWaiters = new Set<DatagramWaiter>();
+	private datagramRetryScheduled = false;
 	private logFn:
 		| ((event: { type: string; [k: string]: unknown }) => void)
 		| null = null;
@@ -1379,7 +1412,7 @@ export class WasmTransportManager {
 	> | null = null;
 
 	private constructor(
-		isServer: boolean,
+		readonly isServer: boolean,
 		onSession: ((session: WasmSession) => void) | null,
 		options: WasmNormalizedEndpointOptions,
 		makeEndpoint: (events: WasmSessionEvents) => WasmEndpoint,
@@ -1649,7 +1682,9 @@ export class WasmTransportManager {
 				reservation.bytes,
 			);
 		}
-		return this.endpoint.releaseHostReservation(reservation.token);
+		const released = this.endpoint.releaseHostReservation(reservation.token);
+		this._wakeDatagramWaiters();
+		return released;
 	}
 
 	/** @internal Surface a stable host-side governor failure. */
@@ -1679,9 +1714,13 @@ export class WasmTransportManager {
 	}
 
 	/** @internal Translate a failed Rust datagram send into a stable public error. */
-	_datagramSendError(conn: number, sessionId: bigint): WebTransportError {
+	_datagramSendError(
+		conn: number,
+		sessionId: bigint,
+		detail: string,
+	): WebTransportError {
 		const error = wasmOperationError(
-			this.endpoint.takeDatagramSendError(),
+			detail,
 			this.sessions.has(sessionKey(conn, sessionId))
 				? E_QUEUE_FULL
 				: E_SESSION_CLOSED,
@@ -1918,6 +1957,78 @@ export class WasmTransportManager {
 	/** @internal Aggregate one session's outbound datagram send for {@link metricsSnapshot}. */
 	_recordDatagramOut(): void {
 		this.datagramsOut += 1;
+		// Native releases a send's transient reservation and wakes every
+		// waiter; a waiter that still does not fit counts another wait.
+		this._wakeDatagramWaiters();
+	}
+
+	/**
+	 * @internal Park a server send until the byte budget fits it, like native:
+	 * each failed attempt counts a wait, an attempt is retried whenever budget
+	 * is released or a datagram is sent, and the send rejects with
+	 * E_BACKPRESSURE_TIMEOUT once `backpressureTimeoutMs` passes. Nothing is
+	 * reserved while parked; the waiter holds its own copy of the payload,
+	 * which is at most `maxDatagramSize` bytes.
+	 */
+	_awaitDatagramBudget(session: WasmSession, data: Uint8Array): Promise<void> {
+		this.backpressureWaitCount += 1;
+		return new Promise<void>((resolve, reject) => {
+			const waiter: DatagramWaiter = {
+				session,
+				data,
+				resolve,
+				reject,
+				timer: undefined,
+			};
+			waiter.timer = setTimeout(() => {
+				this.datagramWaiters.delete(waiter);
+				this.backpressureTimeoutCount += 1;
+				reject(
+					new WebTransportError(E_BACKPRESSURE_TIMEOUT, E_BACKPRESSURE_TIMEOUT),
+				);
+			}, this.options.limits.backpressureTimeoutMs);
+			this.datagramWaiters.add(waiter);
+		});
+	}
+
+	/** @internal Reject the parked sends of `session` (every session when omitted). */
+	_rejectDatagramWaiters(session?: WasmSession): void {
+		for (const waiter of this.datagramWaiters) {
+			if (session && waiter.session !== session) continue;
+			this.datagramWaiters.delete(waiter);
+			clearTimeout(waiter.timer);
+			waiter.reject(new WebTransportError(E_SESSION_CLOSED, E_SESSION_CLOSED));
+		}
+	}
+
+	private _wakeDatagramWaiters(): void {
+		if (this.datagramWaiters.size === 0 || this.datagramRetryScheduled) return;
+		this.datagramRetryScheduled = true;
+		queueMicrotask(() => {
+			this.datagramRetryScheduled = false;
+			this._retryDatagramWaiters();
+		});
+	}
+
+	private _retryDatagramWaiters(): void {
+		for (const waiter of this.datagramWaiters) {
+			let sent: boolean;
+			try {
+				sent = waiter.session._trySendDatagram(waiter.data);
+			} catch (error) {
+				this.datagramWaiters.delete(waiter);
+				clearTimeout(waiter.timer);
+				waiter.reject(error as Error);
+				continue;
+			}
+			if (!sent) {
+				this.backpressureWaitCount += 1;
+				continue;
+			}
+			this.datagramWaiters.delete(waiter);
+			clearTimeout(waiter.timer);
+			waiter.resolve();
+		}
 	}
 	/** @internal Aggregate one session's inbound datagram delivery for {@link metricsSnapshot}. */
 	_recordDatagramIn(): void {
@@ -2253,6 +2364,7 @@ export class WasmTransportManager {
 		for (const session of this.sessions.values()) {
 			guard(() => session._markClosed({ code: 0, reason: "endpoint closed" }));
 		}
+		guard(() => this._rejectDatagramWaiters());
 		for (const stream of this.streams.values()) {
 			guard(() => stream._dropRetained());
 		}

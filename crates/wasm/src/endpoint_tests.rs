@@ -5132,6 +5132,58 @@ fn send_datagram_connection_missing_arm() {
     );
 }
 
+// Native's server send reserves its payload against the session and global
+// queued-byte budgets before handing it to quinn; one that does not fit parks
+// until capacity frees. The engine reports that case apart from every other
+// refusal so the host can wait (server) or fail fast (client) the same way.
+#[test]
+fn send_datagram_reports_would_block_while_the_session_byte_budget_is_full() {
+    let (_server, mut client, cid) = establish_pair(1);
+    let per_session = client.governor.limits().max_queued_bytes_per_session;
+    let held = client
+        .governor
+        .reserve_event_bytes(cid, None, per_session - 10)
+        .unwrap();
+    assert!(client.send_datagram(cid, 0, &[0u8; 10]));
+    assert!(!client.send_datagram(cid, 0, &[0u8; 11]));
+    assert_eq!(
+        client.take_last_error().as_deref(),
+        Some("E_WOULD_BLOCK: datagram byte budget full")
+    );
+    // A send reserves nothing that outlives it: the budget is unchanged.
+    assert_eq!(
+        client.governor.snapshot(cid, None).queued_bytes_for_session,
+        per_session - 10
+    );
+    drop(held);
+    assert!(client.send_datagram(cid, 0, &[0u8; 11]));
+}
+
+#[test]
+fn send_datagram_reports_would_block_while_the_global_byte_budget_is_full() {
+    let (_server, mut client, cid) = establish_pair_with(1, |_, client| {
+        client.governor = Governor::new(WasmLimits {
+            max_queued_bytes_global: 100,
+            max_queued_bytes_per_session: 100,
+            max_queued_bytes_per_stream: 100,
+            ..WasmLimits::default()
+        })
+        .unwrap();
+    });
+    let held = client
+        .governor
+        .reserve_event_bytes(cid + 1, None, 95)
+        .unwrap();
+    assert!(client.send_datagram(cid, 0, &[0u8; 5]));
+    assert!(!client.send_datagram(cid, 0, &[0u8; 6]));
+    assert_eq!(
+        client.take_last_error().as_deref(),
+        Some("E_WOULD_BLOCK: datagram byte budget full")
+    );
+    drop(held);
+    assert!(client.send_datagram(cid, 0, &[0u8; 6]));
+}
+
 #[test]
 fn send_datagram_toolarge_arm() {
     let (_server, mut client, cid) = establish_pair(2);

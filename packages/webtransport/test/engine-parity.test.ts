@@ -33,7 +33,12 @@ import { InMemoryRelay, type UdpTransport } from "../src/wasm-relay.js";
 import { nativeToWebTransportLike } from "../src/webtransport-like-native.js";
 import { wasmToWebTransportLike } from "../src/webtransport-like-wasm.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
-import { readWithTimeout, sleep, withTimeout } from "./helpers/harness.js";
+import {
+	nextWithTimeout,
+	readWithTimeout,
+	sleep,
+	withTimeout,
+} from "./helpers/harness.js";
 import { nextPort } from "./helpers/network.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
@@ -1107,6 +1112,424 @@ const CONNECT_TIME_OPTIONS: [string, unknown][] = [
 	["limits", { maxDatagramSize: 1000 }],
 ];
 
+type BudgetSession = {
+	sendDatagram(data: Uint8Array): Promise<void>;
+	incomingDatagrams(): AsyncIterable<Uint8Array>;
+	metricsSnapshot(): { queuedBytes: number };
+	close(info?: { code?: number; reason?: string }): void;
+};
+
+type BudgetRig = {
+	session: BudgetSession;
+	client: ClientTransport;
+	/** Server backpressure counters since the rig started. */
+	counters(): { wait: number; timeout: number };
+	close(): Promise<void>;
+};
+
+/**
+ * A root server (every `limits` field, server metrics) with one W3C client
+ * connected. `/portable` takes neither the byte budgets nor exposes server
+ * metrics, so the datagram budget cases go through the root entry points.
+ */
+async function startBudgetRig(
+	engine: Engine,
+	limits: Record<string, number>,
+	clientLimits: Record<string, number> = {},
+): Promise<BudgetRig> {
+	let accepted: (s: BudgetSession) => void = () => {};
+	const nextSession = withTimeout(
+		new Promise<BudgetSession>((r) => {
+			accepted = r;
+		}),
+		WAIT_MS,
+		`${engine} budget session`,
+	);
+	if (engine === "native") {
+		const port = nextPort(39000, 2000);
+		const server = createNativeRootServer({
+			host: "127.0.0.1",
+			port,
+			tls: nativeTls,
+			limits,
+			onSession: (s) => accepted(s),
+		});
+		const client = new WebTransport(`https://127.0.0.1:${port}`, {
+			tls: { insecureSkipVerify: true },
+			limits: clientLimits,
+		});
+		const close = async () => {
+			client.close();
+			await withTimeout(server.close(), WAIT_MS, "native root close");
+		};
+		try {
+			await withTimeout(client.ready, WAIT_MS, "native client ready");
+			const session = await nextSession;
+			return {
+				session,
+				client,
+				counters() {
+					const m = server.metricsSnapshot();
+					return {
+						wait: m.backpressureWaitCount,
+						timeout: m.backpressureTimeoutCount,
+					};
+				},
+				close,
+			};
+		} catch (error) {
+			await close();
+			throw error;
+		}
+	}
+	const wasm = wasmModule;
+	if (!wasm) throw new Error("wasm pkg unavailable");
+	const relay = new InMemoryRelay();
+	const serverAddr = { address: "127.0.0.1", port: nextPort(37000, 2000) };
+	const server = await createWasmRootServer({
+		host: serverAddr.address,
+		port: serverAddr.port,
+		tls: { allowSelfSigned: true },
+		limits,
+		wasm,
+		bind: async () => relay.endpoint(serverAddr),
+		onSession: (s) => accepted(s),
+	});
+	const managers: { close(): void }[] = [];
+	const close = async () => {
+		for (const m of managers) m.close();
+		await withTimeout(server.close(), WAIT_MS, "wasm root close");
+	};
+	try {
+		const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
+		const { session: clientSession, manager } = await withTimeout(
+			connectWasm(
+				wasm,
+				relay.endpoint(addr),
+				"localhost",
+				`${addr.address}:${addr.port}`,
+				`${serverAddr.address}:${serverAddr.port}`,
+				{ certHashBase64: server.certHashBase64, limits: clientLimits },
+			),
+			WAIT_MS,
+			"wasm client connect",
+		);
+		managers.push(manager);
+		const client = new WasmWebTransport(clientSession);
+		await withTimeout(client.ready, WAIT_MS, "wasm client ready");
+		const session = await nextSession;
+		return {
+			session,
+			client,
+			counters() {
+				const m = server.metricsSnapshot();
+				return {
+					wait: m.backpressureWaitCount,
+					timeout: m.backpressureTimeoutCount,
+				};
+			},
+			close,
+		};
+	} catch (error) {
+		await close();
+		throw error;
+	}
+}
+
+async function withBudgetRig<T>(
+	engine: Engine,
+	limits: Record<string, number>,
+	fn: (rig: BudgetRig) => Promise<T>,
+	clientLimits?: Record<string, number>,
+): Promise<T> {
+	const rig = await startBudgetRig(engine, limits, clientLimits);
+	try {
+		return await fn(rig);
+	} finally {
+		await rig.close();
+	}
+}
+
+/** A budget no datagram of `NEVER_FITS` bytes can ever fit. */
+const TINY_BUDGET = {
+	maxQueuedBytesPerSession: 100,
+	maxQueuedBytesPerStream: 100,
+};
+const NEVER_FITS = 200;
+const SHORT_BACKPRESSURE_MS = 300;
+
+/** How a send ended and whether it took about `expectedMs` or returned at once. */
+async function timedSend(send: () => Promise<void>, expectedMs = 0) {
+	const start = performance.now();
+	const result = await outcome(() =>
+		withTimeout(send(), WAIT_MS, "datagram send"),
+	);
+	const elapsed = performance.now() - start;
+	const timing =
+		elapsed < 100
+			? "immediate"
+			: expectedMs > 0 &&
+					elapsed >= expectedMs - 50 &&
+					elapsed < expectedMs + 1000
+				? "after the timeout"
+				: `${Math.round(elapsed)} ms`;
+	return { result, timing };
+}
+
+function counterDelta(
+	rig: BudgetRig,
+	before: { wait: number; timeout: number },
+) {
+	const now = rig.counters();
+	return {
+		wait: now.wait - before.wait,
+		timeout: now.timeout - before.timeout,
+	};
+}
+
+/**
+ * The client fills the server session's 2200-byte budget with one unread
+ * 1050-byte datagram, so a 1200-byte server send cannot fit until the
+ * application reads it. The datagram stays within half the budget, which the
+ * wasm facade queue keeps when the application starts reading.
+ */
+async function fillServerBudget(rig: BudgetRig) {
+	const writer = rig.client.datagrams.writable.getWriter();
+	await withTimeout(
+		writer.write(new Uint8Array(1050).fill(1)),
+		WAIT_MS,
+		"client datagram write",
+	);
+	writer.releaseLock();
+	const deadline = performance.now() + WAIT_MS;
+	while (rig.session.metricsSnapshot().queuedBytes < 1050) {
+		if (performance.now() > deadline) {
+			throw new Error("server budget never filled");
+		}
+		await sleep(10);
+	}
+}
+
+const FILLABLE_BUDGET = {
+	maxQueuedBytesPerSession: 2200,
+	maxQueuedBytesPerStream: 2200,
+};
+
+function datagramBudgetCases(): ParityCase[] {
+	return [
+		{
+			name: "a server sendDatagram on a full byte budget waits and sends once the application reads",
+			expected: {
+				whileFull: "pending",
+				read: { ok: 1 },
+				send: { ok: "undefined" },
+				counters: { wait: 1, timeout: 0 },
+			},
+			async run(engine) {
+				return withBudgetRig(engine, FILLABLE_BUDGET, async (rig) => {
+					await fillServerBudget(rig);
+					const before = rig.counters();
+					const send = rig.session.sendDatagram(new Uint8Array(1200));
+					send.catch(() => {});
+					const whileFull = await settledWithin(send, 200);
+					const iterator = rig.session
+						.incomingDatagrams()
+						[Symbol.asyncIterator]();
+					const read = await outcome(async () => {
+						const next = await nextWithTimeout(iterator, WAIT_MS, "read");
+						return next.value?.[0];
+					});
+					const sent = await outcome(() => withTimeout(send, WAIT_MS, "send"));
+					return {
+						whileFull,
+						read,
+						send: sent,
+						counters: counterDelta(rig, before),
+					};
+				});
+			},
+		},
+		{
+			name: "a server sendDatagram that never fits rejects with E_BACKPRESSURE_TIMEOUT after backpressureTimeoutMs",
+			expected: {
+				send: {
+					result: {
+						error: {
+							code: "E_BACKPRESSURE_TIMEOUT",
+							message: "E_BACKPRESSURE_TIMEOUT",
+						},
+					},
+					timing: "after the timeout",
+				},
+				fits: { result: { ok: "undefined" }, timing: "immediate" },
+				counters: { wait: 1, timeout: 1 },
+			},
+			async run(engine) {
+				return withBudgetRig(
+					engine,
+					{ ...TINY_BUDGET, backpressureTimeoutMs: SHORT_BACKPRESSURE_MS },
+					async (rig) => {
+						const before = rig.counters();
+						const send = await timedSend(
+							() => rig.session.sendDatagram(new Uint8Array(NEVER_FITS)),
+							SHORT_BACKPRESSURE_MS,
+						);
+						const counters = counterDelta(rig, before);
+						const fits = await timedSend(() =>
+							rig.session.sendDatagram(new Uint8Array(50)),
+						);
+						return { send, fits, counters };
+					},
+				);
+			},
+		},
+		{
+			name: "an oversize server sendDatagram fails with E_QUEUE_FULL at once and never waits",
+			expected: {
+				send: {
+					result: { error: { code: "E_QUEUE_FULL", message: "E_QUEUE_FULL" } },
+					timing: "immediate",
+				},
+				counters: { wait: 0, timeout: 0 },
+			},
+			async run(engine) {
+				return withBudgetRig(
+					engine,
+					{ ...TINY_BUDGET, backpressureTimeoutMs: SHORT_BACKPRESSURE_MS },
+					async (rig) => {
+						const before = rig.counters();
+						const send = await timedSend(() =>
+							rig.session.sendDatagram(new Uint8Array(5000)),
+						);
+						return { send, counters: counterDelta(rig, before) };
+					},
+				);
+			},
+		},
+		...(["server", "client"] as const).map(
+			(closer): ParityCase => ({
+				name: `a waiting server sendDatagram rejects with E_SESSION_CLOSED as soon as the ${closer} closes the session`,
+				expected: {
+					send: {
+						result: {
+							error: { code: "E_SESSION_CLOSED", message: "E_SESSION_CLOSED" },
+						},
+						timing: "immediate",
+					},
+					counters: { wait: 1, timeout: 0 },
+				},
+				async run(engine) {
+					return withBudgetRig(
+						engine,
+						{ ...TINY_BUDGET, backpressureTimeoutMs: 3000 },
+						async (rig) => {
+							const before = rig.counters();
+							const pending = rig.session.sendDatagram(
+								new Uint8Array(NEVER_FITS),
+							);
+							pending.catch(() => {});
+							await sleep(100);
+							if (closer === "server") rig.session.close({ code: 1 });
+							else rig.client.close();
+							const send = await timedSend(() => pending);
+							return { send, counters: counterDelta(rig, before) };
+						},
+					);
+				},
+			}),
+		),
+		{
+			name: "concurrent server sendDatagrams on a full budget each time out on their own deadline",
+			expected: {
+				sends: Array(5).fill({
+					result: {
+						error: {
+							code: "E_BACKPRESSURE_TIMEOUT",
+							message: "E_BACKPRESSURE_TIMEOUT",
+						},
+					},
+					timing: "after the timeout",
+				}),
+				counters: { wait: 5, timeout: 5 },
+			},
+			async run(engine) {
+				return withBudgetRig(
+					engine,
+					{ ...TINY_BUDGET, backpressureTimeoutMs: SHORT_BACKPRESSURE_MS },
+					async (rig) => {
+						const before = rig.counters();
+						const sends = await Promise.all(
+							Array.from({ length: 5 }, () =>
+								timedSend(
+									() => rig.session.sendDatagram(new Uint8Array(NEVER_FITS)),
+									SHORT_BACKPRESSURE_MS,
+								),
+							),
+						);
+						return { sends, counters: counterDelta(rig, before) };
+					},
+				);
+			},
+		},
+		{
+			name: "concurrent server sendDatagrams on a full budget all send once the application reads",
+			// Each failed attempt counts, and on native two sends retrying at
+			// once can briefly crowd each other out, so only the floor is fixed.
+			expected: {
+				sends: Array(5).fill({ ok: "undefined" }),
+				counters: { waitsAtLeastOnePerSend: true, timeout: 0 },
+			},
+			async run(engine) {
+				return withBudgetRig(engine, FILLABLE_BUDGET, async (rig) => {
+					await fillServerBudget(rig);
+					const before = rig.counters();
+					const pending = Array.from({ length: 5 }, () =>
+						rig.session.sendDatagram(new Uint8Array(1200)),
+					);
+					for (const p of pending) p.catch(() => {});
+					await sleep(100);
+					const iterator = rig.session
+						.incomingDatagrams()
+						[Symbol.asyncIterator]();
+					await nextWithTimeout(iterator, WAIT_MS, "read");
+					const sends = await Promise.all(
+						pending.map((p) => outcome(() => withTimeout(p, WAIT_MS, "send"))),
+					);
+					const { wait, timeout } = counterDelta(rig, before);
+					return {
+						sends,
+						counters: { waitsAtLeastOnePerSend: wait >= 5, timeout },
+					};
+				});
+			},
+		},
+		{
+			name: "a client datagram send that does not fit its byte budget fails with E_QUEUE_FULL at once",
+			expected: {
+				write: {
+					result: { error: { code: "E_QUEUE_FULL", message: "E_QUEUE_FULL" } },
+					timing: "immediate",
+				},
+			},
+			async run(engine) {
+				return withBudgetRig(
+					engine,
+					{},
+					async (rig) => {
+						const writer = rig.client.datagrams.writable.getWriter();
+						const write = await timedSend(() =>
+							writer.write(new Uint8Array(NEVER_FITS)),
+						);
+						writer.releaseLock();
+						return { write };
+					},
+					{ ...TINY_BUDGET, backpressureTimeoutMs: SHORT_BACKPRESSURE_MS },
+				);
+			},
+		},
+	];
+}
+
 const cases: ParityCase[] = [
 	{
 		name: "a facade wrapping a session refuses connect-time options and reports the session's own congestion control",
@@ -1382,6 +1805,7 @@ const cases: ParityCase[] = [
 	},
 	...sessionEndCases(),
 	...peerStreamControlCases(),
+	...datagramBudgetCases(),
 	{
 		name: "a server-created bidi stream: writer.close() resolves while the peer's half is open",
 		expected: { close: "settled", peerDone: true, read: [5] },
