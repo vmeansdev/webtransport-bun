@@ -1221,8 +1221,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			options,
 		);
 		const datagramSession = datagramManager.connectClient("localhost");
+		// Budgets are per session: fill the one the datagram below belongs to.
 		const datagramFiller = requireValue(
-			datagramManager._adoptHostReservation(1, undefined, 1, 4),
+			datagramManager._adoptHostReservation(1, undefined, 1, 4, false, 0n),
 			"datagram filler reservation",
 		);
 		let datagramsDelivered = 0;
@@ -1254,7 +1255,14 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		const streamSession = streamManager.connectClient("localhost");
 		const stream = streamSession.createBidirectionalStream();
 		const streamFiller = requireValue(
-			streamManager._adoptHostReservation(1, undefined, 1, 4),
+			streamManager._adoptHostReservation(
+				1,
+				undefined,
+				1,
+				4,
+				false,
+				streamSession.sessionId,
+			),
 			"stream filler reservation",
 		);
 		let streamBytesDelivered = 0;
@@ -1299,7 +1307,14 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		const session = manager.connectClient("localhost");
 		const stream = session.createBidirectionalStream();
 		const filler = requireValue(
-			manager._adoptHostReservation(1, undefined, 1, 4),
+			manager._adoptHostReservation(
+				1,
+				undefined,
+				1,
+				4,
+				false,
+				session.sessionId,
+			),
 			"filler reservation",
 		);
 		const resets: number[] = [];

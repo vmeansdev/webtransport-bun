@@ -4053,6 +4053,10 @@ fn in_stream_read_limit_covers_classification_branches() {
         .get_mut(&sid)
         .unwrap()
         .handle = Some(3);
+    // The budget a stream reads against is its session's; a handle without a
+    // session reads nothing.
+    assert_eq!(endpoint.in_stream_read_limit(h, sid), 0);
+    endpoint.stream_sessions.insert(3, 0);
     assert!(endpoint.in_stream_read_limit(h, sid) > 0);
 }
 
@@ -5142,7 +5146,7 @@ fn send_datagram_reports_would_block_while_the_session_byte_budget_is_full() {
     let per_session = client.governor.limits().max_queued_bytes_per_session;
     let held = client
         .governor
-        .reserve_event_bytes(cid, None, per_session - 10)
+        .reserve_event_bytes(cid, 0, None, per_session - 10)
         .unwrap();
     assert!(client.send_datagram(cid, 0, &[0u8; 10]));
     assert!(!client.send_datagram(cid, 0, &[0u8; 11]));
@@ -5152,7 +5156,7 @@ fn send_datagram_reports_would_block_while_the_session_byte_budget_is_full() {
     );
     // A send reserves nothing that outlives it: the budget is unchanged.
     assert_eq!(
-        client.governor.snapshot(cid, None).queued_bytes_for_session,
+        client.governor.session_queued_bytes(cid, 0),
         per_session - 10
     );
     drop(held);
@@ -5172,7 +5176,7 @@ fn send_datagram_reports_would_block_while_the_global_byte_budget_is_full() {
     });
     let held = client
         .governor
-        .reserve_event_bytes(cid + 1, None, 95)
+        .reserve_event_bytes(cid + 1, 0, None, 95)
         .unwrap();
     assert!(client.send_datagram(cid, 0, &[0u8; 5]));
     assert!(!client.send_datagram(cid, 0, &[0u8; 6]));
@@ -10191,4 +10195,195 @@ mod session_end_streams {
             WtEvent::StreamReset { code, .. } | WtEvent::StreamStopped { code, .. } if *code != 0
         )));
     }
+}
+
+/// A live pair carrying two WebTransport sessions on one QUIC connection: the
+/// primary one and a second one the client opened. Returns the server's
+/// connection id and both session ids; every event so far is drained.
+fn establish_two_sessions(
+    configure: impl FnOnce(&mut WtEndpoint, &mut WtEndpoint),
+) -> (WtEndpoint, WtEndpoint, u32, u32, u64, u64) {
+    let (mut server, mut client, cid) = establish_pair_with(2, configure);
+    let opened = client.open_wt_session(cid);
+    assert!(opened >= 0, "{:?}", client.take_last_error());
+    let second = opened as u64;
+    let mut established = false;
+    for _ in 0..600 {
+        let moved = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            if matches!(ev, WtEvent::SessionEstablished { session_id, .. } if session_id == second)
+            {
+                established = true;
+            }
+        }
+        while server.poll_event().is_some() {}
+        if established {
+            break;
+        }
+        if !moved {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert!(established, "second session must establish");
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let first = server_primary_session(&server);
+    assert_ne!(first, second);
+    (server, client, cid, sconn, first, second)
+}
+
+fn small_budget(
+    per_session: usize,
+    global: usize,
+) -> impl FnOnce(&mut WtEndpoint, &mut WtEndpoint) {
+    move |server, _| {
+        server.governor = Governor::new(WasmLimits {
+            max_queued_bytes_global: global,
+            max_queued_bytes_per_session: per_session,
+            max_queued_bytes_per_stream: per_session,
+            ..WasmLimits::default()
+        })
+        .unwrap();
+    }
+}
+
+/// Relay both ways until `done(server)` holds, without polling the server's
+/// events (polling would release what they hold against the budget).
+fn relay_until(
+    server: &mut WtEndpoint,
+    client: &mut WtEndpoint,
+    done: impl Fn(&WtEndpoint) -> bool,
+) -> bool {
+    for _ in 0..400 {
+        let moved = relay_client_to_server(client, server) | relay_server_to_client(server, client);
+        while client.poll_event().is_some() {}
+        if done(server) {
+            return true;
+        }
+        if !moved {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    false
+}
+
+#[test]
+fn a_full_session_drops_its_own_datagrams_and_not_its_siblings() {
+    let (mut server, mut client, cid, sconn, first, second) =
+        establish_two_sessions(small_budget(100, 1000));
+    let held = server
+        .governor
+        .reserve_event_bytes(sconn, first, None, 100)
+        .unwrap();
+
+    assert!(client.send_datagram(cid, first, b"to-the-full-session"));
+    assert!(client.send_datagram(cid, second, b"to-the-sibling"));
+    let delivered = |s: &WtEndpoint| {
+        s.events
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::Datagram { session_id, .. } if *session_id == second))
+    };
+    assert!(
+        relay_until(&mut server, &mut client, delivered),
+        "sibling datagram"
+    );
+    let dropped_first = |s: &WtEndpoint| {
+        s.sessions
+            .values()
+            .next()
+            .and_then(|sess| sess.datagrams_dropped.get(&first).copied())
+            .unwrap_or(0)
+    };
+    assert!(relay_until(&mut server, &mut client, |s| dropped_first(s) == 1));
+    assert!(server
+        .events
+        .iter()
+        .all(|ev| !matches!(ev, WtEvent::Datagram { session_id, .. } if *session_id == first)));
+    assert_eq!(server.governor.session_queued_bytes(sconn, first), 100);
+    assert_eq!(
+        server.governor.session_queued_bytes(sconn, second),
+        b"to-the-sibling".len()
+    );
+
+    drop(held);
+    assert!(client.send_datagram(cid, first, b"room-again"));
+    let first_delivered = |s: &WtEndpoint| {
+        s.events
+            .iter()
+            .any(|ev| matches!(ev, WtEvent::Datagram { session_id, .. } if *session_id == first))
+    };
+    assert!(relay_until(&mut server, &mut client, first_delivered));
+}
+
+#[test]
+fn a_full_session_blocks_its_own_datagram_sends_and_not_its_siblings() {
+    let (mut server, _client, _cid, sconn, first, second) =
+        establish_two_sessions(small_budget(100, 150));
+    let held = server
+        .governor
+        .reserve_event_bytes(sconn, first, None, 100)
+        .unwrap();
+
+    assert!(!server.send_datagram(sconn, first, &[0u8; 1]));
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some(crate::endpoint::DATAGRAM_BUDGET_FULL)
+    );
+    // The sibling sends up to what is left globally, never past it.
+    assert!(server.send_datagram(sconn, second, &[0u8; 50]));
+    assert!(!server.send_datagram(sconn, second, &[0u8; 51]));
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some(crate::endpoint::DATAGRAM_BUDGET_FULL)
+    );
+    assert_eq!(server.governor.session_queued_bytes(sconn, second), 0);
+
+    drop(held);
+    assert!(server.send_datagram(sconn, first, &[0u8; 100]));
+}
+
+#[test]
+fn a_full_session_parks_its_own_streams_and_not_its_siblings() {
+    let (mut server, mut client, cid, sconn, first, second) =
+        establish_two_sessions(small_budget(100, 1000));
+    let held = server
+        .governor
+        .reserve_event_bytes(sconn, first, None, 100)
+        .unwrap();
+    let token = server.governor.transfer_to_host(held).unwrap();
+
+    let on_first = client.open_stream(cid, first, false);
+    let on_second = client.open_stream(cid, second, false);
+    assert!(on_first > 0 && on_second > 0);
+    assert_eq!(client.stream_write(on_first as u32, &[1u8; 40]), 40);
+    assert_eq!(client.stream_write(on_second as u32, &[2u8; 40]), 40);
+
+    let data_for = |s: &WtEndpoint, byte: u8| {
+        s.events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::StreamData { data, .. } if data.first() == Some(&byte) => Some(data.len()),
+                _ => None,
+            })
+            .sum::<usize>()
+    };
+    assert!(relay_until(&mut server, &mut client, |s| data_for(s, 2) == 40));
+    assert_eq!(
+        data_for(&server, 1),
+        0,
+        "the full session's stream must wait"
+    );
+    assert_eq!(server.governor.session_queued_bytes(sconn, first), 100);
+    assert_eq!(server.governor.session_queued_bytes(sconn, second), 40);
+
+    // Releasing the full session's bytes resumes its stream; the sibling's
+    // charge is untouched.
+    assert!(server.release_host_token(token));
+    assert!(relay_until(&mut server, &mut client, |s| data_for(s, 1) == 40));
+    assert_eq!(server.governor.session_queued_bytes(sconn, first), 40);
+    assert_eq!(server.governor.session_queued_bytes(sconn, second), 40);
 }

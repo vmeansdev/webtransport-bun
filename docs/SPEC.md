@@ -217,6 +217,10 @@ export type LimitsOptions = {
   // of maxQueuedBytesPerSession, and each direction of a stream gets the whole
   // maxQueuedBytesPerStream, so a backlog of writes can never block reading
   // (and the reverse). Datagrams use the full session and global caps.
+  // maxQueuedBytesPerSession is charged per WebTransport session on both
+  // engines, also when several wasm sessions share one QUIC connection
+  // (wtMaxSessions > 1). The wasm engine charges only unread inbound bytes,
+  // each against the full caps; its stream sends are not charged.
   maxQueuedBytesGlobal: number;
   maxQueuedBytesPerSession: number;
   maxQueuedBytesPerStream: number;

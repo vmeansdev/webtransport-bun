@@ -25,8 +25,13 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   closed before its CONNECT completed takes its connection with it. There is
   no public per-connection close: close each session, or the transport
   manager (`manager.close()`), which ends every connection on the endpoint.
-- **Inbound host-queue pressure** can also close the entire QUIC connection
-  (budget is keyed by `conn`, not per WT `sessionId`).
+- **Queued-byte budgets are per session.** `maxQueuedBytesPerSession` is
+  charged per WebTransport session, as on native, so a session that stops
+  reading fills only its own budget: its further datagrams are dropped (and
+  counted), its streams wait, and its server `sendDatagram` calls wait, while
+  sibling sessions on the same QUIC connection keep receiving and sending.
+  `maxQueuedBytesGlobal` bounds the sum over every session of the endpoint.
+  Until 1.0.0 the budget was per QUIC connection and its sessions shared it.
 - **`enable0Rtt`**: default false. Ticket stores are **per-endpoint** unless
   you set `shareProcess0RttTicketStore: true` (loopback / same-process resume
   only). Optional `ticketStore` (JS `TicketStoreHost`) hydrates opaque client
@@ -492,6 +497,17 @@ queued datagram is also charged to the per-session byte budget.
 `maxQueuedBytesGlobal` does **not** bound the windows — it is a different
 accounting, so a 512 MiB global governor gives no protection at all against
 the window ceiling.
+
+The wasm engine charges only what it has received and the application has
+not read (datagrams and stream data, each against the per-session cap in
+full; stream sends are not charged), per WebTransport session. A QUIC
+connection carrying `wtMaxSessions` sessions can therefore hold up to
+`wtMaxSessions × maxQueuedBytesPerSession` of unread bytes (4 MiB at the
+defaults of 2 sessions and 2 MiB), and `maxQueuedBytesGlobal` caps the whole
+endpoint. Bytes that arrive before their session is known are not charged
+because none are read: a stream's payload is read only after its session id,
+which is read one byte at a time, and a datagram for a session that is not
+established is dropped.
 
 | config | per session | × 2000 sessions | sessions that fit 8 GiB |
 |---|---|---|---|

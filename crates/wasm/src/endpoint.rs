@@ -2151,19 +2151,31 @@ impl WtEndpoint {
             return Err("E_QUEUE_FULL: event queue item cap reached".into());
         }
         let reservation = match &ev {
-            WtEvent::Datagram { conn, data, .. } => self
+            WtEvent::Datagram {
+                conn,
+                session_id,
+                data,
+            } => self
                 .governor
-                .reserve_event_bytes(*conn, None, Self::datagram_event_charge(data))
+                .reserve_event_bytes(*conn, *session_id, None, Self::datagram_event_charge(data))
                 .map(Some),
             WtEvent::StreamData {
                 conn,
                 stream,
                 fin,
                 data,
-            } => self
-                .governor
-                .reserve_event_bytes(*conn, Some(*stream), Self::stream_event_charge(data, *fin))
-                .map(Some),
+            } => match self.stream_sessions.get(stream) {
+                Some(&session_id) => self
+                    .governor
+                    .reserve_event_bytes(
+                        *conn,
+                        session_id,
+                        Some(*stream),
+                        Self::stream_event_charge(data, *fin),
+                    )
+                    .map(Some),
+                None => Err("E_INTERNAL: stream data for a stream without a session".into()),
+            },
             _ => Ok(None),
         };
         match reservation {
@@ -2812,7 +2824,7 @@ impl WtEndpoint {
                     self.enqueue_capacity_waiter(h);
                     return;
                 }
-                let read_limit = self.governor.available_event_bytes(conn, Some(handle));
+                let read_limit = self.stream_bytes_available(conn, handle);
                 let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));
                 let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, read_limit);
                 let made_progress = !data.is_empty();
@@ -2934,9 +2946,19 @@ impl WtEndpoint {
             let Some(&conn) = self.handle_to_id.get(&h) else {
                 return 0;
             };
-            return self.governor.available_event_bytes(conn, Some(handle));
+            return self.stream_bytes_available(conn, handle);
         }
         PROTOCOL_READ_CHUNK
+    }
+
+    /// What stream `handle` may queue for the host right now: the least of
+    /// its own, its session's and the global budget. A stream always has a
+    /// session by the time it has a handle; one without reads nothing.
+    fn stream_bytes_available(&self, conn: u32, handle: u32) -> usize {
+        self.stream_sessions.get(&handle).map_or(0, |&session_id| {
+            self.governor
+                .available_event_bytes(conn, session_id, Some(handle))
+        })
     }
 
     /// A peer stream that ended before its session id was read cannot be
@@ -4535,7 +4557,10 @@ impl WtEndpoint {
                 self.enqueue_capacity_waiter(h);
                 return;
             }
-            if self.governor.available_event_bytes(id, None) == 0 {
+            // The session a datagram belongs to is only known once it has been
+            // read, so only the global budget can hold datagrams back in quinn;
+            // one that does not fit its session's budget is dropped below.
+            if self.governor.available_global_event_bytes() == 0 {
                 self.enqueue_capacity_waiter(h);
                 return;
             }
@@ -4610,7 +4635,7 @@ impl WtEndpoint {
 
     /// Send a WebTransport datagram on the given session's CONNECT context.
     ///
-    /// Like native, the payload must fit the connection's and the endpoint's
+    /// Like native, the payload must fit the session's and the endpoint's
     /// queued-byte budgets at the moment of sending; it holds no reservation
     /// past this call. When it does not fit the call fails with
     /// [`DATAGRAM_BUDGET_FULL`] so the host can wait for capacity.
@@ -4652,7 +4677,11 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: session not established");
             return false;
         };
-        if self.governor.available_event_bytes(conn_id, None) < payload.len() {
+        if self
+            .governor
+            .available_event_bytes(conn_id, session_id, None)
+            < payload.len()
+        {
             self.set_last_error(DATAGRAM_BUDGET_FULL);
             return false;
         }

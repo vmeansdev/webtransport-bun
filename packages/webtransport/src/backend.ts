@@ -1335,8 +1335,8 @@ class ManagerHostReservation implements WasmPayloadReservation {
 		readonly stream: number | undefined,
 		readonly token: number,
 		readonly bytes: number,
-		/** Owning session for datagram payloads; streams resolve via their map. */
-		readonly sessionId: bigint | undefined = undefined,
+		/** The session the engine charged these bytes to. */
+		readonly sessionId: bigint,
 	) {}
 
 	get released(): boolean {
@@ -1421,7 +1421,8 @@ export class WasmTransportManager {
 	private releaseWhenIdle = false;
 	private hostReservations = new Set<ManagerHostReservation>();
 	private hostQueuedBytesGlobal = 0;
-	private hostQueuedBytesPerSession = new Map<number, number>();
+	/** Keyed by {@link sessionKey}: each session has its own budget, as on native. */
+	private hostQueuedBytesPerSession = new Map<string, number>();
 	private hostQueuedBytesPerStream = new Map<number, number>();
 	private hostResourceError = "";
 	private datagramsIn = 0;
@@ -1651,9 +1652,24 @@ export class WasmTransportManager {
 		sessionId?: bigint,
 	): WasmPayloadReservation | undefined {
 		const accountedBytes = fin && bytes === 0 ? 0 : Math.max(1, bytes);
+		const owner =
+			sessionId ??
+			(stream === undefined
+				? undefined
+				: this.streamSessionIds.get(stream)?.sessionId);
+		if (owner === undefined) {
+			// The engine charged these bytes to a session; without knowing which,
+			// the mirror cannot account them, so fail closed.
+			this.endpoint.releaseHostReservation(token);
+			this._reportResourceError(
+				new Error("E_INTERNAL: payload reservation without a session"),
+			);
+			return undefined;
+		}
+		const ownerKey = sessionKey(conn, owner);
 		const nextGlobal = this.hostQueuedBytesGlobal + accountedBytes;
 		const nextSession =
-			(this.hostQueuedBytesPerSession.get(conn) ?? 0) + accountedBytes;
+			(this.hostQueuedBytesPerSession.get(ownerKey) ?? 0) + accountedBytes;
 		const nextStream =
 			stream === undefined
 				? 0
@@ -1681,11 +1697,11 @@ export class WasmTransportManager {
 			stream,
 			token,
 			accountedBytes,
-			sessionId,
+			owner,
 		);
 		this.hostReservations.add(reservation);
 		this.hostQueuedBytesGlobal = nextGlobal;
-		this.hostQueuedBytesPerSession.set(conn, nextSession);
+		this.hostQueuedBytesPerSession.set(ownerKey, nextSession);
 		if (stream !== undefined)
 			this.hostQueuedBytesPerStream.set(stream, nextStream);
 		return reservation;
@@ -1700,7 +1716,7 @@ export class WasmTransportManager {
 		);
 		this._decrementHostBytes(
 			this.hostQueuedBytesPerSession,
-			reservation.conn,
+			sessionKey(reservation.conn, reservation.sessionId),
 			reservation.bytes,
 		);
 		if (reservation.stream !== undefined) {
@@ -1810,9 +1826,9 @@ export class WasmTransportManager {
 		};
 	}
 
-	private _decrementHostBytes(
-		map: Map<number, number>,
-		key: number,
+	private _decrementHostBytes<K>(
+		map: Map<K, number>,
+		key: K,
 		bytes: number,
 	): void {
 		const next = (map.get(key) ?? 0) - bytes;
@@ -2270,11 +2286,8 @@ export class WasmTransportManager {
 	}
 
 	/**
-	 * Release the retained inbound bytes owned by one closing session. Stream
-	 * reservations follow their stream's session; datagram reservations are only
-	 * connection-scoped, so they drop once the last session on that connection
-	 * is gone. Call after the session has left {@link sessions} but before its
-	 * stream ids are unmapped.
+	 * Release the retained inbound bytes charged to one closing session; its
+	 * siblings on the same connection keep theirs.
 	 */
 	private _releaseSessionHostReservations(
 		conn: number,
@@ -2287,30 +2300,13 @@ export class WasmTransportManager {
 		}
 	}
 
-	/**
-	 * Whether one retained payload is owned by the given session. A stream
-	 * reservation follows its stream's session; a datagram reservation carries
-	 * its owning session id from the delivery event, so per-session accounting
-	 * stays exact even when sibling sessions share the connection. The sibling
-	 * fallback only covers reservations adopted without a session id.
-	 */
+	/** Whether one retained payload is charged to the given session. */
 	private _reservationBelongsTo(
 		reservation: ManagerHostReservation,
 		conn: number,
 		sessionId: bigint,
 	): boolean {
-		if (reservation.conn !== conn) return false;
-		if (reservation.stream === undefined) {
-			if (reservation.sessionId !== undefined) {
-				return reservation.sessionId === sessionId;
-			}
-			return ![...this.sessions.values()].some(
-				(s) => s.conn === conn && s.sessionId !== sessionId,
-			);
-		}
-		return (
-			this.streamSessionIds.get(reservation.stream)?.sessionId === sessionId
-		);
+		return reservation.conn === conn && reservation.sessionId === sessionId;
 	}
 
 	/**

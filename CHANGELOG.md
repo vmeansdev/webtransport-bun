@@ -358,6 +358,20 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   `E_QUEUE_FULL`, as native's does. Code that relied on a wasm send never
   waiting should await it, bound it, or read the datagrams that hold the
   budget.
+- **A wasm `maxQueuedBytesPerSession` is charged per WebTransport session.**
+  Up to 1.0.0-rc.5 the wasm engine charged it per QUIC connection, so with
+  `wtMaxSessions` above 1 the sessions sharing a connection shared one
+  budget: one session that did not read its datagrams or streams held back
+  its siblings' streams and datagrams and made their server `sendDatagram`
+  wait. Each session now has its own budget, as on native (whose sessions
+  never share a connection): unread datagrams and stream data are charged to
+  the session they belong to, a datagram that does not fit its session's
+  budget is dropped and counted, a stream that does not fit waits, a send
+  waits only on its own session's budget, and closing a session releases only
+  its bytes. `maxQueuedBytesGlobal` is unchanged and still bounds the sum, and
+  `metricsSnapshot().queuedBytes` is the session's own charge. A
+  single-session connection (`wtMaxSessions: 1`, or one session open) behaves
+  as before.
 - **An oversize wasm `sendDatagram` rejects with `E_QUEUE_FULL`.** Up to
   1.0.0-rc.5 `WasmSession.sendDatagram` (and so `WasmServerSession` and the
   `/portable` wasm session) rejected a payload longer than `maxDatagramSize`
