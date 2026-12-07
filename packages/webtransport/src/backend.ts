@@ -2825,39 +2825,18 @@ export async function connectWasmUnified(
 	}
 }
 
-/** Construction args for the wasm side of {@link createUnifiedClient}. */
-export interface WasmClientArgs {
+/**
+ * Construction args for the wasm side of {@link createUnifiedClient}: the
+ * positional arguments of {@link connectWasmUnified} plus every
+ * {@link WasmConnectOptions} field, so the two cannot drift apart.
+ */
+export interface WasmClientArgs extends WasmConnectOptions {
 	kind: "wasm";
 	wasm: WasmModule;
 	udp: UdpTransport;
 	authority: string;
 	addr?: string;
 	peerAddr?: string;
-	/** Pin the server cert by base64 SHA-256 hash(es). See {@link WasmConnectOptions}. */
-	certHashBase64?: string;
-	limits?: WasmLimitsOptions;
-	rateLimits?: WasmRateLimitOptions;
-	wtMaxSessions?: number;
-	/** Opt-in QUIC TLS 1.3 early data (default false). */
-	enable0Rtt?: boolean;
-	/**
-	 * Share the process-local 0-RTT ticket store across Wasm endpoints in this
-	 * process. Same semantics as {@link WasmConnectOptions.shareProcess0RttTicketStore}.
-	 */
-	shareProcess0RttTicketStore?: boolean;
-	qpackMaxTableCapacity?: number;
-	qpackBlockedStreams?: number;
-	enableDynamicQpack?: boolean;
-	/**
-	 * Optional JS host for 0-RTT ticket hydrate/dump. Auto-dumps on manager
-	 * close; `dumpTicketsToHost` remains available for explicit dump after NST.
-	 */
-	ticketStore?: TicketStoreHost;
-	allowPooling?: boolean;
-	requireUnreliable?: boolean;
-	congestionControl?: "default" | "throughput" | "low-latency";
-	strictW3CErrors?: boolean;
-	datagramsReadableType?: "bytes" | "default";
 }
 
 /** Construction args for the native side of {@link createUnifiedClient}. */
@@ -2874,21 +2853,7 @@ const WASM_CLIENT_ARGS_KEYS = optionKeys<WasmClientArgs>()([
 	"authority",
 	"addr",
 	"peerAddr",
-	"certHashBase64",
-	"limits",
-	"rateLimits",
-	"wtMaxSessions",
-	"enable0Rtt",
-	"shareProcess0RttTicketStore",
-	"qpackMaxTableCapacity",
-	"qpackBlockedStreams",
-	"enableDynamicQpack",
-	"ticketStore",
-	"allowPooling",
-	"requireUnreliable",
-	"congestionControl",
-	"strictW3CErrors",
-	"datagramsReadableType",
+	...WASM_CONNECT_OPTION_KEYS,
 ]);
 const NATIVE_CLIENT_ARGS_KEYS = optionKeys<NativeClientArgs>()([
 	"kind",
@@ -2918,30 +2883,16 @@ export async function createUnifiedClient(
 > {
 	if (args.kind === "wasm") {
 		assertKnownKeys(args, WASM_CLIENT_ARGS_KEYS);
-		return connectWasmUnified(
-			args.wasm,
-			args.udp,
-			args.authority,
-			args.addr,
-			args.peerAddr,
-			{
-				certHashBase64: args.certHashBase64,
-				limits: args.limits,
-				rateLimits: args.rateLimits,
-				wtMaxSessions: args.wtMaxSessions,
-				enable0Rtt: args.enable0Rtt,
-				shareProcess0RttTicketStore: args.shareProcess0RttTicketStore,
-				qpackMaxTableCapacity: args.qpackMaxTableCapacity,
-				qpackBlockedStreams: args.qpackBlockedStreams,
-				enableDynamicQpack: args.enableDynamicQpack,
-				ticketStore: args.ticketStore,
-				allowPooling: args.allowPooling,
-				requireUnreliable: args.requireUnreliable,
-				congestionControl: args.congestionControl,
-				strictW3CErrors: args.strictW3CErrors,
-				datagramsReadableType: args.datagramsReadableType,
-			},
-		);
+		const {
+			kind: _kind,
+			wasm,
+			udp,
+			authority,
+			addr,
+			peerAddr,
+			...options
+		} = args;
+		return connectWasmUnified(wasm, udp, authority, addr, peerAddr, options);
 	}
 	assertKnownKeys(args, NATIVE_CLIENT_ARGS_KEYS);
 	return args.create();

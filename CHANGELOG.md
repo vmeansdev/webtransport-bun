@@ -680,6 +680,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `createUnifiedClient({ kind: "wasm", ... })` accepts `caPem`. Its args
+  type listed every `WasmConnectOptions` field but that one, so CA-root
+  trust was reachable through `connectWasm` and refused here as an unknown
+  option; the args now extend `WasmConnectOptions`, so the two cannot drift.
+
 - `nativeToWebTransportLike()` now returns a `getStats()`, as
   `wasmToWebTransportLike()` always did and as `WebTransportLike` documents
   for both adapters; it reads the native facade's `getStats()` and always

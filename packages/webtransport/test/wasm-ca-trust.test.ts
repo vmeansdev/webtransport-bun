@@ -1,9 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { connectWasm, normalizeWasmEndpointOptions } from "../src/backend.js";
+import {
+	connectWasm,
+	createUnifiedClient,
+	normalizeWasmEndpointOptions,
+} from "../src/backend.js";
 import { WasmEndpoint, type WasmSessionEvents } from "../src/backend-wasm.js";
 import { E_TLS } from "../src/errors.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { createServer as createWasmServer } from "../src/wasm-create-server.js";
 import { wasmCaFingerprint, wasmPoolKey } from "../src/wasm-endpoint-pool.js";
+import { InMemoryRelay } from "../src/wasm-relay.js";
+import { withTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 const wasm = wasmAvailable
@@ -264,6 +270,53 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 
 		pair.client.close();
 		pair.server.close();
+	});
+
+	test("createUnifiedClient hands caPem to the engine", async () => {
+		const chain = generatedChain("localhost");
+		const foreign = generatedChain("other.example");
+		const relay = new InMemoryRelay();
+		const serverAddr = { address: "127.0.0.1", port: 4433 };
+		const server = await createWasmServer({
+			host: serverAddr.address,
+			port: serverAddr.port,
+			tls: { certPem: chain.certPem, keyPem: chain.keyPem },
+			wasm,
+			bind: async () => relay.endpoint(serverAddr),
+			onSession: () => {},
+		});
+		const connectTrusting = async (caPem: string, port: number) => {
+			const { transport, manager } = await createUnifiedClient({
+				kind: "wasm",
+				wasm,
+				udp: relay.endpoint({ address: "127.0.0.1", port }),
+				authority: "localhost",
+				addr: `127.0.0.1:${port}`,
+				peerAddr: "127.0.0.1:4433",
+				caPem,
+				limits: { handshakeTimeoutMs: 2000 },
+			});
+			return { ready: transport.ready, manager };
+		};
+		try {
+			const trusted = await withTimeout(
+				connectTrusting(chain.caPem, 5544),
+				5000,
+				"unified client trusting the issuing CA",
+			);
+			await withTimeout(trusted.ready, 5000, "CA-verified ready");
+			trusted.manager.close();
+
+			await expect(
+				withTimeout(
+					connectTrusting(foreign.caPem, 5545),
+					5000,
+					"unified client trusting a foreign CA",
+				),
+			).rejects.toMatchObject({ code: E_TLS });
+		} finally {
+			await withTimeout(server.close(), 5000, "wasm server close");
+		}
 	});
 
 	test("an empty trust configuration is refused wasm-side", () => {
