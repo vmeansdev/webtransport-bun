@@ -9,7 +9,7 @@
 
 import { type BackendKind, selectBackend } from "./backend.js";
 import type { WasmModule } from "./backend-wasm.js";
-import { assertKnownKeys, optionKeys } from "./options.js";
+import { assertBooleanOption, assertKnownKeys, optionKeys } from "./options.js";
 import type { UdpTransport } from "./wasm-relay.js";
 import type {
 	WasmWebTransportOptions,
@@ -277,6 +277,20 @@ export async function createServer(
 	assertKnownKeys(opts.tls, PORTABLE_TLS_KEYS, "tls");
 	assertKnownKeys(opts.limits, PORTABLE_LIMITS_KEYS, "limits");
 	assertKnownKeys(opts.wasmOptions, WASM_FACADE_OPTION_KEYS, "wasmOptions");
+	assertBooleanOption(opts.tls?.allowSelfSigned, "tls.allowSelfSigned");
+	assertBooleanOption(opts.debug, "debug");
+	assertBooleanOption(
+		opts.wasmOptions?.strictW3CErrors,
+		"wasmOptions.strictW3CErrors",
+	);
+	assertBooleanOption(
+		opts.wasmOptions?.allowPooling,
+		"wasmOptions.allowPooling",
+	);
+	assertBooleanOption(
+		opts.wasmOptions?.requireUnreliable,
+		"wasmOptions.requireUnreliable",
+	);
 	const backend = opts.backend ?? selectBackend();
 	if (backend === "wasm") {
 		return createWasmPortableServer(opts);

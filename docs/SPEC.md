@@ -110,6 +110,25 @@ the top level and inside `tls` and `limits`, as a W3C dictionary does
 (`docs/PARITY_MATRIX.md`). Pass the same options to `connect()` to have them
 checked.
 
+### Boolean options
+
+A boolean option is either omitted (its default) or a boolean. Any other value
+(`1`, `"no"`, `null`) throws `E_INVALID_ARGUMENT: <path> must be a boolean`
+instead of being read as truthy or falsy. This covers, on the root entrypoint,
+`createServer`'s `tls.allowSelfSigned`, `enable0Rtt`, `allowEarlySession`,
+`enableDynamicQpack`, `reusePort` and `debug`, and the `tls.insecureSkipVerify`,
+`allowPooling`, `requireUnreliable`, `strictW3CErrors`, `enable0Rtt` and
+`enableDynamicQpack` options of `connect()`, `exportTicketVault()` and
+`importTicketVault()`; on `/wasm`, `enable0Rtt`, `shareProcess0RttTicketStore`,
+`enableDynamicQpack` and `debug` wherever the endpoint options are accepted,
+`allowPooling`, `requireUnreliable` and `strictW3CErrors` on `connectWasm`,
+`connectWasmUnified` and `createUnifiedClient`, and `createServer`'s
+`tls.allowSelfSigned`; on `/portable`, `createServer`'s `tls.allowSelfSigned`,
+`debug` and `wasmOptions.{strictW3CErrors,allowPooling,requireUnreliable}`.
+`SinkReader`'s `copy` throws `E_SINK_BAD_OPTIONS: copy must be a boolean`; a
+stream open's `waitUntilAvailable` already threw. The W3C constructors keep
+their own option rules (`docs/PARITY_MATRIX.md`).
+
 ### Server
 
 ```ts
@@ -536,6 +555,18 @@ For browser-shaped facade streams, the control mapping is:
 - Writable stream `abort(reason)` -> stream reset (native reset path)
 - Readable stream `cancel(reason)` -> stop-sending (native stop-sending path)
 - Symbol controls remain available for Node-first compatibility.
+
+The code is an application error code: an integer in `0..2^32-1`, as a session
+`close()` code is. A code given explicitly — to `WT_RESET`/`WT_STOP_SENDING`,
+to a wasm stream's `reset()`/`stop()`, or as an `abort()`/`cancel()` reason
+that is a number or carries a number in `streamErrorCode` or `code` — that is
+outside that range throws `E_INVALID_ARGUMENT` on both backends instead of
+being wrapped modulo `2^32`. A reason with no numeric code (a string, a plain
+`Error`, none) still means 0. The direct calls throw before anything changes,
+so the stream stays usable. `abort()`/`cancel()` cannot leave it usable: the
+Streams algorithms error the writable or close the readable before the sink
+sees the reason, so the half is still reset or stopped, with code 0, and the
+returned promise rejects with the `E_INVALID_ARGUMENT` error.
 
 The receiving side sees the peer's code. A peer reset fails the readable, and a
 peer stop-sending fails the next write, with a `WebTransportError` whose `code`

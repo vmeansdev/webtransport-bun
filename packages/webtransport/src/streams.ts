@@ -14,7 +14,12 @@ import type {
 	WritableOptions,
 } from "node:stream";
 import { Duplex, Readable, Writable } from "node:stream";
-import { peerStreamErrorCode, WebTransportError } from "./errors.js";
+import {
+	checkStreamErrorCode,
+	peerStreamErrorCode,
+	teardownStreamErrorCode,
+	WebTransportError,
+} from "./errors.js";
 import type { NativeReadableOwner } from "./native-readable.js";
 import {
 	openReadSinkOnNativeHandle,
@@ -48,8 +53,6 @@ export const WT_DIRECT_READ_OWNER: unique symbol = Symbol(
 export type DirectReadMapping = {
 	/** The error a failed read puts on the web stream. */
 	toError(err: unknown): unknown;
-	/** The STOP_SENDING code a cancel reason carries. */
-	cancelCode(reason: unknown): number;
 	/**
 	 * Whether cancelling the readable destroys the whole Node stream. A bidi
 	 * stream's web pair passes `false` (W3C half-close: cancelling the readable
@@ -233,12 +236,14 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 				return mapped;
 			},
 			onCancel: (reason) => {
-				this[WT_STOP_SENDING](mapping.cancelCode(reason));
+				const { code, error } = teardownStreamErrorCode(reason);
+				this[WT_STOP_SENDING](code);
 				if (mapping.destroyOnCancel) {
 					if (!this.destroyed) this.destroy();
-					return;
+				} else {
+					this.#markReadableEnded();
 				}
-				this.#markReadableEnded();
+				if (error) throw error;
 			},
 		};
 	}
@@ -373,8 +378,8 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 	// -- Stream control extensions -------------------------------------------
 
 	[WT_RESET](code?: number): void {
+		const resetCode = checkStreamErrorCode(code);
 		this.#nativeTerminationRequested = true;
-		const resetCode = code ?? 0;
 		// Reset aborts the writable half. Stop the readable half as well so a
 		// pending native read bridge cannot retain the N-API handle after reset.
 		this.#nativeHandle?.stopSending?.(resetCode);
@@ -383,7 +388,8 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 	}
 
 	[WT_STOP_SENDING](code?: number): void {
-		this.#nativeHandle?.stopSending(code ?? 0);
+		const stopCode = checkStreamErrorCode(code);
+		this.#nativeHandle?.stopSending(stopCode);
 	}
 
 	/**
@@ -537,7 +543,8 @@ export class SendStream extends Writable implements Resettable {
 	}
 
 	[WT_RESET](code?: number): void {
-		this.#nativeHandle?.reset(code ?? 0);
+		const resetCode = checkStreamErrorCode(code);
+		this.#nativeHandle?.reset(resetCode);
 		this.destroy();
 	}
 }
@@ -617,8 +624,10 @@ export class RecvStream extends Readable implements StopSendable {
 				return mapped;
 			},
 			onCancel: (reason) => {
-				this[WT_STOP_SENDING](mapping.cancelCode(reason));
+				const { code, error } = teardownStreamErrorCode(reason);
+				this[WT_STOP_SENDING](code);
 				if (!this.destroyed) this.destroy();
+				if (error) throw error;
 			},
 		};
 	}
@@ -676,7 +685,8 @@ export class RecvStream extends Readable implements StopSendable {
 	}
 
 	[WT_STOP_SENDING](code?: number): void {
-		this.#nativeHandle?.stopSending(code ?? 0);
+		const stopCode = checkStreamErrorCode(code);
+		this.#nativeHandle?.stopSending(stopCode);
 	}
 
 	/**

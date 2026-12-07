@@ -194,6 +194,7 @@ import {
 import { datagramReflectorRuleChecked } from "./datagram-reflector.js";
 import { createMonotonicDeadline, sleep, withDeadline } from "./deadline.js";
 import {
+	checkStreamErrorCode,
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
 	E_INTERNAL,
@@ -207,14 +208,15 @@ import {
 	E_STREAM_RESET,
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
-	extractStreamErrorCode,
 	isIdleTimeoutReason,
 	peerStreamErrorCode,
+	teardownStreamErrorCode,
 	unwrapNativeValue,
 	unwrapNativeVoid,
 	WebTransportError,
 } from "./errors.js";
 import {
+	assertBooleanOption,
 	assertKnownEntryKeys,
 	assertKnownKeys,
 	isPlainOptionsObject,
@@ -1779,8 +1781,8 @@ import {
 	detectLibc,
 	devAddonDir,
 	legacyDevBinaries,
-	NATIVE_ADDON_OVERRIDE_ENV,
 	moduleDirOf,
+	NATIVE_ADDON_OVERRIDE_ENV,
 	resolveNativeTarget,
 	unsupportedPlatformMessage,
 } from "./native-loader.js";
@@ -2851,6 +2853,7 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 	warnIfLeakyBunRuntime();
 	const native = getNativeOrThrow();
 	assertServerOptionKeys(opts);
+	assertServerBooleanOptions(opts);
 
 	if (
 		typeof opts.port !== "number" ||
@@ -2943,13 +2946,6 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		throw createMappedError(
 			E_INVALID_ARGUMENT as ErrorCode,
 			`E_INVALID_ARGUMENT: ${bindHost.error}`,
-		);
-	}
-
-	if (opts.reusePort !== undefined && typeof opts.reusePort !== "boolean") {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: reusePort must be a boolean",
 		);
 	}
 
@@ -3914,6 +3910,7 @@ export function exportTicketVault(
 ): string | null {
 	const native = getNativeOrThrow();
 	assertClientOptionKeys(opts);
+	assertClientBooleanOptions(opts);
 	if (typeof native.exportZeroRttVault !== "function") return null;
 	return native.exportZeroRttVault(
 		clientIdentityOptsJson(opts),
@@ -3932,6 +3929,7 @@ export function importTicketVault(
 ): boolean {
 	const native = getNativeOrThrow();
 	assertClientOptionKeys(opts);
+	assertClientBooleanOptions(opts);
 	if (typeof native.importZeroRttVault !== "function") return false;
 	return native.importZeroRttVault(clientIdentityOptsJson(opts), token);
 }
@@ -3950,7 +3948,10 @@ async function connectNativeClient(
 ): Promise<ClientSession> {
 	warnIfLeakyBunRuntime();
 	const native = getNativeOrThrow();
-	if (rejectUnknownKeys) assertClientOptionKeys(opts);
+	if (rejectUnknownKeys) {
+		assertClientOptionKeys(opts);
+		assertClientBooleanOptions(opts);
+	}
 	validateConnectUrl(url, opts?.strictW3CErrors);
 	validateClientOptions(opts, opts?.strictW3CErrors);
 	const serverCertificateHashes = mapServerCertificateHashes(
@@ -4109,12 +4110,6 @@ const VALID_CONGESTION = new Set(["default", "throughput", "low-latency"]);
 const MAX_QPACK_TABLE_CAPACITY = 65536;
 
 /**
- * Both QPACK options, validated the same way on the server and the client.
- * A capacity above the cap is rejected rather than clamped: silently
- * advertising something other than what was asked for would be a worse answer
- * than saying no.
- */
-/**
  * The smallest accepted value of every integer `limits` field (the QUIC
  * windows are checked separately). Anything lower, negative or fractional is
  * rejected rather than clamped, so the value in force is the value asked for.
@@ -4215,6 +4210,35 @@ function assertServerOptionKeys(opts: ServerOptions): void {
 	assertKnownKeys(opts.rateLimits, RATE_LIMIT_OPTION_KEYS, "rateLimits");
 }
 
+function assertServerBooleanOptions(opts: ServerOptions): void {
+	assertBooleanOption(opts.tls?.allowSelfSigned, "tls.allowSelfSigned");
+	assertBooleanOption(opts.enable0Rtt, "enable0Rtt");
+	assertBooleanOption(opts.allowEarlySession, "allowEarlySession");
+	assertBooleanOption(opts.enableDynamicQpack, "enableDynamicQpack");
+	assertBooleanOption(opts.reusePort, "reusePort");
+	assertBooleanOption(opts.debug, "debug");
+}
+
+/**
+ * The boolean options `connect()` and the ticket-vault functions read that the
+ * shared client validator does not check. Not applied on the
+ * `new WebTransport()` path, which keeps its own option rules
+ * (docs/PARITY_MATRIX.md).
+ */
+function assertClientBooleanOptions(opts: ClientOptions | undefined): void {
+	const strict = opts?.strictW3CErrors === true;
+	assertBooleanOption(opts?.strictW3CErrors, "strictW3CErrors");
+	assertBooleanOption(
+		opts?.tls?.insecureSkipVerify,
+		"tls.insecureSkipVerify",
+		strict,
+	);
+	assertBooleanOption(opts?.allowPooling, "allowPooling", strict);
+	assertBooleanOption(opts?.requireUnreliable, "requireUnreliable", strict);
+	assertBooleanOption(opts?.enable0Rtt, "enable0Rtt", strict);
+	assertBooleanOption(opts?.enableDynamicQpack, "enableDynamicQpack", strict);
+}
+
 function assertServerTlsUpdateKeys(tls: ServerTlsUpdate): void {
 	assertKnownKeys(tls, SERVER_TLS_UPDATE_KEYS);
 	assertKnownEntryKeys(tls.sni, SNI_ENTRY_KEYS, "sni");
@@ -4271,23 +4295,16 @@ function validateQuicWindows(
 	}
 }
 
+/**
+ * The QPACK capacity, validated the same way on the server and the client.
+ * A capacity above the cap is rejected rather than clamped: silently
+ * advertising something other than what was asked for would be a worse answer
+ * than saying no.
+ */
 function validateQpackOptions(
-	opts: {
-		qpackMaxTableCapacity?: number;
-		enableDynamicQpack?: boolean;
-	},
+	opts: { qpackMaxTableCapacity?: number },
 	strictW3CErrors?: boolean,
 ): void {
-	if (
-		opts.enableDynamicQpack !== undefined &&
-		typeof opts.enableDynamicQpack !== "boolean"
-	) {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: enableDynamicQpack must be a boolean",
-			strictW3CErrors,
-		);
-	}
 	const cap = opts.qpackMaxTableCapacity;
 	if (
 		cap !== undefined &&
@@ -5077,13 +5094,14 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 		this.release(true);
 	}
 
-	reset(code = 0): void {
-		this.release(true, code);
+	reset(code?: number): void {
+		this.release(true, checkStreamErrorCode(code));
 	}
 
-	stopSending(code = 0): void {
+	stopSending(code?: number): void {
+		const stopCode = checkStreamErrorCode(code);
 		try {
-			this.handle?.stopSending?.(code);
+			this.handle?.stopSending?.(stopCode);
 		} catch {
 			// Session teardown may already have closed the stream.
 		}
@@ -5127,8 +5145,10 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 		this.readableDone = true;
 		// W3C half-close: canceling the readable stops only the peer's sending
 		// half. The writable half must stay usable for a response.
-		this.stopSending(extractStreamErrorCode(reason));
+		const { code, error } = teardownStreamErrorCode(reason);
+		this.stopSending(code);
 		this.maybeRelease();
+		if (error) throw error;
 	}
 
 	async write(chunk: Uint8Array): Promise<void> {
@@ -5177,12 +5197,14 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 		this.writableDone = true;
 		// W3C half-close: aborting the writable resets only our sending half;
 		// the readable half keeps delivering peer data.
+		const { code, error } = teardownStreamErrorCode(reason);
 		try {
-			this.handle?.reset?.(extractStreamErrorCode(reason));
+			this.handle?.reset?.(code);
 		} catch {
 			// Session teardown may already have closed the stream.
 		}
 		this.maybeRelease();
+		if (error) throw error;
 	}
 
 	private maybeRelease(): void {
@@ -5287,13 +5309,14 @@ class ServerIncomingUniResource implements ServerIncomingStreamResource {
 		this.release(true);
 	}
 
-	reset(code = 0): void {
-		this.release(true, code);
+	reset(code?: number): void {
+		this.release(true, checkStreamErrorCode(code));
 	}
 
-	stopSending(code = 0): void {
+	stopSending(code?: number): void {
+		const stopCode = checkStreamErrorCode(code);
 		try {
-			this.handle?.stopSending?.(code);
+			this.handle?.stopSending?.(stopCode);
 		} catch {
 			// Session teardown may already have closed the stream.
 		}
@@ -5318,7 +5341,9 @@ class ServerIncomingUniResource implements ServerIncomingStreamResource {
 	};
 
 	cancel(reason: unknown): void {
-		this.release(true, extractStreamErrorCode(reason));
+		const { code, error } = teardownStreamErrorCode(reason);
+		this.release(true, code);
+		if (error) throw error;
 	}
 
 	/** See RecvStream.openReadSink — same contract on the W3C wrapper. */
@@ -5606,7 +5631,6 @@ function directNativeReadable(
 	if (typeof owner !== "function") return null;
 	const direct = owner.call(r, {
 		toError: (err: unknown) => toWebTransportError(err, strictW3CErrors),
-		cancelCode: extractStreamErrorCode,
 		destroyOnCancel,
 	});
 	if (!direct) return null;
@@ -5650,14 +5674,16 @@ function nodeReadableToWebReadable(
 			}
 		},
 		async cancel(reason) {
+			const { code, error } = teardownStreamErrorCode(reason);
 			const fn = stopSendable[WT_STOP_SENDING];
-			if (typeof fn === "function") fn.call(r, extractStreamErrorCode(reason));
+			if (typeof fn === "function") fn.call(r, code);
 			// Abort the Node/native stream before asking its async iterator to
 			// return. A pending iterator.next() owns the N-API stream handle; if
 			// return() runs first, cancellation can wait on that read while the
 			// native stop/reset signal is still queued behind it.
 			if (destroyOnCancel && !r.destroyed) r.destroy();
 			await iter.return?.();
+			if (error) throw error;
 		},
 	});
 }
@@ -5702,8 +5728,10 @@ function nodeWritableToWebWritable(
 			});
 		},
 		abort(reason) {
+			const { code, error } = teardownStreamErrorCode(reason);
 			const fn = resettable[WT_RESET];
-			if (typeof fn === "function") fn.call(w, extractStreamErrorCode(reason));
+			if (typeof fn === "function") fn.call(w, code);
+			if (error) throw error;
 		},
 	});
 }

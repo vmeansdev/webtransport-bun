@@ -421,6 +421,65 @@ describe("wasm facade writable lifecycle", () => {
 		expect(byCode.calls).toEqual(["reset:37"]);
 	});
 
+	// The Streams machinery errors the writable before the sink sees the
+	// reason, so the send half is still reset (with 0) and the promise rejects.
+	test("aborting with an out-of-range code resets with 0 and rejects", async () => {
+		const cases = [-1, 2 ** 32, { streamErrorCode: 1.5 }, { code: -7 }];
+		const streams = cases.map(() => scriptedStream(false));
+		let index = 0;
+		const scripted = scriptedSession({
+			openUni: () => {
+				const next = streams[index++];
+				if (!next) throw new Error("no scripted stream left");
+				return next.stream;
+			},
+		});
+		const facade = new WasmWebTransport(scripted.session);
+		for (const [i, reason] of cases.entries()) {
+			const writable = await facade.createUnidirectionalStream();
+			await expect(writable.getWriter().abort(reason)).rejects.toMatchObject({
+				code: E_INVALID_ARGUMENT,
+			});
+			expect(streams[i]?.calls).toEqual(["reset:0"]);
+		}
+	});
+
+	test("a WebTransportError's streamErrorCode still round-trips through abort", async () => {
+		const uni = scriptedStream(false);
+		const scripted = scriptedSession({ openUni: () => uni.stream });
+		const facade = new WasmWebTransport(scripted.session);
+		const writable = await facade.createUnidirectionalStream();
+		await writable
+			.getWriter()
+			.abort(
+				new WebTransportError("E_STREAM_RESET", "x", { streamErrorCode: 7 }),
+			);
+		expect(uni.calls).toEqual(["reset:7"]);
+	});
+
+	test("cancelling with an out-of-range code sends STOP_SENDING 0 and rejects", async () => {
+		const scripted = scriptedSession();
+		const facade = new WasmWebTransport(scripted.session);
+		const incoming = scriptedStream(false);
+
+		const reader = facade.incomingUnidirectionalStreams.getReader();
+		const pending = readWithTimeout(
+			reader,
+			READ_TIMEOUT_MS,
+			"incoming uni read",
+		);
+		await Bun.sleep(1);
+		scripted.pushIncoming(incoming.stream);
+		const readable = (await pending).value;
+		reader.releaseLock();
+		if (!readable) throw new Error("incoming uni stream missing");
+
+		await expect(
+			readable.cancel({ streamErrorCode: 2 ** 32 }),
+		).rejects.toMatchObject({ code: E_INVALID_ARGUMENT });
+		expect(incoming.calls).toEqual(["stop:0"]);
+	});
+
 	test("an incoming readable surfaces a peer reset with the peer's code", async () => {
 		const scripted = scriptedSession();
 		const facade = new WasmWebTransport(scripted.session);

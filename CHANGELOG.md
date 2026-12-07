@@ -49,6 +49,31 @@ what was on the release-candidate branch and is deliberately not public in
   `/wasm` (`streamsPerSec`, ...) are now refused too. `new WebTransport()` and
   `new WasmWebTransport()` still ignore unknown keys, as W3C dictionaries do.
   To restore the old behavior, remove or correct the keys the error names.
+- **Boolean options must be booleans.** Up to 1.0.0-rc.5 a non-boolean flag
+  was coerced: on `/wasm` `enable0Rtt: "no"` turned 0-RTT on, while native
+  `createServer` read `enable0Rtt: 1`, `allowEarlySession: 1` or `debug: 1` as
+  off. Now every boolean option of the root, `/wasm` and `/portable` entry
+  points throws `E_INVALID_ARGUMENT: <path> must be a boolean` for any value
+  but `true`, `false` or omitted (`docs/SPEC.md`, "Boolean options");
+  `SinkReader`'s `copy` throws `E_SINK_BAD_OPTIONS`. The W3C constructors are
+  unchanged. To restore the old behavior, pass `true`/`false`.
+- **The `/wasm` QPACK settings are refused past their caps, not clamped.**
+  `qpackMaxTableCapacity` above 65536 and `qpackBlockedStreams` above 128 were
+  silently lowered to the cap; they now throw `E_INVALID_ARGUMENT:
+  <name> must be an integer between 0 and <cap>, got <value>`, the message
+  native already used for the capacity. To restore the old behavior, pass the
+  cap itself.
+- **Out-of-range stream error codes are refused, not wrapped.** A reset or
+  stop-sending code given explicitly (to `WT_RESET`/`WT_STOP_SENDING`, a wasm
+  stream's `reset()`/`stop()`, or as a numeric `abort()`/`cancel()` reason or
+  its `streamErrorCode`/`code`) that is not an integer in `0..2^32-1` was
+  converted to a u32 on the way to either engine and sent modulo `2^32`; it now
+  throws `E_INVALID_ARGUMENT` on both backends, as a session `close()` code
+  does. A fractional `abort()`/`cancel()` reason used to mean 0 and now throws
+  too. The direct calls change
+  nothing when they throw; `abort()`/`cancel()` still tear the half down with
+  code 0 and reject. Reasons with no numeric code still mean 0. To restore the
+  old behavior, pass `code >>> 0`.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape

@@ -2,11 +2,11 @@
 // Distinct from the root native `createServer` (sync, napi addon).
 
 import {
+	serveOverUdp,
 	WASM_ENDPOINT_OPTION_KEYS,
 	type WasmEndpointOptions,
 	type WasmSession,
 	type WasmTransportManager,
-	serveOverUdp,
 } from "./backend.js";
 import type { WasmModule } from "./backend-wasm.js";
 import { DirectSocketsUdpTransport } from "./direct-sockets.js";
@@ -18,14 +18,15 @@ import {
 	WebTransportError,
 } from "./errors.js";
 import {
+	assertBooleanOption,
 	assertKnownEntryKeys,
 	assertKnownKeys,
 	optionKeys,
 } from "./options.js";
 import type { UdpTransport } from "./wasm-relay.js";
 import {
-	type WasmServerSession,
 	toWasmServerSession,
+	type WasmServerSession,
 } from "./wasm-server-session.js";
 
 /** One SNI mapping: a server name and the PEM pair to serve for it. */
@@ -380,6 +381,8 @@ export async function createServer(
 	assertKnownKeys(opts, WASM_CREATE_SERVER_OPTION_KEYS);
 	assertKnownKeys(opts.tls, WASM_CREATE_SERVER_TLS_KEYS, "tls");
 	assertKnownEntryKeys(opts.tls?.sni, WASM_SNI_ENTRY_KEYS, "tls.sni");
+	assertBooleanOption(opts.tls?.allowSelfSigned, "tls.allowSelfSigned");
+	assertBooleanOption(opts.debug, "debug");
 	if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) {
 		throw new WebTransportError(
 			E_INVALID_ARGUMENT as ErrorCode,

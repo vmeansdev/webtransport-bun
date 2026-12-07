@@ -100,6 +100,9 @@ export class SinkReader {
 		sab: SharedArrayBuffer,
 		opts?: SinkReaderOptions,
 	) {
+		if (opts?.copy !== undefined && typeof opts.copy !== "boolean") {
+			throw new Error("E_SINK_BAD_OPTIONS: copy must be a boolean");
+		}
 		this.#i32 = new Int32Array(sab);
 		this.#dv = new DataView(sab);
 		this.#u8 = new Uint8Array(sab);

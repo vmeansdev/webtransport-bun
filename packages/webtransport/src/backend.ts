@@ -37,6 +37,7 @@ import type {
 export type { MetricsSnapshot, SessionMetricsSnapshot } from "./types.js";
 
 import {
+	checkStreamErrorCode,
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
 	E_INTERNAL,
@@ -55,7 +56,7 @@ import {
 
 export type { WasmRateLimitOptions } from "./types.js";
 
-import { assertKnownKeys, optionKeys } from "./options.js";
+import { assertBooleanOption, assertKnownKeys, optionKeys } from "./options.js";
 import type { WebTransportLike, WtCloseInfo } from "./shared.js";
 import {
 	createW3CMappedError,
@@ -219,6 +220,10 @@ const HOST_TIMER_MAX_MS = 0x7fff_ffff;
 // allocates per permitted remote stream, so an unbounded cap costs O(limit) per
 // connection.
 const MAX_STREAMS_PER_SESSION = 65_536;
+// The engine's hard caps (crates/wasm/src/bridge.rs); the capacity cap is
+// native's too. Native has no blocked-streams option (it always advertises 0).
+const MAX_QPACK_TABLE_CAPACITY = 65_536;
+const MAX_QPACK_BLOCKED_STREAMS = 128;
 const WASM_STABLE_ERROR_CODES: readonly ErrorCode[] = [
 	E_TLS,
 	E_HANDSHAKE_TIMEOUT,
@@ -279,19 +284,20 @@ function normalizePositiveInteger(
 	return value;
 }
 
-function normalizeNonNegativeInteger(
+/**
+ * A QPACK setting over its cap is rejected, not clamped, as on the native
+ * backend: advertising something other than what was asked for is a worse
+ * answer than saying no.
+ */
+function normalizeQpackOption(
 	name: string,
 	value: number,
-	maximum = WASM_U32_MAX,
+	maximum: number,
 ): number {
-	if (!Number.isFinite(value) || !Number.isInteger(value)) {
-		throw invalidOption(`${name} must be a finite integer`);
-	}
-	if (value < 0) {
-		throw invalidOption(`${name} must be a non-negative integer`);
-	}
-	if (value > maximum) {
-		throw invalidOption(`${name} exceeds the supported WASM integer range`);
+	if (!Number.isInteger(value) || value < 0 || value > maximum) {
+		throw invalidOption(
+			`${name} must be an integer between 0 and ${maximum}, got ${value}`,
+		);
 	}
 	return value;
 }
@@ -472,42 +478,34 @@ function normalizeEndpointOptions(
 		);
 	}
 
-	let enable0Rtt: boolean | undefined;
-	if (options.enable0Rtt !== undefined) {
-		enable0Rtt = Boolean(options.enable0Rtt);
-	}
-	let shareProcess0RttTicketStore: boolean | undefined;
-	if (options.shareProcess0RttTicketStore !== undefined) {
-		shareProcess0RttTicketStore = Boolean(options.shareProcess0RttTicketStore);
-	}
-
-	const enableDynamicQpack =
-		options.enableDynamicQpack === undefined
-			? undefined
-			: Boolean(options.enableDynamicQpack);
+	assertBooleanOption(options.enable0Rtt, "enable0Rtt");
+	assertBooleanOption(
+		options.shareProcess0RttTicketStore,
+		"shareProcess0RttTicketStore",
+	);
+	assertBooleanOption(options.enableDynamicQpack, "enableDynamicQpack");
+	assertBooleanOption(options.debug, "debug");
+	const { enable0Rtt, shareProcess0RttTicketStore, enableDynamicQpack } =
+		options;
 	// An explicit capacity wins over the boolean, an explicit `0` included:
 	// naming a capacity is the more specific request, and naming zero asks for
 	// static-only. The native backend resolves the pair the same way.
 	let qpackMaxTableCapacity: number | undefined;
 	let qpackBlockedStreams: number | undefined;
 	if (options.qpackMaxTableCapacity !== undefined) {
-		qpackMaxTableCapacity = Math.min(
-			65536,
-			normalizeNonNegativeInteger(
-				"qpackMaxTableCapacity",
-				options.qpackMaxTableCapacity,
-			),
+		qpackMaxTableCapacity = normalizeQpackOption(
+			"qpackMaxTableCapacity",
+			options.qpackMaxTableCapacity,
+			MAX_QPACK_TABLE_CAPACITY,
 		);
 	} else if (enableDynamicQpack) {
 		qpackMaxTableCapacity = 4096;
 	}
 	if (options.qpackBlockedStreams !== undefined) {
-		qpackBlockedStreams = Math.min(
-			128,
-			normalizeNonNegativeInteger(
-				"qpackBlockedStreams",
-				options.qpackBlockedStreams,
-			),
+		qpackBlockedStreams = normalizeQpackOption(
+			"qpackBlockedStreams",
+			options.qpackBlockedStreams,
+			MAX_QPACK_BLOCKED_STREAMS,
 		);
 	} else if (qpackMaxTableCapacity !== undefined && qpackMaxTableCapacity > 0) {
 		qpackBlockedStreams = 16;
@@ -691,14 +689,19 @@ export class WasmStream {
 		this.sendDone = true;
 		this._maybeRelease();
 	}
+	/** Throws `E_INVALID_ARGUMENT`, changing nothing, unless `code` is an integer in `0..2^32-1`. */
 	reset(code: number): void {
-		this.mgr.endpoint.streamReset(this.handle, code);
+		this.mgr.endpoint.streamReset(this.handle, checkStreamErrorCode(code));
 		this.sendDone = true;
 		this._maybeRelease();
 	}
-	/** STOP_SENDING on the recv half (cancel an incoming readable). */
+	/**
+	 * STOP_SENDING on the recv half (cancel an incoming readable). Throws
+	 * `E_INVALID_ARGUMENT`, changing nothing, unless `code` is an integer in
+	 * `0..2^32-1`.
+	 */
 	stop(code: number): void {
-		this.mgr.endpoint.streamStop(this.handle, code);
+		this.mgr.endpoint.streamStop(this.handle, checkStreamErrorCode(code));
 		this.recvDone = true;
 		this._dropRetained();
 		this._maybeRelease();
@@ -2513,6 +2516,9 @@ export async function connectWasm(
 	opts: WasmConnectOptions = {},
 ): Promise<{ session: WasmSession; manager: WasmTransportManager }> {
 	const normalized = normalizeEndpointOptions(opts, WASM_CONNECT_OPTION_KEYS);
+	assertBooleanOption(opts.allowPooling, "allowPooling");
+	assertBooleanOption(opts.requireUnreliable, "requireUnreliable");
+	assertBooleanOption(opts.strictW3CErrors, "strictW3CErrors");
 	const allowPooling = opts.allowPooling === true;
 	if (allowPooling && opts.certHashBase64) {
 		throw new WebTransportError(

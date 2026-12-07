@@ -17,8 +17,8 @@ import {
 	E_SESSION_CLOSED,
 	E_SESSION_IDLE_TIMEOUT,
 	E_STREAM_RESET,
-	extractStreamErrorCode,
 	isIdleTimeoutReason,
+	teardownStreamErrorCode,
 	WebTransportError,
 } from "./errors.js";
 import { type SendPolicy, SendScheduler } from "./send-scheduler.js";
@@ -259,7 +259,9 @@ function streamReadable(
 				releasePending();
 				// STOP_SENDING carries the cancel reason's application code, the same
 				// mapping the native facade applies to `readable.cancel()`.
-				stream.stop(extractStreamErrorCode(reason));
+				const { code, error } = teardownStreamErrorCode(reason);
+				stream.stop(code);
+				if (error) throw error;
 			},
 		},
 		new CountQueuingStrategy({ highWaterMark: 0 }),
@@ -319,7 +321,9 @@ function streamWritable(
 			stream.finish();
 		},
 		abort(reason) {
-			stream.reset(extractStreamErrorCode(reason));
+			const { code, error } = teardownStreamErrorCode(reason);
+			stream.reset(code);
+			if (error) throw error;
 		},
 	});
 }

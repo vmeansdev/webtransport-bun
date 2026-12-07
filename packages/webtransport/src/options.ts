@@ -81,6 +81,24 @@ export function assertKnownKeys(
 	}
 }
 
+/**
+ * Throw `E_INVALID_ARGUMENT: <path> must be a boolean` unless `value` is
+ * `undefined` (the default) or a boolean. `1`, `"no"` and `null` are refused,
+ * never coerced.
+ */
+export function assertBooleanOption(
+	value: unknown,
+	path: string,
+	strictW3CErrors?: boolean,
+): void {
+	if (value === undefined || typeof value === "boolean") return;
+	throw createW3CMappedError(
+		E_INVALID_ARGUMENT,
+		`E_INVALID_ARGUMENT: ${path} must be a boolean`,
+		strictW3CErrors,
+	);
+}
+
 /** {@link assertKnownKeys} for every entry of an array option such as `tls.sni`. */
 export function assertKnownEntryKeys(
 	entries: unknown,

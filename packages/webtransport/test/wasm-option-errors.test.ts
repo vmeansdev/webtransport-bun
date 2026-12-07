@@ -141,12 +141,12 @@ const cases: ReadonlyArray<[string, Options, RegExp]> = [
 	[
 		"negative qpackMaxTableCapacity",
 		{ qpackMaxTableCapacity: -1 },
-		/qpackMaxTableCapacity must be a non-negative integer/,
+		/qpackMaxTableCapacity must be an integer between 0 and 65536, got -1/,
 	],
 	[
 		"non-integer qpackBlockedStreams",
 		{ qpackBlockedStreams: 1.5 },
-		/qpackBlockedStreams must be a finite integer/,
+		/qpackBlockedStreams must be an integer between 0 and 128, got 1.5/,
 	],
 ];
 

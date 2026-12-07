@@ -87,25 +87,64 @@ export class WebTransportError extends Error {
 	}
 }
 
+const MAX_STREAM_ERROR_CODE = 0xffff_ffff;
+
+/**
+ * A RESET_STREAM / STOP_SENDING application code given explicitly: `undefined`
+ * means 0, anything but an integer in `0..2^32-1` throws `E_INVALID_ARGUMENT`
+ * (as a session `close()` code does) instead of being wrapped by the u32
+ * conversion on the way to the engine.
+ */
+export function checkStreamErrorCode(code: unknown): number {
+	if (code === undefined) return 0;
+	if (
+		typeof code !== "number" ||
+		!Number.isInteger(code) ||
+		code < 0 ||
+		code > MAX_STREAM_ERROR_CODE
+	) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			`E_INVALID_ARGUMENT: stream error code must be an integer in 0..${MAX_STREAM_ERROR_CODE}, got ${String(code)}`,
+		);
+	}
+	return code;
+}
+
 /**
  * Extract the QUIC application error code from an abort/cancel reason.
  *
  * Shared by both backends so `writable.abort(reason)` (RESET_STREAM) and
  * `readable.cancel(reason)` (STOP_SENDING) map a reason to a code identically
- * on native and wasm. Accepts a bare integer or anything carrying
- * `streamErrorCode`/`code`; anything else (including no reason) means 0.
+ * on native and wasm. A number, or a number in `streamErrorCode`/`code`, is
+ * the code and must pass {@link checkStreamErrorCode}; a reason with no
+ * numeric code (a string, a plain Error, no reason) means 0.
  */
 export function extractStreamErrorCode(reason: unknown): number {
-	if (typeof reason === "number" && Number.isInteger(reason)) return reason;
-	const o =
-		reason && typeof reason === "object"
-			? (reason as Record<string, unknown>)
-			: null;
-	if (o) {
-		const c = (o.streamErrorCode ?? o.code) as unknown;
-		if (typeof c === "number" && Number.isInteger(c)) return c;
+	if (typeof reason === "number") return checkStreamErrorCode(reason);
+	if (reason && typeof reason === "object") {
+		const o = reason as Record<string, unknown>;
+		const c = o.streamErrorCode ?? o.code;
+		if (typeof c === "number") return checkStreamErrorCode(c);
 	}
 	return 0;
+}
+
+/**
+ * {@link extractStreamErrorCode} for W3C `abort()`/`cancel()`, where the
+ * Streams machinery has already errored or closed the JS stream before the
+ * sink sees the reason: the half must be torn down whatever the reason, so an
+ * invalid code tears it down with 0 and hands back the error to reject with.
+ */
+export function teardownStreamErrorCode(reason: unknown): {
+	code: number;
+	error: WebTransportError | null;
+} {
+	try {
+		return { code: extractStreamErrorCode(reason), error: null };
+	} catch (error) {
+		return { code: 0, error: error as WebTransportError };
+	}
 }
 
 const PEER_STREAM_ERROR_RE =
