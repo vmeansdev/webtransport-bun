@@ -76,6 +76,16 @@ what was on the release-candidate branch and is deliberately not public in
   nothing when they throw; `abort()`/`cancel()` still tear the half down with
   code 0 and reject. Reasons with no numeric code still mean 0. To restore the
   old behavior, pass `code >>> 0`.
+- **Server `tls.serverName` is refused.** The root `createServer` accepted it
+  and documented it as "used in logs/metrics", but no server ever read it. It
+  now throws `E_UNSUPPORTED_ARGUMENT`, as server `tls.caPem` does, and so does
+  `serverName` in the argument of `updateTls()`. The client's
+  `tls.serverName` (its SNI override) and `tls.sni[].serverName` are
+  unchanged; `/portable` and the `/wasm` server never declared it and refuse it
+  as an unknown key. To restore the old behavior, drop the field.
+- **`LogEvent.data` is removed.** The type declared an optional `data` record
+  that no log event ever carried. Code that read `event.data` always got
+  `undefined`; delete the read.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape

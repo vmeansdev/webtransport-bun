@@ -138,7 +138,10 @@ export type TlsOptions = {
   keyPem: string | Uint8Array;
   /** Not supported for server. Passing caPem to createServer rejects with E_UNSUPPORTED_ARGUMENT. */
   caPem?: string | Uint8Array;
-  serverName?: string; // for server: used in logs/metrics only; for client: SNI override
+  /** Not supported for server: createServer (and updateTls) reject it with
+   * E_UNSUPPORTED_ARGUMENT. The client's SNI override is ClientOptions.tls.serverName;
+   * a server selects certificates by SNI through `sni`. */
+  serverName?: string;
   /** Additional hostname-specific certificates for server mode. */
   sni?: Array<{
     serverName: string;
@@ -268,7 +271,6 @@ export type LogEvent = {
   sessionId?: string; // optional, may be redacted/omitted
   peerIp?: string; // optional, may be redacted/omitted
   peerPort?: number; // optional, may be redacted/omitted
-  data?: Record<string, unknown>;
 };
 
 export interface WebTransportServer {

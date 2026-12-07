@@ -534,7 +534,12 @@ export type TlsOptions = {
 	 * client-certificate verification on the server).
 	 */
 	caPem?: string | Uint8Array;
-	/** SNI for client mode; for server, used in logs/metrics. */
+	/**
+	 * Not supported for server: `createServer` rejects it with
+	 * `E_UNSUPPORTED_ARGUMENT`. The client's SNI override is
+	 * `ClientOptions.tls.serverName`; a server picks certificates by SNI
+	 * through {@link sni}.
+	 */
 	serverName?: string;
 	/** Optional additional SNI certificates for server mode. */
 	sni?: ServerTlsSniEntry[];
@@ -676,8 +681,6 @@ export type LogEvent = {
 	sessionId?: string;
 	peerIp?: string;
 	peerPort?: number;
-	/** Error code (e.g. E_SESSION_CLOSED), counters context */
-	data?: Record<string, unknown>;
 };
 
 // ---------------------------------------------------------------------------
@@ -1117,8 +1120,9 @@ const SNI_ENTRY_KEYS = optionKeys<ServerTlsSniEntry>()([
 	"certPem",
 	"keyPem",
 ]);
-// `caPem` is not part of the update type, but it stays a known key so that
-// passing it gets native's specific E_UNSUPPORTED_ARGUMENT, as on createServer.
+// `caPem` and `serverName` are not part of the update type, but they stay
+// known keys so that passing one gets the specific E_UNSUPPORTED_ARGUMENT, as
+// on createServer (native's for `caPem`, assertNoServerName's for `serverName`).
 const SERVER_TLS_UPDATE_KEYS = [
 	...optionKeys<ServerTlsUpdate>()([
 		"certPem",
@@ -1129,6 +1133,7 @@ const SERVER_TLS_UPDATE_KEYS = [
 		"unknownSniPolicy",
 	]),
 	"caPem",
+	"serverName",
 ];
 const CERT_UPDATE_KEYS = optionKeys<
 	Parameters<WebTransportServer["updateCert"]>[0]
@@ -4205,6 +4210,7 @@ function validateLimitsShape(
 function assertServerOptionKeys(opts: ServerOptions): void {
 	assertKnownKeys(opts, SERVER_OPTION_KEYS);
 	assertKnownKeys(opts.tls, SERVER_TLS_OPTION_KEYS, "tls");
+	assertNoServerName(opts.tls, "tls.");
 	assertKnownEntryKeys(opts.tls?.sni, SNI_ENTRY_KEYS, "tls.sni");
 	assertKnownKeys(opts.limits, LIMITS_OPTION_KEYS, "limits");
 	assertKnownKeys(opts.rateLimits, RATE_LIMIT_OPTION_KEYS, "rateLimits");
@@ -4239,8 +4245,27 @@ function assertClientBooleanOptions(opts: ClientOptions | undefined): void {
 	assertBooleanOption(opts?.enableDynamicQpack, "enableDynamicQpack", strict);
 }
 
+/**
+ * `serverName` is the SNI a client sends; a server has never read it (it
+ * selects certificates by SNI through `sni`), so accepting it would declare a
+ * field with no effect.
+ */
+function assertNoServerName(tls: unknown, path: string): void {
+	if (
+		isPlainOptionsObject(tls) &&
+		Object.hasOwn(tls, "serverName") &&
+		tls.serverName !== undefined
+	) {
+		throw createMappedError(
+			E_UNSUPPORTED_ARGUMENT as ErrorCode,
+			`E_UNSUPPORTED_ARGUMENT: ${path}serverName is client-only (the SNI a client sends); a server selects certificates by SNI through ${path}sni`,
+		);
+	}
+}
+
 function assertServerTlsUpdateKeys(tls: ServerTlsUpdate): void {
 	assertKnownKeys(tls, SERVER_TLS_UPDATE_KEYS);
+	assertNoServerName(tls, "");
 	assertKnownEntryKeys(tls.sni, SNI_ENTRY_KEYS, "sni");
 	assertKnownEntryKeys(tls.sniUpsert, SNI_ENTRY_KEYS, "sniUpsert");
 }
