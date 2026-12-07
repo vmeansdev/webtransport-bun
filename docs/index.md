@@ -7,6 +7,7 @@ Production-focused WebTransport for Bun, Node, and Deno with in-process server/c
 - Project overview and positioning: [`README`](https://github.com/vmeansdev/webtransport-bun/blob/main/README.md)
 - Docs portal (role-based paths): [`START_HERE.md`](START_HERE.md)
 - Quickstart code paths: [`GETTING_STARTED.md`](GETTING_STARTED.md)
+- Upgrading from 0.3.x: [`MIGRATION_0.3_TO_1.0.md`](MIGRATION_0.3_TO_1.0.md)
 
 ## Key docs
 

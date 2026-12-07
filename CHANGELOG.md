@@ -14,7 +14,196 @@ tag) and the newest tag is `v1.0.0-rc.5`. Surfaces under **Experimental** ship i
 what was on the release-candidate branch and is deliberately not public in
 1.0.
 
-### Changed (breaking from 1.0.0-rc.1)
+The last published release is 0.3.0. If you are upgrading from it, read
+**Changed (breaking from 0.3.0)** below and work through
+[`docs/MIGRATION_0.3_TO_1.0.md`](docs/MIGRATION_0.3_TO_1.0.md). The
+`/wasm`, `/portable` and `/sink-reader` entry points are new in 1.0, so only
+the root entry point can break for 0.3.x code.
+
+### Changed (breaking from 0.3.0)
+
+Checked against the `v0.3.0` tag: its emitted declarations were diffed against
+this release's, and its source against today's behavior. Each entry says what
+changed, why, and how to migrate.
+
+- **Bun 1.3.14 or newer.** `engines.bun` was `>=1.3.9`; it is `>=1.3.14`,
+  because Bun up to 1.3.13 leaks every `WritableStream` the stream facades
+  create. Upgrade Bun. Node `>=18`, `os` and `cpu` are unchanged.
+- **`connect()` certificate pins take raw digest bytes.**
+  `ClientOptions.serverCertificateHashes` entries were
+  `{ algorithm: "sha-256", valueBase64: string }`; they are now
+  `{ algorithm: "sha-256", value: BufferSource }`, the shape
+  `new WebTransport()` and the W3C spec already used, so one pin list works for
+  both. The old shape throws `E_INVALID_ARGUMENT: serverCertificateHashes entry
+  value must be BufferSource`. Migrate with
+  `value: Buffer.from(valueBase64, "base64")`.
+- **`ErrorCode` has more members.** `E_INVALID_ARGUMENT`,
+  `E_UNSUPPORTED_ARGUMENT` and `E_SERVER_CLOSING` were added, and the union
+  also includes the experimental `ExperimentalSinkErrorCode` set
+  (`E_SINK_*`). A `switch` over `ErrorCode` that TypeScript checked as
+  exhaustive no longer is; give it a `default` branch. More codes may be added
+  in minor releases (`docs/SPEC.md`, "Semver rules").
+- **Exported interfaces have new required members.** `ServerSession` and
+  `ClientSession` gained `has0Rtt`, `accepted0Rtt`, `handshakeConfirmed`,
+  `draining`, `drain()` and `sendDatagramBatch()` (and `ServerSession` gained
+  `goAway()`); `sendDatagram` now takes any `BufferSource`.
+  `WebTransportServer` gained `congestionControl`, `sendDatagramMirror()`,
+  `sendDatagramMirrorPaced()` and `readMirrorReports()`. Calling code is
+  unaffected; hand-written mocks or wrappers that implement these interfaces
+  must add the members (or be typed `Partial<…>`).
+- **Internal members left the declarations.** `__TESTING__`, the
+  underscore-prefixed `WebTransport` methods (`_getSession()`, `_getState()`,
+  `_resolveSendPolicy()` and the rest) and `WebTransportSendGroup`'s
+  `_getTransport()` / `_getId()` are no longer declared: they were never
+  supported API. `LogEvent.data` is gone too; no log event ever carried it, so
+  a read of it always got `undefined`. Delete those uses.
+- **`new WebTransport()` has two overloads.** `constructor(urlOrSession:
+  string | ClientSession, options)` is now `(url: string, options?:
+  WebTransportClientOptions)` and `(session: ClientSession, options?:
+  WebTransportWrapOptions)`, so an argument typed `string | ClientSession` no
+  longer type-checks; narrow it first. Wrapping a session with a connect-time
+  option (`congestionControl`, `allowPooling`, `requireUnreliable`,
+  `serverCertificateHashes`, `tls`, `limits`) throws `E_INVALID_ARGUMENT`:
+  0.3.0 accepted and ignored them and echoed `congestionControl`. Pass them to
+  `connect()`.
+- **`DEFAULT_LIMITS` and `DEFAULT_RATE_LIMITS` are frozen** and typed
+  `Readonly<…>`. In 0.3.0 a write such as `DEFAULT_LIMITS.maxSessions = 10`
+  changed the defaults of every later `createServer`/`connect`. Writes now
+  throw in strict mode; build your own object with
+  `{ ...DEFAULT_LIMITS, maxSessions: 10 }`. The default values are unchanged.
+- **`server.updateTls()` is a patch.** In 0.3.0 it replaced the whole TLS
+  configuration: an omitted `sni` cleared the SNI map and an omitted
+  `unknownSniPolicy` reset it to `"reject"`. It now takes a
+  `ServerTlsUpdate` whose every field is optional and keeps what is omitted
+  (`sni`, `sniUpsert`, `sniRemove`, `unknownSniPolicy`, `certPem` with
+  `keyPem`). To clear the map pass `sni: []`; to reset the policy pass
+  `unknownSniPolicy: "reject"`.
+- **Options are validated instead of ignored, coerced or defaulted.** Every
+  options object throws `E_INVALID_ARGUMENT` for an unknown key, naming it
+  (0.3.0 ignored a misspelled key such as `limits.maxSesions`, so the default
+  stayed in force); for a boolean option that is not `true`/`false` (0.3.0 read
+  `allowPooling: 1` as false); and for a `limits` or `rateLimits` value that is
+  `null`, non-finite, negative, fractional, below its floor or above its
+  ceiling (0.3.0 silently kept the default for a negative, fractional, `NaN` or
+  `null` value and applied `0` and short timeouts as given). The floors are
+  `maxSessions`, `maxHandshakesInFlight` and `maxDatagramSize` >= 1,
+  `backpressureTimeoutMs` and `handshakeTimeoutMs` >= 100 and `idleTimeoutMs`
+  >= 1000; the ceilings are 65,536 for the per-session stream caps and
+  2,147,483,647 ms for timeouts (`docs/SPEC.md`, "Accepted limit ranges").
+  `connect()` refuses an unknown `congestionControl` with `E_INVALID_ARGUMENT`
+  where 0.3.0 failed in the addon with `E_INTERNAL`. `new WebTransport()`
+  still ignores unknown keys, as W3C dictionaries do. Fix the values the error
+  names.
+- **Server `host` must be an IP address.** 0.3.0 bound `0.0.0.0` (every IPv4
+  interface) for any `host` it could not parse, `"localhost"` included, while
+  `address.host` echoed the string. A hostname or malformed literal now throws
+  `E_INVALID_ARGUMENT`. Pass `"127.0.0.1"`, `"::1"` or `"0.0.0.0"`.
+- **TLS refusals have specific codes.** Server `tls.caPem` is
+  `E_UNSUPPORTED_ARGUMENT` (was `E_TLS`); server `tls.serverName`, which 0.3.0
+  accepted and never read, is `E_UNSUPPORTED_ARGUMENT`; a `certPem` without a
+  `keyPem` (or the reverse) is `E_INVALID_ARGUMENT` (0.3.0 silently served a
+  generated development certificate); an invalid or duplicate SNI
+  `serverName`, or one no handshake could match (an over-long or empty label,
+  an all-digit last label), is `E_INVALID_ARGUMENT` (was `E_INTERNAL` or
+  accepted); bad certificate material in `updateCert`/`updateTls`/the SNI
+  methods is `E_TLS` (was `E_INTERNAL`); an unparsable client URL or SNI
+  override is `E_INVALID_ARGUMENT` (was `E_TLS`). On the client, pins together
+  with `tls.caPem` or with `tls.insecureSkipVerify` are `E_INVALID_ARGUMENT`
+  (0.3.0 accepted both, and with `insecureSkipVerify` it dropped the pin), and
+  `allowPooling` with pins is `E_UNSUPPORTED_ARGUMENT` (was `E_INTERNAL`).
+  A ClientHello name that does not normalize now follows `unknownSniPolicy`
+  instead of aborting the handshake. Match on the new codes.
+- **Server shutdown close code.** Sessions ended by `server.close()` close with
+  code `3993` and reason `E_SERVER_CLOSING`, on the wire and in the local
+  `closed`. 0.3.0 sent code `0` with `"server closing"` and reported
+  `"server closed"` locally. Match on the new pair.
+- **`close()` validates its argument.** `code` must be an integer in
+  `0..2^32-1` and `reason` at most 1024 UTF-8 bytes, or `close()` throws
+  `E_INVALID_ARGUMENT` and the session stays open; 0.3.0 wrapped the code
+  modulo `2^32` and sent any reason. Likewise an explicit stream error code
+  (`WT_RESET`, `WT_STOP_SENDING`, a numeric `abort()`/`cancel()` reason) that
+  is not such an integer throws `E_INVALID_ARGUMENT` instead of being wrapped,
+  and a fractional `abort()`/`cancel()` reason no longer means 0. Pass
+  `code >>> 0` to keep the old wrapping.
+- **Incoming datagrams are plain `Uint8Array`s, read in batches.** 0.3.0
+  yielded Node `Buffer`s from `incomingDatagrams()`, one Node-API call per
+  datagram. They are now `Uint8Array`s over an engine-owned `ArrayBuffer`
+  (the declared type was always `Uint8Array`), read up to 64 per crossing.
+  Wrap with `Buffer.from(d.buffer, d.byteOffset, d.byteLength)` where you
+  used `Buffer` methods; `WEBTRANSPORT_PAYLOAD_DELIVERY=buffer-copy` restores
+  `Buffer`s and `WEBTRANSPORT_DATAGRAM_BATCH=0` the single reads.
+- **Native server resource profile.** The server runs 2 Tokio worker threads
+  (0.3.0: 1), one extra datagram pump task per connection and a 256 KiB
+  inbound datagram buffer per connection, and reads server streams through a
+  cross-stream read group (chunk sizes and timing can differ; bytes and order
+  per stream do not; `WEBTRANSPORT_STREAM_READ_GROUP=0` restores direct
+  reads). See `docs/OPERATIONS.md`, "Transport defaults that changed for 1.0".
+- **The client applies `idleTimeoutMs`, keep-alive and the stream caps.** The
+  0.3.0 client read none of them. It now closes a session idle for
+  `limits.idleTimeoutMs` (default 60000), so `closed` settles on a dead path, pings
+  every `keepAliveIntervalMs` (default a third of the idle timeout), and
+  enforces `maxStreamsPerSessionBidi`/`Uni` (default 200): a local open over
+  the cap rejects with `E_LIMIT_EXCEEDED` (`waitUntilAvailable: true` waits)
+  and a peer stream over it is refused. Raise the caps if you opened more.
+- **Admission refusals reject `connect()` with `E_LIMIT_EXCEEDED`.** A dial
+  refused at the server's `maxHandshakesInFlight` rejected with a codeless
+  `E_INTERNAL` in 0.3.0. Treat `E_LIMIT_EXCEEDED` as retryable.
+- **Stream errors are `WebTransportError`s with a stable code.** Client and
+  server Node streams failed with plain `Error`s whose message began with the
+  code; they now carry `.code`. A write on a failed stream rejects with the
+  error that ended it (`E_SESSION_CLOSED`, `E_STREAM_RESET` with the peer's
+  `streamErrorCode`) instead of `E_INTERNAL` ("Cannot call write after a
+  stream was destroyed"). Messages are unchanged, so code reading
+  `err.message` keeps working; prefer `err.code`.
+- **Stream lifecycle.** A failed write (`E_STOP_SENDING`, or the new
+  `E_BACKPRESSURE_TIMEOUT` once a write waits longer than
+  `backpressureTimeoutMs`; 0.3.0 had no write deadline) destroys the Node
+  stream and resets its send half, where 0.3.0 left it open with later write
+  callbacks never running. `reset()` takes effect at once instead of queueing
+  behind pending data. When a session ends, bytes a server stream received but
+  the application had not read are discarded and the read fails with
+  `E_SESSION_CLOSED`, as W3C session cleanup does. On the `WebTransport` facade
+  and server streams in W3C form the two halves of a bidirectional stream are
+  independent: a peer reset fails only the readable, a peer stop-sending only
+  the writable, and `abort()` sends RESET_STREAM alone. A Node `Duplex` still
+  ends both halves on `WT_RESET`. Check each half's own result.
+- **Idle timeout ends incoming-stream iteration with a code.** The Node
+  `incomingBidirectionalStreams()` / `incomingUnidirectionalStreams()`
+  iterators end cleanly on an idle timeout (0.3.0 threw a nested
+  `E_INTERNAL`; read the cause from `closed`), and the `WebTransport` facade's
+  incoming-stream readables error with `E_SESSION_IDLE_TIMEOUT` (was
+  `E_INTERNAL`).
+- **Writables and `sendDatagram` take a `BufferSource` by its bytes.** 0.3.0
+  passed chunks through `Buffer.from`, which converted a `Float32Array` or
+  other typed array element by element and accepted a string as UTF-8. The
+  underlying bytes are now sent, and a chunk that is not a `BufferSource`
+  rejects with `TypeError`. Encode strings yourself
+  (`new TextEncoder().encode(s)`).
+- **The `WebTransport` facade follows the W3C spec more closely.** A higher
+  `sendOrder` is sent first (0.3.0: lower first). The constructor throws
+  synchronously for a URL with a fragment, a non-`https` scheme or one that
+  does not parse (0.3.0 rejected `ready` with `E_TLS`). `closed` rejects with
+  the connect error when the connection fails (0.3.0 resolved it with code 0;
+  its documentation said it never rejects). `close()` while connecting
+  rejects `ready` and `closed` with `E_SESSION_CLOSED` (0.3.0 resolved `ready`
+  and left the connection open). Add a `catch` to `closed`.
+- **Native rate limits.** IPv6 peers share one budget per /64 (0.3.0: per
+  address), each per-IP table holds at most 65,536 entries with further peers
+  sharing one overflow bucket, and `handshakesBurst: 0` admits nothing (0.3.0
+  fell back to a cap of 40). Raise the rates if many clients share a /64.
+- **Client pooling keys on every endpoint-shaping option.** With
+  `allowPooling`, connects that differ in idle timeout, keep-alive, QUIC
+  windows, stream caps or QPACK capacity no longer share an endpoint (0.3.0
+  keyed only on address, TLS and congestion settings), so the later caller's
+  settings are no longer silently replaced.
+
+#### Changes between the 1.0.0 release candidates
+
+This subsection is for users of the `1.0.0-rc` canary and nightly builds;
+0.3.x users can skip it, because everything in it that reaches 0.3.x code is
+listed above. Entries say which candidate they compare with: the first group
+is relative to `v1.0.0-rc.5`, the second to the first release candidate
+(rc.1, which has no tag in this repository).
 
 - **A W3C facade wrapping an existing session refuses connect-time options.**
   Up to 1.0.0-rc.5 `new WebTransport(session, options)` and
@@ -258,12 +447,12 @@ what was on the release-candidate branch and is deliberately not public in
   refuses `insecureSkipVerify` as an unknown key). To restore the old
   behavior, drop the pin; to keep the protection, drop `insecureSkipVerify`.
 
-Everything an application written against `1.0.0-rc.1` can observe
-differently. Each entry says how to restore the old behavior where an escape
-hatch exists. Checked against the rc.1 candidate (875dfbfe). The entries from
-"Server stream readables error when the session ends" through "Alert rules"
-were added by the 2026-12 audit fixes and were checked against the code and
-tests on that branch, relative to `v1.0.0-rc.5`.
+Relative to the first release candidate (rc.1): everything an application
+written against it can observe differently. Each entry says how to restore the
+old behavior where an escape hatch exists. The entries from "Server stream
+readables error when the session ends" through "Alert rules" were added by the
+2026-12 audit fixes and were checked against the code and tests on that
+branch, relative to `v1.0.0-rc.5`.
 
 - **Native `server.updateTls()` is a patch, like the `/wasm` server's.** It took
   a full replacement up to 1.0.0-rc.5: `certPem`/`keyPem` were required and an
