@@ -56,7 +56,7 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 		}
 	});
 
-	test("allowPooling / requireUnreliable / congestionControl accepted on live session", async () => {
+	test("connectWasm applies allowPooling / requireUnreliable / congestionControl and the facade reports the session's", async () => {
 		const relay = new InMemoryRelay();
 		const serverAddr = { address: "127.0.0.1", port: 4433 };
 		const clientAddr = { address: "127.0.0.1", port: 5544 };
@@ -82,11 +82,7 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 					congestionControl: "low-latency",
 				},
 			);
-			const wt = new WasmWebTransport(session, {
-				allowPooling: true,
-				requireUnreliable: true,
-				congestionControl: "low-latency",
-			});
+			const wt = new WasmWebTransport(session);
 			expect(WasmWebTransport.supportsReliableOnly).toBe(false);
 			expect(wt.congestionControl).toBe("low-latency");
 			expect(typeof wt.createSendGroup).toBe("function");

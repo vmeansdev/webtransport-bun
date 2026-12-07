@@ -419,6 +419,12 @@ describe("portable createServer", () => {
 		["tls.bogus", { tls: { allowSelfSigned: true, bogus: 1 } }],
 		["limits.maxSessions", { limits: { maxSessions: 10 } }],
 		["wasmOptions.bogus", { wasmOptions: { bogus: 1 } }],
+		// Connect-time options: a wasm server session is already connected.
+		[
+			"wasmOptions.congestionControl",
+			{ wasmOptions: { congestionControl: "throughput" } },
+		],
+		["wasmOptions.allowPooling", { wasmOptions: { allowPooling: true } }],
 	];
 	for (const backend of ["native", "wasm"] as const) {
 		for (const [path, opts] of cases) {

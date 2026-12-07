@@ -213,3 +213,49 @@ export function validateW3CClientOptions(
 		}
 	}
 }
+
+/**
+ * The options a W3C facade wrapping an existing session can apply: both shape
+ * only the facade. Everything else on the connect-time surface shapes the
+ * connection, which already exists.
+ */
+export type W3CWrapOptions = {
+	strictW3CErrors?: boolean;
+	datagramsReadableType?: W3CDatagramsReadableType;
+};
+
+const CONNECT_TIME_OPTION_KEYS = [
+	"serverCertificateHashes",
+	"allowPooling",
+	"requireUnreliable",
+	"congestionControl",
+	"tls",
+	"limits",
+] as const;
+
+/**
+ * Validate the options of `new WebTransport(session, options)` /
+ * `new WasmWebTransport(session, options)`. A connect-time option is refused
+ * with `E_INVALID_ARGUMENT` rather than echoed by a getter while nothing
+ * applies it; unknown keys are ignored, as on the URL constructor.
+ */
+export function validateW3CWrapOptions(opts?: W3CWrapOptions): void {
+	if (!opts) return;
+	const strict = opts.strictW3CErrors;
+	for (const key of CONNECT_TIME_OPTION_KEYS) {
+		if ((opts as Record<string, unknown>)[key] !== undefined) {
+			throw createW3CMappedError(
+				E_INVALID_ARGUMENT,
+				`E_INVALID_ARGUMENT: ${key} cannot apply to an existing session; pass it when connecting`,
+				strict,
+			);
+		}
+	}
+	validateW3CClientOptions(
+		{
+			strictW3CErrors: opts.strictW3CErrors,
+			datagramsReadableType: opts.datagramsReadableType,
+		},
+		strict,
+	);
+}

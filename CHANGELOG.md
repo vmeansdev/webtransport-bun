@@ -16,6 +16,21 @@ what was on the release-candidate branch and is deliberately not public in
 
 ### Changed (breaking from 1.0.0-rc.1)
 
+- **A W3C facade wrapping an existing session refuses connect-time options.**
+  Up to 1.0.0-rc.5 `new WebTransport(session, options)` and
+  `new WasmWebTransport(session, options)` accepted `congestionControl`,
+  `allowPooling`, `requireUnreliable`, `serverCertificateHashes`, `tls` and
+  `limits`, applied none of them, and echoed `congestionControl` from the
+  getter (`"throughput"` on a session connected with the default). They now
+  throw `E_INVALID_ARGUMENT: <option> cannot apply to an existing session; pass
+  it when connecting` on both engines, and the getter reports the congestion
+  control the session was connected with. Only `strictW3CErrors` and
+  `datagramsReadableType` apply to a wrapper, and the wrap overloads are typed
+  that way (`WebTransportWrapOptions`, `WasmWebTransportOptions`); unknown keys
+  are still ignored. `/portable` `wasmOptions` takes only those two as well, so
+  the others there are refused as unknown keys. Pass connect-time options to
+  `connect()` / `connectWasm` instead.
+
 - **The `/wasm` server treats SNI names exactly as the native server does.**
   Up to 1.0.0-rc.5 it compared names ASCII-case-insensitively, kept the last of
   two duplicate entries and stored names as written. Now every name is

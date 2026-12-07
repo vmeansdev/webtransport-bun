@@ -356,7 +356,7 @@ describe("portable createServer", () => {
 				wasmModule: wasm,
 				wasmBind: async () =>
 					relay.endpoint({ address: "127.0.0.1", port: 4731 }),
-				wasmOptions: { congestionControl: "bogus" as "default" },
+				wasmOptions: { datagramsReadableType: "bogus" as "default" },
 				onSession: () => {},
 			}).catch((e: unknown) => e);
 			expect(err).toBeInstanceOf(WebTransportError);

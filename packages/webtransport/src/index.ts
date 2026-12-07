@@ -261,7 +261,9 @@ import {
 	createW3CMappedError as createMappedError,
 	normalizeW3CBrowserName as normalizeToBrowserName,
 	validateW3CClientOptions,
+	validateW3CWrapOptions,
 	type W3CClientOptionSurface,
+	type W3CWrapOptions,
 } from "./w3c-client-options.js";
 
 /** Web IDL BufferSource (ArrayBuffer | ArrayBufferView) for spec alignment */
@@ -1043,6 +1045,15 @@ export type WebTransportClientOptions = {
 	};
 	limits?: Partial<LimitsOptions>;
 };
+
+/**
+ * Options of `new WebTransport(session, options)`: only what applies to a
+ * facade over a session that is already connected. Connect-time options
+ * (`congestionControl`, `allowPooling`, `requireUnreliable`,
+ * `serverCertificateHashes`, `tls`, `limits`) are refused with
+ * `E_INVALID_ARGUMENT`; pass them to {@link connect}.
+ */
+export type WebTransportWrapOptions = W3CWrapOptions;
 
 // ---------------------------------------------------------------------------
 // Client options (Node API)
@@ -3981,7 +3992,7 @@ async function connectNativeClient(
 	});
 
 	const handshakeTimeout = mergedLimits.handshakeTimeoutMs;
-	return connectWithNative(
+	const session = await connectWithNative(
 		native,
 		url,
 		optsJson,
@@ -3989,7 +4000,15 @@ async function connectNativeClient(
 		opts?.strictW3CErrors,
 		mergedLimits.backpressureTimeoutMs,
 	);
+	sessionCongestionControl.set(session, opts?.congestionControl ?? "default");
+	return session;
 }
+
+/** The congestion control each connected session was opened with. */
+const sessionCongestionControl = new WeakMap<
+	ClientSession,
+	"default" | "throughput" | "low-latency"
+>();
 
 /** Client pool metrics (hits, misses, evictions). For tests when allowPooling is used. */
 export function clientPoolMetricsSnapshot(): {
@@ -4434,19 +4453,23 @@ export class WebTransport {
 	#strictW3CErrors = false;
 	readonly #configuredMaxDatagramSize: number;
 
+	constructor(session: ClientSession, options?: WebTransportWrapOptions);
+	// Last, so ConstructorParameters<typeof WebTransport> is the W3C one.
+	constructor(url: string, options?: WebTransportClientOptions);
 	constructor(
 		urlOrSession: string | ClientSession,
-		options?: WebTransportClientOptions,
+		options?: WebTransportClientOptions | WebTransportWrapOptions,
 	) {
-		this.#configuredMaxDatagramSize =
-			options?.limits?.maxDatagramSize ?? DEFAULT_LIMITS.maxDatagramSize;
 		if (typeof urlOrSession === "string") {
-			this.#datagramsReadableType = options?.datagramsReadableType ?? "default";
-			const requestedCongestion = options?.congestionControl ?? "default";
-			this.#congestionControl = requestedCongestion;
-			this.#strictW3CErrors = options?.strictW3CErrors ?? false;
+			const urlOptions = options as WebTransportClientOptions | undefined;
+			this.#configuredMaxDatagramSize =
+				urlOptions?.limits?.maxDatagramSize ?? DEFAULT_LIMITS.maxDatagramSize;
+			this.#datagramsReadableType =
+				urlOptions?.datagramsReadableType ?? "default";
+			this.#congestionControl = urlOptions?.congestionControl ?? "default";
+			this.#strictW3CErrors = urlOptions?.strictW3CErrors ?? false;
 			validateW3CConstructorUrl(urlOrSession, this.#strictW3CErrors);
-			const clientOpts = mapToClientOptions(options);
+			const clientOpts = mapToClientOptions(urlOptions);
 			this.#sessionPromise = connectNativeClient(
 				urlOrSession,
 				clientOpts,
@@ -4529,8 +4552,11 @@ export class WebTransport {
 			// rejection does not surface as an unhandled rejection.
 			this.#closed.catch(() => {});
 		} else {
+			validateW3CWrapOptions(options);
+			this.#configuredMaxDatagramSize = DEFAULT_LIMITS.maxDatagramSize;
 			this.#datagramsReadableType = options?.datagramsReadableType ?? "default";
-			this.#congestionControl = options?.congestionControl ?? "default";
+			this.#congestionControl =
+				sessionCongestionControl.get(urlOrSession) ?? "default";
 			this.#strictW3CErrors = options?.strictW3CErrors ?? false;
 			const s = urlOrSession;
 			this.#sessionPromise = Promise.resolve(s);

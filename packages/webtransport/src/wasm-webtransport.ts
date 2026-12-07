@@ -33,9 +33,11 @@ import type { WebTransportCloseInfo } from "./types.js";
 import {
 	createW3CMappedError,
 	validateW3CClientOptions,
+	validateW3CWrapOptions,
 	type W3CClientOptionSurface,
 	type W3CCongestionControl,
 	type W3CDatagramsReadableType,
+	type W3CWrapOptions,
 	withW3CBrowserName,
 } from "./w3c-client-options.js";
 import {
@@ -60,8 +62,14 @@ export type WebTransportDatagramDuplexStream = {
 	readonly maxDatagramSize: number;
 };
 
-/** Options for {@link WasmWebTransport} — W3C-shaped, validated loudly. */
-export type WasmWebTransportOptions = W3CClientOptionSurface;
+/**
+ * Options for {@link WasmWebTransport}, which wraps a session that is already
+ * connected: only what applies to the facade. Connect-time options
+ * (`congestionControl`, `allowPooling`, `requireUnreliable`,
+ * `serverCertificateHashes`, `tls`, `limits`) are refused with
+ * `E_INVALID_ARGUMENT`; pass them to `connectWasm`.
+ */
+export type WasmWebTransportOptions = W3CWrapOptions;
 
 type StreamOpenOptions = {
 	waitUntilAvailable?: boolean;
@@ -591,8 +599,8 @@ export class WasmWebTransport {
 		 */
 		serverRole = false,
 	) {
-		validateW3CClientOptions(options, options.strictW3CErrors);
-		this.#congestionControl = options.congestionControl ?? "default";
+		validateW3CWrapOptions(options);
+		this.#congestionControl = session.congestionControl ?? "default";
 		this.#strictW3CErrors = options.strictW3CErrors === true;
 		const datagramsReadableType: W3CDatagramsReadableType =
 			options.datagramsReadableType ?? "default";
@@ -772,7 +780,7 @@ export class WasmWebTransport {
 		this.closed.then(this.resolveDraining, this.resolveDraining);
 	}
 
-	/** Effective congestion control mode (preference; wired in Phase 2 to quinn). */
+	/** The congestion control the session's endpoint was created with. */
 	get congestionControl(): W3CCongestionControl {
 		return this.#congestionControl;
 	}
@@ -923,9 +931,12 @@ function createDatagramWritable(
 	});
 }
 
-/** Validate W3C options without constructing a session (parity selector tests). */
+/**
+ * Validate the W3C connect-time option surface without connecting (the
+ * options `connectWasm` takes on top of its own).
+ */
 export function validateWasmWebTransportOptions(
-	options: WasmWebTransportOptions = {},
+	options: W3CClientOptionSurface = {},
 ): void {
 	validateW3CClientOptions(options, options.strictW3CErrors);
 }

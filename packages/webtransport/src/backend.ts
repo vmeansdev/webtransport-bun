@@ -993,6 +993,11 @@ export class WasmSession {
 		return this.mgr.endpoint.connPeer(this.conn) ?? { ip: "0.0.0.0", port: 0 };
 	}
 
+	/** The congestion control this session's endpoint was created with. */
+	get congestionControl(): "default" | "throughput" | "low-latency" {
+		return this.mgr.options.congestionControl ?? "default";
+	}
+
 	/** Quinn connection stats for W3C getStats(). */
 	connectionStats(): WasmConnectionStats {
 		const stats = this.mgr.endpoint.connStats(this.conn, this.sessionId);
@@ -2818,8 +2823,8 @@ export async function connectWasmUnified(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ transport: WebTransportLike; manager: WasmTransportManager }> {
-	// The facade validates these in its constructor, which is too late: by then
-	// the session is established. Check them before anything is dialed.
+	// Check the W3C options before anything is dialed. connectWasm applies the
+	// connect-time ones; the facade takes only what applies to a wrapper.
 	const facadeOptions = {
 		allowPooling: opts.allowPooling,
 		requireUnreliable: opts.requireUnreliable,
@@ -2828,6 +2833,10 @@ export async function connectWasmUnified(
 		datagramsReadableType: opts.datagramsReadableType,
 	};
 	validateW3CClientOptions(facadeOptions, opts.strictW3CErrors);
+	const wrapOptions = {
+		strictW3CErrors: opts.strictW3CErrors,
+		datagramsReadableType: opts.datagramsReadableType,
+	};
 	const { session, manager } = await connectWasm(
 		wasm,
 		udp,
@@ -2839,7 +2848,7 @@ export async function connectWasmUnified(
 	try {
 		return {
 			transport: wasmToWebTransportLike(
-				new WasmWebTransport(session, facadeOptions),
+				new WasmWebTransport(session, wrapOptions),
 			),
 			manager,
 		};

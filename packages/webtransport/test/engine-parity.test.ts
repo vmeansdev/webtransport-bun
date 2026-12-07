@@ -17,6 +17,7 @@ import {
 } from "../src/backend.js";
 import { BunUdpTransport } from "../src/bun-udp.js";
 import {
+	connect as connectNative,
 	createServer as createNativeRootServer,
 	WebTransport,
 	WebTransportError,
@@ -52,6 +53,12 @@ type Rig = {
 	 * a 1 s client idle timeout (the effective QUIC idle timeout of both ends).
 	 */
 	openCuttable(): Promise<{ client: ClientTransport; cut(): void }>;
+	/**
+	 * Connect with `congestionControl: "throughput"` and wrap the session in
+	 * the engine's W3C facade with `options` (`new WebTransport(session, …)` /
+	 * `new WasmWebTransport(session, …)`).
+	 */
+	wrapSession(options: Record<string, unknown>): Promise<ClientTransport>;
 	close(): Promise<void>;
 };
 
@@ -167,6 +174,18 @@ async function startRig(
 				await withTimeout(wt.ready, WAIT_MS, "native client ready");
 				return { client: wt, cut: proxy.cut };
 			},
+			async wrapSession(options) {
+				const session = await withTimeout(
+					connectNative(`https://127.0.0.1:${server.address.port}`, {
+						tls: { insecureSkipVerify: true },
+						congestionControl: "throughput",
+					}),
+					WAIT_MS,
+					"native connect",
+				);
+				clients.push(session);
+				return new WebTransport(session, options as never);
+			},
 			async close() {
 				for (const c of clients) c.close();
 				await withTimeout(server.close(), WAIT_MS, "native server close");
@@ -190,6 +209,10 @@ async function startRig(
 	const connect = async (
 		wrap: (transport: UdpTransport) => UdpTransport,
 		limits?: WasmConnectOptions["limits"],
+		facade: (
+			session: Awaited<ReturnType<typeof connectWasm>>["session"],
+		) => WasmWebTransport = (session) => new WasmWebTransport(session),
+		congestionControl?: WasmConnectOptions["congestionControl"],
 	) => {
 		const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
 		if (!wasmModule) throw new Error("wasm pkg unavailable");
@@ -200,13 +223,13 @@ async function startRig(
 				"localhost",
 				`${addr.address}:${addr.port}`,
 				`${serverAddr.address}:${serverAddr.port}`,
-				{ certHashBase64: server.certHashBase64, limits },
+				{ certHashBase64: server.certHashBase64, limits, congestionControl },
 			),
 			WAIT_MS,
 			"wasm client connect",
 		);
 		clients.push(manager);
-		const client = new WasmWebTransport(wasmSession);
+		const client = facade(wasmSession);
 		await withTimeout(client.ready, WAIT_MS, "wasm client ready");
 		return { client };
 	};
@@ -238,6 +261,15 @@ async function startRig(
 					cut = true;
 				},
 			};
+		},
+		async wrapSession(options) {
+			const { client } = await connect(
+				(transport) => transport,
+				undefined,
+				(session) => new WasmWebTransport(session, options as never),
+				"throughput",
+			);
+			return client;
 		},
 		async close() {
 			for (const c of clients) c.close();
@@ -1063,7 +1095,55 @@ const SESSION_CLOSED = {
 	error: { code: "E_SESSION_CLOSED", source: "session", streamErrorCode: null },
 };
 
+const CONNECT_TIME_OPTIONS: [string, unknown][] = [
+	["congestionControl", "low-latency"],
+	["allowPooling", false],
+	["requireUnreliable", true],
+	[
+		"serverCertificateHashes",
+		[{ algorithm: "sha-256", value: new Uint8Array(32) }],
+	],
+	["tls", { insecureSkipVerify: true }],
+	["limits", { maxDatagramSize: 1000 }],
+];
+
 const cases: ParityCase[] = [
+	{
+		name: "a facade wrapping a session refuses connect-time options and reports the session's own congestion control",
+		run: (engine) =>
+			withRig(engine, {}, async (rig) => {
+				const refused: Record<string, Outcome> = {};
+				for (const [key, value] of CONNECT_TIME_OPTIONS) {
+					refused[key] = await outcome(async () => {
+						await rig.wrapSession({ [key]: value });
+						return "wrapped";
+					});
+				}
+				const wrapped = await rig.wrapSession({
+					strictW3CErrors: false,
+					datagramsReadableType: "bytes",
+					notAnOption: 1,
+				});
+				return {
+					refused,
+					congestionControl: wrapped.congestionControl,
+				};
+			}),
+		expected: {
+			refused: Object.fromEntries(
+				CONNECT_TIME_OPTIONS.map(([key]) => [
+					key,
+					{
+						error: {
+							code: "E_INVALID_ARGUMENT",
+							message: `E_INVALID_ARGUMENT: ${key} cannot apply to an existing session; pass it when connecting`,
+						},
+					},
+				]),
+			),
+			congestionControl: "throughput",
+		},
+	},
 	{
 		name: "LIMIT_RANGES: every limits field accepts and refuses the same values",
 		async run(engine) {
@@ -1439,6 +1519,7 @@ async function nativeAfterWasmPeerReset(side: Side) {
 				session: async () => session,
 				open: async () => client,
 				openCuttable: () => Promise.reject(new Error("unused")),
+				wrapSession: () => Promise.reject(new Error("unused")),
 				close: async () => {},
 			},
 			side,

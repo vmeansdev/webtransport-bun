@@ -106,10 +106,18 @@ Stream-sink options (`openReadSink`) refuse unknown keys, `framing` included,
 with their own code: `E_SINK_BAD_OPTIONS: unknown option "<path>"`.
 
 The W3C-shaped constructors are the exception: `new WebTransport(url,
-options)` and `new WasmWebTransport(session, options)` ignore unknown keys, at
-the top level and inside `tls` and `limits`, as a W3C dictionary does
-(`docs/PARITY_MATRIX.md`). Pass the same options to `connect()` to have them
-checked.
+options)`, `new WebTransport(session, options)` and `new WasmWebTransport(session,
+options)` ignore unknown keys, at the top level and inside `tls` and `limits`,
+as a W3C dictionary does (`docs/PARITY_MATRIX.md`). Pass the same options to
+`connect()` to have them checked.
+
+The two that wrap a session that is already connected take only the options
+that apply to the facade, `strictW3CErrors` and `datagramsReadableType`. A
+connect-time option (`congestionControl`, `allowPooling`, `requireUnreliable`,
+`serverCertificateHashes`, `tls`, `limits`) is refused with
+`E_INVALID_ARGUMENT: <option> cannot apply to an existing session; pass it when
+connecting`, on both engines; pass it to `connect()` / `connectWasm`. The
+wrapper's `congestionControl` reports what the session was connected with.
 
 ### Boolean options
 
@@ -125,7 +133,7 @@ instead of being read as truthy or falsy. This covers, on the root entrypoint,
 `allowPooling`, `requireUnreliable` and `strictW3CErrors` on `connectWasm`,
 `connectWasmUnified` and `createUnifiedClient`, and `createServer`'s
 `tls.allowSelfSigned`; on `/portable`, `createServer`'s `tls.allowSelfSigned`,
-`debug` and `wasmOptions.{strictW3CErrors,allowPooling,requireUnreliable}`.
+`debug` and `wasmOptions.strictW3CErrors`.
 `SinkReader`'s `copy` throws `E_SINK_BAD_OPTIONS: copy must be a boolean`; a
 stream open's `waitUntilAvailable` already threw. The W3C constructors keep
 their own option rules (`docs/PARITY_MATRIX.md`).
@@ -490,7 +498,8 @@ export function connect(url: string, opts?: ClientOptions): Promise<ClientSessio
 export function exportTicketVault(opts?: ClientOptions, serverName?: string): string | null;
 export function importTicketVault(token: string, opts?: ClientOptions): boolean;
 
-/** Wrap a connect() session in the W3C-shaped facade. */
+/** Wrap a connect() session in the W3C-shaped facade (same as
+ * `new WebTransport(session)`; see "Unknown option keys" for its options). */
 export function toWebTransport(session: ClientSession): WebTransport;
 /** Pool counters (hits, misses, evictIdle, evictBroken) for allowPooling. */
 export function clientPoolMetricsSnapshot(): {

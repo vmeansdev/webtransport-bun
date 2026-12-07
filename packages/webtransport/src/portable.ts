@@ -187,8 +187,8 @@ export type PortableCreateServerOptions = {
 	debug?: boolean;
 	/**
 	 * Wasm-only: options for the W3C facade each wasm server session is built
-	 * on (`strictW3CErrors`, `datagramsReadableType`, `congestionControl`).
-	 * Validated when the server starts; ignored on the native backend.
+	 * on (`strictW3CErrors`, `datagramsReadableType`). Validated when the
+	 * server starts; ignored on the native backend.
 	 */
 	wasmOptions?: WasmWebTransportOptions;
 	/**
@@ -229,11 +229,7 @@ const PORTABLE_LIMITS_KEYS = optionKeys<PortableLimits>()([
 ]);
 const WASM_FACADE_OPTION_KEYS = optionKeys<WasmWebTransportOptions>()([
 	"strictW3CErrors",
-	"allowPooling",
-	"requireUnreliable",
-	"congestionControl",
 	"datagramsReadableType",
-	"serverCertificateHashes",
 ]);
 
 /**
@@ -288,14 +284,6 @@ export async function createServer(
 		opts.wasmOptions?.strictW3CErrors,
 		"wasmOptions.strictW3CErrors",
 	);
-	assertBooleanOption(
-		opts.wasmOptions?.allowPooling,
-		"wasmOptions.allowPooling",
-	);
-	assertBooleanOption(
-		opts.wasmOptions?.requireUnreliable,
-		"wasmOptions.requireUnreliable",
-	);
 	const backend = opts.backend ?? selectBackend();
 	// One default for both backends; the root native createServer keeps 0.0.0.0.
 	const resolved = { ...opts, host: opts.host ?? "127.0.0.1" };
@@ -312,7 +300,7 @@ async function createWasmPortableServer(
 ): Promise<PortableServer> {
 	const [
 		{ createServer: createWasmServer },
-		{ validateW3CClientOptions },
+		{ validateW3CWrapOptions },
 		{ toWasmServerSession },
 	] = await Promise.all([
 		import("./wasm-create-server.js"),
@@ -321,7 +309,7 @@ async function createWasmPortableServer(
 	]);
 	const { wasmOptions } = opts;
 	// Fail at startup, not on the first stream a session opens.
-	validateW3CClientOptions(wasmOptions);
+	validateW3CWrapOptions(wasmOptions);
 	const server = await createWasmServer({
 		host: opts.host,
 		port: opts.port,

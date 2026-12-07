@@ -272,8 +272,6 @@ describe("portable createServer booleans", () => {
 			"tls.allowSelfSigned",
 			"debug",
 			"wasmOptions.strictW3CErrors",
-			"wasmOptions.allowPooling",
-			"wasmOptions.requireUnreliable",
 		]) {
 			test(`${backend} refuses a non-boolean ${path}`, async () => {
 				const base = {
