@@ -112,11 +112,25 @@ const WASM_LIMITS_OPTION_KEYS = optionKeys<WasmLimitsOptions>()([
 const WASM_RATE_LIMIT_OPTION_KEYS = optionKeys<WasmRateLimitOptions>()([
 	"handshakesPerSec",
 	"handshakesBurst",
+	"streamsPerSec",
+	"streamsBurst",
+	"datagramsPerSec",
+	"datagramsBurst",
 	"streamOpensPerSec",
 	"streamOpensBurst",
 	"datagramsIngressPerSec",
 	"datagramsIngressBurst",
 ]);
+type WasmRateLimitName = keyof typeof DEFAULT_WASM_RATE_LIMITS;
+/** Each wasm rate-limit name with the native (canonical) name it aliases. */
+const NATIVE_RATE_LIMIT_NAMES: Partial<
+	Record<WasmRateLimitName, keyof WasmRateLimitOptions>
+> = {
+	streamOpensPerSec: "streamsPerSec",
+	streamOpensBurst: "streamsBurst",
+	datagramsIngressPerSec: "datagramsPerSec",
+	datagramsIngressBurst: "datagramsBurst",
+};
 
 export const DEFAULT_WASM_LIMITS = {
 	maxSessions: 2000,
@@ -202,7 +216,7 @@ export const WASM_ENDPOINT_OPTION_KEYS = optionKeys<WasmEndpointOptions>()([
 
 export type WasmNormalizedEndpointOptions = {
 	limits: Required<WasmLimitsOptions>;
-	rateLimits: Required<WasmRateLimitOptions>;
+	rateLimits: WasmNormalizedRateLimits;
 	/** Present only when the caller set {@link WasmEndpointOptions.wtMaxSessions}. */
 	wtMaxSessions?: number;
 	/** Present only when the caller set {@link WasmEndpointOptions.enable0Rtt}. */
@@ -420,54 +434,48 @@ function normalizeEndpointOptions(
 		);
 	}
 
+	const rateLimit = (name: WasmRateLimitName) => {
+		const given = options.rateLimits;
+		const nativeName = NATIVE_RATE_LIMIT_NAMES[name];
+		const own = given?.[name];
+		const alias = nativeName === undefined ? undefined : given?.[nativeName];
+		if (own !== undefined && alias !== undefined) {
+			throw invalidOption(
+				`rateLimits.${name} and rateLimits.${nativeName} name the same limit; pass one`,
+			);
+		}
+		const label = `rateLimits.${alias === undefined ? name : nativeName}`;
+		return {
+			label,
+			value: normalizePositiveInteger(
+				label,
+				own ?? alias ?? DEFAULT_WASM_RATE_LIMITS[name],
+			),
+		};
+	};
+	const handshakesPerSec = rateLimit("handshakesPerSec");
+	const handshakesBurst = rateLimit("handshakesBurst");
+	const streamOpensPerSec = rateLimit("streamOpensPerSec");
+	const streamOpensBurst = rateLimit("streamOpensBurst");
+	const datagramsIngressPerSec = rateLimit("datagramsIngressPerSec");
+	const datagramsIngressBurst = rateLimit("datagramsIngressBurst");
+	for (const [rate, burst] of [
+		[handshakesPerSec, handshakesBurst],
+		[streamOpensPerSec, streamOpensBurst],
+		[datagramsIngressPerSec, datagramsIngressBurst],
+	] as const) {
+		if (burst.value < rate.value) {
+			throw invalidOption(`${burst.label} must be >= ${rate.label}`);
+		}
+	}
 	const rateLimits = {
-		handshakesPerSec: normalizePositiveInteger(
-			"rateLimits.handshakesPerSec",
-			options.rateLimits?.handshakesPerSec ??
-				DEFAULT_WASM_RATE_LIMITS.handshakesPerSec,
-		),
-		handshakesBurst: normalizePositiveInteger(
-			"rateLimits.handshakesBurst",
-			options.rateLimits?.handshakesBurst ??
-				DEFAULT_WASM_RATE_LIMITS.handshakesBurst,
-		),
-		streamOpensPerSec: normalizePositiveInteger(
-			"rateLimits.streamOpensPerSec",
-			options.rateLimits?.streamOpensPerSec ??
-				DEFAULT_WASM_RATE_LIMITS.streamOpensPerSec,
-		),
-		streamOpensBurst: normalizePositiveInteger(
-			"rateLimits.streamOpensBurst",
-			options.rateLimits?.streamOpensBurst ??
-				DEFAULT_WASM_RATE_LIMITS.streamOpensBurst,
-		),
-		datagramsIngressPerSec: normalizePositiveInteger(
-			"rateLimits.datagramsIngressPerSec",
-			options.rateLimits?.datagramsIngressPerSec ??
-				DEFAULT_WASM_RATE_LIMITS.datagramsIngressPerSec,
-		),
-		datagramsIngressBurst: normalizePositiveInteger(
-			"rateLimits.datagramsIngressBurst",
-			options.rateLimits?.datagramsIngressBurst ??
-				DEFAULT_WASM_RATE_LIMITS.datagramsIngressBurst,
-		),
-	} as const;
-
-	if (rateLimits.handshakesBurst < rateLimits.handshakesPerSec) {
-		throw invalidOption(
-			"rateLimits.handshakesBurst must be >= rateLimits.handshakesPerSec",
-		);
-	}
-	if (rateLimits.streamOpensBurst < rateLimits.streamOpensPerSec) {
-		throw invalidOption(
-			"rateLimits.streamOpensBurst must be >= rateLimits.streamOpensPerSec",
-		);
-	}
-	if (rateLimits.datagramsIngressBurst < rateLimits.datagramsIngressPerSec) {
-		throw invalidOption(
-			"rateLimits.datagramsIngressBurst must be >= rateLimits.datagramsIngressPerSec",
-		);
-	}
+		handshakesPerSec: handshakesPerSec.value,
+		handshakesBurst: handshakesBurst.value,
+		streamOpensPerSec: streamOpensPerSec.value,
+		streamOpensBurst: streamOpensBurst.value,
+		datagramsIngressPerSec: datagramsIngressPerSec.value,
+		datagramsIngressBurst: datagramsIngressBurst.value,
+	};
 
 	let wtMaxSessions: number | undefined;
 	if (options.wtMaxSessions !== undefined) {

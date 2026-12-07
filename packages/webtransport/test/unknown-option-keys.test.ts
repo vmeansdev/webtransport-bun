@@ -238,8 +238,11 @@ describe("wasm endpoint options", () => {
 	const cases: Array<[string, Record<string, unknown>]> = [
 		["bogus", { bogus: 1 }],
 		["limits.maxSesions", { limits: { maxSesions: 10 } }],
-		// Native rate-limit names are not wasm's.
-		["rateLimits.streamsPerSec", { rateLimits: { streamsPerSec: 10 } }],
+		// The native-only per-prefix handshake burst has no wasm counterpart.
+		[
+			"rateLimits.handshakesBurstPerPrefix",
+			{ rateLimits: { handshakesBurstPerPrefix: 10 } },
+		],
 		["streamReceiveWindow", { streamReceiveWindow: 1 }],
 	];
 	for (const [path, opts] of cases) {

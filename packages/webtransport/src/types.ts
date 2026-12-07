@@ -109,13 +109,30 @@ export type RateLimitOptions = {
 	datagramsBurst: number;
 };
 
-/** Wasm-specific rate limit controls aligned to the wasm endpoint interface. */
+/**
+ * Wasm rate limit controls. The native names ({@link RateLimitOptions}) are
+ * canonical; the wasm engine's own names are accepted as their aliases, so one
+ * object configures either engine. Naming one limit both ways throws
+ * `E_INVALID_ARGUMENT`.
+ */
 export type WasmRateLimitOptions = {
 	handshakesPerSec?: number;
 	handshakesBurst?: number;
+	/** Canonical name of {@link streamOpensPerSec}. */
+	streamsPerSec?: number;
+	/** Canonical name of {@link streamOpensBurst}. */
+	streamsBurst?: number;
+	/** Canonical name of {@link datagramsIngressPerSec}. */
+	datagramsPerSec?: number;
+	/** Canonical name of {@link datagramsIngressBurst}. */
+	datagramsBurst?: number;
+	/** Wasm alias of {@link streamsPerSec}. */
 	streamOpensPerSec?: number;
+	/** Wasm alias of {@link streamsBurst}. */
 	streamOpensBurst?: number;
+	/** Wasm alias of {@link datagramsPerSec}. */
 	datagramsIngressPerSec?: number;
+	/** Wasm alias of {@link datagramsBurst}. */
 	datagramsIngressBurst?: number;
 };
 

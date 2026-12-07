@@ -98,8 +98,9 @@ of `updateTls()` (and its `sni`/`sniUpsert` entries), `updateCert()`,
 `connectWasm`, `connectWasmUnified`, `createUnifiedClient`, `createServer` /
 `createIwaServer` (including `tls` and `tls.sni[]`), their `limits` and
 `rateLimits`, and the wasm server's TLS update methods. The wasm `rateLimits`
-names are `streamOpens*` and `datagramsIngress*`; the native names
-(`streamsPerSec`, ...) are unknown there. On `/portable` it covers
+accept the native names and their wasm aliases (see "Rate limits on `/wasm`"
+below); the native-only `handshakesBurstPerPrefix` is unknown there. On
+`/portable` it covers
 `createServer` options, `tls`, `limits` and `wasmOptions`, on both backends.
 Stream-sink options (`openReadSink`) refuse unknown keys, `framing` included,
 with their own code: `E_SINK_BAD_OPTIONS: unknown option "<path>"`.
@@ -376,6 +377,20 @@ accepted ranges identical rather than preventing a hang.
 are finite numbers `>= 0` and may be fractional; bursts (`handshakesBurst`,
 `handshakesBurstPerPrefix`, `streamsBurst`, `datagramsBurst`) are integers
 `>= 0`. The wasm backend validates its own limits (`backend.ts`).
+
+#### Rate limits on `/wasm`
+
+The native names are canonical. The wasm `rateLimits` take `handshakesPerSec`,
+`handshakesBurst`, `streamsPerSec`, `streamsBurst`, `datagramsPerSec` and
+`datagramsBurst`, and accept the wasm engine's own names as aliases:
+`streamOpensPerSec` for `streamsPerSec`, `streamOpensBurst` for
+`streamsBurst`, `datagramsIngressPerSec` for `datagramsPerSec` and
+`datagramsIngressBurst` for `datagramsBurst`. Either spelling is validated the
+same way (positive integers, burst `>=` rate, errors naming the spelling given)
+and sets the same limit. Naming one limit both ways in one object throws
+`E_INVALID_ARGUMENT: rateLimits.<wasm name> and rateLimits.<native name> name
+the same limit; pass one`; a key set to `undefined` counts as absent.
+`handshakesBurstPerPrefix` is native-only.
 
 ### Server TLS / SNI semantics
 

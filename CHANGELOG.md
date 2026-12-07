@@ -45,8 +45,10 @@ what was on the release-candidate branch and is deliberately not public in
   "<path>"` naming the key, nested objects included (`tls`, `tls.sni[]`,
   `limits`, `rateLimits`, `egressPacer`, `quicLb`, `reusePortSteering`,
   `wasmOptions`, and the TLS update methods' arguments); stream-sink options
-  throw `E_SINK_BAD_OPTIONS` the same way. Native `rateLimits` names passed to
-  `/wasm` (`streamsPerSec`, ...) are now refused too. `new WebTransport()` and
+  throw `E_SINK_BAD_OPTIONS` the same way. The native-only
+  `rateLimits.handshakesBurstPerPrefix` passed to `/wasm` is refused too (the
+  other native `rateLimits` names are aliases there, see Added).
+  `new WebTransport()` and
   `new WasmWebTransport()` still ignore unknown keys, as W3C dictionaries do.
   To restore the old behavior, remove or correct the keys the error names.
 - **Boolean options must be booleans.** Up to 1.0.0-rc.5 a non-boolean flag
@@ -360,6 +362,14 @@ tests on that branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **Native `rateLimits` names on `/wasm`.** The wasm `rateLimits` accept
+  `streamsPerSec`, `streamsBurst`, `datagramsPerSec` and `datagramsBurst`, the
+  native (canonical) names, as aliases of `streamOpensPerSec`,
+  `streamOpensBurst`, `datagramsIngressPerSec` and `datagramsIngressBurst`, with
+  the same validation and effect, so one `rateLimits` object configures either
+  engine. Naming one limit both ways in the same object throws
+  `E_INVALID_ARGUMENT: rateLimits.<wasm name> and rateLimits.<native name>
+  name the same limit; pass one`. The wasm names keep working.
 - **`streamsAbandoned` (native).** Server and client sessions count streams
   whose slot was released only by garbage collection, because the application
   never read them to the end, stopped them or destroyed them. The server sums
