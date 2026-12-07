@@ -214,42 +214,29 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			);
 		});
 
-		test("serverCertificateHashes: invalid algorithm and wrong digest size throw (native pinning path)", () => {
-			// The wasm facade pins the server cert by live hash through the relay and
-			// never consumes serverCertificateHashes entries, so it has no
-			// algorithm/digest-length validation to assert against.
-			if (isWasmParityBackend()) {
-				expect(wasmParityReady()).toBe(true);
-				return;
-			}
-			expect(
-				() =>
-					new WebTransport(harness.url, {
-						serverCertificateHashes: [
-							{ algorithm: "sha-384" as "sha-256", value: new Uint8Array(32) },
-						],
-					}),
+		test("serverCertificateHashes: invalid algorithm and wrong digest size throw", () => {
+			// `tls: {}` drops the native harness's insecureSkipVerify; wasm pins
+			// with these entries through connectWasm.
+			expect(() =>
+				harness.construct({
+					tls: {},
+					serverCertificateHashes: [
+						{ algorithm: "sha-384" as "sha-256", value: new Uint8Array(32) },
+					],
+				}),
 			).toThrow(/only supports algorithm "sha-256"/);
 			// A SHA-256 digest is exactly 32 bytes. Previously an empty value passed
 			// validation.
-			expect(
-				() =>
-					new WebTransport(harness.url, {
-						tls: { insecureSkipVerify: true },
+			for (const size of [0, 16]) {
+				expect(() =>
+					harness.construct({
+						tls: {},
 						serverCertificateHashes: [
-							{ algorithm: "sha-256", value: new Uint8Array(0) },
+							{ algorithm: "sha-256", value: new Uint8Array(size) },
 						],
 					}),
-			).toThrow(/must be exactly 32 bytes/);
-			expect(
-				() =>
-					new WebTransport(harness.url, {
-						tls: { insecureSkipVerify: true },
-						serverCertificateHashes: [
-							{ algorithm: "sha-256", value: new Uint8Array(16) },
-						],
-					}),
-			).toThrow(/must be exactly 32 bytes/);
+				).toThrow(/must be exactly 32 bytes/);
+			}
 		});
 
 		test("closed rejects (not resolves) when the connection fails to establish", async () => {

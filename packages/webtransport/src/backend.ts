@@ -63,7 +63,9 @@ import { assertBooleanOption, assertKnownKeys, optionKeys } from "./options.js";
 import type { WebTransportLike, WtCloseInfo } from "./shared.js";
 import {
 	createW3CMappedError,
+	validateServerCertificateHashEntries,
 	validateW3CClientOptions,
+	type W3CClientOptionSurface,
 	withW3CBrowserName,
 } from "./w3c-client-options.js";
 import {
@@ -2543,10 +2545,23 @@ export interface WasmConnectOptions {
 	 * Process-local opaque vault blobs only; durable IndexedDB is out of scope.
 	 */
 	ticketStore?: TicketStoreHost;
-	/** W3C facade options applied when wrapping the session as WasmWebTransport. */
+	/**
+	 * W3C connect-time options, validated with the same checks as the native
+	 * URL constructor and applied to this connection: `allowPooling` and
+	 * `requireUnreliable` select the pooled endpoint, `congestionControl`
+	 * configures it.
+	 */
 	allowPooling?: boolean;
 	requireUnreliable?: boolean;
 	congestionControl?: WebTransportCongestionControl;
+	/**
+	 * W3C form of {@link certHashBase64}: the SHA-256 digests to pin, as
+	 * `serverCertificateHashes(cert)` returns them. Mutually exclusive with
+	 * `certHashBase64` and `caPem`, and with `allowPooling`
+	 * (`NotSupportedError`, as in W3C).
+	 */
+	serverCertificateHashes?: W3CClientOptionSurface["serverCertificateHashes"];
+	/** Options of the facade that wraps the session (`connectWasmUnified`). */
 	strictW3CErrors?: boolean;
 	datagramsReadableType?: "bytes" | "default";
 }
@@ -2566,9 +2581,77 @@ const WASM_CONNECT_OPTION_KEYS = optionKeys<WasmConnectOptions>()([
 	"allowPooling",
 	"requireUnreliable",
 	"congestionControl",
+	"serverCertificateHashes",
 	"strictW3CErrors",
 	"datagramsReadableType",
 ]);
+
+function bytesToBase64(bytes: Uint8Array): string {
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return btoa(binary);
+}
+
+/**
+ * Every check {@link connectWasm} makes before it dials, synchronously: the
+ * endpoint options, the W3C connect-time options (with the native URL
+ * constructor's messages and browser names), and the trust options. Returns
+ * the normalized endpoint options and the pin to apply.
+ *
+ * @internal
+ */
+export function validateWasmConnectOptions(opts: WasmConnectOptions): {
+	normalized: WasmNormalizedEndpointOptions;
+	certHashBase64: string | undefined;
+} {
+	const normalized = normalizeEndpointOptions(opts, WASM_CONNECT_OPTION_KEYS);
+	assertBooleanOption(opts.strictW3CErrors, "strictW3CErrors");
+	const strict = opts.strictW3CErrors;
+	validateW3CClientOptions(
+		{
+			allowPooling: opts.allowPooling,
+			requireUnreliable: opts.requireUnreliable,
+			congestionControl: opts.congestionControl,
+			datagramsReadableType: opts.datagramsReadableType,
+			serverCertificateHashes: opts.serverCertificateHashes,
+		},
+		strict,
+	);
+	let certHashBase64 = opts.certHashBase64;
+	if (opts.serverCertificateHashes !== undefined) {
+		validateServerCertificateHashEntries(opts.serverCertificateHashes, strict);
+		if (opts.certHashBase64 !== undefined || opts.caPem !== undefined) {
+			throw createW3CMappedError(
+				E_INVALID_ARGUMENT as ErrorCode,
+				`E_INVALID_ARGUMENT: serverCertificateHashes and ${opts.certHashBase64 !== undefined ? "certHashBase64" : "caPem"} are mutually exclusive`,
+				strict,
+			);
+		}
+		certHashBase64 = opts.serverCertificateHashes
+			.map((entry) => bytesToBase64(toUint8Array(entry.value)))
+			.join(",");
+	}
+	const allowPooling = opts.allowPooling === true;
+	if (allowPooling && certHashBase64) {
+		throw new WebTransportError(
+			E_UNSUPPORTED_ARGUMENT as ErrorCode,
+			"E_UNSUPPORTED_ARGUMENT: serverCertificateHashes cannot be used with allowPooling=true",
+		);
+	}
+	if (allowPooling && normalized.enable0Rtt === true) {
+		throw new WebTransportError(
+			E_UNSUPPORTED_ARGUMENT as ErrorCode,
+			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
+		);
+	}
+	if (certHashBase64 && opts.caPem) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: certHashBase64 and caPem are mutually exclusive",
+		);
+	}
+	return { normalized, certHashBase64 };
+}
 
 /**
  * Grace beyond the configured handshake deadline before the host gives up on
@@ -2648,29 +2731,8 @@ export async function connectWasm(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ session: WasmSession; manager: WasmTransportManager }> {
-	const normalized = normalizeEndpointOptions(opts, WASM_CONNECT_OPTION_KEYS);
-	assertBooleanOption(opts.allowPooling, "allowPooling");
-	assertBooleanOption(opts.requireUnreliable, "requireUnreliable");
-	assertBooleanOption(opts.strictW3CErrors, "strictW3CErrors");
+	const { normalized, certHashBase64 } = validateWasmConnectOptions(opts);
 	const allowPooling = opts.allowPooling === true;
-	if (allowPooling && opts.certHashBase64) {
-		throw new WebTransportError(
-			E_UNSUPPORTED_ARGUMENT as ErrorCode,
-			"E_UNSUPPORTED_ARGUMENT: serverCertificateHashes cannot be used with allowPooling=true",
-		);
-	}
-	if (allowPooling && normalized.enable0Rtt === true) {
-		throw new WebTransportError(
-			E_UNSUPPORTED_ARGUMENT as ErrorCode,
-			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
-		);
-	}
-	if (opts.certHashBase64 && opts.caPem) {
-		throw new WebTransportError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: certHashBase64 and caPem are mutually exclusive",
-		);
-	}
 
 	const createManager = (): WasmTransportManager => {
 		try {
@@ -2682,7 +2744,7 @@ export async function connectWasm(
 				peerAddr,
 				null,
 				normalized,
-				opts.certHashBase64,
+				certHashBase64,
 				opts.ticketStore ?? null,
 				opts.caPem,
 			);
@@ -2724,8 +2786,8 @@ export async function connectWasm(
 			serverName: host,
 			requireUnreliable: opts.requireUnreliable,
 			congestionControl: opts.congestionControl,
-			tlsFingerprint: opts.certHashBase64
-				? `cert:${opts.certHashBase64}`
+			tlsFingerprint: certHashBase64
+				? `cert:${certHashBase64}`
 				: caFingerprint
 					? `ca:${caFingerprint}`
 					: "accept-any",
@@ -2961,16 +3023,8 @@ export async function connectWasmUnified(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ transport: WebTransportLike; manager: WasmTransportManager }> {
-	// Check the W3C options before anything is dialed. connectWasm applies the
+	// connectWasm checks every option before it dials and applies the
 	// connect-time ones; the facade takes only what applies to a wrapper.
-	const facadeOptions = {
-		allowPooling: opts.allowPooling,
-		requireUnreliable: opts.requireUnreliable,
-		congestionControl: opts.congestionControl,
-		strictW3CErrors: opts.strictW3CErrors,
-		datagramsReadableType: opts.datagramsReadableType,
-	};
-	validateW3CClientOptions(facadeOptions, opts.strictW3CErrors);
 	const wrapOptions = {
 		strictW3CErrors: opts.strictW3CErrors,
 		datagramsReadableType: opts.datagramsReadableType,

@@ -251,7 +251,14 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   that way (`WebTransportWrapOptions`, `WasmWebTransportOptions`); unknown keys
   are still ignored. `/portable` `wasmOptions` takes only those two as well, so
   the others there are refused as unknown keys. Pass connect-time options to
-  `connect()` / `connectWasm` instead.
+  `connect()` / `connectWasm` instead. `connectWasm` (and so
+  `connectWasmUnified` and `createUnifiedClient`) now checks them before it
+  dials with the native URL constructor's validator, messages and browser names
+  (an invalid `congestionControl` used to reach the endpoint unchecked), and
+  takes the W3C `serverCertificateHashes` array as well as `certHashBase64`:
+  it pins exactly those digests, is refused beside `certHashBase64`, `caPem`
+  or `allowPooling` (`NotSupportedError`, as in W3C), and checks each entry
+  as native does (`sha-256`, 32 bytes).
 
 - **The `/wasm` server treats SNI names exactly as the native server does.**
   Up to 1.0.0-rc.5 it compared names ASCII-case-insensitively, kept the last of

@@ -323,6 +323,7 @@ import type { MetricsSnapshot, SessionMetricsSnapshot, WasmNormalizedRateLimits,
 export type { MetricsSnapshot, SessionMetricsSnapshot } from "./types.js";
 export type { WasmRateLimitOptions } from "./types.js";
 import type { WebTransportLike, WtCloseInfo } from "./shared.js";
+import { type W3CClientOptionSurface } from "./w3c-client-options.js";
 import { __resetWasmClientPoolForTests, wasmClientPoolMetricsSnapshot } from "./wasm-endpoint-pool.js";
 import type { UdpTransport } from "./wasm-relay.js";
 export { WasmWebTransport } from "./wasm-webtransport.js";
@@ -596,6 +597,7 @@ export interface WasmConnectOptions {
     allowPooling?: boolean;
     requireUnreliable?: boolean;
     congestionControl?: WebTransportCongestionControl;
+    serverCertificateHashes?: W3CClientOptionSurface["serverCertificateHashes"];
     strictW3CErrors?: boolean;
     datagramsReadableType?: "bytes" | "default";
 }

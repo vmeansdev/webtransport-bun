@@ -264,6 +264,7 @@ import type {
 import {
 	createW3CMappedError as createMappedError,
 	normalizeW3CBrowserName as normalizeToBrowserName,
+	validateServerCertificateHashEntries,
 	validateW3CClientOptions,
 	validateW3CWrapOptions,
 	type W3CClientOptionSurface,
@@ -3983,45 +3984,6 @@ export function releaseNativeMemory(): boolean {
 // ---------------------------------------------------------------------------
 // Browser-style WebTransport facade (Phase P1)
 // ---------------------------------------------------------------------------
-
-/**
- * The entries of a `serverCertificateHashes` array the shared W3C validator has
- * already accepted as a non-empty array: only the native pin path reads them.
- */
-function validateServerCertificateHashEntries(
-	arr: ReadonlyArray<{ algorithm: string; value: unknown }>,
-	strictW3CErrors?: boolean,
-): void {
-	for (const entry of arr) {
-		if (entry.algorithm !== "sha-256") {
-			throw createMappedError(
-				E_UNSUPPORTED_ARGUMENT as ErrorCode,
-				`E_UNSUPPORTED_ARGUMENT: serverCertificateHashes only supports algorithm "sha-256", got "${entry.algorithm}"`,
-				strictW3CErrors,
-			);
-		}
-		if (
-			!(entry.value instanceof ArrayBuffer) &&
-			!ArrayBuffer.isView(entry.value)
-		) {
-			throw createMappedError(
-				E_INVALID_ARGUMENT as ErrorCode,
-				"E_INVALID_ARGUMENT: serverCertificateHashes entry value must be BufferSource",
-				strictW3CErrors,
-			);
-		}
-		// A SHA-256 digest is exactly 32 bytes. The previous check inspected
-		// `entry` (the wrapper) for a `byteLength` it never has, so empty or
-		// malformed hashes passed straight through to the native pin path.
-		if (entry.value.byteLength !== 32) {
-			throw createMappedError(
-				E_INVALID_ARGUMENT as ErrorCode,
-				`E_INVALID_ARGUMENT: serverCertificateHashes sha-256 value must be exactly 32 bytes, got ${entry.value.byteLength}`,
-				strictW3CErrors,
-			);
-		}
-	}
-}
 
 function bufferSourceToUint8(value: BufferSource): Uint8Array {
 	if (value instanceof ArrayBuffer) return new Uint8Array(value);

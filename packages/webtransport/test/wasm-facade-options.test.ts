@@ -8,13 +8,16 @@ import {
 	connectWasm,
 	createWasmServer,
 	normalizeWasmEndpointOptions,
+	serveOverUdp,
 	WasmWebTransport,
 } from "../src/backend.js";
 import {
 	E_INVALID_ARGUMENT,
+	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "../src/errors.js";
+import { serverCertificateHashes } from "../src/wasm-cert.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
 import { validateWasmWebTransportOptions } from "../src/wasm-webtransport.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
@@ -106,5 +109,110 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 			expect((e as WebTransportError).name).toBe("TypeError");
 			expect((e as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
 		}
+	});
+
+	describe("connectWasm takes the W3C connect-time options", () => {
+		const dial = (
+			relay: InMemoryRelay,
+			serverPort: number,
+			clientPort: number,
+			opts: Parameters<typeof connectWasm>[5],
+		) =>
+			connectWasm(
+				wasm,
+				relay.endpoint({ address: "127.0.0.1", port: clientPort }),
+				"localhost",
+				`127.0.0.1:${clientPort}`,
+				`127.0.0.1:${serverPort}`,
+				opts,
+			);
+
+		async function pinnedServer(relay: InMemoryRelay, port: number) {
+			return serveOverUdp(
+				wasm,
+				(localAddress, localPort) =>
+					Promise.resolve(
+						relay.endpoint({ address: localAddress, port: localPort }),
+					),
+				{ localAddress: "127.0.0.1", localPort: port, onSession: () => {} },
+			);
+		}
+
+		test("serverCertificateHashes pins the server: the live hash connects, another is E_TLS", async () => {
+			const relay = new InMemoryRelay();
+			const { manager: server, certHashBase64 } = await pinnedServer(
+				relay,
+				4471,
+			);
+			try {
+				const { session, manager } = await dial(relay, 4471, 5571, {
+					serverCertificateHashes: serverCertificateHashes({
+						hashBase64: certHashBase64,
+					}),
+				});
+				session.close();
+				manager.close();
+				await expect(
+					dial(relay, 4471, 5572, {
+						limits: { handshakeTimeoutMs: 1000 },
+						serverCertificateHashes: [
+							{ algorithm: "sha-256", value: new Uint8Array(32) },
+						],
+					}),
+				).rejects.toMatchObject({ code: E_TLS });
+			} finally {
+				server.close();
+			}
+		});
+
+		test("connect-time options are refused before anything is dialed, with the native messages", async () => {
+			const relay = new InMemoryRelay();
+			const pin = [
+				{ algorithm: "sha-256" as const, value: new Uint8Array(32) },
+			];
+			const cases: Array<[Parameters<typeof connectWasm>[5], RegExp, string]> =
+				[
+					[
+						{ congestionControl: "invalid" as "default" },
+						/congestionControl must be/,
+						"TypeError",
+					],
+					[
+						{ allowPooling: true, serverCertificateHashes: pin },
+						/cannot be used with allowPooling=true/,
+						"NotSupportedError",
+					],
+					[
+						{ serverCertificateHashes: [] },
+						/must be a non-empty array/,
+						"TypeError",
+					],
+					[
+						{
+							serverCertificateHashes: [
+								{ algorithm: "sha-256", value: new Uint8Array(31) },
+							],
+						},
+						/exactly 32 bytes, got 31/,
+						"TypeError",
+					],
+					[
+						{ serverCertificateHashes: pin, certHashBase64: "AAAA" },
+						/serverCertificateHashes and certHashBase64 are mutually exclusive/,
+						"TypeError",
+					],
+					[
+						{ serverCertificateHashes: pin, caPem: "pem" },
+						/serverCertificateHashes and caPem are mutually exclusive/,
+						"TypeError",
+					],
+				];
+			for (const [opts, message, strictName] of cases) {
+				await expect(dial(relay, 4472, 5573, opts)).rejects.toThrow(message);
+				await expect(
+					dial(relay, 4472, 5573, { ...opts, strictW3CErrors: true }),
+				).rejects.toMatchObject({ name: strictName });
+			}
+		});
 	});
 });
