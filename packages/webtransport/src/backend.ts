@@ -541,6 +541,26 @@ export function isWasmRuntime(): boolean {
 
 export type BackendKind = "native" | "wasm";
 
+/**
+ * W3C `WebTransportConnectionStats` as the wasm engine reports it. quinn-proto
+ * counts no expired or lost datagrams, so those members are never present;
+ * `droppedIncoming` counts every inbound datagram of the session that was
+ * dropped before the application read it (over the ingress rate, over the
+ * queued-byte budget, or pushed out of the facade's datagram queue).
+ */
+export type WasmConnectionStats = {
+	bytesSent: number;
+	bytesReceived: number;
+	packetsSent: number;
+	packetsReceived: number;
+	datagrams: {
+		droppedIncoming: number;
+		expiredIncoming?: number;
+		expiredOutgoing?: number;
+		lostOutgoing?: number;
+	};
+};
+
 export function selectBackend(): BackendKind {
 	return isWasmRuntime() ? "wasm" : "native";
 }
@@ -924,6 +944,8 @@ export class WasmSession {
 	private incomingQueue: WasmStream[] = [];
 	private datagramsInCount = 0;
 	private datagramsOutCount = 0;
+	/** Inbound datagrams dropped above the endpoint, for getStats(). */
+	private datagramsDroppedCount = 0;
 
 	constructor(
 		private mgr: WasmTransportManager,
@@ -972,39 +994,18 @@ export class WasmSession {
 	}
 
 	/** Quinn connection stats for W3C getStats(). */
-	connectionStats(): {
-		bytesSent: number;
-		bytesReceived: number;
-		packetsSent: number;
-		packetsReceived: number;
-		datagrams: {
-			droppedIncoming: number;
-			expiredIncoming: number;
-			expiredOutgoing: number;
-			lostOutgoing: number;
-		};
-	} {
-		const stats = this.mgr.endpoint.connStats(this.conn);
-		if (!stats || stats.error) {
-			return {
-				bytesSent: 0,
-				bytesReceived: 0,
-				packetsSent: 0,
-				packetsReceived: 0,
-				datagrams: {
-					droppedIncoming: 0,
-					expiredIncoming: 0,
-					expiredOutgoing: 0,
-					lostOutgoing: 0,
-				},
-			};
-		}
+	connectionStats(): WasmConnectionStats {
+		const stats = this.mgr.endpoint.connStats(this.conn, this.sessionId);
+		const live = stats && !stats.error ? stats : null;
 		return {
-			bytesSent: stats.bytesSent,
-			bytesReceived: stats.bytesReceived,
-			packetsSent: stats.packetsSent,
-			packetsReceived: stats.packetsReceived,
-			datagrams: stats.datagrams,
+			bytesSent: live?.bytesSent ?? 0,
+			bytesReceived: live?.bytesReceived ?? 0,
+			packetsSent: live?.packetsSent ?? 0,
+			packetsReceived: live?.packetsReceived ?? 0,
+			datagrams: {
+				droppedIncoming:
+					(live?.datagrams.droppedIncoming ?? 0) + this.datagramsDroppedCount,
+			},
 		};
 	}
 
@@ -1116,6 +1117,7 @@ export class WasmSession {
 	 * `datagramsDropped`. Internal-stability: not part of the public contract.
 	 */
 	recordDatagramDropped(): void {
+		this.datagramsDroppedCount += 1;
 		this.mgr._recordDatagramDropped();
 	}
 
@@ -1204,7 +1206,7 @@ export class WasmSession {
 			this.mgr._reportResourceError(
 				new Error("E_QUEUE_FULL: maxQueuedBytesPerSession reached"),
 			);
-			this.mgr._recordDatagramDropped();
+			this.recordDatagramDropped();
 			return false;
 		}
 		this.datagramQueue.push(retained);
@@ -1426,7 +1428,9 @@ export class WasmTransportManager {
 					// Over budget: adoption already released the token and reported
 					// the error. A datagram that does not fit is dropped and
 					// counted; it never closes the session.
-					this._recordDatagramDropped();
+					const dropping = this.sessions.get(sessionKey(conn, sessionId));
+					if (dropping) dropping.recordDatagramDropped();
+					else this._recordDatagramDropped();
 					return;
 				}
 				const session = this.sessions.get(sessionKey(conn, sessionId));

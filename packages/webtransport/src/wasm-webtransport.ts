@@ -4,6 +4,7 @@
 // the native W3C WebTransport shape (ReadableStream/WritableStream).
 
 import type {
+	WasmConnectionStats,
 	WasmPayloadReservation,
 	WasmSession,
 	WasmStream,
@@ -856,18 +857,7 @@ export class WasmWebTransport {
 	/**
 	 * W3C WebTransportConnectionStats subset backed by quinn Connection::stats.
 	 */
-	async getStats(): Promise<{
-		bytesSent: number;
-		bytesReceived: number;
-		packetsSent: number;
-		packetsReceived: number;
-		datagrams: {
-			droppedIncoming: number;
-			expiredIncoming: number;
-			expiredOutgoing: number;
-			lostOutgoing: number;
-		};
-	}> {
+	async getStats(): Promise<WasmConnectionStats> {
 		return this.session.connectionStats();
 	}
 

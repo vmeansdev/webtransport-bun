@@ -771,6 +771,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm `getStats()` (client facade and `WasmServerSession`) reports
+  `datagrams.droppedIncoming` as the inbound datagrams of that session dropped
+  before the application read them, the drops `metricsSnapshot()` counts in
+  `datagramsDropped`. Up to 1.0.0-rc.5 it was always 0, and so were
+  `expiredIncoming`, `expiredOutgoing` and `lostOutgoing`, which the wasm
+  engine cannot count: they are now absent, as W3C allows.
+
 - A native bidirectional stream whose sending half was never written now gives
   its slot back when the peer stops that half after the receiving half was
   stopped locally or handed to a read sink, in either order, as on wasm. Only a

@@ -5418,6 +5418,9 @@ fn server_datagram_ingress_rate_limit_and_event_budget_drop_keeps_the_connection
         err.contains("E_RATE_LIMITED") || err.contains("budget") || err.contains("E_QUEUE_FULL"),
         "ingress datagram must hit rate-limit or budget arm, got {err}"
     );
+    let stats: serde_json::Value =
+        serde_json::from_str(&server.connection_stats_json(server_conn, 0)).expect("stats json");
+    assert_eq!(stats["datagrams"]["droppedIncoming"], 1);
     // Was: the budget arm closed the connection. M2: drop, keep the connection.
     assert!(
         !closed,
@@ -5610,6 +5613,22 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
     assert!(server
         .governor_snapshot_json()
         .contains("\"datagramsDroppedCount\":1"));
+    // getStats() reports the drop on the session it was for, and only there.
+    let server_conn = *server.handle_to_id.values().next().expect("server conn");
+    let dropped = |server: &WtEndpoint, session_id: u64| {
+        let stats: serde_json::Value =
+            serde_json::from_str(&server.connection_stats_json(server_conn, session_id))
+                .expect("stats json");
+        stats["datagrams"].clone()
+    };
+    assert_eq!(
+        dropped(&server, 0),
+        serde_json::json!({ "droppedIncoming": 1 })
+    );
+    assert_eq!(
+        dropped(&server, secondary),
+        serde_json::json!({ "droppedIncoming": 0 })
+    );
 
     // The app releases the first datagram; a later one on the primary session
     // and one on the sibling session both arrive.
@@ -6031,7 +6050,7 @@ fn connection_stats_json_reports_live_counters_and_fails_closed_when_unknown() {
     let (mut server, mut client, cid) = endpoints();
 
     let unknown: serde_json::Value =
-        serde_json::from_str(&client.connection_stats_json(4242)).expect("unknown stats json");
+        serde_json::from_str(&client.connection_stats_json(4242, 0)).expect("unknown stats json");
     assert_eq!(unknown["error"], "E_SESSION_CLOSED: unknown connection");
     assert!(unknown.get("bytesSent").is_none());
 
@@ -6057,17 +6076,19 @@ fn connection_stats_json_reports_live_counters_and_fails_closed_when_unknown() {
     assert!(established, "session must establish");
 
     let stats: serde_json::Value =
-        serde_json::from_str(&client.connection_stats_json(cid)).expect("live stats json");
+        serde_json::from_str(&client.connection_stats_json(cid, 0)).expect("live stats json");
     assert!(stats.get("error").is_none());
     assert!(stats["bytesSent"].as_u64().expect("bytesSent") > 0);
     assert!(stats["bytesReceived"].as_u64().expect("bytesReceived") > 0);
     assert!(stats["packetsSent"].as_u64().expect("packetsSent") > 0);
     assert!(stats["packetsReceived"].as_u64().expect("packetsReceived") > 0);
     assert!(stats["smoothedRttMs"].as_f64().expect("smoothedRttMs") >= 0.0);
-    // W3C requires the datagram counters to exist even though quinn-proto
-    // does not track them; they must read as zero, not be absent.
-    assert_eq!(stats["datagrams"]["droppedIncoming"], 0);
-    assert_eq!(stats["datagrams"]["lostOutgoing"], 0);
+    // W3C requires the datagrams member; quinn-proto counts no lost or
+    // expired datagrams, so only the endpoint's own drops are reported.
+    assert_eq!(
+        stats["datagrams"],
+        serde_json::json!({ "droppedIncoming": 0 })
+    );
 }
 
 /// Ticket keys come from the authority's *host*, so only an all-digit suffix

@@ -236,6 +236,10 @@ struct Session {
     extra_rx: HashMap<StreamId, Vec<u8>>,
     /// Self-opened bidi WT streams: id -> handle (inbound is raw WT data).
     self_bidi: HashMap<StreamId, u32>,
+    /// Inbound datagrams the endpoint dropped per live session (over the
+    /// ingress rate or the queued-byte budget), keyed by session id, for
+    /// `getStats().datagrams.droppedIncoming`.
+    datagrams_dropped: HashMap<u64, u64>,
 }
 
 impl Session {
@@ -1519,8 +1523,10 @@ impl WtEndpoint {
         self.enable_0rtt
     }
 
-    /// Quinn connection counters for W3C `getStats()` (JSON).
-    pub fn connection_stats_json(&self, conn_id: u32) -> String {
+    /// Quinn connection counters for W3C `getStats()` (JSON), with the
+    /// inbound datagrams the endpoint dropped for `session_id`. quinn-proto
+    /// counts no lost or expired datagrams, so those members are absent.
+    pub fn connection_stats_json(&self, conn_id: u32, session_id: u64) -> String {
         let Some(handle) = self.id_to_handle.get(&conn_id) else {
             return serde_json::json!({ "error": "E_SESSION_CLOSED: unknown connection" })
                 .to_string();
@@ -1529,18 +1535,19 @@ impl WtEndpoint {
             return serde_json::json!({ "error": "E_SESSION_CLOSED: connection gone" }).to_string();
         };
         let stats = conn.stats();
+        let dropped_incoming = self
+            .sessions
+            .get(handle)
+            .and_then(|s| s.datagrams_dropped.get(&session_id))
+            .copied()
+            .unwrap_or(0);
         serde_json::json!({
             "bytesSent": stats.udp_tx.bytes,
             "bytesReceived": stats.udp_rx.bytes,
             "packetsSent": stats.udp_tx.datagrams,
             "packetsReceived": stats.udp_rx.datagrams,
             "smoothedRttMs": stats.path.rtt.as_secs_f64() * 1000.0,
-            "datagrams": {
-                "droppedIncoming": 0,
-                "expiredIncoming": 0,
-                "expiredOutgoing": 0,
-                "lostOutgoing": 0
-            }
+            "datagrams": { "droppedIncoming": dropped_incoming }
         })
         .to_string()
     }
@@ -3316,6 +3323,7 @@ impl WtEndpoint {
                 s.flow.remove(&sid);
                 s.recv_flow.remove(&sid);
                 s.extra_rx.remove(&sid);
+                s.datagrams_dropped.remove(&u64::from(sid));
                 removed
             }
             None => return,
@@ -4553,6 +4561,7 @@ impl WtEndpoint {
                     let rate_limited = err.starts_with("E_RATE_LIMITED");
                     self.set_last_error(err);
                     if rate_limited {
+                        self.count_session_datagram_dropped(h, session_id);
                         continue;
                     }
                     self.close_conn_local(
@@ -4575,7 +4584,14 @@ impl WtEndpoint {
                 // sessions stay up.
                 self.set_last_error(err);
                 self.governor.count_datagram_dropped();
+                self.count_session_datagram_dropped(h, session_id);
             }
+        }
+    }
+
+    fn count_session_datagram_dropped(&mut self, h: ConnectionHandle, session_id: u64) {
+        if let Some(s) = self.sessions.get_mut(&h) {
+            *s.datagrams_dropped.entry(session_id).or_default() += 1;
         }
     }
 
@@ -4876,6 +4892,7 @@ impl WtEndpoint {
             s.pending_client_connects.remove(&sid);
             s.capsules.remove(&sid);
             s.extra_rx.remove(&sid);
+            s.datagrams_dropped.remove(&u64::from(sid));
         }
         self.reset_session_streams(h, session_id);
         self.push_session_closed(conn_id, session_id, code, String::new(), String::new());

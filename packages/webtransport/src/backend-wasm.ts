@@ -164,7 +164,7 @@ export interface WasmModule {
 	wt_stream_stop(eid: number, stream: number, code: number): void;
 	wt_conn_has_0rtt(eid: number, conn: number): boolean;
 	wt_conn_accepted_0rtt(eid: number, conn: number): boolean;
-	wt_conn_stats(eid: number, conn: number): string;
+	wt_conn_stats(eid: number, conn: number, sessionId: bigint): string;
 	/** Optional: absent on wasm packages built before the `peer` accessor landed. */
 	wt_conn_peer?(eid: number, conn: number): string;
 	wt_tls_snapshot?(eid: number): string;
@@ -968,34 +968,28 @@ export class WasmEndpoint {
 		}
 	}
 
-	connStats(conn: number): {
+	/** Connection counters, with the endpoint's datagram drops for `sessionId`. */
+	connStats(
+		conn: number,
+		sessionId: bigint,
+	): {
 		bytesSent: number;
 		bytesReceived: number;
 		packetsSent: number;
 		packetsReceived: number;
-		datagrams: {
-			droppedIncoming: number;
-			expiredIncoming: number;
-			expiredOutgoing: number;
-			lostOutgoing: number;
-		};
+		datagrams: { droppedIncoming: number };
 		smoothedRttMs?: number;
 		error?: string;
 	} | null {
 		if (this.closed) return null;
 		if (typeof this.wasm.wt_conn_stats !== "function") return null;
 		try {
-			return JSON.parse(this.wasm.wt_conn_stats(this.eid, conn)) as {
+			return JSON.parse(this.wasm.wt_conn_stats(this.eid, conn, sessionId)) as {
 				bytesSent: number;
 				bytesReceived: number;
 				packetsSent: number;
 				packetsReceived: number;
-				datagrams: {
-					droppedIncoming: number;
-					expiredIncoming: number;
-					expiredOutgoing: number;
-					lostOutgoing: number;
-				};
+				datagrams: { droppedIncoming: number };
 				smoothedRttMs?: number;
 				error?: string;
 			};

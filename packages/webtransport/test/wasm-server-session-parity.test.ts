@@ -53,6 +53,7 @@ async function connectedPair() {
 		"wasm server accepted a session",
 	);
 	return {
+		server,
 		serverSession: accepted as unknown as WasmSession,
 		clientSession: session,
 		cleanup: () => {
@@ -136,6 +137,33 @@ describe("WasmServerSession native-shaped surface", () => {
 				const stats = await facade.getStats();
 				expect(stats.bytesReceived).toBeGreaterThan(0);
 				expect(stats.bytesSent).toBeGreaterThan(0);
+			} finally {
+				cleanup();
+			}
+		},
+	);
+
+	test.skipIf(!wasmAvailable)(
+		"getStats counts the datagrams dropped for a reader that never reads",
+		async () => {
+			const { server, serverSession, clientSession, cleanup } =
+				await connectedPair();
+			try {
+				const facade = toWasmServerSession(serverSession);
+				facade.incomingDatagrams();
+				for (let i = 0; i < 600; i++)
+					await clientSession.sendDatagram(new Uint8Array(100));
+				let dropped = -1;
+				const deadline = Date.now() + DATAGRAM_TIMEOUT_MS;
+				while (Date.now() < deadline) {
+					await Bun.sleep(50);
+					const now = server.metricsSnapshot().datagramsDropped;
+					if (now > 0 && now === dropped) break;
+					dropped = now;
+				}
+				expect(dropped).toBeGreaterThan(0);
+				const stats = await facade.getStats();
+				expect(stats.datagrams).toEqual({ droppedIncoming: dropped });
 			} finally {
 				cleanup();
 			}
