@@ -611,7 +611,13 @@ peer stop-sending fails the next write, with a `WebTransportError` whose `code`
 is `E_STREAM_RESET` / `E_STOP_SENDING`, `source` is `"stream"`, and
 `streamErrorCode` is the peer's application code. This holds for Node streams,
 facade streams and server streams on both backends. Local resets and session
-loss leave `streamErrorCode` null.
+loss leave `streamErrorCode` null. Known engine difference: on native a peer
+reset ends the whole bidirectional stream (its send half is reset with code 0)
+and every later write fails with the same `E_STREAM_RESET` and peer code,
+while wasm keeps the writable usable as W3C specifies. A native `abort()` also
+sends STOP_SENDING with its code, because the native reset stops the receive
+half too, so a peer's next write fails with `E_STOP_SENDING`. Both need a
+native change and are tracked as `todo` cases in `test/engine-parity.test.ts`.
 
 Every stream must be finished by the application. A stream holds a slot
 against the per-session and global stream caps until it is read to the end,
@@ -630,6 +636,15 @@ releases its accounting. Because the native bidirectional reset ends both
 directions, the receive half of that `Duplex` ends with it, on the Node and
 the browser-shaped client facade alike. This is a behaviour change: earlier
 releases left the stream open with its later write callbacks never invoked.
+
+Every later write fails with the error that ended the stream: the write
+failure, or on a browser-shaped facade or server stream the read failure that
+ended both halves (`E_SESSION_CLOSED` once the session is gone, the peer's
+`E_STREAM_RESET` and code after a peer reset), and `E_STREAM_RESET` after a
+local reset. A Node stream follows Node instead: a `write()` on a
+destroyed stream calls back with Node's `ERR_STREAM_DESTROYED` without
+reaching the transport, and the cause is the stream's `errored` property (also
+emitted as its `'error'` event).
 
 ### Metrics
 
@@ -701,7 +716,7 @@ export type SessionMetricsSnapshot = {
 - Incoming datagrams are delivered via AsyncIterable on both server/client sessions. See "Incoming datagram delivery" below for the delivery contract and the native batching knob.
 - Incoming streams are delivered as ReadableStream properties on `ServerSession` and as AsyncIterable methods on `ClientSession`.
 - On session close, iterators/streams must terminate promptly.
-- At session end (peer close, idle timeout or local `close()`) every server-side receive stream that has not delivered its end errors with `E_SESSION_CLOSED` (or `E_STREAM_RESET` if the peer reset it first); bytes received but not yet read are discarded. This matches the W3C session cleanup. Only a delivered FIN closes a readable normally, and a local `cancel()` still resolves. Holds with the read group on or off. On both engines a read or a write on a stream whose session has ended (closed locally or by the peer) fails with `E_SESSION_CLOSED` (`source: "session"`, `streamErrorCode: null`), on the server and on the client; the peer's `WT_SESSION_GONE` stream resets that go with the close are not surfaced as `E_STREAM_RESET` / `E_STOP_SENDING`. Exception, owned by the next fix: a write on a native client stream after its session closed reports `E_INTERNAL`. Known limit on wasm: a peer that resets a stream with `WT_SESSION_GONE` and never closes the session leaves a read on that stream pending until the session ends, at the latest at the idle timeout.
+- At session end (peer close, idle timeout or local `close()`) every server-side receive stream that has not delivered its end errors with `E_SESSION_CLOSED` (or `E_STREAM_RESET` if the peer reset it first); bytes received but not yet read are discarded. This matches the W3C session cleanup. Only a delivered FIN closes a readable normally, and a local `cancel()` still resolves. Holds with the read group on or off. On both engines a read or a write on a stream whose session has ended (closed locally or by the peer) fails with `E_SESSION_CLOSED` (`source: "session"`, `streamErrorCode: null`), on the server and on the client; the peer's `WT_SESSION_GONE` stream resets that go with the close are not surfaced as `E_STREAM_RESET` / `E_STOP_SENDING`. A later write fails with the same error again. Known limit on wasm: a peer that resets a stream with `WT_SESSION_GONE` and never closes the session leaves a read on that stream pending until the session ends, at the latest at the idle timeout.
 - Node stream backpressure:
 * writing beyond buffer returns `false`, then `'drain'` fires when writable resumes.
 - `close(info)` on a server session, a client session and the `WebTransport` facade, on both engines (`WasmSession`, `WasmServerSession` and `WasmWebTransport` included), validates its argument before changing any state: `code` (facade: `closeCode`) must be an integer in `0..4294967295` and `reason` a string of at most 1024 UTF-8 bytes. Anything else throws `E_INVALID_ARGUMENT` synchronously and leaves the session open. A missing, `undefined` or empty `info` means code `0` and an empty reason; a repeated valid `close()` stays a no-op. `closed` always resolves with a number `code` and a string `reason`, `""` when no reason was given or the peer sent none, on both engines. The session is marked closed only once the native close has been issued, so a native failure cannot leave it closed in JS but alive on the wire.

@@ -162,6 +162,17 @@ what was on the release-candidate branch and is deliberately not public in
   `WT_BUFFERED_STREAM_REJECTED` code, which clients read as
   `streamErrorCode: 966049156`; it now sends application code 0, as the native
   server does. Code that matched either number should match the error code.
+- **A write on a failed native facade or server stream reports the real
+  cause.** Up to 1.0.0-rc.5 a write on a native `WebTransport` client stream
+  after its session closed, or after its read failed, rejected with
+  `E_INTERNAL` ("Cannot call write after a stream was destroyed"), and a
+  native server stream whose read failed on a peer reset rejected later writes
+  with `E_SESSION_CLOSED`. A write now rejects with the error that ended the
+  stream (`E_SESSION_CLOSED` after the session closed, `E_STREAM_RESET` with
+  the peer's `streamErrorCode` after a peer reset), and every later write with
+  the same error; after a session close that is what wasm reports. Code that matched `E_INTERNAL` here should match
+  those codes. On native a peer reset still ends both halves, where wasm keeps
+  the writable (`docs/PARITY_MATRIX.md`, "Stream control").
 - **The wasm `createServer` accepts IP literals only for `host`.** Up to
   1.0.0-rc.5 the `/wasm` `createServer` (and `createIwaServer` and the
   `/portable` wasm backend) handed any `host` string to the UDP bind, and a

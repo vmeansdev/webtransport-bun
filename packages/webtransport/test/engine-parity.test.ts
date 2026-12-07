@@ -15,6 +15,7 @@ import {
 	type WasmConnectOptions,
 	WasmWebTransport,
 } from "../src/backend.js";
+import { BunUdpTransport } from "../src/bun-udp.js";
 import {
 	createServer as createNativeRootServer,
 	WebTransport,
@@ -458,7 +459,11 @@ async function streamOutcome(
 
 type Closer = "server" | "client";
 type StreamOutcome = Awaited<ReturnType<typeof streamOutcome>>;
-type SideOutcome = { read: StreamOutcome; write: StreamOutcome };
+type SideOutcome = {
+	read: StreamOutcome;
+	write: StreamOutcome;
+	writeAgain: StreamOutcome;
+};
 type SessionEndRun = Promise<{ server: SideOutcome; client: SideOutcome }>;
 
 const sessionEndRuns = new Map<string, SessionEndRun>();
@@ -506,8 +511,16 @@ function streamsAtSessionEnd(engine: Engine, closer: Closer): SessionEndRun {
 				withTimeout(writer.write(Uint8Array.of(3)), WAIT_MS, "write"),
 			);
 		return {
-			server: { read: await serverRead, write: await write(serverWriter) },
-			client: { read: await clientRead, write: await write(clientWriter) },
+			server: {
+				read: await serverRead,
+				write: await write(serverWriter),
+				writeAgain: await write(serverWriter),
+			},
+			client: {
+				read: await clientRead,
+				write: await write(clientWriter),
+				writeAgain: await write(clientWriter),
+			},
 		};
 	});
 	sessionEndRuns.set(key, run);
@@ -518,7 +531,7 @@ function sessionEndCases(): ParityCase[] {
 	const out: ParityCase[] = [];
 	for (const closer of ["server", "client"] as const) {
 		for (const side of ["server", "client"] as const) {
-			for (const op of ["read", "write"] as const) {
+			for (const op of ["read", "write", "writeAgain"] as const) {
 				out.push({
 					name: `${closer} closes the session: a ${op} on an open stream on the ${side} fails with E_SESSION_CLOSED`,
 					expected: {
@@ -528,18 +541,124 @@ function sessionEndCases(): ParityCase[] {
 							streamErrorCode: null,
 						},
 					},
-					...(side === "client" && op === "write"
-						? {
-								knownDivergence:
-									"phase 2.4: native client write after close is E_INTERNAL",
-							}
-						: {}),
 					async run(engine) {
 						return (await streamsAtSessionEnd(engine, closer))[side][op];
 					},
 				});
 			}
 		}
+	}
+	return out;
+}
+
+type Side = "server" | "client";
+
+/**
+ * A bidi stream open on both sides with a byte exchanged each way, as seen
+ * from `side`: its reader and writer, and the other side's.
+ */
+async function openStreamPair(rig: Rig, side: Side) {
+	const client = await rig.open();
+	const session = await rig.session();
+	const clientStream = await client.createBidirectionalStream();
+	const clientWriter = clientStream.writable.getWriter();
+	await clientWriter.write(Uint8Array.of(1));
+	const accepted = await readWithTimeout(
+		session.incomingBidirectionalStreams.getReader(),
+		WAIT_MS,
+		"accept",
+	);
+	if (accepted.done) throw new Error("no incoming stream");
+	const serverReader = accepted.value.readable.getReader();
+	await readWithTimeout(serverReader, WAIT_MS, "server first read");
+	const serverWriter = accepted.value.writable.getWriter();
+	await serverWriter.write(Uint8Array.of(2));
+	const clientReader = clientStream.readable.getReader();
+	await readWithTimeout(clientReader, WAIT_MS, "client first read");
+	const ends = {
+		server: { reader: serverReader, writer: serverWriter },
+		client: { reader: clientReader, writer: clientWriter },
+	};
+	return {
+		local: ends[side],
+		peer: ends[side === "server" ? "client" : "server"],
+	};
+}
+
+function writeOutcome(writer: WritableStreamDefaultWriter<Uint8Array>) {
+	return streamOutcome(() =>
+		withTimeout(writer.write(Uint8Array.of(3)), WAIT_MS, "write"),
+	);
+}
+
+/** Write until a write fails (bounded), then once more. */
+async function writeUntilRefused(
+	writer: WritableStreamDefaultWriter<Uint8Array>,
+) {
+	for (let i = 0; i < 100; i++) {
+		const first = await writeOutcome(writer);
+		if ("error" in first) return { first, again: await writeOutcome(writer) };
+		await sleep(20);
+	}
+	return { first: "never refused", again: null };
+}
+
+/** The peer stops our sending half with code 41: how two writes end. */
+async function writesAfterPeerStopSending(engine: Engine, side: Side) {
+	return withRig(engine, {}, async (rig) => {
+		const { local, peer } = await openStreamPair(rig, side);
+		await withTimeout(peer.reader.cancel(41), WAIT_MS, "peer cancel");
+		return writeUntilRefused(local.writer);
+	});
+}
+
+/** The peer resets its sending half with code 42: our read, then two writes. */
+async function writesAfterPeerReset(engine: Engine, side: Side) {
+	return withRig(engine, {}, async (rig) => {
+		const { local, peer } = await openStreamPair(rig, side);
+		await withTimeout(peer.writer.abort(42), WAIT_MS, "peer abort");
+		const read = await streamOutcome(() =>
+			readWithTimeout(local.reader, WAIT_MS, "read after reset"),
+		);
+		return {
+			read,
+			write: await writeOutcome(local.writer),
+			writeAgain: await writeOutcome(local.writer),
+		};
+	});
+}
+
+function peerStreamControlCases(): ParityCase[] {
+	const out: ParityCase[] = [];
+	for (const side of ["server", "client"] as const) {
+		out.push(
+			{
+				name: `the peer stops sending with code 41: the ${side}'s write fails with E_STOP_SENDING 41, and so does the next`,
+				expected: {
+					first: {
+						error: {
+							code: "E_STOP_SENDING",
+							source: "stream",
+							streamErrorCode: 41,
+						},
+					},
+					again: {
+						error: {
+							code: "E_STOP_SENDING",
+							source: "stream",
+							streamErrorCode: 41,
+						},
+					},
+				},
+				run: (engine) => writesAfterPeerStopSending(engine, side),
+			},
+			{
+				name: `the peer resets with code 42: the ${side}'s read fails with E_STREAM_RESET 42 and its writes match`,
+				knownDivergence:
+					"native ends both halves on a peer reset and its abort() also sends STOP_SENDING (Rust bidi reset); wasm keeps the writable (needs a native change)",
+				run: (engine) => writesAfterPeerReset(engine, side),
+			},
+		);
 	}
 	return out;
 }
@@ -906,6 +1025,7 @@ const cases: ParityCase[] = [
 		run: overSessionCap,
 	},
 	...sessionEndCases(),
+	...peerStreamControlCases(),
 	{
 		name: "a peer stream over the server's stream cap is refused with STOP_SENDING code 0",
 		expected: {
@@ -914,6 +1034,131 @@ const cases: ParityCase[] = [
 		run: overCapPeerStream,
 	},
 ];
+
+/**
+ * A wasm peer resets its sending half with code 42 (RESET_STREAM alone, which
+ * a native peer cannot send) on a stream to a native end on `side`: the native
+ * read, two writes after it, and what the wasm peer then receives.
+ */
+async function nativeAfterWasmPeerReset(side: Side) {
+	const wasm = wasmModule;
+	if (!wasm) throw new Error("wasm pkg unavailable");
+	const cert = JSON.parse(
+		wasm.wt_generate_cert("localhost", 14, Math.floor(Date.now() / 1000) - 60),
+	) as { certPem: string; keyPem: string; hashBase64: string };
+	const cleanup: (() => unknown)[] = [];
+	let accepted: (s: PortableServerSession) => void = () => {};
+	const nextSession = new Promise<PortableServerSession>((r) => {
+		accepted = r;
+	});
+	try {
+		let client: ClientTransport;
+		if (side === "server") {
+			const server = await createServer({
+				backend: "native",
+				host: "127.0.0.1",
+				port: 0,
+				tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+				onSession: accepted,
+			});
+			cleanup.push(() => withTimeout(server.close(), WAIT_MS, "server close"));
+			const udp = await BunUdpTransport.connect(
+				"127.0.0.1",
+				server.address.port,
+			);
+			cleanup.push(() => udp.close());
+			const { session, manager } = await withTimeout(
+				connectWasm(
+					wasm,
+					udp,
+					"localhost",
+					"127.0.0.1:0",
+					`127.0.0.1:${server.address.port}`,
+					{ certHashBase64: cert.hashBase64 },
+				),
+				WAIT_MS,
+				"wasm client connect",
+			);
+			cleanup.push(() => manager.close());
+			client = new WasmWebTransport(session);
+		} else {
+			const udp = await BunUdpTransport.bind("127.0.0.1", 0);
+			const port = udp.localPort as number;
+			const server = await createServer({
+				backend: "wasm",
+				host: "127.0.0.1",
+				port,
+				tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+				wasmModule: wasm,
+				wasmBind: async () => udp,
+				onSession: accepted,
+			});
+			cleanup.push(() => withTimeout(server.close(), WAIT_MS, "server close"));
+			client = new WebTransport(`https://127.0.0.1:${port}`, {
+				serverCertificateHashes: [
+					{
+						algorithm: "sha-256",
+						value: Buffer.from(cert.hashBase64, "base64"),
+					},
+				],
+			});
+			cleanup.push(() => client.close());
+		}
+		await withTimeout(client.ready, WAIT_MS, "client ready");
+		const session = await withTimeout(nextSession, WAIT_MS, "server session");
+		const pair = await openStreamPair(
+			{
+				engine: side === "server" ? "native" : "wasm",
+				server: null as unknown as PortableServer,
+				session: async () => session,
+				open: async () => client,
+				openCuttable: () => Promise.reject(new Error("unused")),
+				close: async () => {},
+			},
+			side,
+		);
+		await withTimeout(pair.peer.writer.abort(42), WAIT_MS, "peer abort");
+		const read = await streamOutcome(() =>
+			readWithTimeout(pair.local.reader, WAIT_MS, "read after reset"),
+		);
+		const write = await writeOutcome(pair.local.writer);
+		await sleep(100);
+		const writeAgain = await writeOutcome(pair.local.writer);
+		const peerRead = await streamOutcome(async () => {
+			const r = await readWithTimeout(pair.peer.reader, WAIT_MS, "peer read");
+			return Array.from(r.value ?? []);
+		});
+		return { read, write, writeAgain, peerRead };
+	} finally {
+		for (const fn of cleanup.reverse()) await fn();
+	}
+}
+
+/**
+ * Not a parity case: native ends both halves on a peer reset (wasm keeps the
+ * writable, see the todo cases), so this pins what native writes report then.
+ */
+describe.skipIf(!wasmAvailable)("native end with a wasm peer", () => {
+	const reset = {
+		error: { code: "E_STREAM_RESET", source: "stream", streamErrorCode: 42 },
+	};
+	for (const side of ["server", "client"] as const) {
+		test(`a peer RESET_STREAM ends the native ${side}'s stream: the read and every later write fail with the peer's code`, async () => {
+			expect(await nativeAfterWasmPeerReset(side)).toStrictEqual({
+				read: reset,
+				write: reset,
+				writeAgain: reset,
+				peerRead: {
+					error: {
+						code: "E_STREAM_RESET",
+						source: "stream",
+						streamErrorCode: 0,
+					},
+				},
+			});
+		}, 30_000);
+	}
+});
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {

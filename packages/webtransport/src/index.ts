@@ -87,9 +87,11 @@ import {
 	type Resettable,
 	SendStream,
 	type StopSendable,
+	type WriteErrorSource,
 	WT_DIRECT_READ_OWNER,
 	WT_RESET,
 	WT_STOP_SENDING,
+	WT_WRITE_ERROR,
 } from "./streams.js";
 
 // Native stream sink (RFC_STREAM_SINK): latency-critical reads drained off
@@ -4967,6 +4969,8 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	disposed = false;
 	/** Set when the session ended before this stream finished by itself. */
 	sessionEnded = false;
+	/** The read failure that ended both halves; later writes fail with it. */
+	terminalError: WebTransportError | null = null;
 	readableDone = false;
 	writableDone = false;
 	/** True once the W3C readable began reading the handle (its first direct
@@ -5055,9 +5059,11 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 			this.maybeRelease();
 		},
 		onError: (err) => {
+			const mapped = toWebTransportError(err);
 			this.readableDone = true;
+			this.terminalError ??= mapped;
 			this.release(true);
-			return toWebTransportError(err);
+			return mapped;
 		},
 		onCancel: (reason) => this.cancel(reason),
 	};
@@ -5087,7 +5093,10 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	async write(chunk: Uint8Array): Promise<void> {
 		const current = this.handle;
 		if (!current || this.disposed) {
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+			throw (
+				this.terminalError ??
+				new WebTransportError(E_SESSION_CLOSED as ErrorCode)
+			);
 		}
 		try {
 			unwrapNativeVoid(await current.write(Buffer.from(toUint8Array(chunk))));
@@ -5621,6 +5630,22 @@ function nodeReadableToWebReadable(
 	});
 }
 
+/**
+ * Node refuses a write on a destroyed stream with `ERR_STREAM_DESTROYED`
+ * before `_write` runs; report what ended the sending half instead.
+ */
+function writeFailureCause(w: Writable, err: Error): Error {
+	if ((err as { code?: unknown }).code !== "ERR_STREAM_DESTROYED") return err;
+	const recorded = (w as unknown as Partial<WriteErrorSource>)[
+		WT_WRITE_ERROR
+	]?.call(w);
+	return (
+		recorded ??
+		w.errored ??
+		new WebTransportError(E_STREAM_RESET as ErrorCode, "E_STREAM_RESET")
+	);
+}
+
 function nodeWritableToWebWritable(
 	w: Writable,
 	scheduler?: SendScheduler,
@@ -5635,7 +5660,7 @@ function nodeWritableToWebWritable(
 			const run = () =>
 				new Promise<void>((resolve, reject) => {
 					w.write(Buffer.from(bytes), (err: Error | null | undefined) =>
-						err ? reject(err) : resolve(),
+						err ? reject(writeFailureCause(w, err)) : resolve(),
 					);
 				});
 			try {

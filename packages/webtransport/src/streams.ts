@@ -49,6 +49,16 @@ export const WT_DIRECT_READ_OWNER: unique symbol = Symbol(
 	"WT_DIRECT_READ_OWNER",
 );
 
+/**
+ * Internal: the error that ended a stream's sending half, or null. Node
+ * refuses a write on a destroyed stream with `ERR_STREAM_DESTROYED` before
+ * `_write` runs, so the web adapter asks for the real cause here.
+ */
+export const WT_WRITE_ERROR: unique symbol = Symbol("WT_WRITE_ERROR");
+
+/** A Node stream that remembers why its sending half ended. */
+export type WriteErrorSource = { [WT_WRITE_ERROR](): Error | null };
+
 /** What the web layer supplies so this module needs no error mapping. */
 export type DirectReadMapping = {
 	/** The error a failed read puts on the web stream. */
@@ -123,7 +133,10 @@ export interface BidiStreamOptions extends DuplexOptions {
 	strictStreamErrors?: boolean;
 }
 
-export class BidiStream extends Duplex implements Resettable, StopSendable {
+export class BidiStream
+	extends Duplex
+	implements Resettable, StopSendable, WriteErrorSource
+{
 	private readonly _handleId: StreamHandleId;
 	#nativeHandle: any;
 	#destroyed = false;
@@ -132,6 +145,8 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 	#nativeTerminationRequested = false;
 	/** The write or finish failure that ended the send half, if any. */
 	#sendError: Error | null = null;
+	/** The direct read failure that destroyed the stream, if any. */
+	#readError: Error | null = null;
 	#directRead = false;
 	/** A direct web readable began reading the handle (sink exclusivity). */
 	#directReadStarted = false;
@@ -210,9 +225,10 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 	/**
 	 * Hand the receive half to a direct web readable. EOF frees the handle
 	 * once the writable has finished too; a failed read destroys the stream
-	 * and so aborts both halves (a read error is not re-emitted as a Node
-	 * "error" event: the web stream carries it, as the async iterator's
-	 * listener used to absorb it). A cancel sends STOP_SENDING and, unless the
+	 * and so aborts both halves, and later writes fail with the read error (it
+	 * is not re-emitted as a Node "error" event: the web stream carries it, as
+	 * the async iterator's listener used to absorb it). A cancel sends
+	 * STOP_SENDING and, unless the
 	 * mapping asks for a full destroy, ends only the receive half: the handle
 	 * is freed when the writable finishes. The Node adapter this replaces meant
 	 * the same (`destroyOnReadableCancel = false`) but did not deliver it —
@@ -232,6 +248,7 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 			onEnd: () => this.#markReadableEnded(),
 			onError: (err) => {
 				const mapped = mapping.toError(err);
+				this.#readError ??= normalizeError(mapped);
 				this.destroy();
 				return mapped;
 			},
@@ -377,6 +394,10 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 
 	// -- Stream control extensions -------------------------------------------
 
+	[WT_WRITE_ERROR](): Error | null {
+		return this.#sendError ?? this.#readError;
+	}
+
 	[WT_RESET](code?: number): void {
 		const resetCode = checkStreamErrorCode(code);
 		this.#nativeTerminationRequested = true;
@@ -426,7 +447,10 @@ export interface SendStreamOptions extends WritableOptions {
 	strictStreamErrors?: boolean;
 }
 
-export class SendStream extends Writable implements Resettable {
+export class SendStream
+	extends Writable
+	implements Resettable, WriteErrorSource
+{
 	private readonly _handleId: StreamHandleId;
 	#nativeHandle: any;
 	#destroyed = false;
@@ -540,6 +564,10 @@ export class SendStream extends Writable implements Resettable {
 			this.#nativeHandle = null;
 		}
 		callback(error);
+	}
+
+	[WT_WRITE_ERROR](): Error | null {
+		return this.#sendError;
 	}
 
 	[WT_RESET](code?: number): void {
