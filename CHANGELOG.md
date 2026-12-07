@@ -771,6 +771,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native peer bidirectional stream refused over a stream cap or the
+  stream-open rate now gets STOP_SENDING with WebTransport application code 0
+  on its receive half, as its reset half already did and as the wasm server
+  sends. The native server and client dropped that half instead, so quinn sent
+  STOP_SENDING with raw QUIC code 0, which a browser peer may not read as a
+  WebTransport code; the native client's uni refusal did the same.
+
 - `createUnifiedClient({ kind: "wasm", ... })` accepts `caPem`. Its args
   type listed every `WasmConnectOptions` field but that one, so CA-root
   trust was reachable through `connectWasm` and refused here as an unknown

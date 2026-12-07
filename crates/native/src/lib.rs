@@ -1405,15 +1405,15 @@ pub(crate) fn spawn_wtransport_server(
                                                     tokio::select! {
                                                         _ = conn_bidi.closed() => break,
                                                         res = conn_bidi.accept_bi() => {
-                                                            let Ok((mut send, recv)) = res else { break };
+                                                            let Ok((send, recv)) = res else { break };
                                                             if !rate_limit::try_acquire_stream_open(owner_server_id, peer_ip_bidi, rl_bidi.streams_per_sec, rl_bidi.streams_burst) {
                                                                 m_bidi.rate_limited_count.fetch_add(1, Ordering::Relaxed);
-                                                                let _ = send.reset(0);
+                                                                crate::client_stream::refuse_peer_bidi((send, recv));
                                                                 continue;
                                                             }
                                                             if !m_bidi.try_admit_stream_with_session(&sm_bidi.streams_bidi_active, lim_bidi.max_streams_global, lim_bidi.max_streams_per_session_bidi) {
                                                                 m_bidi.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
-                                                                let _ = send.reset(0);
+                                                                crate::client_stream::refuse_peer_bidi((send, recv));
                                                                 continue;
                                                             }
                                                             if bidi_discard.is_enabled() {

@@ -223,6 +223,15 @@ enum StreamGuardAction {
     },
 }
 
+/// Refuses a peer-opened bidirectional stream: resets our half and stops the
+/// peer's, both with WebTransport application code 0. Dropping the receive
+/// half instead would make quinn send STOP_SENDING with raw code 0, outside
+/// the WebTransport range.
+pub(crate) fn refuse_peer_bidi((mut send, recv): (wtransport::SendStream, wtransport::RecvStream)) {
+    let _ = send.reset(0);
+    recv.stop(0);
+}
+
 /// The stream slot itself: released once, when the last [`StreamGuard`]
 /// sharing it drops.
 struct SlotRelease {

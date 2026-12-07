@@ -1719,14 +1719,7 @@ impl ClientSessionHandle {
                     while let Some(resp_tx) = accept_bi_rx.recv().await {
                         let r = match accept_admitted(
                             || conn_accept_bi.accept_bi(),
-                            |(send, _recv): &mut (
-                                wtransport::SendStream,
-                                wtransport::RecvStream,
-                            )| {
-                                // Refused like the server refuses: reset our half;
-                                // dropping the receive half sends STOP_SENDING.
-                                let _ = send.reset(0u32);
-                            },
+                            crate::client_stream::refuse_peer_bidi,
                             &cm_accept_bi,
                             true,
                             max_streams_bidi,
@@ -1763,8 +1756,7 @@ impl ClientSessionHandle {
                     while let Some(resp_tx) = accept_uni_rx_local.recv().await {
                         let r = match accept_admitted(
                             || conn_accept_uni.accept_uni(),
-                            // Dropping the refused stream sends STOP_SENDING.
-                            |_recv: &mut wtransport::RecvStream| {},
+                            |recv: wtransport::RecvStream| recv.stop(0),
                             &cm_accept_uni,
                             false,
                             max_streams_uni,
@@ -1941,12 +1933,12 @@ fn take_client_session_inner(handle_id: String) -> Result<Option<ClientSessionHa
 
 const DEFAULT_HANDSHAKE_TIMEOUT_MS: u64 = 10_000;
 
-/// Accepts the next peer stream that fits under the session cap, refusing (and
-/// dropping) the ones over it, the way the server's accept loop does. Returns
+/// Accepts the next peer stream that fits under the session cap, handing the
+/// ones over it to `refuse`, the way the server's accept loop does. Returns
 /// the stream with the guard that releases its slot.
 async fn accept_admitted<T, E, F, Fut>(
     mut accept: F,
-    refuse: impl Fn(&mut T),
+    refuse: impl Fn(T),
     metrics: &Arc<ClientMetrics>,
     bidi: bool,
     cap: u64,
@@ -1956,12 +1948,12 @@ where
     Fut: std::future::Future<Output = std::result::Result<T, E>>,
 {
     loop {
-        let mut stream = accept().await?;
+        let stream = accept().await?;
         if metrics.try_admit_stream(bidi, cap) {
             let guard = crate::client_stream::StreamGuard::client(Arc::clone(metrics), bidi);
             return Ok((stream, guard));
         }
-        refuse(&mut stream);
+        refuse(stream);
     }
 }
 
@@ -3123,9 +3115,9 @@ mod tests {
                 let n = next.fetch_add(1, Ordering::Relaxed);
                 async move { Ok::<u32, ()>(n) }
             },
-            |n: &mut u32| {
+            |n: u32| {
                 let mut refused = refused.lock().unwrap();
-                refused.push(*n);
+                refused.push(n);
                 if refused.len() == 3 {
                     held.lock().unwrap().take();
                 }

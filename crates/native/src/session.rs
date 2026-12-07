@@ -1610,8 +1610,14 @@ mod tests {
     /// Start a loopback server, connect a real client, and return the accepted
     /// server-side session. Callers drive real QUIC streams through it.
     async fn start_loopback_session(server_id: u64) -> LoopbackSession {
+        start_loopback_session_with(server_id, &crate::limits::Limits::default()).await
+    }
+
+    async fn start_loopback_session_with(
+        server_id: u64,
+        limits: &crate::limits::Limits,
+    ) -> LoopbackSession {
         use crate::client::insecure_loopback_client_config;
-        use crate::limits::Limits;
         use crate::rate_limit::RateLimits;
         use crate::server_metrics::ServerMetrics;
         use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
@@ -1623,7 +1629,7 @@ mod tests {
         let (shutdown_tx, port) = spawn_server_instance(
             server_id,
             Arc::clone(&metrics),
-            &Limits::default(),
+            limits,
             &RateLimits::default(),
             "127.0.0.1",
             0,
@@ -1661,6 +1667,46 @@ mod tests {
             _endpoint: endpoint,
             _shutdown: shutdown,
         }
+    }
+
+    /// The peer must see WebTransport application code 0 on both halves of a
+    /// refused bidi stream. Read through quinn so the raw wire code is visible:
+    /// wtransport's `stopped()` reports raw 0 and mapped 0 alike.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn loopback_over_cap_bidi_refusal_puts_mapped_code_0_on_both_halves() {
+        let limits = crate::limits::Limits {
+            max_streams_per_session_bidi: 0,
+            ..crate::limits::Limits::default()
+        };
+        let session = start_loopback_session_with(u64::MAX - 34, &limits).await;
+        // WT_APPLICATION_ERROR_FIRST: application code 0 mapped for the wire.
+        let mapped_zero = wtransport::quinn::VarInt::from_u64(0x52e4_a40f_a8db).unwrap();
+        let (mut tx, mut rx) = session
+            .conn
+            .open_bi()
+            .await
+            .expect("open bi")
+            .await
+            .expect("bi");
+        tx.write_all(b"x").await.expect("write");
+        let stopped = tokio::time::timeout(Duration::from_secs(5), tx.quic_stream_mut().stopped())
+            .await
+            .expect("stop timeout");
+        assert_eq!(stopped.ok().flatten(), Some(mapped_zero));
+        let mut buf = [0u8; 8];
+        let read =
+            tokio::time::timeout(Duration::from_secs(5), rx.quic_stream_mut().read(&mut buf))
+                .await
+                .expect("reset timeout");
+        assert!(
+            matches!(read, Err(wtransport::quinn::ReadError::Reset(code)) if code == mapped_zero),
+            "{read:?}"
+        );
+        assert_eq!(
+            session.metrics.limit_exceeded_count.load(Ordering::Relaxed),
+            1
+        );
+        session_registry::close_session(&session.id, 0, "done");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
