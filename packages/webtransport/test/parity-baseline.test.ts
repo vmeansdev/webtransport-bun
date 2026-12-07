@@ -80,9 +80,20 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			expect(stats).toBeDefined();
 			expect(stats.datagrams).toBeDefined();
 			expect(typeof stats.datagrams.droppedIncoming).toBe("number");
-			expect(typeof stats.datagrams.expiredIncoming).toBe("number");
-			expect(typeof stats.datagrams.expiredOutgoing).toBe("number");
-			expect(typeof stats.datagrams.lostOutgoing).toBe("number");
+			// W3C: `datagrams` is required, its members are optional and an
+			// unavailable stat is absent. The wasm engine cannot count expired
+			// or lost datagrams and omits them (6285b4d8; docs/PARITY_MATRIX.md,
+			// "getStats() members"); native reports all four.
+			const uncounted = [
+				stats.datagrams.expiredIncoming,
+				stats.datagrams.expiredOutgoing,
+				stats.datagrams.lostOutgoing,
+			];
+			if (isWasmParityBackend()) {
+				expect(uncounted).toEqual([undefined, undefined, undefined]);
+			} else {
+				for (const value of uncounted) expect(typeof value).toBe("number");
+			}
 			expect(typeof stats.bytesSent).toBe("number");
 			expect(typeof stats.bytesReceived).toBe("number");
 			expect(typeof stats.packetsSent).toBe("number");
