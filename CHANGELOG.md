@@ -178,6 +178,26 @@ what was on the release-candidate branch and is deliberately not public in
   garbage collection, as accepted streams already did. On native server
   streams, accepted ones included, a non-`BufferSource` chunk now rejects with
   `TypeError` instead of an `E_INTERNAL` `WebTransportError`.
+- **The halves of a native bidirectional stream are independent, as on wasm
+  and in W3C.** Up to 1.0.0-rc.5 a peer RESET_STREAM ended the whole native
+  stream on the client facade and on server streams in W3C form (the writable
+  failed with `E_STREAM_RESET` and sent a reset with code 0), a peer
+  STOP_SENDING that failed a client facade write also tore down its readable,
+  `writable.abort()` sent STOP_SENDING along with RESET_STREAM, and a refused
+  (non-`BufferSource`) chunk on a server stream reset its send half with code 0.
+  Now a peer reset fails only the readable, a peer stop-sending only the
+  writable, `abort()` sends RESET_STREAM alone, and a refused chunk sends
+  nothing. The native handle's `reset()` resets the sending half only; a Node
+  `Duplex` keeps ending both halves on `WT_RESET`, `destroy()` and a failed
+  read or write. A native bidirectional stream now holds its slot until both
+  halves are done (it was released when the readable ended, while the writable
+  could still be open); a writable that is never ended keeps it, except that
+  once a read has seen the peer end the readable, an untouched writable is also
+  ended by the peer's STOP_SENDING (an outgoing unidirectional stream now
+  gives its slot back on the peer's STOP_SENDING too, without waiting for a
+  write). A stream the application drops with either
+  half open counts in `streamsAbandoned`. Code that read on after a peer reset
+  expecting the writable to fail should check the write result instead.
 - **A write on a failed native facade or server stream reports the real
   cause.** Up to 1.0.0-rc.5 a write on a native `WebTransport` client stream
   after its session closed, or after its read failed, rejected with

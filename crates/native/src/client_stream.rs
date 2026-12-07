@@ -180,6 +180,16 @@ async fn enqueue_before(
     sent.map_err(|_| wt_from_reason("E_STREAM_RESET"))
 }
 
+/// A command the bridge can no longer take failed because the half ended:
+/// report what ended it (a peer STOP_SENDING the idle bridge saw, a failed
+/// write) rather than the closed queue.
+fn fault_or(state: Option<&WriteState>, error: napi::Error) -> napi::Error {
+    match state.and_then(WriteState::fault) {
+        Some(fault) if error.reason == "E_STREAM_RESET" => fault.into_napi(),
+        _ => error,
+    }
+}
+
 /// The point by which one admission step (reservation or enqueue) must finish.
 fn admission_deadline(budget: Option<&StreamBudget>) -> Option<tokio::time::Instant> {
     budget.map(|b| {
@@ -215,11 +225,20 @@ enum StreamGuardAction {
     },
 }
 
-/// Holds the accounting action that runs when a bridge-owned stream is dropped.
+/// The stream slot itself: released once, when the last [`StreamGuard`]
+/// sharing it drops.
+struct SlotRelease {
+    action: StreamGuardAction,
+    abandoned: AtomicBool,
+}
+
+/// One holder of a stream slot. A unidirectional stream has one; a
+/// bidirectional stream has one per half ([`StreamGuard::share`]), so the
+/// slot comes back only when both halves are done.
 pub struct StreamGuard {
-    action: Option<StreamGuardAction>,
+    slot: Arc<SlotRelease>,
     /// Set when the handle that owns this guard is finalised by the garbage
-    /// collector with the stream still open; see [`StreamGuard::mark_abandoned`].
+    /// collector with this half still open; see [`StreamGuard::mark_abandoned`].
     abandoned: bool,
     /// The same mark for a guard that has moved into a bridge task, where the
     /// handle can no longer reach it. Allocated only when a bridge starts.
@@ -227,13 +246,20 @@ pub struct StreamGuard {
 }
 
 impl StreamGuard {
-    /// Releases a slot taken by `ClientMetrics::try_admit_stream`.
-    pub fn client(metrics: Arc<crate::client::ClientMetrics>, bidi: bool) -> Self {
+    fn new(action: StreamGuardAction) -> Self {
         Self {
-            action: Some(StreamGuardAction::Client { metrics, bidi }),
+            slot: Arc::new(SlotRelease {
+                action,
+                abandoned: AtomicBool::new(false),
+            }),
             abandoned: false,
             abandoned_watch: None,
         }
+    }
+
+    /// Releases a slot taken by `ClientMetrics::try_admit_stream`.
+    pub fn client(metrics: Arc<crate::client::ClientMetrics>, bidi: bool) -> Self {
+        Self::new(StreamGuardAction::Client { metrics, bidi })
     }
 
     pub fn server(
@@ -242,21 +268,27 @@ impl StreamGuard {
         bidi: bool,
         capacity_notify: Option<Arc<Notify>>,
     ) -> Self {
+        Self::new(StreamGuardAction::Server {
+            metrics,
+            session,
+            bidi,
+            capacity_notify,
+        })
+    }
+
+    /// A second holder of the same slot, for the other half of a
+    /// bidirectional stream. Its abandoned mark is its own.
+    pub fn share(&self) -> Self {
         Self {
-            action: Some(StreamGuardAction::Server {
-                metrics,
-                session,
-                bidi,
-                capacity_notify,
-            }),
+            slot: Arc::clone(&self.slot),
             abandoned: false,
             abandoned_watch: None,
         }
     }
 
     /// Records that the slot is being given back by garbage collection: the
-    /// application dropped the stream without reading it to the end, stopping
-    /// it or destroying it. Counted in `streamsAbandoned` when the guard drops.
+    /// application dropped the stream with this half still open. Counted in
+    /// `streamsAbandoned` when the slot is released.
     pub fn mark_abandoned(&mut self) {
         self.abandoned = true;
     }
@@ -273,21 +305,27 @@ impl StreamGuard {
 
 impl Drop for StreamGuard {
     fn drop(&mut self) {
-        let Some(action) = self.action.take() else {
-            return;
-        };
         let abandoned = self.abandoned
             || self
                 .abandoned_watch
                 .as_ref()
                 .is_some_and(|watch| watch.load(Ordering::Acquire));
-        match action {
+        if abandoned {
+            self.slot.abandoned.store(true, Ordering::Release);
+        }
+    }
+}
+
+impl Drop for SlotRelease {
+    fn drop(&mut self) {
+        let abandoned = self.abandoned.load(Ordering::Acquire);
+        match &self.action {
             StreamGuardAction::Client { metrics, bidi } => {
                 metrics.streams_active.fetch_sub(1, Ordering::Relaxed);
                 if abandoned {
                     metrics.streams_abandoned.fetch_add(1, Ordering::Relaxed);
                 }
-                let counter = if bidi {
+                let counter = if *bidi {
                     &metrics.streams_bidi_active
                 } else {
                     &metrics.streams_uni_active
@@ -301,7 +339,7 @@ impl Drop for StreamGuard {
                 capacity_notify,
             } => {
                 metrics.streams_active.fetch_sub(1, Ordering::Relaxed);
-                let counter = if bidi {
+                let counter = if *bidi {
                     &session.streams_bidi_active
                 } else {
                     &session.streams_uni_active
@@ -1470,6 +1508,17 @@ fn sink_stats_common(slot: &Mutex<Option<Arc<ActiveSink>>>) -> Option<StreamSink
 /// Shared state of a stream's write half: its failure (E_STOP_SENDING,
 /// E_STREAM_RESET) and the out-of-band abort the write bridge selects on.
 type WriteErrorSlot = Arc<WriteState>;
+/// A bidi send half's share of the stream slot, reachable from both the
+/// handle and the write bridge so whichever is done first gives it back.
+type SendSlot = Arc<Mutex<Option<StreamGuard>>>;
+
+fn release_send_slot(slot: &SendSlot) {
+    let share = match slot.lock() {
+        Ok(mut guard) => guard.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    };
+    drop(share);
+}
 /// Shared slot for the read half's failure (E_STREAM_RESET, E_SESSION_CLOSED).
 type ReadErrorSlot = Arc<Mutex<Option<StreamFault>>>;
 type ReadBridgeParts = (
@@ -1638,6 +1687,10 @@ pub struct ClientBidiStreamHandle {
     read_rx: Mutex<Option<Arc<TokioMutex<mpsc::Receiver<StreamChunk>>>>>,
     write_tx: Mutex<Option<mpsc::Sender<StreamCmd>>>,
     lazy_send_stream: Mutex<Option<wtransport::SendStream>>,
+    /// The send half's share of the stream slot (the receive half holds the
+    /// other). Emptied when the send half ends: by its write bridge, by a
+    /// reset while it is lazy, or by `dispose`.
+    send_slot: SendSlot,
     deferred_recv: Mutex<Option<(wtransport::RecvStream, StreamGuard)>>,
     /// Terminal event a batch consumed while still holding bytes; see
     /// [`TerminalLatch`].
@@ -1688,6 +1741,7 @@ impl ClientBidiStreamHandle {
             read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
             write_tx: Mutex::new(Some(write_tx)),
             lazy_send_stream: Mutex::new(None),
+            send_slot: Arc::new(Mutex::new(None)),
             deferred_recv: Mutex::new(None),
             deferred_terminal: TerminalLatch::default(),
             stop_tx: std::sync::Mutex::new(Some(stop_tx)),
@@ -1732,6 +1786,7 @@ impl ClientBidiStreamHandle {
             read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
             write_tx: Mutex::new(Some(write_tx)),
             lazy_send_stream: Mutex::new(None),
+            send_slot: Arc::new(Mutex::new(None)),
             deferred_recv: Mutex::new(None),
             deferred_terminal: TerminalLatch::default(),
             stop_tx: std::sync::Mutex::new(Some(stop_tx)),
@@ -1769,6 +1824,7 @@ impl ClientBidiStreamHandle {
             read_rx: Mutex::new(None),
             write_tx: Mutex::new(None),
             lazy_send_stream: Mutex::new(Some(send_stream)),
+            send_slot: Arc::new(Mutex::new(Some(guard.share()))),
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
             stop_tx: std::sync::Mutex::new(None),
@@ -1808,6 +1864,7 @@ impl ClientBidiStreamHandle {
             read_rx: Mutex::new(None),
             write_tx: Mutex::new(None),
             lazy_send_stream: Mutex::new(Some(send_stream)),
+            send_slot: Arc::new(Mutex::new(Some(guard.share()))),
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
             stop_tx: std::sync::Mutex::new(None),
@@ -2001,6 +2058,7 @@ impl ClientBidiStreamHandle {
         spawn_bidi_write_bridge_on(
             self.bridge_runtime.get(),
             send_stream,
+            Arc::clone(&self.send_slot),
             write_rx,
             write_error_slot,
         );
@@ -2031,6 +2089,27 @@ impl ClientBidiStreamHandle {
         .await;
         let _ = self.dispose();
         result
+    }
+
+    /// Called when a read finds the peer's end of the receive half (FIN or
+    /// reset). An idle send half still holds a slot share, and a peer that
+    /// has gone away (reset plus STOP_SENDING, as a destroyed Node stream
+    /// sends) would otherwise leave it open until the application or the
+    /// garbage collector gets to it. Hand it to a write bridge, which ends it
+    /// on the peer's STOP_SENDING (see `run_write_bridge`), so the slot and the
+    /// QUIC stream credit come back. Not after a local stop: that is teardown,
+    /// and the reset that follows ends the send half.
+    fn watch_idle_send_half(&self) {
+        if self.finished.load(Ordering::Acquire) || self.read_aborted.load(Ordering::Acquire) {
+            return;
+        }
+        let lazy = self
+            .lazy_send_stream
+            .lock()
+            .is_ok_and(|lazy| lazy.is_some());
+        if lazy {
+            let _ = self.ensure_write_tx();
+        }
     }
 
     fn abort_read(&self) {
@@ -2105,6 +2184,7 @@ impl ClientBidiStreamHandle {
         if let Ok(mut lazy) = self.lazy_send_stream.lock() {
             lazy.take();
         }
+        release_send_slot(&self.send_slot);
         if let Ok(mut deferred) = self.deferred_recv.lock() {
             deferred.take();
         }
@@ -2168,13 +2248,20 @@ fn mark_abandoned_receive(
 
 impl Drop for ClientBidiStreamHandle {
     fn drop(&mut self) {
+        let dealt_with =
+            !self.delivered.load(Ordering::Acquire) || self.released.load(Ordering::Acquire);
         mark_abandoned_receive(
             &self.deferred_recv,
             &self.slot_watch,
-            !self.delivered.load(Ordering::Acquire)
-                || self.released.load(Ordering::Acquire)
-                || self.read_aborted.load(Ordering::Acquire),
+            dealt_with || self.read_aborted.load(Ordering::Acquire),
         );
+        if !dealt_with && !self.finished.load(Ordering::Acquire) {
+            if let Ok(mut slot) = self.send_slot.lock() {
+                if let Some(slot) = slot.as_mut() {
+                    slot.mark_abandoned();
+                }
+            }
+        }
         abort_undelivered_send(&self.lazy_send_stream, &self.delivered, &self.finished);
         self.release_live_counter();
     }
@@ -2251,6 +2338,14 @@ impl ClientBidiStreamHandle {
     }
 
     async fn read_batch_inner(&self, max_bytes: u32) -> Result<Option<CoalescedChunks>> {
+        let result = self.read_batch_once(max_bytes).await;
+        if !matches!(result, Ok(Some(_))) {
+            self.watch_idle_send_half();
+        }
+        result
+    }
+
+    async fn read_batch_once(&self, max_bytes: u32) -> Result<Option<CoalescedChunks>> {
         let _probe_method = await_probe::enter(&await_probe::READ_METHOD);
         if let Some(result) = read_deferred_direct_batch(
             DirectReadCtx {
@@ -2292,6 +2387,14 @@ impl ClientBidiStreamHandle {
     }
 
     pub(crate) async fn read_inner(&self) -> Result<Option<crate::payload_buffer::PayloadBuffer>> {
+        let result = self.read_once().await;
+        if !matches!(result, Ok(Some(_))) {
+            self.watch_idle_send_half();
+        }
+        result
+    }
+
+    async fn read_once(&self) -> Result<Option<crate::payload_buffer::PayloadBuffer>> {
         let _probe_method = await_probe::enter(&await_probe::READ_METHOD);
         if let Some(result) = self.read_deferred_direct().await? {
             return Ok(result);
@@ -2430,7 +2533,9 @@ impl ClientBidiStreamHandle {
             }
             // On timeout or send failure the chunk drops here, releasing its
             // reservation, and nothing of it is ever written.
-            enqueue_before(&tx, StreamCmd::Data(chunk), deadline).await?;
+            enqueue_before(&tx, StreamCmd::Data(chunk), deadline)
+                .await
+                .map_err(|error| fault_or(self.write_state().as_deref(), error))?;
         }
         Ok(())
     }
@@ -2494,21 +2599,22 @@ impl ClientBidiStreamHandle {
         sink_stats_common(&self.sink)
     }
 
+    /// Reset the send half (RESET_STREAM) and nothing else: the receive half
+    /// keeps delivering until it ends or `stop_sending` stops it, as a W3C
+    /// `writable.abort()` requires. Callers tearing down the whole stream
+    /// call `stop_sending` as well, or `dispose`.
     #[napi]
     pub fn reset(&self, code: u32) -> WtResult<()> {
         self.finished.store(true, Ordering::Release);
-        // Reset must terminate the receive bridge too. The JS facade normally
-        // sends STOP_SENDING first, but native callers and delayed wrapper
-        // teardown must not leave a recv task holding the transport stream.
-        let _ = self.stop_sending(code);
         // Accepted server bidi streams keep their send half lazy until JS writes.
         // Resetting such a stream must not materialize a write bridge just to send
         // one terminal control frame: that bridge can outlive the JS wrapper during
         // session teardown and retain the native handle. Reset the transport-owned
-        // send stream directly while it is still lazy.
+        // send stream directly while it is still lazy; its slot share goes with it.
         if let Ok(mut lazy) = self.lazy_send_stream.lock() {
             if let Some(mut send_stream) = lazy.take() {
                 let _ = send_stream.reset(code);
+                release_send_slot(&self.send_slot);
                 return Ok(());
             }
         }
@@ -2564,9 +2670,12 @@ impl ClientBidiStreamHandle {
         let _probe_method = await_probe::enter(&await_probe::FINISH_METHOD);
         self.finished.store(true, Ordering::Release);
         let tx = self.ensure_write_tx()?;
+        let state = self.write_state();
         let deadline = admission_deadline(self.send_budget_for_deadline().as_ref());
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        enqueue_before(&tx, StreamCmd::FinishWithAck(done_tx), deadline).await?;
+        enqueue_before(&tx, StreamCmd::FinishWithAck(done_tx), deadline)
+            .await
+            .map_err(|error| fault_or(state.as_deref(), error))?;
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),
@@ -2740,7 +2849,9 @@ impl ClientUniSendHandle {
             }
             // On timeout or send failure the chunk drops here, releasing its
             // reservation, and nothing of it is ever written.
-            enqueue_before(&tx, StreamCmd::Data(chunk), deadline).await?;
+            enqueue_before(&tx, StreamCmd::Data(chunk), deadline)
+                .await
+                .map_err(|error| fault_or(self.write_error_slot.as_deref(), error))?;
         }
         Ok(())
     }
@@ -2789,7 +2900,9 @@ impl ClientUniSendHandle {
             .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
         let deadline = admission_deadline(self.budget.as_ref());
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        enqueue_before(&tx, StreamCmd::FinishWithAck(done_tx), deadline).await?;
+        enqueue_before(&tx, StreamCmd::FinishWithAck(done_tx), deadline)
+            .await
+            .map_err(|error| fault_or(self.write_error_slot.as_deref(), error))?;
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),
@@ -3460,6 +3573,14 @@ async fn finish_send_stream(
         .map_err(|error| StreamFault::from_write(&error))
 }
 
+/// What ended a write bridge's wait for its next command.
+enum Idle {
+    Command(Option<StreamCmd>),
+    Stopped(
+        std::result::Result<Option<wtransport::quinn::VarInt>, wtransport::quinn::StoppedError>,
+    ),
+}
+
 /// Drive one stream's write half until it finishes, fails or is reset.
 ///
 /// Every await that can block on the peer (the next command, `write_all`, the
@@ -3469,15 +3590,46 @@ async fn finish_send_stream(
 /// and drained (dropping each queued chunk releases its byte reservation,
 /// dropping a FIN ack sender fails its waiter), and parked writers see the
 /// closed queue as `E_STREAM_RESET`.
+///
+/// While it waits for a command it also watches for the peer's STOP_SENDING:
+/// the half is then over (the next write fails with the peer's code), so it
+/// answers with RESET_STREAM carrying that code and exits, which gives back
+/// the slot share the bridge holds without waiting for another write.
 async fn run_write_bridge(
     mut send_stream: wtransport::SendStream,
     mut write_rx: mpsc::Receiver<StreamCmd>,
     state: WriteErrorSlot,
 ) {
+    let stopped = send_stream.quic_stream().stopped();
+    tokio::pin!(stopped);
+    let mut watch_stop = true;
     let outcome: std::result::Result<(), u32> = async {
         loop {
-            let Some(cmd) = abortable(&state.abort, write_rx.recv()).await? else {
-                return Ok(());
+            let idle = abortable(&state.abort, async {
+                if !watch_stop {
+                    return Idle::Command(write_rx.recv().await);
+                }
+                tokio::select! {
+                    biased;
+                    cmd = write_rx.recv() => Idle::Command(cmd),
+                    stop = &mut stopped => Idle::Stopped(stop),
+                }
+            })
+            .await?;
+            let cmd = match idle {
+                Idle::Command(Some(cmd)) => cmd,
+                Idle::Command(None) => return Ok(()),
+                Idle::Stopped(Ok(Some(raw))) => {
+                    let code = crate::stream_fault::peer_app_code(raw.into_inner());
+                    state.record_fault(StreamFault::PeerStopped(code));
+                    return Err(code);
+                }
+                // Lost connection (or nothing to stop): only commands can end
+                // the bridge now.
+                Idle::Stopped(_) => {
+                    watch_stop = false;
+                    continue;
+                }
             };
             match cmd {
                 StreamCmd::Data(chunk) => {
@@ -3521,10 +3673,14 @@ async fn run_write_bridge(
 fn spawn_bidi_write_bridge_on(
     rt: &tokio::runtime::Runtime,
     send_stream: wtransport::SendStream,
+    slot: SendSlot,
     write_rx: mpsc::Receiver<StreamCmd>,
     state: WriteErrorSlot,
 ) {
-    rt.spawn(run_write_bridge(send_stream, write_rx, state));
+    rt.spawn(async move {
+        run_write_bridge(send_stream, write_rx, state).await;
+        release_send_slot(&slot);
+    });
 }
 
 fn spawn_recv_bridge_on_with_permit(
@@ -4500,9 +4656,41 @@ mod tests {
         let (slot, handle) = deferred_server_bidi(&lb).await;
         handle.mark_delivered();
         handle.stop_sending(3).expect("stopSending");
+        handle.reset(3).expect("reset");
         slot_released(&slot).await;
         drop(handle);
-        assert_eq!(abandoned(&slot), 0, "stopped");
+        assert_eq!(abandoned(&slot), 0, "stopped and reset");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_bidi_stream_with_one_half_open_holds_its_slot_and_counts_it_if_dropped() {
+        let lb = loopback_pair().await;
+
+        let (slot, handle) = deferred_server_bidi(&lb).await;
+        handle.mark_delivered();
+        handle.stop_sending(3).expect("stopSending");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(
+            slot.0.streams_active.load(Ordering::Relaxed),
+            1,
+            "send open"
+        );
+        drop(handle);
+        slot_released(&slot).await;
+        assert_eq!(abandoned(&slot), 1, "writable never ended");
+
+        let (slot, handle) = deferred_server_bidi(&lb).await;
+        handle.mark_delivered();
+        handle.reset(4).expect("reset");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(
+            slot.0.streams_active.load(Ordering::Relaxed),
+            1,
+            "recv open"
+        );
+        drop(handle);
+        slot_released(&slot).await;
+        assert_eq!(abandoned(&slot), 1, "readable never ended");
     }
 
     /// A create call that loses its caller (the session closing under it)
@@ -4581,8 +4769,124 @@ mod tests {
                 .expect("accept task");
         handle.ensure_deferred_read_bridge().await.expect("bridge");
         peer_send.finish().await.expect("peer finish");
+        handle.finish_wait_inner().await.expect("finish");
         // The bridge reads the end and gives the slot back on its own.
         slot_released(&slot).await;
+        drop(handle);
+        assert_eq!(abandoned(&slot), 0);
+    }
+
+    /// A server bidi stream the client opened and announced with one byte,
+    /// as a deferred handle holding a server slot, and the client's halves.
+    async fn accepted_server_bidi(
+        lb: &Loopback,
+    ) -> (
+        ServerSlot,
+        ClientBidiStreamHandle,
+        wtransport::SendStream,
+        wtransport::RecvStream,
+    ) {
+        let (mut peer_send, peer_recv) = lb
+            .client
+            .open_bi()
+            .await
+            .expect("open")
+            .await
+            .expect("bidi");
+        peer_send.write_all(&[1]).await.expect("announce");
+        let (send, recv) =
+            tokio::time::timeout(std::time::Duration::from_secs(5), lb.server.accept_bi())
+                .await
+                .expect("the server sees the stream")
+                .expect("accept");
+        let (slot, guard) = server_slot(true);
+        let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+        handle.mark_delivered();
+        let first = handle
+            .read_inner()
+            .await
+            .expect("first read")
+            .expect("data");
+        assert_eq!(first.as_ref(), &[1]);
+        (slot, handle, peer_send, peer_recv)
+    }
+
+    fn active(slot: &ServerSlot) -> u64 {
+        slot.0.streams_active.load(Ordering::Relaxed)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn reset_ends_only_the_send_half_and_sends_no_stop_sending() {
+        let lb = loopback_pair().await;
+        let (slot, handle, mut peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+        handle.reset(5).expect("reset");
+        let (_, peer_read) = read_peer_to_end(&mut peer_recv).await;
+        assert_eq!(peer_read, Err(StreamFault::PeerReset(5)));
+        // No STOP_SENDING reached the peer: its writes still go through.
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(300), peer_send.stopped())
+                .await
+                .is_err(),
+            "the peer was stopped"
+        );
+        peer_send.write_all(&[2]).await.expect("peer write");
+        let next = handle.read_inner().await.expect("read").expect("data");
+        assert_eq!(next.as_ref(), &[2]);
+        assert_eq!(active(&slot), 1, "the receive half is still open");
+        peer_send.finish().await.expect("peer finish");
+        assert!(handle.read_inner().await.expect("eof").is_none());
+        slot_released(&slot).await;
+        drop(handle);
+        assert_eq!(abandoned(&slot), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_peer_reset_leaves_the_send_half_open_and_the_slot_held() {
+        let lb = loopback_pair().await;
+        let (slot, handle, mut peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+        peer_send.reset(42).expect("peer reset");
+        let err = handle
+            .read_inner()
+            .await
+            .err()
+            .expect("the read sees the reset");
+        assert_eq!(err.reason, StreamFault::PeerReset(42).message());
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert_eq!(active(&slot), 1, "the send half is still open");
+        handle
+            .write_bytes(vec![7])
+            .await
+            .expect("write after the peer reset");
+        handle.finish_wait_inner().await.expect("finish");
+        let (got, peer_read) = read_peer_to_end(&mut peer_recv).await;
+        assert_eq!((got, peer_read), (vec![7], Ok(())));
+        slot_released(&slot).await;
+        drop(handle);
+        assert_eq!(abandoned(&slot), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_idle_send_half_ends_on_the_peers_stop_sending_once_its_receive_half_ended() {
+        let lb = loopback_pair().await;
+        let (slot, handle, mut peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+        // What a destroyed peer stream sends: STOP_SENDING and RESET_STREAM.
+        peer_recv
+            .quic_stream_mut()
+            .stop(43u32.into())
+            .expect("peer stop");
+        peer_send.reset(42).expect("peer reset");
+        handle
+            .read_inner()
+            .await
+            .err()
+            .expect("the read sees the reset");
+        // No write ever touches the send half, yet the slot comes back.
+        slot_released(&slot).await;
+        let err = handle
+            .write_bytes(vec![1])
+            .await
+            .expect_err("the half is over");
+        assert_eq!(err.reason, StreamFault::PeerStopped(43).message());
         drop(handle);
         assert_eq!(abandoned(&slot), 0);
     }

@@ -613,6 +613,17 @@ async function writesAfterPeerStopSending(engine: Engine, side: Side) {
 	});
 }
 
+/** The peer stops our sending half with code 41: our readable still delivers. */
+async function readAfterPeerStopSending(engine: Engine, side: Side) {
+	return withRig(engine, {}, async (rig) => {
+		const { local, peer } = await openStreamPair(rig, side);
+		await withTimeout(peer.reader.cancel(41), WAIT_MS, "peer cancel");
+		const refused = (await writeUntilRefused(local.writer)).first;
+		await peer.writer.write(Uint8Array.of(5));
+		return { refused, read: await readBytes(local.reader, 1) };
+	});
+}
+
 /** The peer resets its sending half with code 42: our read, then two writes. */
 async function writesAfterPeerReset(engine: Engine, side: Side) {
 	return withRig(engine, {}, async (rig) => {
@@ -654,9 +665,32 @@ function peerStreamControlCases(): ParityCase[] {
 				run: (engine) => writesAfterPeerStopSending(engine, side),
 			},
 			{
-				name: `the peer resets with code 42: the ${side}'s read fails with E_STREAM_RESET 42 and its writes match`,
-				knownDivergence:
-					"native ends both halves on a peer reset and its abort() also sends STOP_SENDING (Rust bidi reset); wasm keeps the writable (needs a native change)",
+				name: `the peer stops sending with code 41: the ${side}'s readable still delivers after the refused write`,
+				expected: {
+					refused: {
+						error: {
+							code: "E_STOP_SENDING",
+							source: "stream",
+							streamErrorCode: 41,
+						},
+					},
+					read: [5],
+				},
+				run: (engine) => readAfterPeerStopSending(engine, side),
+			},
+			{
+				name: `the peer resets with code 42: the ${side}'s read fails with E_STREAM_RESET 42 and its writable stays usable`,
+				expected: {
+					read: {
+						error: {
+							code: "E_STREAM_RESET",
+							source: "stream",
+							streamErrorCode: 42,
+						},
+					},
+					write: { ok: "undefined" },
+					writeAgain: { ok: "undefined" },
+				},
 				run: (engine) => writesAfterPeerReset(engine, side),
 			},
 		);
@@ -913,6 +947,27 @@ async function createdStreamChunkTypes(engine: Engine) {
 			received,
 			string: "error" in string ? { errorName } : string,
 		};
+	});
+}
+
+/**
+ * A refused chunk sends nothing: the peer sees no reset, and the readable
+ * still delivers.
+ */
+async function createdStreamAfterRefusedChunk(engine: Engine) {
+	return withRig(engine, {}, async (rig) => {
+		const { server, peer } = await serverCreatedPair(rig);
+		let refused: string | null = null;
+		await server.writer.write("text" as unknown as Uint8Array).catch((e) => {
+			refused = (e as Error).name;
+		});
+		const peerRead = await readWithTimeout(peer.reader, 300, "peer read").then(
+			() => "settled",
+			(e: Error) =>
+				e.message.startsWith("timeout after") ? "pending" : "settled",
+		);
+		await peer.writer.write(Uint8Array.of(4));
+		return { refused, peerRead, read: await readBytes(server.reader, 1) };
 	});
 }
 
@@ -1263,8 +1318,7 @@ const cases: ParityCase[] = [
 	},
 	{
 		name: "a server-created bidi stream: aborting the writable leaves the readable usable",
-		knownDivergence:
-			"native abort() also sends STOP_SENDING: the Rust bidi reset stops the receive half (needs a native change)",
+		expected: { peerWrite: { ok: "undefined" }, read: { ok: [3] } },
 		run: (engine) => createdStreamHalves(engine, "writable"),
 	},
 	{
@@ -1276,6 +1330,11 @@ const cases: ParityCase[] = [
 			string: { errorName: "TypeError" },
 		},
 		run: createdStreamChunkTypes,
+	},
+	{
+		name: "a server-created stream that refused a chunk sent nothing: no reset, the readable still delivers",
+		expected: { refused: "TypeError", peerRead: "pending", read: [4] },
+		run: createdStreamAfterRefusedChunk,
 	},
 	{
 		name: "waitUntilAvailable: a server-created stream opens once a slot frees",
@@ -1303,9 +1362,9 @@ const cases: ParityCase[] = [
 ];
 
 /**
- * A wasm peer resets its sending half with code 42 (RESET_STREAM alone, which
- * a native peer cannot send) on a stream to a native end on `side`: the native
- * read, two writes after it, and what the wasm peer then receives.
+ * A wasm peer resets its sending half with code 42 (RESET_STREAM alone) on a
+ * stream to a native end on `side`: the native read, two writes after it, and
+ * the first byte the wasm peer then receives.
  */
 async function nativeAfterWasmPeerReset(side: Side) {
 	const wasm = wasmModule;
@@ -1393,7 +1452,7 @@ async function nativeAfterWasmPeerReset(side: Side) {
 		const writeAgain = await writeOutcome(pair.local.writer);
 		const peerRead = await streamOutcome(async () => {
 			const r = await readWithTimeout(pair.peer.reader, WAIT_MS, "peer read");
-			return Array.from(r.value ?? []);
+			return r.value?.[0];
 		});
 		return { read, write, writeAgain, peerRead };
 	} finally {
@@ -1402,26 +1461,23 @@ async function nativeAfterWasmPeerReset(side: Side) {
 }
 
 /**
- * Not a parity case: native ends both halves on a peer reset (wasm keeps the
- * writable, see the todo cases), so this pins what native writes report then.
+ * Across engines: a reset from a wasm peer ends only the native end's
+ * readable, and what the native end writes afterwards reaches the peer.
  */
 describe.skipIf(!wasmAvailable)("native end with a wasm peer", () => {
-	const reset = {
-		error: { code: "E_STREAM_RESET", source: "stream", streamErrorCode: 42 },
-	};
 	for (const side of ["server", "client"] as const) {
-		test(`a peer RESET_STREAM ends the native ${side}'s stream: the read and every later write fail with the peer's code`, async () => {
+		test(`a peer RESET_STREAM fails the native ${side}'s read with the peer's code and leaves its writable usable`, async () => {
 			expect(await nativeAfterWasmPeerReset(side)).toStrictEqual({
-				read: reset,
-				write: reset,
-				writeAgain: reset,
-				peerRead: {
+				read: {
 					error: {
 						code: "E_STREAM_RESET",
 						source: "stream",
-						streamErrorCode: 0,
+						streamErrorCode: 42,
 					},
 				},
+				write: { ok: "undefined" },
+				writeAgain: { ok: "undefined" },
+				peerRead: { ok: 3 },
 			});
 		}, 30_000);
 	}

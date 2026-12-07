@@ -590,9 +590,13 @@ export type StopSendable = { [WT_STOP_SENDING](code?: number): void };
 ``` 
 
 For browser-shaped facade streams, the control mapping is:
-- Writable stream `abort(reason)` -> stream reset (native reset path)
-- Readable stream `cancel(reason)` -> stop-sending (native stop-sending path)
-- Symbol controls remain available for Node-first compatibility.
+- Writable stream `abort(reason)` -> RESET_STREAM on the sending half alone
+- Readable stream `cancel(reason)` -> STOP_SENDING on the receiving half alone
+- Symbol controls remain available for Node-first compatibility. On a Node
+  `Duplex`, `WT_RESET` tears the whole stream down (STOP_SENDING and
+  RESET_STREAM with its code, then `destroy()`), because a `Duplex` has one
+  `destroy()`; `WT_STOP_SENDING` stops only the receiving half. On a W3C
+  stream pair, `WT_RESET` likewise ends both halves.
 
 The code is an application error code: an integer in `0..2^32-1`, as a session
 `close()` code is. A code given explicitly — to `WT_RESET`/`WT_STOP_SENDING`,
@@ -611,18 +615,22 @@ peer stop-sending fails the next write, with a `WebTransportError` whose `code`
 is `E_STREAM_RESET` / `E_STOP_SENDING`, `source` is `"stream"`, and
 `streamErrorCode` is the peer's application code. This holds for Node streams,
 facade streams and server streams on both backends. Local resets and session
-loss leave `streamErrorCode` null. Known engine difference: on native a peer
-reset ends the whole bidirectional stream (its send half is reset with code 0)
-and every later write fails with the same `E_STREAM_RESET` and peer code,
-while wasm keeps the writable usable as W3C specifies. A native `abort()` also
-sends STOP_SENDING with its code, because the native reset stops the receive
-half too, so a peer's next write fails with `E_STOP_SENDING`. Both need a
-native change and are tracked as `todo` cases in `test/engine-parity.test.ts`.
+loss leave `streamErrorCode` null. The two halves of a bidirectional stream are
+independent on both engines, as W3C specifies, for browser-shaped facade
+streams and server streams in W3C form: a peer reset fails only the readable
+and the writable stays usable; a peer stop-sending fails only the writable and
+the readable keeps delivering. A Node `Duplex` read or written through Node's
+own API is destroyed by a failed read or write, which ends both halves.
 
-Every stream must be finished by the application. A stream holds a slot
-against the per-session and global stream caps until it is read to the end,
-destroyed or stopped (an outgoing unidirectional stream: ended or destroyed),
-or its session closes. On the native engine a stream dropped without any of
+Every stream must be finished by the application. A unidirectional stream
+holds a slot against the per-session and global stream caps until it is read
+to the end, stopped or destroyed (an outgoing one: ended, reset or destroyed),
+or its session closes. A bidirectional stream holds its slot until both halves
+are done: the receiving half read to the end, reset by the peer or stopped,
+and the sending half finished, reset or stopped by the peer; destroying it
+ends both. On native, once a read has seen the peer end the receiving half, an
+untouched sending half also ends on the peer's stop-sending without waiting
+for a write. On the native engine a stream dropped without any of
 these keeps its slot until the garbage collector finalises it, and is counted
 in `streamsAbandoned` on its session and, for a server session, on the server
 (docs/OPERATIONS.md, "Abandoned streams").
@@ -632,16 +640,15 @@ A failed write ends the stream. When a write or the closing `finish` fails
 promise carries that error, the send half is reset natively (RESET_STREAM
 echoing the peer's code for a STOP_SENDING, otherwise 0), every queued write
 fails, and a Node `Duplex` is destroyed with the error, which closes it and
-releases its accounting. Because the native bidirectional reset ends both
-directions, the receive half of that `Duplex` ends with it, on the Node and
-the browser-shaped client facade alike. This is a behaviour change: earlier
-releases left the stream open with its later write callbacks never invoked.
+releases its accounting; its receive half ends with it. On browser-shaped
+facade streams and server streams in W3C form only the writable ends. This is
+a behaviour change: earlier releases left the stream open with its later write
+callbacks never invoked.
 
 Every later write fails with the error that ended the stream: the write
 failure, or on a browser-shaped facade or server stream the read failure that
-ended both halves (`E_SESSION_CLOSED` once the session is gone, the peer's
-`E_STREAM_RESET` and code after a peer reset), and `E_STREAM_RESET` after a
-local reset. A Node stream follows Node instead: a `write()` on a
+ended both halves (`E_SESSION_CLOSED` once the session is gone; a peer reset
+ends only the readable), and `E_STREAM_RESET` after a local reset. A Node stream follows Node instead: a `write()` on a
 destroyed stream calls back with Node's `ERR_STREAM_DESTROYED` without
 reaching the transport, and the cause is the stream's `errored` property (also
 emitted as its `'error'` event).

@@ -16,6 +16,7 @@ import type {
 import { Duplex, Readable, Writable } from "node:stream";
 import {
 	checkStreamErrorCode,
+	isPeerStreamReset,
 	peerStreamErrorCode,
 	teardownStreamErrorCode,
 	WebTransportError,
@@ -55,6 +56,15 @@ export const WT_DIRECT_READ_OWNER: unique symbol = Symbol(
  * `_write` runs, so the web adapter asks for the real cause here.
  */
 export const WT_WRITE_ERROR: unique symbol = Symbol("WT_WRITE_ERROR");
+
+/**
+ * Internal: abort only the sending half (RESET_STREAM), as a W3C
+ * `writable.abort()` does. `WT_RESET` on a Node `Duplex` tears down both.
+ */
+export const WT_ABORT_SEND: unique symbol = Symbol("WT_ABORT_SEND");
+
+/** A Node stream whose sending half can be aborted on its own. */
+export type SendAbortable = { [WT_ABORT_SEND](code: number): void };
 
 /** A Node stream that remembers why its sending half ended. */
 export type WriteErrorSource = { [WT_WRITE_ERROR](): Error | null };
@@ -135,7 +145,7 @@ export interface BidiStreamOptions extends DuplexOptions {
 
 export class BidiStream
 	extends Duplex
-	implements Resettable, StopSendable, WriteErrorSource
+	implements Resettable, StopSendable, SendAbortable, WriteErrorSource
 {
 	private readonly _handleId: StreamHandleId;
 	#nativeHandle: any;
@@ -213,19 +223,33 @@ export class BidiStream
 	 * when that is the failure) and later writes fail with the same error.
 	 * Node's own handling is insufficient here: with autoDestroy off it errors
 	 * the writable without destroying it, so later writes buffer forever with
-	 * their callbacks never run. The receive half goes too, because the
-	 * native bidi reset ends both directions of the stream.
+	 * their callbacks never run. The receive half goes too: a Node `Duplex`
+	 * has one `destroy()`. Under a direct web readable (the W3C facade) only
+	 * the send half is reset: the web writable is already errored, so Node's
+	 * writable is never written again, and the readable keeps delivering.
 	 */
 	#failSend(err: Error): void {
 		if (this.#sendError || this.#destroyed) return;
 		this.#sendError = err;
-		this.destroy(err);
+		if (!this.#directRead) {
+			this.destroy(err);
+			return;
+		}
+		try {
+			this.#nativeHandle?.reset?.(sendResetCode(err));
+		} catch {
+			// Session teardown may already have closed the native stream.
+		}
+		this.#writableFinished = true;
+		this.#freeWhenBothDone();
 	}
 
 	/**
 	 * Hand the receive half to a direct web readable. EOF frees the handle
-	 * once the writable has finished too; a failed read destroys the stream
-	 * and so aborts both halves, and later writes fail with the read error (it
+	 * once the writable has finished too, and so does the peer's RESET_STREAM,
+	 * which ends only the receive half (W3C); the writable stays usable. Any
+	 * other failed read (the session ending) destroys the stream and so aborts
+	 * both halves, and later writes fail with the read error (it
 	 * is not re-emitted as a Node "error" event: the web stream carries it, as
 	 * the async iterator's listener used to absorb it). A cancel sends
 	 * STOP_SENDING and, unless the
@@ -248,6 +272,10 @@ export class BidiStream
 			onEnd: () => this.#markReadableEnded(),
 			onError: (err) => {
 				const mapped = mapping.toError(err);
+				if (isPeerStreamReset(err)) {
+					this.#markReadableEnded();
+					return mapped;
+				}
 				this.#readError ??= normalizeError(mapped);
 				this.destroy();
 				return mapped;
@@ -398,14 +426,25 @@ export class BidiStream
 		return this.#sendError ?? this.#readError;
 	}
 
+	/**
+	 * Tear the whole stream down: STOP_SENDING and RESET_STREAM with `code`,
+	 * then destroy. A Node `Duplex` has one `destroy()`, so both halves go;
+	 * `WT_ABORT_SEND` (a W3C `writable.abort()`) resets the sending half alone.
+	 */
 	[WT_RESET](code?: number): void {
 		const resetCode = checkStreamErrorCode(code);
 		this.#nativeTerminationRequested = true;
-		// Reset aborts the writable half. Stop the readable half as well so a
-		// pending native read bridge cannot retain the N-API handle after reset.
 		this.#nativeHandle?.stopSending?.(resetCode);
 		this.#nativeHandle?.reset(resetCode);
 		this.destroy();
+	}
+
+	[WT_ABORT_SEND](code: number): void {
+		if (this.#destroyed || this.#writableFinished) return;
+		this.#nativeHandle?.reset(code);
+		this.#sendError ??= streamError("E_STREAM_RESET");
+		this.#writableFinished = true;
+		this.#freeWhenBothDone();
 	}
 
 	[WT_STOP_SENDING](code?: number): void {

@@ -85,9 +85,11 @@ import {
 	type DirectReadable,
 	RecvStream,
 	type Resettable,
+	type SendAbortable,
 	SendStream,
 	type StopSendable,
 	type WriteErrorSource,
+	WT_ABORT_SEND,
 	WT_DIRECT_READ_OWNER,
 	WT_RESET,
 	WT_STOP_SENDING,
@@ -212,6 +214,7 @@ import {
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 	isIdleTimeoutReason,
+	isPeerStreamReset,
 	peerStreamErrorCode,
 	teardownStreamErrorCode,
 	unwrapNativeValue,
@@ -5016,7 +5019,8 @@ class ServerBidiResource implements ServerStreamResource {
 	disposed = false;
 	/** Set when the session ended before this stream finished by itself. */
 	sessionEnded = false;
-	/** The read failure that ended both halves; later writes fail with it. */
+	/** The read failure (the session ending) that ended both halves; later
+	 * writes fail with it. A peer reset ends the readable alone. */
 	terminalError: WebTransportError | null = null;
 	readableDone = false;
 	writableDone = false;
@@ -5108,6 +5112,10 @@ class ServerBidiResource implements ServerStreamResource {
 		onError: (err) => {
 			const mapped = toWebTransportError(err);
 			this.readableDone = true;
+			if (isPeerStreamReset(err)) {
+				this.maybeRelease();
+				return mapped;
+			}
 			this.terminalError ??= mapped;
 			this.release(true);
 			return mapped;
@@ -5145,14 +5153,9 @@ class ServerBidiResource implements ServerStreamResource {
 				new WebTransportError(E_SESSION_CLOSED as ErrorCode)
 			);
 		}
-		let bytes: Uint8Array;
-		try {
-			bytes = toUint8Array(chunk);
-		} catch (err) {
-			// The writable is errored for good, so nothing could finish this half.
-			this.abort(0);
-			throw err;
-		}
+		// A non-BufferSource throws before anything is sent; the QUIC stream
+		// stays as it was, as on wasm (the web writable is errored either way).
+		const bytes = toUint8Array(chunk);
 		try {
 			unwrapNativeVoid(await current.write(Buffer.from(bytes)));
 		} catch (err) {
@@ -5418,7 +5421,9 @@ function createServerIncomingBidiStreams(
 			try {
 				const nativeStream = await nativeHandle.acceptBidiStream();
 				if (cancelled) {
+					nativeStream?.stopSending?.(0);
 					nativeStream?.reset?.(0);
+					nativeStream?.dispose?.();
 					return;
 				}
 				if (!nativeStream) {
@@ -5757,7 +5762,9 @@ function nodeWritableToWebWritable(
 		},
 		abort(reason) {
 			const { code, error } = teardownStreamErrorCode(reason);
-			const fn = resettable[WT_RESET];
+			// A bidi stream's writable resets its sending half alone (W3C).
+			const abortSend = (w as unknown as Partial<SendAbortable>)[WT_ABORT_SEND];
+			const fn = abortSend ?? resettable[WT_RESET];
 			if (typeof fn === "function") fn.call(w, code);
 			if (error) throw error;
 		},

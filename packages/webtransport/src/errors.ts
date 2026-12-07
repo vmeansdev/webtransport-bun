@@ -162,6 +162,16 @@ export function peerStreamErrorCode(message: string): number | null {
 	return match ? Number(match[1]) : null;
 }
 
+/**
+ * Whether a failed read is the peer's RESET_STREAM, which ends only the
+ * receive half of a bidirectional stream: the writable stays usable (W3C).
+ */
+export function isPeerStreamReset(err: unknown): boolean {
+	const message =
+		err instanceof Error ? err.message : typeof err === "string" ? err : "";
+	return /\bE_STREAM_RESET: stream reset by peer \(code \d+\)/.test(message);
+}
+
 function codeToSource(code: ErrorCode): WebTransportErrorSource {
 	switch (code) {
 		case E_STREAM_RESET:

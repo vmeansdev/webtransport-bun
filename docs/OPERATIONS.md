@@ -405,15 +405,22 @@ Every open stream holds one slot against `maxStreamsPerSessionBidi` or
 `maxStreamsPerSessionUni` and against `maxStreamsGlobal`. On the native engine
 the slot is released when one of these happens:
 
-- a bidirectional or incoming unidirectional stream is read to the end
-  (consume it, or call `resume()` to discard the data), or the application
-  calls `destroy()` on it or stops its readable side;
-- an outgoing unidirectional stream is ended with `end()` or destroyed;
+- an incoming unidirectional stream is read to the end (consume it, or call
+  `resume()` to discard the data), or the application calls `destroy()` on it
+  or stops it;
+- an outgoing unidirectional stream is ended with `end()`, reset, destroyed
+  or stopped by the peer;
+- both halves of a bidirectional stream are done: its readable side read to
+  the end, reset by the peer or stopped, and its writable side ended (the FIN
+  acknowledged), reset or stopped by the peer. `destroy()` does both;
 - the session closes.
 
-Ending only the writable side of a bidirectional stream does not release it:
-the engine reads the stream only when the application asks, so it never sees
-the peer finish a stream that nobody reads.
+Either half alone does not release a bidirectional stream. The engine reads
+the stream only when the application asks, so it never sees the peer finish a
+stream that nobody reads; and a writable that is never ended holds the slot
+(and the peer's QUIC stream credit) after the readable is done. One exception:
+once a read has seen the peer end the readable side, an untouched writable is
+also ended by the peer's STOP_SENDING, as a destroyed peer stream sends.
 
 A stream the application drops without doing any of this keeps its slot until
 the JavaScript garbage collector finalises the stream object, which has no

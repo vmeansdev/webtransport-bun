@@ -293,6 +293,9 @@ describe("a failed write terminates the stream", () => {
 				// never reads until the client write has failed
 				await within(clientFailed.promise, "client failure");
 				peerError.resolve(await readUntilError(stream.readable.getReader()));
+				// The client's failed write ends only its writable (W3C), so this
+				// half is the server's to end before the slot comes back.
+				await within(stream.writable.close(), "server close");
 			},
 			async (url, server) => {
 				const wt = await openWTWithRetry(url, {
