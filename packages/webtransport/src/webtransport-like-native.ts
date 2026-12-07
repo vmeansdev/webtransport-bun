@@ -72,5 +72,18 @@ export function nativeToWebTransportLike(wt: WebTransport): WebTransportLike {
 		incomingUnidirectionalStreams(): AsyncIterable<ReadableStream<Uint8Array>> {
 			return iterate(wt.incomingUnidirectionalStreams);
 		},
-	};
+
+		// The native facade always fills these four; its W3C type marks every
+		// member optional, so they are pinned to numbers here.
+		async getStats() {
+			const stats = await wt.getStats();
+			return {
+				...stats,
+				bytesSent: stats.bytesSent ?? 0,
+				bytesReceived: stats.bytesReceived ?? 0,
+				packetsSent: stats.packetsSent ?? 0,
+				packetsReceived: stats.packetsReceived ?? 0,
+			};
+		},
+	} satisfies WebTransportLike;
 }

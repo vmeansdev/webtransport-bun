@@ -23,6 +23,8 @@ import {
 } from "../src/portable.js";
 import { createServer as createWasmRootServer } from "../src/wasm-create-server.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
+import { nativeToWebTransportLike } from "../src/webtransport-like-native.js";
+import { wasmToWebTransportLike } from "../src/webtransport-like-wasm.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import { sleep, withTimeout } from "./helpers/harness.js";
 import { nextPort } from "./helpers/network.js";
@@ -488,6 +490,30 @@ const cases: ParityCase[] = [
 				),
 			);
 			return results;
+		},
+	},
+	{
+		name: "WebTransportLike adapters expose getStats with the shared fields",
+		async run(engine) {
+			return withRig(engine, {}, async (rig) => {
+				const client = await rig.open();
+				const like =
+					client instanceof WebTransport
+						? nativeToWebTransportLike(client)
+						: wasmToWebTransportLike(client);
+				if (typeof like.getStats !== "function") return "no getStats";
+				const stats = await withTimeout(like.getStats(), WAIT_MS, "getStats");
+				return Object.fromEntries(
+					(
+						[
+							"bytesSent",
+							"bytesReceived",
+							"packetsSent",
+							"packetsReceived",
+						] as const
+					).map((key) => [key, typeof stats[key]]),
+				);
+			});
 		},
 	},
 	{

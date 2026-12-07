@@ -680,6 +680,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `nativeToWebTransportLike()` now returns a `getStats()`, as
+  `wasmToWebTransportLike()` always did and as `WebTransportLike` documents
+  for both adapters; it reads the native facade's `getStats()` and always
+  fills `bytesSent`, `bytesReceived`, `packetsSent` and `packetsReceived`.
+
 - A native server session's `metricsSnapshot()` read all zeros once the
   session had closed, because the handle looked its counters up in the
   session registry and the entry is removed on close. The handle now keeps
