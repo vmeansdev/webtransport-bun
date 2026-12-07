@@ -10,7 +10,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	DATAGRAM_BATCH_MAX,
@@ -291,18 +292,20 @@ describe("the datagram batch cap", () => {
 
 		// No second native definition anywhere: the server read path, the client
 		// read path and both send paths must all point at the one above.
+		const nativeSrc = fileURLToPath(
+			new URL("../../../crates/native/src/", import.meta.url),
+		);
+		const clientSubfiles = readdirSync(join(nativeSrc, "client"))
+			.filter((name) => name.endsWith(".rs") && !name.endsWith("_tests.rs"))
+			.map((name) => `client/${name}`);
 		for (const file of [
 			"session.rs",
 			"client.rs",
+			...clientSubfiles,
 			"session_napi.rs",
 			"session_registry.rs",
 		]) {
-			const source = readFileSync(
-				fileURLToPath(
-					new URL(`../../../crates/native/src/${file}`, import.meta.url),
-				),
-				"utf8",
-			);
+			const source = readFileSync(join(nativeSrc, file), "utf8");
 			expect([...source.matchAll(/BATCH_MAX:\s*u32\s*=/g)].length).toBe(0);
 		}
 	});

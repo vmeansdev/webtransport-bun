@@ -41,7 +41,6 @@ export const FILE_LINE_RATCHETS: Record<string, number> = {
 	"packages/webtransport/src/index.ts": 5666,
 	"crates/wasm/src/endpoint.rs": 5356,
 	"crates/native/src/client_stream.rs": 4752,
-	"crates/native/src/client.rs": 4265,
 	"crates/wasm/src/h3.rs": 3094,
 	"crates/native/src/udp_send_batch.rs": 2952,
 	"packages/webtransport/src/backend.ts": 2866,

@@ -1,0 +1,183 @@
+//! N-API ClientSessionHandle struct and thin binding surface.
+
+use super::{
+    effective_max_datagram_size, AcceptBiReq, AcceptUniReq, ClientMetrics, OpenBiReq, OpenUniReq,
+};
+use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
+use crate::error::WtResult;
+use napi::bindgen_prelude::{Buffer, Either, Uint8Array};
+use napi::{Env, JsObject, Result};
+use napi_derive::napi;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
+
+#[napi]
+#[derive(Clone)]
+pub struct ClientSessionHandle {
+    pub(super) id: String,
+    pub(super) peer_ip: String,
+    pub(super) peer_port: u32,
+    pub(super) dgram_send_tx: Option<mpsc::Sender<Vec<u8>>>,
+    pub(super) dgram_recv_rx: Arc<TokioMutex<mpsc::Receiver<bytes::Bytes>>>,
+    pub(super) datagram_budget_bytes: u64,
+    pub(super) backpressure_timeout_ms: u64,
+    pub(super) max_datagram_size: usize,
+    pub(super) stream_open_bi_tx: Option<mpsc::Sender<OpenBiReq>>,
+    pub(super) stream_open_uni_tx: Option<mpsc::Sender<OpenUniReq>>,
+    pub(super) stream_accept_bi_tx: Option<mpsc::Sender<AcceptBiReq>>,
+    pub(super) stream_accept_uni_tx: Option<mpsc::Sender<AcceptUniReq>>,
+    pub(super) close_tx: Option<Arc<watch::Sender<(u32, String)>>>,
+    pub(super) client_metrics: Arc<ClientMetrics>,
+    pub(super) closed: Arc<AtomicBool>,
+    pub(super) datagram_lifecycle_notify: Arc<Notify>,
+    pub(super) conn: Option<wtransport::Connection>,
+    pub(super) zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
+}
+
+#[napi]
+impl ClientSessionHandle {
+    #[napi(getter)]
+    pub fn id(&self) -> String {
+        self.id.clone()
+    }
+
+    #[napi(getter)]
+    pub fn peer_ip(&self) -> String {
+        self.peer_ip.clone()
+    }
+
+    #[napi(getter)]
+    pub fn peer_port(&self) -> u32 {
+        self.peer_port
+    }
+
+    #[napi(getter, js_name = "has0Rtt")]
+    pub fn has_0rtt(&self) -> bool {
+        self.zero_rtt.as_ref().is_some_and(|z| z.has_0rtt)
+    }
+
+    #[napi(getter, js_name = "accepted0Rtt")]
+    pub fn accepted_0rtt(&self) -> bool {
+        self.zero_rtt
+            .as_ref()
+            .is_some_and(|z| z.has_0rtt && z.accepted.get().copied() == Some(true))
+    }
+
+    #[napi(getter, js_name = "handshakeConfirmed")]
+    pub fn handshake_confirmed(&self) -> bool {
+        match self.zero_rtt.as_ref() {
+            Some(z) => z.accepted.get().is_some(),
+            None => true,
+        }
+    }
+
+    #[napi]
+    pub fn connection_stats(&self) -> WtResult<Option<crate::metrics::QuicConnectionStats>> {
+        if self.closed.load(Ordering::Relaxed) {
+            return Ok(None);
+        }
+        Ok(self.conn.as_ref().map(crate::metrics::quic_stats_from_conn))
+    }
+
+    #[napi]
+    pub fn max_datagram_size(&self) -> u32 {
+        let path = self.conn.as_ref().and_then(|c| c.max_datagram_size());
+        effective_max_datagram_size(self.max_datagram_size, path)
+    }
+
+    #[napi]
+    pub fn path_max_datagram_size(&self) -> WtResult<Option<u32>> {
+        Ok(self
+            .conn
+            .as_ref()
+            .and_then(|c| c.max_datagram_size())
+            .map(|n| n as u32))
+    }
+
+    #[napi]
+    pub async fn send_datagram(&self, data: Buffer) -> Option<String> {
+        match self.send_datagram_inner(data).await {
+            Ok(()) => None,
+            Err(error) => Some(error.reason.clone()),
+        }
+    }
+
+    #[napi(js_name = "trySendDatagram")]
+    pub fn try_send_datagram(&self, data: Buffer) -> Option<String> {
+        let Some(state) = self.datagram_send_state() else {
+            return Some("E_SESSION_CLOSED".to_string());
+        };
+        state.try_send_one(data.as_ref()).map(str::to_string)
+    }
+
+    #[napi(ts_return_type = "Promise<DatagramBatchResult>")]
+    pub fn send_datagram_batch(
+        &self,
+        env: Env,
+        data: Vec<Uint8Array>,
+        elapsed_ms: Option<u32>,
+    ) -> Result<JsObject> {
+        self.send_datagram_batch_inner(env, data, elapsed_ms)
+    }
+
+    #[napi(ts_return_type = "Promise<Uint8Array | null>")]
+    pub fn read_datagram(&self, env: Env) -> Result<JsObject> {
+        self.read_datagram_inner(env)
+    }
+
+    #[napi(ts_return_type = "Promise<Uint8Array[] | null>")]
+    pub fn read_datagram_batch(&self, env: Env, max: u32) -> Result<JsObject> {
+        self.read_datagram_batch_inner(env, max)
+    }
+
+    #[napi]
+    pub fn close(&self, code: Option<u32>, reason: Option<String>) -> WtResult<()> {
+        self.initiate_close(code.unwrap_or(0), reason.unwrap_or_default());
+        Ok(())
+    }
+
+    #[napi]
+    pub fn drain(&self) -> WtResult<()> {
+        if let Some(ref conn) = self.conn {
+            conn.drain_session();
+        }
+        Ok(())
+    }
+
+    #[napi(ts_return_type = "Promise<void>")]
+    pub fn wait_draining(&self, env: Env) -> Result<JsObject> {
+        self.wait_draining_inner(env)
+    }
+
+    #[napi]
+    pub fn metrics_snapshot(&self) -> WtResult<crate::metrics::SessionMetricsSnapshot> {
+        self.metrics_snapshot_inner()
+    }
+
+    #[napi]
+    pub async fn create_bidi_stream(&self) -> Either<ClientBidiStreamHandle, String> {
+        match self.create_bidi_stream_inner().await {
+            Ok(handle) => Either::A(handle),
+            Err(error) => Either::B(error.reason.clone()),
+        }
+    }
+
+    #[napi]
+    pub async fn create_uni_stream(&self) -> Either<ClientUniSendHandle, String> {
+        match self.create_uni_stream_inner().await {
+            Ok(handle) => Either::A(handle),
+            Err(error) => Either::B(error.reason.clone()),
+        }
+    }
+
+    #[napi]
+    pub async fn accept_bidi_stream(&self) -> Result<Option<ClientBidiStreamHandle>> {
+        self.accept_bidi_stream_inner().await
+    }
+
+    #[napi]
+    pub async fn accept_uni_stream(&self) -> Result<Option<ClientUniRecvHandle>> {
+        self.accept_uni_stream_inner().await
+    }
+}
