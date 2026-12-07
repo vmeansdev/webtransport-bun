@@ -1268,7 +1268,10 @@ and the experimental `./sink-reader` subpath. They promise different things.
 `packages/webtransport/test/public-surface-contract.test.ts` freezes all four
 export lists at runtime. It also checks the shared session/server contract of
 the three API surfaces at compile time (`tsc --noEmit`) and against a live
-session from each backend.
+session from each backend. `scripts/check-api-surface.ts` freezes their
+declarations: every exported type, option and signature of each entry point is
+committed under `docs/api-surface/`, and CI fails on any change not committed
+there (`docs/CI.md`).
 
 | Entrypoint | Contract |
 | --- | --- |

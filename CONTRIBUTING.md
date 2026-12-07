@@ -26,6 +26,13 @@
   - `bunx --bun biome format --write .` (the root `biome.json` limits this to project sources: build output, `node_modules`, scratch/evidence directories and tool-written JSON data are excluded)
   - `bunx --bun biome check <changed files>`
   - `bun run typecheck`
+  - `bun scripts/check-api-surface.ts`: the public declarations of every
+    entry point must match `docs/api-surface/`. When you change the public API
+    on purpose, run `bun scripts/check-api-surface.ts --update`, review the
+    diff of `docs/api-surface/` as you would the API change itself, and commit
+    it in the same commit; add the CHANGELOG entry (breaking or additive). CI
+    fails on any difference you did not commit. `bun run test:scripts` runs
+    the same check along with the script's own tests.
 - Rust:
   - `cargo fmt`
   - `cargo clippy --all-targets -- -D warnings`

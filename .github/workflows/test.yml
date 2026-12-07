@@ -398,6 +398,8 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Bounded-wait policy (AGENTS.md rule 8)
         run: bun scripts/check-bounded-waits.ts
+      - name: Public API declarations match docs/api-surface
+        run: bun scripts/check-api-surface.ts
       - name: Build native addon
         # Must follow `bun install`: build-native.ts resolves the pinned
         # @napi-rs/cli from node_modules, which does not exist before install.

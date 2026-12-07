@@ -75,7 +75,7 @@ export function experimentalTags(
 ): ExperimentalTag[] {
 	const tags: ExperimentalTag[] = [];
 	for (const [file, text] of [...files].sort(([a], [b]) =>
-		a.localeCompare(b),
+		a < b ? -1 : a > b ? 1 : 0,
 	)) {
 		const lines = text.split("\n");
 		let owner: string | undefined;

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import {
 	emitDeclarations,
 	experimentalTags,
-} from "../../../scripts/declarations-lib.js";
+} from "../../../scripts/declarations-lib.ts";
 
 const specPath = fileURLToPath(
 	new URL("../../../docs/SPEC.md", import.meta.url),
