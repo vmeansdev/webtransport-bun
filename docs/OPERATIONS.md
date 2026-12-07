@@ -425,6 +425,11 @@ sessions alike. A server also sums its sessions in its own `streamsAbandoned`
 first; a client session has only the counter. The count should stay at zero;
 anything above it is a stream leak in the application.
 
+Server streams in W3C form are the exception: the incoming streams of a root
+`ServerSession` and every stream of a `/portable` session on the native engine
+are held by their session, so a dropped one keeps its slot until the session
+closes and is never counted in `streamsAbandoned`.
+
 ### Flow-control windows
 
 Two different things bound memory, and they used to be one knob:

@@ -236,6 +236,7 @@ import {
 import {
 	type InternalMetricsSnapshot,
 	registerServerInternals,
+	registerSessionWebStreams,
 	type ServerInternals,
 	serverInternals,
 	withoutInternalMetrics,
@@ -2382,6 +2383,11 @@ class NativeServerSession implements ServerSession {
 	#incomingBidiCache: ReadableStream<WebTransportBidirectionalStream> | null =
 		null;
 	#incomingUniCache: ReadableStream<WebTransportReceiveStream> | null = null;
+	/**
+	 * Streams opened as W3C pairs (`/portable`), held until they finish or the
+	 * session ends, like the accepted ones.
+	 */
+	#webStreams = new Set<ServerStreamResource>();
 
 	#has0Rtt: boolean;
 	#handshakeConfirmedLatch = false;
@@ -2404,7 +2410,67 @@ class NativeServerSession implements ServerSession {
 		);
 		this.#closedPromise.then(() => {
 			this.#closed = true;
+			for (const stream of this.#webStreams) stream.endWithSession();
+			this.#webStreams.clear();
 		});
+		registerSessionWebStreams(this, {
+			createBidirectionalStream: async (options) => {
+				const handle = await this.#openNativeStream("bidi", options);
+				return this.#trackWebStream((onDisposed) => {
+					const { resource, stream } = createServerBidiWebStreams(
+						handle as NativeBidiStreamHandle,
+						onDisposed,
+					);
+					return { resource, value: stream };
+				});
+			},
+			createUnidirectionalStream: async (options) => {
+				const handle = await this.#openNativeStream("uni", options);
+				return this.#trackWebStream((onDisposed) => {
+					const { resource, writable } = createServerSendWebStream(
+						handle as NativeSendStreamHandle,
+						onDisposed,
+					);
+					return { resource, value: writable };
+				});
+			},
+		});
+	}
+
+	/** Open a native stream, waiting for a slot under `waitUntilAvailable`. */
+	async #openNativeStream(
+		kind: "bidi" | "uni",
+		options?: StreamOpenOptions,
+	): Promise<unknown> {
+		if (this.#closed)
+			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		const open =
+			kind === "bidi"
+				? () => this.#nativeHandle.createBidiStream()
+				: () => this.#nativeHandle.createUniStream();
+		try {
+			return await openStreamWithWait(
+				() => open().then(unwrapNativeValue),
+				options,
+				this.#streamOpenWaitTimeoutMs,
+				() => this.#closed,
+				boundNativeCapacityWait(this.#nativeHandle, kind),
+			);
+		} catch (err) {
+			throw toWebTransportError(err);
+		}
+	}
+
+	#trackWebStream<T>(
+		wrap: (onDisposed: (resource: ServerStreamResource) => void) => {
+			resource: ServerStreamResource;
+			value: T;
+		},
+	): T {
+		const { resource, value } = wrap((r) => this.#webStreams.delete(r));
+		if (this.#closed) resource.endWithSession();
+		else this.#webStreams.add(resource);
+		return value;
 	}
 
 	get id(): string {
@@ -2614,23 +2680,11 @@ class NativeServerSession implements ServerSession {
 	async createBidirectionalStream(
 		options?: StreamOpenOptions,
 	): Promise<Duplex> {
-		if (this.#closed)
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		try {
-			const nativeStream = (await openStreamWithWait(
-				() => this.#nativeHandle.createBidiStream().then(unwrapNativeValue),
-				options,
-				this.#streamOpenWaitTimeoutMs,
-				() => this.#closed,
-				boundNativeCapacityWait(this.#nativeHandle, "bidi"),
-			)) as any;
-			return new BidiStream({
-				handleId: nativeStream?.id ?? 0,
-				nativeHandle: nativeStream,
-			});
-		} catch (err) {
-			throw toWebTransportError(err);
-		}
+		const nativeStream = (await this.#openNativeStream("bidi", options)) as any;
+		return new BidiStream({
+			handleId: nativeStream?.id ?? 0,
+			nativeHandle: nativeStream,
+		});
 	}
 
 	get incomingBidirectionalStreams(): ReadableStream<WebTransportBidirectionalStream> {
@@ -2647,23 +2701,11 @@ class NativeServerSession implements ServerSession {
 	async createUnidirectionalStream(
 		options?: StreamOpenOptions,
 	): Promise<Writable> {
-		if (this.#closed)
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		try {
-			const nativeStream = (await openStreamWithWait(
-				() => this.#nativeHandle.createUniStream().then(unwrapNativeValue),
-				options,
-				this.#streamOpenWaitTimeoutMs,
-				() => this.#closed,
-				boundNativeCapacityWait(this.#nativeHandle, "uni"),
-			)) as any;
-			return new SendStream({
-				handleId: nativeStream?.id ?? 0,
-				nativeHandle: nativeStream,
-			});
-		} catch (err) {
-			throw toWebTransportError(err);
-		}
+		const nativeStream = (await this.#openNativeStream("uni", options)) as any;
+		return new SendStream({
+			handleId: nativeStream?.id ?? 0,
+			nativeHandle: nativeStream,
+		});
 	}
 
 	get incomingUnidirectionalStreams(): ReadableStream<WebTransportReceiveStream> {
@@ -4955,7 +4997,7 @@ function attachServerRecvControls(
 	return withControls;
 }
 
-type ServerIncomingStreamResource = {
+type ServerStreamResource = {
 	dispose(): void;
 	/** The session ended: release the handle; the readable errors with
 	 * E_SESSION_CLOSED instead of closing as if the peer had finished. */
@@ -4964,7 +5006,12 @@ type ServerIncomingStreamResource = {
 	stopSending(code?: number): void;
 };
 
-class ServerIncomingBidiResource implements ServerIncomingStreamResource {
+/**
+ * A native server stream as a W3C pair with independent halves: an accepted
+ * or opened bidi stream, or (with the readable already done) the send half of
+ * an opened unidirectional stream.
+ */
+class ServerBidiResource implements ServerStreamResource {
 	handle: NativeBidiStreamHandle | null;
 	disposed = false;
 	/** Set when the session ended before this stream finished by itself. */
@@ -4977,11 +5024,11 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
 	private writableStream: WritableStream<Uint8Array> | null = null;
-	readonly onDisposed: (resource: ServerIncomingStreamResource) => void;
+	readonly onDisposed: (resource: ServerStreamResource) => void;
 
 	constructor(
 		nativeStream: NativeBidiStreamHandle,
-		onDisposed: (resource: ServerIncomingStreamResource) => void,
+		onDisposed: (resource: ServerStreamResource) => void,
 	) {
 		this.handle = nativeStream;
 		this.onDisposed = onDisposed;
@@ -5098,8 +5145,16 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
 				new WebTransportError(E_SESSION_CLOSED as ErrorCode)
 			);
 		}
+		let bytes: Uint8Array;
 		try {
-			unwrapNativeVoid(await current.write(Buffer.from(toUint8Array(chunk))));
+			bytes = toUint8Array(chunk);
+		} catch (err) {
+			// The writable is errored for good, so nothing could finish this half.
+			this.abort(0);
+			throw err;
+		}
+		try {
+			unwrapNativeVoid(await current.write(Buffer.from(bytes)));
 		} catch (err) {
 			this.writableDone = true;
 			try {
@@ -5159,14 +5214,14 @@ class ServerIncomingBidiResource implements ServerIncomingStreamResource {
  * surface still exposes the same stable writable stream once it is requested,
  * but high-volume receive paths no longer allocate a sink they never use.
  */
-function createServerIncomingBidiWebStreams(
+function createServerBidiWebStreams(
 	nativeStream: NativeBidiStreamHandle,
-	onDisposed: (resource: ServerIncomingStreamResource) => void,
+	onDisposed: (resource: ServerStreamResource) => void,
 ): {
-	resource: ServerIncomingStreamResource;
+	resource: ServerStreamResource;
 	stream: WebTransportBidirectionalStream;
 } {
-	const resource = new ServerIncomingBidiResource(nativeStream, onDisposed);
+	const resource = new ServerBidiResource(nativeStream, onDisposed);
 	const readable = createIncomingReadable(nativeStream, resource.readOwner);
 	const stream = {
 		readable,
@@ -5180,12 +5235,27 @@ function createServerIncomingBidiWebStreams(
 	};
 }
 
+function createServerSendWebStream(
+	nativeStream: NativeSendStreamHandle,
+	onDisposed: (resource: ServerStreamResource) => void,
+): { resource: ServerStreamResource; writable: WritableStream<Uint8Array> } {
+	const resource = new ServerBidiResource(
+		nativeStream as NativeBidiStreamHandle,
+		onDisposed,
+	);
+	resource.readableDone = true;
+	const writable = resource.getWritable() as WritableStream<Uint8Array> &
+		Partial<Resettable>;
+	writable[WT_RESET] = (code?: number) => resource.reset(code);
+	return { resource, writable };
+}
+
 function attachServerBidiResourceControls(
 	stream: {
 		readable: ReadableStream<Uint8Array>;
 		writable: WritableStream<Uint8Array>;
 	},
-	resource: ServerIncomingStreamResource,
+	resource: ServerStreamResource,
 ): WebTransportBidirectionalStream {
 	const withControls = stream as WebTransportBidirectionalStream;
 	withControls[WT_RESET] = (code?: number) => resource.reset(code);
@@ -5195,11 +5265,11 @@ function attachServerBidiResourceControls(
 			openReadSink(opts?: StreamSinkOptionsType): StreamSinkHandleType;
 		}
 	).openReadSink = (opts?: StreamSinkOptionsType) =>
-		(resource as ServerIncomingBidiResource).openReadSink(opts);
+		(resource as ServerBidiResource).openReadSink(opts);
 	return withControls;
 }
 
-class ServerIncomingUniResource implements ServerIncomingStreamResource {
+class ServerIncomingUniResource implements ServerStreamResource {
 	handle: NativeRecvStreamHandle | null;
 	disposed = false;
 	/** Set when the session ended before this stream finished by itself. */
@@ -5207,11 +5277,11 @@ class ServerIncomingUniResource implements ServerIncomingStreamResource {
 	/** True once the W3C readable began reading the handle (its first direct
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
-	readonly onDisposed: (resource: ServerIncomingStreamResource) => void;
+	readonly onDisposed: (resource: ServerStreamResource) => void;
 
 	constructor(
 		nativeStream: NativeRecvStreamHandle,
-		onDisposed: (resource: ServerIncomingStreamResource) => void,
+		onDisposed: (resource: ServerStreamResource) => void,
 	) {
 		this.handle = nativeStream;
 		this.onDisposed = onDisposed;
@@ -5302,9 +5372,9 @@ class ServerIncomingUniResource implements ServerIncomingStreamResource {
 
 function createServerIncomingUniWebReadable(
 	nativeStream: NativeRecvStreamHandle,
-	onDisposed: (resource: ServerIncomingStreamResource) => void,
+	onDisposed: (resource: ServerStreamResource) => void,
 ): {
-	resource: ServerIncomingStreamResource;
+	resource: ServerStreamResource;
 	readable: WebTransportReceiveStream;
 } {
 	const resource = new ServerIncomingUniResource(nativeStream, onDisposed);
@@ -5329,8 +5399,8 @@ function createServerIncomingBidiStreams(
 	// consumer reads them, so a slow/stalled consumer cannot pile up
 	// unbounded native handles in the queue.
 	let cancelled = false;
-	const activeStreams = new Set<ServerIncomingStreamResource>();
-	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
+	const activeStreams = new Set<ServerStreamResource>();
+	const removeActiveStream = (resource: ServerStreamResource) =>
 		activeStreams.delete(resource);
 	const endActiveStreams = () => {
 		for (const stream of activeStreams) stream.endWithSession();
@@ -5355,7 +5425,7 @@ function createServerIncomingBidiStreams(
 					controller.close();
 					return;
 				}
-				const direct = createServerIncomingBidiWebStreams(
+				const direct = createServerBidiWebStreams(
 					nativeStream,
 					removeActiveStream,
 				);
@@ -5386,8 +5456,8 @@ function createServerIncomingUniStreams(
 ): ReadableStream<WebTransportReceiveStream> {
 	// Pull-based for the same backpressure reasons as the bidi variant.
 	let cancelled = false;
-	const activeStreams = new Set<ServerIncomingStreamResource>();
-	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
+	const activeStreams = new Set<ServerStreamResource>();
+	const removeActiveStream = (resource: ServerStreamResource) =>
 		activeStreams.delete(resource);
 	const endActiveStreams = () => {
 		for (const stream of activeStreams) stream.endWithSession();

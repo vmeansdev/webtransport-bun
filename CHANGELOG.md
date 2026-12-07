@@ -162,6 +162,22 @@ what was on the release-candidate branch and is deliberately not public in
   `WT_BUFFERED_STREAM_REJECTED` code, which clients read as
   `streamErrorCode: 966049156`; it now sends application code 0, as the native
   server does. Code that matched either number should match the error code.
+- **Streams a `/portable` session opens on native behave like the wasm ones.**
+  Up to 1.0.0-rc.5 `createBidirectionalStream()` / `createUnidirectionalStream()`
+  on a native `/portable` session adapted a Node stream with `Duplex.toWeb` /
+  `Writable.toWeb`: `writer.close()` on a bidirectional stream never resolved
+  while the peer's half was open, `abort(reason)` and `cancel(reason)` always
+  sent code 0, cancelling the readable also tore down the writable, and a
+  string chunk was accepted while an `ArrayBuffer` was refused. They now sit on
+  the native handle like the session's incoming streams: `close()` resolves
+  once the FIN is acknowledged, the reason's code reaches the peer, the halves
+  are independent (except that a native `abort()` still stops the readable),
+  `BufferSource` chunks are taken and a string is refused with a `TypeError`,
+  and the streams fail with `E_SESSION_CLOSED` when the session ends. A
+  dropped one now keeps its slot until the session closes instead of until
+  garbage collection, as accepted streams already did. On native server
+  streams, accepted ones included, a non-`BufferSource` chunk now rejects with
+  `TypeError` instead of an `E_INTERNAL` `WebTransportError`.
 - **A write on a failed native facade or server stream reports the real
   cause.** Up to 1.0.0-rc.5 a write on a native `WebTransport` client stream
   after its session closed, or after its read failed, rejected with

@@ -23,7 +23,10 @@
 
 import type { DatagramReflectorRule } from "./datagram-reflector.js";
 // Type-only: erased at runtime, so no import cycle with index.ts.
-import type { MetricsSnapshot } from "./index.js";
+import type {
+	MetricsSnapshot,
+	WebTransportBidirectionalStream,
+} from "./index.js";
 import type { HistogramSnapshot } from "./types.js";
 
 /** Campaign-only server counters, never on the public `MetricsSnapshot`. */
@@ -221,4 +224,38 @@ export function withoutInternalMetrics<T extends object>(snapshot: T): T {
 	const out = { ...snapshot } as Record<string, unknown>;
 	for (const key of INTERNAL_METRIC_KEYS) delete out[key];
 	return out as T;
+}
+
+/**
+ * A native server session's stream openers in W3C shape, for `/portable`:
+ * the streams sit directly on the native handle (independent halves, codes on
+ * the wire, `E_SESSION_CLOSED` at session end) instead of adapting a `Duplex`.
+ * Internal so the root `ServerSession` keeps its Node stream surface.
+ */
+export interface SessionWebStreams {
+	createBidirectionalStream(options?: {
+		waitUntilAvailable?: boolean;
+	}): Promise<WebTransportBidirectionalStream>;
+	createUnidirectionalStream(options?: {
+		waitUntilAvailable?: boolean;
+	}): Promise<WritableStream<Uint8Array>>;
+}
+
+const SESSION_WEB_STREAMS = new WeakMap<object, SessionWebStreams>();
+
+/** Called by every native server session as it is constructed. */
+export function registerSessionWebStreams(
+	session: object,
+	openers: SessionWebStreams,
+): void {
+	SESSION_WEB_STREAMS.set(session, openers);
+}
+
+/** The W3C stream openers of a native server session. */
+export function sessionWebStreams(session: object): SessionWebStreams {
+	const openers = SESSION_WEB_STREAMS.get(session);
+	if (openers === undefined) {
+		throw new TypeError("sessionWebStreams: not a native server session");
+	}
+	return openers;
 }

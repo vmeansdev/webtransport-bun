@@ -1,10 +1,9 @@
 // Native half of the portable server entrypoint.
 //
 // Loaded only through a dynamic import from `./portable.js` on the native
-// branch, because it imports `node:stream` — which must never be pulled into a
-// Chromium Isolated Web App bundle.
+// branch, because the native root module it imports pulls in `node:stream` —
+// which must never be pulled into a Chromium Isolated Web App bundle.
 
-import { Duplex, Writable } from "node:stream";
 import {
 	E_INVALID_ARGUMENT,
 	E_TLS,
@@ -20,17 +19,18 @@ import type {
 	PortableServer,
 	PortableServerSession,
 } from "./portable.js";
-import type { WebTransportBidirectionalStream } from "./wasm-webtransport.js";
+import { sessionWebStreams } from "./server-internals.js";
 
 /**
  * Adapt a native `ServerSession` to {@link PortableServerSession}.
  *
- * Only the two stream constructors actually differ: they resolve to Node
- * `Duplex`/`Writable`, whose `.readable`/`.writable` are booleans rather than
- * Web Streams. Everything else (including `incomingBidirectionalStreams`, which
- * already yields W3C pairs) passes through untouched.
+ * Only the two stream constructors differ: the root session resolves them to
+ * Node `Duplex`/`Writable`, so the portable session opens them through the
+ * session's internal W3C openers instead, the same resource its incoming
+ * streams use. Everything else passes through untouched.
  */
 function toPortableSession(session: ServerSession): PortableServerSession {
+	const webStreams = sessionWebStreams(session);
 	return {
 		get id() {
 			return session.id;
@@ -67,22 +67,10 @@ function toPortableSession(session: ServerSession): PortableServerSession {
 				queuedBytes: m.queuedBytes,
 			};
 		},
-		async createBidirectionalStream(options) {
-			const duplex = await session.createBidirectionalStream(options);
-			return duplexToWeb(duplex);
-		},
-		async createUnidirectionalStream(options) {
-			const writable = await session.createUnidirectionalStream(options);
-			return Writable.toWeb(writable) as WritableStream<Uint8Array>;
-		},
-	};
-}
-
-function duplexToWeb(duplex: Duplex): WebTransportBidirectionalStream {
-	const { readable, writable } = Duplex.toWeb(duplex);
-	return {
-		readable: readable as unknown as ReadableStream<Uint8Array>,
-		writable: writable as unknown as WritableStream<Uint8Array>,
+		createBidirectionalStream: (options) =>
+			webStreams.createBidirectionalStream(options),
+		createUnidirectionalStream: (options) =>
+			webStreams.createUnidirectionalStream(options),
 	};
 }
 

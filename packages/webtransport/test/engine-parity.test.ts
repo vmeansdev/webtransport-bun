@@ -19,6 +19,7 @@ import { BunUdpTransport } from "../src/bun-udp.js";
 import {
 	createServer as createNativeRootServer,
 	WebTransport,
+	WebTransportError,
 } from "../src/index.js";
 import {
 	createServer,
@@ -787,6 +788,226 @@ async function idleOut(engine: Engine) {
 	});
 }
 
+/**
+ * A stream the server opened, seen by a client that accepted it: the server
+ * already wrote one byte and the client read it.
+ */
+async function serverCreatedPair(rig: Rig) {
+	const client = await rig.open();
+	const session = await rig.session();
+	const stream = await session.createBidirectionalStream();
+	const serverWriter = stream.writable.getWriter();
+	await serverWriter.write(Uint8Array.of(1));
+	const accepted = await readWithTimeout(
+		client.incomingBidirectionalStreams.getReader(),
+		WAIT_MS,
+		"client accept",
+	);
+	if (accepted.done) throw new Error("no incoming stream");
+	const clientReader = accepted.value.readable.getReader();
+	await readWithTimeout(clientReader, WAIT_MS, "client first read");
+	return {
+		client,
+		session,
+		server: { reader: stream.readable.getReader(), writer: serverWriter },
+		peer: { reader: clientReader, writer: accepted.value.writable.getWriter() },
+	};
+}
+
+/** Read from `reader` until `count` bytes arrived (bounded). */
+async function readBytes(
+	reader: Parameters<typeof readWithTimeout<Uint8Array>>[0],
+	count: number,
+) {
+	const bytes: number[] = [];
+	while (bytes.length < count) {
+		const { done, value } = await readWithTimeout(
+			reader,
+			WAIT_MS,
+			"read bytes",
+		);
+		if (done) break;
+		bytes.push(...value);
+	}
+	return bytes;
+}
+
+const STREAM_CODE_REASONS: [string, (code: number) => unknown][] = [
+	["number", (code) => code],
+	["{ streamErrorCode }", (code) => ({ streamErrorCode: code })],
+	[
+		"WebTransportError",
+		(code) =>
+			new WebTransportError("E_STREAM_RESET", "app", { streamErrorCode: code }),
+	],
+];
+
+/** How a server-created stream's abort and cancel reach the client. */
+async function createdStreamCodes(engine: Engine) {
+	const out: Record<string, unknown> = {};
+	for (const [label, reason] of STREAM_CODE_REASONS) {
+		out[`bidi abort(${label})`] = await withRig(engine, {}, async (rig) => {
+			const { server, peer } = await serverCreatedPair(rig);
+			await withTimeout(server.writer.abort(reason(77)), WAIT_MS, "abort");
+			return streamOutcome(() =>
+				readWithTimeout(peer.reader, WAIT_MS, "client read"),
+			);
+		});
+		out[`bidi cancel(${label})`] = await withRig(engine, {}, async (rig) => {
+			const { server, peer } = await serverCreatedPair(rig);
+			await withTimeout(server.reader.cancel(reason(78)), WAIT_MS, "cancel");
+			return (await writeUntilRefused(peer.writer)).first;
+		});
+		out[`uni abort(${label})`] = await withRig(engine, {}, async (rig) => {
+			const client = await rig.open();
+			const session = await rig.session();
+			const writable = await session.createUnidirectionalStream();
+			const writer = writable.getWriter();
+			await writer.write(Uint8Array.of(1));
+			const accepted = await readWithTimeout(
+				client.incomingUnidirectionalStreams.getReader(),
+				WAIT_MS,
+				"client accept uni",
+			);
+			if (accepted.done) throw new Error("no incoming stream");
+			const reader = accepted.value.getReader();
+			await readWithTimeout(reader, WAIT_MS, "client first read");
+			await withTimeout(writer.abort(reason(77)), WAIT_MS, "abort");
+			return streamOutcome(() =>
+				readWithTimeout(reader, WAIT_MS, "client read"),
+			);
+		});
+	}
+	return out;
+}
+
+function chunkOutcome(write: () => Promise<unknown>) {
+	return outcome(write).then((o) =>
+		"error" in o ? { error: { ...o.error, message: undefined } } : o,
+	);
+}
+
+/** Which chunk types a server-created stream's writable takes. */
+async function createdStreamChunkTypes(engine: Engine) {
+	return withRig(engine, {}, async (rig) => {
+		const { server, peer } = await serverCreatedPair(rig);
+		const arrayBuffer = await chunkOutcome(() =>
+			server.writer.write(Uint8Array.of(2).buffer as unknown as Uint8Array),
+		);
+		const typedArray = await chunkOutcome(() =>
+			server.writer.write(new Uint16Array([0x0403]) as unknown as Uint8Array),
+		);
+		const received = await readBytes(peer.reader, 3);
+		let errorName: string | null = null;
+		const string = await outcome(async () => {
+			try {
+				await server.writer.write("text" as unknown as Uint8Array);
+			} catch (error) {
+				errorName = (error as Error).name;
+				throw error;
+			}
+		});
+		return {
+			arrayBuffer,
+			typedArray,
+			received,
+			string: "error" in string ? { errorName } : string,
+		};
+	});
+}
+
+/** Each half of a server-created bidi stream outlives the other's teardown. */
+async function createdStreamHalves(
+	engine: Engine,
+	ended: "readable" | "writable",
+) {
+	return withRig(engine, {}, async (rig) => {
+		const { server, peer } = await serverCreatedPair(rig);
+		if (ended === "readable") {
+			await withTimeout(server.reader.cancel(78), WAIT_MS, "cancel");
+			const write = await writeOutcome(server.writer);
+			return { write, peerRead: await readBytes(peer.reader, 1) };
+		}
+		await withTimeout(server.writer.abort(77), WAIT_MS, "abort");
+		const peerWrite = await writeOutcome(peer.writer);
+		const read = await streamOutcome(async () => {
+			const { value } = await readWithTimeout(server.reader, WAIT_MS, "read");
+			return Array.from(value ?? []);
+		});
+		return { peerWrite, read };
+	});
+}
+
+/** A created bidi stream completes both ways without the peer closing first. */
+async function createdStreamClose(engine: Engine) {
+	return withRig(engine, {}, async (rig) => {
+		const { server, peer } = await serverCreatedPair(rig);
+		const close = await settledWithin(server.writer.close(), 2000);
+		const peerEnd = await readWithTimeout(peer.reader, WAIT_MS, "peer end");
+		await peer.writer.write(Uint8Array.of(5));
+		const read = await readWithTimeout(server.reader, WAIT_MS, "server read");
+		return {
+			close,
+			peerDone: peerEnd.done,
+			read: Array.from(read.value ?? []),
+		};
+	});
+}
+
+/**
+ * Under a one-stream cap, a second open with `waitUntilAvailable` waits for
+ * the first stream to finish both ways, then opens.
+ */
+async function createdStreamWaitsForSlot(engine: Engine) {
+	return withRig(
+		engine,
+		{ limits: { maxStreamsPerSessionBidi: 1 } },
+		async (rig) => {
+			const { session, server, peer } = await serverCreatedPair(rig);
+			const second = session.createBidirectionalStream({
+				waitUntilAvailable: true,
+			});
+			second.catch(() => {});
+			const whileOpen = await settledWithin(second, 300);
+			await server.writer.close();
+			await readWithTimeout(peer.reader, WAIT_MS, "peer end");
+			await peer.writer.close();
+			await readWithTimeout(server.reader, WAIT_MS, "server end");
+			return {
+				whileOpen,
+				afterRelease: await outcome(async () => {
+					const stream = await withTimeout(second, WAIT_MS, "second open");
+					return stream.writable instanceof WritableStream;
+				}),
+			};
+		},
+	);
+}
+
+/** Server-created streams once their session is closed by `closer`. */
+async function createdStreamsAtSessionEnd(engine: Engine, closer: Closer) {
+	return withRig(engine, {}, async (rig) => {
+		const { client, session, server } = await serverCreatedPair(rig);
+		const uni = (await session.createUnidirectionalStream()).getWriter();
+		await uni.write(Uint8Array.of(1));
+		const pendingRead = streamOutcome(() =>
+			readWithTimeout(server.reader, WAIT_MS, "server read"),
+		);
+		if (closer === "server") session.close({ code: 7 });
+		else client.close({ closeCode: 7 });
+		await withTimeout(session.closed, WAIT_MS, "server closed");
+		return {
+			read: await pendingRead,
+			write: await writeOutcome(server.writer),
+			uniWrite: await writeOutcome(uni),
+		};
+	});
+}
+
+const SESSION_CLOSED = {
+	error: { code: "E_SESSION_CLOSED", source: "session", streamErrorCode: null },
+};
+
 const cases: ParityCase[] = [
 	{
 		name: "LIMIT_RANGES: every limits field accepts and refuses the same values",
@@ -1026,6 +1247,52 @@ const cases: ParityCase[] = [
 	},
 	...sessionEndCases(),
 	...peerStreamControlCases(),
+	{
+		name: "a server-created bidi stream: writer.close() resolves while the peer's half is open",
+		expected: { close: "settled", peerDone: true, read: [5] },
+		run: createdStreamClose,
+	},
+	{
+		name: "a server-created stream's abort and cancel put their code on the wire",
+		run: createdStreamCodes,
+	},
+	{
+		name: "a server-created bidi stream: cancelling the readable leaves the writable usable",
+		expected: { write: { ok: "undefined" }, peerRead: [3] },
+		run: (engine) => createdStreamHalves(engine, "readable"),
+	},
+	{
+		name: "a server-created bidi stream: aborting the writable leaves the readable usable",
+		knownDivergence:
+			"native abort() also sends STOP_SENDING: the Rust bidi reset stops the receive half (needs a native change)",
+		run: (engine) => createdStreamHalves(engine, "writable"),
+	},
+	{
+		name: "a server-created stream takes BufferSource chunks and refuses a string",
+		expected: {
+			arrayBuffer: { ok: "undefined" },
+			typedArray: { ok: "undefined" },
+			received: [2, 3, 4],
+			string: { errorName: "TypeError" },
+		},
+		run: createdStreamChunkTypes,
+	},
+	{
+		name: "waitUntilAvailable: a server-created stream opens once a slot frees",
+		expected: { whileOpen: "pending", afterRelease: { ok: true } },
+		run: createdStreamWaitsForSlot,
+	},
+	...(["server", "client"] as const).map(
+		(closer): ParityCase => ({
+			name: `${closer} closes the session: server-created streams fail with E_SESSION_CLOSED`,
+			expected: {
+				read: SESSION_CLOSED,
+				write: SESSION_CLOSED,
+				uniWrite: SESSION_CLOSED,
+			},
+			run: (engine) => createdStreamsAtSessionEnd(engine, closer),
+		}),
+	),
 	{
 		name: "a peer stream over the server's stream cap is refused with STOP_SENDING code 0",
 		expected: {

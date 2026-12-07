@@ -3,12 +3,18 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { connectWasm } from "../src/backend.js";
 import {
+	createServer as createRootServer,
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
+	type ServerSession,
 	WebTransportError,
 } from "../src/index.js";
 import type { PortableServerSession } from "../src/portable.js";
 import { createServer } from "../src/portable.js";
+import {
+	type SessionWebStreams,
+	sessionWebStreams,
+} from "../src/server-internals.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import {
@@ -29,6 +35,23 @@ const cert = generateLocalhostCert();
 if (!cert) throw new Error("failed to generate the native test certificate");
 afterAll(() => cert.cleanup());
 const nativeTls = { certPem: cert.certPem, keyPem: cert.keyPem };
+
+async function settles(check: () => boolean, label: string): Promise<void> {
+	const deadline = Date.now() + 15_000;
+	while (!check()) {
+		if (Date.now() > deadline) throw new Error(`timed out: ${label}`);
+		Bun.gc(true);
+		await Bun.sleep(25);
+	}
+}
+
+// In its own frame, so no local keeps the stream reachable afterwards.
+async function openAndDrop(open: SessionWebStreams): Promise<void> {
+	const stream = await open.createBidirectionalStream();
+	const writer = stream.writable.getWriter();
+	await writer.write(Uint8Array.of(1));
+	writer.releaseLock();
+}
 
 describe("portable createServer", () => {
 	test("the portable module never statically imports node: builtins", () => {
@@ -125,6 +148,87 @@ describe("portable createServer", () => {
 			await server.close();
 		}
 	});
+
+	test("native streams opened for /portable free their slot when finished, and a dropped one is released with its session", async () => {
+		const opened = Promise.withResolvers<ServerSession>();
+		const server = createRootServer({
+			host: "127.0.0.1",
+			port: 0,
+			tls: nativeTls,
+			onSession: (session) => opened.resolve(session),
+		});
+		const wt = await openWTWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{ tls: { insecureSkipVerify: true } },
+		);
+		const drain = async (
+			reader: Parameters<typeof readWithTimeout<Uint8Array>>[0],
+		) => {
+			while (!(await readWithTimeout(reader, 5000, "client drain")).done) {}
+		};
+		void (async () => {
+			const incoming = wt.incomingBidirectionalStreams.getReader();
+			for (;;) {
+				const next = await readWithTimeout(incoming, 15_000, "bidi").catch(
+					() => null,
+				);
+				if (!next || next.done) return;
+				const { readable, writable } = next.value;
+				void drain(readable.getReader())
+					.then(() => writable.close())
+					.catch(() => {});
+			}
+		})();
+		void (async () => {
+			const incoming = wt.incomingUnidirectionalStreams.getReader();
+			for (;;) {
+				const next = await readWithTimeout(incoming, 15_000, "uni").catch(
+					() => null,
+				);
+				if (!next || next.done) return;
+				void drain(next.value.getReader()).catch(() => {});
+			}
+		})();
+		try {
+			const session = await withTimeout(opened.promise, 5000, "session");
+			const open = sessionWebStreams(session);
+			const metrics = () => session.metricsSnapshot();
+
+			const bidi = await open.createBidirectionalStream();
+			const writer = bidi.writable.getWriter();
+			await writer.write(Uint8Array.of(1));
+			await withTimeout(writer.close(), 5000, "bidi close");
+			const reader = bidi.readable.getReader();
+			expect(await readWithTimeout(reader, 5000, "bidi end")).toMatchObject({
+				done: true,
+			});
+			await settles(() => metrics().streamsActive === 0, "bidi released");
+
+			const uni = (await open.createUnidirectionalStream()).getWriter();
+			await uni.write(Uint8Array.of(1));
+			await withTimeout(uni.close(), 5000, "uni close");
+			await settles(() => metrics().streamsActive === 0, "uni released");
+			expect(metrics().streamsAbandoned).toBe(0);
+
+			// Like an accepted stream, a dropped one is held by its session
+			// and released when the session ends, never by the collector.
+			await openAndDrop(open);
+			for (let i = 0; i < 5; i++) {
+				Bun.gc(true);
+				await Bun.sleep(25);
+			}
+			expect(metrics().streamsActive).toBe(1);
+			session.close();
+			await withTimeout(session.closed, 5000, "session closed");
+			expect(metrics()).toMatchObject({
+				streamsActive: 0,
+				streamsAbandoned: 0,
+			});
+		} finally {
+			wt.close();
+			await server.close();
+		}
+	}, 30_000);
 
 	test.skipIf(!wasmAvailable)(
 		"the same echo handler runs unchanged on the wasm backend",
