@@ -31,3 +31,4 @@ Use this page as the entry point by role.
 1. Contribution process: [`CONTRIBUTING`](https://github.com/vmeansdev/webtransport-bun/blob/main/CONTRIBUTING.md)
 2. Architecture and invariants: [`ARCHITECTURE.md`](ARCHITECTURE.md)
 3. API parity scope: [`PARITY_MATRIX.md`](PARITY_MATRIX.md)
+4. Agent workflow and conventions: [`AGENT_WORKFLOW.md`](AGENT_WORKFLOW.md)

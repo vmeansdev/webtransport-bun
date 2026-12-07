@@ -1139,4 +1139,77 @@ describe("operational alert examples", () => {
 			),
 		).toBe(false);
 	});
+
+	it("rejects broken relative cross-links in AGENTS.md and docs/", () => {
+		const brokenAgents = runPolicy((_fixture, root) => {
+			writeFileSync(
+				join(root, "AGENTS.md"),
+				"# Map\n- Broken: [missing](docs/DOES_NOT_EXIST.md)\n",
+			);
+		});
+		expect(brokenAgents.status).toBe(1);
+		expect(brokenAgents.stderr).toContain("broken relative link");
+		expect(brokenAgents.stderr).toContain("docs/DOES_NOT_EXIST.md");
+
+		const brokenDocs = runPolicy((_fixture, root) => {
+			writeFileSync(
+				join(root, "docs", "GUIDE.md"),
+				"# Guide\nSee [spec](NO_SUCH_FILE.md#section).\n",
+			);
+		});
+		expect(brokenDocs.status).toBe(1);
+		expect(brokenDocs.stderr).toContain("docs/GUIDE.md");
+		expect(brokenDocs.stderr).toContain("NO_SUCH_FILE.md#section");
+
+		const escaping = runPolicy((_fixture, root) => {
+			writeFileSync(
+				join(root, "docs", "GUIDE.md"),
+				"# Guide\nSee [outside](../../outside.md).\n",
+			);
+		});
+		expect(escaping.status).toBe(1);
+		expect(escaping.stderr).toContain("escapes the repository root");
+	});
+
+	it("ignores external URLs, anchors, and code blocks when checking cross-links", () => {
+		const ok = runPolicy((_fixture, root) => {
+			writeFileSync(
+				join(root, "AGENTS.md"),
+				[
+					"# Map",
+					"- Valid: [arch](docs/ARCHITECTURE.md#threading)",
+					"- External: [site](https://example.com/missing.md)",
+					"- Anchor: [local](#map)",
+					"- Inline code: `[fake](docs/NOPE.md)`",
+					"```md",
+					"[fenced](docs/ALSO_NOPE.md)",
+					"```",
+				].join("\n"),
+			);
+		});
+		expect(ok.status, ok.stderr).toBe(0);
+	});
+
+	it("rejects an oversized AGENTS.md file", () => {
+		const bloated = runPolicy((_fixture, root) => {
+			const lines = Array.from({ length: 105 }, (_, i) => `- line ${i + 1}`);
+			writeFileSync(join(root, "AGENTS.md"), lines.join("\n"));
+		});
+		expect(bloated.status).toBe(1);
+		expect(bloated.stderr).toContain("AGENTS.md");
+		expect(bloated.stderr).toContain("max 100");
+	});
+
+	it("rejects a contradictory no-environment-override claim in ARCHITECTURE.md", () => {
+		const contradictory = runPolicy((_fixture, root) => {
+			const archPath = join(root, "docs", "ARCHITECTURE.md");
+			const existing = readFileSync(archPath, "utf8");
+			writeFileSync(
+				archPath,
+				`${existing}\nIt is a hardcoded constant with no environment override.\n`,
+			);
+		});
+		expect(contradictory.status).toBe(1);
+		expect(contradictory.stderr).toContain("with no environment override");
+	});
 });
