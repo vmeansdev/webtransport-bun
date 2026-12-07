@@ -2,6 +2,16 @@
  * Shared type declarations for WebTransport public + cross-backend API.
  */
 
+/**
+ * W3C `WebTransportCongestionControl`: the congestion-control preference of a
+ * connection. Native maps `"throughput"` to BBR and `"low-latency"` to NewReno;
+ * `"default"` is Cubic.
+ */
+export type WebTransportCongestionControl =
+	| "default"
+	| "throughput"
+	| "low-latency";
+
 /** W3C WebTransportCloseInfo shape used by native W3C facade. */
 export type WebTransportCloseInfo = {
 	closeCode?: number;
@@ -153,9 +163,9 @@ export type WasmNormalizedRateLimits = {
 };
 
 /**
- * Latency histogram snapshot (Prometheus histogram format). Duplicated here
- * (rather than imported from index.ts) so the wasm backend never pulls in
- * index.ts's eager native-addon load; keep in sync with index.ts's copy.
+ * Latency histogram snapshot (Prometheus histogram format). Declared here,
+ * not in index.ts, so the wasm backend can name it without loading the
+ * native addon.
  */
 export type HistogramSnapshot = {
 	le: number[];
@@ -164,11 +174,7 @@ export type HistogramSnapshot = {
 	sumSecs: number;
 };
 
-/**
- * Aggregate metrics snapshot shape shared by the native and wasm backends.
- * See the note on {@link HistogramSnapshot} for why this is duplicated
- * rather than imported from index.ts.
- */
+/** Aggregate server metrics snapshot; the wasm backend fills the subset it can count. */
 export type MetricsSnapshot = {
 	nowMs: number;
 
@@ -192,29 +198,135 @@ export type MetricsSnapshot = {
 	queuedBytesGlobal: number;
 	backpressureWaitCount: number;
 	backpressureTimeoutCount: number;
-	/** Native only. `sendDatagramMirror()` calls served. */
+	/**
+	 * Native only. Datagram sends that had to fall back to the parking N-API
+	 * call. Each one hands JavaScript a promise backed by a ThreadsafeFunction,
+	 * which is a reference on the host event loop, so this is the exposure
+	 * meter for that class — not a latency signal.
+	 */
+	datagramSendsAsync?: number;
+	/**
+	 * Native only. `sendDatagramMirror()` calls served. Deliberately separate
+	 * from {@link datagramSendsAsync}: the mirror hands JavaScript no promise,
+	 * so folding it in would misreport host-loop exposure.
+	 */
 	datagramMirrorCalls?: number;
-	/** Native only. Targets those mirror calls attempted. */
+	/**
+	 * Native only. Targets those mirror calls attempted. Delivery is counted per
+	 * session in `datagramsOut`, exactly as for every other send path, so a
+	 * mirrored datagram is indistinguishable from a looped one there.
+	 */
 	datagramMirrorTargets?: number;
+	/**
+	 * Native only. `sendDatagramMirrorPaced()` calls served. Its own meter
+	 * rather than a share of {@link datagramMirrorCalls}: the two envelopes
+	 * report different things — delivery and admission — and a counter that
+	 * summed them would name neither.
+	 *
+	 * @experimental Egress pacer surface; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+	 */
+	datagramMirrorPacedCalls?: number;
+	/**
+	 * Native only. Targets those paced calls offered to the schedule.
+	 *
+	 * @experimental Egress pacer surface; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+	 */
+	datagramMirrorPacedTargets?: number;
+	/**
+	 * Native only. Deferred mirror reports lost to ring overflow — the visible
+	 * cost of polling `readMirrorReports()` too slowly. Process-wide, like the
+	 * pacer's schedule, so a second server in this process reads the same
+	 * number. Absent entirely on an addon built without the pacer.
+	 *
+	 * @experimental Egress pacer surface; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+	 */
+	mirrorReportsDropped?: number;
 
 	rateLimitedCount: number;
 	limitExceededCount: number;
 	sniCertSelections: number;
 	defaultCertSelections: number;
 	unknownSniRejectedCount: number;
+	/**
+	 * Diagnostic, native only: addon bookkeeping read by leak checks. The
+	 * name and presence of each `native*` field may change in a minor release
+	 * (docs/METRICS.md, "Diagnostic fields").
+	 */
 	nativeSessionRegistryEntries?: number;
+	/**
+	 * Diagnostic, native only: addon bookkeeping read by leak checks. The
+	 * name and presence of each `native*` field may change in a minor release
+	 * (docs/METRICS.md, "Diagnostic fields").
+	 */
 	nativeTrackedTasks?: number;
+	/**
+	 * Diagnostic, native only: addon bookkeeping read by leak checks. The
+	 * name and presence of each `native*` field may change in a minor release
+	 * (docs/METRICS.md, "Diagnostic fields").
+	 */
 	nativeRateLimitEntries?: number;
+	/**
+	 * Diagnostic, native only: addon bookkeeping read by leak checks. The
+	 * name and presence of each `native*` field may change in a minor release
+	 * (docs/METRICS.md, "Diagnostic fields").
+	 */
 	nativeBidiHandlesLive?: number;
+	/**
+	 * Diagnostic, native only: addon bookkeeping read by leak checks. The
+	 * name and presence of each `native*` field may change in a minor release
+	 * (docs/METRICS.md, "Diagnostic fields").
+	 */
 	nativeUniSendHandlesLive?: number;
+	/**
+	 * Diagnostic, native only: addon bookkeeping read by leak checks. The
+	 * name and presence of each `native*` field may change in a minor release
+	 * (docs/METRICS.md, "Diagnostic fields").
+	 */
 	nativeUniRecvHandlesLive?: number;
-
+	/**
+	 * Diagnostic, native only: unsettled N-API async operations this server
+	 * still owns. Non-zero after `close()` resolves means the addon is still
+	 * holding the host event loop open. The name and presence may change in a
+	 * minor release (docs/METRICS.md, "Diagnostic fields").
+	 */
+	nativeAsyncOpsPending?: number;
+	/**
+	 * Native only, process-wide. Stream sinks (`openReadSink`) currently
+	 * running in this process, client and server streams alike; returns to 0
+	 * once every sink has ended.
+	 *
+	 * @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+	 */
+	sinksActive?: number;
+	/**
+	 * Native only, process-wide and cumulative. Records sinks dropped in
+	 * `overflow: "drop-newest"` mode (each sink also discloses its own drops
+	 * in-band as `drops` records).
+	 *
+	 * @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+	 */
+	sinkDroppedRecords?: number;
+	/**
+	 * Native only, cumulative. Streams whose slot was released only when the
+	 * garbage collector finalised them, because the application never read
+	 * them to the end, stopped them or destroyed them. Anything above zero is
+	 * a stream leak in the application (docs/OPERATIONS.md, "Abandoned streams").
+	 */
+	streamsAbandoned?: number;
+	/** Native only. Sessions the QUIC idle timeout ended (peer went away). */
+	sessionsClosedByIdle?: number;
+	/** Native only. Sessions this server ended itself while shutting down. */
+	sessionsClosedByReap?: number;
+	/** Native only. Every other way a session ended (peer close, transport error). */
+	sessionsClosedOther?: number;
+	/** Handshake latency, first Initial to CONNECT accepted (native). P99 target &lt;300ms. */
 	handshakeLatency?: HistogramSnapshot | null;
+	/** Datagram send enqueue latency. P99 target &lt;10ms. */
 	datagramEnqueueLatency?: HistogramSnapshot | null;
+	/** Stream open latency (createBidi/createUni). P99 target &lt;20ms. */
 	streamOpenLatency?: HistogramSnapshot | null;
 };
 
-/** Per-session metrics snapshot shape shared by the native and wasm backends. */
 export type SessionMetricsSnapshot = {
 	datagramsIn: number;
 	datagramsOut: number;

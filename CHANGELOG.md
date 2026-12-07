@@ -196,6 +196,17 @@ changed, why, and how to migrate.
   windows, stream caps or QPACK capacity no longer share an endpoint (0.3.0
   keyed only on address, TLS and congestion settings), so the later caller's
   settings are no longer silently replaced.
+- **`WebTransportSendGroup` has no public constructor.** W3C gives it none;
+  `new WebTransportSendGroup(transport, id)` (and `new
+  WasmWebTransportSendGroup()` on `/wasm`) now throws `TypeError: Illegal
+  constructor` and is declared `private`. Get a group from
+  `transport.createSendGroup()`.
+- **`ServerOptions.tls` is a `ServerTlsOptions`.** The new type has no `caPem`
+  or `serverName`, which the server refuses at runtime with
+  `E_UNSUPPORTED_ARGUMENT`, so an object literal that sets them no longer
+  compiles. `TlsOptions` stays exported (it is `ServerTlsOptions` plus those
+  two fields, marked `@deprecated`), so code that names it still compiles.
+  Drop the two fields, or type the object as `ServerTlsOptions`.
 
 #### Changes between the 1.0.0 release candidates
 
@@ -205,6 +216,17 @@ listed above. Entries say which candidate they compare with: the first group
 is relative to `v1.0.0-rc.5`, the second to the first release candidate
 (rc.1, which has no tag in this repository).
 
+- **`WebTransportSendGroup` has no public constructor.** W3C gives it none;
+  `new WebTransportSendGroup(transport, id)` (and `new
+  WasmWebTransportSendGroup()` on `/wasm`) now throws `TypeError: Illegal
+  constructor` and is declared `private`. Get a group from
+  `transport.createSendGroup()`.
+- **`ServerOptions.tls` is a `ServerTlsOptions`.** The new type has no `caPem`
+  or `serverName`, which the server refuses at runtime with
+  `E_UNSUPPORTED_ARGUMENT`, so an object literal that sets them no longer
+  compiles. `TlsOptions` stays exported (it is `ServerTlsOptions` plus those
+  two fields, marked `@deprecated`), so code that names it still compiles.
+  Drop the two fields, or type the object as `ServerTlsOptions`.
 - **`DEFAULT_WASM_LIMITS` and `DEFAULT_WASM_RATE_LIMITS` are frozen and
   number-typed.** Up to 1.0.0-rc.5 they were mutable `as const` objects that
   every wasm endpoint read its missing limits from, so a write such as
@@ -743,6 +765,16 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **Named and documented types.** `WebTransportCongestionControl` (the W3C
+  name) is the one congestion-control union every `congestionControl` option
+  and getter uses, exported from the root and `/wasm` (`W3CCongestionControl`
+  is now its alias). `MetricsSnapshot`, `SessionMetricsSnapshot` and
+  `HistogramSnapshot` have one declaration each. The addon-bookkeeping
+  `native*` fields of `MetricsSnapshot` are documented as diagnostic: their
+  names and presence may change in a minor release (`docs/METRICS.md`,
+  "Diagnostic fields"). `docs/SPEC.md` now states that `exportTicketVault` /
+  `importTicketVault`, `releaseNativeMemory`, `clientPoolMetricsSnapshot`,
+  `goAway` and `allowEarlySession` are stable.
 - **Native client log events.** `connect(url, { log })` used to receive only
   the TypeScript `tls.insecureSkipVerify` warning: the native client emitted
   nothing. It now reports a failed connect with the code the promise rejects

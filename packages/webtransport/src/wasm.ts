@@ -88,6 +88,7 @@ export type {
 	WtBidiStream,
 	WtCloseInfo,
 } from "./shared.js";
+export type { WebTransportCongestionControl } from "./types.js";
 
 import type { WasmModule } from "./backend-wasm.js";
 

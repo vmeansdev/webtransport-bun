@@ -105,6 +105,7 @@ describe("webtransport package exports", () => {
 				tls: {
 					certPem: "",
 					keyPem: "",
+					// @ts-expect-error ServerTlsOptions has no caPem; the runtime refuses it too.
 					caPem: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
 				},
 				onSession: () => {},

@@ -11,6 +11,7 @@
 
 import type { WasmTransportManager } from "./backend.js";
 import { E_LIMIT_EXCEEDED, WebTransportError } from "./errors.js";
+import type { WebTransportCongestionControl } from "./types.js";
 
 /** Dimensions that must match for two connects to share a pooled endpoint. */
 export type WasmPoolKeyInput = {
@@ -19,7 +20,7 @@ export type WasmPoolKeyInput = {
 	port: number;
 	serverName?: string;
 	requireUnreliable?: boolean;
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 	/** e.g. `"accept-any"` or the pinned `certHashBase64`. */
 	tlsFingerprint: string;
 	/** Everything below shapes the endpoint itself; pass effective (normalised) values. */

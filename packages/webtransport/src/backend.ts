@@ -34,6 +34,7 @@ import type {
 	SessionMetricsSnapshot,
 	WasmNormalizedRateLimits,
 	WasmRateLimitOptions,
+	WebTransportCongestionControl,
 } from "./types.js";
 
 export type { MetricsSnapshot, SessionMetricsSnapshot } from "./types.js";
@@ -200,7 +201,7 @@ export type WasmEndpointOptions = {
 	 */
 	ticketStore?: TicketStoreHost;
 	/** Quinn congestion preference wired into TransportConfig. */
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 	/** Optional structured ops logger. */
 	log?: (event: { type: string; [k: string]: unknown }) => void;
 	/** When true, log events may include sensitive PEM/key fields. */
@@ -233,7 +234,7 @@ export type WasmNormalizedEndpointOptions = {
 	qpackMaxTableCapacity?: number;
 	qpackBlockedStreams?: number;
 	enableDynamicQpack?: boolean;
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 };
 
 const WASM_U32_MAX = 0xffff_ffff;
@@ -1011,7 +1012,7 @@ export class WasmSession {
 	}
 
 	/** The congestion control this session's endpoint was created with. */
-	get congestionControl(): "default" | "throughput" | "low-latency" {
+	get congestionControl(): WebTransportCongestionControl {
 		return this.mgr.options.congestionControl ?? "default";
 	}
 
@@ -2545,7 +2546,7 @@ export interface WasmConnectOptions {
 	/** W3C facade options applied when wrapping the session as WasmWebTransport. */
 	allowPooling?: boolean;
 	requireUnreliable?: boolean;
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 	strictW3CErrors?: boolean;
 	datagramsReadableType?: "bytes" | "default";
 }

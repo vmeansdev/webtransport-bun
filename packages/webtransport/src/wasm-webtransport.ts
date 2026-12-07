@@ -77,12 +77,30 @@ type StreamOpenOptions = {
 	sendGroup?: WasmWebTransportSendGroup | null;
 };
 
-/** Minimal send-group handle for API parity with the native facade. */
+const sendGroupKey = Symbol("WasmWebTransportSendGroup");
+
+/**
+ * Send-group handle, as the native `WebTransportSendGroup`. It has no
+ * constructor: get one from {@link WasmWebTransport.createSendGroup};
+ * `new WasmWebTransportSendGroup()` throws `TypeError`.
+ */
 export class WasmWebTransportSendGroup {
-	constructor(
-		private readonly transport: WasmWebTransport,
-		private readonly id: number,
-	) {}
+	private readonly transport: WasmWebTransport;
+	private readonly id: number;
+
+	private constructor(key: unknown, transport: WasmWebTransport, id: number) {
+		if (key !== sendGroupKey) throw new TypeError("Illegal constructor");
+		this.transport = transport;
+		this.id = id;
+	}
+
+	/** @internal */
+	static _create(
+		transport: WasmWebTransport,
+		id: number,
+	): WasmWebTransportSendGroup {
+		return new WasmWebTransportSendGroup(sendGroupKey, transport, id);
+	}
 
 	/** @internal */
 	_getId(): number {
@@ -786,7 +804,7 @@ export class WasmWebTransport {
 	}
 
 	createSendGroup(): WasmWebTransportSendGroup {
-		return new WasmWebTransportSendGroup(this, this.#nextSendGroupId++);
+		return WasmWebTransportSendGroup._create(this, this.#nextSendGroupId++);
 	}
 
 	/** @internal */

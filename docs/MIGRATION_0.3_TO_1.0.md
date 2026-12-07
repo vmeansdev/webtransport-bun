@@ -58,7 +58,8 @@ specific setups.
 - [ ] **Validate `close()` and stream error codes.** Codes must be integers in
   `0..2^32-1` and close reasons at most 1024 UTF-8 bytes.
 - [ ] **Drop the server `tls.caPem` and `tls.serverName`.** The server refuses
-  both with `E_UNSUPPORTED_ARGUMENT`. Give every `certPem` its `keyPem`: a
+  both with `E_UNSUPPORTED_ARGUMENT`, and `ServerOptions.tls` is now typed
+  `ServerTlsOptions`, which has neither. Give every `certPem` its `keyPem`: a
   half pair is refused instead of falling back to a generated certificate.
 - [ ] **Update mocks and wrappers of the exported interfaces.**
   `ServerSession`, `ClientSession` and `WebTransportServer` gained required
@@ -69,6 +70,8 @@ specific setups.
 - [ ] **Re-test stream teardown paths.** A failed write now destroys the Node
   stream, `reset()` is immediate, unread bytes are discarded when a session
   ends, and the facade's bidirectional halves fail independently.
+- [ ] **Create send groups with `createSendGroup()`.** `new
+  WebTransportSendGroup()` throws `TypeError`.
 - [ ] **Facade `sendOrder`.** A higher `sendOrder` is now sent first.
 - [ ] **Rate limits for IPv6 clients.** Peers in one /64 share a budget.
 - [ ] **Pooling.** With `allowPooling`, connects that differ in endpoint

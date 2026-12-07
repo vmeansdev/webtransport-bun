@@ -141,15 +141,9 @@ their own option rules (`docs/PARITY_MATRIX.md`).
 ### Server
 
 ```ts
-export type TlsOptions = {
+export type ServerTlsOptions = {
   certPem: string | Uint8Array;
   keyPem: string | Uint8Array;
-  /** Not supported for server. Passing caPem to createServer rejects with E_UNSUPPORTED_ARGUMENT. */
-  caPem?: string | Uint8Array;
-  /** Not supported for server: createServer (and updateTls) reject it with
-   * E_UNSUPPORTED_ARGUMENT. The client's SNI override is ClientOptions.tls.serverName;
-   * a server selects certificates by SNI through `sni`. */
-  serverName?: string;
   /** Additional hostname-specific certificates for server mode. */
   sni?: Array<{
     serverName: string;
@@ -164,6 +158,19 @@ export type TlsOptions = {
   /** Serve the generated development certificate for an empty cert/key even
    * when NODE_ENV=production (see "Development certificate fallback"). */
   allowSelfSigned?: boolean;
+};
+
+/**
+ * The type `ServerOptions.tls` had before ServerTlsOptions; kept exported.
+ * createServer (and updateTls) reject both extra fields with
+ * E_UNSUPPORTED_ARGUMENT: the server does no client-certificate verification,
+ * and selects certificates by SNI through `sni`. The client's options are
+ * ClientOptions.tls.
+ * @deprecated Use ServerTlsOptions.
+ */
+export type TlsOptions = ServerTlsOptions & {
+  caPem?: string | Uint8Array;
+  serverName?: string;
 };
 
 export type RateLimitOptions = {
@@ -241,7 +248,7 @@ export type LimitsOptions = {
 export type ServerOptions = {
   host?: string;          // IP literal only; "::" binds dual-stack; default: 0.0.0.0
   port: number;
-  tls: TlsOptions;
+  tls: ServerTlsOptions;
   limits?: Partial<LimitsOptions>;
   rateLimits?: Partial<RateLimitOptions>;
 
@@ -1246,6 +1253,12 @@ stable.
 An experimental surface becomes stable when this table stops listing it.
 Removing one outright still takes a major release.
 
+Not every stable export is described elsewhere in this spec, so to be
+explicit: `exportTicketVault()` / `importTicketVault()`,
+`releaseNativeMemory()`, `clientPoolMetricsSnapshot()`,
+`ServerSession.goAway()` and `ServerOptions.allowEarlySession` are **stable**
+root API under the semver rules below, not experimental.
+
 ## API stability and semver
 
 ### The exported surfaces
@@ -1288,7 +1301,10 @@ in the document named:
 
 - **Root, W3C-shaped client:** the `WebTransport` class with
   `WebTransportClientOptions`, `WebTransportSendGroup`,
-  `WebTransportCloseInfo`, `WebTransportConnectionStats`,
+  `WebTransportCloseInfo`, `WebTransportCongestionControl` (the one
+  congestion-control union every `congestionControl` option and getter uses;
+  `/wasm` exports it too, and its older `W3CCongestionControl` is an alias),
+  `WebTransportConnectionStats`,
   `WebTransportDatagramDuplexStream`, `WebTransportBidirectionalStream`,
   `WebTransportReceiveStream`, `WebTransportErrorOptions` and
   `WebTransportErrorSource` (`docs/RFC_CLIENT_FACADE.md`,
@@ -1329,7 +1345,7 @@ in the document named:
   `E_SINK_FRAME_FAULT`, `E_SINK_INTERNAL`, `E_SINK_LIMIT`, `E_SINK_OVERSIZED`,
   `E_SINK_READ_ACTIVE`, `E_SINK_STALLED`). Those are **experimental** with the
   sink and may change in a 1.x minor.
-- **Metrics fields**: `MetricsSnapshot` and `SessionMetricsSnapshot` field names are stable; new fields may be added in minor releases.
+- **Metrics fields**: `MetricsSnapshot` and `SessionMetricsSnapshot` field names are stable; new fields may be added in minor releases. The exception is the **diagnostic** addon-bookkeeping fields of `MetricsSnapshot` (`nativeSessionRegistryEntries`, `nativeTrackedTasks`, `nativeRateLimitEntries`, `nativeBidiHandlesLive`, `nativeUniSendHandlesLive`, `nativeUniRecvHandlesLive`, `nativeAsyncOpsPending`): their names and presence may change in a minor release (`docs/METRICS.md`, "Diagnostic fields"). The experimental metrics are listed in "Experimental surfaces".
 - **`__TESTING__` is explicitly unstable**: the root module's `__TESTING__`
   export is a bag of internal test seams (addon loading, session/stream
   construction hooks). It is not part of this spec, is excluded from the frozen

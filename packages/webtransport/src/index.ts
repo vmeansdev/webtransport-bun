@@ -254,8 +254,12 @@ import {
 import type {
 	CloseInfo,
 	ErrorCode,
+	HistogramSnapshot,
+	MetricsSnapshot,
 	RateLimitOptions,
+	SessionMetricsSnapshot,
 	WebTransportCloseInfo,
+	WebTransportCongestionControl,
 } from "./types.js";
 import {
 	createW3CMappedError as createMappedError,
@@ -490,7 +494,7 @@ function createPollingCapacityWaiter(
 // TLS
 // ---------------------------------------------------------------------------
 
-/** TLS configuration for server (cert/key) or client (CA, SNI). */
+/** One hostname-specific certificate of the server's SNI map. */
 export type ServerTlsSniEntry = {
 	serverName: string;
 	certPem: string | Uint8Array;
@@ -529,34 +533,39 @@ export type ServerTlsUpdate = {
 	unknownSniPolicy?: UnknownSniPolicy;
 };
 
-export type TlsOptions = {
-	/** PEM-encoded certificate (server) or CA (client). */
+/** TLS configuration of {@link createServer} (`ServerOptions.tls`). */
+export type ServerTlsOptions = {
+	/** PEM-encoded certificate chain. */
 	certPem: string | Uint8Array;
 	/**
-	 * PEM-encoded private key (server only). Unencrypted PKCS#8
-	 * (`BEGIN PRIVATE KEY`), SEC1 ECDSA (`BEGIN EC PRIVATE KEY`), and PKCS#1 RSA
-	 * (`BEGIN RSA PRIVATE KEY`) are accepted; encrypted keys are not.
+	 * PEM-encoded private key. Unencrypted PKCS#8 (`BEGIN PRIVATE KEY`), SEC1
+	 * ECDSA (`BEGIN EC PRIVATE KEY`), and PKCS#1 RSA (`BEGIN RSA PRIVATE KEY`)
+	 * are accepted; encrypted keys are not.
 	 */
 	keyPem: string | Uint8Array;
-	/**
-	 * Client only: extra CA certificates (PEM) to trust when verifying the
-	 * server. `createServer` rejects it with `E_UNSUPPORTED_ARGUMENT` (no
-	 * client-certificate verification on the server).
-	 */
-	caPem?: string | Uint8Array;
-	/**
-	 * Not supported for server: `createServer` rejects it with
-	 * `E_UNSUPPORTED_ARGUMENT`. The client's SNI override is
-	 * `ClientOptions.tls.serverName`; a server picks certificates by SNI
-	 * through {@link sni}.
-	 */
-	serverName?: string;
-	/** Optional additional SNI certificates for server mode. */
+	/** Optional additional SNI certificates. */
 	sni?: ServerTlsSniEntry[];
-	/** Unknown SNI handling for server mode. Default "reject". No-SNI still uses default cert. */
+	/** Unknown SNI handling. Default "reject". No-SNI still uses default cert. */
 	unknownSniPolicy?: UnknownSniPolicy;
 	/** When true, allow empty cert/key fallback in production (dev only). */
 	allowSelfSigned?: boolean;
+};
+
+/**
+ * The TLS options type `createServer` took before {@link ServerTlsOptions}
+ * existed, kept so code that imports it still compiles. Its two extra fields
+ * are refused by the server: `createServer` and `updateTls()` throw
+ * `E_UNSUPPORTED_ARGUMENT` for `caPem` (no client-certificate verification)
+ * and for `serverName` (a server picks certificates by SNI through `sni`).
+ * The client's options are `ClientOptions.tls`.
+ *
+ * @deprecated Use {@link ServerTlsOptions} for `createServer`.
+ */
+export type TlsOptions = ServerTlsOptions & {
+	/** Refused by the server with `E_UNSUPPORTED_ARGUMENT`. */
+	caPem?: string | Uint8Array;
+	/** Refused by the server with `E_UNSUPPORTED_ARGUMENT`. */
+	serverName?: string;
 };
 
 // ---------------------------------------------------------------------------
@@ -760,12 +769,12 @@ export type ServerOptions = {
 	 */
 	host?: string;
 	port: number;
-	tls: TlsOptions;
+	tls: ServerTlsOptions;
 	limits?: Partial<LimitsOptions>;
 	rateLimits?: Partial<RateLimitOptions>;
 
 	/** Congestion controller for all server connections: cubic (default), BBR (throughput), or NewReno (low-latency). */
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 
 	/**
 	 * Accept QUIC 0-RTT session establishment from resuming clients.
@@ -932,7 +941,7 @@ export type ServerOptions = {
 export interface WebTransportServer {
 	readonly address: { host: string; port: number };
 	/** Effective congestion-control mode applied to all server connections. */
-	readonly congestionControl: "default" | "throughput" | "low-latency";
+	readonly congestionControl: WebTransportCongestionControl;
 	/** Rotate only the default server TLS certificate/key at runtime. Existing sessions stay alive. */
 	updateCert(tls: {
 		certPem: string | Uint8Array;
@@ -1049,7 +1058,10 @@ export type {
 // ---------------------------------------------------------------------------
 
 /** Browser-style close info (W3C alignment). Used by {@link WebTransport.close} and {@link WebTransport.closed}. */
-export type { WebTransportCloseInfo } from "./types.js";
+export type {
+	WebTransportCloseInfo,
+	WebTransportCongestionControl,
+} from "./types.js";
 
 /**
  * Options for `new WebTransport(url, options)`.
@@ -1067,7 +1079,7 @@ export type WebTransportClientOptions = {
 	allowPooling?: boolean;
 	requireUnreliable?: boolean;
 	/** Preference hint for congestion control. */
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 	/** When "bytes", datagrams.readable is a ReadableByteStream with BYOB support; default uses normal ReadableStream. */
 	datagramsReadableType?: "bytes" | "default";
 	/** Bun backend extension */
@@ -1122,7 +1134,7 @@ export type ClientOptions = {
 		value: BufferSource;
 	}>;
 	/** Internal/advanced: congestion hint passed to native runtime. */
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 	/** Enable connection pooling for compatible connects. */
 	allowPooling?: boolean;
 	/** Require unreliable (datagram) delivery; participates in pool compatibility. */
@@ -1172,15 +1184,20 @@ const SERVER_OPTION_KEYS = optionKeys<ServerOptions>()([
 	"log",
 	"debug",
 ]);
-const SERVER_TLS_OPTION_KEYS = optionKeys<TlsOptions>()([
-	"certPem",
-	"keyPem",
+// `caPem` and `serverName` are not part of ServerTlsOptions, but they stay
+// known keys so that passing one gets the specific E_UNSUPPORTED_ARGUMENT
+// rather than "unknown option".
+const SERVER_TLS_OPTION_KEYS = [
+	...optionKeys<ServerTlsOptions>()([
+		"certPem",
+		"keyPem",
+		"sni",
+		"unknownSniPolicy",
+		"allowSelfSigned",
+	]),
 	"caPem",
 	"serverName",
-	"sni",
-	"unknownSniPolicy",
-	"allowSelfSigned",
-]);
+];
 const SNI_ENTRY_KEYS = optionKeys<ServerTlsSniEntry>()([
 	"serverName",
 	"certPem",
@@ -1282,13 +1299,24 @@ export type WebTransportDatagramDuplexStream = {
 	readonly maxDatagramSize: number;
 };
 
-/** W3C-style send group object used by sendOrder/sendGroup options. */
+const sendGroupKey = Symbol("WebTransportSendGroup");
+
+/**
+ * W3C-style send group object used by sendOrder/sendGroup options. As in W3C
+ * it has no constructor: get one from {@link WebTransport.createSendGroup};
+ * `new WebTransportSendGroup()` throws `TypeError`.
+ */
 export class WebTransportSendGroup {
 	readonly #transport: WebTransport;
 	readonly #id: number;
-	constructor(transport: WebTransport, id: number) {
+	private constructor(key: unknown, transport: WebTransport, id: number) {
+		if (key !== sendGroupKey) throw new TypeError("Illegal constructor");
 		this.#transport = transport;
 		this.#id = id;
+	}
+	/** @internal */
+	static _create(transport: WebTransport, id: number): WebTransportSendGroup {
+		return new WebTransportSendGroup(sendGroupKey, transport, id);
 	}
 	/** @internal */
 	_getTransport(): WebTransport {
@@ -1416,148 +1444,11 @@ export interface ClientSession extends CommonSession {
 // Metrics
 // ---------------------------------------------------------------------------
 
-/** Latency histogram snapshot (Prometheus histogram format). */
-export type HistogramSnapshot = {
-	le: number[];
-	cumulativeCount: number[];
-	count: number;
-	sumSecs: number;
-};
-
-export type MetricsSnapshot = {
-	nowMs: number;
-
-	sessionsActive: number;
-	sessionTasksActive: number;
-	streamTasksActive: number;
-	handshakesInFlight: number;
-	streamsActive: number;
-
-	datagramsIn: number;
-	datagramsOut: number;
-	datagramsDropped: number;
-	/** Native ingest only. Present when the snapshot includes reason counters. */
-	datagramsDroppedRateLimited?: number;
-	datagramsDroppedTooLarge?: number;
-	datagramsDroppedQueueGlobal?: number;
-	datagramsDroppedQueueSession?: number;
-	/** Native ingest only. Park events when session slack cannot fit maxDatagramSize. */
-	datagramsSkippedQueueFull?: number;
-
-	queuedBytesGlobal: number;
-	backpressureWaitCount: number;
-	backpressureTimeoutCount: number;
-	/**
-	 * Native only. Datagram sends that had to fall back to the parking N-API
-	 * call. Each one hands JavaScript a promise backed by a ThreadsafeFunction,
-	 * which is a reference on the host event loop, so this is the exposure
-	 * meter for that class — not a latency signal.
-	 */
-	datagramSendsAsync?: number;
-	/**
-	 * Native only. `sendDatagramMirror()` calls served. Deliberately separate
-	 * from {@link datagramSendsAsync}: the mirror hands JavaScript no promise,
-	 * so folding it in would misreport host-loop exposure.
-	 */
-	datagramMirrorCalls?: number;
-	/**
-	 * Native only. Targets those mirror calls attempted. Delivery is counted per
-	 * session in `datagramsOut`, exactly as for every other send path, so a
-	 * mirrored datagram is indistinguishable from a looped one there.
-	 */
-	datagramMirrorTargets?: number;
-	/**
-	 * Native only. `sendDatagramMirrorPaced()` calls served. Its own meter
-	 * rather than a share of {@link datagramMirrorCalls}: the two envelopes
-	 * report different things — delivery and admission — and a counter that
-	 * summed them would name neither.
-	 *
-	 * @experimental Egress pacer surface; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
-	 */
-	datagramMirrorPacedCalls?: number;
-	/**
-	 * Native only. Targets those paced calls offered to the schedule.
-	 *
-	 * @experimental Egress pacer surface; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
-	 */
-	datagramMirrorPacedTargets?: number;
-	/**
-	 * Native only. Deferred mirror reports lost to ring overflow — the visible
-	 * cost of polling `readMirrorReports()` too slowly. Process-wide, like the
-	 * pacer's schedule, so a second server in this process reads the same
-	 * number. Absent entirely on an addon built without the pacer.
-	 *
-	 * @experimental Egress pacer surface; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
-	 */
-	mirrorReportsDropped?: number;
-
-	rateLimitedCount: number;
-	limitExceededCount: number;
-	sniCertSelections: number;
-	defaultCertSelections: number;
-	unknownSniRejectedCount: number;
-	nativeSessionRegistryEntries?: number;
-	nativeTrackedTasks?: number;
-	nativeRateLimitEntries?: number;
-	nativeBidiHandlesLive?: number;
-	nativeUniSendHandlesLive?: number;
-	nativeUniRecvHandlesLive?: number;
-	/**
-	 * Native only. Unsettled N-API async operations this server still owns.
-	 * Non-zero after `close()` resolves means the addon is still holding the
-	 * host event loop open.
-	 */
-	nativeAsyncOpsPending?: number;
-	/**
-	 * Native only, process-wide. Stream sinks (`openReadSink`) currently
-	 * running in this process, client and server streams alike; returns to 0
-	 * once every sink has ended.
-	 *
-	 * @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
-	 */
-	sinksActive?: number;
-	/**
-	 * Native only, process-wide and cumulative. Records sinks dropped in
-	 * `overflow: "drop-newest"` mode (each sink also discloses its own drops
-	 * in-band as `drops` records).
-	 *
-	 * @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
-	 */
-	sinkDroppedRecords?: number;
-	/**
-	 * Native only, cumulative. Streams whose slot was released only when the
-	 * garbage collector finalised them, because the application never read
-	 * them to the end, stopped them or destroyed them. Anything above zero is
-	 * a stream leak in the application (docs/OPERATIONS.md, "Abandoned streams").
-	 */
-	streamsAbandoned?: number;
-	/** Native only. Sessions the QUIC idle timeout ended (peer went away). */
-	sessionsClosedByIdle?: number;
-	/** Native only. Sessions this server ended itself while shutting down. */
-	sessionsClosedByReap?: number;
-	/** Native only. Every other way a session ended (peer close, transport error). */
-	sessionsClosedOther?: number;
-	/** Handshake latency, first Initial to CONNECT accepted (native). P99 target &lt;300ms. */
-	handshakeLatency?: HistogramSnapshot | null;
-	/** Datagram send enqueue latency. P99 target &lt;10ms. */
-	datagramEnqueueLatency?: HistogramSnapshot | null;
-	/** Stream open latency (createBidi/createUni). P99 target &lt;20ms. */
-	streamOpenLatency?: HistogramSnapshot | null;
-};
-
-export type SessionMetricsSnapshot = {
-	datagramsIn: number;
-	datagramsOut: number;
-	streamsActive: number;
-	queuedBytes: number;
-	/**
-	 * Native only, cumulative. This session's streams whose slot was released
-	 * only when the garbage collector finalised them, because the application
-	 * never read them to the end, stopped them or destroyed them
-	 * (docs/OPERATIONS.md, "Abandoned streams").
-	 */
-	streamsAbandoned?: number;
-};
+export type {
+	HistogramSnapshot,
+	MetricsSnapshot,
+	SessionMetricsSnapshot,
+} from "./types.js";
 
 /** W3C WebTransportConnectionStats shape. Unavailable stats are omitted. */
 export type WebTransportConnectionStats = {
@@ -2948,7 +2839,8 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 			"E_TLS: empty certPem/keyPem is not allowed in production (set tls.allowSelfSigned=true to override)",
 		);
 	}
-	const caPem = decodePem(opts.tls.caPem);
+	// Not on ServerTlsOptions; read so the addon can refuse it with its code.
+	const caPem = decodePem((opts.tls as TlsOptions).caPem);
 	const decodeSniEntries = (entries: ServerTlsSniEntry[]) =>
 		entries.map((entry) => ({
 			serverName: entry.serverName,
@@ -4054,7 +3946,7 @@ async function connectNativeClient(
 /** The congestion control each connected session was opened with. */
 const sessionCongestionControl = new WeakMap<
 	ClientSession,
-	"default" | "throughput" | "low-latency"
+	WebTransportCongestionControl
 >();
 
 /** Client pool metrics (hits, misses, evictions). For tests when allowPooling is used. */
@@ -4504,7 +4396,7 @@ export class WebTransport {
 		datagramsOut: 0,
 		datagramsIn: 0,
 	};
-	readonly #congestionControl: "default" | "throughput" | "low-latency";
+	readonly #congestionControl: WebTransportCongestionControl;
 	#strictW3CErrors = false;
 	readonly #configuredMaxDatagramSize: number;
 
@@ -4672,13 +4564,13 @@ export class WebTransport {
 	}
 
 	/** Effective congestion control mode applied by this runtime. */
-	get congestionControl(): "default" | "throughput" | "low-latency" {
+	get congestionControl(): WebTransportCongestionControl {
 		return this.#congestionControl;
 	}
 
 	/** Create a send group used by sendOrder/sendGroup options. */
 	createSendGroup(): WebTransportSendGroup {
-		return new WebTransportSendGroup(this, this.#nextSendGroupId++);
+		return WebTransportSendGroup._create(this, this.#nextSendGroupId++);
 	}
 
 	/** Datagram duplex stream (W3C WebTransportDatagramDuplexStream). Lazily initialized and cached. */

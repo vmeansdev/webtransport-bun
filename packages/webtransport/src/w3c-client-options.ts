@@ -20,9 +20,10 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "./errors.js";
-import type { ErrorCode } from "./types.js";
+import type { ErrorCode, WebTransportCongestionControl } from "./types.js";
 
-export type W3CCongestionControl = "default" | "throughput" | "low-latency";
+/** The `/wasm` name of {@link WebTransportCongestionControl}. */
+export type W3CCongestionControl = WebTransportCongestionControl;
 export type W3CDatagramsReadableType = "bytes" | "default";
 
 export type W3CClientOptionSurface = {

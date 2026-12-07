@@ -68,15 +68,26 @@ every server into one group. Snapshot fields not listed here are available from
 | sessionsClosedByIdle | number? | Native only: sessions the QUIC idle timeout ended (peer went away). Omitted on WASM. |
 | sessionsClosedByReap | number? | Native only: sessions this server ended itself while shutting down. Omitted on WASM. |
 | sessionsClosedOther | number? | Native only: every other way a session ended (peer close, transport error). Omitted on WASM. |
-| nativeAsyncOpsPending | number? | Native only: unsettled Node-API async operations this server still owns. Non-zero after `close()` resolves means the addon still holds the host event loop open. Omitted on WASM. |
+| nativeAsyncOpsPending | number? | **Diagnostic** (see below). Native only: unsettled Node-API async operations this server still owns. Non-zero after `close()` resolves means the addon still holds the host event loop open. Omitted on WASM. |
 | sinksActive | number? | **Experimental.** Native only, process-wide: stream sinks (`openReadSink`) currently running in this process, on client and server streams alike. Returns to 0 once every sink has ended; a sink leak gauge. Omitted on WASM. |
 | sinkDroppedRecords | number? | **Experimental.** Native only, process-wide and cumulative: records dropped by sinks in `overflow: "drop-newest"` mode. Each sink also discloses its drops in-band as `drops` records. Omitted on WASM. |
-| nativeSessionRegistryEntries, nativeTrackedTasks, nativeRateLimitEntries, nativeBidiHandlesLive, nativeUniSendHandlesLive, nativeUniRecvHandlesLive | number? | Native only: live sizes of the addon's registries and handle tables. Use them as leak gauges: after load stops they should return to their idle values. Omitted on WASM. |
+| nativeSessionRegistryEntries, nativeTrackedTasks, nativeRateLimitEntries, nativeBidiHandlesLive, nativeUniSendHandlesLive, nativeUniRecvHandlesLive | number? | **Diagnostic** (see below). Native only: live sizes of the addon's registries and handle tables. Use them as leak gauges: after load stops they should return to their idle values. Omitted on WASM. |
 | rateLimitedCount | number | Refusals by any per-IP rate limit: handshakes (token bucket and per-IP/per-prefix burst), stream opens, and incoming datagrams dropped by the datagram ingress bucket (also in `datagramsDroppedRateLimited`) |
 | limitExceededCount | number | Sessions rejected (maxSessions, maxHandshakesInFlight) and handshakes dropped because they ran out of handshakeTimeoutMs |
 | sniCertSelections | number | Handshakes served by hostname-specific SNI certificates |
 | defaultCertSelections | number | Handshakes served by the default certificate |
 | unknownSniRejectedCount | number | Handshakes rejected because SNI did not match a configured hostname |
+
+### Diagnostic fields
+
+`nativeSessionRegistryEntries`, `nativeTrackedTasks`, `nativeRateLimitEntries`,
+`nativeBidiHandlesLive`, `nativeUniSendHandlesLive`, `nativeUniRecvHandlesLive`
+and `nativeAsyncOpsPending` report the addon's own bookkeeping. They are on the
+public snapshot so leak checks can read them, but they describe the
+implementation, not the protocol: the name and presence of each may change in
+a minor release, unlike the other fields of this table (`docs/SPEC.md`,
+"Semver rules"). Read them for diagnosis; do not build alerts or dashboards
+that fail when one disappears.
 
 ## Session metrics
 

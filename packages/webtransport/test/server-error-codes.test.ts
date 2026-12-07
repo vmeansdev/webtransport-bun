@@ -104,6 +104,7 @@ describe("createServer synchronous failures carry their code", () => {
 
 	it("server tls.caPem is E_UNSUPPORTED_ARGUMENT", () => {
 		const err = syncError(() =>
+			// @ts-expect-error ServerTlsOptions has no caPem; the runtime refuses it too.
 			server({ tls: { ...tls, caPem: cert.certPem } }),
 		);
 		expectCode(err, E_UNSUPPORTED_ARGUMENT);

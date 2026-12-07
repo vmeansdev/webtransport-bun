@@ -59,6 +59,19 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			wt.close();
 		});
 
+		test("send groups come only from createSendGroup, as in W3C", async () => {
+			const wt = await harness.open({});
+			const group = wt.createSendGroup();
+			const SendGroup = Object.getPrototypeOf(group).constructor as new (
+				...args: unknown[]
+			) => unknown;
+			expect(group).toBeInstanceOf(SendGroup);
+			expect(await group.getStats()).toBeDefined();
+			expect(() => new SendGroup()).toThrow(TypeError);
+			expect(() => new SendGroup(wt, 0)).toThrow("Illegal constructor");
+			wt.close();
+		});
+
 		test("WebTransport.getStats returns connection stats shape", async () => {
 			const wt = await harness.open({});
 
