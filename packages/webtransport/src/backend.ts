@@ -2032,6 +2032,7 @@ export class WasmTransportManager {
 		return {
 			nowMs: Date.now(),
 			sessionsActive: this.sessions.size,
+			// No tasks on wasm: aliases the shared type requires (docs/METRICS.md).
 			sessionTasksActive: this.sessions.size,
 			streamTasksActive: this.streams.size,
 			handshakesInFlight: rust.handshakesInFlight ?? 0,

@@ -45,8 +45,8 @@ every server into one group. Snapshot fields not listed here are available from
 | sessionsActive | number | Current open sessions |
 | handshakesInFlight | number | Handshakes in progress |
 | streamsActive | number | Active streams (bidi + uni) |
-| sessionTasksActive | number | Internal session tasks |
-| streamTasksActive | number | Internal stream tasks |
+| sessionTasksActive | number | Native: internal session tasks. WASM has no tasks: an alias of `sessionsActive`, kept because the shared snapshot type and the Prometheus export carry it |
+| streamTasksActive | number | Native: internal stream tasks. WASM has no tasks: an alias of `streamsActive`, as above |
 | datagramsIn | number | Datagrams received |
 | datagramsOut | number | Datagrams sent |
 | datagramsDropped | number | Inbound datagrams dropped at ingest (oversize, datagram rate-limit, or queued-bytes budget). Native identity: this equals the four reason fields below when those fields are present. |

@@ -771,6 +771,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `docs/METRICS.md` says what `sessionTasksActive` and `streamTasksActive`
+  are on a wasm server: aliases of `sessionsActive` and `streamsActive`, since
+  the wasm engine runs no tasks. They were documented as internal task counts
+  on both engines.
+
 - A wasm `getStats()` (client facade and `WasmServerSession`) reports
   `datagrams.droppedIncoming` as the inbound datagrams of that session dropped
   before the application read them, the drops `metricsSnapshot()` counts in
