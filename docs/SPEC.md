@@ -81,6 +81,35 @@ On supported targets (Bun/Node/Deno on macOS/Linux/Windows), the transport backe
 
 ## TypeScript API (authoritative)
 
+### Unknown option keys
+
+Every options object this package defines refuses a key it does not declare,
+with `E_INVALID_ARGUMENT: unknown option "<path>"` naming the first one (for
+example `unknown option "limits.maxSesions"` or `unknown option
+"tls.sni[0].bogus"`), before anything is bound or dialed. Only own enumerable
+string keys are checked, and a key set to `undefined` is still refused. This
+covers, on the root (native) entrypoint, `createServer` options and their
+`tls`, `tls.sni[]`, `limits`, `rateLimits`, `egressPacer`, `quicLb` and
+`reusePortSteering` objects; `connect()`, `exportTicketVault()` and
+`importTicketVault()` options with their `tls` and `limits`; and the argument
+of `updateTls()` (and its `sni`/`sniUpsert` entries), `updateCert()`,
+`upsertSniCert()` and `replaceSniCerts()`. On `/wasm` it covers
+`normalizeWasmEndpointOptions`, `createWasmServer`, `serveOverUdp`,
+`connectWasm`, `connectWasmUnified`, `createUnifiedClient`, `createServer` /
+`createIwaServer` (including `tls` and `tls.sni[]`), their `limits` and
+`rateLimits`, and the wasm server's TLS update methods. The wasm `rateLimits`
+names are `streamOpens*` and `datagramsIngress*`; the native names
+(`streamsPerSec`, ...) are unknown there. On `/portable` it covers
+`createServer` options, `tls`, `limits` and `wasmOptions`, on both backends.
+Stream-sink options (`openReadSink`) refuse unknown keys, `framing` included,
+with their own code: `E_SINK_BAD_OPTIONS: unknown option "<path>"`.
+
+The W3C-shaped constructors are the exception: `new WebTransport(url,
+options)` and `new WasmWebTransport(session, options)` ignore unknown keys, at
+the top level and inside `tls` and `limits`, as a W3C dictionary does
+(`docs/PARITY_MATRIX.md`). Pass the same options to `connect()` to have them
+checked.
+
 ### Server
 
 ```ts

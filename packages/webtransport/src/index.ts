@@ -214,7 +214,13 @@ import {
 	unwrapNativeVoid,
 	WebTransportError,
 } from "./errors.js";
-import { isPlainOptionsObject } from "./options.js";
+import {
+	assertKnownEntryKeys,
+	assertKnownKeys,
+	isPlainOptionsObject,
+	optionKeys,
+	unknownOptionError,
+} from "./options.js";
 import { type SendPolicy, SendScheduler } from "./send-scheduler.js";
 import {
 	createServerCloseContract,
@@ -1075,6 +1081,109 @@ export type ClientOptions = {
 	 */
 	enableDynamicQpack?: boolean;
 };
+
+const SERVER_OPTION_KEYS = optionKeys<ServerOptions>()([
+	"host",
+	"port",
+	"tls",
+	"limits",
+	"rateLimits",
+	"congestionControl",
+	"enable0Rtt",
+	"allowEarlySession",
+	"qpackMaxTableCapacity",
+	"enableDynamicQpack",
+	"reusePort",
+	"quicLb",
+	"reusePortSteering",
+	"egressPacer",
+	"onSession",
+	"log",
+	"debug",
+]);
+const SERVER_TLS_OPTION_KEYS = optionKeys<TlsOptions>()([
+	"certPem",
+	"keyPem",
+	"caPem",
+	"serverName",
+	"sni",
+	"unknownSniPolicy",
+	"allowSelfSigned",
+]);
+const SNI_ENTRY_KEYS = optionKeys<ServerTlsSniEntry>()([
+	"serverName",
+	"certPem",
+	"keyPem",
+]);
+// `caPem` is not part of the update type, but it stays a known key so that
+// passing it gets native's specific E_UNSUPPORTED_ARGUMENT, as on createServer.
+const SERVER_TLS_UPDATE_KEYS = [
+	...optionKeys<ServerTlsUpdate>()([
+		"certPem",
+		"keyPem",
+		"sni",
+		"sniUpsert",
+		"sniRemove",
+		"unknownSniPolicy",
+	]),
+	"caPem",
+];
+const CERT_UPDATE_KEYS = optionKeys<
+	Parameters<WebTransportServer["updateCert"]>[0]
+>()(["certPem", "keyPem"]);
+const LIMITS_OPTION_KEYS = optionKeys<LimitsOptions>()([
+	"maxSessions",
+	"maxHandshakesInFlight",
+	"maxStreamsPerSessionBidi",
+	"maxStreamsPerSessionUni",
+	"maxStreamsGlobal",
+	"maxDatagramSize",
+	"maxQueuedBytesGlobal",
+	"maxQueuedBytesPerSession",
+	"maxQueuedBytesPerStream",
+	"streamReceiveWindow",
+	"receiveWindow",
+	"sendWindow",
+	"backpressureTimeoutMs",
+	"handshakeTimeoutMs",
+	"idleTimeoutMs",
+	"keepAliveIntervalMs",
+]);
+const RATE_LIMIT_OPTION_KEYS = optionKeys<RateLimitOptions>()([
+	"handshakesPerSec",
+	"handshakesBurst",
+	"handshakesBurstPerPrefix",
+	"streamsPerSec",
+	"streamsBurst",
+	"datagramsPerSec",
+	"datagramsBurst",
+]);
+const EGRESS_PACER_OPTION_KEYS = optionKeys<EgressPacerOptions>()([
+	"pps",
+	"clump",
+	"queueMs",
+]);
+const REUSE_PORT_STEERING_OPTION_KEYS = optionKeys<
+	NonNullable<ServerOptions["reusePortSteering"]>
+>()(["sockArrayPinPath", "key", "attachProgPinPath"]);
+const CLIENT_OPTION_KEYS = optionKeys<ClientOptions>()([
+	"tls",
+	"limits",
+	"log",
+	"serverCertificateHashes",
+	"congestionControl",
+	"allowPooling",
+	"requireUnreliable",
+	"strictW3CErrors",
+	"enable0Rtt",
+	"qpackMaxTableCapacity",
+	"enableDynamicQpack",
+]);
+const CLIENT_TLS_OPTION_KEYS = optionKeys<NonNullable<ClientOptions["tls"]>>()([
+	"caPem",
+	"serverName",
+	"insecureSkipVerify",
+]);
 
 // ---------------------------------------------------------------------------
 // Session types
@@ -2643,6 +2752,12 @@ const EGRESS_PACER_QUEUE_MS_MAX = 5_000;
 /** Why an `egressPacer` option is malformed, or `null` when it is not. */
 function egressPacerOptionsError(value: unknown): string | null {
 	if (!isPlainOptionsObject(value)) return "egressPacer must be an object";
+	const unknownKey = unknownOptionError(
+		value,
+		EGRESS_PACER_OPTION_KEYS,
+		"egressPacer",
+	);
+	if (unknownKey !== null) return unknownKey;
 	const { pps, clump, queueMs } = value as Record<string, unknown>;
 	if (
 		typeof pps !== "number" ||
@@ -2735,6 +2850,7 @@ function pacerStatsForwards(handle: {
 export function createServer(opts: ServerOptions): WebTransportServer {
 	warnIfLeakyBunRuntime();
 	const native = getNativeOrThrow();
+	assertServerOptionKeys(opts);
 
 	if (
 		typeof opts.port !== "number" ||
@@ -2757,7 +2873,7 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 				: "";
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
-	if (certPem.trim().length === 0 !== (keyPem.trim().length === 0)) {
+	if ((certPem.trim().length === 0) !== (keyPem.trim().length === 0)) {
 		throw createMappedError(
 			E_INVALID_ARGUMENT as ErrorCode,
 			"E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted",
@@ -2862,6 +2978,12 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 			if (!isPlainOptionsObject(steering)) {
 				return "reusePortSteering must be an object";
 			}
+			const unknownKey = unknownOptionError(
+				steering,
+				REUSE_PORT_STEERING_OPTION_KEYS,
+				"reusePortSteering",
+			);
+			if (unknownKey !== null) return unknownKey;
 			if (
 				typeof steering.sockArrayPinPath !== "string" ||
 				!steering.sockArrayPinPath.startsWith("/")
@@ -3116,26 +3238,30 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		address: { host: bindHost.host, port: handle.port },
 		congestionControl: opts.congestionControl ?? "default",
 		updateCert: (tls) =>
-			mapNative(() =>
-				handle.updateCert(decodePem(tls.certPem), decodePem(tls.keyPem)),
-			),
+			mapNative(async () => {
+				assertKnownKeys(tls, CERT_UPDATE_KEYS);
+				await handle.updateCert(decodePem(tls.certPem), decodePem(tls.keyPem));
+			}),
 		updateTls: (tls) =>
 			mapNative(async () => {
+				assertServerTlsUpdateKeys(tls);
 				validateUnknownSniPolicy(tls.unknownSniPolicy);
 				await handle.updateTls(tlsUpdateToJson(tls));
 			}),
 		replaceSniCerts: (sni) =>
-			mapNative(() =>
-				handle.replaceSniCerts(JSON.stringify(decodeSniEntries(sni))),
-			),
+			mapNative(async () => {
+				assertKnownEntryKeys(sni, SNI_ENTRY_KEYS, "sni");
+				await handle.replaceSniCerts(JSON.stringify(decodeSniEntries(sni)));
+			}),
 		upsertSniCert: (entry) =>
-			mapNative(() =>
-				handle.upsertSniCert(
+			mapNative(async () => {
+				assertKnownKeys(entry, SNI_ENTRY_KEYS);
+				await handle.upsertSniCert(
 					entry.serverName,
 					decodePem(entry.certPem),
 					decodePem(entry.keyPem),
-				),
-			),
+				);
+			}),
 		removeSniCert: (serverName) =>
 			mapNative(() => handle.removeSniCert(serverName)),
 		setUnknownSniPolicy: (policy) =>
@@ -3787,6 +3913,7 @@ export function exportTicketVault(
 	serverName?: string,
 ): string | null {
 	const native = getNativeOrThrow();
+	assertClientOptionKeys(opts);
 	if (typeof native.exportZeroRttVault !== "function") return null;
 	return native.exportZeroRttVault(
 		clientIdentityOptsJson(opts),
@@ -3804,6 +3931,7 @@ export function importTicketVault(
 	opts?: ClientOptions,
 ): boolean {
 	const native = getNativeOrThrow();
+	assertClientOptionKeys(opts);
 	if (typeof native.importZeroRttVault !== "function") return false;
 	return native.importZeroRttVault(clientIdentityOptsJson(opts), token);
 }
@@ -3812,8 +3940,17 @@ export async function connect(
 	url: string,
 	opts?: ClientOptions,
 ): Promise<ClientSession> {
+	return connectNativeClient(url, opts, true);
+}
+
+async function connectNativeClient(
+	url: string,
+	opts: ClientOptions | undefined,
+	rejectUnknownKeys: boolean,
+): Promise<ClientSession> {
 	warnIfLeakyBunRuntime();
 	const native = getNativeOrThrow();
+	if (rejectUnknownKeys) assertClientOptionKeys(opts);
 	validateConnectUrl(url, opts?.strictW3CErrors);
 	validateClientOptions(opts, opts?.strictW3CErrors);
 	const serverCertificateHashes = mapServerCertificateHashes(
@@ -4066,6 +4203,37 @@ function validateLimitsShape(
 }
 
 /**
+ * Refuse unknown keys in `createServer` options and the nested objects whose
+ * key lists live here; `quicLb`, `egressPacer` and `reusePortSteering` check
+ * theirs in their own validators.
+ */
+function assertServerOptionKeys(opts: ServerOptions): void {
+	assertKnownKeys(opts, SERVER_OPTION_KEYS);
+	assertKnownKeys(opts.tls, SERVER_TLS_OPTION_KEYS, "tls");
+	assertKnownEntryKeys(opts.tls?.sni, SNI_ENTRY_KEYS, "tls.sni");
+	assertKnownKeys(opts.limits, LIMITS_OPTION_KEYS, "limits");
+	assertKnownKeys(opts.rateLimits, RATE_LIMIT_OPTION_KEYS, "rateLimits");
+}
+
+function assertServerTlsUpdateKeys(tls: ServerTlsUpdate): void {
+	assertKnownKeys(tls, SERVER_TLS_UPDATE_KEYS);
+	assertKnownEntryKeys(tls.sni, SNI_ENTRY_KEYS, "sni");
+	assertKnownEntryKeys(tls.sniUpsert, SNI_ENTRY_KEYS, "sniUpsert");
+}
+
+/**
+ * Refuse unknown keys in `connect()` options. Not applied on the
+ * `new WebTransport()` path, which ignores unknown keys as a W3C dictionary
+ * does (docs/PARITY_MATRIX.md).
+ */
+function assertClientOptionKeys(opts: ClientOptions | undefined): void {
+	const strict = opts?.strictW3CErrors;
+	assertKnownKeys(opts, CLIENT_OPTION_KEYS, undefined, strict);
+	assertKnownKeys(opts?.tls, CLIENT_TLS_OPTION_KEYS, "tls", strict);
+	assertKnownKeys(opts?.limits, LIMITS_OPTION_KEYS, "limits", strict);
+}
+
+/**
  * Every numeric `rateLimits` field native reads: `*PerSec` rates are
  * non-negative numbers (fractional rates are fine), bursts are non-negative
  * token counts.
@@ -4282,7 +4450,11 @@ export class WebTransport {
 			this.#strictW3CErrors = options?.strictW3CErrors ?? false;
 			validateW3CConstructorUrl(urlOrSession, this.#strictW3CErrors);
 			const clientOpts = mapToClientOptions(options);
-			this.#sessionPromise = connect(urlOrSession, clientOpts);
+			this.#sessionPromise = connectNativeClient(
+				urlOrSession,
+				clientOpts,
+				false,
+			);
 			this.#state = "connecting";
 			this.#ready = new Promise<void>((resolve, reject) => {
 				this.#failConnecting = (err) => {

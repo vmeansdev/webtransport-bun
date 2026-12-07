@@ -21,7 +21,11 @@
  */
 
 import { E_INVALID_ARGUMENT, WebTransportError } from "./errors.js";
-import { isPlainOptionsObject } from "./options.js";
+import {
+	isPlainOptionsObject,
+	optionKeys,
+	unknownOptionError,
+} from "./options.js";
 
 /** §5.3: "The server ID length MUST be at least 1 octet." */
 const MIN_SERVER_ID_LEN = 1;
@@ -71,6 +75,12 @@ export type QuicLbOptions = {
 	 */
 	configRotation?: number;
 };
+
+const QUIC_LB_OPTION_KEYS = optionKeys<QuicLbOptions>()([
+	"serverId",
+	"nonceLen",
+	"configRotation",
+]);
 
 /**
  * Reads the server ID out of a QUIC-LB connection ID.
@@ -151,6 +161,8 @@ export function quicLbOptionsError(value: unknown): string | null {
 	if (!isPlainOptionsObject(value)) {
 		return "quicLb must be an object";
 	}
+	const unknownKey = unknownOptionError(value, QUIC_LB_OPTION_KEYS, "quicLb");
+	if (unknownKey !== null) return unknownKey;
 	const opts = value as Partial<QuicLbOptions>;
 
 	const rawId = opts.serverId;

@@ -8,7 +8,11 @@
  * backend only; see docs/OPERATIONS.md "Sizing the JS read side".
  */
 
-import { isPlainOptionsObject } from "./options.js";
+import {
+	isPlainOptionsObject,
+	optionKeys,
+	unknownOptionError,
+} from "./options.js";
 import {
 	FLAG_CLOCK_WALL,
 	OFF_DROPPED_BYTES,
@@ -40,6 +44,23 @@ export interface StreamSinkOptions {
 	/** Drop-newest liveness deadline. Default off. */
 	idleTimeoutMs?: number;
 }
+
+const STREAM_SINK_OPTION_KEYS = optionKeys<StreamSinkOptions>()([
+	"ringBytes",
+	"overflow",
+	"framing",
+	"clock",
+	"backpressureTimeoutMs",
+	"idleTimeoutMs",
+]);
+const STREAM_SINK_FRAMING_KEYS = optionKeys<StreamSinkFraming>()([
+	"headerBytes",
+	"lengthOffset",
+	"lengthWidth",
+	"endianness",
+	"lengthIncludesHeader",
+	"maxFrameBytes",
+]);
 
 /** @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 export interface StreamSinkStats {
@@ -121,6 +142,8 @@ export function validateStreamSinkOptions(opts: unknown): void {
 	};
 	if (opts === undefined) return;
 	if (!isPlainOptionsObject(opts)) bad("options must be an object");
+	const unknownKey = unknownOptionError(opts, STREAM_SINK_OPTION_KEYS);
+	if (unknownKey !== null) bad(unknownKey);
 	const o = opts as Record<string, unknown>;
 	if (
 		o.ringBytes !== undefined &&
@@ -157,6 +180,12 @@ export function validateStreamSinkOptions(opts: unknown): void {
 	// wrong type like any other, not a synonym for omitted.
 	if (framing === undefined) return;
 	if (!isPlainOptionsObject(framing)) bad("framing must be an object");
+	const unknownFramingKey = unknownOptionError(
+		framing,
+		STREAM_SINK_FRAMING_KEYS,
+		"framing",
+	);
+	if (unknownFramingKey !== null) bad(unknownFramingKey);
 	const f = framing as Record<string, unknown>;
 	// These cross into `u32` N-API fields; range rules beyond that (header
 	// size, width fit, frame cap) stay with the native and wasm cutters.

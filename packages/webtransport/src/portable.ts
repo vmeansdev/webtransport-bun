@@ -9,6 +9,7 @@
 
 import { type BackendKind, selectBackend } from "./backend.js";
 import type { WasmModule } from "./backend-wasm.js";
+import { assertKnownKeys, optionKeys } from "./options.js";
 import type { UdpTransport } from "./wasm-relay.js";
 import type {
 	WasmWebTransportOptions,
@@ -198,6 +199,38 @@ export type PortableCreateServerOptions = {
 	wasmBind?: (localAddress: string, localPort: number) => Promise<UdpTransport>;
 };
 
+const PORTABLE_OPTION_KEYS = optionKeys<PortableCreateServerOptions>()([
+	"backend",
+	"host",
+	"port",
+	"tls",
+	"limits",
+	"onSession",
+	"log",
+	"debug",
+	"wasmOptions",
+	"wasmModule",
+	"wasmBind",
+]);
+const PORTABLE_TLS_KEYS = optionKeys<PortableTlsOptions>()([
+	"certPem",
+	"keyPem",
+	"allowSelfSigned",
+]);
+const PORTABLE_LIMITS_KEYS = optionKeys<PortableLimits>()([
+	"maxStreamsPerSessionBidi",
+	"maxStreamsGlobal",
+	"backpressureTimeoutMs",
+]);
+const WASM_FACADE_OPTION_KEYS = optionKeys<WasmWebTransportOptions>()([
+	"strictW3CErrors",
+	"allowPooling",
+	"requireUnreliable",
+	"congestionControl",
+	"datagramsReadableType",
+	"serverCertificateHashes",
+]);
+
 /**
  * The common server contract both backends implement.
  *
@@ -240,6 +273,10 @@ export interface PortableServer {
 export async function createServer(
 	opts: PortableCreateServerOptions,
 ): Promise<PortableServer> {
+	assertKnownKeys(opts, PORTABLE_OPTION_KEYS);
+	assertKnownKeys(opts.tls, PORTABLE_TLS_KEYS, "tls");
+	assertKnownKeys(opts.limits, PORTABLE_LIMITS_KEYS, "limits");
+	assertKnownKeys(opts.wasmOptions, WASM_FACADE_OPTION_KEYS, "wasmOptions");
 	const backend = opts.backend ?? selectBackend();
 	if (backend === "wasm") {
 		return createWasmPortableServer(opts);

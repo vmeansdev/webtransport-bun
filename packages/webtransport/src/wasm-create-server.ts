@@ -2,6 +2,7 @@
 // Distinct from the root native `createServer` (sync, napi addon).
 
 import {
+	WASM_ENDPOINT_OPTION_KEYS,
 	type WasmEndpointOptions,
 	type WasmSession,
 	type WasmTransportManager,
@@ -16,6 +17,11 @@ import {
 	type ErrorCode,
 	WebTransportError,
 } from "./errors.js";
+import {
+	assertKnownEntryKeys,
+	assertKnownKeys,
+	optionKeys,
+} from "./options.js";
 import type { UdpTransport } from "./wasm-relay.js";
 import {
 	type WasmServerSession,
@@ -66,6 +72,36 @@ export type WasmCreateServerOptions = {
 	 */
 	bind?: (localAddress: string, localPort: number) => Promise<UdpTransport>;
 } & WasmEndpointOptions;
+
+const WASM_SNI_ENTRY_KEYS = optionKeys<WasmSniEntry>()([
+	"serverName",
+	"certPem",
+	"keyPem",
+]);
+const WASM_CREATE_SERVER_TLS_KEYS = optionKeys<WasmCreateServerTls>()([
+	"certPem",
+	"keyPem",
+	"allowSelfSigned",
+	"commonName",
+	"validityDays",
+	"sni",
+	"unknownSniPolicy",
+]);
+const WASM_CREATE_SERVER_OPTION_KEYS = optionKeys<WasmCreateServerOptions>()([
+	"host",
+	"port",
+	"tls",
+	"onSession",
+	"wasm",
+	"bind",
+	...WASM_ENDPOINT_OPTION_KEYS,
+]);
+const WASM_TLS_UPDATE_KEYS = optionKeys<
+	Parameters<WasmWebTransportServer["updateTls"]>[0]
+>()(["certPem", "keyPem", "sni", "sniUpsert", "sniRemove", "unknownSniPolicy"]);
+const WASM_CERT_UPDATE_KEYS = optionKeys<
+	Parameters<WasmWebTransportServer["updateCert"]>[0]
+>()(["certPem", "keyPem"]);
 
 /** Wasm/IWA server handle. Not a drop-in for native {@link WebTransportServer}. */
 export interface WasmWebTransportServer {
@@ -248,6 +284,7 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 		certPem: string | Uint8Array;
 		keyPem: string | Uint8Array;
 	}): Promise<void> {
+		assertKnownKeys(tls, WASM_CERT_UPDATE_KEYS);
 		await this.#manager.updateTls({
 			certPem: decodePem(tls.certPem),
 			keyPem: decodePem(tls.keyPem),
@@ -262,6 +299,9 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 		sniRemove?: string[];
 		unknownSniPolicy?: "reject" | "default";
 	}): Promise<void> {
+		assertKnownKeys(tls, WASM_TLS_UPDATE_KEYS);
+		assertKnownEntryKeys(tls.sni, WASM_SNI_ENTRY_KEYS, "sni");
+		assertKnownEntryKeys(tls.sniUpsert, WASM_SNI_ENTRY_KEYS, "sniUpsert");
 		await this.#manager.updateTls({
 			certPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,
 			keyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,
@@ -281,6 +321,7 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 	}
 
 	async upsertSniCert(entry: WasmSniEntry): Promise<void> {
+		assertKnownKeys(entry, WASM_SNI_ENTRY_KEYS);
 		await this.#manager.updateTls({ sniUpsert: [decodeSniEntry(entry)] });
 	}
 
@@ -336,6 +377,9 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 export async function createServer(
 	opts: WasmCreateServerOptions,
 ): Promise<WasmWebTransportServer> {
+	assertKnownKeys(opts, WASM_CREATE_SERVER_OPTION_KEYS);
+	assertKnownKeys(opts.tls, WASM_CREATE_SERVER_TLS_KEYS, "tls");
+	assertKnownEntryKeys(opts.tls?.sni, WASM_SNI_ENTRY_KEYS, "tls.sni");
 	if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) {
 		throw new WebTransportError(
 			E_INVALID_ARGUMENT as ErrorCode,

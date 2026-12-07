@@ -55,6 +55,7 @@ import {
 
 export type { WasmRateLimitOptions } from "./types.js";
 
+import { assertKnownKeys, optionKeys } from "./options.js";
 import type { WebTransportLike, WtCloseInfo } from "./shared.js";
 import {
 	createW3CMappedError,
@@ -92,6 +93,29 @@ export type WasmLimitsOptions = {
 	handshakeTimeoutMs?: number;
 	idleTimeoutMs?: number;
 };
+
+const WASM_LIMITS_OPTION_KEYS = optionKeys<WasmLimitsOptions>()([
+	"maxSessions",
+	"maxHandshakesInFlight",
+	"maxStreamsPerSessionBidi",
+	"maxStreamsPerSessionUni",
+	"maxStreamsGlobal",
+	"maxDatagramSize",
+	"maxQueuedBytesGlobal",
+	"maxQueuedBytesPerSession",
+	"maxQueuedBytesPerStream",
+	"backpressureTimeoutMs",
+	"handshakeTimeoutMs",
+	"idleTimeoutMs",
+]);
+const WASM_RATE_LIMIT_OPTION_KEYS = optionKeys<WasmRateLimitOptions>()([
+	"handshakesPerSec",
+	"handshakesBurst",
+	"streamOpensPerSec",
+	"streamOpensBurst",
+	"datagramsIngressPerSec",
+	"datagramsIngressBurst",
+]);
 
 export const DEFAULT_WASM_LIMITS = {
 	maxSessions: 2000,
@@ -159,6 +183,21 @@ export type WasmEndpointOptions = {
 	/** When true, log events may include sensitive PEM/key fields. */
 	debug?: boolean;
 };
+
+export const WASM_ENDPOINT_OPTION_KEYS = optionKeys<WasmEndpointOptions>()([
+	"limits",
+	"rateLimits",
+	"wtMaxSessions",
+	"enable0Rtt",
+	"shareProcess0RttTicketStore",
+	"qpackMaxTableCapacity",
+	"qpackBlockedStreams",
+	"enableDynamicQpack",
+	"ticketStore",
+	"congestionControl",
+	"log",
+	"debug",
+]);
 
 export type WasmNormalizedEndpointOptions = {
 	limits: Required<WasmLimitsOptions>;
@@ -266,6 +305,25 @@ function normalizeNonNegativeInteger(
 export function normalizeWasmEndpointOptions(
 	options: WasmEndpointOptions = {},
 ): WasmNormalizedEndpointOptions {
+	return normalizeEndpointOptions(options, WASM_ENDPOINT_OPTION_KEYS);
+}
+
+/**
+ * {@link normalizeWasmEndpointOptions} for an entry point whose options extend
+ * the endpoint options: `allowedKeys` is that entry point's whole top-level
+ * key list, so its own keys pass and unknown ones are refused here.
+ */
+function normalizeEndpointOptions(
+	options: WasmEndpointOptions,
+	allowedKeys: readonly string[],
+): WasmNormalizedEndpointOptions {
+	assertKnownKeys(options, allowedKeys);
+	assertKnownKeys(options.limits, WASM_LIMITS_OPTION_KEYS, "limits");
+	assertKnownKeys(
+		options.rateLimits,
+		WASM_RATE_LIMIT_OPTION_KEYS,
+		"rateLimits",
+	);
 	const limits = {
 		maxSessions: normalizePositiveInteger(
 			"limits.maxSessions",
@@ -2357,6 +2415,25 @@ export interface WasmConnectOptions {
 	datagramsReadableType?: "bytes" | "default";
 }
 
+const WASM_CONNECT_OPTION_KEYS = optionKeys<WasmConnectOptions>()([
+	"certHashBase64",
+	"caPem",
+	"limits",
+	"rateLimits",
+	"wtMaxSessions",
+	"enable0Rtt",
+	"shareProcess0RttTicketStore",
+	"qpackMaxTableCapacity",
+	"qpackBlockedStreams",
+	"enableDynamicQpack",
+	"ticketStore",
+	"allowPooling",
+	"requireUnreliable",
+	"congestionControl",
+	"strictW3CErrors",
+	"datagramsReadableType",
+]);
+
 /**
  * Grace beyond the configured handshake deadline before the host gives up on
  * its own. The wasm endpoint enforces the real deadline and reports the precise
@@ -2435,7 +2512,7 @@ export async function connectWasm(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ session: WasmSession; manager: WasmTransportManager }> {
-	const normalized = normalizeWasmEndpointOptions(opts);
+	const normalized = normalizeEndpointOptions(opts, WASM_CONNECT_OPTION_KEYS);
 	const allowPooling = opts.allowPooling === true;
 	if (allowPooling && opts.certHashBase64) {
 		throw new WebTransportError(
@@ -2612,6 +2689,28 @@ export function createWasmServer(
 	return mgr;
 }
 
+type ServeOverUdpOptions = {
+	localAddress?: string;
+	localPort: number;
+	commonName?: string;
+	validityDays?: number;
+	/** Optional PEM pair — when both set, the endpoint is built atomically (no generate-then-rotate). */
+	certPem?: string;
+	keyPem?: string;
+	onSession: (session: WasmSession) => void;
+} & WasmEndpointOptions;
+
+const SERVE_OVER_UDP_OPTION_KEYS = optionKeys<ServeOverUdpOptions>()([
+	"localAddress",
+	"localPort",
+	"commonName",
+	"validityDays",
+	"certPem",
+	"keyPem",
+	"onSession",
+	...WASM_ENDPOINT_OPTION_KEYS,
+]);
+
 /**
  * Browser/IWA convenience: serve WebTransport over a Direct Sockets UDPSocket.
  * Returns the manager and the `serverCertificateHashes` value clients must pin.
@@ -2622,23 +2721,14 @@ export function createWasmServer(
 export async function serveOverUdp(
 	wasm: WasmModule,
 	bind: (localAddress: string, localPort: number) => Promise<UdpTransport>,
-	opts: {
-		localAddress?: string;
-		localPort: number;
-		commonName?: string;
-		validityDays?: number;
-		/** Optional PEM pair — when both set, the endpoint is built atomically (no generate-then-rotate). */
-		certPem?: string;
-		keyPem?: string;
-		onSession: (session: WasmSession) => void;
-	} & WasmEndpointOptions,
+	opts: ServeOverUdpOptions,
 ): Promise<{
 	manager: WasmTransportManager;
 	certHashBase64: string;
 	localPort: number;
 }> {
 	assertNoServerTicketStore(opts);
-	const normalized = normalizeWasmEndpointOptions(opts);
+	const normalized = normalizeEndpointOptions(opts, SERVE_OVER_UDP_OPTION_KEYS);
 	const udp = await bind(opts.localAddress ?? "0.0.0.0", opts.localPort);
 	// With the ephemeral port 0 the OS picks; the endpoint must be told the real
 	// port or it advertises :0 as its own address.
@@ -2814,6 +2904,34 @@ export interface NativeClientArgs {
 	create: () => WebTransportLike;
 }
 
+const WASM_CLIENT_ARGS_KEYS = optionKeys<WasmClientArgs>()([
+	"kind",
+	"wasm",
+	"udp",
+	"authority",
+	"addr",
+	"peerAddr",
+	"certHashBase64",
+	"limits",
+	"rateLimits",
+	"wtMaxSessions",
+	"enable0Rtt",
+	"shareProcess0RttTicketStore",
+	"qpackMaxTableCapacity",
+	"qpackBlockedStreams",
+	"enableDynamicQpack",
+	"ticketStore",
+	"allowPooling",
+	"requireUnreliable",
+	"congestionControl",
+	"strictW3CErrors",
+	"datagramsReadableType",
+]);
+const NATIVE_CLIENT_ARGS_KEYS = optionKeys<NativeClientArgs>()([
+	"kind",
+	"create",
+]);
+
 /**
  * Selector factory: yield a backend-agnostic {@link WebTransportLike} for the
  * current runtime. The wasm and native sides take different construction args
@@ -2836,6 +2954,7 @@ export async function createUnifiedClient(
 	| { transport: WebTransportLike; manager: WasmTransportManager }
 > {
 	if (args.kind === "wasm") {
+		assertKnownKeys(args, WASM_CLIENT_ARGS_KEYS);
 		return connectWasmUnified(
 			args.wasm,
 			args.udp,
@@ -2861,5 +2980,6 @@ export async function createUnifiedClient(
 			},
 		);
 	}
+	assertKnownKeys(args, NATIVE_CLIENT_ARGS_KEYS);
 	return args.create();
 }

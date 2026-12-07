@@ -69,7 +69,9 @@ These members of the snapshot's `WebTransport` interface are `missing` on the
 native and wasm facades. The corresponding constructor options are not
 declared in `WebTransportOptions`, so TypeScript rejects them in an options
 literal; plain JavaScript callers should know they are ignored like any other
-unknown key.
+unknown key. Both W3C constructors ignore unknown keys, inside `tls` and
+`limits` too; every other options object of the package refuses them with
+`E_INVALID_ARGUMENT` (`docs/SPEC.md`, "Unknown option keys").
 
 | W3C member | Kind | Status | Notes |
 |---|---|---|---|

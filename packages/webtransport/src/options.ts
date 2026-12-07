@@ -1,3 +1,6 @@
+import { E_INVALID_ARGUMENT } from "./errors.js";
+import { createW3CMappedError } from "./w3c-client-options.js";
+
 /**
  * The one shape check every new options container uses (sink options and
  * framing, egressPacer, quicLb, reusePortSteering, limits, rateLimits).
@@ -14,4 +17,79 @@ export function isPlainOptionsObject(
 	if (typeof value !== "object" || value === null) return false;
 	const proto = Object.getPrototypeOf(value);
 	return proto === Object.prototype || proto === null;
+}
+
+type MissingKeys<T, K extends readonly PropertyKey[]> = Exclude<
+	keyof T,
+	K[number]
+>;
+
+/**
+ * The allowed keys of options type `T`, checked by tsc in both directions: a
+ * listed key `T` does not have fails, and so does a key of `T` left out of the
+ * list (the call then demands a second argument naming the missing keys). So
+ * adding an option without allowing its key does not compile.
+ *
+ * @example const LIMIT_KEYS = optionKeys<LimitsOptions>()(["maxSessions", ...]);
+ */
+export function optionKeys<T>() {
+	return <const K extends readonly (keyof T & string)[]>(
+		keys: K,
+		..._exhaustive: [MissingKeys<T, K>] extends [never]
+			? []
+			: [missingKeys: MissingKeys<T, K>]
+	): K => keys;
+}
+
+/**
+ * `unknown option "<path>.<key>"` for the first own enumerable string key of
+ * `value` that `allowed` does not list, or `null` when there is none. A key
+ * set to `undefined` counts: a misspelled option is wrong whatever its value.
+ * Anything but a plain object is left to the caller's shape check.
+ */
+export function unknownOptionError(
+	value: unknown,
+	allowed: readonly string[],
+	path?: string,
+): string | null {
+	if (!isPlainOptionsObject(value)) return null;
+	for (const key of Object.keys(value)) {
+		if (!allowed.includes(key)) {
+			return `unknown option "${path === undefined ? key : `${path}.${key}`}"`;
+		}
+	}
+	return null;
+}
+
+/**
+ * Throw `E_INVALID_ARGUMENT: unknown option "<path>.<key>"` for the first key
+ * of `value` that `allowed` does not list (see {@link unknownOptionError}).
+ */
+export function assertKnownKeys(
+	value: unknown,
+	allowed: readonly string[],
+	path?: string,
+	strictW3CErrors?: boolean,
+): void {
+	const error = unknownOptionError(value, allowed, path);
+	if (error !== null) {
+		throw createW3CMappedError(
+			E_INVALID_ARGUMENT,
+			`E_INVALID_ARGUMENT: ${error}`,
+			strictW3CErrors,
+		);
+	}
+}
+
+/** {@link assertKnownKeys} for every entry of an array option such as `tls.sni`. */
+export function assertKnownEntryKeys(
+	entries: unknown,
+	allowed: readonly string[],
+	path: string,
+	strictW3CErrors?: boolean,
+): void {
+	if (!Array.isArray(entries)) return;
+	entries.forEach((entry, i) => {
+		assertKnownKeys(entry, allowed, `${path}[${i}]`, strictW3CErrors);
+	});
 }

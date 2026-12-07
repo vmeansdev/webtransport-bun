@@ -38,6 +38,17 @@ what was on the release-candidate branch and is deliberately not public in
   behavior, drop those entries. A ClientHello name that does not normalize used
   to abort the handshake even under `unknownSniPolicy: "default"`; it is now an
   unknown name on both engines and follows the policy.
+- **Unknown option keys are refused.** Up to 1.0.0-rc.5 a misspelled or
+  unknown key (`limits: { maxSesions: 10 }`) was silently ignored, so the
+  default stayed in force. Now every options object of the root, `/wasm` and
+  `/portable` entry points throws `E_INVALID_ARGUMENT: unknown option
+  "<path>"` naming the key, nested objects included (`tls`, `tls.sni[]`,
+  `limits`, `rateLimits`, `egressPacer`, `quicLb`, `reusePortSteering`,
+  `wasmOptions`, and the TLS update methods' arguments); stream-sink options
+  throw `E_SINK_BAD_OPTIONS` the same way. Native `rateLimits` names passed to
+  `/wasm` (`streamsPerSec`, ...) are now refused too. `new WebTransport()` and
+  `new WasmWebTransport()` still ignore unknown keys, as W3C dictionaries do.
+  To restore the old behavior, remove or correct the keys the error names.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape
