@@ -380,6 +380,15 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   them. Each session now has its own caps, as on native, counting the peer's
   streams and its own against one cap per type; `maxStreamsGlobal` is
   unchanged. A single-session connection behaves as before.
+- **A wasm session can hold as many streams as its caps allow.** Up to
+  1.0.0-rc.5 the wasm engine left quinn's default QUIC limit of 100
+  concurrent peer streams of each type per connection in place, so a session
+  stopped at 99 bidirectional streams with the default
+  `maxStreamsPerSessionBidi` of 200: a wasm client's next open failed with
+  `E_LIMIT_EXCEEDED: stream capacity unavailable` and a native client's
+  waited. The QUIC limit is now native's, the cap plus 16 per session, for
+  each of the `wtMaxSessions` sessions a connection may carry (at most 65,552
+  per type).
 - **An oversize wasm `sendDatagram` rejects with `E_QUEUE_FULL`.** Up to
   1.0.0-rc.5 `WasmSession.sendDatagram` (and so `WasmServerSession` and the
   `/portable` wasm session) rejected a payload longer than `maxDatagramSize`

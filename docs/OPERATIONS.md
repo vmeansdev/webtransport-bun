@@ -419,6 +419,10 @@ stream when the connection is created, so a higher cap costs more time and
 memory on every handshake, whether or not the peer ever opens that many streams.
 The accepted ceiling is 65,536 (above it `E_INVALID_ARGUMENT`); the default is
 200. Choose the cap from real peak concurrency, not as a large safety margin.
+The QUIC limit on concurrent peer streams is the cap plus 16 for HTTP/3's own
+streams; the wasm engine, whose connections can carry `wtMaxSessions`
+sessions, sets that per session, so a connection's limit is `(cap + 16) ×
+wtMaxSessions`, at most 65,552 per type, and costs that many entries.
 Per-connection bytes are not quoted here because they have not been measured.
 Millisecond limits (`backpressureTimeoutMs`, `handshakeTimeoutMs`,
 `idleTimeoutMs`, `keepAliveIntervalMs`) are capped at 2,147,483,647.

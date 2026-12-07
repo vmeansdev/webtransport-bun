@@ -1863,7 +1863,48 @@ const cases: ParityCase[] = [
 		},
 		run: overCapPeerStream,
 	},
+	{
+		name: "a session takes 150 concurrent peer bidi streams under the default cap of 200",
+		expected: { opened: { ok: 150 }, accepted: 150 },
+		run: manyConcurrentPeerStreams,
+	},
 ];
+
+/**
+ * The client opens 150 bidi streams and keeps them all open: QUIC must not
+ * stop it below the session's stream cap (wasm's QUIC limit was quinn's
+ * default of 100 per connection until 1.0.0).
+ */
+async function manyConcurrentPeerStreams(engine: Engine) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const incoming = session.incomingBidirectionalStreams.getReader();
+		const opened = await outcome(async () => {
+			const writers = [];
+			for (let i = 0; i < 150; i++) {
+				const stream = await withTimeout(
+					client.createBidirectionalStream(),
+					WAIT_MS,
+					`open ${i}`,
+				);
+				const writer = stream.writable.getWriter();
+				await withTimeout(writer.write(Uint8Array.of(1)), WAIT_MS, "write");
+				writers.push(writer);
+			}
+			return writers.length;
+		});
+		let accepted = 0;
+		while (accepted < 150) {
+			const next = await outcome(() =>
+				readWithTimeout(incoming, 1000, "accept"),
+			);
+			if ("error" in next || (next.ok as { done: boolean }).done) break;
+			accepted++;
+		}
+		return { opened, accepted };
+	});
+}
 
 /**
  * A wasm peer resets its sending half with code 42 (RESET_STREAM alone) on a

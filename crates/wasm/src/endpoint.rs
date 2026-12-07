@@ -351,7 +351,13 @@ pub struct WtEndpoint {
     next_stream: u32,
     events: VecDeque<WtEvent>,
     event_reservations: VecDeque<Option<Reservation>>,
+    /// The server's QUIC config, kept so its transport can be rebuilt when
+    /// `wt_max_sessions` changes.
+    server_config: Option<ServerConfig>,
     client_config: Option<ClientConfig>,
+    /// What the QUIC transport is built from; `None` when it is not ours to
+    /// rebuild (the shared accept-any 0-RTT client config).
+    transport_settings: Option<TransportSettings>,
     endpoint_tx: Vec<(Vec<u8>, SocketAddr)>,
     /// Scratch for quinn's stateless responses (retry / version negotiation).
     /// Reused across `recv` calls; cleared on entry, never read before use.
@@ -450,6 +456,50 @@ fn true_multi_session_limits(
             data: peer.wt_initial_max_data,
         },
     )
+}
+
+/// Native's per-session stream ceiling and the headroom it adds to the QUIC
+/// stream limit for HTTP/3's own streams (`crates/native/src/limits.rs`).
+const QUIC_STREAMS_PER_SESSION_CEILING: u64 = 65_536;
+const QUIC_STREAM_HEADROOM: u64 = 16;
+
+/// Concurrent peer streams of one type QUIC lets a connection open: what
+/// native allows its one session (the cap plus headroom) for each session the
+/// connection may carry, at most native's per-connection ceiling. Never below
+/// what the per-session caps admit, so those caps, not QUIC, refuse streams.
+fn quic_stream_concurrency(per_session_cap: usize, max_sessions: u64) -> VarInt {
+    let per_session =
+        (per_session_cap as u64).min(QUIC_STREAMS_PER_SESSION_CEILING) + QUIC_STREAM_HEADROOM;
+    let total = per_session
+        .saturating_mul(max_sessions)
+        .min(QUIC_STREAMS_PER_SESSION_CEILING + QUIC_STREAM_HEADROOM);
+    VarInt::from_u64(total).unwrap_or(VarInt::MAX)
+}
+
+/// The inputs of the endpoint's QUIC transport config.
+#[derive(Clone, Copy)]
+struct TransportSettings {
+    idle_timeout: IdleTimeout,
+    keep_alive_ms: u64,
+    congestion_control: CongestionControlMode,
+    streams_bidi: usize,
+    streams_uni: usize,
+}
+
+impl TransportSettings {
+    // Without an idle timeout a dead peer is NEVER detected and readers hang
+    // forever; keep-alives stop healthy-but-quiet sessions from idling out.
+    // Timeouts surface through `next_timeout_ms`, which the JS driver already
+    // schedules.
+    fn build(&self, max_sessions: u64) -> Arc<quinn_proto::TransportConfig> {
+        let mut tc = quinn_proto::TransportConfig::default();
+        tc.max_idle_timeout(Some(self.idle_timeout));
+        tc.keep_alive_interval(Some(std::time::Duration::from_millis(self.keep_alive_ms)));
+        tc.max_concurrent_bidi_streams(quic_stream_concurrency(self.streams_bidi, max_sessions));
+        tc.max_concurrent_uni_streams(quic_stream_concurrency(self.streams_uni, max_sessions));
+        self.congestion_control.apply(&mut tc);
+        Arc::new(tc)
+    }
 }
 
 fn clamp_wt_max_sessions(value: u64) -> u64 {
@@ -1308,25 +1358,21 @@ impl WtEndpoint {
         let handshake_timeout_ms = limits.handshake_timeout_ms;
         let idle_timeout_ms = limits.idle_timeout_ms;
         let ep_cfg = Arc::new(EndpointConfig::default());
-        // Without an idle timeout a dead peer is NEVER detected and readers
-        // hang forever; keep-alives stop healthy-but-quiet sessions from
-        // idling out. Timeouts surface through `next_timeout_ms`, which the JS
-        // driver already schedules.
-        let mut tc = quinn_proto::TransportConfig::default();
-        let idle_timeout = IdleTimeout::try_from(std::time::Duration::from_millis(idle_timeout_ms))
-            .map_err(|_| "E_INTERNAL: idleTimeoutMs exceeds QUIC varint range".to_string())?;
-        tc.max_idle_timeout(Some(idle_timeout));
-        tc.keep_alive_interval(Some(std::time::Duration::from_millis(
-            KEEP_ALIVE_INTERVAL_MS.min((idle_timeout_ms / 3).max(1)),
-        )));
-        congestion_control.apply(&mut tc);
-        let transport = Arc::new(tc);
+        let transport_settings = TransportSettings {
+            idle_timeout: IdleTimeout::try_from(std::time::Duration::from_millis(idle_timeout_ms))
+                .map_err(|_| "E_INTERNAL: idleTimeoutMs exceeds QUIC varint range".to_string())?,
+            keep_alive_ms: KEEP_ALIVE_INTERVAL_MS.min((idle_timeout_ms / 3).max(1)),
+            congestion_control,
+            streams_bidi: limits.max_streams_per_session_bidi,
+            streams_uni: limits.max_streams_per_session_uni,
+        };
+        let transport = transport_settings.build(WT_MAX_SESSIONS_DEFAULT);
         let ticket_store = if enable_0rtt {
             Some(ticket_store_for_0rtt(share_process_0rtt_ticket_store))
         } else {
             None
         };
-        let (inner, client_config) = if is_server {
+        let (inner, server_config, client_config, transport_settings) = if is_server {
             let mut cfg =
                 server_cfg.ok_or_else(|| "E_INTERNAL: server config required".to_string())?;
             let store = ticket_store
@@ -1338,14 +1384,23 @@ impl WtEndpoint {
             let mut server_config = ServerConfig::with_crypto(Arc::new(qsc));
             server_config.transport = transport;
             (
-                Endpoint::new(ep_cfg, Some(Arc::new(server_config)), true, None),
+                Endpoint::new(ep_cfg, Some(Arc::new(server_config.clone())), true, None),
+                Some(server_config),
                 None,
+                Some(transport_settings),
             )
         } else if enable_0rtt && share_process_0rtt_ticket_store && client_crypto.is_none() {
             // Accept-any loopback clients share one ClientConfig so reconnect
             // across manager instances can offer has_0rtt from prior NST.
+            // Its transport is the shared config's own, so wtMaxSessions
+            // does not rebuild it.
             let client_config = shared_0rtt_accept_any_client_config()?;
-            (Endpoint::new(ep_cfg, None, true, None), Some(client_config))
+            (
+                Endpoint::new(ep_cfg, None, true, None),
+                None,
+                Some(client_config),
+                None,
+            )
         } else {
             // Clone pinned/accept-any crypto so verifier Arcs stay shared across
             // endpoints (required for rustls compatible_config after hydrate).
@@ -1362,7 +1417,12 @@ impl WtEndpoint {
                 .map_err(|error| format!("E_INTERNAL: invalid QUIC client config: {error}"))?;
             let mut client_config = ClientConfig::new(Arc::new(qcc));
             client_config.transport_config(transport);
-            (Endpoint::new(ep_cfg, None, true, None), Some(client_config))
+            (
+                Endpoint::new(ep_cfg, None, true, None),
+                None,
+                Some(client_config),
+                Some(transport_settings),
+            )
         };
         Ok(Self {
             inner,
@@ -1385,7 +1445,9 @@ impl WtEndpoint {
             next_stream: 1,
             events: VecDeque::new(),
             event_reservations: VecDeque::new(),
+            server_config,
             client_config,
+            transport_settings,
             endpoint_tx: Vec::new(),
             stateless_resp: Vec::new(),
             governor,
@@ -1484,6 +1546,17 @@ impl WtEndpoint {
     /// completes so the control preamble advertises the intended value.
     pub fn set_wt_max_sessions(&mut self, max_sessions: u64) {
         self.wt_max_sessions = clamp_wt_max_sessions(max_sessions);
+        let Some(settings) = &self.transport_settings else {
+            return;
+        };
+        let transport = settings.build(self.wt_max_sessions);
+        if let Some(server_config) = &mut self.server_config {
+            server_config.transport = transport;
+            self.inner
+                .set_server_config(Some(Arc::new(server_config.clone())));
+        } else if let Some(client_config) = &mut self.client_config {
+            client_config.transport_config(transport);
+        }
     }
 
     /// Test-only: extra (id, value) pairs appended to our SETTINGS. Must be

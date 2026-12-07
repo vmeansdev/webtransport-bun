@@ -5893,9 +5893,13 @@ fn poll_event_encoded_closes_registered_connection_on_token_exhaustion() {
 
 #[test]
 fn open_wt_session_stream_capacity_unavailable_arm() {
-    let (_server, mut client, cid) = establish_pair(8);
-    // Exhaust client-initiated bidi stream credit, then open_wt_session must
-    // fail on streams().open(Dir::Bi) == None.
+    // The server's QUIC stream limit is below the stream credit it grants, so
+    // the client runs out of QUIC credit first; open_wt_session must then fail
+    // on streams().open(Dir::Bi) == None.
+    let (_server, mut client, cid) = establish_pair_with(8, |server, _| {
+        server.transport_settings.as_mut().unwrap().streams_bidi = 0;
+        server.set_wt_max_sessions(8);
+    });
     let mut opened = 0usize;
     for _ in 0..10_000 {
         let s = client.open_stream(cid, 0, true);
@@ -10452,4 +10456,107 @@ fn a_session_at_its_stream_cap_refuses_its_own_streams_and_not_its_siblings() {
     assert_eq!(refused, vec![0]);
     assert_eq!(server.governor.snapshot(0, None).streams_active_global, 3);
     assert_eq!(server.governor.snapshot(0, None).limit_exceeded_count, 2);
+}
+
+#[test]
+fn quic_stream_concurrency_is_natives_per_session_limit_for_each_session() {
+    use super::quic_stream_concurrency;
+    assert_eq!(quic_stream_concurrency(200, 1).into_inner(), 216);
+    assert_eq!(quic_stream_concurrency(200, 2).into_inner(), 432);
+    assert_eq!(quic_stream_concurrency(0, 1).into_inner(), 16);
+    assert_eq!(quic_stream_concurrency(0, 3).into_inner(), 48);
+    assert_eq!(quic_stream_concurrency(65_536, 1).into_inner(), 65_552);
+    assert_eq!(quic_stream_concurrency(65_536, 256).into_inner(), 65_552);
+    assert_eq!(quic_stream_concurrency(usize::MAX, 2).into_inner(), 65_552);
+}
+
+/// A client/server pair built with these limits and `max_sessions` on both
+/// ends, with the primary session established.
+fn establish_pair_with_limits(
+    server_limits: WasmLimits,
+    client_limits: WasmLimits,
+    max_sessions: u64,
+) -> (WtEndpoint, WtEndpoint, u32) {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, server_limits).unwrap();
+    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, client_limits).unwrap();
+    server.set_wt_max_sessions(max_sessions);
+    client.set_wt_max_sessions(max_sessions);
+    let cid = client.connect("localhost") as u32;
+    let mut established = false;
+    for _ in 0..600 {
+        let moved = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            established |= matches!(ev, WtEvent::SessionEstablished { .. });
+        }
+        while server.poll_event().is_some() {}
+        if established {
+            break;
+        }
+        if !moved {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert!(established, "session must establish");
+    (server, client, cid)
+}
+
+#[test]
+fn quic_lets_each_peer_open_natives_stream_limit_per_session() {
+    for (bidi, uni, sessions) in [(2, 5, 1), (2, 5, 2), (200, 200, 2)] {
+        let limits = WasmLimits {
+            max_streams_per_session_bidi: bidi,
+            max_streams_per_session_uni: uni,
+            ..WasmLimits::default()
+        };
+        let (server, client, _) = establish_pair_with_limits(limits.clone(), limits, sessions);
+        for endpoint in [&server, &client] {
+            let conn = endpoint.conns.values().next().unwrap();
+            assert_eq!(
+                conn.max_concurrent_streams(Dir::Bi),
+                (bidi as u64 + 16) * sessions
+            );
+            assert_eq!(
+                conn.max_concurrent_streams(Dir::Uni),
+                (uni as u64 + 16) * sessions
+            );
+        }
+    }
+}
+
+#[test]
+fn a_session_opens_streams_up_to_its_cap_past_quinns_default_of_100() {
+    let (mut server, mut client, cid) =
+        establish_pair_with_limits(WasmLimits::default(), WasmLimits::default(), 1);
+    let session = u64::from(
+        client
+            .sessions
+            .values()
+            .next()
+            .unwrap()
+            .connect_stream
+            .unwrap(),
+    );
+    for i in 0..150 {
+        let s = client.open_stream(cid, session, true);
+        assert!(s > 0, "stream {i}: {:?}", client.take_last_error());
+        assert_eq!(client.stream_write(s as u32, b"x"), 1);
+    }
+    let mut opened = 0;
+    for _ in 0..200 {
+        let moved = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            opened += usize::from(matches!(ev, WtEvent::StreamOpened { .. }));
+        }
+        while client.poll_event().is_some() {}
+        if !moved {
+            break;
+        }
+    }
+    assert_eq!(opened, 150);
 }
