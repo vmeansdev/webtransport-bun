@@ -1114,6 +1114,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   handed it that checkout's addon or module, so tests ran against code that
   was not in the tree.
 
+- `docs/OPERATIONS.md` ("Abandoned streams") and `docs/METRICS.md` say what
+  happens to a wasm stream the application drops: it keeps its slot until the
+  stream ends on the wire or its session closes, garbage collection releases
+  nothing, and so wasm has no `streamsAbandoned`.
+
 - `docs/METRICS.md` says what `sessionTasksActive` and `streamTasksActive`
   are on a wasm server: aliases of `sessionsActive` and `streamsActive`, since
   the wasm engine runs no tasks. They were documented as internal task counts

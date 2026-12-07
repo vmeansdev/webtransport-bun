@@ -469,6 +469,13 @@ Server streams in W3C form are the exception: the incoming streams of a root
 are held by their session, so a dropped one keeps its slot until the session
 closes and is never counted in `streamsAbandoned`.
 
+The wasm engine follows that rule for every stream, incoming or created, on
+servers and clients: the session holds each stream object, so garbage
+collection never runs for a dropped one and it keeps its slot until the
+stream ends on the wire (both halves, as above) or the session closes. There
+is nothing to count, so wasm sessions and servers have no
+`streamsAbandoned`; watch `streamsActive` against the caps instead.
+
 ### Flow-control windows
 
 Two different things bound memory, and they used to be one knob:
