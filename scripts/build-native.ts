@@ -51,6 +51,26 @@ if (typeof napiCliBin !== "string") {
 	);
 }
 
+// The target dir may be shared with other checkouts (build.target-dir). Cargo
+// fingerprints the addon crate by its path relative to the workspace, which is
+// the same in every checkout, so a checkout whose sources are older than
+// another checkout's last build counts as fresh and would get that checkout's
+// addon. Always recompile the addon crate; its dependencies stay cached.
+const clean = Bun.spawnSync(
+	[
+		"rustup",
+		"run",
+		rustToolchain,
+		"cargo",
+		"clean",
+		"--release",
+		"-p",
+		"native",
+	],
+	{ cwd: root, stdout: "inherit", stderr: "inherit" },
+);
+if (!clean.success) process.exit(clean.exitCode ?? 1);
+
 const child = Bun.spawn(
 	[
 		"rustup",
