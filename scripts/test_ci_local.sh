@@ -53,6 +53,9 @@ bun run typecheck
 echo "[ci-local] bounded waits"
 bun scripts/check-bounded-waits.ts
 
+echo "[ci-local] structural lint"
+bun scripts/check-structure.ts
+
 echo "[ci-local] unit tests (fresh process x${WEBTRANSPORT_COLD_LOOP_COUNT:-10})"
 bun run test:packages:cold-loop
 
