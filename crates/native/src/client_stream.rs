@@ -163,12 +163,15 @@ fn remaining_until(deadline: Option<tokio::time::Instant>) -> Option<tokio::time
 
 /// Enqueue a command for the write bridge within the backpressure deadline.
 /// A command that cannot be enqueued in time is dropped (a data chunk releases
-/// its byte reservation) and reported as `E_BACKPRESSURE_TIMEOUT`; a closed
-/// queue means the bridge is gone, which is a reset stream.
+/// its byte reservation) and reported as `E_BACKPRESSURE_TIMEOUT`. A closed
+/// queue means the bridge is gone: the failure it recorded in `state` before
+/// closing (a peer STOP_SENDING, a failed write) is what ended the half, and a
+/// bridge that recorded none was reset locally.
 async fn enqueue_before(
     tx: &mpsc::Sender<StreamCmd>,
     cmd: StreamCmd,
     deadline: Option<tokio::time::Instant>,
+    state: Option<&WriteState>,
 ) -> Result<()> {
     let sent = match remaining_until(deadline) {
         None => tx.send(cmd).await,
@@ -177,17 +180,12 @@ async fn enqueue_before(
             Err(_) => return Err(wt_from_reason("E_BACKPRESSURE_TIMEOUT")),
         },
     };
-    sent.map_err(|_| wt_from_reason("E_STREAM_RESET"))
-}
-
-/// A command the bridge can no longer take failed because the half ended:
-/// report what ended it (a peer STOP_SENDING the idle bridge saw, a failed
-/// write) rather than the closed queue.
-fn fault_or(state: Option<&WriteState>, error: napi::Error) -> napi::Error {
-    match state.and_then(WriteState::fault) {
-        Some(fault) if error.reason == "E_STREAM_RESET" => fault.into_napi(),
-        _ => error,
-    }
+    sent.map_err(|_| {
+        state
+            .and_then(WriteState::fault)
+            .unwrap_or(StreamFault::Code("E_STREAM_RESET"))
+            .into_napi()
+    })
 }
 
 /// The point by which one admission step (reservation or enqueue) must finish.
@@ -2533,9 +2531,13 @@ impl ClientBidiStreamHandle {
             }
             // On timeout or send failure the chunk drops here, releasing its
             // reservation, and nothing of it is ever written.
-            enqueue_before(&tx, StreamCmd::Data(chunk), deadline)
-                .await
-                .map_err(|error| fault_or(self.write_state().as_deref(), error))?;
+            enqueue_before(
+                &tx,
+                StreamCmd::Data(chunk),
+                deadline,
+                self.write_state().as_deref(),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -2673,9 +2675,13 @@ impl ClientBidiStreamHandle {
         let state = self.write_state();
         let deadline = admission_deadline(self.send_budget_for_deadline().as_ref());
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        enqueue_before(&tx, StreamCmd::FinishWithAck(done_tx), deadline)
-            .await
-            .map_err(|error| fault_or(state.as_deref(), error))?;
+        enqueue_before(
+            &tx,
+            StreamCmd::FinishWithAck(done_tx),
+            deadline,
+            state.as_deref(),
+        )
+        .await?;
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),
@@ -2849,9 +2855,13 @@ impl ClientUniSendHandle {
             }
             // On timeout or send failure the chunk drops here, releasing its
             // reservation, and nothing of it is ever written.
-            enqueue_before(&tx, StreamCmd::Data(chunk), deadline)
-                .await
-                .map_err(|error| fault_or(self.write_error_slot.as_deref(), error))?;
+            enqueue_before(
+                &tx,
+                StreamCmd::Data(chunk),
+                deadline,
+                self.write_error_slot.as_deref(),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -2900,9 +2910,13 @@ impl ClientUniSendHandle {
             .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
         let deadline = admission_deadline(self.budget.as_ref());
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        enqueue_before(&tx, StreamCmd::FinishWithAck(done_tx), deadline)
-            .await
-            .map_err(|error| fault_or(self.write_error_slot.as_deref(), error))?;
+        enqueue_before(
+            &tx,
+            StreamCmd::FinishWithAck(done_tx),
+            deadline,
+            self.write_error_slot.as_deref(),
+        )
+        .await?;
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),
@@ -5038,18 +5052,36 @@ mod tests {
         let (tx, mut rx) = mpsc::channel::<StreamCmd>(1);
         tx.try_send(StreamCmd::Finish).map_err(|_| ()).unwrap();
         let soon = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(50));
-        let err = enqueue_before(&tx, StreamCmd::Finish, soon)
+        let err = enqueue_before(&tx, StreamCmd::Finish, soon, None)
             .await
             .expect_err("full queue");
         assert!(err.reason.starts_with("E_BACKPRESSURE_TIMEOUT"));
         rx.recv().await;
-        enqueue_before(&tx, StreamCmd::Finish, None)
+        enqueue_before(&tx, StreamCmd::Finish, None, None)
             .await
             .expect("room again");
         drop(rx);
-        let err = enqueue_before(&tx, StreamCmd::Finish, None)
+        let err = enqueue_before(&tx, StreamCmd::Finish, None, None)
             .await
             .expect_err("bridge gone");
         assert!(err.reason.starts_with("E_STREAM_RESET"));
+    }
+
+    /// A write that passed the fault check while the bridge was recording the
+    /// peer's STOP_SENDING finds the queue closed: it must report that stop,
+    /// with its code, not a codeless reset.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
+        let (tx, rx) = mpsc::channel::<StreamCmd>(1);
+        drop(rx);
+        let state = WriteState::new();
+        state.record_fault(StreamFault::PeerStopped(41));
+        let err = enqueue_before(&tx, StreamCmd::Finish, None, Some(&state))
+            .await
+            .expect_err("bridge gone");
+        assert_eq!(
+            err.reason,
+            "E_STOP_SENDING: stream stopped by peer (code 41)"
+        );
     }
 }
