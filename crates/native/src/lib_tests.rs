@@ -1,0 +1,271 @@
+//! Unit tests for crate-root runtimes, knobs, TSFN/channel reporting, discard drains, and session counters.
+
+use super::{
+    parse_server_udp_send_buffer_bytes, parse_server_worker_threads, parse_stderr_warnings,
+    report_channel_failure, report_tsfn_status, run_bounded_discard, runtime_worker_count,
+    send_startup_result, SessionCounters, CHANNEL_DELIVERY_FAILURE_COUNT, CLIENT_RUNTIME,
+    DEFAULT_SERVER_WORKER_THREADS, DISCARD_DRAIN_CONCURRENCY, RUNTIME, TSFN_DELIVERY_FAILURE_COUNT,
+};
+use crate::server_metrics::ServerMetrics;
+use crate::session_registry::StreamDiscardState;
+use std::collections::HashSet;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Semaphore;
+
+#[test]
+fn only_the_literal_one_enables_stderr_warnings() {
+    assert!(parse_stderr_warnings(Some("1")));
+    assert!(parse_stderr_warnings(Some(" 1 ")));
+    assert!(!parse_stderr_warnings(None));
+    assert!(!parse_stderr_warnings(Some("")));
+    assert!(!parse_stderr_warnings(Some("true")));
+    assert!(!parse_stderr_warnings(Some("0")));
+}
+
+#[test]
+fn server_runtime_has_two_workers() {
+    assert_eq!(
+        RUNTIME.metrics().num_workers(),
+        2,
+        "server runtime must keep two workers; at one it drops 80-95% of \
+         datagrams under sustained load"
+    );
+    assert_eq!(runtime_worker_count(), 2);
+}
+
+#[test]
+fn server_runtime_runs_tasks_on_two_wt_server_threads() {
+    let rendezvous = Arc::new(std::sync::Barrier::new(2));
+    let (tx, rx) = std::sync::mpsc::channel();
+
+    for _ in 0..2 {
+        let rendezvous = Arc::clone(&rendezvous);
+        let tx = tx.clone();
+        RUNTIME.spawn(async move {
+            rendezvous.wait();
+            let thread = std::thread::current();
+            let _ = tx.send((thread.id(), thread.name().unwrap_or_default().to_string()));
+        });
+    }
+    drop(tx);
+
+    let mut observed = Vec::new();
+    for _ in 0..2 {
+        observed.push(
+            rx.recv_timeout(Duration::from_secs(10))
+                .expect("two worker threads must occupy the rendezvous at once"),
+        );
+    }
+
+    let distinct: HashSet<_> = observed.iter().map(|(id, _)| *id).collect();
+    assert_eq!(distinct.len(), 2, "expected two distinct worker threads");
+    for (_, name) in &observed {
+        assert!(
+            name.starts_with("wt-server"),
+            "worker thread named {name:?} must keep the wt-server name"
+        );
+    }
+}
+
+#[test]
+fn client_runtime_stays_single_worker() {
+    assert_eq!(CLIENT_RUNTIME.metrics().num_workers(), 1);
+}
+
+#[test]
+fn report_tsfn_status_counts_failures_only() {
+    TSFN_DELIVERY_FAILURE_COUNT.store(0, Ordering::Relaxed);
+    report_tsfn_status("test", napi::Status::Ok);
+    assert_eq!(TSFN_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed), 0);
+    report_tsfn_status("test", napi::Status::QueueFull);
+    assert_eq!(TSFN_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed), 1);
+    report_tsfn_status("test", napi::Status::Closing);
+    assert_eq!(TSFN_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed), 2);
+}
+
+static CHANNEL_COUNTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+fn report_channel_failure_counts_failures() {
+    let _guard = CHANNEL_COUNTER_LOCK.lock().unwrap();
+    CHANNEL_DELIVERY_FAILURE_COUNT.store(0, Ordering::Relaxed);
+    report_channel_failure("test");
+    assert_eq!(CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn send_startup_result_handles_disconnected_receiver() {
+    let _guard = CHANNEL_COUNTER_LOCK.lock().unwrap();
+    CHANNEL_DELIVERY_FAILURE_COUNT.store(0, Ordering::Relaxed);
+    let (tx, rx) = std::sync::mpsc::channel::<std::result::Result<u16, String>>();
+    drop(rx);
+    let mut opt = Some(tx);
+    send_startup_result(&mut opt, Err("boom".to_string()));
+    assert!(opt.is_none());
+    assert_eq!(CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn bounded_discard_stall_does_not_block_other_streams() {
+    let permits = Arc::new(Semaphore::new(DISCARD_DRAIN_CONCURRENCY));
+    let discard = StreamDiscardState::for_test();
+
+    let stalled = tokio::spawn(run_bounded_discard(
+        Arc::clone(&permits),
+        discard.clone(),
+        Duration::from_secs(60),
+        std::future::pending(),
+    ));
+
+    for _ in 0..8 {
+        run_bounded_discard(
+            Arc::clone(&permits),
+            discard.clone(),
+            Duration::from_secs(60),
+            std::future::ready(Ok(())),
+        )
+        .await;
+    }
+
+    assert_eq!(discard.completed(), 8);
+    assert!(discard.error().is_none());
+    assert!(!stalled.is_finished());
+    stalled.abort();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn bounded_discard_timeout_releases_permit_without_counting() {
+    let permits = Arc::new(Semaphore::new(1));
+    let discard = StreamDiscardState::for_test();
+
+    run_bounded_discard(
+        Arc::clone(&permits),
+        discard.clone(),
+        Duration::from_millis(50),
+        std::future::pending(),
+    )
+    .await;
+
+    assert_eq!(discard.completed(), 0);
+    assert!(discard.error().is_none());
+    assert_eq!(permits.available_permits(), 1);
+
+    run_bounded_discard(
+        permits,
+        discard.clone(),
+        Duration::from_millis(50),
+        std::future::ready(Ok(())),
+    )
+    .await;
+    assert_eq!(discard.completed(), 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn bounded_discard_records_drain_error() {
+    let permits = Arc::new(Semaphore::new(DISCARD_DRAIN_CONCURRENCY));
+    let discard = StreamDiscardState::for_test();
+
+    run_bounded_discard(
+        permits,
+        discard.clone(),
+        Duration::from_secs(60),
+        std::future::ready(Err("E_STREAM_RESET".to_string())),
+    )
+    .await;
+
+    assert_eq!(discard.completed(), 0);
+    assert_eq!(discard.error().as_deref(), Some("E_STREAM_RESET"));
+}
+
+#[test]
+fn server_worker_threads_unset_is_the_measured_default() {
+    assert_eq!(
+        parse_server_worker_threads(None),
+        Ok(DEFAULT_SERVER_WORKER_THREADS)
+    );
+    assert_eq!(DEFAULT_SERVER_WORKER_THREADS, 2);
+}
+
+#[test]
+fn server_worker_threads_in_range_values_are_accepted() {
+    assert_eq!(parse_server_worker_threads(Some("1")), Ok(1));
+    assert_eq!(parse_server_worker_threads(Some("3")), Ok(3));
+    assert_eq!(parse_server_worker_threads(Some("8")), Ok(8));
+}
+
+#[test]
+fn server_worker_threads_out_of_range_values_are_refused() {
+    assert!(parse_server_worker_threads(Some("0")).is_err());
+    assert!(parse_server_worker_threads(Some("9")).is_err());
+}
+
+#[test]
+fn server_worker_threads_non_decimal_values_are_refused() {
+    assert!(parse_server_worker_threads(Some("abc")).is_err());
+    assert!(parse_server_worker_threads(Some("")).is_err());
+    assert!(parse_server_worker_threads(Some(" 3")).is_err());
+    assert!(parse_server_worker_threads(Some("+3")).is_err());
+    assert!(parse_server_worker_threads(Some("3.0")).is_err());
+}
+
+#[test]
+fn server_udp_send_buffer_unset_empty_and_zero_leave_socket_unchanged() {
+    assert_eq!(parse_server_udp_send_buffer_bytes(None), Ok(None));
+    assert_eq!(parse_server_udp_send_buffer_bytes(Some("")), Ok(None));
+    assert_eq!(parse_server_udp_send_buffer_bytes(Some("0")), Ok(None));
+}
+
+#[test]
+fn server_udp_send_buffer_accepts_in_range_values() {
+    assert_eq!(
+        parse_server_udp_send_buffer_bytes(Some("65536")),
+        Ok(Some(65_536))
+    );
+    assert_eq!(
+        parse_server_udp_send_buffer_bytes(Some("67108864")),
+        Ok(Some(67_108_864))
+    );
+}
+
+#[test]
+fn server_udp_send_buffer_rejects_out_of_range_or_non_decimal_values() {
+    for raw in [
+        "1", "65535", "67108865", "abc", " 65536", "+65536", "65536.0",
+    ] {
+        let err = parse_server_udp_send_buffer_bytes(Some(raw))
+            .expect_err("the parser must reject an invalid send-buffer knob");
+        assert!(err.contains("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES"));
+        assert!(err.contains(raw));
+    }
+}
+
+fn counters(metrics: &Arc<ServerMetrics>, id: &str) -> SessionCounters {
+    metrics.sessions_active.fetch_add(1, Ordering::SeqCst);
+    SessionCounters {
+        id: id.into(),
+        owner_server_id: u64::MAX - 7,
+        peer_ip: std::net::IpAddr::from([127, 0, 0, 1]),
+        metrics: Arc::clone(metrics),
+        released: false,
+    }
+}
+
+#[test]
+fn dropping_an_unreleased_guard_gives_the_session_slot_back() {
+    let metrics = Arc::new(ServerMetrics::default());
+    drop(counters(&metrics, "sess-counters-drop"));
+    assert_eq!(metrics.sessions_active.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn release_then_drop_gives_the_slot_back_once() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let _other = counters(&metrics, "sess-counters-other");
+    let mut guard = counters(&metrics, "sess-counters-release");
+    guard.release();
+    guard.release();
+    drop(guard);
+    assert_eq!(metrics.sessions_active.load(Ordering::SeqCst), 1);
+}

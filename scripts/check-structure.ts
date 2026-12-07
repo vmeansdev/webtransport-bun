@@ -48,7 +48,6 @@ export const FILE_LINE_RATCHETS: Record<string, number> = {
 	"crates/native/src/session.rs": 2755,
 	"crates/wasm/src/governor.rs": 2510,
 	"crates/native/src/stream_sink.rs": 2358,
-	"crates/native/src/lib.rs": 2274,
 	"crates/native/src/egress_pacer.rs": 1885,
 	"crates/native/src/server.rs": 1656,
 	"crates/native/src/session_registry.rs": 1411,
