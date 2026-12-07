@@ -693,6 +693,39 @@ export type LogEvent = {
 	peerPort?: number;
 };
 
+/**
+ * Call an application's log callback without letting it throw into the
+ * library: a failing callback is reported once per call on the console
+ * (unless `WEBTRANSPORT_SUPPRESS_LOG_CALLBACK_WARN=1`) and otherwise ignored.
+ */
+function callUserLog(log: (event: LogEvent) => void, event: LogEvent): void {
+	try {
+		log(event);
+	} catch (err) {
+		if (!SUPPRESS_LOG_CALLBACK_WARN) {
+			const msg = err instanceof Error ? err.message : String(err);
+			console.warn(`[webtransport] log callback failed: ${msg}`);
+		}
+	}
+}
+
+/** Native log batches to {@link LogEvent}s, each through {@link callUserLog}. */
+function nativeLogForwarder(
+	log: (event: LogEvent) => void,
+): (events: NativeLogEvent[]) => void {
+	return (events) => {
+		for (const le of events) {
+			callUserLog(log, {
+				level: le.level ?? "info",
+				msg: le.msg ?? "",
+				sessionId: le.sessionId,
+				peerIp: le.peerIp,
+				peerPort: le.peerPort,
+			});
+		}
+	};
+}
+
 // ---------------------------------------------------------------------------
 // Server options & interface
 // ---------------------------------------------------------------------------
@@ -1068,7 +1101,21 @@ export type ClientOptions = {
 		insecureSkipVerify?: boolean;
 	};
 	limits?: Partial<LimitsOptions>;
+	/**
+	 * Called with this connect's log events: a failed connect, a session the
+	 * server refused or that idled out, a local stream-cap refusal, a
+	 * backpressure timeout and the first stream released by garbage
+	 * collection — each at most once per session (docs/SPEC.md, "Client log
+	 * events"). Events are batched; a callback that throws is ignored. Without
+	 * a callback no native log task exists.
+	 */
 	log?: (event: LogEvent) => void;
+	/**
+	 * Detailed log events: the full connect error and the server's
+	 * `host:port`, and `sessionId`/`peerIp`/`peerPort` on session events.
+	 * Default false: static text with a stable `E_*` code only.
+	 */
+	debug?: boolean;
 	/** Cert pinning list; values are raw SHA-256 digests (BufferSource). */
 	serverCertificateHashes?: Array<{
 		algorithm: "sha-256";
@@ -1196,6 +1243,7 @@ const CLIENT_OPTION_KEYS = optionKeys<ClientOptions>()([
 	"tls",
 	"limits",
 	"log",
+	"debug",
 	"serverCertificateHashes",
 	"congestionControl",
 	"allowPooling",
@@ -1989,6 +2037,7 @@ interface NativeAddon {
 		optsJson: string,
 		onClosed: (events: NativeClientSessionEvent[]) => void,
 		cb: (err: unknown, handleId?: string) => void,
+		onLog?: (events: NativeLogEvent[]) => void,
 	): void;
 	takeClientSession(handleId: string): NativeSessionHandle | undefined;
 	/** Blocks until locally closed client sessions finish closing; returns how many did not. */
@@ -2007,6 +2056,9 @@ interface NativeAddon {
 	/** Leak-forensics: futures currently parked per instrumented await
 	 * (absent on older prebuilt addons). Diagnostic only. */
 	nativeAwaitProbeSnapshot?: () => Record<string, number>;
+	/** Event batcher tasks still running, server and client (absent on older
+	 * prebuilt addons). Diagnostic only. */
+	nativeEventBatchersLive?: () => number;
 	/** Which payload delivery path this process resolved: exactly
 	 * `"arraybuffer"` or `"buffer-copy"` (absent on older prebuilt addons). */
 	nativePayloadDeliveryMode?: () => string;
@@ -2041,6 +2093,7 @@ interface NativeConnectOnlyAddon {
 		optsJson: string,
 		onClosed: (events: NativeClientSessionEvent[]) => void,
 		cb: (err: unknown, handleId?: string) => void,
+		onLog?: (events: NativeLogEvent[]) => void,
 	): void;
 	takeClientSession(handleId: string): NativeConnectSessionHandle | undefined;
 }
@@ -3078,28 +3131,10 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 	let onSessionDrainResolve: (() => void) | null = null;
 
 	const emitUserLog = (event: LogEvent): void => {
-		if (!opts.log) return;
-		try {
-			opts.log(event);
-		} catch (err) {
-			if (!SUPPRESS_LOG_CALLBACK_WARN) {
-				const msg = err instanceof Error ? err.message : String(err);
-				console.warn(`[webtransport] log callback failed: ${msg}`);
-			}
-		}
+		if (opts.log) callUserLog(opts.log, event);
 	};
 
-	const logCallback = (logEvents: NativeLogEvent[]) => {
-		for (const le of logEvents) {
-			emitUserLog({
-				level: le.level ?? "info",
-				msg: le.msg ?? "",
-				sessionId: le.sessionId,
-				peerIp: le.peerIp,
-				peerPort: le.peerPort,
-			});
-		}
-	};
+	const logCallback = nativeLogForwarder(emitUserLog);
 
 	// Set the moment close() starts (before the native close), so a session
 	// event that is already queued in the TSFN batcher cannot reach user code.
@@ -3738,6 +3773,7 @@ function connectWithNative(
 	setTimer: (cb: () => void, ms: number) => any = (cb, ms) =>
 		setTimeout(cb, ms),
 	clearTimer: (handle: any) => void = (handle) => clearTimeout(handle),
+	onLog?: (events: NativeLogEvent[]) => void,
 ): Promise<ClientSession> {
 	return new Promise<ClientSession>((resolve, reject) => {
 		const closedResolvers = new Map<string, (info: CloseInfo) => void>();
@@ -3846,6 +3882,7 @@ function connectWithNative(
 					),
 				);
 			},
+			onLog,
 		);
 	});
 }
@@ -3906,6 +3943,11 @@ function clientIdentityOptsJson(opts?: ClientOptions): string {
  * token to pass to {@link importTicketVault}, or null when there is nothing
  * to export. Tokens reference live in-process state only — they are NOT
  * durable and mean nothing after a process restart.
+ *
+ * Only the identity fields of `opts` (`tls`, `serverCertificateHashes`) are
+ * read. The other {@link ClientOptions} keys, `log` and `debug` included, are
+ * accepted so the object passed to {@link connect} can be passed here too; they
+ * do nothing here, and nothing is logged.
  */
 export function exportTicketVault(
 	opts?: ClientOptions,
@@ -3924,7 +3966,8 @@ export function exportTicketVault(
 /**
  * Import a vault previously produced by {@link exportTicketVault} into a
  * client identity's ticket store. Consumes the token; returns false when the
- * token is unknown or already used.
+ * token is unknown or already used. Reads `opts` as {@link exportTicketVault}
+ * does: identity fields only, nothing logged.
  */
 export function importTicketVault(
 	token: string,
@@ -3960,17 +4003,17 @@ async function connectNativeClient(
 	const serverCertificateHashes = mapServerCertificateHashes(
 		opts?.serverCertificateHashes,
 	);
+	const userLog = opts?.log;
 	if (
 		opts?.tls?.insecureSkipVerify === true &&
-		(opts.log !== undefined || !shouldSuppressInsecureSkipVerifyWarning())
+		(userLog !== undefined || !shouldSuppressInsecureSkipVerifyWarning())
 	) {
-		const log =
-			opts.log ??
-			((e: LogEvent) => console.warn(`[webtransport] ${e.level}: ${e.msg}`));
-		log({
+		const warning: LogEvent = {
 			level: "warn",
 			msg: "tls.insecureSkipVerify is enabled — dev only, never use in production",
-		});
+		};
+		if (userLog) callUserLog(userLog, warning);
+		else console.warn(`[webtransport] ${warning.level}: ${warning.msg}`);
 	}
 
 	if (opts !== undefined) {
@@ -3989,6 +4032,7 @@ async function connectNativeClient(
 		enable0Rtt: opts?.enable0Rtt,
 		qpackMaxTableCapacity: opts?.qpackMaxTableCapacity,
 		enableDynamicQpack: opts?.enableDynamicQpack,
+		debug: opts?.debug === true,
 	});
 
 	const handshakeTimeout = mergedLimits.handshakeTimeoutMs;
@@ -3999,6 +4043,9 @@ async function connectNativeClient(
 		handshakeTimeout,
 		opts?.strictW3CErrors,
 		mergedLimits.backpressureTimeoutMs,
+		undefined,
+		undefined,
+		userLog ? nativeLogForwarder(userLog) : undefined,
 	);
 	sessionCongestionControl.set(session, opts?.congestionControl ?? "default");
 	return session;
@@ -4205,6 +4252,14 @@ function assertClientBooleanOptions(opts: ClientOptions | undefined): void {
 	assertBooleanOption(opts?.requireUnreliable, "requireUnreliable", strict);
 	assertBooleanOption(opts?.enable0Rtt, "enable0Rtt", strict);
 	assertBooleanOption(opts?.enableDynamicQpack, "enableDynamicQpack", strict);
+	assertBooleanOption(opts?.debug, "debug", strict);
+	if (opts?.log !== undefined && typeof opts.log !== "function") {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: log must be a function",
+			strict,
+		);
+	}
 }
 
 /**
@@ -5837,6 +5892,7 @@ export const __TESTING__ = {
 	nativeStreamHandlesSnapshotForTests: () =>
 		native?.nativeStreamHandlesSnapshot?.(),
 	nativeAwaitProbeSnapshotForTests: () => native?.nativeAwaitProbeSnapshot?.(),
+	nativeEventBatchersLiveForTests: () => native?.nativeEventBatchersLive?.(),
 	pacerStatsForwardsForTests: pacerStatsForwards,
 	nativeErrorCodes: KNOWN_ERROR_CODES,
 	extractMessageErrorCodeForTests: extractMessageErrorCode,

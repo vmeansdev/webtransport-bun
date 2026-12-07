@@ -29,9 +29,25 @@ pub struct ClientMetrics {
     /// Streams whose slot came back only when the garbage collector finalised
     /// a stream the application never read to the end, stopped or destroyed.
     pub streams_abandoned: AtomicU64,
+    /// Where this session's log events go; `None` without a log callback.
+    pub(crate) log: Option<Arc<crate::client_log::ClientLog>>,
 }
 
 impl ClientMetrics {
+    pub(crate) fn log(&self, event: crate::client_log::ClientLogEvent<'_>) {
+        if let Some(log) = &self.log {
+            log.emit(event);
+        }
+    }
+
+    /// Count a stream slot released by garbage collection, and warn on the
+    /// first one of the session, as the server does for its own.
+    pub(crate) fn record_stream_abandoned(&self) {
+        if self.streams_abandoned.fetch_add(1, Ordering::Relaxed) == 0 {
+            self.log(crate::client_log::ClientLogEvent::StreamAbandoned);
+        }
+    }
+
     /// Counts a new stream against the session caps, or refuses it. Opens and
     /// accepts run on separate tasks, so the check and the increment are one
     /// compare-and-swap: two racing streams can never both take the last slot.
@@ -341,6 +357,10 @@ impl ClientDatagramSendState {
                 self.client_metrics
                     .queued_bytes
                     .fetch_sub(sz, Ordering::Relaxed);
+                self.client_metrics
+                    .log(crate::client_log::ClientLogEvent::BackpressureTimeout(
+                        crate::client_log::BackpressureOp::DatagramSend,
+                    ));
                 Err(napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT"))
             }
         }
@@ -1483,7 +1503,7 @@ impl ClientSessionHandle {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn spawn_session_task(
+    pub(crate) fn spawn_session_task(
         id: String,
         peer_ip: String,
         peer_port: u32,
@@ -1493,6 +1513,7 @@ impl ClientSessionHandle {
         backpressure_timeout_ms: u64,
         limits: crate::limits::Limits,
         zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
+        log_channel: Option<crate::client_log::ClientLogChannel>,
     ) -> Self {
         let (dgram_send_tx, mut dgram_send_rx) = mpsc::channel::<Vec<u8>>(256);
         let (dgram_recv_tx, dgram_recv_rx) =
@@ -1503,7 +1524,13 @@ impl ClientSessionHandle {
         let (accept_bi_tx, accept_bi_rx) = mpsc::channel::<AcceptBiReq>(8);
         let (accept_uni_tx, accept_uni_rx) = mpsc::channel::<AcceptUniReq>(8);
         let (close_tx, mut close_rx) = watch::channel((0u32, String::new()));
-        let cm = Arc::new(ClientMetrics::default());
+        let log = log_channel
+            .as_ref()
+            .map(|chan| chan.for_session(&id, &peer_ip, peer_port));
+        let cm = Arc::new(ClientMetrics {
+            log: log.clone(),
+            ..ClientMetrics::default()
+        });
         let closed_flag = Arc::new(AtomicBool::new(false));
         let lifecycle_notify = Arc::new(Notify::new());
 
@@ -1554,11 +1581,15 @@ impl ClientSessionHandle {
                 capacity_notify: StreamBudget::new_notify(),
                 direction: crate::client_stream::BudgetDirection::Receive,
                 backpressure_timeout_ms,
+                client_log: log.clone(),
             }
         };
 
         CLIENT_RUNTIME.spawn(async move {
             let _guard = _release_guard;
+            // The only strong sender left once connect has returned: it goes
+            // when this task ends, and with it the batcher and the JS callback.
+            let _log_channel = log_channel;
             let conn_dgram_send = conn.clone();
             let conn_dgram_recv = conn.clone();
             let conn_closed = conn.clone();
@@ -1629,6 +1660,8 @@ impl ClientSessionHandle {
                 async move {
                     while let Some(resp_tx) = open_bi_rx.recv().await {
                         if !cm_bi.try_admit_stream(true, max_streams_bidi) {
+                            cm_bi
+                                .log(crate::client_log::ClientLogEvent::StreamLimit { bidi: true });
                             if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
                                 crate::report_channel_failure("client open_bidi response");
                             }
@@ -1672,6 +1705,9 @@ impl ClientSessionHandle {
                 async move {
                     while let Some(resp_tx) = open_uni_rx.recv().await {
                         if !cm_uni.try_admit_stream(false, max_streams_uni) {
+                            cm_uni.log(crate::client_log::ClientLogEvent::StreamLimit {
+                                bidi: false,
+                            });
                             if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
                                 crate::report_channel_failure("client open_uni response");
                             }
@@ -1785,7 +1821,11 @@ impl ClientSessionHandle {
 
             let (close_code, close_reason) = tokio::select! {
                 close_err = conn_closed.closed() => {
-                    crate::resolve_close_info(&conn_closed, &close_err).await
+                    let info = crate::resolve_close_info(&conn_closed, &close_err).await;
+                    cm.log(crate::client_log::ClientLogEvent::SessionEnded {
+                        reason: info.1.as_deref(),
+                    });
+                    info
                 }
                 _ = close_rx.changed() => {
                     let (code, reason) = close_rx.borrow().clone();
@@ -1819,14 +1859,18 @@ impl ClientSessionHandle {
 
 /// Connect to a WebTransport server. Calls callback(err, handleId) when done.
 /// On success, use takeClientSession(handleId) to get the handle.
+///
+/// `log`, when given, receives this connect's log events in batches; it is
+/// released once the connect fails or its session ends.
 #[napi]
 pub fn connect(
     url: String,
     opts_json: String,
     on_closed: JsFunction,
     callback: JsFunction,
+    log: Option<JsFunction>,
 ) -> Result<()> {
-    crate::panic_guard::catch_panic(|| connect_inner(url, opts_json, on_closed, callback))
+    crate::panic_guard::catch_panic(|| connect_inner(url, opts_json, on_closed, callback, log))
 }
 
 fn connect_inner(
@@ -1834,6 +1878,7 @@ fn connect_inner(
     opts_json: String,
     on_closed: JsFunction,
     callback: JsFunction,
+    log: Option<JsFunction>,
 ) -> Result<()> {
     let on_closed_tsfn: ThreadsafeFunction<ClientSessionClosed, ErrorStrategy::Fatal> = on_closed
         .create_threadsafe_function(
@@ -1881,11 +1926,28 @@ fn connect_inner(
 
     let client_limits = parse_client_limits(&opts_json).map_err(napi::Error::from_reason)?;
     let bp_timeout_ms = client_limits.backpressure_timeout_ms;
+    let log_channel = match log {
+        Some(log_fn) => crate::client_log::open_client_log_channel(
+            CLIENT_RUNTIME.handle(),
+            Some(crate::deliver_to_tsfn(crate::log_callback_bridge(&log_fn)?)),
+            parse_log_debug(&opts_json),
+        ),
+        None => None,
+    };
 
     CLIENT_RUNTIME.spawn(async move {
         let result = match run_connect(&url, opts_json)
             .await
-            .map_err(|e| wt_from_upstream_error(e.to_string()))
+            .map_err(|e| {
+                let error = wt_from_upstream_error(e.to_string());
+                if let Some(chan) = &log_channel {
+                    chan.for_connect(&crate::client_log::connect_target(&url))
+                        .emit(crate::client_log::ClientLogEvent::ConnectFailed {
+                            message: &error.reason,
+                        });
+                }
+                error
+            })
             .map(|(id, peer_ip, peer_port, conn, release_guard, zero_rtt)| {
                 let handle = ClientSessionHandle::spawn_session_task(
                     id.clone(),
@@ -1897,6 +1959,7 @@ fn connect_inner(
                     bp_timeout_ms,
                     client_limits,
                     zero_rtt,
+                    log_channel,
                 );
                 let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
                 if insertion.poison_recovered {
@@ -1916,6 +1979,14 @@ fn connect_inner(
     });
 
     Ok(())
+}
+
+/// `debug` in the connect options: log events keep their detail.
+fn parse_log_debug(opts_json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(opts_json)
+        .ok()
+        .and_then(|opts| opts.get("debug")?.as_bool())
+        .unwrap_or(false)
 }
 
 /// Take the client session handle from the registry. Call after connect callback succeeds.

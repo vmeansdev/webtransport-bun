@@ -28,6 +28,12 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
   `createServer({ debug: true, ... })` turns redaction off: log events then carry the full
   message plus `sessionId`, `peerIp` and `peerPort`. Use it only in trusted dev/debug
   environments, and treat its logs as containing client IP addresses.
+- Client log events (`connect(url, { log })`) are redacted the same way by default:
+  static text and a stable `E_*` code, with no server name, address, session id or
+  error chain. `connect(url, { log, debug: true })` adds the full connect error, the
+  server's `host:port` and the session's `sessionId`, `peerIp` and `peerPort`. Neither
+  mode logs URL paths or queries, keys, tickets, certificate hashes or PEM material, or
+  a close reason the peer chose.
 2. Bounded resources
 - All buffering is bounded and accounted for.
 - There is always a cap that prevents unbounded memory growth.

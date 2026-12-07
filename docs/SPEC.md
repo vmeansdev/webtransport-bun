@@ -126,8 +126,8 @@ A boolean option is either omitted (its default) or a boolean. Any other value
 instead of being read as truthy or falsy. This covers, on the root entrypoint,
 `createServer`'s `tls.allowSelfSigned`, `enable0Rtt`, `allowEarlySession`,
 `enableDynamicQpack`, `reusePort` and `debug`, and the `tls.insecureSkipVerify`,
-`allowPooling`, `requireUnreliable`, `strictW3CErrors`, `enable0Rtt` and
-`enableDynamicQpack` options of `connect()`, `exportTicketVault()` and
+`allowPooling`, `requireUnreliable`, `strictW3CErrors`, `enable0Rtt`,
+`enableDynamicQpack` and `debug` options of `connect()`, `exportTicketVault()` and
 `importTicketVault()`; on `/wasm`, `enable0Rtt`, `shareProcess0RttTicketStore`,
 `enableDynamicQpack` and `debug` wherever the endpoint options are accepted,
 `allowPooling`, `requireUnreliable` and `strictW3CErrors` on `connectWasm`,
@@ -470,7 +470,10 @@ export type ClientOptions = {
     insecureSkipVerify?: boolean;
   };
   limits?: Partial<LimitsOptions>;
+  /** This connect's log events (see "Client log events"). Must be a function. */
   log?: (event: LogEvent) => void;
+  /** Detailed client log events; off by default (see "Client log events"). */
+  debug?: boolean;
   /** Pin the server leaf by SHA-256 (W3C semantics; cert validity <= 14 days). */
   serverCertificateHashes?: Array<{ algorithm: "sha-256"; value: BufferSource }>;
   congestionControl?: "default" | "throughput" | "low-latency";
@@ -506,6 +509,55 @@ export function clientPoolMetricsSnapshot(): {
   hits: number; misses: number; evictIdle: number; evictBroken: number;
 };
 ```
+
+`exportTicketVault()` and `importTicketVault()` read only the identity fields
+of their options (`tls`, `serverCertificateHashes`). The other keys, `log` and
+`debug` included, are accepted so one options object serves `connect()` too,
+and do nothing there.
+
+#### Client log events
+
+`connect()` delivers native log events to `log` as `LogEvent`s
+(`{ level, msg, sessionId?, peerIp?, peerPort? }`), the server's shape. Each
+connect has its own bounded channel (64 events, delivered in batches of up to
+32 or every 10 ms; an event that finds it full is dropped with a
+`webtransport-native: log event dropped` line on stderr). Without `log` no
+channel, task or callback reference exists. The channel and its callback are
+released when the connect fails or its session ends, so a logging client never
+keeps the process alive past its session; an event raised after that (a stream
+the garbage collector finalises later) is not delivered. A callback that
+throws is ignored, with a `log callback failed` console warning
+(`WEBTRANSPORT_SUPPRESS_LOG_CALLBACK_WARN=1` silences it). The
+`tls.insecureSkipVerify` warning goes through the same callback.
+
+Each kind of event is reported at most once per session (a connect failure at
+most once per connect), so a misbehaving peer cannot turn one condition into a
+callback per packet or per stream.
+
+| Event | Level | Text (default) | Extra with `debug: true` |
+|---|---|---|---|
+| The connect failed | `warn` | `connect failed: <E_CODE>`, the code the `connect()` promise rejects with (`E_TLS`, `E_HANDSHAKE_TIMEOUT`, `E_LIMIT_EXCEEDED`, `E_RATE_LIMITED`, ...; a pool-level refusal is logged by the connect that hit it) | text becomes `connect failed to <host>:<port>: <full error message>` |
+| The server refused a session after accepting the handshake | `warn` | `session refused by the server: E_LIMIT_EXCEEDED` (or `E_RATE_LIMITED`) | `sessionId`, `peerIp`, `peerPort` |
+| The session idled out | `info` | `session closed: idle timeout (E_SESSION_IDLE_TIMEOUT)` | same |
+| The server shut the session down while closing | `info` | `session closed: the server is shutting down (E_SERVER_CLOSING)` | same |
+| A local stream open refused at the session's cap | `warn` | `limit exceeded: maxStreamsPerSessionBidi (E_LIMIT_EXCEEDED)` (or `...Uni`) | same |
+| A native wait for queue room ran out | `warn` | `backpressure timeout: datagram send (E_BACKPRESSURE_TIMEOUT)`, `... stream write ...` or `... stream read ...` | same |
+| The first stream of the session released by garbage collection | `warn` | the server's abandoned-stream warning (see docs/OPERATIONS.md) | same |
+
+A session the application closes, or that its peer closes with any other
+reason, logs nothing: a peer-chosen close reason is never echoed. The client
+has no local stream-open rate limit, so there is no client `E_RATE_LIMITED`
+stream event. Timeouts the TypeScript layer enforces itself (the `connect()`
+handshake timer, `waitUntilAvailable`) reject their promise and log nothing.
+
+Without `debug`, messages are static text plus a stable code: no server name,
+address, session id, certificate detail or error chain. With `debug`, a
+connect failure carries its full error message and the URL's `host:port` (never
+its path or query), and session events carry `sessionId`, `peerIp` and
+`peerPort`. No event carries keys, tickets, certificate hashes or PEM material
+with or without `debug`. The W3C `new WebTransport(url, options)` constructor
+takes neither `log` nor `debug`. On `/wasm` see `docs/PARITY_MATRIX.md`
+("Client log events").
 
 ### Sessions (server + client)
 

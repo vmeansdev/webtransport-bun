@@ -172,12 +172,18 @@ async fn enqueue_before(
     cmd: StreamCmd,
     deadline: Option<tokio::time::Instant>,
     state: Option<&WriteState>,
+    budget: Option<&StreamBudget>,
 ) -> Result<()> {
     let sent = match remaining_until(deadline) {
         None => tx.send(cmd).await,
         Some(left) => match tokio::time::timeout(left, tx.send(cmd)).await {
             Ok(sent) => sent,
-            Err(_) => return Err(wt_from_reason("E_BACKPRESSURE_TIMEOUT")),
+            Err(_) => {
+                if let Some(b) = budget {
+                    b.note_backpressure_timeout();
+                }
+                return Err(wt_from_reason("E_BACKPRESSURE_TIMEOUT"));
+            }
         },
     };
     sent.map_err(|_| {
@@ -330,7 +336,7 @@ impl Drop for SlotRelease {
             StreamGuardAction::Client { metrics, bidi } => {
                 metrics.streams_active.fetch_sub(1, Ordering::Relaxed);
                 if abandoned {
-                    metrics.streams_abandoned.fetch_add(1, Ordering::Relaxed);
+                    metrics.record_stream_abandoned();
                 }
                 let counter = if *bidi {
                     &metrics.streams_bidi_active
@@ -392,6 +398,8 @@ pub struct StreamBudget {
     pub backpressure_timeout_ms: u64,
     /// Which half of the session and global caps this budget draws on.
     pub direction: BudgetDirection,
+    /// A client session's log, told when a wait on this budget times out.
+    pub(crate) client_log: Option<Arc<crate::client_log::ClientLog>>,
 }
 
 /// The direction a stream budget accounts for.
@@ -449,6 +457,7 @@ impl DeferredStreamBudgetConfig {
             capacity_notify: StreamBudget::new_notify(),
             direction: BudgetDirection::Receive,
             backpressure_timeout_ms: self.backpressure_timeout_ms,
+            client_log: None,
         }
     }
 }
@@ -529,6 +538,17 @@ pub(crate) fn live_native_stream_handles() -> (usize, usize, usize) {
 }
 
 impl StreamBudget {
+    fn note_backpressure_timeout(&self) {
+        if let Some(log) = &self.client_log {
+            log.emit(crate::client_log::ClientLogEvent::BackpressureTimeout(
+                match self.direction {
+                    BudgetDirection::Send => crate::client_log::BackpressureOp::StreamWrite,
+                    BudgetDirection::Receive => crate::client_log::BackpressureOp::StreamRead,
+                },
+            ));
+        }
+    }
+
     /// Fresh capacity notifier for a new stream budget.
     pub fn new_notify() -> Arc<tokio::sync::Notify> {
         Arc::new(tokio::sync::Notify::new())
@@ -556,6 +576,7 @@ impl StreamBudget {
             }
             let now = tokio::time::Instant::now();
             if now >= deadline {
+                self.note_backpressure_timeout();
                 return false;
             }
             // Register wakeup before re-checking so a release() between the
@@ -2583,6 +2604,7 @@ impl ClientBidiStreamHandle {
                 StreamCmd::Data(chunk),
                 deadline,
                 self.write_state().as_deref(),
+                budget.as_ref(),
             )
             .await?;
         }
@@ -2728,13 +2750,15 @@ impl ClientBidiStreamHandle {
         self.finished.store(true, Ordering::Release);
         let tx = self.ensure_write_tx()?;
         let state = self.write_state();
-        let deadline = admission_deadline(self.send_budget_for_deadline().as_ref());
+        let budget = self.send_budget_for_deadline();
+        let deadline = admission_deadline(budget.as_ref());
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
         enqueue_before(
             &tx,
             StreamCmd::FinishWithAck(done_tx),
             deadline,
             state.as_deref(),
+            budget.as_ref(),
         )
         .await?;
         match done_rx.await {
@@ -2915,6 +2939,7 @@ impl ClientUniSendHandle {
                 StreamCmd::Data(chunk),
                 deadline,
                 self.write_error_slot.as_deref(),
+                self.budget.as_ref(),
             )
             .await?;
         }
@@ -2970,6 +2995,7 @@ impl ClientUniSendHandle {
             StreamCmd::FinishWithAck(done_tx),
             deadline,
             self.write_error_slot.as_deref(),
+            self.budget.as_ref(),
         )
         .await?;
         match done_rx.await {
@@ -4075,6 +4101,7 @@ mod tests {
             capacity_notify: StreamBudget::new_notify(),
             direction: BudgetDirection::Receive,
             backpressure_timeout_ms: 1000,
+            client_log: None,
         }
     }
 
@@ -4504,6 +4531,7 @@ mod tests {
             capacity_notify: StreamBudget::new_notify(),
             direction: BudgetDirection::Receive,
             backpressure_timeout_ms: timeout_ms,
+            client_log: None,
         }
     }
 
@@ -4757,6 +4785,50 @@ mod tests {
             assert_eq!(metrics.streams_active.load(Ordering::Relaxed), 0);
             assert_eq!(metrics.streams_abandoned.load(Ordering::Relaxed), expected);
         }
+    }
+
+    #[test]
+    fn a_client_session_warns_on_its_first_abandoned_stream_only() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let chan = crate::client_log::ClientLogChannel::for_tests(tx, false);
+        let metrics = Arc::new(crate::client::ClientMetrics {
+            log: Some(chan.for_session("client-1", "127.0.0.1", 4433)),
+            ..Default::default()
+        });
+        for _ in 0..3 {
+            assert!(metrics.try_admit_stream(false, 1));
+            let mut guard = StreamGuard::client(Arc::clone(&metrics), false);
+            guard.mark_abandoned();
+            drop(guard);
+        }
+        assert_eq!(metrics.streams_abandoned.load(Ordering::Relaxed), 3);
+        let event = rx.try_recv().expect("one warning");
+        assert_eq!(
+            (event.level.as_str(), event.msg.as_str()),
+            ("warn", crate::server_metrics::ABANDONED_STREAM_WARNING)
+        );
+        assert!(rx.try_recv().is_err(), "warned once");
+    }
+
+    #[tokio::test]
+    async fn a_client_stream_write_that_times_out_on_its_budget_is_logged_once() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let chan = crate::client_log::ClientLogChannel::for_tests(tx, false);
+        let budget = StreamBudget {
+            client_log: Some(chan.for_session("client-1", "127.0.0.1", 4433)),
+            ..send_budget(1, 4)
+        }
+        .for_send();
+        assert!(budget.try_reserve(4));
+        for _ in 0..3 {
+            assert!(!budget.reserve_or_wait(4).await);
+        }
+        let event = rx.try_recv().expect("one event");
+        assert_eq!(
+            event.msg,
+            "backpressure timeout: stream write (E_BACKPRESSURE_TIMEOUT)"
+        );
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -5285,16 +5357,16 @@ mod tests {
         let (tx, mut rx) = mpsc::channel::<StreamCmd>(1);
         tx.try_send(StreamCmd::Finish).map_err(|_| ()).unwrap();
         let soon = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(50));
-        let err = enqueue_before(&tx, StreamCmd::Finish, soon, None)
+        let err = enqueue_before(&tx, StreamCmd::Finish, soon, None, None)
             .await
             .expect_err("full queue");
         assert!(err.reason.starts_with("E_BACKPRESSURE_TIMEOUT"));
         rx.recv().await;
-        enqueue_before(&tx, StreamCmd::Finish, None, None)
+        enqueue_before(&tx, StreamCmd::Finish, None, None, None)
             .await
             .expect("room again");
         drop(rx);
-        let err = enqueue_before(&tx, StreamCmd::Finish, None, None)
+        let err = enqueue_before(&tx, StreamCmd::Finish, None, None, None)
             .await
             .expect_err("bridge gone");
         assert!(err.reason.starts_with("E_STREAM_RESET"));
@@ -5309,7 +5381,7 @@ mod tests {
         drop(rx);
         let state = WriteState::new();
         state.record_fault(StreamFault::PeerStopped(41));
-        let err = enqueue_before(&tx, StreamCmd::Finish, None, Some(&state))
+        let err = enqueue_before(&tx, StreamCmd::Finish, None, Some(&state), None)
             .await
             .expect_err("bridge gone");
         assert_eq!(

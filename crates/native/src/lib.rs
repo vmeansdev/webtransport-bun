@@ -86,6 +86,7 @@ use tokio::sync::watch;
 pub mod ack_cadence;
 pub mod async_ops;
 pub mod client;
+pub(crate) mod client_log;
 pub mod client_pool;
 pub mod client_stream;
 pub mod datagram_batch;
@@ -519,6 +520,47 @@ fn send_startup_result(
     }
 }
 
+/// The JS side of a log callback, server or client: each batch arrives as an
+/// array of `{ level, msg, sessionId?, peerIp?, peerPort? }`.
+pub(crate) fn log_callback_bridge(
+    log_fn: &napi::JsFunction,
+) -> napi::Result<
+    napi::threadsafe_function::ThreadsafeFunction<
+        Vec<LogEvent>,
+        napi::threadsafe_function::ErrorStrategy::Fatal,
+    >,
+> {
+    log_fn
+        .create_threadsafe_function(
+            0,
+            |ctx: napi::threadsafe_function::ThreadSafeCallContext<Vec<LogEvent>>| {
+                let mut arr = ctx.env.create_array_with_length(ctx.value.len())?;
+                for (i, le) in ctx.value.iter().enumerate() {
+                    let mut evt = ctx.env.create_object()?;
+                    evt.set("level", le.level.as_str())?;
+                    evt.set("msg", le.msg.as_str())?;
+                    if let Some(ref sid) = le.session_id {
+                        evt.set("sessionId", sid.as_str())?;
+                    }
+                    if let Some(ref ip) = le.peer_ip {
+                        evt.set("peerIp", ip.as_str())?;
+                    }
+                    if let Some(p) = le.peer_port {
+                        evt.set("peerPort", p)?;
+                    }
+                    arr.set_element(i as u32, evt)?;
+                }
+                Ok(vec![arr])
+            },
+        )
+        .map_err(|e| {
+            napi::Error::from_reason(format!(
+                "E_INTERNAL: failed to create log callback bridge: {}",
+                e
+            ))
+        })
+}
+
 /// Delivery for [`spawn_event_batcher`]: hand each batch to a JS callback.
 pub(crate) fn deliver_to_tsfn<T: 'static>(
     tsfn: napi::threadsafe_function::ThreadsafeFunction<
@@ -548,7 +590,8 @@ pub(crate) fn spawn_event_batcher<T: Send + 'static>(
     mut deliver: impl FnMut(Vec<T>) + Send + 'static,
 ) -> tokio::sync::mpsc::Sender<T> {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<T>(capacity);
-    runtime.spawn(async move {
+    let live = LiveEventBatcher::new();
+    let run = async move {
         let mut batch = Vec::with_capacity(max_batch);
         loop {
             if batch.is_empty() {
@@ -584,8 +627,35 @@ pub(crate) fn spawn_event_batcher<T: Send + 'static>(
         if !batch.is_empty() {
             deliver(batch);
         }
+    };
+    runtime.spawn(async move {
+        run.await;
+        // After `run` (and the delivery it owned) is gone.
+        drop(live);
     });
     tx
+}
+
+static LIVE_EVENT_BATCHERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Event batcher tasks not yet ended, server and client alike.
+pub(crate) fn live_event_batchers() -> usize {
+    LIVE_EVENT_BATCHERS.load(std::sync::atomic::Ordering::Acquire)
+}
+
+struct LiveEventBatcher;
+
+impl LiveEventBatcher {
+    fn new() -> Self {
+        LIVE_EVENT_BATCHERS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for LiveEventBatcher {
+    fn drop(&mut self) {
+        LIVE_EVENT_BATCHERS.fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
+    }
 }
 
 #[cfg(test)]
@@ -715,6 +785,14 @@ pub fn native_stream_handles_snapshot() -> metrics::NativeStreamHandlesSnapshot 
         uni_send_handles_live: uni_send as u32,
         uni_recv_handles_live: uni_recv as u32,
     }
+}
+
+/// Event batcher tasks still running, server and client alike: each server
+/// holds two, and each connect with a log callback one until its session
+/// ends. Diagnostic only.
+#[napi]
+pub fn native_event_batchers_live() -> u32 {
+    live_event_batchers() as u32
 }
 
 /// Which delivery path payloads actually took this process: `"arraybuffer"`
@@ -1714,6 +1792,7 @@ pub(crate) fn spawn_wtransport_server(
                                                                     capacity_notify: crate::client_stream::StreamBudget::new_notify(),
                                                                     direction: crate::client_stream::BudgetDirection::Receive,
                                                                     backpressure_timeout_ms: lim_create_bi.backpressure_timeout_ms,
+                                                                    client_log: None,
                                                                 };
                                                                 // Deferred like accepted streams: no bridge task, channel,
                                                                 // or scratch buffer until JS first reads or writes.
@@ -1778,6 +1857,7 @@ pub(crate) fn spawn_wtransport_server(
                                                                         capacity_notify: crate::client_stream::StreamBudget::new_notify(),
                                                                         direction: crate::client_stream::BudgetDirection::Receive,
                                                                         backpressure_timeout_ms: lim_create_uni.backpressure_timeout_ms,
+                                                                        client_log: None,
                                                                     };
                                                                     let mut guard = guard;
                                                                     let slot_watch = guard.abandoned_watch();

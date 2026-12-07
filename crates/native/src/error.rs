@@ -39,22 +39,7 @@ impl WtCode {
     }
 
     fn parse(message: &str) -> Option<Self> {
-        const CODES: [WtCode; 13] = [
-            WtCode::EInvalidArgument,
-            WtCode::EUnsupportedArgument,
-            WtCode::ETls,
-            WtCode::EHandshakeTimeout,
-            WtCode::ESessionClosed,
-            WtCode::ESessionIdleTimeout,
-            WtCode::EStreamReset,
-            WtCode::EStopSending,
-            WtCode::EQueueFull,
-            WtCode::EBackpressureTimeout,
-            WtCode::ELimitExceeded,
-            WtCode::ERateLimited,
-            WtCode::EInternal,
-        ];
-        for code in CODES {
+        for code in Self::ALL {
             let marker = code.as_str();
             if message == marker {
                 return Some(code);
@@ -67,6 +52,47 @@ impl WtCode {
         }
         None
     }
+
+    const ALL: [WtCode; 13] = [
+        WtCode::EInvalidArgument,
+        WtCode::EUnsupportedArgument,
+        WtCode::ETls,
+        WtCode::EHandshakeTimeout,
+        WtCode::ESessionClosed,
+        WtCode::ESessionIdleTimeout,
+        WtCode::EStreamReset,
+        WtCode::EStopSending,
+        WtCode::EQueueFull,
+        WtCode::EBackpressureTimeout,
+        WtCode::ELimitExceeded,
+        WtCode::ERateLimited,
+        WtCode::EInternal,
+    ];
+
+    fn is_wrapper(self) -> bool {
+        matches!(self, Self::ESessionClosed | Self::EInternal)
+    }
+}
+
+/// The code the TypeScript layer assigns a mapped message
+/// (`extractMessageErrorCode`): the leading code, unless that is a wrapper
+/// (`E_SESSION_CLOSED`, `E_INTERNAL`) around a more specific code later in
+/// the message, as in `E_SESSION_CLOSED: connection closed by peer:
+/// E_LIMIT_EXCEEDED (code 3992)`.
+pub(crate) fn caller_visible_code(message: &str) -> &'static str {
+    let tokens: Vec<WtCode> = message
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter_map(|token| WtCode::ALL.into_iter().find(|c| c.as_str() == token))
+        .collect();
+    let causal = tokens.iter().rev().copied().find(|c| !c.is_wrapper());
+    let code = match WtCode::parse(message) {
+        Some(start) if start.is_wrapper() => causal.unwrap_or(start),
+        Some(start) => start,
+        None => causal
+            .or_else(|| tokens.first().copied())
+            .unwrap_or(WtCode::EInternal),
+    };
+    code.as_str()
 }
 
 #[derive(Debug, Clone)]
@@ -242,6 +268,34 @@ mod tests {
         let detail = &msg[msg.find(": ").expect("code prefix") + 2..];
         assert!(WtCode::parse(detail).is_none(), "nested code in {msg}");
         assert!(msg.matches("codeless").count() <= 1, "{msg}");
+    }
+
+    #[test]
+    fn the_caller_visible_code_looks_through_a_wrapper_to_its_cause() {
+        assert_eq!(
+            caller_visible_code(
+                "E_SESSION_CLOSED: connection closed by peer: E_LIMIT_EXCEEDED (code 3992)"
+            ),
+            "E_LIMIT_EXCEEDED"
+        );
+        assert_eq!(
+            caller_visible_code("E_TLS: TLS handshake failed: E_SESSION_CLOSED"),
+            "E_TLS"
+        );
+        assert_eq!(
+            caller_visible_code("E_SESSION_CLOSED: connection closed by peer"),
+            "E_SESSION_CLOSED"
+        );
+        assert_eq!(
+            caller_visible_code("E_HANDSHAKE_TIMEOUT"),
+            "E_HANDSHAKE_TIMEOUT"
+        );
+        assert_eq!(
+            caller_visible_code("socket gone, E_RATE_LIMITED"),
+            "E_RATE_LIMITED"
+        );
+        assert_eq!(caller_visible_code("E_NOT_A_CODE: x"), "E_INTERNAL");
+        assert_eq!(caller_visible_code(""), "E_INTERNAL");
     }
 
     #[test]

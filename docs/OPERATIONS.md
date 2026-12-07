@@ -379,6 +379,16 @@ startup on them.
 - **Debug mode:** set `createServer({ debug: true, ... })` to turn native redaction off:
   full messages plus `sessionId`, `peerIp` and `peerPort` in log events. Use only in
   trusted environments.
+- **Client logs:** `connect(url, { log })` reports, at most once per session each,
+  a failed connect with its `E_*` code, a session the server refused or that idled
+  out, a local stream-cap refusal, a backpressure timeout and the first abandoned
+  stream (the full list is in docs/SPEC.md, "Client log events"). By default the
+  text is static plus the code; `connect(url, { log, debug: true })` adds the
+  connect error chain, the server's `host:port`, and `sessionId`, `peerIp` and
+  `peerPort` on session events. Unlike the server, whose redacted events read
+  `native warning (redacted)`, a redacted client event keeps its static text and
+  code, because neither names anything about the peer. Without `log` the client
+  runs no log task at all.
 
 ## Tuning guide
 
@@ -432,7 +442,8 @@ deadline. Enough of them make new streams on that session fail with
 `streamsAbandoned` on the session's `metricsSnapshot()`, for server and client
 sessions alike. A server also sums its sessions in its own `streamsAbandoned`
 (`webtransport_streams_abandoned_total`) and writes one `warn` log line for the
-first; a client session has only the counter. The count should stay at zero;
+first; a client session writes the same line to its `connect()` `log` callback,
+once per session, when it has one. The count should stay at zero;
 anything above it is a stream leak in the application.
 
 Server streams in W3C form are the exception: the incoming streams of a root

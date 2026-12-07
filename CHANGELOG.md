@@ -530,6 +530,20 @@ tests on that branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **Native client log events.** `connect(url, { log })` used to receive only
+  the TypeScript `tls.insecureSkipVerify` warning: the native client emitted
+  nothing. It now reports a failed connect with the code the promise rejects
+  with, a session the server refused or that idled out, a local stream-cap
+  refusal, a native backpressure timeout and the first stream released by
+  garbage collection, each at most once per session, through a bounded
+  per-connect channel that is released when the connect fails or the session
+  ends (no channel at all without `log`). The new `ClientOptions.debug` adds
+  the connect error chain, the server's `host:port` and the session's
+  `sessionId`/`peerIp`/`peerPort`; by default events carry static text and an
+  `E_*` code only. A throwing `log` callback, including on the
+  `insecureSkipVerify` warning, no longer rejects `connect()`, and a `log` that
+  is not a function is `E_INVALID_ARGUMENT`. `docs/SPEC.md`, "Client log
+  events".
 - **Native `rateLimits` names on `/wasm`.** The wasm `rateLimits` accept
   `streamsPerSec`, `streamsBurst`, `datagramsPerSec` and `datagramsBurst`, the
   native (canonical) names, as aliases of `streamOpensPerSec`,
