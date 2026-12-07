@@ -14,6 +14,7 @@ import {
 	wasmTlsRefusalCode,
 } from "./backend-wasm.js";
 import { toUint8Array } from "./buffer-source.js";
+import { validateCloseInfo } from "./close-info.js";
 export type { TicketStoreHost };
 export { MemoryTicketStoreHost };
 export {
@@ -1094,6 +1095,7 @@ export class WasmSession {
 	 * sessions on it.
 	 */
 	close(info?: WtCloseInfo): void {
+		validateCloseInfo(info);
 		if (this.isClosed || this.closeRequested) return;
 		this.closeRequested = true;
 		// A local close starts the closing phase, which is what `draining`

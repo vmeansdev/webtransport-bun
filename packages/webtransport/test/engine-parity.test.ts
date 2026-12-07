@@ -1,0 +1,280 @@
+/**
+ * Engine conformance: every case runs through `/portable` `createServer` (and
+ * each engine's W3C client facade where it needs a client) on BOTH engines and
+ * asserts the two normalised results are equal. A case never hard-codes what
+ * the right answer is unless it sets `expected`; the point is that native and
+ * wasm cannot drift apart again without this file going red.
+ *
+ * Adding a case: push `{ name, run }` onto `cases`, where `run(engine)` returns
+ * a plain value. Wrap calls that may throw in `outcome()` so an error becomes
+ * `{ error: { code, message } }` instead of failing the run.
+ */
+import { afterAll, describe, expect, test } from "bun:test";
+import { connectWasm, WasmWebTransport } from "../src/backend.js";
+import { WebTransport } from "../src/index.js";
+import {
+	createServer,
+	type PortableCreateServerOptions,
+	type PortableServer,
+	type PortableServerSession,
+} from "../src/portable.js";
+import { InMemoryRelay } from "../src/wasm-relay.js";
+import { generateLocalhostCert } from "./helpers/certs.js";
+import { sleep, withTimeout } from "./helpers/harness.js";
+import { nextPort } from "./helpers/network.js";
+import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
+
+type Engine = "native" | "wasm";
+
+type ClientTransport = WebTransport | WasmWebTransport;
+
+type Rig = {
+	engine: Engine;
+	server: PortableServer;
+	/** The next session the server accepted, bounded. */
+	session(): Promise<PortableServerSession>;
+	/** Open a W3C client facade to this rig's server and await `ready`. */
+	open(): Promise<ClientTransport>;
+	close(): Promise<void>;
+};
+
+type ServerOptions = Partial<
+	Omit<PortableCreateServerOptions, "backend" | "onSession" | "tls">
+>;
+
+type ParityCase = {
+	name: string;
+	run(engine: Engine): Promise<unknown>;
+	/** Optionally pin the shared answer too, not only equality. */
+	expected?: unknown;
+};
+
+const WAIT_MS = 5000;
+
+const cert = generateLocalhostCert();
+if (!cert) throw new Error("failed to generate the native test certificate");
+afterAll(() => cert.cleanup());
+const nativeTls = { certPem: cert.certPem, keyPem: cert.keyPem };
+
+const wasmModule = wasmAvailable ? await loadWasmModule() : null;
+
+async function startRig(
+	engine: Engine,
+	opts: ServerOptions = {},
+): Promise<Rig> {
+	const accepted: PortableServerSession[] = [];
+	const waiters: ((s: PortableServerSession) => void)[] = [];
+	const onSession = (s: PortableServerSession) => {
+		const waiter = waiters.shift();
+		if (waiter) waiter(s);
+		else accepted.push(s);
+	};
+	const session = () => {
+		const ready = accepted.shift();
+		const next = ready
+			? Promise.resolve(ready)
+			: new Promise<PortableServerSession>((r) => waiters.push(r));
+		return withTimeout(next, WAIT_MS, `${engine} server session`);
+	};
+	const clients: { close(): void }[] = [];
+
+	if (engine === "native") {
+		const port = nextPort(31000, 2000);
+		const server = await createServer({
+			host: "127.0.0.1",
+			port,
+			...opts,
+			backend: "native",
+			tls: nativeTls,
+			onSession,
+		});
+		return {
+			engine,
+			server,
+			session,
+			async open() {
+				const wt = new WebTransport(
+					`https://127.0.0.1:${server.address.port}`,
+					{
+						tls: { insecureSkipVerify: true },
+					},
+				);
+				clients.push(wt);
+				await withTimeout(wt.ready, WAIT_MS, "native client ready");
+				return wt;
+			},
+			async close() {
+				for (const c of clients) c.close();
+				await withTimeout(server.close(), WAIT_MS, "native server close");
+			},
+		};
+	}
+
+	if (!wasmModule) throw new Error("wasm pkg unavailable");
+	const relay = new InMemoryRelay();
+	const serverAddr = { address: "127.0.0.1", port: nextPort(33000, 2000) };
+	const server = await createServer({
+		host: serverAddr.address,
+		port: serverAddr.port,
+		...opts,
+		backend: "wasm",
+		tls: { allowSelfSigned: true },
+		wasmModule,
+		wasmBind: async () => relay.endpoint(serverAddr),
+		onSession,
+	});
+	return {
+		engine,
+		server,
+		session,
+		async open() {
+			const clientAddr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
+			const { session: wasmSession, manager } = await withTimeout(
+				connectWasm(
+					wasmModule,
+					relay.endpoint(clientAddr),
+					"localhost",
+					`${clientAddr.address}:${clientAddr.port}`,
+					`${serverAddr.address}:${serverAddr.port}`,
+					{ certHashBase64: server.certHashBase64 },
+				),
+				WAIT_MS,
+				"wasm client connect",
+			);
+			clients.push(manager);
+			return new WasmWebTransport(wasmSession);
+		},
+		async close() {
+			for (const c of clients) c.close();
+			await withTimeout(server.close(), WAIT_MS, "wasm server close");
+		},
+	};
+}
+
+async function withRig<T>(
+	engine: Engine,
+	opts: ServerOptions,
+	fn: (rig: Rig) => Promise<T>,
+): Promise<T> {
+	const rig = await startRig(engine, opts);
+	try {
+		return await fn(rig);
+	} finally {
+		await rig.close();
+	}
+}
+
+type Outcome =
+	| { ok: unknown }
+	| { error: { code: string | null; message: string } };
+
+function describeError(error: unknown): {
+	code: string | null;
+	message: string;
+} {
+	if (error instanceof Error) {
+		const code = (error as { code?: unknown }).code;
+		return {
+			code: typeof code === "string" ? code : null,
+			message: error.message,
+		};
+	}
+	return { code: null, message: String(error) };
+}
+
+/** Run `fn` and fold a sync throw or a rejection into the result. */
+async function outcome(fn: () => unknown): Promise<Outcome> {
+	try {
+		const value = await fn();
+		return { ok: value === undefined ? "undefined" : value };
+	} catch (error) {
+		return { error: describeError(error) };
+	}
+}
+
+/** `"settled"` if `promise` settles within `ms`, else `"pending"`. */
+async function settledWithin(promise: Promise<unknown>, ms: number) {
+	const settled = promise.then(
+		() => "settled" as const,
+		() => "settled" as const,
+	);
+	return Promise.race([settled, sleep(ms).then(() => "pending" as const)]);
+}
+
+const BAD_CLOSE_VALUES: [string, unknown][] = [
+	["string code", "7"],
+	["negative code", -1],
+	["fractional code", 1.5],
+	["NaN code", Number.NaN],
+	["code above u32", 2 ** 32 + 5],
+];
+const BAD_REASONS: [string, unknown][] = [
+	["3000-char reason", "x".repeat(3000)],
+	["non-string reason", 5],
+];
+
+const cases: ParityCase[] = [
+	{
+		name: "server session close(closeInfo) refuses malformed arguments",
+		async run(engine) {
+			return withRig(engine, {}, async (rig) => {
+				const client = await rig.open();
+				const session = await rig.session();
+				const results: Record<string, Outcome> = {};
+				for (const [label, code] of BAD_CLOSE_VALUES) {
+					results[label] = await outcome(() =>
+						session.close({ code } as { code: number }),
+					);
+				}
+				for (const [label, reason] of BAD_REASONS) {
+					results[label] = await outcome(() =>
+						session.close({ reason } as { reason: string }),
+					);
+				}
+				results["not an object"] = await outcome(() =>
+					session.close("bye" as unknown as { code: number }),
+				);
+				const stillOpen = await settledWithin(session.closed, 100);
+				session.close({ code: 42, reason: "bye" });
+				const closed = await withTimeout(session.closed, WAIT_MS, "closed");
+				client.close();
+				return { results, stillOpen, closed };
+			});
+		},
+	},
+	{
+		name: "client W3C close(closeInfo) refuses malformed arguments",
+		async run(engine) {
+			return withRig(engine, {}, async (rig) => {
+				const client = await rig.open();
+				await rig.session();
+				const results: Record<string, Outcome> = {};
+				for (const [label, closeCode] of BAD_CLOSE_VALUES) {
+					results[label] = await outcome(() =>
+						client.close({ closeCode } as { closeCode: number }),
+					);
+				}
+				for (const [label, reason] of BAD_REASONS) {
+					results[label] = await outcome(() =>
+						client.close({ reason } as { reason: string }),
+					);
+				}
+				const stillOpen = await settledWithin(client.closed, 100);
+				client.close({ closeCode: 7, reason: "done" });
+				const closed = await withTimeout(client.closed, WAIT_MS, "closed");
+				return { results, stillOpen, closed };
+			});
+		},
+	},
+];
+
+describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
+	for (const c of cases) {
+		test(c.name, async () => {
+			const native = await c.run("native");
+			const wasm = await c.run("wasm");
+			expect(wasm).toStrictEqual(native);
+			if ("expected" in c) expect(native).toStrictEqual(c.expected);
+		}, 30_000);
+	}
+});

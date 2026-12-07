@@ -174,6 +174,7 @@ export type { ErrorCode, ExperimentalSinkErrorCode } from "./types.js";
 
 import { normalizeBindHost } from "./bind-host.js";
 import { toUint8Array } from "./buffer-source.js";
+import { normalizeCloseInfo, validateCloseInfo } from "./close-info.js";
 import {
 	DATAGRAM_BATCH_MAX,
 	type NativeDatagramBatchResult,
@@ -1197,68 +1198,6 @@ const CLIENT_TLS_OPTION_KEYS = optionKeys<NonNullable<ClientOptions["tls"]>>()([
 // ---------------------------------------------------------------------------
 
 export type { CloseInfo } from "./types.js";
-
-const MAX_CLOSE_CODE = 0xffff_ffff;
-const MAX_CLOSE_REASON_BYTES = 1024;
-const closeReasonEncoder = new TextEncoder();
-
-/**
- * Reject a malformed `close()` argument before any session state changes.
- * Native reads `code` as a u32 and cuts `reason` at 1024 UTF-8 bytes, so
- * out-of-range values would otherwise wrap or be silently truncated while the
- * local `closed` reports the original. `closeCode` is the W3C facade's name
- * for `code`.
- */
-function validateCloseInfo(
-	info: unknown,
-	strictW3CErrors?: boolean,
-	codeField = "code",
-): void {
-	if (info === undefined || info === null) return;
-	const fail = (msg: string): never => {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			`E_INVALID_ARGUMENT: ${msg}`,
-			strictW3CErrors,
-		);
-	};
-	if (typeof info !== "object") fail("close info must be an object");
-	const record = info as Record<string, unknown>;
-	const code = record[codeField];
-	if (code !== undefined) {
-		if (
-			typeof code !== "number" ||
-			!Number.isInteger(code) ||
-			code < 0 ||
-			code > MAX_CLOSE_CODE
-		)
-			fail(
-				`${codeField} must be an integer in 0..${MAX_CLOSE_CODE}, got ${String(code)}`,
-			);
-	}
-	const reason = record.reason;
-	if (reason !== undefined) {
-		if (typeof reason !== "string") fail("reason must be a string");
-		// A UTF-16 length of up to 1024 can never exceed 1024 * 3 bytes; only
-		// encode when the cheap bound cannot decide.
-		if (
-			(reason as string).length * 3 > MAX_CLOSE_REASON_BYTES &&
-			closeReasonEncoder.encode(reason as string).length >
-				MAX_CLOSE_REASON_BYTES
-		)
-			fail(`reason must be at most ${MAX_CLOSE_REASON_BYTES} UTF-8 bytes`);
-	}
-}
-
-function normalizeCloseInfo(
-	info: CloseInfo | undefined,
-	fallback?: CloseInfo,
-): { code: number; reason: string } {
-	return {
-		code: info?.code ?? fallback?.code ?? 0,
-		reason: info?.reason ?? fallback?.reason ?? "",
-	};
-}
 
 export type WebTransportBidirectionalStream = {
 	readable: ReadableStream<Uint8Array>;

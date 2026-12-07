@@ -86,6 +86,15 @@ what was on the release-candidate branch and is deliberately not public in
 - **`LogEvent.data` is removed.** The type declared an optional `data` record
   that no log event ever carried. Code that read `event.data` always got
   `undefined`; delete the read.
+- **WASM `close()` validates its argument as native does.** Up to
+  1.0.0-rc.5 `WasmSession.close`, `WasmServerSession.close`, the `/portable`
+  wasm session and `WasmWebTransport.close` accepted any value (`"7"`, `-1`,
+  `1.5`, `NaN`, `2^32 + 5`, a 3000-character reason) and closed the session,
+  reporting the raw value on the local `closed` while the peer saw a coerced
+  one. They now throw `E_INVALID_ARGUMENT` with native's message before any
+  state changes and leave the session open; both engines share one validator.
+  To restore the old behavior, pass an integer code in `0..2^32-1` and a
+  reason of at most 1024 UTF-8 bytes.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape

@@ -9,6 +9,7 @@ import type {
 	WasmStream,
 } from "./backend.js";
 import { toUint8Array } from "./buffer-source.js";
+import { validateCloseInfo } from "./close-info.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_INVALID_ARGUMENT,
@@ -828,6 +829,7 @@ export class WasmWebTransport {
 	}
 
 	close(info?: WebTransportCloseInfo): void {
+		validateCloseInfo(info, this.#strictW3CErrors, "closeCode");
 		this.resolveDraining();
 		this.session.close({ code: info?.closeCode, reason: info?.reason });
 	}
