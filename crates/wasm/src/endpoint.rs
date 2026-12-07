@@ -635,6 +635,10 @@ fn required_slots_for_in_stream(kind: Option<u64>, is_bidi: bool, has_handle: bo
     }
 }
 
+/// Close code reported for a QUIC idle timeout, with the bare reason
+/// `E_SESSION_IDLE_TIMEOUT`: the same pair the native engine reports.
+const IDLE_TIMEOUT_CLOSE_CODE: u32 = 3990;
+
 /// Map a quinn connection-loss reason to an optional last-error + close code.
 /// `None` means the Closed event was already emitted by a local close.
 fn connection_lost_signal(reason: &quinn_proto::ConnectionError) -> Option<(Option<String>, u32)> {
@@ -645,8 +649,8 @@ fn connection_lost_signal(reason: &quinn_proto::ConnectionError) -> Option<(Opti
             Some((None, code))
         }
         quinn_proto::ConnectionError::TimedOut => Some((
-            Some("E_SESSION_IDLE_TIMEOUT: connection idle timeout".to_string()),
-            0,
+            Some("E_SESSION_IDLE_TIMEOUT".to_string()),
+            IDLE_TIMEOUT_CLOSE_CODE,
         )),
         // A rejected certificate arrives as a QUIC CRYPTO_ERROR carrying the
         // TLS alert. Without this it is indistinguishable from any other
@@ -2245,8 +2249,8 @@ impl WtEndpoint {
             self.paused.remove(&handle);
         }
         self.read_streams(h, now);
-        // Surface the peer's application close code; transport-level losses
-        // (idle timeout, protocol error) report 0. A locally initiated close
+        // Surface the peer's application close code; an idle timeout reports
+        // 3990 and other transport-level losses 0. A locally initiated close
         // already emitted its Closed event in `close_conn`, so don't emit a
         // second one.
         if let Some((error, code)) = connection_lost_signal(&reason) {

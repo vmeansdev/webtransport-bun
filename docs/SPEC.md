@@ -705,7 +705,7 @@ export type SessionMetricsSnapshot = {
 - Node stream backpressure:
 * writing beyond buffer returns `false`, then `'drain'` fires when writable resumes.
 - `close(info)` on a server session, a client session and the `WebTransport` facade, on both engines (`WasmSession`, `WasmServerSession` and `WasmWebTransport` included), validates its argument before changing any state: `code` (facade: `closeCode`) must be an integer in `0..4294967295` and `reason` a string of at most 1024 UTF-8 bytes. Anything else throws `E_INVALID_ARGUMENT` synchronously and leaves the session open. A missing, `undefined` or empty `info` means code `0` and an empty reason; a repeated valid `close()` stays a no-op. `closed` always resolves with a number `code` and a string `reason`, `""` when no reason was given or the peer sent none, on both engines. The session is marked closed only once the native close has been issued, so a native failure cannot leave it closed in JS but alive on the wire.
-- Idle timeout: a session with no activity (configurable definition) must close with `E_SESSION_IDLE_TIMEOUT` / close info.
+- Idle timeout: a session with no activity (configurable definition) must close with `E_SESSION_IDLE_TIMEOUT` / close info. On both engines `closed` resolves with code `3990` and the bare reason `E_SESSION_IDLE_TIMEOUT` (the facade: `closeCode: 3990`), on the server and the client side.
 - Server shutdown: sessions the server ends during `server.close()` close with code `3993` / reason `E_SERVER_CLOSING`. See "Server shutdown close semantics" below.
 - Limits and rate limits must be enforced before allocating unbounded buffers.
 

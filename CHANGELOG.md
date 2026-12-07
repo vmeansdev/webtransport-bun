@@ -127,6 +127,13 @@ what was on the release-candidate branch and is deliberately not public in
   when no reason was given locally or by the peer, and with an undefined
   `code` if none was known; native reports `""` and `0`. Wasm now does the
   same. Code that tested `reason === undefined` should test `reason === ""`.
+- **Wasm reports an idle timeout as code `3990`, reason `E_SESSION_IDLE_TIMEOUT`.**
+  Up to 1.0.0-rc.5 a wasm session idling out resolved `closed` with code `0`
+  and reason `E_SESSION_IDLE_TIMEOUT: connection idle timeout`; native reports
+  `3990` and the bare constant, which `docs/SPEC.md` tells callers to compare
+  against. Wasm now reports the same pair, and its open streams no longer see
+  the close code as a reset code. Code that matched the old reason with
+  `startsWith("E_SESSION_IDLE_TIMEOUT")` keeps working.
 - **The wasm `createServer` accepts IP literals only for `host`.** Up to
   1.0.0-rc.5 the `/wasm` `createServer` (and `createIwaServer` and the
   `/portable` wasm backend) handed any `host` string to the UDP bind, and a

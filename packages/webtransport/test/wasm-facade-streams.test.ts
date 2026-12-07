@@ -716,8 +716,8 @@ describe("wasm facade datagram readable cancel", () => {
 		]);
 		await Bun.sleep(1);
 		scripted.resolveClosed({
-			code: 0,
-			reason: "E_SESSION_IDLE_TIMEOUT: connection idle timeout",
+			code: 3990,
+			reason: "E_SESSION_IDLE_TIMEOUT",
 		});
 		for (const outcome of await pending) {
 			expect(outcome.status).toBe("rejected");
@@ -743,8 +743,8 @@ describe("wasm facade datagram readable cancel", () => {
 		const pending = readWithTimeout(uni, READ_TIMEOUT_MS, "strict idle read");
 		await Bun.sleep(1);
 		scripted.resolveClosed({
-			code: 0,
-			reason: "E_SESSION_IDLE_TIMEOUT: connection idle timeout",
+			code: 3990,
+			reason: "E_SESSION_IDLE_TIMEOUT",
 		});
 		let thrown: unknown;
 		try {

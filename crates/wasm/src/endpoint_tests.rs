@@ -2826,10 +2826,7 @@ fn connection_lost_signal_covers_local_app_timeout_and_other() {
 
     assert_eq!(
         connection_lost_signal(&quinn_proto::ConnectionError::TimedOut),
-        Some((
-            Some("E_SESSION_IDLE_TIMEOUT: connection idle timeout".to_string()),
-            0
-        ))
+        Some((Some("E_SESSION_IDLE_TIMEOUT".to_string()), 3990))
     );
     assert_eq!(
         connection_lost_signal(&quinn_proto::ConnectionError::Reset),
@@ -3773,15 +3770,15 @@ fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
     endpoint.on_connection_lost(h, quinn_proto::ConnectionError::TimedOut, Instant::now());
     assert_eq!(
         endpoint.take_last_error().as_deref(),
-        Some("E_SESSION_IDLE_TIMEOUT: connection idle timeout")
+        Some("E_SESSION_IDLE_TIMEOUT")
     );
     assert!(endpoint.events.iter().any(|e| matches!(
         e,
         WtEvent::ConnectionClosed {
             conn: 3,
-            code: 0,
-            ..
-        }
+            code: 3990,
+            detail,
+        } if detail == "E_SESSION_IDLE_TIMEOUT"
     )));
     assert!(endpoint.handle_to_id.is_empty());
 

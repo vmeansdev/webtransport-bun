@@ -1425,10 +1425,15 @@ export class WasmTransportManager {
 					this.sessions.delete(sessionKey(s.conn, s.sessionId));
 				}
 				this._releaseConnectionHostReservations(conn);
+				// Only an application close carries a code meant for the
+				// streams. A transport loss arrives with a diagnostic detail, and
+				// its code (3990 for an idle timeout) is a session close code,
+				// never a stream error code.
+				const streamCode = detail ? 0 : code;
 				for (const [handle, ws] of this.streams) {
 					if (ws.conn === conn) {
 						try {
-							ws._closeFromConnection(code);
+							ws._closeFromConnection(streamCode);
 						} catch (err) {
 							this.onCallbackError?.(err);
 						}

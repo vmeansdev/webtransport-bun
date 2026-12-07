@@ -10,7 +10,11 @@
  * `{ error: { code, message } }` instead of failing the run.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { connectWasm, WasmWebTransport } from "../src/backend.js";
+import {
+	connectWasm,
+	type WasmConnectOptions,
+	WasmWebTransport,
+} from "../src/backend.js";
 import {
 	createServer as createNativeRootServer,
 	WebTransport,
@@ -22,11 +26,11 @@ import {
 	type PortableServerSession,
 } from "../src/portable.js";
 import { createServer as createWasmRootServer } from "../src/wasm-create-server.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { InMemoryRelay, type UdpTransport } from "../src/wasm-relay.js";
 import { nativeToWebTransportLike } from "../src/webtransport-like-native.js";
 import { wasmToWebTransportLike } from "../src/webtransport-like-wasm.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
-import { sleep, withTimeout } from "./helpers/harness.js";
+import { readWithTimeout, sleep, withTimeout } from "./helpers/harness.js";
 import { nextPort } from "./helpers/network.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
@@ -41,6 +45,11 @@ type Rig = {
 	session(): Promise<PortableServerSession>;
 	/** Open a W3C client facade to this rig's server and await `ready`. */
 	open(): Promise<ClientTransport>;
+	/**
+	 * Same as `open`, through a path `cut()` silences in both directions, with
+	 * a 1 s client idle timeout (the effective QUIC idle timeout of both ends).
+	 */
+	openCuttable(): Promise<{ client: ClientTransport; cut(): void }>;
 	close(): Promise<void>;
 };
 
@@ -56,6 +65,40 @@ type ParityCase = {
 };
 
 const WAIT_MS = 5000;
+const IDLE_LIMITS = { idleTimeoutMs: 1000, handshakeTimeoutMs: 500 };
+
+/** A loopback UDP forwarder for one client that drops everything once cut. */
+async function cutProxy(targetPort: number) {
+	let cut = false;
+	let peer: { port: number; address: string } | null = null;
+	const front = await Bun.udpSocket({
+		hostname: "127.0.0.1",
+		port: 0,
+		socket: {
+			data(_socket, data, port, address) {
+				peer = { port, address };
+				if (!cut) back.send(data, targetPort, "127.0.0.1");
+			},
+		},
+	});
+	const back = await Bun.udpSocket({
+		socket: {
+			data(_socket, data) {
+				if (!cut && peer) front.send(data, peer.port, peer.address);
+			},
+		},
+	});
+	return {
+		port: front.port,
+		cut() {
+			cut = true;
+		},
+		close() {
+			front.close();
+			back.close();
+		},
+	};
+}
 
 const cert = generateLocalhostCert();
 if (!cert) throw new Error("failed to generate the native test certificate");
@@ -109,6 +152,17 @@ async function startRig(
 				await withTimeout(wt.ready, WAIT_MS, "native client ready");
 				return wt;
 			},
+			async openCuttable() {
+				const proxy = await cutProxy(server.address.port);
+				clients.push(proxy);
+				const wt = new WebTransport(`https://127.0.0.1:${proxy.port}`, {
+					tls: { insecureSkipVerify: true },
+					limits: IDLE_LIMITS,
+				});
+				clients.push(wt);
+				await withTimeout(wt.ready, WAIT_MS, "native client ready");
+				return { client: wt, cut: proxy.cut };
+			},
 			async close() {
 				for (const c of clients) c.close();
 				await withTimeout(server.close(), WAIT_MS, "native server close");
@@ -129,26 +183,57 @@ async function startRig(
 		wasmBind: async () => relay.endpoint(serverAddr),
 		onSession,
 	});
+	const connect = async (
+		wrap: (transport: UdpTransport) => UdpTransport,
+		limits?: WasmConnectOptions["limits"],
+	) => {
+		const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
+		if (!wasmModule) throw new Error("wasm pkg unavailable");
+		const { session: wasmSession, manager } = await withTimeout(
+			connectWasm(
+				wasmModule,
+				wrap(relay.endpoint(addr)),
+				"localhost",
+				`${addr.address}:${addr.port}`,
+				`${serverAddr.address}:${serverAddr.port}`,
+				{ certHashBase64: server.certHashBase64, limits },
+			),
+			WAIT_MS,
+			"wasm client connect",
+		);
+		clients.push(manager);
+		const client = new WasmWebTransport(wasmSession);
+		await withTimeout(client.ready, WAIT_MS, "wasm client ready");
+		return { client };
+	};
 	return {
 		engine,
 		server,
 		session,
 		async open() {
-			const clientAddr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
-			const { session: wasmSession, manager } = await withTimeout(
-				connectWasm(
-					wasmModule,
-					relay.endpoint(clientAddr),
-					"localhost",
-					`${clientAddr.address}:${clientAddr.port}`,
-					`${serverAddr.address}:${serverAddr.port}`,
-					{ certHashBase64: server.certHashBase64 },
-				),
-				WAIT_MS,
-				"wasm client connect",
+			return (await connect((transport) => transport)).client;
+		},
+		async openCuttable() {
+			let cut = false;
+			const { client } = await connect(
+				(inner) => ({
+					send(data, dest) {
+						if (!cut) inner.send(data, dest);
+					},
+					onPacket(cb) {
+						inner.onPacket((data, source) => {
+							if (!cut) cb(data, source);
+						});
+					},
+				}),
+				IDLE_LIMITS,
 			);
-			clients.push(manager);
-			return new WasmWebTransport(wasmSession);
+			return {
+				client,
+				cut() {
+					cut = true;
+				},
+			};
 		},
 		async close() {
 			for (const c of clients) c.close();
@@ -317,6 +402,43 @@ const LIMIT_RANGES: {
 		base: { handshakeTimeoutMs: 100 },
 	},
 ];
+
+/** Pending `read()` on an incoming-streams readable, settled within the bound. */
+function readOutcome(stream: ReadableStream<unknown>): Promise<Outcome> {
+	const reader = stream.getReader();
+	return outcome(async () => {
+		const { done } = await readWithTimeout(reader, WAIT_MS, "read");
+		return { done };
+	});
+}
+
+/**
+ * Let a session idle out: open through a path that is then cut, so neither
+ * end hears from the other until the 1 s idle timer fires on both.
+ */
+async function idleOut(engine: Engine) {
+	return withRig(engine, {}, async (rig) => {
+		const { client, cut } = await rig.openCuttable();
+		const session = await rig.session();
+		const serverIncoming = readOutcome(session.incomingBidirectionalStreams);
+		const clientIncoming = readOutcome(client.incomingBidirectionalStreams);
+		cut();
+		return {
+			server: {
+				closed: await outcome(() =>
+					withTimeout(session.closed, WAIT_MS, "server closed"),
+				),
+				incoming: await serverIncoming,
+			},
+			client: {
+				closed: await outcome(() =>
+					withTimeout(client.closed, WAIT_MS, "client closed"),
+				),
+				incoming: await clientIncoming,
+			},
+		};
+	});
+}
 
 const cases: ParityCase[] = [
 	{
@@ -523,6 +645,21 @@ const cases: ParityCase[] = [
 			return withRig(engine, { host: undefined }, async (rig) => ({
 				host: rig.server.address.host,
 			}));
+		},
+	},
+	{
+		name: "idle timeout: a client reports 3990 and its incoming streams error",
+		expected: {
+			closed: { ok: { closeCode: 3990, reason: "E_SESSION_IDLE_TIMEOUT" } },
+			incoming: {
+				error: {
+					code: "E_SESSION_IDLE_TIMEOUT",
+					message: "E_SESSION_IDLE_TIMEOUT",
+				},
+			},
+		},
+		async run(engine) {
+			return (await idleOut(engine)).client;
 		},
 	},
 ];

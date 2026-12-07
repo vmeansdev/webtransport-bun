@@ -1960,6 +1960,11 @@ describe("wasm resource governor (Task 6 RED)", () => {
 					throw new Error("timeout pair establishment failed");
 				}),
 			]);
+			const stream = clientSession.createBidirectionalStream();
+			let resetCode = null as number | null;
+			stream.onReset((code) => {
+				resetCode = code;
+			});
 			transport.setDrop(true);
 			const closed = await Promise.race([
 				clientSession.closed,
@@ -1967,7 +1972,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 					throw new Error("idle timeout did not fire");
 				}),
 			]);
-			expect(closed.reason).toContain("E_SESSION_IDLE_TIMEOUT");
+			expect(closed).toEqual({ code: 3990, reason: "E_SESSION_IDLE_TIMEOUT" });
+			// 3990 closes the session; it is not a stream error code.
+			expect(resetCode).toBe(0);
 			clientManager.close();
 			serverManager.close();
 		},

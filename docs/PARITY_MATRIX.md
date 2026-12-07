@@ -131,7 +131,7 @@ the TypeScript signature.
 | `id: string` | Opaque addon session id, unique process-wide | `String(sessionId)`, unique per QUIC connection | **Equal within the contract.** `/portable` promises only a non-empty opaque string identifying the session within its server; do not treat it as a global key across connections |
 | `peer: { ip, port }` | Remote address from the addon | Remote address from the endpoint router | Equal |
 | `ready: Promise<void>` | Settles when the session is usable | Same | Equal |
-| `closed: Promise<{ code?, reason? }>` | Carries the peer's `WT_CLOSE_SESSION` code/reason | Same | Equal — proven on the wire in the shutdown table below |
+| `closed: Promise<{ code?, reason? }>` | Carries the peer's `WT_CLOSE_SESSION` code/reason; an idle timeout resolves `{ code: 3990, reason: "E_SESSION_IDLE_TIMEOUT" }` | Same | Equal — proven on the wire in the shutdown table below; the idle-timeout pair is pinned by `test/engine-parity.test.ts` |
 | `close(info?): void` | Synchronous, fire-and-forget; sends `WT_CLOSE_SESSION`; a malformed `info` throws `E_INVALID_ARGUMENT` and leaves the session open | Same, with the same validator and messages | **Equal, and deliberately synchronous.** Distinct from `PortableServer.close()`, which is async. Pinned by `test/engine-parity.test.ts` |
 | `drain(): void` | Synchronous; sends `WT_DRAIN_SESSION`, session stays usable | Same | Equal |
 | `sendDatagram(data): Promise<void>` | Resolves once queued/sent, rejects on a closed session; a payload longer than `maxDatagramSize` rejects with `E_QUEUE_FULL` (message `E_QUEUE_FULL`) | Same, and wasm also emits a `limit_exceeded` log event for that refusal | Equal. Pinned by `test/engine-parity.test.ts` |
