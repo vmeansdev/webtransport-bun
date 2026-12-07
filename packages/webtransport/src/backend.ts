@@ -264,6 +264,14 @@ function wasmOperationError(
 	});
 }
 
+/** A read or write on a stream whose session has ended. */
+function sessionEndedError(): WebTransportError {
+	return new WebTransportError(
+		E_SESSION_CLOSED,
+		`${E_SESSION_CLOSED}: the stream's session has ended`,
+	);
+}
+
 /** Same code and `E_INVALID_ARGUMENT: <detail>` message shape the native engine uses. */
 function invalidOption(detail: string): WebTransportError {
 	return new WebTransportError(
@@ -551,6 +559,11 @@ export class WasmStream {
 	/** Reset surfaced before a consumer subscribed; replayed by onReset. */
 	private pendingResetCode: number | null = null;
 	private stoppedCb: ((code: number) => void) | null = null;
+	private sessionEndedCb: (() => void) | null = null;
+	/** The session ended under a live recv half before anyone subscribed. */
+	private sessionEndPending = false;
+	/** Set once the session ended: reads and writes fail with E_SESSION_CLOSED. */
+	private sessionEnded = false;
 	private buffered: RetainedStreamPayload[] = [];
 	private bufferedBytes = 0;
 	/** Set when the peer STOP_SENDINGs our send half: writes will fail. */
@@ -603,6 +616,7 @@ export class WasmStream {
 			this.mgr.options.limits.backpressureTimeoutMs,
 		);
 		while (off < data.length) {
+			if (this.sessionEnded) throw sessionEndedError();
 			if (this.stopCode !== null) {
 				throw new WebTransportError(
 					E_STOP_SENDING,
@@ -710,6 +724,17 @@ export class WasmStream {
 		this.stoppedCb = cb;
 		if (this.stopCode !== null) cb(this.stopCode);
 	}
+	/**
+	 * @internal The session ended while the recv half was live: the read side
+	 * fails with E_SESSION_CLOSED. Replayed for a late subscriber, like onReset.
+	 */
+	onSessionEnded(cb: () => void): void {
+		this.sessionEndedCb = cb;
+		if (this.sessionEndPending) {
+			this.sessionEndPending = false;
+			cb();
+		}
+	}
 
 	/** @internal */
 	_pushData(
@@ -790,17 +815,20 @@ export class WasmStream {
 		this._maybeRelease();
 	}
 	/**
-	 * @internal Called when the underlying connection closes. Errors the
-	 * readable ONLY if its recv half was still live (a cleanly-FINed stream is
-	 * already settled and must not get a spurious reset), then releases.
+	 * @internal Called when the stream's session (or its connection) ends.
+	 * Ends a still-live recv half with E_SESSION_CLOSED, as native does (a
+	 * cleanly-FINed stream is already settled), makes later writes fail the
+	 * same way, then releases.
 	 */
-	_closeFromConnection(code: number): void {
+	_closeFromConnection(): void {
 		this._dropRetained();
+		this.sessionEnded = true;
 		if (!this.recvDone) {
 			this.recvDone = true;
 			// Same parking rule as _pushReset: a consumer subscribing after the
-			// connection died must still observe the failure.
-			this._surfaceReset(code);
+			// session ended must still observe the failure.
+			if (this.sessionEndedCb) this.sessionEndedCb();
+			else this.sessionEndPending = true;
 		}
 		this.sendDone = true;
 		this.mgr._releaseStream(this.handle);
@@ -1425,15 +1453,10 @@ export class WasmTransportManager {
 					this.sessions.delete(sessionKey(s.conn, s.sessionId));
 				}
 				this._releaseConnectionHostReservations(conn);
-				// Only an application close carries a code meant for the
-				// streams. A transport loss arrives with a diagnostic detail, and
-				// its code (3990 for an idle timeout) is a session close code,
-				// never a stream error code.
-				const streamCode = detail ? 0 : code;
 				for (const [handle, ws] of this.streams) {
 					if (ws.conn === conn) {
 						try {
-							ws._closeFromConnection(streamCode);
+							ws._closeFromConnection();
 						} catch (err) {
 							this.onCallbackError?.(err);
 						}
@@ -1482,7 +1505,7 @@ export class WasmTransportManager {
 					const ws = this.streams.get(handle);
 					if (ws) {
 						try {
-							ws._closeFromConnection(code);
+							ws._closeFromConnection();
 						} catch (err) {
 							this.onCallbackError?.(err);
 						}

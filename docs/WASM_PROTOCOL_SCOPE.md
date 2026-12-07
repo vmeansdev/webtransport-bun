@@ -43,6 +43,17 @@ These are **1.0 requirements**, not permanent product omissions. Treat
     session (`endpoint_tests.rs::drain_capsule_notifies_the_peer_without_closing_the_session`).
   - `WT_BUFFERED_STREAM_REJECTED` for streams that never associate with a
     session (`endpoint_tests.rs::unassociated_wt_stream_is_rejected_with_buffered_stream_rejected`).
+    A stream refused over a limit (`maxStreamsPerSession*`, `maxStreamsGlobal`,
+    the stream-open rate) is stopped and reset with WT application code 0
+    instead, the code the native server sends, so either client reads
+    `E_STOP_SENDING` / `E_STREAM_RESET` with `streamErrorCode: 0`
+    (`endpoint_tests.rs::session_end_streams::an_over_cap_peer_stream_is_refused_with_application_code_0`).
+  - `WT_SESSION_GONE` is written raw on every stream of an ended session and,
+    inbound, is not a stream error: the stream is retired without a reset or
+    stop event and the session-close sweep reports it as `E_SESSION_CLOSED`,
+    as native reads it. Any other inbound code outside the application range
+    passes through clamped to u32, as on native
+    (`endpoint_tests.rs::session_end_streams`).
 - WebTransport application error codes are mapped onto the reserved QUIC range
   and back per draft §4.4 (`wt_error.rs`), for QUIC **stream** codes only — the
   close capsule carries the raw 32-bit code. Proven against real Chromium in

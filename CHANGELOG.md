@@ -152,6 +152,16 @@ what was on the release-candidate branch and is deliberately not public in
   rejects with `E_LIMIT_EXCEEDED`. An over-cap peer now costs the wasm server a
   TLS handshake (`docs/OPERATIONS.md`, "Admission control"). Retry logic keyed
   on `E_SESSION_CLOSED` should key on `E_LIMIT_EXCEEDED`.
+- **Wasm streams fail with `E_SESSION_CLOSED` when their session ends, and an
+  over-cap wasm stream is refused with code 0.** Up to 1.0.0-rc.5 a read or
+  write on a wasm stream whose session closed (locally or by the peer) failed
+  with `E_STREAM_RESET` / `E_STOP_SENDING` and `streamErrorCode: 386759528`
+  (`WT_SESSION_GONE`) or `E_STREAM_RESET: unknown stream`; native reports
+  `E_SESSION_CLOSED`, and wasm now does too. A wasm server refused a peer
+  stream over `maxStreamsPerSession*` with the raw
+  `WT_BUFFERED_STREAM_REJECTED` code, which clients read as
+  `streamErrorCode: 966049156`; it now sends application code 0, as the native
+  server does. Code that matched either number should match the error code.
 - **The wasm `createServer` accepts IP literals only for `host`.** Up to
   1.0.0-rc.5 the `/wasm` `createServer` (and `createIwaServer` and the
   `/portable` wasm backend) handed any `host` string to the UDP bind, and a

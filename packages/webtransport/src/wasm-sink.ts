@@ -43,6 +43,8 @@ export interface WasmSinkStream {
 		options?: { retainReservation?: boolean },
 	): void;
 	onReset(cb: (code: number) => void): void;
+	/** The stream's session ended under a live recv half. */
+	onSessionEnded(cb: () => void): void;
 	pause(): void;
 	resume(): void;
 	stop(code: number): void;
@@ -269,6 +271,9 @@ export function openWasmReadSink(
 	);
 	stream.onReset((code) => {
 		finish(REC_RESET, "", code >>> 0, "reset", false);
+	});
+	stream.onSessionEnded(() => {
+		finish(REC_ERROR, "E_SESSION_CLOSED", 0, "error", false);
 	});
 	if (backlog.length > 0) void drain();
 

@@ -210,6 +210,7 @@ class StubStream implements WasmSinkStream {
 	stopped: number | null = null;
 	onData(): void {}
 	onReset(): void {}
+	onSessionEnded(): void {}
 	pause(): void {}
 	resume(): void {}
 	stop(code: number): void {

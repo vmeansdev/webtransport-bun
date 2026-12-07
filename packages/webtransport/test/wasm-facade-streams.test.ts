@@ -61,6 +61,7 @@ function scriptedStream(bidi = true): ScriptedStream {
 		onReset(cb: typeof onReset) {
 			onReset = cb;
 		},
+		onSessionEnded() {},
 		pause() {
 			calls.push("pause");
 		},

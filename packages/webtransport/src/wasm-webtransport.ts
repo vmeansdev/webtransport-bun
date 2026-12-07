@@ -245,6 +245,18 @@ function streamReadable(
 						// Already closed/errored — a settled stream stays settled.
 					}
 				});
+				stream.onSessionEnded(() => {
+					releasePending();
+					try {
+						controller.error(
+							createW3CMappedError(
+								E_SESSION_CLOSED,
+								`${E_SESSION_CLOSED}: the stream's session has ended`,
+								strictW3CErrors,
+							),
+						);
+					} catch {}
+				});
 			},
 			pull() {
 				if (sinkTaken) {

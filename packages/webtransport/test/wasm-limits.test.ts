@@ -958,14 +958,15 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		expect(resets).toEqual([7]);
 	});
 
-	test("a connection close before onReset subscription is parked, not dropped", () => {
+	test("a session end before subscription is parked as a session end, not a reset", () => {
 		const { manager } = fakeManager({});
 		const stream = new WasmStream(manager, 1, 9, false, true);
-		stream._closeFromConnection(3);
+		stream._closeFromConnection();
 
-		const resets: number[] = [];
-		stream.onReset((code) => resets.push(code));
-		expect(resets).toEqual([3]);
+		const seen: string[] = [];
+		stream.onReset((code) => seen.push(`reset:${code}`));
+		stream.onSessionEnded(() => seen.push("session ended"));
+		expect(seen).toEqual(["session ended"]);
 	});
 
 	test("per-stream overflow resets an already-subscribed reset consumer synchronously", () => {
@@ -1961,10 +1962,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				}),
 			]);
 			const stream = clientSession.createBidirectionalStream();
-			let resetCode = null as number | null;
-			stream.onReset((code) => {
-				resetCode = code;
-			});
+			const seen: string[] = [];
+			stream.onReset((code) => seen.push(`reset:${code}`));
+			stream.onSessionEnded(() => seen.push("session ended"));
 			transport.setDrop(true);
 			const closed = await Promise.race([
 				clientSession.closed,
@@ -1973,8 +1973,8 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				}),
 			]);
 			expect(closed).toEqual({ code: 3990, reason: "E_SESSION_IDLE_TIMEOUT" });
-			// 3990 closes the session; it is not a stream error code.
-			expect(resetCode).toBe(0);
+			// 3990 closes the session; the stream ends with it, not with a reset.
+			expect(seen).toEqual(["session ended"]);
 			clientManager.close();
 			serverManager.close();
 		},

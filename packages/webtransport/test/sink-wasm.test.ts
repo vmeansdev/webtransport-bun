@@ -39,6 +39,7 @@ class MockWasmStream implements WasmSinkStream {
 		  ) => void)
 		| null = null;
 	resetCb: ((code: number) => void) | null = null;
+	sessionEndedCb: (() => void) | null = null;
 	paused = 0;
 	resumed = 0;
 	stopped: number | null = null;
@@ -48,6 +49,9 @@ class MockWasmStream implements WasmSinkStream {
 	}
 	onReset(cb: (code: number) => void): void {
 		this.resetCb = cb;
+	}
+	onSessionEnded(cb: () => void): void {
+		this.sessionEndedCb = cb;
 	}
 	pause(): void {
 		this.paused += 1;
@@ -241,6 +245,18 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		expect(terminal?.type).toBe("reset");
 		expect(terminal?.code).toBe(42);
 		expect(handle.stats().state).toBe("reset");
+	});
+
+	it("maps a session end to an E_SESSION_CLOSED error terminal, as native does", async () => {
+		const stream = new MockWasmStream();
+		const handle = openWasmReadSink(stream, { ringBytes: 65536 });
+		stream.deliver(patterned(9, 10));
+		stream.sessionEndedCb?.();
+		const records = await drainUntilEnded(readerFor(handle));
+		const terminal = records.at(-1);
+		expect(terminal?.type).toBe("error");
+		expect(terminal?.code).toBe("E_SESSION_CLOSED");
+		expect(handle.stats().state).toBe("error");
 	});
 
 	it("close() commits E_SINK_CLOSED and stops the wire", async () => {

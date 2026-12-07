@@ -62,6 +62,8 @@ type ParityCase = {
 	run(engine: Engine): Promise<unknown>;
 	/** Optionally pin the shared answer too, not only equality. */
 	expected?: unknown;
+	/** The engines are known to differ here; names the phase that fixes it. */
+	knownDivergence?: string;
 };
 
 const WAIT_MS = 5000;
@@ -422,6 +424,152 @@ async function overSessionCap(engine: Engine) {
 	}
 }
 
+type StreamErrorShape = {
+	code: string | null;
+	source: unknown;
+	streamErrorCode: unknown;
+};
+
+/**
+ * How an operation on a stream ended, with the fields a caller branches on.
+ * The message is free text and differs between engines, so it is left out.
+ */
+async function streamOutcome(
+	operation: () => Promise<unknown>,
+): Promise<{ ok: unknown } | { error: StreamErrorShape }> {
+	try {
+		const value = await operation();
+		return { ok: value === undefined ? "undefined" : value };
+	} catch (error) {
+		const e = error as {
+			code?: unknown;
+			source?: unknown;
+			streamErrorCode?: unknown;
+		};
+		return {
+			error: {
+				code: typeof e.code === "string" ? e.code : null,
+				source: e.source ?? null,
+				streamErrorCode: e.streamErrorCode ?? null,
+			},
+		};
+	}
+}
+
+type Closer = "server" | "client";
+type StreamOutcome = Awaited<ReturnType<typeof streamOutcome>>;
+type SideOutcome = { read: StreamOutcome; write: StreamOutcome };
+type SessionEndRun = Promise<{ server: SideOutcome; client: SideOutcome }>;
+
+const sessionEndRuns = new Map<string, SessionEndRun>();
+
+/**
+ * One bidi stream open on both sides with a byte exchanged each way; then
+ * `closer` closes the session. Reports a read pending across the close and a
+ * write after it, on each side. Memoized: several cases read one run.
+ */
+function streamsAtSessionEnd(engine: Engine, closer: Closer): SessionEndRun {
+	const key = `${engine}:${closer}`;
+	const cached = sessionEndRuns.get(key);
+	if (cached) return cached;
+	const run = withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const clientStream = await client.createBidirectionalStream();
+		const clientWriter = clientStream.writable.getWriter();
+		await clientWriter.write(Uint8Array.of(1));
+		const accepted = await readWithTimeout(
+			session.incomingBidirectionalStreams.getReader(),
+			WAIT_MS,
+			"accept",
+		);
+		if (accepted.done) throw new Error("no incoming stream");
+		const serverReader = accepted.value.readable.getReader();
+		await readWithTimeout(serverReader, WAIT_MS, "server first read");
+		const serverWriter = accepted.value.writable.getWriter();
+		await serverWriter.write(Uint8Array.of(2));
+		const clientReader = clientStream.readable.getReader();
+		await readWithTimeout(clientReader, WAIT_MS, "client first read");
+
+		const serverRead = streamOutcome(() =>
+			readWithTimeout(serverReader, WAIT_MS, "server read"),
+		);
+		const clientRead = streamOutcome(() =>
+			readWithTimeout(clientReader, WAIT_MS, "client read"),
+		);
+		if (closer === "server") session.close({ code: 7 });
+		else client.close({ closeCode: 7 });
+		await withTimeout(session.closed, WAIT_MS, "server closed");
+		await withTimeout(client.closed, WAIT_MS, "client closed");
+		const write = (writer: WritableStreamDefaultWriter<Uint8Array>) =>
+			streamOutcome(() =>
+				withTimeout(writer.write(Uint8Array.of(3)), WAIT_MS, "write"),
+			);
+		return {
+			server: { read: await serverRead, write: await write(serverWriter) },
+			client: { read: await clientRead, write: await write(clientWriter) },
+		};
+	});
+	sessionEndRuns.set(key, run);
+	return run;
+}
+
+function sessionEndCases(): ParityCase[] {
+	const out: ParityCase[] = [];
+	for (const closer of ["server", "client"] as const) {
+		for (const side of ["server", "client"] as const) {
+			for (const op of ["read", "write"] as const) {
+				out.push({
+					name: `${closer} closes the session: a ${op} on an open stream on the ${side} fails with E_SESSION_CLOSED`,
+					expected: {
+						error: {
+							code: "E_SESSION_CLOSED",
+							source: "session",
+							streamErrorCode: null,
+						},
+					},
+					...(side === "client" && op === "write"
+						? {
+								knownDivergence:
+									"phase 2.4: native client write after close is E_INTERNAL",
+							}
+						: {}),
+					async run(engine) {
+						return (await streamsAtSessionEnd(engine, closer))[side][op];
+					},
+				});
+			}
+		}
+	}
+	return out;
+}
+
+/**
+ * The server's two bidi slots are taken by streams it opened itself, so the
+ * client's stream is over the cap: report how the client's writes end.
+ */
+async function overCapPeerStream(engine: Engine) {
+	return withRig(
+		engine,
+		{ limits: { maxStreamsPerSessionBidi: 2 } },
+		async (rig) => {
+			const client = await rig.open();
+			const session = await rig.session();
+			await session.createBidirectionalStream();
+			await session.createBidirectionalStream();
+			const stream = await client.createBidirectionalStream();
+			const writer = stream.writable.getWriter();
+			return streamOutcome(async () => {
+				for (let i = 0; i < 100; i++) {
+					await withTimeout(writer.write(Uint8Array.of(i)), WAIT_MS, "write");
+					await sleep(20);
+				}
+				return "never refused";
+			});
+		},
+	);
+}
+
 const U32_MAX = 0xffff_ffff;
 const TIMER_MAX = 2_147_483_647;
 
@@ -757,15 +905,31 @@ const cases: ParityCase[] = [
 		expected: { second: "E_LIMIT_EXCEEDED", first: "pending" },
 		run: overSessionCap,
 	},
+	...sessionEndCases(),
+	{
+		name: "a peer stream over the server's stream cap is refused with STOP_SENDING code 0",
+		expected: {
+			error: { code: "E_STOP_SENDING", source: "stream", streamErrorCode: 0 },
+		},
+		run: overCapPeerStream,
+	},
 ];
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {
-		test(c.name, async () => {
-			const native = await c.run("native");
-			const wasm = await c.run("wasm");
-			expect(wasm).toStrictEqual(native);
-			if ("expected" in c) expect(native).toStrictEqual(c.expected);
-		}, 30_000);
+		const register = c.knownDivergence
+			? (name: string, fn: () => Promise<void>, ms: number) =>
+					test.todo(`${name} [${c.knownDivergence}]`, fn, ms)
+			: test;
+		register(
+			c.name,
+			async () => {
+				const native = await c.run("native");
+				const wasm = await c.run("wasm");
+				expect(wasm).toStrictEqual(native);
+				if ("expected" in c) expect(native).toStrictEqual(c.expected);
+			},
+			30_000,
+		);
 	}
 });

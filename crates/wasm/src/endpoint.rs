@@ -393,11 +393,20 @@ fn remap_wt_app_error(code: u32) -> VarInt {
     VarInt::from_u64(crate::wt_error::remap_application_error(code)).unwrap_or(VarInt::MAX)
 }
 
-/// Recover the 32-bit application error code from an inbound WT-stream QUIC
-/// error code (§4.4 inverse). Codes outside the WT application range — e.g. H3
-/// control/CONNECT protocol codes — are passed through clamped to u32.
-fn unmap_wt_app_error(value: u64) -> u32 {
-    crate::wt_error::unmap_application_error(value).unwrap_or_else(|| clamp_varint_to_u32(value))
+/// The application code behind a peer's RESET_STREAM / STOP_SENDING on a WT
+/// stream (§4.4 inverse), or `None` for `WT_SESSION_GONE`: the peer's session
+/// ended under the stream, which is not a stream error. The session-close
+/// sweep reports such a stream as `E_SESSION_CLOSED`, as native does. Any
+/// other code outside the WT application range passes through clamped to
+/// u32, matching native's `stream_fault::peer_app_code`.
+fn classify_peer_stream_code(value: u64) -> Option<u32> {
+    if value == u64::from(crate::wt_error::WT_SESSION_GONE) {
+        return None;
+    }
+    Some(
+        crate::wt_error::unmap_application_error(value)
+            .unwrap_or_else(|| clamp_varint_to_u32(value)),
+    )
 }
 
 /// Default SETTINGS_WT_MAX_SESSIONS (≥ 2 for multi-session proof). JS bridge
@@ -2197,7 +2206,11 @@ impl WtEndpoint {
                     // Peer STOP_SENDING on OUR send half: writes will fail from
                     // now on. The recv half (if any) is untouched — this is NOT
                     // an inbound reset.
-                    self.on_stream_stopped(h, id, unmap_wt_app_error(error_code.into_inner()));
+                    self.on_stream_stopped(
+                        h,
+                        id,
+                        classify_peer_stream_code(error_code.into_inner()),
+                    );
                 }
                 QuicEvent::Stream(StreamEvent::Finished { id }) => {
                     // The peer acknowledged our FIN, so it has the close
@@ -2754,7 +2767,9 @@ impl WtEndpoint {
                     self.retire_in_stream(h, id);
                 }
                 ReadOutcome::Reset(code) => {
-                    self.emit_stream_reset(h, id, unmap_wt_app_error(code));
+                    if let Some(code) = classify_peer_stream_code(code) {
+                        self.emit_stream_reset(h, id, code);
+                    }
                     self.release_unattributed_stream(h, id);
                     self.retire_in_stream(h, id);
                 }
@@ -2833,11 +2848,13 @@ impl WtEndpoint {
                 self.mark_stream_half_done(handle, HALF_RECV);
             }
             ReadOutcome::Reset(code) => {
-                self.push_event(WtEvent::StreamReset {
-                    conn,
-                    stream: handle,
-                    code: unmap_wt_app_error(code),
-                });
+                if let Some(code) = classify_peer_stream_code(code) {
+                    self.push_event(WtEvent::StreamReset {
+                        conn,
+                        stream: handle,
+                        code,
+                    });
+                }
                 if let Some(s) = self.sessions.get_mut(&h) {
                     s.self_bidi.remove(&id);
                 }
@@ -3307,7 +3324,7 @@ impl WtEndpoint {
             return;
         }
         self.release_connect_stream(h, sid);
-        self.reset_session_streams(h, conn, u64::from(sid));
+        self.reset_session_streams(h, u64::from(sid));
         self.push_session_closed(conn, u64::from(sid), code, reason, detail);
     }
 
@@ -3366,17 +3383,21 @@ impl WtEndpoint {
         self.release_connection_budget(h);
     }
 
-    /// Peer STOP_SENDING on our send half: surface the code and retire the
-    /// send half. The recv half keeps flowing.
-    fn on_stream_stopped(&mut self, h: ConnectionHandle, id: StreamId, code: u32) {
+    /// Peer STOP_SENDING on our send half: surface the code (none for
+    /// `WT_SESSION_GONE`, see `classify_peer_stream_code`) and retire the send
+    /// half. The recv half keeps flowing.
+    fn on_stream_stopped(&mut self, h: ConnectionHandle, id: StreamId, code: Option<u32>) {
         if let Some(stream) = self.stream_handle_for(h, id) {
             let Some(&conn) = self.handle_to_id.get(&h) else {
                 return;
             };
-            self.push_event(WtEvent::StreamStopped { conn, stream, code });
+            if let Some(code) = code {
+                self.push_event(WtEvent::StreamStopped { conn, stream, code });
+            }
             self.mark_stream_half_done(stream, HALF_SEND);
             return;
         }
+        let code = code.unwrap_or(crate::wt_error::WT_SESSION_GONE);
         // No WT stream handle: a bidi request/CONNECT stream whose peer no
         // longer wants our send half (it stopped it when it ended the session).
         // quinn leaves a stopped send half open until the application resets
@@ -3441,9 +3462,12 @@ impl WtEndpoint {
             RejectWt {
                 error: Cow<'static, str>,
                 bidi: bool,
-                /// QUIC code for the RESET_STREAM / STOP_SENDING (§4.6 uses
-                /// WT_BUFFERED_STREAM_REJECTED for a WT stream we cannot take).
-                code: u32,
+                /// Wire code for the RESET_STREAM / STOP_SENDING: raw 0 for a
+                /// refused CONNECT request, raw WT_BUFFERED_STREAM_REJECTED for
+                /// a WT stream naming no live session (§4.6), WT application
+                /// code 0 for one refused over a limit, as the native server
+                /// refuses it.
+                code: VarInt,
             },
             /// The peer opened a stream past the limit we granted it, and it
             /// runs flow control: the whole session ends.
@@ -3515,7 +3539,7 @@ impl WtEndpoint {
                                     error: "E_LIMIT_EXCEEDED: unlatched CONNECT admission cap"
                                         .into(),
                                     bidi: true,
-                                    code: 0,
+                                    code: VarInt::from_u32(0),
                                 };
                             }
                             st.connect_admitted = true;
@@ -3525,7 +3549,7 @@ impl WtEndpoint {
                             break 'route Route::RejectWt {
                                 error: "E_LIMIT_EXCEEDED: CONNECT request buffer exceeded".into(),
                                 bidi: true,
-                                code: 0,
+                                code: VarInt::from_u32(0),
                             };
                         }
                         Route::ServerConnect { id }
@@ -3551,7 +3575,9 @@ impl WtEndpoint {
                                         error: "E_SESSION_CLOSED: unknown WebTransport session id"
                                             .into(),
                                         bidi: st.is_bidi,
-                                        code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                                        code: VarInt::from_u32(
+                                            crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                                        ),
                                     };
                                 }
                                 st.sid_read = true;
@@ -3587,7 +3613,7 @@ impl WtEndpoint {
                                         error: "E_LIMIT_EXCEEDED: stream handle space exhausted"
                                             .into(),
                                         bidi: st.is_bidi,
-                                        code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                                        code: remap_wt_app_error(0),
                                     };
                                 };
                                 let Some(&conn_id) = self.handle_to_id.get(&h) else {
@@ -3613,7 +3639,7 @@ impl WtEndpoint {
                                         break 'route Route::RejectWt {
                                             error: err.into(),
                                             bidi: st.is_bidi,
-                                            code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                                            code: remap_wt_app_error(0),
                                         };
                                     }
                                 }
@@ -3633,7 +3659,7 @@ impl WtEndpoint {
                                         break 'route Route::RejectWt {
                                             error: err,
                                             bidi: st.is_bidi,
-                                            code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                                            code: remap_wt_app_error(0),
                                         };
                                     }
                                 };
@@ -3726,7 +3752,12 @@ impl WtEndpoint {
                 self.reject_in_stream(h, id, bidi, code);
             }
             Route::FlowViolation { session, bidi } => {
-                self.reject_in_stream(h, id, bidi, crate::wt_error::WT_BUFFERED_STREAM_REJECTED);
+                self.reject_in_stream(
+                    h,
+                    id,
+                    bidi,
+                    VarInt::from_u32(crate::wt_error::WT_BUFFERED_STREAM_REJECTED),
+                );
                 self.abort_wt_session(
                     h,
                     session,
@@ -3740,11 +3771,11 @@ impl WtEndpoint {
 
     /// Refuse a peer stream: stop its receive half, reset our send half when it
     /// has one, and forget it.
-    fn reject_in_stream(&mut self, h: ConnectionHandle, id: StreamId, bidi: bool, code: u32) {
+    fn reject_in_stream(&mut self, h: ConnectionHandle, id: StreamId, bidi: bool, code: VarInt) {
         if let Some(conn) = self.conns.get_mut(&h) {
-            let _ = conn.recv_stream(id).stop(VarInt::from_u32(code));
+            let _ = conn.recv_stream(id).stop(code);
             if should_reset_send_on_wt_reject(bidi) {
-                let _ = conn.send_stream(id).reset(VarInt::from_u32(code));
+                let _ = conn.send_stream(id).reset(code);
             }
         }
         self.retire_in_stream(h, id);
@@ -4846,7 +4877,7 @@ impl WtEndpoint {
             s.capsules.remove(&sid);
             s.extra_rx.remove(&sid);
         }
-        self.reset_session_streams(h, conn_id, session_id);
+        self.reset_session_streams(h, session_id);
         self.push_session_closed(conn_id, session_id, code, String::new(), String::new());
         self.refresh_idle_deadline(h);
         true
@@ -4890,7 +4921,9 @@ impl WtEndpoint {
     /// Reset every WT stream demuxed to a terminated session with
     /// `WT_SESSION_GONE` (§6). The code is written raw: §4.4's application-code
     /// remap covers application-chosen codes, not this fixed protocol one.
-    fn reset_session_streams(&mut self, h: ConnectionHandle, conn_id: u32, session_id: u64) {
+    /// No stream event is emitted: the `SessionClosed` that follows tells the
+    /// host the streams ended with their session.
+    fn reset_session_streams(&mut self, h: ConnectionHandle, session_id: u64) {
         let session_streams: Vec<(u32, StreamId)> = self
             .stream_index
             .iter()
@@ -4926,11 +4959,6 @@ impl WtEndpoint {
             self.half_done.remove(&handle);
             self.stream_reservations.remove(&handle);
             self.index_remove(handle);
-            self.push_event(WtEvent::StreamReset {
-                conn: conn_id,
-                stream: handle,
-                code: crate::wt_error::WT_SESSION_GONE,
-            });
         }
     }
 
