@@ -392,6 +392,14 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   A writer whose peer does not read now waits after about 256 KiB at the
   defaults instead of about 1.2 MB; a single stream over a long path may be
   slower, as on native.
+- **Wasm sessions report the peer's connection close reason.** Up to
+  1.0.0-rc.5 a wasm session whose QUIC connection the peer closed with an
+  application close (a native `server.close()`, a wasm `manager.close()`)
+  reported the close code with an empty reason, so a wasm client read a
+  native server shutdown as `{ closeCode: 3993, reason: "" }` instead of
+  `E_SERVER_CLOSING`, and a wasm shutdown as `""` instead of
+  `"endpoint closed"`. Wasm clients and servers now read the reason as native
+  ones do.
 - **A wasm session can hold as many streams as its caps allow.** Up to
   1.0.0-rc.5 the wasm engine left quinn's default QUIC limit of 100
   concurrent peer streams of each type per connection in place, so a session

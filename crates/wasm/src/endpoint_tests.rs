@@ -2822,19 +2822,27 @@ fn connection_lost_signal_covers_local_app_timeout_and_other() {
         error_code: VarInt::from_u32(0x5c),
         reason: Bytes::from_static(b"bye"),
     });
-    assert_eq!(connection_lost_signal(&app), Some((None, 0x5c)));
+    // The peer's reason is the close reason, as on native.
+    assert_eq!(
+        connection_lost_signal(&app),
+        Some((None, 0x5c, "bye".to_string()))
+    );
 
     assert_eq!(
         connection_lost_signal(&quinn_proto::ConnectionError::TimedOut),
-        Some((Some("E_SESSION_IDLE_TIMEOUT".to_string()), 3990))
+        Some((
+            Some("E_SESSION_IDLE_TIMEOUT".to_string()),
+            3990,
+            "E_SESSION_IDLE_TIMEOUT".to_string()
+        ))
     );
     assert_eq!(
         connection_lost_signal(&quinn_proto::ConnectionError::Reset),
-        Some((None, 0))
+        Some((None, 0, String::new()))
     );
     assert_eq!(
         connection_lost_signal(&quinn_proto::ConnectionError::VersionMismatch),
-        Some((None, 0))
+        Some((None, 0, String::new()))
     );
 }
 
@@ -3658,11 +3666,11 @@ fn connection_lost_signal_covers_transport_error_variants() {
                 reason: "".into(),
             }
         )),
-        Some((None, 0))
+        Some((None, 0, String::new()))
     );
     assert_eq!(
         connection_lost_signal(&quinn_proto::ConnectionError::CidsExhausted),
-        Some((None, 0))
+        Some((None, 0, String::new()))
     );
 
     // A CRYPTO_ERROR (0x100 + TLS alert) must name itself: alert 42 is
@@ -3677,7 +3685,8 @@ fn connection_lost_signal_covers_transport_error_variants() {
         )),
         Some((
             Some("E_TLS: handshake failed with TLS alert 42".to_string()),
-            0
+            0,
+            "E_TLS: handshake failed with TLS alert 42".to_string()
         ))
     );
 }
@@ -10037,7 +10046,8 @@ mod session_cap_refusal {
             connection_lost_signal(&refused),
             Some((
                 Some("E_LIMIT_EXCEEDED: server refused the session (code 3992)".to_string()),
-                3992
+                3992,
+                "E_LIMIT_EXCEEDED: server refused the session (code 3992)".to_string()
             ))
         );
     }

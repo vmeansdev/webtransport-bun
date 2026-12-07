@@ -863,7 +863,8 @@ from an ordinary application close and carried no stable code. Applications
 matching on the old pair must switch to `3993` / `E_SERVER_CLOSING`.
 
 The wasm backend does not send this pair — its endpoint close is code `0` /
-`"endpoint closed"`, and the peer observes `{ closeCode: 0, reason: "" }`. See
+`"endpoint closed"`, and a client of either engine observes `{ closeCode: 0,
+reason: "endpoint closed" }`. See
 `docs/PARITY_MATRIX.md`, "Session shutdown on the wire", for the recorded
 divergence and why it stands.
 

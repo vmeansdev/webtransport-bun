@@ -141,12 +141,10 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			if (isWasmParityBackend()) {
 				expect(wasmParityReady()).toBe(true);
 				// Wasm sends `wt_close_all(eid, 0, "endpoint closed")`, and the
-				// peer reads back only the code: the wasm client fills
-				// `reason` from its own last-error detail, not from the
-				// CONNECTION_CLOSE reason, so a shutdown arrives nameless: the
-				// empty reason, as native reports for a close without one.
+				// client reads back the code and the CONNECTION_CLOSE reason, as
+				// a native client does (test/cross-engine.test.ts).
 				expect(info.closeCode).toBe(0);
-				expect(info.reason).toBe("");
+				expect(info.reason).toBe("endpoint closed");
 				return;
 			}
 			expect(info.closeCode).toBe(SERVER_CLOSING_CLOSE_CODE);

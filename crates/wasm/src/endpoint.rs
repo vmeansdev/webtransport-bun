@@ -743,17 +743,36 @@ const IDLE_TIMEOUT_CLOSE_CODE: u32 = 3990;
 /// `E_LIMIT_EXCEEDED`: the pair the native server sends.
 const LIMIT_EXCEEDED_CLOSE_CODE: u32 = 3992;
 
-/// Map a quinn connection-loss reason to an optional last-error + close code.
-/// `None` means the Closed event was already emitted by a local close.
-fn connection_lost_signal(reason: &quinn_proto::ConnectionError) -> Option<(Option<String>, u32)> {
+/// What a lost connection reports: an optional last error, the close code,
+/// and the close reason its sessions see.
+type ConnectionLost = (Option<String>, u32, String);
+
+/// Map a quinn connection-loss reason to what the Closed event reports. The
+/// reason is the peer's own for an application close, as on native, and the
+/// error otherwise. `None` means the Closed event was already emitted by a
+/// local close.
+fn connection_lost_signal(reason: &quinn_proto::ConnectionError) -> Option<ConnectionLost> {
+    let with_detail = |(error, code): (Option<String>, u32)| {
+        let detail = error.clone().unwrap_or_default();
+        (error, code, detail)
+    };
     match reason {
         quinn_proto::ConnectionError::LocallyClosed => None,
         quinn_proto::ConnectionError::ApplicationClosed(app) => {
             let code = u64::from(app.error_code).try_into().unwrap_or(u32::MAX);
-            let error = (code == LIMIT_EXCEEDED_CLOSE_CODE).then(|| {
-                format!("E_LIMIT_EXCEEDED: server refused the session (code {code})")
-            });
-            Some((error, code))
+            if code == LIMIT_EXCEEDED_CLOSE_CODE {
+                return Some(with_detail((
+                    Some(format!(
+                        "E_LIMIT_EXCEEDED: server refused the session (code {code})"
+                    )),
+                    code,
+                )));
+            }
+            Some((
+                None,
+                code,
+                String::from_utf8_lossy(&app.reason).into_owned(),
+            ))
         }
         // A server at an admission cap (native: maxHandshakesInFlight; wasm:
         // handshake rate or maxHandshakesInFlight) refuses the connection.
@@ -761,23 +780,23 @@ fn connection_lost_signal(reason: &quinn_proto::ConnectionError) -> Option<(Opti
         quinn_proto::ConnectionError::ConnectionClosed(close)
             if close.error_code == quinn_proto::TransportErrorCode::CONNECTION_REFUSED =>
         {
-            Some((
+            Some(with_detail((
                 Some(
                     "E_LIMIT_EXCEEDED: server refused the connection (admission limit; retry with backoff)"
                         .to_string(),
                 ),
                 0,
-            ))
+            )))
         }
-        quinn_proto::ConnectionError::TimedOut => Some((
+        quinn_proto::ConnectionError::TimedOut => Some(with_detail((
             Some("E_SESSION_IDLE_TIMEOUT".to_string()),
             IDLE_TIMEOUT_CLOSE_CODE,
-        )),
+        ))),
         // A rejected certificate arrives as a QUIC CRYPTO_ERROR carrying the
         // TLS alert. Without this it is indistinguishable from any other
         // transport loss: close code 0 and no diagnostic, which is exactly how
         // a bad `caPem`/pin set fails.
-        _ => Some((tls_alert_error(reason), 0)),
+        _ => Some(with_detail((tls_alert_error(reason), 0))),
     }
 }
 
@@ -2425,8 +2444,7 @@ impl WtEndpoint {
         // 3990 and other transport-level losses 0. A locally initiated close
         // already emitted its Closed event in `close_conn`, so don't emit a
         // second one.
-        if let Some((error, code)) = connection_lost_signal(&reason) {
-            let detail = error.clone().unwrap_or_default();
+        if let Some((error, code, detail)) = connection_lost_signal(&reason) {
             if let Some(error) = error {
                 self.set_last_error(error);
             }

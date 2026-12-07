@@ -131,7 +131,7 @@ async function acceptB(h: Awaited<ReturnType<typeof startServer>>) {
 }
 
 describe.skipIf(!wasmAvailable)("wasm close reason", () => {
-	test("a clean connection close after a sibling's blocked writes has an empty reason", async () => {
+	test("a clean connection close after a sibling's blocked writes carries only the peer's reason", async () => {
 		const h = await startServer();
 		try {
 			const { blocked } = await bigWriteOnA(h);
@@ -139,8 +139,10 @@ describe.skipIf(!wasmAvailable)("wasm close reason", () => {
 			const { b, serverB } = await acceptB(h);
 			await b.manager.close();
 			const info = await withTimeout(serverB.closed, WAIT_MS, "B closed");
+			// The client's CONNECTION_CLOSE reason, as a native server reads it;
+			// never the text of the sibling's blocked writes.
 			expect(info.code ?? 0).toBe(0);
-			expect(info.reason ?? "").toBe("");
+			expect(info.reason).toBe("endpoint closed");
 		} finally {
 			h.cleanup();
 		}
