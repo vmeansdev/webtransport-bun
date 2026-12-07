@@ -75,6 +75,11 @@ const shared: Array<[string, WebTransportClientOptions, ErrorCode, string?]> = [
 		E_INVALID_ARGUMENT,
 	],
 	[
+		"serverCertificateHashes together with tls.insecureSkipVerify",
+		{ serverCertificateHashes: [hash], tls: { insecureSkipVerify: true } },
+		E_INVALID_ARGUMENT,
+	],
+	[
 		"allowPooling with serverCertificateHashes",
 		{ allowPooling: true, serverCertificateHashes: [hash] },
 		E_UNSUPPORTED_ARGUMENT,
@@ -101,6 +106,17 @@ describe("client option validation is one contract on both APIs", () => {
 			E_INVALID_ARGUMENT,
 			"TypeError",
 		);
+	});
+
+	it("names the pin and skip-verify conflict on both APIs", async () => {
+		const opts = {
+			serverCertificateHashes: [hash],
+			tls: { insecureSkipVerify: true },
+		};
+		const message =
+			"E_INVALID_ARGUMENT: serverCertificateHashes and tls.insecureSkipVerify are mutually exclusive";
+		expect(((await connectError(opts)) as Error).message).toBe(message);
+		expect((facadeError(opts) as Error).message).toBe(message);
 	});
 
 	it("connect() rejects enable0Rtt with allowPooling", async () => {

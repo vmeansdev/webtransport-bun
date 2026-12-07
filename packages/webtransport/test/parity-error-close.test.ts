@@ -189,8 +189,11 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 		});
 
 		test("serverCertificateHashes: valid format accepted, empty array and allowPooling combination rejected", () => {
+			// `tls: {}` drops the harness's insecureSkipVerify, which native
+			// refuses beside a pin.
 			expect(() => {
 				const wt = harness.construct({
+					tls: {},
 					serverCertificateHashes: [
 						{ algorithm: "sha-256", value: new Uint8Array(32) },
 					],

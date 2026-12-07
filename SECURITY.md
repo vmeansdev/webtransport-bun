@@ -14,7 +14,7 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
 ## Security principles
 1. Safe defaults
 - TLS verification enabled by default for client.
-- `insecureSkipVerify` requires explicit `tls.insecureSkipVerify: true`; emits warning log when used. Dev only — never use in production.
+- `insecureSkipVerify` requires explicit `tls.insecureSkipVerify: true`; emits warning log when used. Dev only — never use in production. It cannot be combined with a non-empty `serverCertificateHashes`: the pair throws `E_INVALID_ARGUMENT`, because skipping verification would drop the pin and let a wrong certificate connect. Pin or skip, not both.
 - The root `createServer()` refuses to invent a certificate in production. With an
   empty `tls.certPem` or `tls.keyPem` it serves a freshly generated self-signed
   certificate (SANs `localhost`, `127.0.0.1`, `::1`, valid 14 days, a new key every

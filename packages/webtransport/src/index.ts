@@ -4248,7 +4248,7 @@ function validateClientOptions(
 	opts:
 		| (W3CClientOptionSurface & {
 				enable0Rtt?: unknown;
-				tls?: { caPem?: string | Uint8Array };
+				tls?: { caPem?: string | Uint8Array; insecureSkipVerify?: boolean };
 		  })
 		| undefined,
 	strictW3CErrors?: boolean,
@@ -4266,6 +4266,18 @@ function validateClientOptions(
 			throw createMappedError(
 				E_INVALID_ARGUMENT as ErrorCode,
 				"E_INVALID_ARGUMENT: serverCertificateHashes and tls.caPem are mutually exclusive",
+				strictW3CErrors,
+			);
+		}
+		// Skipping verification would silently drop the pin, so a wrong
+		// certificate would connect.
+		if (
+			opts.serverCertificateHashes.length > 0 &&
+			opts.tls?.insecureSkipVerify === true
+		) {
+			throw createMappedError(
+				E_INVALID_ARGUMENT as ErrorCode,
+				"E_INVALID_ARGUMENT: serverCertificateHashes and tls.insecureSkipVerify are mutually exclusive",
 				strictW3CErrors,
 			);
 		}

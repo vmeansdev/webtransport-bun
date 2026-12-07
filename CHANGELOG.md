@@ -138,6 +138,15 @@ what was on the release-candidate branch and is deliberately not public in
   at bind time, as `E_INVALID_ARGUMENT` with an `E_INTERNAL: server startup
   failed` message. To restore the old behavior, pass the IP address the name
   resolves to.
+- **A certificate pin and `tls.insecureSkipVerify` together are refused.** Up
+  to 1.0.0-rc.5 native `connect()` and `new WebTransport()` accepted a
+  non-empty `serverCertificateHashes` with `tls.insecureSkipVerify: true` and
+  the addon dropped the pin, so a server with a different certificate
+  connected. The pair now throws `E_INVALID_ARGUMENT: serverCertificateHashes
+  and tls.insecureSkipVerify are mutually exclusive`, beside the existing pin
+  plus `tls.caPem` check. The wasm client has no skip-verify option (it
+  refuses `insecureSkipVerify` as an unknown key). To restore the old
+  behavior, drop the pin; to keep the protection, drop `insecureSkipVerify`.
 
 Everything an application written against `1.0.0-rc.1` can observe
 differently. Each entry says how to restore the old behavior where an escape
