@@ -45,9 +45,9 @@ describe("structural and modularity policy", () => {
 		expect(res.stdout).toContain("structural check passed");
 	});
 
-	it("rejects new production files above the 1,200-line ceiling", () => {
+	it("rejects new production files above the 300-line ceiling", () => {
 		const tooLong = Array.from(
-			{ length: 1205 },
+			{ length: 305 },
 			(_, i) => `export const v${i} = ${i};`,
 		).join("\n");
 		const res = runStructure({
@@ -55,7 +55,7 @@ describe("structural and modularity policy", () => {
 		});
 		expect(res.status).toBe(1);
 		expect(res.stderr).toContain("packages/webtransport/src/too-big.ts");
-		expect(res.stderr).toContain("max 1200");
+		expect(res.stderr).toContain("max 300");
 	});
 
 	it("rejects a ratcheted legacy file that grows past its pinned ceiling", () => {

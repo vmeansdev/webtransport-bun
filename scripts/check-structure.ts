@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
  * Structural & modularity lint for webtransport-bun:
- *  1. Ratcheted file-size limits (1,200 lines default for production TS/Rust
- *     sources; legacy monoliths are pinned to their current size so they cannot
- *     grow and must drop off the ratchet table as they are split).
+ *  1. Ratcheted file-size limits (300 lines default for production TS/Rust
+ *     sources; legacy files above 300 lines are pinned to their current size so
+ *     they cannot grow and must drop off the ratchet table as they are split).
  *  2. TypeScript engine-isolation and facade layering rules in
  *     packages/webtransport/src (WASM vs native separation; no value back-edges
  *     into index.ts outside explicit entrypoints).
@@ -28,7 +28,7 @@ if (process.env.CHECK_STRUCTURE_ROOT && rootOverride === undefined) {
 const ROOT = resolve(rootOverride ?? resolve(import.meta.dir, ".."));
 const IS_SYNTHETIC_ROOT = rootOverride !== undefined;
 
-export const DEFAULT_MAX_LINES = 1200;
+export const DEFAULT_MAX_LINES = 300;
 
 /**
  * Legacy production files currently above DEFAULT_MAX_LINES.
@@ -39,20 +39,53 @@ export const DEFAULT_MAX_LINES = 1200;
  */
 export const FILE_LINE_RATCHETS: Record<string, number> = {
 	"packages/webtransport/src/index.ts": 5666,
-	"packages/webtransport/src/backend.ts": 2866,
-	"packages/webtransport/src/backend-wasm.ts": 1291,
+	"crates/wasm/src/endpoint.rs": 5356,
 	"crates/native/src/client_stream.rs": 4752,
 	"crates/native/src/client.rs": 4265,
+	"crates/wasm/src/h3.rs": 3094,
 	"crates/native/src/udp_send_batch.rs": 2952,
+	"packages/webtransport/src/backend.ts": 2866,
 	"crates/native/src/session.rs": 2755,
+	"crates/wasm/src/governor.rs": 2510,
 	"crates/native/src/stream_sink.rs": 2358,
 	"crates/native/src/lib.rs": 2274,
 	"crates/native/src/egress_pacer.rs": 1885,
 	"crates/native/src/server.rs": 1656,
 	"crates/native/src/session_registry.rs": 1411,
-	"crates/wasm/src/endpoint.rs": 5356,
-	"crates/wasm/src/h3.rs": 3094,
-	"crates/wasm/src/governor.rs": 2510,
+	"packages/webtransport/src/backend-wasm.ts": 1291,
+	"crates/native/src/datagram_reflector.rs": 1129,
+	"crates/wasm/src/bridge.rs": 1033,
+	"crates/native/src/read_group.rs": 1015,
+	"crates/native/src/server_tls.rs": 996,
+	"crates/native/src/server_metrics.rs": 946,
+	"packages/webtransport/src/wasm-webtransport.ts": 917,
+	"crates/wasm/src/ticket_store.rs": 904,
+	"crates/native/src/send_path_diagnostics.rs": 892,
+	"crates/native/src/server_napi.rs": 881,
+	"crates/native/src/rate_limit.rs": 853,
+	"crates/native/src/zero_rtt.rs": 840,
+	"crates/wasm/src/capsule.rs": 815,
+	"crates/native/src/server_spawn.rs": 791,
+	"crates/wasm/src/server_tls.rs": 767,
+	"crates/wasm/src/flow_control.rs": 741,
+	"packages/webtransport/src/streams.ts": 704,
+	"packages/webtransport/src/read-group.ts": 648,
+	"crates/wasm/src/verify.rs": 645,
+	"crates/native/src/payload_buffer.rs": 636,
+	"crates/wasm/src/event.rs": 584,
+	"crates/native/src/spawn_tracked.rs": 558,
+	"crates/native/src/quic_lb.rs": 517,
+	"crates/native/src/session_napi.rs": 516,
+	"crates/native/src/client_pool.rs": 480,
+	"crates/native/src/limits.rs": 477,
+	"packages/webtransport/src/wasm-create-server.ts": 453,
+	"crates/native/src/reuseport_steering.rs": 436,
+	"packages/webtransport/src/sink-ring-writer.ts": 419,
+	"crates/native/src/metrics.rs": 357,
+	"packages/webtransport/src/datagram-mirror.ts": 335,
+	"crates/native/src/error.rs": 335,
+	"packages/webtransport/src/ticket-store-hosts.ts": 333,
+	"crates/native/src/datagram_mirror.rs": 331,
 };
 
 const SOURCE_ROOTS = [
