@@ -134,33 +134,39 @@ const NATIVE_RATE_LIMIT_NAMES: Partial<
 	datagramsIngressBurst: "datagramsBurst",
 };
 
-export const DEFAULT_WASM_LIMITS = {
-	maxSessions: 2000,
-	maxHandshakesInFlight: 200,
-	maxStreamsPerSessionBidi: 200,
-	maxStreamsPerSessionUni: 200,
-	maxStreamsGlobal: 50_000,
-	maxDatagramSize: 1200,
-	maxQueuedBytesGlobal: 512 * 1024 * 1024,
-	maxQueuedBytesPerSession: 2 * 1024 * 1024,
-	maxQueuedBytesPerStream: 256 * 1024,
-	backpressureTimeoutMs: 5_000,
-	handshakeTimeoutMs: 10_000,
-	idleTimeoutMs: 60_000,
-} as const;
+/**
+ * Default wasm limits. Frozen, as the root `DEFAULT_LIMITS` is: every wasm
+ * endpoint reads a missing limit from this object, so writing to it would
+ * silently change the defaults of every later server and client.
+ */
+export const DEFAULT_WASM_LIMITS: Readonly<Required<WasmLimitsOptions>> =
+	Object.freeze({
+		maxSessions: 2000,
+		maxHandshakesInFlight: 200,
+		maxStreamsPerSessionBidi: 200,
+		maxStreamsPerSessionUni: 200,
+		maxStreamsGlobal: 50_000,
+		maxDatagramSize: 1200,
+		maxQueuedBytesGlobal: 512 * 1024 * 1024,
+		maxQueuedBytesPerSession: 2 * 1024 * 1024,
+		maxQueuedBytesPerStream: 256 * 1024,
+		backpressureTimeoutMs: 5_000,
+		handshakeTimeoutMs: 10_000,
+		idleTimeoutMs: 60_000,
+	});
 
-export const DEFAULT_WASM_RATE_LIMITS = {
-	handshakesPerSec: 20,
-	handshakesBurst: 40,
-	streamOpensPerSec: 200,
-	streamOpensBurst: 400,
-	datagramsIngressPerSec: 2000,
-	datagramsIngressBurst: 5000,
-} as const;
+/** Default wasm rate limits, under the wasm names. Frozen for the same reason. */
+export const DEFAULT_WASM_RATE_LIMITS: Readonly<WasmNormalizedRateLimits> =
+	Object.freeze({
+		handshakesPerSec: 20,
+		handshakesBurst: 40,
+		streamOpensPerSec: 200,
+		streamOpensBurst: 400,
+		datagramsIngressPerSec: 2000,
+		datagramsIngressBurst: 5000,
+	});
 
-export type WasmNormalizedLimits = {
-	[K in keyof typeof DEFAULT_WASM_LIMITS]: number;
-};
+export type WasmNormalizedLimits = Required<WasmLimitsOptions>;
 export type { WasmNormalizedRateLimits } from "./types.js";
 
 export type WasmEndpointOptions = {

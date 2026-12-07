@@ -205,6 +205,17 @@ listed above. Entries say which candidate they compare with: the first group
 is relative to `v1.0.0-rc.5`, the second to the first release candidate
 (rc.1, which has no tag in this repository).
 
+- **`DEFAULT_WASM_LIMITS` and `DEFAULT_WASM_RATE_LIMITS` are frozen and
+  number-typed.** Up to 1.0.0-rc.5 they were mutable `as const` objects that
+  every wasm endpoint read its missing limits from, so a write such as
+  `DEFAULT_WASM_LIMITS.maxSessions = 7` changed the default of every later
+  wasm server and client, and each field was declared as its literal value
+  (`2000`), which made any change of a default a type change. They are now
+  `Object.freeze`d, as the root `DEFAULT_LIMITS` is, and typed
+  `Readonly<Required<WasmLimitsOptions>>` and
+  `Readonly<WasmNormalizedRateLimits>`. Writes throw in strict mode; build your
+  own object with `{ ...DEFAULT_WASM_LIMITS, maxSessions: 7 }`. Code that
+  relied on a field's literal type should use `number`.
 - **A W3C facade wrapping an existing session refuses connect-time options.**
   Up to 1.0.0-rc.5 `new WebTransport(session, options)` and
   `new WasmWebTransport(session, options)` accepted `congestionControl`,
