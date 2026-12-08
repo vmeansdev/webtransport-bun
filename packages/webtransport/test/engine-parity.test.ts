@@ -3637,8 +3637,104 @@ async function clientIdleStreams(engine: Engine, thresholdMs: number) {
 	}
 }
 
+const idleMessage = (count: number) =>
+	`stream limit reached with ${count === 1 ? "1 idle stream" : `${count} idle streams`} (no application activity for ${STREAM_IDLE_MS} ms or more): a stream dropped without close() or cancel() keeps its slot until the stream ends or the session closes (or, for some native streams, until garbage collection)`;
+
+/**
+ * A `/portable` server at a one-stream cap, with `debug`, a `log` that
+ * throws after recording, holds an idle stream and then has its own open
+ * refused: one warning, with the session and peer named, and the session
+ * keeps working after the callback threw.
+ */
+async function portableIdleWarning(engine: Engine) {
+	const events: Record<string, unknown>[] = [];
+	return withRig(
+		engine,
+		{
+			limits: {
+				maxStreamsPerSessionBidi: 1,
+				streamIdleWarningMs: STREAM_IDLE_MS,
+			},
+			debug: true,
+			log: (event) => {
+				events.push(event as Record<string, unknown>);
+				if (String(event.msg).startsWith("stream limit reached")) {
+					throw new Error("log callback failed on purpose");
+				}
+			},
+		},
+		async (rig) => {
+			const client = await rig.open();
+			const opened = await openWritten(client, 1);
+			const session = await rig.session();
+			const accepted = await acceptNext(
+				session.incomingBidirectionalStreams.getReader() as never,
+			);
+			await sleep(PAST_IDLE_MS);
+			const refused = refusalCode(
+				await streamOutcome(() =>
+					withTimeout(session.createBidirectionalStream(), WAIT_MS, "open"),
+				),
+			);
+			const warnings = events.filter((e) =>
+				String(e.msg).startsWith("stream limit reached"),
+			);
+			await withTimeout(
+				accepted.writable.getWriter().write(new Uint8Array([5])),
+				WAIT_MS,
+				"write after the callback threw",
+			);
+			const echoed = await readWithTimeout(opened.reader, WAIT_MS, "read");
+			return {
+				refused,
+				warnings: warnings.map((e) => ({
+					level: e.level,
+					msg: e.msg,
+					sessionId: e.sessionId === session.id,
+					peer: typeof e.peerIp === "string" && typeof e.peerPort === "number",
+				})),
+				echoed: echoed.value?.[0],
+			};
+		},
+	);
+}
+
 function streamIdleCases(): ParityCase[] {
 	return [
+		{
+			name: "a server session that reaches its stream cap with an idle stream logs one warning",
+			expected: {
+				beforeCap: 0,
+				atCap: [{ level: "warn", msg: idleMessage(1) }],
+				afterSecondCap: 1,
+			},
+			run: async (engine) => (await serverIdleStreams(engine)).warnings,
+		},
+		{
+			name: "a client session that reaches its stream cap with an idle stream logs one warning",
+			expected: {
+				atCap: [{ level: "warn", msg: idleMessage(1) }],
+				all: [{ level: "warn", msg: idleMessage(1) }],
+			},
+			run: async (engine) =>
+				(await clientIdleStreams(engine, STREAM_IDLE_MS)).warnings,
+		},
+		{
+			name: "a /portable server's log gets the idle-stream warning, with debug fields, and survives a throwing callback",
+			expected: {
+				refused: "E_LIMIT_EXCEEDED",
+				warnings: [
+					{ level: "warn", msg: idleMessage(1), sessionId: true, peer: true },
+				],
+				echoed: 5,
+			},
+			run: portableIdleWarning,
+		},
+		{
+			name: "streamIdleWarningMs 0 logs no idle-stream warning",
+			expected: { atCap: [], all: [] },
+			run: async (engine) => (await clientIdleStreams(engine, 0)).warnings,
+		},
 		{
 			name: "streamsIdle on a server session counts the streams it holds and has not used for streamIdleWarningMs",
 			expected: {

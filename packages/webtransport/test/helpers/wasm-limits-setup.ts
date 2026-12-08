@@ -82,6 +82,8 @@ export function fakeManager(limits: WasmLimitsOptions = {}) {
 			endpoint,
 			options,
 			_releaseStream() {},
+			// No stream is registered here: no idle count, no cap reached.
+			streamRegistry: { activeCount: () => 0, idleCount: () => 0 },
 			_reportResourceError(error: unknown) {
 				errors.push(error);
 			},

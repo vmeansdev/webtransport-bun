@@ -37,6 +37,7 @@ import {
 	createServerLogHelpers,
 	sendServerMirrorPaced,
 } from "./server-internals-binding.js";
+import { sessionIdleOptions } from "./session-idle.js";
 import type { WebTransportServer } from "./types-server.js";
 import type { ServerOptions } from "./types-server-options.js";
 
@@ -86,7 +87,7 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		native,
 		opts,
 		backpressureTimeoutMs: cfg.mergedLimits.backpressureTimeoutMs,
-		streamIdleWarningMs: cfg.mergedLimits.streamIdleWarningMs ?? 0,
+		idle: sessionIdleOptions(cfg.mergedLimits, opts.log, opts.debug === true),
 		emitUserLog,
 		state,
 	});

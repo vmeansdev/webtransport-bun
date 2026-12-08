@@ -32,6 +32,7 @@ import {
 	assertClientBooleanOptions,
 	assertClientOptionKeys,
 } from "./option-keys.js";
+import { type SessionIdleOptions, sessionIdleOptions } from "./session-idle.js";
 import type { ClientOptions } from "./types-client-options.js";
 import { DEFAULT_LIMITS, type LogEvent } from "./types-limits.js";
 import type { ClientSession } from "./types-session.js";
@@ -58,7 +59,7 @@ export function connectWithNative(
 		setTimeout(cb, ms),
 	clearTimer: (handle: any) => void = (handle) => clearTimeout(handle),
 	onLog?: (events: NativeLogEvent[]) => void,
-	streamIdleWarningMs = 0,
+	idle?: SessionIdleOptions,
 ): Promise<ClientSession> {
 	return new Promise<ClientSession>((resolve, reject) => {
 		const closedResolvers = new Map<string, (info: CloseInfo) => void>();
@@ -164,7 +165,7 @@ export function connectWithNative(
 						closedPromise,
 						strictW3CErrors,
 						streamOpenWaitTimeoutMs,
-						streamIdleWarningMs,
+						idle,
 					),
 				);
 			},
@@ -270,7 +271,7 @@ export async function connectNativeClient(
 		undefined,
 		undefined,
 		userLog ? nativeLogForwarder(userLog) : undefined,
-		mergedLimits.streamIdleWarningMs,
+		sessionIdleOptions(mergedLimits, userLog, opts?.debug === true),
 	);
 	sessionCongestionControl.set(session, opts?.congestionControl ?? "default");
 	return session;

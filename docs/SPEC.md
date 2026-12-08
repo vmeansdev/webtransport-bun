@@ -291,6 +291,12 @@ export type LimitsOptions = {
   /** Keep-alive ping interval, clamped below idleTimeoutMs. Client default:
    * idleTimeoutMs / 3; server: off unless set. 0 disables. */
   keepAliveIntervalMs?: number;
+  /** A stream the application has not used for this long is idle: it counts
+   * in its session's `streamsIdle`, and a session that reaches a stream cap
+   * with idle streams logs one warning. Default 30000; 0 turns both off.
+   * Both engines, servers and clients; read by the TypeScript layer only
+   * (see "Idle streams"). */
+  streamIdleWarningMs?: number;
 };
 // Server-only fields: maxSessions, maxHandshakesInFlight and maxStreamsGlobal
 // govern the server's admission; a client accepts them but has nothing to
@@ -429,6 +435,7 @@ absent field means the default.
 | `backpressureTimeoutMs`, `handshakeTimeoutMs` | 100 |
 | `idleTimeoutMs` | 1000 |
 | `keepAliveIntervalMs` (0 disables; native only) | 0 |
+| `streamIdleWarningMs` (0 disables) | 0 |
 
 A cap of 0 refuses everything it governs: no stream of that kind opens, and no
 byte is queued against that budget.
@@ -438,7 +445,7 @@ byte is queued against that budget.
 (quinn allocates one map entry per permitted remote stream when a connection
 is created, so the cost of a cap is linear in its value and a cap near 1e9
 hangs the runtime), and `backpressureTimeoutMs`, `handshakeTimeoutMs`,
-`idleTimeoutMs` and `keepAliveIntervalMs` are at most 2,147,483,647 (2^31 - 1;
+`idleTimeoutMs`, `keepAliveIntervalMs` and `streamIdleWarningMs` are at most 2,147,483,647 (2^31 - 1;
 JS timers take a signed 32-bit delay and larger values fire after 1 ms). An
 out-of-range value throws `E_INVALID_ARGUMENT` with the same message on both
 backends (`limits.<field> must be <= <ceiling>, got <value>`). The wasm engine
@@ -607,6 +614,7 @@ callback per packet or per stream.
 | A local stream open refused at the session's cap | `warn` | `limit exceeded: maxStreamsPerSessionBidi (E_LIMIT_EXCEEDED)` (or `...Uni`) | same |
 | A native wait for queue room ran out | `warn` | `backpressure timeout: datagram send (E_BACKPRESSURE_TIMEOUT)`, `... stream write ...` or `... stream read ...` | same |
 | The first stream of the session released by garbage collection | `warn` | the server's abandoned-stream warning (see docs/OPERATIONS.md) | same |
+| The session reached a stream cap while streams sat idle | `warn` | `stream limit reached with <N> idle stream(s) ...` (see "Idle streams") | same |
 
 A session the application closes, or that its peer closes with any other
 reason, logs nothing: a peer-chosen close reason is never echoed. The client
@@ -627,7 +635,8 @@ On `/wasm`, `connectWasm()` (and so `connectWasmUnified()` and
 events, text, latches and redaction, from TypeScript instead of a native
 channel, so events arrive synchronously and there is no batch window. Each
 connect's events go to its own session only, also on a pooled endpoint, and
-neither option is part of the pool key. Wasm has no datagram-send or
+neither option is part of the pool key. The idle-stream warning comes from
+TypeScript on both engines (see "Idle streams"). Wasm has no datagram-send or
 stream-read backpressure timeout, no abandoned-stream event and no
 `tls.insecureSkipVerify` warning; `docs/PARITY_MATRIX.md` ("Client log
 events") lists the differences.
@@ -849,8 +858,60 @@ export type SessionMetricsSnapshot = {
   queuedBytes: number;
   /** Native only. This session's stream slots released by garbage collection. */
   streamsAbandoned?: number;
+  /** Active streams unused for limits.streamIdleWarningMs (see "Idle streams"). */
+  streamsIdle?: number;
 };
 ```
+
+### Idle streams
+
+`limits.streamIdleWarningMs` (default 30000, `0` turns everything below off;
+both engines, servers and clients, `/portable` included) is how long a stream
+may go without application activity before it counts as idle. Activity is
+anything the application does with the stream: the stream being handed to it
+(an open resolving, an incoming stream delivered), a read asked for or served,
+a write, close, abort, cancel, reset, stop-sending, or attaching a read sink.
+What the peer does never counts: a stream the peer keeps writing to that the
+application never reads goes idle. A read the application is still waiting on
+counts from when it asked, so a stream parked on a long read for longer than
+the threshold also reads as idle. A stream handed to a read sink counts from
+the attach: the sink's own reads are not application activity.
+
+Every session's `metricsSnapshot()` reports `streamsIdle`: the active streams
+of the session the application holds and has left idle for at least the
+threshold, computed when the snapshot is taken. It is 0 after the session
+closes and when the threshold is 0. On native, the streams a session holds
+weakly (its Node streams, and the W3C client streams built on them) count
+while they are alive; one the garbage collector took is no longer active and
+is counted in `streamsAbandoned` instead. Streams the peer opened that the
+application has not taken yet are not counted.
+
+When a session reaches a stream cap while at least one of its streams is
+idle, it logs one `warn` event, once per session:
+
+```
+stream limit reached with <N> idle stream(s) (no application activity for <T> ms or more): a stream dropped without close() or cancel() keeps its slot until the stream ends or the session closes (or, for some native streams, until garbage collection)
+```
+
+The check runs only where the TypeScript layer already is, never on a
+timer: when a local stream open is refused for want of a stream (or has to
+wait for one under `waitUntilAvailable`), and when the application is handed
+a stream (an open resolving, an incoming stream delivered) that takes the
+session to its cap. Wasm compares the session's active streams of that kind
+with `maxStreamsPerSessionBidi` / `maxStreamsPerSessionUni`; the native
+addon reports one `streamsActive` for both kinds, so native compares that
+total with the sum of the two caps, and a native session at its bidi cap
+with uni room left warns only on a refused open.
+
+The event goes to the session's `log`: a native server's `log` and a client's
+`connect()` `log` get `{ level: "warn", msg }`; a wasm server's `log` gets
+`{ type: "streams_idle", level: "warn", msg }` and a `connectWasm()` client's
+`log` the native shape; `/portable` passes `level` and `msg` through on both
+engines. With `debug` the event also carries `sessionId`, `peerIp` and
+`peerPort`; without, nothing beyond the text. A throwing callback is
+reported on the console and otherwise ignored. Without a `log` there is no
+event, and `streamsIdle` is still reported.
+
 
 ### Semantics (must be implemented)
 - `sendDatagram()` behaves the same on both engines (native and wasm, every server-session surface: root, `/portable`, `WasmServerSession`). A payload longer than `maxDatagramSize` rejects at once with `E_QUEUE_FULL` and never waits. Otherwise the payload must fit the session's and the server's queued-byte budgets (`maxQueuedBytesPerSession`, `maxQueuedBytesGlobal`), which inbound datagrams and stream data the application has not read yet occupy; a sent datagram holds no budget past the call. A **server** send that does not fit waits: it is retried whenever budget is released or another datagram is sent, resolves once it fits, and rejects with `E_BACKPRESSURE_TIMEOUT` once `backpressureTimeoutMs` has passed since the call (`E_SESSION_CLOSED` at once if the session closes first, locally or by the peer). A session's waiting sends go out in the order they were called: only the earliest one still waiting takes budget, a send made while others wait goes behind them even if it would fit, and when the earliest leaves (sent, timed out or closed) the next one tries at once. Every send that waits counts once in the server's `backpressureWaitCount`, however often it is retried, and every timeout counts in `backpressureTimeoutCount`. Each waiting send has its own deadline and holds only its own payload, and the payload bytes of one session's waiting sends never exceed `maxQueuedBytesPerSession`: a server send that would take them past it rejects at once with `E_QUEUE_FULL` and counts no wait (so does a payload larger than `maxQueuedBytesPerSession`, which could never fit). Payload bytes are what is capped, so many tiny waiting sends still cost a promise each. A **client** send (`connect()`'s session, `connectWasm`, the W3C `datagrams.writable`) that does not fit fails at once with `E_QUEUE_FULL` and counts nothing; the W3C writable errors with it. A native client send that fits waits only when its session's send channel (256 datagrams) is full, until `backpressureTimeoutMs` (`E_BACKPRESSURE_TIMEOUT`); sends that wait go out in the order they were called, and a send made while one waits goes behind it (until 1.0.0 waiting client sends left in the order the addon happened to run them). The W3C writable discards an oversize chunk and resolves.

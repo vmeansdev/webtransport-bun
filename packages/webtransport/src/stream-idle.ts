@@ -1,8 +1,10 @@
 /**
  * Idle application streams (`limits.streamIdleWarningMs`), shared by both
- * engines: when the application last used each stream. Pure: loads no addon
- * and no `node:` module.
+ * engines: when the application last used each stream, and the one warning a
+ * session gives when it reaches a stream cap while streams sit unused. Pure:
+ * loads no addon and no `node:` module.
  */
+import { E_LIMIT_EXCEEDED } from "./errors.js";
 
 const activities = new WeakMap<object, StreamActivity>();
 
@@ -35,4 +37,48 @@ export class StreamActivity {
 /** The activity record a stream registered for itself, if any. */
 export function activityOf(owner: object): StreamActivity | undefined {
 	return activities.get(owner);
+}
+
+/** Whether `err` refused a stream open for want of a stream slot or credit. */
+export function isStreamCapRefusal(err: unknown): boolean {
+	if ((err as { code?: unknown } | null)?.code === E_LIMIT_EXCEEDED) {
+		return true;
+	}
+	const message = err instanceof Error ? err.message : String(err);
+	return message.includes(E_LIMIT_EXCEEDED);
+}
+
+/** The warning's text, the same on both engines. */
+export function streamsIdleMessage(count: number, thresholdMs: number): string {
+	const streams = count === 1 ? "1 idle stream" : `${count} idle streams`;
+	return `stream limit reached with ${streams} (no application activity for ${thresholdMs} ms or more): a stream dropped without close() or cancel() keeps its slot until the stream ends or the session closes (or, for some native streams, until garbage collection)`;
+}
+
+/**
+ * One session's idle-stream warning: given at most once, the first time the
+ * session reaches a stream cap while at least one of its streams is idle.
+ * Never from a timer.
+ */
+export class IdleStreamWarning {
+	#fired = false;
+
+	constructor(
+		private readonly thresholdMs: number,
+		private readonly countIdle: () => number,
+		private readonly emit: (msg: string) => void,
+	) {}
+
+	/** False once the warning fired, or when the check is off (threshold 0). */
+	get armed(): boolean {
+		return !this.#fired && this.thresholdMs > 0;
+	}
+
+	/** The session reached a stream cap: warn if a stream is idle. */
+	capReached(): void {
+		if (!this.armed) return;
+		const count = this.countIdle();
+		if (count === 0) return;
+		this.#fired = true;
+		this.emit(streamsIdleMessage(count, this.thresholdMs));
+	}
 }

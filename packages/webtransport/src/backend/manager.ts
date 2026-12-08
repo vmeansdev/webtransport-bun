@@ -181,8 +181,8 @@ export class WasmTransportManager {
 	}
 
 	/** @internal Structured ops logging (Phase 7); also called from {@link WasmSession}. */
-	emitLog(type: string, fields: Record<string, unknown> = {}): void {
-		this.logger.emit(type, fields);
+	emitLog(...args: Parameters<ManagerLogger["emit"]>): void {
+		this.logger.emit(...args);
 	}
 
 	/** @internal Signal WT_DRAIN_SESSION for one established session. */

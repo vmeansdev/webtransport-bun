@@ -25,7 +25,7 @@ import {
 	sendNativeDatagram,
 	sendNativeDatagramBatch,
 } from "./session-common.js";
-import { SessionIdleStreams } from "./session-idle.js";
+import { type SessionIdleOptions, SessionIdleStreams } from "./session-idle.js";
 import {
 	adoptOpenedStream,
 	boundNativeCapacityWait,
@@ -76,10 +76,10 @@ export class NativeClientSession implements ClientSession {
 		closedPromise: Promise<CloseInfo>,
 		strictW3CErrors = false,
 		streamOpenWaitTimeoutMs = DEFAULT_LIMITS.backpressureTimeoutMs,
-		/** `limits.streamIdleWarningMs`; 0 (the default here) turns it off. */
-		streamIdleWarningMs = 0,
+		/** Idle-stream metric and warning; off when omitted. */
+		idle?: SessionIdleOptions,
 	) {
-		this.#idle = new SessionIdleStreams(streamIdleWarningMs);
+		this.#idle = new SessionIdleStreams(nativeHandle, idle);
 		this.#streams = new SessionStreams(this.#idle);
 		this.#nativeHandle = nativeHandle;
 		this.#readyPromise = readyPromise;
@@ -218,10 +218,11 @@ export class NativeClientSession implements ClientSession {
 		const h = this.#nativeHandle;
 		try {
 			const nativeStream: any = await openStreamWithWait(
-				() =>
+				this.#idle.reportRefusals(() =>
 					(kind === "bidi" ? h.createBidiStream() : h.createUniStream()).then(
 						unwrapNativeValue,
 					),
+				),
 				options,
 				this.#streamOpenWaitTimeoutMs,
 				() => this.#closed,

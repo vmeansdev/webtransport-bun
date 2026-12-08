@@ -58,6 +58,10 @@ function wasmLogEventToPortable(event: {
 		type: event.type,
 		level: WASM_WARN_EVENTS.has(event.type) ? "warn" : "info",
 		msg: detail ? `${event.type}: ${detail}` : event.type,
+		// An event that already speaks the native shape keeps its own text.
+		...(typeof event.msg === "string"
+			? { level: event.level as PortableLogEvent["level"], msg: event.msg }
+			: {}),
 	};
 }
 

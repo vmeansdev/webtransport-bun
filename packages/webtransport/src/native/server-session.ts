@@ -17,7 +17,7 @@ import {
 	sendNativeDatagram,
 	sendNativeDatagramBatch,
 } from "./session-common.js";
-import { SessionIdleStreams } from "./session-idle.js";
+import { type SessionIdleOptions, SessionIdleStreams } from "./session-idle.js";
 import type {
 	QuicConnectionStats,
 	SessionMetricsSnapshot,
@@ -55,11 +55,11 @@ export class NativeServerSession implements ServerSession {
 		nativeHandle: NativeSessionHandle,
 		closedPromise: Promise<CloseInfo>,
 		streamOpenWaitTimeoutMs: number,
-		/** `limits.streamIdleWarningMs`; 0 (the default here) turns it off. */
-		streamIdleWarningMs = 0,
+		/** Idle-stream metric and warning; off when omitted. */
+		idle?: SessionIdleOptions,
 	) {
 		this.#nativeHandle = nativeHandle;
-		this.#idle = new SessionIdleStreams(streamIdleWarningMs);
+		this.#idle = new SessionIdleStreams(nativeHandle, idle);
 		this.#has0Rtt = nativeHandle.has0Rtt ?? false;
 		this.#closedPromise = closedPromise.then(
 			(info) => this.#requestedCloseInfo ?? normalizeCloseInfo(info, undefined),

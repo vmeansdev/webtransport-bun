@@ -98,6 +98,7 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 - backpressureTimeoutCount
 - rateLimitedCount, limitExceededCount
 - streamsAbandoned (native; above zero is an application stream leak, see "Abandoned streams")
+- streamsIdle on session snapshots, and the `stream limit reached with <N> idle stream(s)` warning (both engines; see "Abandoned streams")
 
 See docs/METRICS.md for full metrics reference and structured log format.
 
@@ -454,7 +455,8 @@ sessions, sets that per session, so a connection's limit is `(cap + 16) ×
 wtMaxSessions`, at most 65,552 per type, and costs that many entries.
 Per-connection bytes are not quoted here because they have not been measured.
 Millisecond limits (`backpressureTimeoutMs`, `handshakeTimeoutMs`,
-`idleTimeoutMs`, `keepAliveIntervalMs`) are capped at 2,147,483,647.
+`idleTimeoutMs`, `keepAliveIntervalMs`, `streamIdleWarningMs`) are capped at
+2,147,483,647.
 
 ### Abandoned streams
 
@@ -504,6 +506,19 @@ collection never runs for a dropped one and it keeps its slot until the
 stream ends on the wire (both halves, as above) or the session closes. There
 is nothing to count, so wasm sessions and servers have no
 `streamsAbandoned`; watch `streamsActive` against the caps instead.
+
+The recommended signal on both engines is the idle-stream check
+(`limits.streamIdleWarningMs`, default 30000 ms; docs/SPEC.md, "Idle
+streams"). Every session's `metricsSnapshot()` reports `streamsIdle`, the
+streams the application holds and has not read, written, closed, cancelled,
+reset or stopped for that long, whatever the engine or the stream form. A
+session that reaches a stream cap while any of them are idle logs one `warn`
+event to its `log` (`stream limit reached with <N> idle stream(s) ...`),
+before the caps run out rather than after garbage collection. A long-lived
+stream the application parks on a read with no traffic also reads as idle,
+so judge `streamsIdle` against the streams you expect to be quiet; set the
+threshold above your longest expected quiet period, or 0 to turn the check
+off.
 
 ### Flow-control windows
 

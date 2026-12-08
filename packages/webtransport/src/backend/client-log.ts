@@ -21,6 +21,7 @@ const LATCH = {
 	streamLimitUni: 1 << 2,
 	streamWriteTimeout: 1 << 3,
 	sessionEnded: 1 << 4,
+	streamsIdle: 1 << 5,
 } as const;
 
 type SessionFields = { sessionId: string; peerIp: string; peerPort: number };
@@ -81,6 +82,11 @@ export class WasmClientLog {
 			"warn",
 			"backpressure timeout: stream write (E_BACKPRESSURE_TIMEOUT)",
 		);
+	}
+
+	/** The session reached a stream cap with idle streams (stream-idle.ts). */
+	streamsIdle(msg: string): void {
+		this.#emit(LATCH.streamsIdle, "warn", msg);
 	}
 
 	/** The session ended without a local close; `reason` is its close reason. */

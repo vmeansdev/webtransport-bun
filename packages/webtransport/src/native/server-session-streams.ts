@@ -61,7 +61,7 @@ export class ServerSessionStreams {
 				: () => this.nativeHandle.createUniStream();
 		try {
 			return await openStreamWithWait(
-				() => open().then(unwrapNativeValue),
+				this.idle.reportRefusals(() => open().then(unwrapNativeValue)),
 				options,
 				this.streamOpenWaitTimeoutMs,
 				this.isClosed,

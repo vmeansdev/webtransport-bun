@@ -127,7 +127,7 @@ export declare class ManagerLogger {
     private debugLog;
     constructor(logFn?: ManagerLogFn | null, debugLog?: boolean);
     set(log: ManagerLogFn | null, debug: boolean): void;
-    emit(type: string, fields: Record<string, unknown>): void;
+    emit(type: string, fields?: Record<string, unknown>, debugFields?: Record<string, unknown>): void;
 }
 
 // backend/manager-tls.d.ts

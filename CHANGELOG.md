@@ -834,6 +834,17 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **Idle streams: `limits.streamIdleWarningMs` and `streamsIdle`.** Both
+  engines, servers and clients (default 30000 ms, 0 off). Every session's
+  `metricsSnapshot()` reports `streamsIdle`, the active streams the
+  application holds and has not read, written, closed, aborted, cancelled,
+  reset, stopped or handed to a sink for that long (what the peer does does
+  not count), and a session that reaches a stream cap while streams are idle
+  logs one `warn` to its `log`: `stream limit reached with <N> idle
+  stream(s) ...`. It names streams the application dropped without
+  `close()` or `cancel()` before the caps run out, on wasm too, where no
+  garbage collection ever releases them (docs/SPEC.md, "Idle streams").
+
 - `log` and `debug` on the wasm client: `connectWasm()`,
   `connectWasmUnified()` and `createUnifiedClient()` take the callback and the
   flag native `connect()` takes and report the same `LogEvent`s with the same

@@ -5,6 +5,7 @@ import {
 import type { CloseInfo } from "../types.js";
 import type { NativeAddon, NativeServerSessionEvent } from "./addon-types.js";
 import { NativeServerSession } from "./server-session.js";
+import type { SessionIdleOptions } from "./session-idle.js";
 import type { LogEvent } from "./types-limits.js";
 import type { ServerOptions } from "./types-server-options.js";
 
@@ -23,8 +24,8 @@ export interface ServerSessionDispatcherContext {
 	native: NativeAddon;
 	opts: ServerOptions;
 	backpressureTimeoutMs: number;
-	/** `limits.streamIdleWarningMs` of every session. */
-	streamIdleWarningMs: number;
+	/** Every session's idle-stream metric and warning. */
+	idle: SessionIdleOptions;
 	emitUserLog: (event: LogEvent) => void;
 	state: ServerDispatchState;
 }
@@ -43,14 +44,7 @@ export function createServerDispatchState(): ServerDispatchState {
 export function createServerSessionDispatcher(
 	ctx: ServerSessionDispatcherContext,
 ): (events: NativeServerSessionEvent[]) => void {
-	const {
-		native,
-		opts,
-		backpressureTimeoutMs,
-		streamIdleWarningMs,
-		emitUserLog,
-		state,
-	} = ctx;
+	const { native, opts, backpressureTimeoutMs, idle, emitUserLog, state } = ctx;
 	const closeLateAcceptedSession = (
 		id: string,
 		peerIp: string,
@@ -98,7 +92,7 @@ export function createServerSessionDispatcher(
 					nativeSession,
 					closedPromise,
 					backpressureTimeoutMs,
-					streamIdleWarningMs,
+					idle,
 				);
 				state.activeOnSessionCallbacks++;
 				let maybePromise: void | Promise<void>;

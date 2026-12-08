@@ -15,13 +15,18 @@ export class ManagerLogger {
 		this.debugLog = debug;
 	}
 
-	emit(type: string, fields: Record<string, unknown>): void {
+	/** `debugFields` (session ids, peer addresses) are added only under `debug`. */
+	emit(
+		type: string,
+		fields: Record<string, unknown> = {},
+		debugFields?: Record<string, unknown>,
+	): void {
 		if (!this.logFn) return;
 		// Only raw PEM material is sensitive here — derived hashes like
 		// `defaultCertHashBase64` are already handed to clients for pinning,
 		// so a naive "cert"/"key" substring match would over-redact them.
 		const event = this.debugLog
-			? { type, ...fields }
+			? { type, ...fields, ...debugFields }
 			: {
 					type,
 					...Object.fromEntries(

@@ -104,6 +104,7 @@ that fail when one disappears.
 | streamsActive | number | Open streams (bidi + uni) on this session |
 | queuedBytes | number | Server session: this session's queued receive bytes plus queued stream-send bytes, the per-session counterpart of `queuedBytesGlobal` (so it can exceed `maxQueuedBytesPerSession` the same way). Client session: the queued bytes charged to its datagram budget. |
 | streamsAbandoned | number? | Native only: this session's streams whose slot was released only by garbage collection, on server and client sessions alike. A server session's count is also part of the server's `streamsAbandoned`. Omitted on WASM, where a dropped stream keeps its slot until the session closes. |
+| streamsIdle | number? | Active streams the application holds on this session and has not used (read, written, closed, aborted, cancelled, reset, stopped, handed to a sink) for `limits.streamIdleWarningMs`, computed at snapshot time; peer activity does not count. 0 after the session closes and when the threshold is 0. Both engines, every session type (docs/SPEC.md, "Idle streams"). |
 
 The session counters are cumulative for the session's lifetime and reset with
 it; they are not labelled per session in `metricsToPrometheus()` (that would
