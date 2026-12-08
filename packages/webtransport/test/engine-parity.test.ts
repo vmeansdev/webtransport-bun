@@ -1178,6 +1178,63 @@ async function idleClientStreamsAtSessionEnd(engine: Engine, closer: Closer) {
 	});
 }
 
+/**
+ * `sender` writes 5000 bytes on a stream it opened (with a FIN when `fin`),
+ * waits until the peer has accepted the stream and the bytes have had time to
+ * arrive, then closes the session. The peer starts reading only after both
+ * ends report closed: what it reads, and how its reading ends.
+ */
+async function unreadBytesAtSessionEnd(
+	engine: Engine,
+	sender: Side,
+	kind: "bidi" | "uni",
+	fin: boolean,
+) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const [from, to] =
+			sender === "server" ? [session, client] : [client, session];
+		const open = async () => {
+			if (kind === "uni") return from.createUnidirectionalStream();
+			return (await from.createBidirectionalStream()).writable;
+		};
+		const writer = (await open()).getWriter();
+		await writer.write(new Uint8Array(5000).fill(9));
+		if (fin) await withTimeout(writer.close(), WAIT_MS, "sender close");
+		const incoming =
+			kind === "uni"
+				? to.incomingUnidirectionalStreams
+				: to.incomingBidirectionalStreams;
+		const accepted = await readWithTimeout(
+			(incoming as ReadableStream<unknown>).getReader(),
+			WAIT_MS,
+			"accept",
+		);
+		if (accepted.done) throw new Error("no incoming stream");
+		const readable = (
+			kind === "uni"
+				? accepted.value
+				: (accepted.value as { readable: ReadableStream<Uint8Array> }).readable
+		) as ReadableStream<Uint8Array>;
+		await sleep(200);
+		if (sender === "server") session.close({ code: 3 });
+		else client.close({ closeCode: 3 });
+		await withTimeout(session.closed, WAIT_MS, "server closed");
+		await withTimeout(client.closed, WAIT_MS, "client closed");
+		const reader = readable.getReader();
+		let bytes = 0;
+		const end = await streamOutcome(async () => {
+			for (;;) {
+				const { done, value } = await readWithTimeout(reader, WAIT_MS, "read");
+				if (done) return "FIN";
+				bytes += value.byteLength;
+			}
+		});
+		return { bytes, end };
+	});
+}
+
 const IDLE_STREAM_AT_SESSION_END = {
 	write: SESSION_CLOSED,
 	writeAgain: SESSION_CLOSED,
@@ -2205,6 +2262,17 @@ const cases: ParityCase[] = [
 			},
 			run: (engine) => idleClientStreamsAtSessionEnd(engine, closer),
 		}),
+	),
+	...(["server", "client"] as const).flatMap((sender) =>
+		(["bidi", "uni"] as const).flatMap((kind) =>
+			[true, false].map(
+				(fin): ParityCase => ({
+					name: `bytes the ${sender} sent on a ${kind} stream${fin ? " with its FIN" : ""} and the peer had not read when the ${sender} closed the session are discarded: the peer's read fails with E_SESSION_CLOSED`,
+					expected: { bytes: 0, end: SESSION_CLOSED },
+					run: (engine) => unreadBytesAtSessionEnd(engine, sender, kind, fin),
+				}),
+			),
+		),
 	),
 	{
 		name: "a peer stream over the server's stream cap is refused with STOP_SENDING code 0",

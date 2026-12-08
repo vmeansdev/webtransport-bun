@@ -1115,6 +1115,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Bytes a peer sent before closing the session, with or without a FIN, that
+  the application had not read yet are discarded on every receive stream and
+  the read fails with `E_SESSION_CLOSED`, on both engines and both sides
+  (`docs/SPEC.md`, session-end semantics). A native client delivered them and
+  the FIN, and so did a wasm client of a native server, while a wasm client of
+  a wasm server and every server discarded them.
+
 - A stream of an ended session fails every later write, read and writable
   `close()` with `E_SESSION_CLOSED` on both engines, with or without a read
   pending when the session ended. A native client stream with no read pending

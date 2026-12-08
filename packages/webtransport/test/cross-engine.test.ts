@@ -554,6 +554,40 @@ const cases: CrossCase[] = [
 				};
 			}),
 	},
+	...[true, false].map(
+		(fin): CrossCase => ({
+			name: `bytes the server sent${fin ? " with a FIN" : ""} before closing the session and the client had not read are discarded`,
+			expected: { bytes: 0, end: SESSION_CLOSED },
+			run: (pair) =>
+				withPair(pair, {}, async (rig) => {
+					const client = await rig.open();
+					const session = await rig.session();
+					const stream = await session.createBidirectionalStream();
+					const writer = stream.writable.getWriter();
+					await writer.write(new Uint8Array(5000).fill(9));
+					if (fin) await withTimeout(writer.close(), WAIT_MS, "close");
+					const accepted = await readWithTimeout(
+						client.incomingBidirectionalStreams.getReader(),
+						WAIT_MS,
+						"accept",
+					);
+					if (accepted.done) throw new Error("no incoming stream");
+					await sleep(200);
+					session.close({ code: 3 });
+					await withTimeout(client.closed, WAIT_MS, "client closed");
+					const reader = accepted.value.readable.getReader();
+					let bytes = 0;
+					const end = await outcome(async () => {
+						for (;;) {
+							const r = await readWithTimeout(reader, WAIT_MS, "read");
+							if (r.done) return "FIN";
+							bytes += r.value.byteLength;
+						}
+					});
+					return { bytes, end };
+				}),
+		}),
+	),
 	{
 		name: "datagrams echo, the empty one and one of the largest size both sides allow",
 		expected: { echoed: ["0", "max"] },

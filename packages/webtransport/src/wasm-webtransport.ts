@@ -190,6 +190,7 @@ async function openStreamWithWait<T>(
 function streamReadable(
 	stream: WasmStream,
 	strictW3CErrors: boolean,
+	live?: Set<() => void>,
 ): ReadableStream<Uint8Array> {
 	let cancelled = false;
 	let pullPending = false;
@@ -207,6 +208,31 @@ function streamReadable(
 		for (const item of pending) item.reservation?.release();
 		pending.length = 0;
 	};
+	// Ends the readable when its session ends, even after the transport
+	// finished the stream: bytes and a FIN not yet delivered are discarded
+	// (docs/SPEC.md, "Streams at session end").
+	const endWithSession = () => {
+		releasePending();
+		settle();
+		try {
+			controller.error(
+				createW3CMappedError(
+					E_SESSION_CLOSED,
+					`${E_SESSION_CLOSED}: the stream's session has ended`,
+					strictW3CErrors,
+				),
+			);
+		} catch {
+			// Already closed or errored: a settled stream stays settled.
+		}
+	};
+	const settle = () => {
+		live?.delete(endWithSession);
+	};
+	const close = () => {
+		settle();
+		controller.close();
+	};
 	const deliver = () => {
 		if (cancelled) return;
 		if (pending.length === 0) {
@@ -214,7 +240,7 @@ function streamReadable(
 				finPending = false;
 				pullPending = false;
 				try {
-					controller.close();
+					close();
 				} catch {}
 			}
 			return;
@@ -230,7 +256,7 @@ function streamReadable(
 		}
 		if (item.fin || (finPending && pending.length === 0)) {
 			finPending = false;
-			controller.close();
+			close();
 		} else if (pending.length === 0) {
 			stream.resume();
 		}
@@ -257,8 +283,10 @@ function streamReadable(
 					},
 					{ retainReservation: true },
 				);
+				live?.add(endWithSession);
 				stream.onReset((code) => {
 					releasePending();
+					settle();
 					try {
 						controller.error(
 							createW3CMappedError(
@@ -272,18 +300,7 @@ function streamReadable(
 						// Already closed/errored — a settled stream stays settled.
 					}
 				});
-				stream.onSessionEnded(() => {
-					releasePending();
-					try {
-						controller.error(
-							createW3CMappedError(
-								E_SESSION_CLOSED,
-								`${E_SESSION_CLOSED}: the stream's session has ended`,
-								strictW3CErrors,
-							),
-						);
-					} catch {}
-				});
+				stream.onSessionEnded(endWithSession);
 			},
 			pull() {
 				if (sinkTaken) {
@@ -297,6 +314,7 @@ function streamReadable(
 			cancel(reason) {
 				cancelled = true;
 				releasePending();
+				settle();
 				// STOP_SENDING carries the cancel reason's application code, the same
 				// mapping the native facade applies to `readable.cancel()`.
 				const { code, error } = teardownStreamErrorCode(reason);
@@ -371,12 +389,13 @@ function streamWritable(
 function toBidi(
 	stream: WasmStream,
 	strictW3CErrors: boolean,
+	live: Set<() => void>,
 	scheduler?: SendScheduler,
 	policy?: SendPolicy,
 	onBytesSent?: (bytes: number) => void,
 ): WebTransportBidirectionalStream {
 	return {
-		readable: streamReadable(stream, strictW3CErrors),
+		readable: streamReadable(stream, strictW3CErrors, live),
 		writable: streamWritable(stream, scheduler, policy, onBytesSent),
 	};
 }
@@ -605,6 +624,8 @@ export class WasmWebTransport {
 	readonly #strictW3CErrors: boolean;
 	readonly #sendGroupBytes = new Map<number, number>();
 	readonly #sendScheduler = new SendScheduler();
+	/** Stream readables not yet settled, each ended when the session closes. */
+	readonly #liveReadables = new Set<() => void>();
 	#nextSendGroupId = 1;
 
 	constructor(
@@ -628,6 +649,12 @@ export class WasmWebTransport {
 			this.resolveDraining = () => resolve(undefined);
 		});
 
+		const endReadables = () => {
+			const live = [...this.#liveReadables];
+			this.#liveReadables.clear();
+			for (const end of live) end();
+		};
+		session.closed.then(endReadables, endReadables);
 		this.closed = session.closed
 			.then((info) => ({
 				closeCode: info.code,
@@ -671,7 +698,9 @@ export class WasmWebTransport {
 			if (!stream) return;
 			bidiPullPending = false;
 			try {
-				bidiController.enqueue(toBidi(stream, this.#strictW3CErrors));
+				bidiController.enqueue(
+					toBidi(stream, this.#strictW3CErrors, this.#liveReadables),
+				);
 			} catch {
 				stream.stop(0);
 				stream.reset(0);
@@ -683,7 +712,9 @@ export class WasmWebTransport {
 			if (!stream) return;
 			uniPullPending = false;
 			try {
-				uniController.enqueue(streamReadable(stream, this.#strictW3CErrors));
+				uniController.enqueue(
+					streamReadable(stream, this.#strictW3CErrors, this.#liveReadables),
+				);
 			} catch {
 				stream.stop(0);
 			}
@@ -901,6 +932,7 @@ export class WasmWebTransport {
 		return toBidi(
 			stream,
 			this.#strictW3CErrors,
+			this.#liveReadables,
 			this.#sendScheduler,
 			policy,
 			(bytes) => this._recordSendGroupBytes(policy.groupId, bytes),
