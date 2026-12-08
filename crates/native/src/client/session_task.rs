@@ -85,6 +85,7 @@ impl ClientSessionHandle {
             closed: Arc::clone(&closed_flag),
             datagram_lifecycle_notify: Arc::clone(&lifecycle_notify),
             transport: Arc::clone(&transport),
+            send_line: Default::default(),
             zero_rtt,
         };
 

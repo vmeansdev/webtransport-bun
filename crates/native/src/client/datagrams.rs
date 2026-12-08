@@ -1,6 +1,6 @@
 //! Client datagram send state, budget reservation, and queue drain helpers.
 
-use super::ClientMetrics;
+use super::{ClientLinePlace, ClientMetrics, ClientSendLine};
 use crate::datagram_batch::DATAGRAM_BATCH_MAX;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -79,6 +79,7 @@ pub(super) struct ClientDatagramSendState {
     pub(super) datagram_budget_bytes: u64,
     pub(super) backpressure_timeout_ms: u64,
     pub(super) max_datagram_size: usize,
+    pub(super) line: Arc<ClientSendLine>,
 }
 
 impl ClientDatagramSendState {
@@ -88,11 +89,20 @@ impl ClientDatagramSendState {
     /// asymmetry with the server is pre-existing and deliberate, and the batch
     /// path inherits each handle's per-datagram semantics element by element
     /// rather than inventing a third behavior.
+    ///
+    /// `place` is the send's place in the session's send line, taken at the
+    /// call: the send waits for its turn before it may wait for the channel.
     pub(super) async fn send_one(
         &self,
         bytes: Vec<u8>,
         deadline: tokio::time::Instant,
+        place: Option<&ClientLinePlace>,
     ) -> Result<()> {
+        if let Some(place) = place {
+            if !place.wait_turn(deadline).await {
+                return Err(self.backpressure_timeout());
+            }
+        }
         if self.closed.load(Ordering::Relaxed) {
             return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
         }
@@ -116,13 +126,17 @@ impl ClientDatagramSendState {
                 self.client_metrics
                     .queued_bytes
                     .fetch_sub(sz, Ordering::Relaxed);
-                self.client_metrics
-                    .log(crate::client_log::ClientLogEvent::BackpressureTimeout(
-                        crate::client_log::BackpressureOp::DatagramSend,
-                    ));
-                Err(napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT"))
+                Err(self.backpressure_timeout())
             }
         }
+    }
+
+    fn backpressure_timeout(&self) -> napi::Error {
+        self.client_metrics
+            .log(crate::client_log::ClientLogEvent::BackpressureTimeout(
+                crate::client_log::BackpressureOp::DatagramSend,
+            ));
+        napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT")
     }
 
     /// The non-parking twin of [`send_one`](Self::send_one).
@@ -136,6 +150,10 @@ impl ClientDatagramSendState {
         }
         if bytes.len() > self.max_datagram_size {
             return Some("E_QUEUE_FULL");
+        }
+        // Behind a waiting send this one waits too, so it cannot overtake it.
+        if !self.line.is_empty() {
+            return Some(crate::session::WOULD_BLOCK);
         }
         let sz = bytes.len() as u64;
         if !try_reserve_client_queued_bytes(&self.client_metrics, self.datagram_budget_bytes, sz) {

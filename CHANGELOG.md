@@ -1127,6 +1127,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Native client datagram sends that wait for room in the session's send
+  channel go out in the order they were called, and a send made while one
+  waits goes behind it, as parked server sends do. They took their turn in
+  the order the addon first ran their futures, so a burst of sends could
+  arrive reordered (176 of 3000 with every send on the promise path). Waiting
+  sends now join a per-session line at the call, and a place leaving the front
+  wakes only the next one.
+
 - A closed native client session gives its UDP socket back even while the
   application still holds its stream objects. Each native stream handle owns
   a quinn stream, which owns the connection, so a held stream kept the

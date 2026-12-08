@@ -1,8 +1,8 @@
 //! N-API ClientSessionHandle struct and thin binding surface.
 
 use super::{
-    effective_max_datagram_size, AcceptBiReq, AcceptUniReq, ClientMetrics, OpenBiReq, OpenUniReq,
-    SessionTransport,
+    effective_max_datagram_size, AcceptBiReq, AcceptUniReq, ClientMetrics, ClientSendLine,
+    OpenBiReq, OpenUniReq, SessionTransport,
 };
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use crate::error::WtResult;
@@ -35,6 +35,8 @@ pub struct ClientSessionHandle {
     /// The connection, for wire-level stats, drain and close; empty for
     /// detached/test handles and once the session has ended.
     pub(super) transport: Arc<SessionTransport>,
+    /// The order of this session's datagram sends that wait.
+    pub(super) send_line: Arc<ClientSendLine>,
     pub(super) zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
 }
 
@@ -110,12 +112,9 @@ impl ClientSessionHandle {
             .map(|n| n as u32))
     }
 
-    #[napi]
-    pub async fn send_datagram(&self, data: Buffer) -> Option<String> {
-        match self.send_datagram_inner(data).await {
-            Ok(()) => None,
-            Err(error) => Some(error.reason.clone()),
-        }
+    #[napi(ts_return_type = "Promise<string | null>")]
+    pub fn send_datagram(&self, env: Env, data: Buffer) -> Result<JsObject> {
+        self.send_datagram_inner(env, data)
     }
 
     #[napi(js_name = "trySendDatagram")]

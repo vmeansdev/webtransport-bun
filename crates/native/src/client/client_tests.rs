@@ -183,6 +183,7 @@ impl DatagramTestHarness {
             closed: Arc::clone(&closed),
             datagram_lifecycle_notify: Arc::clone(&lifecycle_notify),
             transport: Arc::default(),
+            send_line: Arc::default(),
             zero_rtt: None,
         };
         Self {
@@ -663,6 +664,7 @@ async fn delivery_failure_removes_registry_entry_and_signals_close() {
         closed: Arc::clone(&closed_flag),
         datagram_lifecycle_notify: Arc::new(Notify::new()),
         transport: Arc::default(),
+        send_line: Arc::default(),
         zero_rtt: None,
     };
     let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
@@ -714,6 +716,7 @@ fn remove_registry_entry_recovers_poison_and_removes_entry() {
             closed: Arc::new(AtomicBool::new(false)),
             datagram_lifecycle_notify: Arc::new(Notify::new()),
             transport: Arc::default(),
+            send_line: Arc::default(),
             zero_rtt: None,
         },
     );
@@ -1692,4 +1695,92 @@ async fn a_session_transport_reads_gone_only_once_marked() {
     timeout(Duration::from_millis(500), transport.gone.wait())
         .await
         .expect("marked gone after release");
+}
+
+fn line_send_state(capacity: usize) -> (super::ClientDatagramSendState, mpsc::Receiver<Vec<u8>>) {
+    let (tx, rx) = mpsc::channel::<Vec<u8>>(capacity);
+    let state = super::ClientDatagramSendState {
+        tx,
+        closed: Arc::new(AtomicBool::new(false)),
+        client_metrics: Arc::new(ClientMetrics::default()),
+        datagram_budget_bytes: 1 << 20,
+        backpressure_timeout_ms: 2000,
+        max_datagram_size: 1200,
+        line: Arc::default(),
+    };
+    (state, rx)
+}
+
+#[tokio::test]
+async fn the_client_send_line_serves_places_in_join_order() {
+    let line = Arc::new(super::ClientSendLine::default());
+    assert!(line.is_empty());
+    let first = super::ClientSendLine::join(&line);
+    let second = super::ClientSendLine::join(&line);
+    let third = super::ClientSendLine::join(&line);
+    let soon = tokio::time::Instant::now() + Duration::from_millis(30);
+    assert!(!second.wait_turn(soon).await);
+    let later = tokio::time::Instant::now() + Duration::from_millis(500);
+    assert!(first.wait_turn(later).await);
+    // A place leaving from the middle gives nobody a turn.
+    drop(second);
+    assert!(!third.wait_turn(soon).await);
+    let waiting = tokio::spawn(async move { third.wait_turn(later).await });
+    tokio::task::yield_now().await;
+    drop(first);
+    assert!(waiting.await.expect("join"));
+    assert!(line.is_empty());
+}
+
+#[tokio::test]
+async fn a_client_send_made_while_one_waits_goes_behind_it() {
+    let (state, _rx) = line_send_state(4);
+    let place = super::ClientSendLine::join(&state.line);
+    assert_eq!(state.try_send_one(b"x"), Some(crate::session::WOULD_BLOCK));
+    drop(place);
+    assert_eq!(state.try_send_one(b"x"), None);
+}
+
+#[tokio::test]
+async fn parked_client_sends_leave_in_call_order_whatever_order_they_run_in() {
+    let (state, mut rx) = line_send_state(1);
+    let state = Arc::new(state);
+    assert_eq!(state.try_send_one(&[0]), None);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let places: Vec<_> = (1u8..=5)
+        .map(|tag| (tag, super::ClientSendLine::join(&state.line)))
+        .collect();
+    let mut sends = Vec::new();
+    for (tag, place) in places.into_iter().rev() {
+        let state = Arc::clone(&state);
+        sends.push(tokio::spawn(async move {
+            state.send_one(vec![tag], deadline, Some(&place)).await
+        }));
+    }
+    let mut order = Vec::new();
+    for _ in 0..6 {
+        let item = timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .expect("a datagram")
+            .expect("channel open");
+        order.push(item[0]);
+    }
+    for send in sends {
+        send.await.expect("join").expect("sent");
+    }
+    assert_eq!(order, vec![0, 1, 2, 3, 4, 5]);
+}
+
+#[tokio::test]
+async fn a_parked_client_send_times_out_while_waiting_for_its_turn() {
+    let (state, _rx) = line_send_state(1);
+    let ahead = super::ClientSendLine::join(&state.line);
+    let place = super::ClientSendLine::join(&state.line);
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(30);
+    let err = state
+        .send_one(vec![1], deadline, Some(&place))
+        .await
+        .expect_err("the place ahead never leaves");
+    assert_eq!(err.reason, "E_BACKPRESSURE_TIMEOUT");
+    drop(ahead);
 }

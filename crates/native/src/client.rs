@@ -5,6 +5,7 @@ mod config;
 mod connect;
 mod connect_0rtt;
 mod connect_napi;
+mod datagram_line;
 mod datagram_read;
 mod datagrams;
 mod metrics;
@@ -49,6 +50,7 @@ use config::{
 };
 use connect::run_connect;
 use connect_0rtt::run_connect_0rtt;
+use datagram_line::{ClientLinePlace, ClientSendLine};
 use datagram_read::{
     run_client_datagram_forwarder, settle_client_receive_accounting_after_close, ForwarderDoneGuard,
 };

@@ -2,7 +2,7 @@
 
 use super::{
     mark_client_closed_and_notify, note_closing_connection, ClientDatagramReadState,
-    ClientDatagramSendState, ClientSessionHandle,
+    ClientDatagramSendState, ClientSendLine, ClientSessionHandle,
 };
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use crate::error::{
@@ -16,13 +16,33 @@ use std::sync::Arc;
 use tokio::sync::oneshot;
 
 impl ClientSessionHandle {
-    pub(super) async fn send_datagram_inner(&self, data: Buffer) -> Result<()> {
-        let Some(state) = self.datagram_send_state() else {
-            return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
+    pub(super) fn send_datagram_inner(&self, env: Env, data: Buffer) -> Result<JsObject> {
+        // Settled or in line before this returns, on the JS thread: a send
+        // that has to wait takes its place now, so waiting sends keep the
+        // order they were made in, and one that need not wait goes at once.
+        let parked = match self.datagram_send_state() {
+            None => Err(Some("E_SESSION_CLOSED")),
+            Some(state) => match state.try_send_one(data.as_ref()) {
+                Some(crate::session::WOULD_BLOCK) => {
+                    let place = ClientSendLine::join(&state.line);
+                    Ok((state, place, data.to_vec()))
+                }
+                settled => Err(settled),
+            },
         };
-        let deadline = tokio::time::Instant::now()
-            + tokio::time::Duration::from_millis(state.backpressure_timeout_ms);
-        state.send_one(data.to_vec(), deadline).await
+        env.spawn_future(async move {
+            let (state, place, bytes) = match parked {
+                Ok(parked) => parked,
+                Err(settled) => return Ok(settled.map(str::to_string)),
+            };
+            let deadline = tokio::time::Instant::now()
+                + tokio::time::Duration::from_millis(state.backpressure_timeout_ms);
+            Ok(state
+                .send_one(bytes, deadline, Some(&place))
+                .await
+                .err()
+                .map(|error| error.reason.clone()))
+        })
     }
 
     pub(super) fn send_datagram_batch_inner(
@@ -33,6 +53,11 @@ impl ClientSessionHandle {
     ) -> Result<JsObject> {
         let prepared = crate::datagram_batch::prepare_batch(&data);
         let state = self.datagram_send_state();
+        // The batch's place in line, taken at the call; its elements go out
+        // from the front of the line, in order.
+        let place = state
+            .as_ref()
+            .map(|state| ClientSendLine::join(&state.line));
         let elapsed = u64::from(elapsed_ms.unwrap_or(0));
         env.spawn_future(async move {
             let Some(state) = state else {
@@ -45,11 +70,12 @@ impl ClientSessionHandle {
                 + tokio::time::Duration::from_millis(
                     state.backpressure_timeout_ms.saturating_sub(elapsed),
                 );
+            let place = place.as_ref();
             Ok(crate::datagram_batch::send_prepared(prepared, |bytes| {
                 let state = &state;
                 async move {
                     state
-                        .send_one(bytes, deadline)
+                        .send_one(bytes, deadline, place)
                         .await
                         .map_err(|err| err.reason.clone())
                 }
@@ -69,6 +95,7 @@ impl ClientSessionHandle {
             datagram_budget_bytes: self.datagram_budget_bytes,
             backpressure_timeout_ms: self.backpressure_timeout_ms,
             max_datagram_size: self.max_datagram_size,
+            line: Arc::clone(&self.send_line),
         })
     }
 
