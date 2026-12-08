@@ -103,21 +103,35 @@ pub(super) fn remaining_until(
 
 /// Enqueue a command for the write bridge within the backpressure deadline.
 /// A command that cannot be enqueued in time is dropped (a data chunk releases
-/// its byte reservation) and reported as `E_BACKPRESSURE_TIMEOUT`; a closed
-/// queue means the bridge is gone, which is a reset stream.
+/// its byte reservation) and reported as `E_BACKPRESSURE_TIMEOUT`. A closed
+/// queue means the bridge is gone: the failure it recorded in `state` before
+/// closing (a peer STOP_SENDING, a failed write) is what ended the half, and a
+/// bridge that recorded none was reset locally.
 pub(super) async fn enqueue_before(
     tx: &mpsc::Sender<StreamCmd>,
     cmd: StreamCmd,
     deadline: Option<tokio::time::Instant>,
+    state: Option<&WriteState>,
+    budget: Option<&StreamBudget>,
 ) -> Result<()> {
     let sent = match remaining_until(deadline) {
         None => tx.send(cmd).await,
         Some(left) => match tokio::time::timeout(left, tx.send(cmd)).await {
             Ok(sent) => sent,
-            Err(_) => return Err(wt_from_reason("E_BACKPRESSURE_TIMEOUT")),
+            Err(_) => {
+                if let Some(b) = budget {
+                    b.note_backpressure_timeout();
+                }
+                return Err(wt_from_reason("E_BACKPRESSURE_TIMEOUT"));
+            }
         },
     };
-    sent.map_err(|_| wt_from_reason("E_STREAM_RESET"))
+    sent.map_err(|_| {
+        state
+            .and_then(WriteState::fault)
+            .unwrap_or(StreamFault::Code("E_STREAM_RESET"))
+            .into_napi()
+    })
 }
 
 /// The point by which one admission step (reservation or enqueue) must finish.
@@ -138,6 +152,20 @@ pub(crate) enum StreamCmd {
 }
 
 pub(super) type WriteErrorSlot = Arc<WriteState>;
+/// A bidi send half's share of the stream slot, reachable from both the
+/// handle and the write bridge so whichever is done first gives it back.
+pub(super) type SendSlot = Arc<Mutex<Option<StreamGuard>>>;
+
+/// A bidi send half nobody has written yet, shared with its idle watcher.
+pub(super) type LazySend = Arc<Mutex<Option<wtransport::SendStream>>>;
+
+pub(super) fn release_send_slot(slot: &SendSlot) {
+    let share = match slot.lock() {
+        Ok(mut guard) => guard.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    };
+    drop(share);
+}
 /// Shared slot for the read half's failure (E_STREAM_RESET, E_SESSION_CLOSED).
 pub(super) type ReadErrorSlot = Arc<Mutex<Option<StreamFault>>>;
 pub(super) type ReadBridgeParts = (

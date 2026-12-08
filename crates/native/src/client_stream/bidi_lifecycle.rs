@@ -77,6 +77,8 @@ impl ClientBidiStreamHandle {
         if let Ok(mut lazy) = self.lazy_send_stream.lock() {
             lazy.take();
         }
+        self.end_idle_send_watch();
+        release_send_slot(&self.send_slot);
         if let Ok(mut deferred) = self.deferred_recv.lock() {
             deferred.take();
         }
@@ -120,7 +122,7 @@ impl ClientBidiStreamHandle {
         sab: JsTypedArray,
         options: NativeStreamSinkOptions,
     ) -> napi::bindgen_prelude::Either<StreamSinkOpenInfo, String> {
-        open_read_sink_common(
+        let opened = open_read_sink_common(
             env,
             sab,
             options,
@@ -132,7 +134,12 @@ impl ClientBidiStreamHandle {
                 sink: &self.sink,
                 runtime: self.bridge_runtime,
             },
-        )
+        );
+        // No read will ever see the receive half end now.
+        if matches!(opened, napi::bindgen_prelude::Either::A(_)) {
+            self.watch_idle_send_half();
+        }
+        opened
     }
 
     /// Signal the sink task to stop. Returns false when no sink is open.
@@ -170,6 +177,7 @@ impl ClientBidiStreamHandle {
                 recv_stream.stop(code);
             }
         }
+        self.watch_idle_send_half();
         Ok(())
     }
 }

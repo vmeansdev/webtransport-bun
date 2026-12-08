@@ -15,6 +15,14 @@ pub(super) async fn finish_send_stream(
         .map_err(|error| StreamFault::from_write(&error))
 }
 
+/// What ended a write bridge's wait for its next command.
+enum Idle {
+    Command(Option<StreamCmd>),
+    Stopped(
+        std::result::Result<Option<wtransport::quinn::VarInt>, wtransport::quinn::StoppedError>,
+    ),
+}
+
 /// Drive one stream's write half until it finishes, fails or is reset.
 ///
 /// Every await that can block on the peer (the next command, `write_all`, the
@@ -24,15 +32,46 @@ pub(super) async fn finish_send_stream(
 /// and drained (dropping each queued chunk releases its byte reservation,
 /// dropping a FIN ack sender fails its waiter), and parked writers see the
 /// closed queue as `E_STREAM_RESET`.
+///
+/// While it waits for a command it also watches for the peer's STOP_SENDING:
+/// the half is then over (the next write fails with the peer's code), so it
+/// answers with RESET_STREAM carrying that code and exits, which gives back
+/// the slot share the bridge holds without waiting for another write.
 pub(super) async fn run_write_bridge(
     mut send_stream: wtransport::SendStream,
     mut write_rx: mpsc::Receiver<StreamCmd>,
     state: WriteErrorSlot,
 ) {
+    let stopped = send_stream.quic_stream().stopped();
+    tokio::pin!(stopped);
+    let mut watch_stop = true;
     let outcome: std::result::Result<(), u32> = async {
         loop {
-            let Some(cmd) = abortable(&state.abort, write_rx.recv()).await? else {
-                return Ok(());
+            let idle = abortable(&state.abort, async {
+                if !watch_stop {
+                    return Idle::Command(write_rx.recv().await);
+                }
+                tokio::select! {
+                    biased;
+                    cmd = write_rx.recv() => Idle::Command(cmd),
+                    stop = &mut stopped => Idle::Stopped(stop),
+                }
+            })
+            .await?;
+            let cmd = match idle {
+                Idle::Command(Some(cmd)) => cmd,
+                Idle::Command(None) => return Ok(()),
+                Idle::Stopped(Ok(Some(raw))) => {
+                    let code = crate::stream_fault::peer_app_code(raw.into_inner());
+                    state.record_fault(StreamFault::PeerStopped(code));
+                    return Err(code);
+                }
+                // Lost connection (or nothing to stop): only commands can end
+                // the bridge now.
+                Idle::Stopped(_) => {
+                    watch_stop = false;
+                    continue;
+                }
             };
             match cmd {
                 StreamCmd::Data(chunk) => {
@@ -76,10 +115,14 @@ pub(super) async fn run_write_bridge(
 pub(super) fn spawn_bidi_write_bridge_on(
     rt: &tokio::runtime::Runtime,
     send_stream: wtransport::SendStream,
+    slot: SendSlot,
     write_rx: mpsc::Receiver<StreamCmd>,
     state: WriteErrorSlot,
 ) {
-    rt.spawn(run_write_bridge(send_stream, write_rx, state));
+    rt.spawn(async move {
+        run_write_bridge(send_stream, write_rx, state).await;
+        release_send_slot(&slot);
+    });
 }
 
 pub(crate) fn spawn_uni_send_bridge(

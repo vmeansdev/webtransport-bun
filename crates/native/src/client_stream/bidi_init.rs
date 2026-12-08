@@ -3,9 +3,7 @@
 use super::*;
 use crate::read_ownership::ReadOwnership;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-#[cfg(test)]
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 #[cfg(test)]
 use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex};
@@ -25,7 +23,9 @@ impl ClientBidiStreamHandle {
             sink: Mutex::new(None),
             read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
             write_tx: Mutex::new(Some(write_tx)),
-            lazy_send_stream: Mutex::new(None),
+            lazy_send_stream: Arc::new(Mutex::new(None)),
+            idle_send_watch: Mutex::new(None),
+            send_slot: Arc::new(Mutex::new(None)),
             deferred_recv: Mutex::new(None),
             deferred_terminal: TerminalLatch::default(),
             stop_tx: std::sync::Mutex::new(Some(stop_tx)),
@@ -62,7 +62,9 @@ impl ClientBidiStreamHandle {
             sink: Mutex::new(None),
             read_rx: Mutex::new(None),
             write_tx: Mutex::new(None),
-            lazy_send_stream: Mutex::new(Some(send_stream)),
+            lazy_send_stream: Arc::new(Mutex::new(Some(send_stream))),
+            idle_send_watch: Mutex::new(None),
+            send_slot: Arc::new(Mutex::new(Some(guard.share()))),
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
             stop_tx: std::sync::Mutex::new(None),
@@ -101,7 +103,9 @@ impl ClientBidiStreamHandle {
             sink: Mutex::new(None),
             read_rx: Mutex::new(None),
             write_tx: Mutex::new(None),
-            lazy_send_stream: Mutex::new(Some(send_stream)),
+            lazy_send_stream: Arc::new(Mutex::new(Some(send_stream))),
+            idle_send_watch: Mutex::new(None),
+            send_slot: Arc::new(Mutex::new(Some(guard.share()))),
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
             stop_tx: std::sync::Mutex::new(None),

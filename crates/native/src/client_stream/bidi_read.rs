@@ -3,7 +3,6 @@
 use super::read_single::{self, ReadHandle};
 use super::*;
 use napi::Result;
-use std::future::Future;
 
 impl ReadHandle for ClientBidiStreamHandle {
     fn direct_ctx(&self) -> DirectReadCtx<'_> {
@@ -57,16 +56,19 @@ impl ClientBidiStreamHandle {
         .await
     }
 
-    pub(super) fn read_batch_inner(
-        &self,
-        max_bytes: u32,
-    ) -> impl Future<Output = Result<Option<CoalescedChunks>>> + '_ {
-        read_single::read_batch(self, max_bytes)
+    pub(super) async fn read_batch_inner(&self, max_bytes: u32) -> Result<Option<CoalescedChunks>> {
+        let result = read_single::read_batch(self, max_bytes).await;
+        if read_ended_receive_half(&result) {
+            self.watch_idle_send_half();
+        }
+        result
     }
 
-    pub(crate) fn read_inner(
-        &self,
-    ) -> impl Future<Output = Result<Option<crate::payload_buffer::PayloadBuffer>>> + '_ {
-        read_single::read_single(self)
+    pub(crate) async fn read_inner(&self) -> Result<Option<crate::payload_buffer::PayloadBuffer>> {
+        let result = read_single::read_single(self).await;
+        if read_ended_receive_half(&result) {
+            self.watch_idle_send_half();
+        }
+        result
     }
 }

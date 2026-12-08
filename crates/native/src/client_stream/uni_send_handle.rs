@@ -148,7 +148,14 @@ impl ClientUniSendHandle {
             }
             // On timeout or send failure the chunk drops here, releasing its
             // reservation, and nothing of it is ever written.
-            enqueue_before(&tx, StreamCmd::Data(chunk), deadline).await?;
+            enqueue_before(
+                &tx,
+                StreamCmd::Data(chunk),
+                deadline,
+                self.write_error_slot.as_deref(),
+                self.budget.as_ref(),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -197,7 +204,14 @@ impl ClientUniSendHandle {
             .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
         let deadline = admission_deadline(self.budget.as_ref());
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        enqueue_before(&tx, StreamCmd::FinishWithAck(done_tx), deadline).await?;
+        enqueue_before(
+            &tx,
+            StreamCmd::FinishWithAck(done_tx),
+            deadline,
+            self.write_error_slot.as_deref(),
+            self.budget.as_ref(),
+        )
+        .await?;
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),

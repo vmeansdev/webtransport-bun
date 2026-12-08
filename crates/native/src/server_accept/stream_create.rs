@@ -1,6 +1,6 @@
 //! Server-side outbound bidi and uni stream creation loops.
 
-use crate::error::{connection_error_message, stream_opening_error_message};
+use crate::error::stream_opening_error_message;
 use crate::runtime_events::report_channel_failure;
 use crate::{client_stream, limits, panic_guard, server_metrics, session_registry, spawn_tracked};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -48,7 +48,7 @@ pub(super) fn spawn_create_bidi_loop(
                     stream_capacity_notify_create_bi.clone(),
                 );
                 let r =
-                    match conn_create_bi.open_bi().await {
+                    match client_stream::open_with_credit(conn_create_bi.open_bi()) {
                         Ok(opening) => match opening.await {
                             Ok((send, recv)) => {
                                 let stream_queued = Arc::new(AtomicU64::new(0));
@@ -62,6 +62,7 @@ pub(super) fn spawn_create_bidi_loop(
                                     capacity_notify: client_stream::StreamBudget::new_notify(),
                                     direction: client_stream::BudgetDirection::Receive,
                                     backpressure_timeout_ms: lim_create_bi.backpressure_timeout_ms,
+                                    client_log: None,
                                 };
                                 Ok(client_stream::ClientBidiStreamHandle::new_deferred_with_budget(
                                 recv,
@@ -74,7 +75,7 @@ pub(super) fn spawn_create_bidi_loop(
                             }
                             Err(e) => Err(stream_opening_error_message(&e)),
                         },
-                        Err(e) => Err(connection_error_message(&e)),
+                        Err(message) => Err(message),
                     };
                 if resp_tx.send(r).is_err() {
                     report_channel_failure("create_bidi response");
@@ -125,7 +126,7 @@ pub(super) fn spawn_create_uni_loop(
                     false,
                     stream_capacity_notify_create_uni.clone(),
                 );
-                let result = match conn_create_uni.open_uni().await {
+                let result = match client_stream::open_with_credit(conn_create_uni.open_uni()) {
                     Ok(opening) => match opening.await {
                         Ok(send) => {
                             let stream_queued = Arc::new(AtomicU64::new(0));
@@ -139,6 +140,7 @@ pub(super) fn spawn_create_uni_loop(
                                 capacity_notify: client_stream::StreamBudget::new_notify(),
                                 direction: client_stream::BudgetDirection::Receive,
                                 backpressure_timeout_ms: lim_create_uni.backpressure_timeout_ms,
+                                client_log: None,
                             };
                             let slot_watch = guard.abandoned_watch();
                             let (write_tx, write_err_slot) = client_stream::spawn_uni_send_bridge(
@@ -157,7 +159,7 @@ pub(super) fn spawn_create_uni_loop(
                         }
                         Err(e) => Err(stream_opening_error_message(&e)),
                     },
-                    Err(e) => Err(connection_error_message(&e)),
+                    Err(message) => Err(message),
                 };
                 if resp_tx.send(result).is_err() {
                     report_channel_failure("create_uni response");

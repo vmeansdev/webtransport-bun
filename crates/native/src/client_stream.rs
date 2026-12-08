@@ -11,6 +11,7 @@ mod budget;
 mod chunk;
 mod discard;
 mod guard;
+mod idle_send;
 mod read_batch;
 mod read_direct;
 mod read_single;
@@ -40,6 +41,7 @@ pub(crate) use discard::{
     await_probe, discard_recv_stream, discard_recv_stream_zero_copy, STREAM_READ_BUFFER_BYTES,
 };
 pub use guard::StreamGuard;
+pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
 pub use sink_ref::sink_buffer_refs_live_for_tests;
 pub(crate) use sink_ref::ActiveSink;
 pub(crate) use state::StreamCmd;
@@ -56,6 +58,7 @@ use discard::{
     mark_abandoned_receive, should_reset_on_oversized_chunk, write_pieces, BUDGET_POLL_INTERVAL,
     STREAM_CHANNEL_CAPACITY,
 };
+use idle_send::read_ended_receive_half;
 use read_batch::{
     classify_batch_poll, read_bridge_batch, BatchStep, BridgeReadCtx, DirectReadCtx, TerminalLatch,
 };
@@ -67,11 +70,16 @@ use sink_ref::{
     fire_sink_stop, release_sink_buffer_ref, sink_of, CountedRef, SinkBufferRef, SinkOpenCtx,
 };
 use state::{
-    abortable, admission_deadline, enqueue_before, ReadBridgeParts, ReadErrorSlot, WriteErrorSlot,
+    abortable, admission_deadline, enqueue_before, release_send_slot, LazySend, ReadBridgeParts,
+    ReadErrorSlot, SendSlot, WriteErrorSlot,
 };
 
 #[cfg(test)]
+use bridges_write::run_write_bridge;
+#[cfg(test)]
 use discard::should_abort_undelivered_send;
+#[cfg(test)]
+use idle_send::watch_lazy_send_stop;
 #[cfg(test)]
 use state::SendAbort;
 

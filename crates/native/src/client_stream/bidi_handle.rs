@@ -24,7 +24,14 @@ pub struct ClientBidiStreamHandle {
     pub(super) sink: Mutex<Option<Arc<ActiveSink>>>,
     pub(super) read_rx: Mutex<Option<Arc<TokioMutex<mpsc::Receiver<StreamChunk>>>>>,
     pub(super) write_tx: Mutex<Option<mpsc::Sender<StreamCmd>>>,
-    pub(super) lazy_send_stream: Mutex<Option<wtransport::SendStream>>,
+    pub(super) lazy_send_stream: LazySend,
+    /// Dropped to end the idle send half's watcher; see
+    /// [`ClientBidiStreamHandle::watch_idle_send_half`].
+    pub(super) idle_send_watch: Mutex<Option<oneshot::Sender<()>>>,
+    /// The send half's share of the stream slot (the receive half holds the
+    /// other). Emptied when the send half ends: by its write bridge, by a
+    /// reset while it is lazy, or by `dispose`.
+    pub(super) send_slot: SendSlot,
     pub(super) deferred_recv: Mutex<Option<(wtransport::RecvStream, StreamGuard)>>,
     /// Terminal event a batch consumed while still holding bytes; see
     /// [`TerminalLatch`].
@@ -62,13 +69,20 @@ pub struct ClientBidiStreamHandle {
 
 impl Drop for ClientBidiStreamHandle {
     fn drop(&mut self) {
+        let dealt_with =
+            !self.delivered.load(Ordering::Acquire) || self.released.load(Ordering::Acquire);
         mark_abandoned_receive(
             &self.deferred_recv,
             &self.slot_watch,
-            !self.delivered.load(Ordering::Acquire)
-                || self.released.load(Ordering::Acquire)
-                || self.read_aborted.load(Ordering::Acquire),
+            dealt_with || self.read_aborted.load(Ordering::Acquire),
         );
+        if !dealt_with && !self.finished.load(Ordering::Acquire) {
+            if let Ok(mut slot) = self.send_slot.lock() {
+                if let Some(slot) = slot.as_mut() {
+                    slot.mark_abandoned();
+                }
+            }
+        }
         abort_undelivered_send(&self.lazy_send_stream, &self.delivered, &self.finished);
         self.release_live_counter();
     }
@@ -137,6 +151,10 @@ impl ClientBidiStreamHandle {
         super::sink_stats_common(&self.sink)
     }
 
+    /// Reset the send half (RESET_STREAM) and nothing else: the receive half
+    /// keeps delivering until it ends or `stop_sending` stops it, as a W3C
+    /// `writable.abort()` requires. Callers tearing down the whole stream
+    /// call `stop_sending` as well, or `dispose`.
     #[napi]
     pub fn reset(&self, code: u32) -> WtResult<()> {
         self.reset_inner(code)

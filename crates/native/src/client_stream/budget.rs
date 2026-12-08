@@ -22,6 +22,8 @@ pub struct StreamBudget {
     pub backpressure_timeout_ms: u64,
     /// Which half of the session and global caps this budget draws on.
     pub direction: BudgetDirection,
+    /// A client session's log, told when a wait on this budget times out.
+    pub(crate) client_log: Option<Arc<crate::client_log::ClientLog>>,
 }
 
 /// The direction a stream budget accounts for.
@@ -79,11 +81,23 @@ impl DeferredStreamBudgetConfig {
             capacity_notify: StreamBudget::new_notify(),
             direction: BudgetDirection::Receive,
             backpressure_timeout_ms: self.backpressure_timeout_ms,
+            client_log: None,
         }
     }
 }
 
 impl StreamBudget {
+    pub(super) fn note_backpressure_timeout(&self) {
+        if let Some(log) = &self.client_log {
+            log.emit(crate::client_log::ClientLogEvent::BackpressureTimeout(
+                match self.direction {
+                    BudgetDirection::Send => crate::client_log::BackpressureOp::StreamWrite,
+                    BudgetDirection::Receive => crate::client_log::BackpressureOp::StreamRead,
+                },
+            ));
+        }
+    }
+
     /// Fresh capacity notifier for a new stream budget.
     pub fn new_notify() -> Arc<tokio::sync::Notify> {
         Arc::new(tokio::sync::Notify::new())
@@ -115,6 +129,7 @@ impl StreamBudget {
             }
             let now = tokio::time::Instant::now();
             if now >= deadline {
+                self.note_backpressure_timeout();
                 return false;
             }
             // Register wakeup before re-checking so a release() between the

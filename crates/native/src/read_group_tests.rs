@@ -206,6 +206,7 @@ fn budget() -> crate::client_stream::StreamBudget {
         capacity_notify: crate::client_stream::StreamBudget::new_notify(),
         direction: crate::client_stream::BudgetDirection::Receive,
         backpressure_timeout_ms: 1000,
+        client_log: None,
     }
 }
 

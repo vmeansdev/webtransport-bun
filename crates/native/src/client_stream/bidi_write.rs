@@ -6,6 +6,7 @@ use crate::error::WtResult;
 use crate::stream_fault::StreamFault;
 use napi::Result;
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
 impl ClientBidiStreamHandle {
@@ -27,29 +28,26 @@ impl ClientBidiStreamHandle {
         if let Some(tx) = tx_guard.as_ref() {
             return Ok(tx.clone());
         }
-        let send_stream = self
+        let taken = self
             .lazy_send_stream
             .lock()
             .map_err(|_| napi::Error::from_reason("E_INTERNAL: lazy stream lock poisoned"))?
-            .take()
-            .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
-        let write_error_slot = {
-            let mut slot = self
-                .write_error_slot
-                .lock()
-                .map_err(|_| napi::Error::from_reason("E_INTERNAL: write error lock poisoned"))?;
-            if let Some(existing) = slot.as_ref() {
-                existing.clone()
-            } else {
-                let created = WriteState::new();
-                *slot = Some(created.clone());
-                created
-            }
+            .take();
+        let Some(send_stream) = taken else {
+            // The idle watcher may have ended the half on the peer's
+            // STOP_SENDING; it records why before it takes the stream.
+            return Err(match self.write_state().and_then(|state| state.fault()) {
+                Some(fault) => fault.into_napi(),
+                None => napi::Error::from_reason("E_STREAM_RESET"),
+            });
         };
+        self.end_idle_send_watch();
+        let write_error_slot = self.write_state_or_init()?;
         let (write_tx, write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
         spawn_bidi_write_bridge_on(
             self.bridge_runtime.get(),
             send_stream,
+            Arc::clone(&self.send_slot),
             write_rx,
             write_error_slot,
         );
@@ -158,25 +156,31 @@ impl ClientBidiStreamHandle {
             }
             // On timeout or send failure the chunk drops here, releasing its
             // reservation, and nothing of it is ever written.
-            enqueue_before(&tx, StreamCmd::Data(chunk), deadline).await?;
+            enqueue_before(
+                &tx,
+                StreamCmd::Data(chunk),
+                deadline,
+                self.write_state().as_deref(),
+                budget.as_ref(),
+            )
+            .await?;
         }
         Ok(())
     }
 
     pub(super) fn reset_inner(&self, code: u32) -> WtResult<()> {
         self.finished.store(true, Ordering::Release);
-        // Reset must terminate the receive bridge too. The JS facade normally
-        // sends STOP_SENDING first, but native callers and delayed wrapper
-        // teardown must not leave a recv task holding the transport stream.
-        let _ = self.stop_sending(code);
         // Accepted server bidi streams keep their send half lazy until JS writes.
         // Resetting such a stream must not materialize a write bridge just to send
         // one terminal control frame: that bridge can outlive the JS wrapper during
         // session teardown and retain the native handle. Reset the transport-owned
-        // send stream directly while it is still lazy.
+        // send stream directly while it is still lazy; its slot share goes with it.
         if let Ok(mut lazy) = self.lazy_send_stream.lock() {
             if let Some(mut send_stream) = lazy.take() {
+                drop(lazy);
+                self.end_idle_send_watch();
                 let _ = send_stream.reset(code);
+                release_send_slot(&self.send_slot);
                 return Ok(());
             }
         }
@@ -201,9 +205,18 @@ impl ClientBidiStreamHandle {
         let _probe_method = await_probe::enter(&await_probe::FINISH_METHOD);
         self.finished.store(true, Ordering::Release);
         let tx = self.ensure_write_tx()?;
-        let deadline = admission_deadline(self.send_budget_for_deadline().as_ref());
+        let state = self.write_state();
+        let budget = self.send_budget_for_deadline();
+        let deadline = admission_deadline(budget.as_ref());
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        enqueue_before(&tx, StreamCmd::FinishWithAck(done_tx), deadline).await?;
+        enqueue_before(
+            &tx,
+            StreamCmd::FinishWithAck(done_tx),
+            deadline,
+            state.as_deref(),
+            budget.as_ref(),
+        )
+        .await?;
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),

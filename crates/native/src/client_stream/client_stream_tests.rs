@@ -27,6 +27,7 @@ fn budget(stream_queued: &Arc<AtomicU64>) -> StreamBudget {
         capacity_notify: StreamBudget::new_notify(),
         direction: BudgetDirection::Receive,
         backpressure_timeout_ms: 1000,
+        client_log: None,
     }
 }
 
@@ -456,6 +457,7 @@ fn send_budget(timeout_ms: u64, max_stream: u64) -> StreamBudget {
         capacity_notify: StreamBudget::new_notify(),
         direction: BudgetDirection::Receive,
         backpressure_timeout_ms: timeout_ms,
+        client_log: None,
     }
 }
 
@@ -559,15 +561,22 @@ struct Loopback {
 }
 
 async fn loopback_pair() -> Loopback {
+    loopback_pair_with(None).await
+}
+
+/// A loopback pair whose server advertises `server_transport` (QUIC
+/// defaults when `None`).
+async fn loopback_pair_with(
+    server_transport: Option<wtransport::config::QuicTransportConfig>,
+) -> Loopback {
     use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
     let identity = Identity::self_signed(["localhost", "127.0.0.1"]).expect("identity");
-    let server_endpoint = Endpoint::server(
-        ServerConfig::builder()
-            .with_bind_default(0)
-            .with_identity(identity)
-            .build(),
-    )
-    .expect("server endpoint");
+    let builder = ServerConfig::builder().with_bind_address(([127, 0, 0, 1], 0).into());
+    let config = match server_transport {
+        Some(transport) => builder.with_custom_transport(identity, transport).build(),
+        None => builder.with_identity(identity).build(),
+    };
+    let server_endpoint = Endpoint::server(config).expect("server endpoint");
     let port = server_endpoint.local_addr().expect("addr").port();
     let accept = tokio::spawn(async move {
         let request = server_endpoint.accept().await.await.expect("incoming");
@@ -595,6 +604,81 @@ async fn loopback_pair() -> Loopback {
         _client_endpoint: client_endpoint,
         _server_endpoint: server_endpoint,
     }
+}
+
+fn credit_limited_transport(bidi: u32, uni: u32) -> wtransport::config::QuicTransportConfig {
+    let mut transport = wtransport::config::QuicTransportConfig::default();
+    transport.max_concurrent_bidi_streams(bidi.into());
+    transport.max_concurrent_uni_streams(uni.into());
+    transport
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_without_peer_bidi_credit_is_refused_at_once_and_succeeds_once_credit_returns() {
+    // The session's CONNECT request takes one of the two.
+    let lb = loopback_pair_with(Some(credit_limited_transport(2, 8))).await;
+    let opening = open_with_credit(lb.client.open_bi()).expect("first stream has credit");
+    let (mut send, _recv) = opening.await.expect("bi");
+    assert_eq!(
+        open_with_credit(lb.client.open_bi()).err().as_deref(),
+        Some("E_LIMIT_EXCEEDED: no stream credit from the peer"),
+    );
+
+    send.finish().await.expect("finish");
+    let (mut peer_send, mut peer_recv) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), lb.server.accept_bi())
+            .await
+            .expect("accept in time")
+            .expect("accept");
+    let mut buf = [0u8; 16];
+    while tokio::time::timeout(std::time::Duration::from_secs(5), peer_recv.read(&mut buf))
+        .await
+        .expect("read in time")
+        .expect("read")
+        .is_some()
+    {}
+    peer_send.finish().await.expect("peer finish");
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match open_with_credit(lb.client.open_bi()) {
+            Ok(_) => break,
+            Err(message) => {
+                assert_eq!(message, "E_LIMIT_EXCEEDED: no stream credit from the peer");
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "credit never returned"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_without_peer_uni_credit_is_refused_at_once() {
+    // HTTP/3 takes some of the peer's uni credit for its own streams.
+    let lb = loopback_pair_with(Some(credit_limited_transport(8, 6))).await;
+    let mut held = Vec::new();
+    let refusal = loop {
+        match open_with_credit(lb.client.open_uni()) {
+            Ok(opening) => held.push(opening.await.expect("uni")),
+            Err(message) => break message,
+        }
+        assert!(held.len() <= 6, "more uni streams than the peer's credit");
+    };
+    assert_eq!(refusal, "E_LIMIT_EXCEEDED: no stream credit from the peer");
+    assert!(!held.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_on_a_closed_connection_reports_the_session_end() {
+    let lb = loopback_pair().await;
+    lb.client.close(0u32.into(), b"");
+    let message = open_with_credit(lb.client.open_bi())
+        .err()
+        .expect("refused");
+    assert!(message.starts_with("E_SESSION_CLOSED"), "{message}");
 }
 
 async fn open_uni_handle(lb: &Loopback, budget: &StreamBudget) -> Arc<ClientUniSendHandle> {
@@ -711,6 +795,50 @@ fn a_client_slot_counts_an_abandoned_stream_on_its_session() {
     }
 }
 
+#[test]
+fn a_client_session_warns_on_its_first_abandoned_stream_only() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let chan = crate::client_log::ClientLogChannel::for_tests(tx, false);
+    let metrics = Arc::new(crate::client::ClientMetrics {
+        log: Some(chan.for_session("client-1", "127.0.0.1", 4433)),
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        assert!(metrics.try_admit_stream(false, 1));
+        let mut guard = StreamGuard::client(Arc::clone(&metrics), false);
+        guard.mark_abandoned();
+        drop(guard);
+    }
+    assert_eq!(metrics.streams_abandoned.load(Ordering::Relaxed), 3);
+    let event = rx.try_recv().expect("one warning");
+    assert_eq!(
+        (event.level.as_str(), event.msg.as_str()),
+        ("warn", crate::server_metrics::ABANDONED_STREAM_WARNING)
+    );
+    assert!(rx.try_recv().is_err(), "warned once");
+}
+
+#[tokio::test]
+async fn a_client_stream_write_that_times_out_on_its_budget_is_logged_once() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let chan = crate::client_log::ClientLogChannel::for_tests(tx, false);
+    let budget = StreamBudget {
+        client_log: Some(chan.for_session("client-1", "127.0.0.1", 4433)),
+        ..send_budget(1, 4)
+    }
+    .for_send();
+    assert!(budget.try_reserve(4));
+    for _ in 0..3 {
+        assert!(!budget.reserve_or_wait(4).await);
+    }
+    let event = rx.try_recv().expect("one event");
+    assert_eq!(
+        event.msg,
+        "backpressure timeout: stream write (E_BACKPRESSURE_TIMEOUT)"
+    );
+    assert!(rx.try_recv().is_err());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn streams_the_application_dealt_with_are_not_counted_as_abandoned() {
     let lb = loopback_pair().await;
@@ -731,9 +859,41 @@ async fn streams_the_application_dealt_with_are_not_counted_as_abandoned() {
     let (slot, handle) = deferred_server_bidi(&lb).await;
     handle.mark_delivered();
     handle.stop_sending(3).expect("stopSending");
+    handle.reset(3).expect("reset");
     slot_released(&slot).await;
     drop(handle);
-    assert_eq!(abandoned(&slot), 0, "stopped");
+    assert_eq!(abandoned(&slot), 0, "stopped and reset");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bidi_stream_with_one_half_open_holds_its_slot_and_counts_it_if_dropped() {
+    let lb = loopback_pair().await;
+
+    let (slot, handle) = deferred_server_bidi(&lb).await;
+    handle.mark_delivered();
+    handle.stop_sending(3).expect("stopSending");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        slot.0.streams_active.load(Ordering::Relaxed),
+        1,
+        "send open"
+    );
+    drop(handle);
+    slot_released(&slot).await;
+    assert_eq!(abandoned(&slot), 1, "writable never ended");
+
+    let (slot, handle) = deferred_server_bidi(&lb).await;
+    handle.mark_delivered();
+    handle.reset(4).expect("reset");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        slot.0.streams_active.load(Ordering::Relaxed),
+        1,
+        "recv open"
+    );
+    drop(handle);
+    slot_released(&slot).await;
+    assert_eq!(abandoned(&slot), 1, "readable never ended");
 }
 
 /// A create call that loses its caller (the session closing under it)
@@ -811,10 +971,252 @@ async fn a_stream_whose_bridge_reached_the_end_is_not_counted_as_abandoned() {
             .expect("accept task");
     handle.ensure_deferred_read_bridge().await.expect("bridge");
     peer_send.finish().await.expect("peer finish");
+    handle.finish_wait_inner().await.expect("finish");
     // The bridge reads the end and gives the slot back on its own.
     slot_released(&slot).await;
     drop(handle);
     assert_eq!(abandoned(&slot), 0);
+}
+
+/// A server bidi stream the client opened and announced with one byte,
+/// as a deferred handle holding a server slot, and the client's halves.
+async fn accepted_server_bidi(
+    lb: &Loopback,
+) -> (
+    ServerSlot,
+    ClientBidiStreamHandle,
+    wtransport::SendStream,
+    wtransport::RecvStream,
+) {
+    let (mut peer_send, peer_recv) = lb
+        .client
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    peer_send.write_all(&[1]).await.expect("announce");
+    let (send, recv) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), lb.server.accept_bi())
+            .await
+            .expect("the server sees the stream")
+            .expect("accept");
+    let (slot, guard) = server_slot(true);
+    let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+    handle.mark_delivered();
+    let first = handle
+        .read_inner()
+        .await
+        .expect("first read")
+        .expect("data");
+    assert_eq!(first.as_ref(), &[1]);
+    (slot, handle, peer_send, peer_recv)
+}
+
+fn active(slot: &ServerSlot) -> u64 {
+    slot.0.streams_active.load(Ordering::Relaxed)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reset_ends_only_the_send_half_and_sends_no_stop_sending() {
+    let lb = loopback_pair().await;
+    let (slot, handle, mut peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    handle.reset(5).expect("reset");
+    let (_, peer_read) = read_peer_to_end(&mut peer_recv).await;
+    assert_eq!(peer_read, Err(StreamFault::PeerReset(5)));
+    // No STOP_SENDING reached the peer: its writes still go through.
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), peer_send.stopped())
+            .await
+            .is_err(),
+        "the peer was stopped"
+    );
+    peer_send.write_all(&[2]).await.expect("peer write");
+    let next = handle.read_inner().await.expect("read").expect("data");
+    assert_eq!(next.as_ref(), &[2]);
+    assert_eq!(active(&slot), 1, "the receive half is still open");
+    peer_send.finish().await.expect("peer finish");
+    assert!(handle.read_inner().await.expect("eof").is_none());
+    slot_released(&slot).await;
+    drop(handle);
+    assert_eq!(abandoned(&slot), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_peer_reset_leaves_the_send_half_open_and_the_slot_held() {
+    let lb = loopback_pair().await;
+    let (slot, handle, mut peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    peer_send.reset(42).expect("peer reset");
+    let err = handle
+        .read_inner()
+        .await
+        .err()
+        .expect("the read sees the reset");
+    assert_eq!(err.reason, StreamFault::PeerReset(42).message());
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(active(&slot), 1, "the send half is still open");
+    handle
+        .write_bytes(vec![7])
+        .await
+        .expect("write after the peer reset");
+    handle.finish_wait_inner().await.expect("finish");
+    let (got, peer_read) = read_peer_to_end(&mut peer_recv).await;
+    assert_eq!((got, peer_read), (vec![7], Ok(())));
+    slot_released(&slot).await;
+    drop(handle);
+    assert_eq!(abandoned(&slot), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_send_half_ends_on_the_peers_stop_sending_once_its_receive_half_ended() {
+    let lb = loopback_pair().await;
+    let (slot, handle, mut peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    // What a destroyed peer stream sends: STOP_SENDING and RESET_STREAM.
+    peer_recv
+        .quic_stream_mut()
+        .stop(43u32.into())
+        .expect("peer stop");
+    peer_send.reset(42).expect("peer reset");
+    handle
+        .read_inner()
+        .await
+        .err()
+        .expect("the read sees the reset");
+    // No write ever touches the send half, yet the slot comes back.
+    slot_released(&slot).await;
+    let err = handle
+        .write_bytes(vec![1])
+        .await
+        .expect_err("the half is over");
+    assert_eq!(err.reason, StreamFault::PeerStopped(43).message());
+    drop(handle);
+    assert_eq!(abandoned(&slot), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_local_stop_lets_an_idle_send_half_end_on_the_peers_stop_sending() {
+    let lb = loopback_pair().await;
+    for peer_stops_first in [true, false] {
+        let (slot, handle, _peer_send, peer_recv) = accepted_server_bidi(&lb).await;
+        if peer_stops_first {
+            peer_recv.stop(10);
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            assert_eq!(active(&slot), 1, "the receive half is still open");
+            handle.stop_sending(8).expect("stop");
+        } else {
+            handle.stop_sending(8).expect("stop");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            assert_eq!(active(&slot), 1, "the send half is still open");
+            peer_recv.stop(10);
+        }
+        slot_released(&slot).await;
+        let err = handle
+            .write_bytes(vec![1])
+            .await
+            .expect_err("the half is over");
+        assert_eq!(
+            err.reason,
+            StreamFault::PeerStopped(10).message(),
+            "peer_stops_first={peer_stops_first}"
+        );
+        drop(handle);
+        assert_eq!(abandoned(&slot), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_idle_send_watch_starts_once_and_ends_on_a_write_or_dispose() {
+    let lb = loopback_pair().await;
+    let watchers =
+        |handle: &ClientBidiStreamHandle| Arc::strong_count(&handle.lazy_send_stream) - 1;
+
+    let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    assert_eq!(watchers(&handle), 0, "a lazy send half is not watched");
+    handle.stop_sending(8).expect("stop");
+    handle.watch_idle_send_half();
+    assert_eq!(watchers(&handle), 1);
+    handle.write_bytes(vec![3]).await.expect("write");
+    wait_until("a write ends the watch", || watchers(&handle) == 0).await;
+    handle.finish_wait_inner().await.expect("finish");
+    let (got, outcome) = read_peer_to_end(&mut peer_recv).await;
+    assert_eq!((got, outcome), (vec![3], Ok(())));
+
+    let (slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+    handle.stop_sending(8).expect("stop");
+    assert_eq!(watchers(&handle), 1);
+    handle.dispose().expect("dispose");
+    wait_until("dispose ends the watch", || watchers(&handle) == 0).await;
+    slot_released(&slot).await;
+
+    let (slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+    handle.stop_sending(8).expect("stop");
+    handle.reset(4).expect("reset");
+    wait_until("a reset ends the watch", || watchers(&handle) == 0).await;
+    slot_released(&slot).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_that_finds_the_session_gone_starts_no_watch() {
+    let lb = loopback_pair().await;
+    let (_slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+    lb.server.close(0u32.into(), b"bye");
+    let err = handle.read_inner().await.err().expect("session gone");
+    assert!(err.reason.starts_with("E_SESSION_CLOSED"), "{}", err.reason);
+    assert_eq!(Arc::strong_count(&handle.lazy_send_stream), 1);
+}
+
+#[test]
+fn only_a_read_that_ends_the_stream_itself_starts_a_watch() {
+    let data: napi::Result<Option<u8>> = Ok(Some(1));
+    let eof: napi::Result<Option<u8>> = Ok(None);
+    let reset: napi::Result<Option<u8>> = Err(StreamFault::PeerReset(3).into_napi());
+    let gone: napi::Result<Option<u8>> = Err(StreamFault::Code("E_SESSION_CLOSED").into_napi());
+    assert!(!read_ended_receive_half(&data));
+    assert!(read_ended_receive_half(&eof));
+    assert!(read_ended_receive_half(&reset));
+    assert!(!read_ended_receive_half(&gone));
+}
+
+/// What an idle send half costs while it waits for the peer, before (a
+/// write bridge with its 256-slot command queue) and after (the watcher).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_send_watch_costs_less_than_a_write_bridge() {
+    let lb = loopback_pair().await;
+    let (send, _recv) = lb
+        .client
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    let (_tx, rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let bridge = run_write_bridge(send, rx, WriteState::new());
+    // tokio allocates the first 32-slot block of a bounded channel up front.
+    let queue_block = 32 * std::mem::size_of::<StreamCmd>();
+    let before = std::mem::size_of_val(&bridge) + queue_block;
+    drop(bridge);
+
+    let (send, _recv) = lb
+        .client
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    let stopped = send.quic_stream().stopped();
+    let (_cancel_tx, cancel_rx) = oneshot::channel();
+    let watch = watch_lazy_send_stop(
+        stopped,
+        cancel_rx,
+        Arc::new(std::sync::Mutex::new(Some(send))),
+        Arc::new(std::sync::Mutex::new(None)),
+        WriteState::new(),
+    );
+    let after = std::mem::size_of_val(&watch);
+    eprintln!(
+        "idle send half: write bridge {before} bytes (future + queue block), watcher {after} bytes"
+    );
+    assert!(after < before, "watcher {after} >= bridge {before}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -963,17 +1365,35 @@ async fn enqueue_is_bounded_only_when_a_deadline_exists() {
     let (tx, mut rx) = mpsc::channel::<StreamCmd>(1);
     tx.try_send(StreamCmd::Finish).map_err(|_| ()).unwrap();
     let soon = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(50));
-    let err = enqueue_before(&tx, StreamCmd::Finish, soon)
+    let err = enqueue_before(&tx, StreamCmd::Finish, soon, None, None)
         .await
         .expect_err("full queue");
     assert!(err.reason.starts_with("E_BACKPRESSURE_TIMEOUT"));
     rx.recv().await;
-    enqueue_before(&tx, StreamCmd::Finish, None)
+    enqueue_before(&tx, StreamCmd::Finish, None, None, None)
         .await
         .expect("room again");
     drop(rx);
-    let err = enqueue_before(&tx, StreamCmd::Finish, None)
+    let err = enqueue_before(&tx, StreamCmd::Finish, None, None, None)
         .await
         .expect_err("bridge gone");
     assert!(err.reason.starts_with("E_STREAM_RESET"));
+}
+
+/// A write that passed the fault check while the bridge was recording the
+/// peer's STOP_SENDING finds the queue closed: it must report that stop,
+/// with its code, not a codeless reset.
+#[tokio::test(flavor = "current_thread")]
+async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
+    let (tx, rx) = mpsc::channel::<StreamCmd>(1);
+    drop(rx);
+    let state = WriteState::new();
+    state.record_fault(StreamFault::PeerStopped(41));
+    let err = enqueue_before(&tx, StreamCmd::Finish, None, Some(&state), None)
+        .await
+        .expect_err("bridge gone");
+    assert_eq!(
+        err.reason,
+        "E_STOP_SENDING: stream stopped by peer (code 41)"
+    );
 }
