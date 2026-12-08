@@ -419,7 +419,7 @@ describe("wasm unified connect validates before dialing", () => {
 
 describe("wasm facade datagram bound follows the session budget", () => {
 	test.skipIf(!wasmAvailable)(
-		"a 64 KiB per-session budget bounds the facade queue to half of it",
+		"a 64 KiB per-session budget bounds the facade queue to that budget",
 		async () => {
 			const relay = new InMemoryRelay();
 			const server = startServer(relay, 6151);
@@ -457,7 +457,9 @@ describe("wasm facade datagram bound follows the session budget", () => {
 				bytes += next.value.byteLength;
 			}
 			expect(bytes).toBeGreaterThan(0);
-			expect(bytes).toBeLessThanOrEqual(32 * 1024);
+			// The whole budget, as native queues unread datagrams up to it (until
+			// 1.0.0 the facade kept half, dropping datagrams native delivers).
+			expect(bytes).toBeLessThanOrEqual(64 * 1024);
 		},
 	);
 });
