@@ -252,6 +252,10 @@ describe("wasm endpoint options", () => {
 			{ rateLimits: { handshakesBurstPerPrefix: 10 } },
 		],
 		["streamReceiveWindow", { streamReceiveWindow: 1 }],
+		// Native-only: the wasm engine has no keep-alive option
+		// (docs/PARITY_MATRIX.md), so it must not ignore one.
+		["limits.keepAliveIntervalMs", { limits: { keepAliveIntervalMs: 1000 } }],
+		["keepAliveIntervalMs", { keepAliveIntervalMs: 1000 }],
 	];
 	for (const [path, opts] of cases) {
 		test(`normalizeWasmEndpointOptions refuses ${path}`, async () => {
