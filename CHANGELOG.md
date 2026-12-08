@@ -1127,6 +1127,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A closed native client session gives its UDP socket back even while the
+  application still holds its stream objects. Each native stream handle owns
+  a quinn stream, which owns the connection, so a held stream kept the
+  connection and the socket bound until it was garbage-collected. The session
+  now disposes the native handles of the streams it handed out once its QUIC
+  connection has closed (at most 5 s after the session ended, so nothing they
+  drop reaches the wire ahead of the close).
+
 - A wasm session whose unread datagrams fill `maxQueuedBytesPerSession`
   delivers all of them once the application reads, as native does. The facade
   queue was bounded by half the session budget, so a late reader of two

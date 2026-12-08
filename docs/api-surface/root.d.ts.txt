@@ -306,9 +306,12 @@ export type SessionEndable = {
 export declare function sessionClosedError(): WebTransportError;
 export declare class SessionStreams {
     #private;
-    track<T extends SessionEndable & (Duplex | Writable | Readable)>(stream: T): T;
-    end(): void;
+    track<T extends SessionEndable & (Duplex | Writable | Readable)>(stream: T, nativeHandle?: NativeDisposable): T;
+    end(released?: Promise<unknown>): void;
 }
+export type NativeDisposable = {
+    dispose?(): unknown;
+};
 export type SendAbortable = {
     [WT_ABORT_SEND](code: number): void;
 };

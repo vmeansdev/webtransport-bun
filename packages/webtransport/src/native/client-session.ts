@@ -69,7 +69,7 @@ export class NativeClientSession implements ClientSession {
 		this.#streamOpenWaitTimeoutMs = streamOpenWaitTimeoutMs;
 		const end = () => {
 			this.#closed = true;
-			this.#streams.end();
+			this.#streams.end(nativeHandle.connectionClosed?.());
 		};
 		this.#closedPromise.then(end, end);
 	}
@@ -184,6 +184,7 @@ export class NativeClientSession implements ClientSession {
 					handleId: nativeStream?.id ?? 0,
 					nativeHandle: nativeStream,
 				}),
+				nativeStream,
 			);
 		} catch (err) {
 			throw toWebTransportError(err, this.#strictW3CErrors);
@@ -200,6 +201,7 @@ export class NativeClientSession implements ClientSession {
 						handleId: nativeStream?.id ?? 0,
 						nativeHandle: nativeStream,
 					}),
+					nativeStream,
 				);
 			} catch (err) {
 				if (isSessionCloseError(err)) break;
@@ -228,6 +230,7 @@ export class NativeClientSession implements ClientSession {
 					handleId: nativeStream?.id ?? 0,
 					nativeHandle: nativeStream,
 				}),
+				nativeStream,
 			);
 		} catch (err) {
 			throw toWebTransportError(err, this.#strictW3CErrors);
@@ -244,6 +247,7 @@ export class NativeClientSession implements ClientSession {
 						handleId: nativeStream?.id ?? 0,
 						nativeHandle: nativeStream,
 					}),
+					nativeStream,
 				);
 			} catch (err) {
 				if (isSessionCloseError(err)) break;

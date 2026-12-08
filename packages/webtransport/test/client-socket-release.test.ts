@@ -12,29 +12,36 @@ const INDEX = resolve(import.meta.dir, "../src/index.ts");
 // the handle and in request loops waiting on the handle), and the
 // closing-connection registry kept it even after that: 20 connect/close cycles
 // left 20 sockets bound for the life of the process.
+//
+// Stream objects the application still holds after the session ended kept
+// the connection too (each native stream handle owned a quinn stream, which
+// owns the connection), so the case that keeps them referenced pins that.
 describe("a closed native client session gives its UDP socket back", () => {
-	it.skipIf(process.platform === "win32")(
-		"without a garbage collection",
-		async () => {
-			const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-			if (!cert) return;
-			const server = createServer({
-				port: 0,
-				host: "127.0.0.1",
-				tls: { certPem: cert.certPem, keyPem: cert.keyPem },
-				rateLimits: {
-					handshakesPerSec: 1000,
-					handshakesBurst: 1000,
-					handshakesBurstPerPrefix: 1000,
-				},
-				onSession: () => {},
-			});
-			const dir = mkdtempSync(join(tmpdir(), "wt-socket-release-"));
-			try {
-				const script = join(dir, "client.ts");
-				writeFileSync(
-					script,
-					`import { readdirSync, readlinkSync } from "node:fs";
+	for (const withStreams of [false, true]) {
+		it.skipIf(process.platform === "win32")(
+			withStreams
+				? "without a garbage collection, with its stream objects still referenced"
+				: "without a garbage collection",
+			async () => {
+				const cert = generateCertForNames(["localhost", "127.0.0.1"]);
+				if (!cert) return;
+				const server = createServer({
+					port: 0,
+					host: "127.0.0.1",
+					tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+					rateLimits: {
+						handshakesPerSec: 1000,
+						handshakesBurst: 1000,
+						handshakesBurstPerPrefix: 1000,
+					},
+					onSession: () => {},
+				});
+				const dir = mkdtempSync(join(tmpdir(), "wt-socket-release-"));
+				try {
+					const script = join(dir, "client.ts");
+					writeFileSync(
+						script,
+						`import { readdirSync, readlinkSync } from "node:fs";
 import { connect } from ${JSON.stringify(INDEX)};
 function sockets() {
 	if (process.platform === "linux") {
@@ -51,6 +58,15 @@ const held = [];
 for (let i = 0; i < 20; i++) {
 	const s = await connect(url, { tls: { insecureSkipVerify: true } });
 	held.push(s);
+	if (${withStreams}) {
+		const bidi = await s.createBidirectionalStream();
+		const uni = await s.createUnidirectionalStream();
+		await new Promise((r) => bidi.write(new Uint8Array([1]), r));
+		await new Promise((r) => uni.write(new Uint8Array([1]), r));
+		bidi.on("error", () => {});
+		uni.on("error", () => {});
+		held.push(bidi, uni);
+	}
 	s.close();
 	await Promise.race([s.closed.catch(() => {}), Bun.sleep(2000)]);
 }
@@ -63,31 +79,32 @@ while (after > before && Date.now() < deadline) {
 console.log(JSON.stringify({ before, after, held: held.length }));
 process.exit(0);
 `,
-				);
-				const child = Bun.spawn([process.execPath, script], {
-					env: {
-						...process.env,
-						WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1",
-					},
-					stdout: "pipe",
-					stderr: "pipe",
-				});
-				const exited = await Promise.race([child.exited, Bun.sleep(30_000)]);
-				if (exited === undefined) child.kill();
-				expect(exited).toBe(0);
-				const line = (await new Response(child.stdout).text())
-					.trim()
-					.split("\n")
-					.at(-1);
-				const { before, after, held } = JSON.parse(line ?? "{}");
-				// Every session is still referenced, so nothing here waits on a GC.
-				expect(held).toBe(20);
-				expect(after).toBe(before);
-			} finally {
-				rmSync(dir, { recursive: true, force: true });
-				await server.close();
-			}
-		},
-		40_000,
-	);
+					);
+					const child = Bun.spawn([process.execPath, script], {
+						env: {
+							...process.env,
+							WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1",
+						},
+						stdout: "pipe",
+						stderr: "pipe",
+					});
+					const exited = await Promise.race([child.exited, Bun.sleep(30_000)]);
+					if (exited === undefined) child.kill();
+					expect(exited).toBe(0);
+					const line = (await new Response(child.stdout).text())
+						.trim()
+						.split("\n")
+						.at(-1);
+					const { before, after, held } = JSON.parse(line ?? "{}");
+					// Every session is still referenced, so nothing here waits on a GC.
+					expect(held).toBe(withStreams ? 60 : 20);
+					expect(after).toBe(before);
+				} finally {
+					rmSync(dir, { recursive: true, force: true });
+					await server.close();
+				}
+			},
+			40_000,
+		);
+	}
 });

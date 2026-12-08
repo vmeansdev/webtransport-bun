@@ -87,6 +87,14 @@ impl ClientSessionHandle {
             .map(crate::metrics::quic_stats_from_conn))
     }
 
+    /// Resolves once the session's QUIC connection has closed (at most
+    /// `CONNECTION_GONE_WAIT` after the session ended): from then on its
+    /// stream handles can be disposed without anything reaching the wire.
+    #[napi]
+    pub async fn connection_closed(&self) {
+        self.transport.gone.wait().await;
+    }
+
     #[napi]
     pub fn max_datagram_size(&self) -> u32 {
         let path = self.transport.conn().and_then(|c| c.max_datagram_size());

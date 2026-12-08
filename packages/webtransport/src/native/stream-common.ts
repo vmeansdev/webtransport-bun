@@ -74,28 +74,69 @@ export function sessionClosedError(): WebTransportError {
  */
 export class SessionStreams {
 	#live = new Set<WeakRef<SessionEndable>>();
+	#handles = new Set<WeakRef<NativeDisposable>>();
 	#ended = false;
+	#released: Promise<unknown> | undefined;
 
+	/**
+	 * `nativeHandle` is the stream's native handle, disposed once the
+	 * session's connection has closed (see {@link end}); held weakly too.
+	 */
 	track<T extends SessionEndable & (Duplex | Writable | Readable)>(
 		stream: T,
+		nativeHandle?: NativeDisposable,
 	): T {
 		if (this.#ended) {
 			stream[WT_SESSION_END]();
+			if (nativeHandle) disposeAfter(this.#released, [nativeHandle]);
 			return stream;
 		}
 		const ref = new WeakRef<SessionEndable>(stream);
 		this.#live.add(ref);
+		if (nativeHandle) this.#handles.add(new WeakRef(nativeHandle));
 		stream.once("close", () => this.#live.delete(ref));
 		return stream;
 	}
 
-	end(): void {
+	/**
+	 * End every live stream. Once `released` settles (the session's
+	 * connection has closed, so nothing a disposed handle drops can reach the
+	 * wire) dispose every tracked native handle still alive: each one owns
+	 * the connection, so a stream the application keeps would otherwise keep
+	 * the connection and its UDP socket until garbage collection.
+	 */
+	end(released?: Promise<unknown>): void {
 		if (this.#ended) return;
 		this.#ended = true;
+		this.#released = released;
 		const live = [...this.#live];
 		this.#live.clear();
 		for (const ref of live) ref.deref()?.[WT_SESSION_END]();
+		const handles = [...this.#handles];
+		this.#handles.clear();
+		disposeAfter(released, handles);
 	}
+}
+
+/** A native stream handle as {@link SessionStreams} disposes it. */
+export type NativeDisposable = { dispose?(): unknown };
+
+function disposeAfter(
+	released: Promise<unknown> | undefined,
+	handles: (NativeDisposable | WeakRef<NativeDisposable>)[],
+): void {
+	if (!released || handles.length === 0) return;
+	const dispose = () => {
+		for (const entry of handles) {
+			const handle = entry instanceof WeakRef ? entry.deref() : entry;
+			try {
+				handle?.dispose?.();
+			} catch {
+				// Disposal is best-effort once the connection is gone.
+			}
+		}
+	};
+	released.then(dispose, dispose);
 }
 
 /** A Node stream whose sending half can be aborted on its own. */

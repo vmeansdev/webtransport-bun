@@ -120,6 +120,9 @@ export interface NativeSessionHandle {
 	waitDraining?: () => Promise<void>;
 	/** Connection-scoped H3 GOAWAY send (absent on older prebuilt addons). */
 	goAway?: () => void;
+	/** Client handles only: resolves once the ended session's QUIC connection
+	 * has closed (bounded), so its stream handles can be disposed. */
+	connectionClosed?: () => Promise<void>;
 }
 /** @internal */
 export type NativeConnectSessionHandle = {

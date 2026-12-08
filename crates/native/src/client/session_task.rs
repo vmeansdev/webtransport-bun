@@ -1,6 +1,7 @@
 //! Client session task bootstrap (datagram send/recv forwarders and close settle).
 
 use super::session_streams::spawn_client_stream_tasks;
+use super::session_transport::CONNECTION_GONE_WAIT;
 use super::until_ended;
 use super::{
     client_recv_payload, finalize_client_terminal_state, run_client_datagram_forwarder,
@@ -214,6 +215,8 @@ impl ClientSessionHandle {
             .await;
             ended_tx.send_replace(true);
             transport.release();
+            let _ = tokio::time::timeout(CONNECTION_GONE_WAIT, conn_closed.closed()).await;
+            transport.gone.mark();
         });
 
         handle
