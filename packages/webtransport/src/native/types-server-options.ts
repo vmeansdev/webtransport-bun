@@ -1,12 +1,15 @@
 import type { QuicLbOptions } from "../quic-lb.js";
-import type { RateLimitOptions } from "../types.js";
+import type {
+	RateLimitOptions,
+	WebTransportCongestionControl,
+} from "../types.js";
 import type {
 	EgressPacerOptions,
 	LimitsOptions,
 	LogEvent,
 } from "./types-limits.js";
 import type { ServerSession } from "./types-session.js";
-import type { TlsOptions } from "./types-tls.js";
+import type { ServerTlsOptions } from "./types-tls.js";
 
 /** Options for {@link createServer}. Limits/rateLimits merge with defaults. */
 export type ServerOptions = {
@@ -19,12 +22,12 @@ export type ServerOptions = {
 	 */
 	host?: string;
 	port: number;
-	tls: TlsOptions;
+	tls: ServerTlsOptions;
 	limits?: Partial<LimitsOptions>;
 	rateLimits?: Partial<RateLimitOptions>;
 
 	/** Congestion controller for all server connections: cubic (default), BBR (throughput), or NewReno (low-latency). */
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 
 	/**
 	 * Accept QUIC 0-RTT session establishment from resuming clients.

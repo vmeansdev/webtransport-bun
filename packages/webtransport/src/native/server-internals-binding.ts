@@ -13,9 +13,9 @@ import type {
 	NativeServerHandle,
 	NativeServerSessionEvent,
 } from "./addon-types.js";
-import { SUPPRESS_LOG_CALLBACK_WARN } from "./error-helpers.js";
 import type { LogEvent } from "./types-limits.js";
 import type { WebTransportServer } from "./types-server.js";
+import { callUserLog, nativeLogForwarder } from "./user-log.js";
 
 /**
  * Forward the pacer's diagnostic accessors, or forward nothing.
@@ -56,27 +56,9 @@ export function createServerLogHelpers(log?: (event: LogEvent) => void): {
 	logCallback: (events: NativeLogEvent[]) => void;
 } {
 	const emitUserLog = (event: LogEvent): void => {
-		if (!log) return;
-		try {
-			log(event);
-		} catch (err) {
-			if (!SUPPRESS_LOG_CALLBACK_WARN) {
-				const msg = err instanceof Error ? err.message : String(err);
-				console.warn(`[webtransport] log callback failed: ${msg}`);
-			}
-		}
+		if (log) callUserLog(log, event);
 	};
-	const logCallback = (logEvents: NativeLogEvent[]): void => {
-		for (const le of logEvents) {
-			emitUserLog({
-				level: le.level ?? "info",
-				msg: le.msg ?? "",
-				sessionId: le.sessionId,
-				peerIp: le.peerIp,
-				peerPort: le.peerPort,
-			});
-		}
-	};
+	const logCallback = nativeLogForwarder(emitUserLog);
 	return { emitUserLog, logCallback };
 }
 

@@ -1,9 +1,20 @@
-import { normalizeBindHost } from "../bind-host.js";
+import { bindPortError, normalizeBindHost } from "../bind-host.js";
 import { E_INVALID_ARGUMENT, E_TLS, WebTransportError } from "../errors.js";
-import { isPlainOptionsObject } from "../options.js";
+import { isPlainOptionsObject, unknownOptionError } from "../options.js";
 import { quicLbOptionsError, quicLbOptionsToJson } from "../quic-lb.js";
+import {
+	assertPemArgument,
+	assertSniEntriesArgument,
+	decodePem,
+	validateUnknownSniPolicy,
+} from "../server-tls-args.js";
 import type { ErrorCode } from "../types.js";
 import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
+import {
+	assertServerBooleanOptions,
+	assertServerOptionKeys,
+	REUSE_PORT_STEERING_OPTION_KEYS,
+} from "./option-keys.js";
 import {
 	DEFAULT_LIMITS,
 	DEFAULT_RATE_LIMITS,
@@ -20,17 +31,7 @@ import {
 	VALID_CONGESTION,
 	validateLimitsShape,
 	validateQpackOptions,
-	validateUnknownSniPolicy,
 } from "./validate-limits.js";
-
-/** @internal */
-export function decodePem(value: string | Uint8Array | undefined): string {
-	return typeof value === "string"
-		? value
-		: value != null
-			? new TextDecoder().decode(value)
-			: "";
-}
 
 /** @internal */
 export function decodeSniEntries(entries: ServerTlsSniEntry[]) {
@@ -41,7 +42,12 @@ export function decodeSniEntries(entries: ServerTlsSniEntry[]) {
 	}));
 }
 
-/** @internal */
+/**
+ * An omitted field stays out of the JSON, which is how native tells "keep"
+ * from "clear".
+ *
+ * @internal
+ */
 export function tlsUpdateToJson(tls: ServerTlsUpdate): string {
 	const given = tls as ServerTlsUpdate & {
 		caPem?: string | Uint8Array;
@@ -85,6 +91,10 @@ export type BuiltServerConfig = {
 
 function validateServerTlsOptions(opts: ServerOptions): void {
 	validateUnknownSniPolicy(opts.tls.unknownSniPolicy);
+	assertPemArgument(opts.tls.certPem, "tls.certPem");
+	assertPemArgument(opts.tls.keyPem, "tls.keyPem");
+	assertPemArgument((opts.tls as TlsOptions).caPem, "tls.caPem");
+	assertSniEntriesArgument(opts.tls.sni, "tls.sni");
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
 	if ((certPem.trim().length === 0) !== (keyPem.trim().length === 0)) {
@@ -112,6 +122,12 @@ function validateReusePortSteering(opts: ServerOptions): void {
 			if (!isPlainOptionsObject(steering)) {
 				return "reusePortSteering must be an object";
 			}
+			const unknownKey = unknownOptionError(
+				steering,
+				REUSE_PORT_STEERING_OPTION_KEYS,
+				"reusePortSteering",
+			);
+			if (unknownKey !== null) return unknownKey;
 			if (
 				typeof steering.sockArrayPinPath !== "string" ||
 				!steering.sockArrayPinPath.startsWith("/")
@@ -155,15 +171,13 @@ function validateReusePortSteering(opts: ServerOptions): void {
 
 /** @internal */
 export function buildServerConfig(opts: ServerOptions): BuiltServerConfig {
-	if (
-		typeof opts.port !== "number" ||
-		!Number.isInteger(opts.port) ||
-		opts.port < 0 ||
-		opts.port > 65535
-	) {
+	assertServerOptionKeys(opts);
+	assertServerBooleanOptions(opts);
+	const portError = bindPortError(opts.port);
+	if (portError !== undefined) {
 		throw createMappedError(
 			E_INVALID_ARGUMENT as ErrorCode,
-			`E_INVALID_ARGUMENT: port must be an integer in 0..65535 (0 selects an ephemeral port), got ${String(opts.port)}`,
+			`E_INVALID_ARGUMENT: ${portError}`,
 		);
 	}
 	validateServerTlsOptions(opts);
@@ -184,18 +198,14 @@ export function buildServerConfig(opts: ServerOptions): BuiltServerConfig {
 			`E_INVALID_ARGUMENT: ${bindHost.error}`,
 		);
 	}
-	if (opts.reusePort !== undefined && typeof opts.reusePort !== "boolean") {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: reusePort must be a boolean",
-		);
-	}
 	if (opts.reusePort === true && opts.port === 0) {
 		throw createMappedError(
 			E_INVALID_ARGUMENT as ErrorCode,
 			"E_INVALID_ARGUMENT: reusePort requires an explicit port; port 0 asks the OS for a fresh ephemeral port per instance, so nothing shares a port",
 		);
 	}
+	// Only an absent option means "default": an explicit `null` (or any other
+	// wrong type) is rejected by the validators below, never read as omitted.
 	if (opts.quicLb !== undefined) {
 		const quicLbError = quicLbOptionsError(opts.quicLb);
 		if (quicLbError !== null) {

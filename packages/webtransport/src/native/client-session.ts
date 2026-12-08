@@ -1,22 +1,23 @@
 import type { Duplex, Readable, Writable } from "node:stream";
+import { normalizeCloseInfo, validateCloseInfo } from "../close-info.js";
 import {
 	E_SESSION_CLOSED,
 	unwrapNativeValue,
 	WebTransportError,
 } from "../errors.js";
-import { BidiStream, RecvStream, SendStream } from "../streams.js";
+import {
+	BidiStream,
+	RecvStream,
+	SendStream,
+	SessionStreams,
+} from "../streams.js";
 import type { CloseInfo, ErrorCode } from "../types.js";
 import type { NativeSessionHandle } from "./addon-types.js";
 import {
 	createIncomingDatagramIterator,
 	datagramBatchSize,
 } from "./datagrams.js";
-import {
-	isSessionCloseError,
-	normalizeCloseInfo,
-	toWebTransportError,
-	validateCloseInfo,
-} from "./error-helpers.js";
+import { isSessionCloseError, toWebTransportError } from "./error-helpers.js";
 import {
 	flushClientClosesOnExit,
 	raceDrainingWithClosed,
@@ -50,6 +51,7 @@ export class NativeClientSession implements ClientSession {
 	#streamOpenWaitTimeoutMs: number;
 	#incomingDatagramsCache: AsyncIterable<Uint8Array> | null = null;
 	#drainingPromise: Promise<void> | null = null;
+	#streams = new SessionStreams();
 
 	constructor(
 		nativeHandle: NativeSessionHandle,
@@ -65,9 +67,11 @@ export class NativeClientSession implements ClientSession {
 		);
 		this.#strictW3CErrors = strictW3CErrors;
 		this.#streamOpenWaitTimeoutMs = streamOpenWaitTimeoutMs;
-		this.#closedPromise.then(() => {
+		const end = () => {
 			this.#closed = true;
-		});
+			this.#streams.end();
+		};
+		this.#closedPromise.then(end, end);
 	}
 
 	get id(): string {
@@ -175,10 +179,12 @@ export class NativeClientSession implements ClientSession {
 					createPollingCapacityWaiter(() => this.#closed),
 				this.#strictW3CErrors,
 			)) as any;
-			return new BidiStream({
-				handleId: nativeStream?.id ?? 0,
-				nativeHandle: nativeStream,
-			});
+			return this.#streams.track(
+				new BidiStream({
+					handleId: nativeStream?.id ?? 0,
+					nativeHandle: nativeStream,
+				}),
+			);
 		} catch (err) {
 			throw toWebTransportError(err, this.#strictW3CErrors);
 		}
@@ -189,10 +195,12 @@ export class NativeClientSession implements ClientSession {
 			try {
 				const nativeStream = await this.#nativeHandle.acceptBidiStream();
 				if (!nativeStream) break;
-				yield new BidiStream({
-					handleId: nativeStream?.id ?? 0,
-					nativeHandle: nativeStream,
-				});
+				yield this.#streams.track(
+					new BidiStream({
+						handleId: nativeStream?.id ?? 0,
+						nativeHandle: nativeStream,
+					}),
+				);
 			} catch (err) {
 				if (isSessionCloseError(err)) break;
 				throw toWebTransportError(err, this.#strictW3CErrors);
@@ -215,10 +223,12 @@ export class NativeClientSession implements ClientSession {
 					createPollingCapacityWaiter(() => this.#closed),
 				this.#strictW3CErrors,
 			)) as any;
-			return new SendStream({
-				handleId: nativeStream?.id ?? 0,
-				nativeHandle: nativeStream,
-			});
+			return this.#streams.track(
+				new SendStream({
+					handleId: nativeStream?.id ?? 0,
+					nativeHandle: nativeStream,
+				}),
+			);
 		} catch (err) {
 			throw toWebTransportError(err, this.#strictW3CErrors);
 		}
@@ -229,10 +239,12 @@ export class NativeClientSession implements ClientSession {
 			try {
 				const nativeStream = await this.#nativeHandle.acceptUniStream();
 				if (!nativeStream) break;
-				yield new RecvStream({
-					handleId: nativeStream?.id ?? 0,
-					nativeHandle: nativeStream,
-				});
+				yield this.#streams.track(
+					new RecvStream({
+						handleId: nativeStream?.id ?? 0,
+						nativeHandle: nativeStream,
+					}),
+				);
 			} catch (err) {
 				if (isSessionCloseError(err)) break;
 				throw toWebTransportError(err, this.#strictW3CErrors);

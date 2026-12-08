@@ -1,7 +1,9 @@
 import { E_INVALID_ARGUMENT } from "../errors.js";
-import { isPlainOptionsObject } from "../options.js";
+import { LIMIT_FLOORS, limitRangeError } from "../limit-ranges.js";
+import { isPlainOptionsObject, unknownOptionError } from "../options.js";
 import type { ErrorCode } from "../types.js";
 import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
+import { EGRESS_PACER_OPTION_KEYS } from "./option-keys.js";
 import { DEFAULT_RATE_LIMITS } from "./types-limits.js";
 
 /** Registered maxima, mirrored from egress_pacer.rs (`PPS_MAX`, `QUEUE_MS_MAX`). */
@@ -14,6 +16,12 @@ const EGRESS_PACER_QUEUE_MS_MAX = 5_000;
  */
 export function egressPacerOptionsError(value: unknown): string | null {
 	if (!isPlainOptionsObject(value)) return "egressPacer must be an object";
+	const unknownKey = unknownOptionError(
+		value,
+		EGRESS_PACER_OPTION_KEYS,
+		"egressPacer",
+	);
+	if (unknownKey !== null) return unknownKey;
 	const { pps, clump, queueMs } = value as Record<string, unknown>;
 	if (
 		typeof pps !== "number" ||
@@ -41,23 +49,6 @@ export function egressPacerOptionsError(value: unknown): string | null {
 	return null;
 }
 
-/**
- * `tls.unknownSniPolicy`: absent means default unless the caller requires it.
- * @internal
- */
-export function validateUnknownSniPolicy(
-	policy: unknown,
-	required = false,
-): void {
-	if (policy === undefined && !required) return;
-	if (policy !== "reject" && policy !== "default") {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			`E_INVALID_ARGUMENT: unknownSniPolicy must be "reject" or "default", got ${JSON.stringify(policy) ?? String(policy)}`,
-		);
-	}
-}
-
 /** @internal */
 export const VALID_CONGESTION = new Set([
 	"default",
@@ -66,46 +57,6 @@ export const VALID_CONGESTION = new Set([
 ]);
 /** Hard cap on advertised QPACK dynamic-table capacity (mirrors the native `MAX_QPACK_TABLE_CAPACITY`, 64 KiB). */
 const MAX_QPACK_TABLE_CAPACITY = 65536;
-
-/**
- * The smallest accepted value of every integer `limits` field (the QUIC
- * windows are checked separately). Anything lower, negative or fractional is
- * rejected rather than clamped, so the value in force is the value asked for.
- * Mirrored by the native parser (`crates/native/src/limits.rs`).
- */
-const LIMIT_FLOORS: Readonly<Record<string, number>> = Object.freeze({
-	maxSessions: 1,
-	maxHandshakesInFlight: 1,
-	maxStreamsPerSessionBidi: 0,
-	maxStreamsPerSessionUni: 0,
-	maxStreamsGlobal: 0,
-	maxDatagramSize: 1,
-	maxQueuedBytesGlobal: 0,
-	maxQueuedBytesPerSession: 0,
-	maxQueuedBytesPerStream: 0,
-	backpressureTimeoutMs: 100,
-	handshakeTimeoutMs: 100,
-	idleTimeoutMs: 1000,
-	keepAliveIntervalMs: 0,
-});
-
-/**
- * Largest accepted value of a bounded `limits` field. Stream caps: quinn
- * allocates per permitted remote stream when a connection is created, so an
- * unbounded cap costs O(limit) time and memory per connection. Millisecond
- * options: JS timers take a signed 32-bit delay and fire after 1 ms above it.
- * Mirrored by the native parser (`crates/native/src/limits.rs`).
- */
-const MAX_STREAMS_PER_SESSION = 65_536;
-const MAX_TIMER_MS = 2_147_483_647;
-const LIMIT_CEILINGS: Readonly<Record<string, number>> = Object.freeze({
-	maxStreamsPerSessionBidi: MAX_STREAMS_PER_SESSION,
-	maxStreamsPerSessionUni: MAX_STREAMS_PER_SESSION,
-	backpressureTimeoutMs: MAX_TIMER_MS,
-	handshakeTimeoutMs: MAX_TIMER_MS,
-	idleTimeoutMs: MAX_TIMER_MS,
-	keepAliveIntervalMs: MAX_TIMER_MS,
-});
 
 /** Every numeric `limits` field native reads (the windows are checked below). */
 const NUMERIC_LIMIT_KEYS = Object.keys(LIMIT_FLOORS);
@@ -141,12 +92,8 @@ export function validateLimitsShape(
 			fail(`${field}.${key} must be a finite number, got ${String(value)}`);
 		const n = value as number;
 		if (field === "limits") {
-			const floor = LIMIT_FLOORS[key] ?? 0;
-			if (!Number.isSafeInteger(n) || n < floor)
-				fail(`${field}.${key} must be an integer >= ${floor}, got ${n}`);
-			const ceiling = LIMIT_CEILINGS[key];
-			if (ceiling !== undefined && n > ceiling)
-				fail(`${field}.${key} must be <= ${ceiling}, got ${n}`);
+			const error = limitRangeError(key, n, field);
+			if (error !== null) fail(error);
 		} else if (key.endsWith("PerSec")) {
 			if (n < 0) fail(`${field}.${key} must be >= 0, got ${n}`);
 		} else if (!Number.isSafeInteger(n) || n < 0) {
@@ -196,7 +143,7 @@ export function validateQuicWindows(
 }
 
 /**
- * Both QPACK options, validated the same way on the server and the client.
+ * The QPACK capacity, validated the same way on the server and the client.
  * A capacity above the cap is rejected rather than clamped: silently
  * advertising something other than what was asked for would be a worse answer
  * than saying no.
@@ -204,22 +151,9 @@ export function validateQuicWindows(
  * @internal
  */
 export function validateQpackOptions(
-	opts: {
-		qpackMaxTableCapacity?: number;
-		enableDynamicQpack?: boolean;
-	},
+	opts: { qpackMaxTableCapacity?: number },
 	strictW3CErrors?: boolean,
 ): void {
-	if (
-		opts.enableDynamicQpack !== undefined &&
-		typeof opts.enableDynamicQpack !== "boolean"
-	) {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: enableDynamicQpack must be a boolean",
-			strictW3CErrors,
-		);
-	}
 	const cap = opts.qpackMaxTableCapacity;
 	if (
 		cap !== undefined &&

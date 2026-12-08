@@ -8,7 +8,12 @@
  * to avoid name collisions with Node stream methods.
  */
 
-import { peerStreamErrorCode, WebTransportError } from "../errors.js";
+import type { Duplex, Readable, Writable } from "node:stream";
+import {
+	E_SESSION_CLOSED,
+	peerStreamErrorCode,
+	WebTransportError,
+} from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
 import type { ErrorCode } from "../types.js";
 
@@ -32,12 +37,77 @@ export const WT_DIRECT_READ_OWNER: unique symbol = Symbol(
 	"WT_DIRECT_READ_OWNER",
 );
 
+/**
+ * Internal: the error that ended a stream's sending half, or null. Node
+ * refuses a write on a destroyed stream with `ERR_STREAM_DESTROYED` before
+ * `_write` runs, so the web adapter asks for the real cause here.
+ */
+export const WT_WRITE_ERROR: unique symbol = Symbol("WT_WRITE_ERROR");
+
+/**
+ * Internal: abort only the sending half (RESET_STREAM), as a W3C
+ * `writable.abort()` does. `WT_RESET` on a Node `Duplex` tears down both.
+ */
+export const WT_ABORT_SEND: unique symbol = Symbol("WT_ABORT_SEND");
+
+/**
+ * Internal: the stream's session ended. From then on every write, close and
+ * read fails with E_SESSION_CLOSED and bytes received but not yet read are
+ * discarded (docs/SPEC.md, "Streams at session end"). A stream whose halves
+ * both ended before the session did is left alone.
+ */
+export const WT_SESSION_END: unique symbol = Symbol("WT_SESSION_END");
+
+/** A stream its session ends explicitly; see {@link WT_SESSION_END}. */
+export type SessionEndable = { [WT_SESSION_END](): void };
+
+export function sessionClosedError(): WebTransportError {
+	return new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+}
+
+/**
+ * The Node streams a session handed out and that are still live, so the
+ * session can end them all with {@link WT_SESSION_END} when it ends. Held
+ * weakly: a stream the application drops must stay collectable, so its slot
+ * is still released by garbage collection (`streamsAbandoned`). A stream
+ * leaves the set once it closes; one handed out after the end is ended at once.
+ */
+export class SessionStreams {
+	#live = new Set<WeakRef<SessionEndable>>();
+	#ended = false;
+
+	track<T extends SessionEndable & (Duplex | Writable | Readable)>(
+		stream: T,
+	): T {
+		if (this.#ended) {
+			stream[WT_SESSION_END]();
+			return stream;
+		}
+		const ref = new WeakRef<SessionEndable>(stream);
+		this.#live.add(ref);
+		stream.once("close", () => this.#live.delete(ref));
+		return stream;
+	}
+
+	end(): void {
+		if (this.#ended) return;
+		this.#ended = true;
+		const live = [...this.#live];
+		this.#live.clear();
+		for (const ref of live) ref.deref()?.[WT_SESSION_END]();
+	}
+}
+
+/** A Node stream whose sending half can be aborted on its own. */
+export type SendAbortable = { [WT_ABORT_SEND](code: number): void };
+
+/** A Node stream that remembers why its sending half ended. */
+export type WriteErrorSource = { [WT_WRITE_ERROR](): Error | null };
+
 /** What the web layer supplies so this module needs no error mapping. */
 export type DirectReadMapping = {
 	/** The error a failed read puts on the web stream. */
 	toError(err: unknown): unknown;
-	/** The STOP_SENDING code a cancel reason carries. */
-	cancelCode(reason: unknown): number;
 	/**
 	 * Whether cancelling the readable destroys the whole Node stream. A bidi
 	 * stream's web pair passes `false` (W3C half-close: cancelling the readable

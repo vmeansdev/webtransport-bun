@@ -3,9 +3,11 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "../errors.js";
+import { assertBooleanOption } from "../options.js";
 import type { ErrorCode } from "../types.js";
 import {
 	createW3CMappedError as createMappedError,
+	validateServerCertificateHashEntries,
 	validateW3CClientOptions,
 	type W3CClientOptionSurface,
 } from "../w3c-client-options.js";
@@ -81,46 +83,6 @@ export function validateW3CConstructorUrl(
 	}
 }
 
-/**
- * The entries of a `serverCertificateHashes` array the shared W3C validator has
- * already accepted as a non-empty array: only the native pin path reads them.
- */
-/** @internal */
-export function validateServerCertificateHashEntries(
-	arr: ReadonlyArray<{ algorithm: string; value: unknown }>,
-	strictW3CErrors?: boolean,
-): void {
-	for (const entry of arr) {
-		if (entry.algorithm !== "sha-256") {
-			throw createMappedError(
-				E_UNSUPPORTED_ARGUMENT as ErrorCode,
-				`E_UNSUPPORTED_ARGUMENT: serverCertificateHashes only supports algorithm "sha-256", got "${entry.algorithm}"`,
-				strictW3CErrors,
-			);
-		}
-		if (
-			!(entry.value instanceof ArrayBuffer) &&
-			!ArrayBuffer.isView(entry.value)
-		) {
-			throw createMappedError(
-				E_INVALID_ARGUMENT as ErrorCode,
-				"E_INVALID_ARGUMENT: serverCertificateHashes entry value must be BufferSource",
-				strictW3CErrors,
-			);
-		}
-		// A SHA-256 digest is exactly 32 bytes. The previous check inspected
-		// `entry` (the wrapper) for a `byteLength` it never has, so empty or
-		// malformed hashes passed straight through to the native pin path.
-		if (entry.value.byteLength !== 32) {
-			throw createMappedError(
-				E_INVALID_ARGUMENT as ErrorCode,
-				`E_INVALID_ARGUMENT: serverCertificateHashes sha-256 value must be exactly 32 bytes, got ${entry.value.byteLength}`,
-				strictW3CErrors,
-			);
-		}
-	}
-}
-
 /** @internal */
 export function bufferSourceToUint8(value: BufferSource): Uint8Array {
 	if (value instanceof ArrayBuffer) return new Uint8Array(value);
@@ -144,18 +106,30 @@ export function mapServerCertificateHashes(
 	}));
 }
 
-/** @internal */
+/**
+ * The one client-option validator behind both `connect()` and
+ * `new WebTransport()`: the W3C surface shared with the wasm facade, then the
+ * options only the native client reads. `enable0Rtt` is not here: only
+ * `connect()` takes it, and the W3C constructor ignores it like any key it
+ * does not declare.
+ *
+ * @internal
+ */
 export function validateClientOptions(
 	opts:
 		| (W3CClientOptionSurface & {
-				enable0Rtt?: unknown;
-				tls?: { caPem?: string | Uint8Array };
+				tls?: { caPem?: string | Uint8Array; insecureSkipVerify?: boolean };
 		  })
 		| undefined,
 	strictW3CErrors?: boolean,
 ): void {
 	if (!opts) return;
 	validateW3CClientOptions(opts, strictW3CErrors);
+	assertBooleanOption(
+		opts.tls?.insecureSkipVerify,
+		"tls.insecureSkipVerify",
+		strictW3CErrors,
+	);
 	if (opts.serverCertificateHashes !== undefined) {
 		validateServerCertificateHashEntries(
 			opts.serverCertificateHashes,
@@ -170,22 +144,18 @@ export function validateClientOptions(
 				strictW3CErrors,
 			);
 		}
-	}
-	if (opts.enable0Rtt !== undefined && typeof opts.enable0Rtt !== "boolean") {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: enable0Rtt must be a boolean",
-			strictW3CErrors,
-		);
-	}
-	if (opts.enable0Rtt === true && opts.allowPooling === true) {
-		// Pooling reuses live connections, while 0-RTT and its
-		// has0Rtt/accepted0Rtt reporting are per handshake.
-		throw createMappedError(
-			E_UNSUPPORTED_ARGUMENT as ErrorCode,
-			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
-			strictW3CErrors,
-		);
+		// Skipping verification would silently drop the pin, so a wrong
+		// certificate would connect.
+		if (
+			opts.serverCertificateHashes.length > 0 &&
+			opts.tls?.insecureSkipVerify === true
+		) {
+			throw createMappedError(
+				E_INVALID_ARGUMENT as ErrorCode,
+				"E_INVALID_ARGUMENT: serverCertificateHashes and tls.insecureSkipVerify are mutually exclusive",
+				strictW3CErrors,
+			);
+		}
 	}
 }
 

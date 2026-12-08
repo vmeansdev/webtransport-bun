@@ -1,25 +1,36 @@
 import { Writable, type WritableOptions } from "node:stream";
+import { checkStreamErrorCode } from "../errors.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	finishNativeSendHandle,
 	normalizeError,
 	type Resettable,
+	type SessionEndable,
 	type StreamHandleId,
 	SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS,
 	sendResetCode,
+	sessionClosedError,
 	streamError,
+	type WriteErrorSource,
 	WT_RESET,
+	WT_SESSION_END,
+	WT_WRITE_ERROR,
 } from "./stream-common.js";
 
 export interface SendStreamOptions extends WritableOptions {
 	handleId: StreamHandleId;
-	nativeHandle?: any;
+	/** The addon's stream handle; opaque, set only by this package. */
+	nativeHandle?: unknown;
 	strictStreamErrors?: boolean;
 }
 
-export class SendStream extends Writable implements Resettable {
+export class SendStream
+	extends Writable
+	implements Resettable, WriteErrorSource, SessionEndable
+{
 	#nativeHandle: any;
 	#destroyed = false;
+	#sessionEnded = false;
 	/** The failure whose peer code the destroy-time reset echoes. */
 	#sendError: Error | null = null;
 	#strictStreamErrors = DEFAULT_STRICT_STREAM_ERRORS;
@@ -53,6 +64,10 @@ export class SendStream extends Writable implements Resettable {
 		_encoding: BufferEncoding,
 		callback: (error?: Error | null) => void,
 	): void {
+		if (this.#sessionEnded) {
+			callback(sessionClosedError());
+			return;
+		}
 		const h = this.#nativeHandle;
 		if (!h || this.#destroyed) {
 			callback(streamError("E_STREAM_RESET"));
@@ -71,6 +86,10 @@ export class SendStream extends Writable implements Resettable {
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
+		if (this.#sessionEnded) {
+			callback(sessionClosedError());
+			return;
+		}
 		const h = this.#nativeHandle;
 		if (!h || this.#destroyed) {
 			callback();
@@ -91,7 +110,7 @@ export class SendStream extends Writable implements Resettable {
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
-			if (error) {
+			if (error && !this.#sessionEnded) {
 				try {
 					nativeHandle?.reset?.(
 						this.#sendError ? sendResetCode(this.#sendError) : 0,
@@ -113,8 +132,19 @@ export class SendStream extends Writable implements Resettable {
 		callback(error);
 	}
 
+	[WT_WRITE_ERROR](): Error | null {
+		return this.#sessionEnded ? sessionClosedError() : this.#sendError;
+	}
+
+	/** The session ended: the next write or end fails (see BidiStream's). */
+	[WT_SESSION_END](): void {
+		if (this.#sessionEnded || this.writableFinished) return;
+		this.#sessionEnded = true;
+	}
+
 	[WT_RESET](code?: number): void {
-		this.#nativeHandle?.reset(code ?? 0);
+		const resetCode = checkStreamErrorCode(code);
+		this.#nativeHandle?.reset(resetCode);
 		this.destroy();
 	}
 }

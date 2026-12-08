@@ -216,6 +216,7 @@ export interface NativeAddon {
 		optsJson: string,
 		onClosed: (events: NativeClientSessionEvent[]) => void,
 		cb: (err: unknown, handleId?: string) => void,
+		onLog?: (events: NativeLogEvent[]) => void,
 	): void;
 	takeClientSession(handleId: string): NativeSessionHandle | undefined;
 	/** Blocks until locally closed client sessions finish closing; returns how many did not. */
@@ -234,6 +235,9 @@ export interface NativeAddon {
 	/** Leak-forensics: futures currently parked per instrumented await
 	 * (absent on older prebuilt addons). Diagnostic only. */
 	nativeAwaitProbeSnapshot?: () => Record<string, number>;
+	/** Event batcher tasks still running, server and client (absent on older
+	 * prebuilt addons). Diagnostic only. */
+	nativeEventBatchersLive?: () => number;
 	/** Which payload delivery path this process resolved: exactly
 	 * `"arraybuffer"` or `"buffer-copy"` (absent on older prebuilt addons). */
 	nativePayloadDeliveryMode?: () => string;
@@ -269,6 +273,7 @@ export interface NativeConnectOnlyAddon {
 		optsJson: string,
 		onClosed: (events: NativeClientSessionEvent[]) => void,
 		cb: (err: unknown, handleId?: string) => void,
+		onLog?: (events: NativeLogEvent[]) => void,
 	): void;
 	takeClientSession(handleId: string): NativeConnectSessionHandle | undefined;
 }

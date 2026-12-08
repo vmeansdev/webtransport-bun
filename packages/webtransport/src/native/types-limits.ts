@@ -113,8 +113,6 @@ export type LogEvent = {
 	sessionId?: string;
 	peerIp?: string;
 	peerPort?: number;
-	/** Error code (e.g. E_SESSION_CLOSED), counters context */
-	data?: Record<string, unknown>;
 };
 
 // ---------------------------------------------------------------------------

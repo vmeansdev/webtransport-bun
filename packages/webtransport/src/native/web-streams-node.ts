@@ -2,18 +2,24 @@ import type { Duplex, Readable, Writable } from "node:stream";
 import { toUint8Array } from "../buffer-source.js";
 import {
 	E_SESSION_IDLE_TIMEOUT,
-	extractStreamErrorCode,
+	E_STREAM_RESET,
 	isIdleTimeoutReason,
+	teardownStreamErrorCode,
+	WebTransportError,
 } from "../errors.js";
 import { createNativeByteReadable } from "../native-readable.js";
 import type { SendPolicy, SendScheduler } from "../send-scheduler.js";
 import {
 	type DirectReadable,
 	type Resettable,
+	type SendAbortable,
 	type StopSendable,
+	type WriteErrorSource,
+	WT_ABORT_SEND,
 	WT_DIRECT_READ_OWNER,
 	WT_RESET,
 	WT_STOP_SENDING,
+	WT_WRITE_ERROR,
 } from "../streams.js";
 import type { ErrorCode } from "../types.js";
 import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
@@ -166,7 +172,6 @@ export function directNativeReadable(
 	if (typeof owner !== "function") return null;
 	const direct = owner.call(r, {
 		toError: (err: unknown) => toWebTransportError(err, strictW3CErrors),
-		cancelCode: extractStreamErrorCode,
 		destroyOnCancel,
 	});
 	if (!direct) return null;
@@ -211,19 +216,37 @@ export function nodeReadableToWebReadable(
 			}
 		},
 		async cancel(reason) {
+			const { code, error } = teardownStreamErrorCode(reason);
 			const fn = stopSendable[WT_STOP_SENDING];
-			if (typeof fn === "function") fn.call(r, extractStreamErrorCode(reason));
+			if (typeof fn === "function") fn.call(r, code);
 			// Abort the Node/native stream before asking its async iterator to
 			// return. A pending iterator.next() owns the N-API stream handle; if
 			// return() runs first, cancellation can wait on that read while the
 			// native stop/reset signal is still queued behind it.
 			if (destroyOnCancel && !r.destroyed) r.destroy();
 			await iter.return?.();
+			if (error) throw error;
 		},
 	});
 }
 
 /** @internal */
+/**
+ * Node refuses a write on a destroyed stream with `ERR_STREAM_DESTROYED`
+ * before `_write` runs; report what ended the sending half instead.
+ */
+function writeFailureCause(w: Writable, err: Error): Error {
+	if ((err as { code?: unknown }).code !== "ERR_STREAM_DESTROYED") return err;
+	const recorded = (w as unknown as Partial<WriteErrorSource>)[
+		WT_WRITE_ERROR
+	]?.call(w);
+	return (
+		recorded ??
+		w.errored ??
+		new WebTransportError(E_STREAM_RESET as ErrorCode, "E_STREAM_RESET")
+	);
+}
+
 export function nodeWritableToWebWritable(
 	w: Writable,
 	scheduler?: SendScheduler,
@@ -238,7 +261,7 @@ export function nodeWritableToWebWritable(
 			const run = () =>
 				new Promise<void>((resolve, reject) => {
 					w.write(Buffer.from(bytes), (err: Error | null | undefined) =>
-						err ? reject(err) : resolve(),
+						err ? reject(writeFailureCause(w, err)) : resolve(),
 					);
 				});
 			try {
@@ -253,10 +276,20 @@ export function nodeWritableToWebWritable(
 			if (onWriteBytes) onWriteBytes(bytes.byteLength);
 		},
 		close() {
+			// Node never calls back an `end()` on a destroyed stream.
+			if (w.destroyed) {
+				const cause =
+					(w as unknown as Partial<WriteErrorSource>)[WT_WRITE_ERROR]?.call(
+						w,
+					) ?? new WebTransportError(E_STREAM_RESET as ErrorCode);
+				return Promise.reject(toWebTransportError(cause, strictW3CErrors));
+			}
 			return new Promise<void>((resolve, reject) => {
 				w.end((err: Error | null | undefined) => {
 					if (err) {
-						reject(toWebTransportError(err, strictW3CErrors));
+						reject(
+							toWebTransportError(writeFailureCause(w, err), strictW3CErrors),
+						);
 						return;
 					}
 					resolve();
@@ -264,8 +297,12 @@ export function nodeWritableToWebWritable(
 			});
 		},
 		abort(reason) {
-			const fn = resettable[WT_RESET];
-			if (typeof fn === "function") fn.call(w, extractStreamErrorCode(reason));
+			const { code, error } = teardownStreamErrorCode(reason);
+			// A bidi stream's writable resets its sending half alone (W3C).
+			const abortSend = (w as unknown as Partial<SendAbortable>)[WT_ABORT_SEND];
+			const fn = abortSend ?? resettable[WT_RESET];
+			if (typeof fn === "function") fn.call(w, code);
+			if (error) throw error;
 		},
 	});
 }

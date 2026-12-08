@@ -1,7 +1,9 @@
 import { toUint8Array } from "../buffer-source.js";
 import {
+	checkStreamErrorCode,
 	E_SESSION_CLOSED,
-	extractStreamErrorCode,
+	isPeerStreamReset,
+	teardownStreamErrorCode,
 	unwrapNativeVoid,
 	WebTransportError,
 } from "../errors.js";
@@ -13,15 +15,18 @@ import {
 	type StreamSinkHandle as StreamSinkHandleType,
 	type StreamSinkOptions as StreamSinkOptionsType,
 } from "../sink.js";
-import { WT_RESET, WT_STOP_SENDING } from "../streams.js";
+import { type Resettable, WT_RESET, WT_STOP_SENDING } from "../streams.js";
 import type { ErrorCode } from "../types.js";
-import type { NativeBidiStreamHandle } from "./addon-types.js";
+import type {
+	NativeBidiStreamHandle,
+	NativeSendStreamHandle,
+} from "./addon-types.js";
 import { toWebTransportError } from "./error-helpers.js";
 import type { WebTransportBidirectionalStream } from "./types-session.js";
 import { createServerIncomingStreamLoop } from "./web-streams-server-accept.js";
 
 /** @internal */
-export type ServerIncomingStreamResource = {
+export type ServerStreamResource = {
 	dispose(): void;
 	/** The session ended: release the handle; the readable errors with
 	 * E_SESSION_CLOSED instead of closing as if the peer had finished. */
@@ -30,25 +35,32 @@ export type ServerIncomingStreamResource = {
 	stopSending(code?: number): void;
 };
 
-/** @internal */
-export class ServerIncomingBidiResource
-	implements ServerIncomingStreamResource
-{
+/**
+ * A native server stream as a W3C pair with independent halves: an accepted
+ * or opened bidi stream, or (with the readable already done) the send half of
+ * an opened unidirectional stream.
+ *
+ * @internal
+ */
+export class ServerBidiResource implements ServerStreamResource {
 	handle: NativeBidiStreamHandle | null;
 	disposed = false;
 	/** Set when the session ended before this stream finished by itself. */
 	sessionEnded = false;
+	/** The read failure (the session ending) that ended both halves; later
+	 * writes fail with it. A peer reset ends the readable alone. */
+	terminalError: WebTransportError | null = null;
 	readableDone = false;
 	writableDone = false;
 	/** True once the W3C readable began reading the handle (its first direct
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
 	private writableStream: WritableStream<Uint8Array> | null = null;
-	readonly onDisposed: (resource: ServerIncomingStreamResource) => void;
+	readonly onDisposed: (resource: ServerStreamResource) => void;
 
 	constructor(
 		nativeStream: NativeBidiStreamHandle,
-		onDisposed: (resource: ServerIncomingStreamResource) => void,
+		onDisposed: (resource: ServerStreamResource) => void,
 	) {
 		this.handle = nativeStream;
 		this.onDisposed = onDisposed;
@@ -98,13 +110,14 @@ export class ServerIncomingBidiResource
 		this.release(true);
 	}
 
-	reset(code = 0): void {
-		this.release(true, code);
+	reset(code?: number): void {
+		this.release(true, checkStreamErrorCode(code));
 	}
 
-	stopSending(code = 0): void {
+	stopSending(code?: number): void {
+		const stopCode = checkStreamErrorCode(code);
 		try {
-			this.handle?.stopSending?.(code);
+			this.handle?.stopSending?.(stopCode);
 		} catch {
 			// Session teardown may already have closed the stream.
 		}
@@ -125,9 +138,15 @@ export class ServerIncomingBidiResource
 			this.maybeRelease();
 		},
 		onError: (err) => {
+			const mapped = toWebTransportError(err);
 			this.readableDone = true;
+			if (isPeerStreamReset(err)) {
+				this.maybeRelease();
+				return mapped;
+			}
+			this.terminalError ??= mapped;
 			this.release(true);
-			return toWebTransportError(err);
+			return mapped;
 		},
 		onCancel: (reason) => this.cancel(reason),
 	};
@@ -148,17 +167,25 @@ export class ServerIncomingBidiResource
 		this.readableDone = true;
 		// W3C half-close: canceling the readable stops only the peer's sending
 		// half. The writable half must stay usable for a response.
-		this.stopSending(extractStreamErrorCode(reason));
+		const { code, error } = teardownStreamErrorCode(reason);
+		this.stopSending(code);
 		this.maybeRelease();
+		if (error) throw error;
 	}
 
 	async write(chunk: Uint8Array): Promise<void> {
 		const current = this.handle;
 		if (!current || this.disposed) {
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+			throw (
+				this.terminalError ??
+				new WebTransportError(E_SESSION_CLOSED as ErrorCode)
+			);
 		}
+		// A non-BufferSource throws before anything is sent; the QUIC stream
+		// stays as it was, as on wasm (the web writable is errored either way).
+		const bytes = toUint8Array(chunk);
 		try {
-			unwrapNativeVoid(await current.write(Buffer.from(toUint8Array(chunk))));
+			unwrapNativeVoid(await current.write(Buffer.from(bytes)));
 		} catch (err) {
 			this.writableDone = true;
 			try {
@@ -198,12 +225,14 @@ export class ServerIncomingBidiResource
 		this.writableDone = true;
 		// W3C half-close: aborting the writable resets only our sending half;
 		// the readable half keeps delivering peer data.
+		const { code, error } = teardownStreamErrorCode(reason);
 		try {
-			this.handle?.reset?.(extractStreamErrorCode(reason));
+			this.handle?.reset?.(code);
 		} catch {
 			// Session teardown may already have closed the stream.
 		}
 		this.maybeRelease();
+		if (error) throw error;
 	}
 
 	private maybeRelease(): void {
@@ -217,14 +246,14 @@ export class ServerIncomingBidiResource
  * but high-volume receive paths no longer allocate a sink they never use.
  */
 /** @internal */
-export function createServerIncomingBidiWebStreams(
+export function createServerBidiWebStreams(
 	nativeStream: NativeBidiStreamHandle,
-	onDisposed: (resource: ServerIncomingStreamResource) => void,
+	onDisposed: (resource: ServerStreamResource) => void,
 ): {
-	resource: ServerIncomingStreamResource;
+	resource: ServerStreamResource;
 	stream: WebTransportBidirectionalStream;
 } {
-	const resource = new ServerIncomingBidiResource(nativeStream, onDisposed);
+	const resource = new ServerBidiResource(nativeStream, onDisposed);
 	const readable = createIncomingReadable(nativeStream, resource.readOwner);
 	const stream = {
 		readable,
@@ -239,12 +268,28 @@ export function createServerIncomingBidiWebStreams(
 }
 
 /** @internal */
+export function createServerSendWebStream(
+	nativeStream: NativeSendStreamHandle,
+	onDisposed: (resource: ServerStreamResource) => void,
+): { resource: ServerStreamResource; writable: WritableStream<Uint8Array> } {
+	const resource = new ServerBidiResource(
+		nativeStream as NativeBidiStreamHandle,
+		onDisposed,
+	);
+	resource.readableDone = true;
+	const writable = resource.getWritable() as WritableStream<Uint8Array> &
+		Partial<Resettable>;
+	writable[WT_RESET] = (code?: number) => resource.reset(code);
+	return { resource, writable };
+}
+
+/** @internal */
 export function attachServerBidiResourceControls(
 	stream: {
 		readable: ReadableStream<Uint8Array>;
 		writable: WritableStream<Uint8Array>;
 	},
-	resource: ServerIncomingStreamResource,
+	resource: ServerStreamResource,
 ): WebTransportBidirectionalStream {
 	const withControls = stream as WebTransportBidirectionalStream;
 	withControls[WT_RESET] = (code?: number) => resource.reset(code);
@@ -254,7 +299,7 @@ export function attachServerBidiResourceControls(
 			openReadSink(opts?: StreamSinkOptionsType): StreamSinkHandleType;
 		}
 	).openReadSink = (opts?: StreamSinkOptionsType) =>
-		(resource as ServerIncomingBidiResource).openReadSink(opts);
+		(resource as ServerBidiResource).openReadSink(opts);
 	return withControls;
 }
 
@@ -269,8 +314,12 @@ export function createServerIncomingBidiStreams(
 	// unbounded native handles in the queue.
 	return createServerIncomingStreamLoop({
 		accept: () => nativeHandle.acceptBidiStream(),
-		discardAccepted: (nativeStream) => nativeStream?.reset?.(0),
-		wrap: createServerIncomingBidiWebStreams,
+		discardAccepted: (nativeStream) => {
+			nativeStream?.stopSending?.(0);
+			nativeStream?.reset?.(0);
+			nativeStream?.dispose?.();
+		},
+		wrap: createServerBidiWebStreams,
 		isClosed,
 		closedPromise,
 	});

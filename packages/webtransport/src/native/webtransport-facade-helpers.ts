@@ -1,7 +1,17 @@
-import { E_SESSION_CLOSED, WebTransportError } from "../errors.js";
-import type { SendPolicy, SendScheduler } from "../send-scheduler.js";
+import { E_SESSION_CLOSED, type WebTransportError } from "../errors.js";
+import {
+	type SendPolicy,
+	type SendScheduler,
+	webIdlLongLong,
+} from "../send-scheduler.js";
 import type { ErrorCode, WebTransportCloseInfo } from "../types.js";
-import { SUPPRESS_READY_REJECTION_WARN, toCloseInfo } from "./error-helpers.js";
+import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
+import {
+	SUPPRESS_READY_REJECTION_WARN,
+	toCloseInfo,
+	toWebTransportError,
+} from "./error-helpers.js";
+import { sessionStreamOpenOptions } from "./stream-open.js";
 import type {
 	QuicConnectionStats,
 	WebTransportConnectionStats,
@@ -116,10 +126,7 @@ export function resolveTransportSendPolicy(
 		waitUntilAvailable?: boolean;
 	},
 ): SendPolicy {
-	const sendOrder = options?.sendOrder ?? 0;
-	if (!Number.isInteger(sendOrder)) {
-		throw new TypeError("sendOrder must be an integer");
-	}
+	const sendOrder = webIdlLongLong(options?.sendOrder);
 	let groupId = 0;
 	if (options?.sendGroup != null) {
 		if (!(options.sendGroup instanceof WebTransportSendGroup)) {
@@ -140,9 +147,16 @@ export function resolveTransportSendPolicy(
 }
 
 /** @internal */
-export function ensureTransportOpenForStream(state: WebTransportState): void {
+export function ensureTransportOpenForStream(
+	state: WebTransportState,
+	strictW3CErrors: boolean,
+): void {
 	if (state === "draining" || state === "closed" || state === "failed") {
-		throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		throw createMappedError(
+			E_SESSION_CLOSED as ErrorCode,
+			E_SESSION_CLOSED,
+			strictW3CErrors,
+		);
 	}
 }
 
@@ -213,9 +227,13 @@ export async function openFacadeBidiStream(params: {
 	readable: ReadableStream<Uint8Array>;
 	writable: WritableStream<Uint8Array>;
 }> {
-	ensureTransportOpenForStream(params.state);
+	ensureTransportOpenForStream(params.state, params.strictW3CErrors);
 	const s = await params.sessionPromise;
-	const duplex = await s.createBidirectionalStream(params.options);
+	const duplex = await s
+		.createBidirectionalStream(sessionStreamOpenOptions(params.options))
+		.catch((err: unknown) => {
+			throw toWebTransportError(err, params.strictW3CErrors);
+		});
 	return nodeDuplexToWebBidi(
 		duplex,
 		params.scheduler,
@@ -236,9 +254,13 @@ export async function openFacadeUniStream(params: {
 	onSent: (bytes: number) => void;
 	strictW3CErrors: boolean;
 }): Promise<WritableStream<Uint8Array>> {
-	ensureTransportOpenForStream(params.state);
+	ensureTransportOpenForStream(params.state, params.strictW3CErrors);
 	const s = await params.sessionPromise;
-	const writable = await s.createUnidirectionalStream(params.options);
+	const writable = await s
+		.createUnidirectionalStream(sessionStreamOpenOptions(params.options))
+		.catch((err: unknown) => {
+			throw toWebTransportError(err, params.strictW3CErrors);
+		});
 	return nodeWritableToWebWritable(
 		writable,
 		params.scheduler,

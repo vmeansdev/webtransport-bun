@@ -1,4 +1,5 @@
 import { Readable, type ReadableOptions } from "node:stream";
+import { checkStreamErrorCode, teardownStreamErrorCode } from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
 import {
 	openReadSinkOnNativeHandle,
@@ -10,23 +11,31 @@ import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,
 	normalizeError,
+	type SessionEndable,
 	type StopSendable,
 	type StreamHandleId,
 	SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS,
+	sessionClosedError,
 	streamError,
 	WT_DIRECT_READ_OWNER,
+	WT_SESSION_END,
 	WT_STOP_SENDING,
 } from "./stream-common.js";
 
 export interface RecvStreamOptions extends ReadableOptions {
 	handleId: StreamHandleId;
-	nativeHandle?: any;
+	/** The addon's stream handle; opaque, set only by this package. */
+	nativeHandle?: unknown;
 	strictStreamErrors?: boolean;
 }
 
-export class RecvStream extends Readable implements StopSendable {
+export class RecvStream
+	extends Readable
+	implements StopSendable, SessionEndable
+{
 	#nativeHandle: any;
 	#destroyed = false;
+	#sessionEnded = false;
 	#directRead = false;
 	/** A direct web readable began reading the handle (sink exclusivity). */
 	#directReadStarted = false;
@@ -69,7 +78,10 @@ export class RecvStream extends Readable implements StopSendable {
 		if (this.#directRead || !this.#nativeHandle || this.#destroyed) return null;
 		this.#directRead = true;
 		return {
-			current: () => (this.#destroyed ? null : this.#nativeHandle),
+			current: () =>
+				this.#destroyed || this.#sessionEnded ? null : this.#nativeHandle,
+			releasedError: () =>
+				this.#sessionEnded ? mapping.toError(sessionClosedError()) : undefined,
 			onRead: () => {
 				this.#directReadStarted = true;
 			},
@@ -87,8 +99,10 @@ export class RecvStream extends Readable implements StopSendable {
 				return mapped;
 			},
 			onCancel: (reason) => {
-				this[WT_STOP_SENDING](mapping.cancelCode(reason));
+				const { code, error } = teardownStreamErrorCode(reason);
+				this[WT_STOP_SENDING](code);
 				if (!this.destroyed) this.destroy();
+				if (error) throw error;
 			},
 		};
 	}
@@ -96,6 +110,10 @@ export class RecvStream extends Readable implements StopSendable {
 	override _read(_size: number): void {
 		// The web readable owns the stream; see BidiStream._read.
 		if (this.#directRead) return;
+		if (this.#sessionEnded) {
+			this.destroy(sessionClosedError());
+			return;
+		}
 		const h = this.#nativeHandle;
 		if (!h || this.#destroyed) {
 			this.push(null);
@@ -106,6 +124,10 @@ export class RecvStream extends Readable implements StopSendable {
 		// exactly where it did before.
 		readStreamChunk(h)
 			.then((buf: Uint8Array | string | null) => {
+				if (this.#sessionEnded) {
+					this.destroy(sessionClosedError());
+					return;
+				}
 				// Never-reject sentinel: a string result IS an error code
 				// (see unwrapNativeValue) — never deliverable as payload.
 				if (typeof buf === "string") {
@@ -115,7 +137,20 @@ export class RecvStream extends Readable implements StopSendable {
 				if (buf && !this.#destroyed) this.push(buf);
 				else this.push(null);
 			})
-			.catch((err: unknown) => this.destroy(streamError(err)));
+			.catch((err: unknown) =>
+				this.destroy(
+					this.#sessionEnded ? sessionClosedError() : streamError(err),
+				),
+			);
+	}
+
+	/** See BidiStream's WT_SESSION_END: same rule for the receive half alone. */
+	[WT_SESSION_END](): void {
+		if (this.#sessionEnded || this.#destroyed || this.readableEnded) return;
+		this.#sessionEnded = true;
+		if (!this.#directRead && this.readableLength > 0) {
+			this.destroy(sessionClosedError());
+		}
 	}
 
 	override _destroy(
@@ -125,7 +160,7 @@ export class RecvStream extends Readable implements StopSendable {
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
-			if (error) {
+			if (error && !this.#sessionEnded) {
 				try {
 					nativeHandle?.stopSending?.(0);
 				} catch (err) {
@@ -146,7 +181,8 @@ export class RecvStream extends Readable implements StopSendable {
 	}
 
 	[WT_STOP_SENDING](code?: number): void {
-		this.#nativeHandle?.stopSending(code ?? 0);
+		const stopCode = checkStreamErrorCode(code);
+		this.#nativeHandle?.stopSending(stopCode);
 	}
 
 	/**

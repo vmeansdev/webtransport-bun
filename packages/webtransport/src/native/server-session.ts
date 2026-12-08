@@ -1,21 +1,23 @@
 import type { Duplex, Writable } from "node:stream";
+import { normalizeCloseInfo, validateCloseInfo } from "../close-info.js";
 import {
 	E_SESSION_CLOSED,
 	unwrapNativeValue,
 	WebTransportError,
 } from "../errors.js";
-import { BidiStream, SendStream } from "../streams.js";
+import { registerSessionWebStreams } from "../server-internals.js";
+import { BidiStream, SendStream, SessionStreams } from "../streams.js";
 import type { CloseInfo, ErrorCode } from "../types.js";
-import type { NativeSessionHandle } from "./addon-types.js";
+import type {
+	NativeBidiStreamHandle,
+	NativeSendStreamHandle,
+	NativeSessionHandle,
+} from "./addon-types.js";
 import {
 	createIncomingDatagramIterator,
 	datagramBatchSize,
 } from "./datagrams.js";
-import {
-	normalizeCloseInfo,
-	toWebTransportError,
-	validateCloseInfo,
-} from "./error-helpers.js";
+import { toWebTransportError } from "./error-helpers.js";
 import {
 	raceDrainingWithClosed,
 	runDiscardOp,
@@ -35,7 +37,12 @@ import type {
 	WebTransportBidirectionalStream,
 	WebTransportReceiveStream,
 } from "./types-session.js";
-import { createServerIncomingBidiStreams } from "./web-streams-server-bidi.js";
+import {
+	createServerBidiWebStreams,
+	createServerIncomingBidiStreams,
+	createServerSendWebStream,
+	type ServerStreamResource,
+} from "./web-streams-server-bidi.js";
 import { createServerIncomingUniStreams } from "./web-streams-server-uni.js";
 
 /** @internal */
@@ -50,6 +57,13 @@ export class NativeServerSession implements ServerSession {
 	#incomingBidiCache: ReadableStream<WebTransportBidirectionalStream> | null =
 		null;
 	#incomingUniCache: ReadableStream<WebTransportReceiveStream> | null = null;
+	/**
+	 * Streams opened as W3C pairs (`/portable`), held until they finish or the
+	 * session ends, like the accepted ones.
+	 */
+	#webStreams = new Set<ServerStreamResource>();
+	/** Streams opened as Node streams (the root `ServerSession` surface). */
+	#nodeStreams = new SessionStreams();
 	#has0Rtt: boolean;
 	#handshakeConfirmedLatch = false;
 
@@ -66,7 +80,68 @@ export class NativeServerSession implements ServerSession {
 		);
 		this.#closedPromise.then(() => {
 			this.#closed = true;
+			for (const stream of this.#webStreams) stream.endWithSession();
+			this.#webStreams.clear();
+			this.#nodeStreams.end();
 		});
+		registerSessionWebStreams(this, {
+			createBidirectionalStream: async (options) => {
+				const handle = await this.#openNativeStream("bidi", options);
+				return this.#trackWebStream((onDisposed) => {
+					const { resource, stream } = createServerBidiWebStreams(
+						handle as NativeBidiStreamHandle,
+						onDisposed,
+					);
+					return { resource, value: stream };
+				});
+			},
+			createUnidirectionalStream: async (options) => {
+				const handle = await this.#openNativeStream("uni", options);
+				return this.#trackWebStream((onDisposed) => {
+					const { resource, writable } = createServerSendWebStream(
+						handle as NativeSendStreamHandle,
+						onDisposed,
+					);
+					return { resource, value: writable };
+				});
+			},
+		});
+	}
+
+	/** Open a native stream, waiting for a slot under `waitUntilAvailable`. */
+	async #openNativeStream(
+		kind: "bidi" | "uni",
+		options?: StreamOpenOptions,
+	): Promise<unknown> {
+		if (this.#closed)
+			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		const open =
+			kind === "bidi"
+				? () => this.#nativeHandle.createBidiStream()
+				: () => this.#nativeHandle.createUniStream();
+		try {
+			return await openStreamWithWait(
+				() => open().then(unwrapNativeValue),
+				options,
+				this.#streamOpenWaitTimeoutMs,
+				() => this.#closed,
+				boundNativeCapacityWait(this.#nativeHandle, kind),
+			);
+		} catch (err) {
+			throw toWebTransportError(err);
+		}
+	}
+
+	#trackWebStream<T>(
+		wrap: (onDisposed: (resource: ServerStreamResource) => void) => {
+			resource: ServerStreamResource;
+			value: T;
+		},
+	): T {
+		const { resource, value } = wrap((r) => this.#webStreams.delete(r));
+		if (this.#closed) resource.endWithSession();
+		else this.#webStreams.add(resource);
+		return value;
 	}
 
 	get id(): string {
@@ -205,23 +280,13 @@ export class NativeServerSession implements ServerSession {
 	async createBidirectionalStream(
 		options?: StreamOpenOptions,
 	): Promise<Duplex> {
-		if (this.#closed)
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		try {
-			const nativeStream = (await openStreamWithWait(
-				() => this.#nativeHandle.createBidiStream().then(unwrapNativeValue),
-				options,
-				this.#streamOpenWaitTimeoutMs,
-				() => this.#closed,
-				boundNativeCapacityWait(this.#nativeHandle, "bidi"),
-			)) as any;
-			return new BidiStream({
+		const nativeStream = (await this.#openNativeStream("bidi", options)) as any;
+		return this.#nodeStreams.track(
+			new BidiStream({
 				handleId: nativeStream?.id ?? 0,
 				nativeHandle: nativeStream,
-			});
-		} catch (err) {
-			throw toWebTransportError(err);
-		}
+			}),
+		);
 	}
 
 	get incomingBidirectionalStreams(): ReadableStream<WebTransportBidirectionalStream> {
@@ -238,23 +303,13 @@ export class NativeServerSession implements ServerSession {
 	async createUnidirectionalStream(
 		options?: StreamOpenOptions,
 	): Promise<Writable> {
-		if (this.#closed)
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		try {
-			const nativeStream = (await openStreamWithWait(
-				() => this.#nativeHandle.createUniStream().then(unwrapNativeValue),
-				options,
-				this.#streamOpenWaitTimeoutMs,
-				() => this.#closed,
-				boundNativeCapacityWait(this.#nativeHandle, "uni"),
-			)) as any;
-			return new SendStream({
+		const nativeStream = (await this.#openNativeStream("uni", options)) as any;
+		return this.#nodeStreams.track(
+			new SendStream({
 				handleId: nativeStream?.id ?? 0,
 				nativeHandle: nativeStream,
-			});
-		} catch (err) {
-			throw toWebTransportError(err);
-		}
+			}),
+		);
 	}
 
 	get incomingUnidirectionalStreams(): ReadableStream<WebTransportReceiveStream> {

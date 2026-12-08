@@ -3,13 +3,28 @@ import {
 	normalizeMirrorReportsMax,
 	sendDatagramMirrorChecked,
 } from "../datagram-mirror.js";
+import { assertKnownEntryKeys, assertKnownKeys } from "../options.js";
 import { createServerCloseContract } from "../server-close.js";
 import { withoutInternalMetrics } from "../server-internals.js";
+import {
+	assertCertPairArgument,
+	assertServerNameArgument,
+	assertSniEntriesArgument,
+	assertSniEntryArgument,
+	assertTlsArgumentObject,
+	assertTlsUpdateArgument,
+	decodePem,
+	validateUnknownSniPolicy,
+} from "../server-tls-args.js";
 import { getNativeOrThrow } from "./addon.js";
 import { toWebTransportError, warnIfLeakyBunRuntime } from "./error-helpers.js";
 import {
+	assertServerTlsUpdateKeys,
+	CERT_UPDATE_KEYS,
+	SNI_ENTRY_KEYS,
+} from "./option-keys.js";
+import {
 	buildServerConfig,
-	decodePem,
 	decodeSniEntries,
 	tlsUpdateToJson,
 } from "./server-config.js";
@@ -24,7 +39,6 @@ import {
 } from "./server-internals-binding.js";
 import type { WebTransportServer } from "./types-server.js";
 import type { ServerOptions } from "./types-server-options.js";
-import { validateUnknownSniPolicy } from "./validate-limits.js";
 
 /**
  * Create an in-process WebTransport server.
@@ -106,28 +120,41 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		address: { host: cfg.bindHost, port: handle.port },
 		congestionControl: opts.congestionControl ?? "default",
 		updateCert: (tls) =>
-			mapNative(() =>
-				handle.updateCert(decodePem(tls.certPem), decodePem(tls.keyPem)),
-			),
+			mapNative(async () => {
+				assertTlsArgumentObject(tls, "tls");
+				assertKnownKeys(tls, CERT_UPDATE_KEYS);
+				assertCertPairArgument(tls);
+				await handle.updateCert(decodePem(tls.certPem), decodePem(tls.keyPem));
+			}),
 		updateTls: (tls) =>
 			mapNative(async () => {
-				validateUnknownSniPolicy(tls.unknownSniPolicy);
+				assertTlsArgumentObject(tls, "tls");
+				assertServerTlsUpdateKeys(tls);
+				assertTlsUpdateArgument(tls);
 				await handle.updateTls(tlsUpdateToJson(tls));
 			}),
 		replaceSniCerts: (sni) =>
-			mapNative(() =>
-				handle.replaceSniCerts(JSON.stringify(decodeSniEntries(sni))),
-			),
+			mapNative(async () => {
+				assertSniEntriesArgument(sni, "sni", true);
+				assertKnownEntryKeys(sni, SNI_ENTRY_KEYS, "sni");
+				await handle.replaceSniCerts(JSON.stringify(decodeSniEntries(sni)));
+			}),
 		upsertSniCert: (entry) =>
-			mapNative(() =>
-				handle.upsertSniCert(
+			mapNative(async () => {
+				assertTlsArgumentObject(entry, "entry");
+				assertKnownKeys(entry, SNI_ENTRY_KEYS);
+				assertSniEntryArgument(entry, "entry");
+				await handle.upsertSniCert(
 					entry.serverName,
 					decodePem(entry.certPem),
 					decodePem(entry.keyPem),
-				),
-			),
+				);
+			}),
 		removeSniCert: (serverName) =>
-			mapNative(() => handle.removeSniCert(serverName)),
+			mapNative(async () => {
+				assertServerNameArgument(serverName, "serverName");
+				await handle.removeSniCert(serverName);
+			}),
 		setUnknownSniPolicy: (policy) =>
 			mapNative(async () => {
 				validateUnknownSniPolicy(policy, true);

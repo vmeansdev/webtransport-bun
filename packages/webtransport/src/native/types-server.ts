@@ -3,6 +3,7 @@ import type {
 	DatagramMirrorResult,
 	MirrorReport,
 } from "../datagram-mirror.js";
+import type { WebTransportCongestionControl } from "../types.js";
 import type { MetricsSnapshot } from "./types-metrics.js";
 import type {
 	ServerTlsSnapshot,
@@ -15,7 +16,7 @@ import type {
 export interface WebTransportServer {
 	readonly address: { host: string; port: number };
 	/** Effective congestion-control mode applied to all server connections. */
-	readonly congestionControl: "default" | "throughput" | "low-latency";
+	readonly congestionControl: WebTransportCongestionControl;
 	/** Rotate only the default server TLS certificate/key at runtime. Existing sessions stay alive. */
 	updateCert(tls: {
 		certPem: string | Uint8Array;

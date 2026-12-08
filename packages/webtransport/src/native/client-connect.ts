@@ -1,10 +1,22 @@
-import { E_HANDSHAKE_TIMEOUT, WebTransportError } from "../errors.js";
-import type { CloseInfo, ErrorCode } from "../types.js";
-import { normalizeW3CBrowserName as normalizeToBrowserName } from "../w3c-client-options.js";
+import {
+	E_HANDSHAKE_TIMEOUT,
+	E_UNSUPPORTED_ARGUMENT,
+	WebTransportError,
+} from "../errors.js";
+import type {
+	CloseInfo,
+	ErrorCode,
+	WebTransportCongestionControl,
+} from "../types.js";
+import {
+	createW3CMappedError as createMappedError,
+	normalizeW3CBrowserName as normalizeToBrowserName,
+} from "../w3c-client-options.js";
 import { getNativeOrThrow } from "./addon.js";
 import type {
 	NativeClientSessionEvent,
 	NativeConnectOnlyAddon,
+	NativeLogEvent,
 	NativeSessionHandle,
 } from "./addon-types.js";
 import { NativeClientSession } from "./client-session.js";
@@ -14,9 +26,14 @@ import {
 	toWebTransportError,
 	warnIfLeakyBunRuntime,
 } from "./error-helpers.js";
+import {
+	assertClientBooleanOptions,
+	assertClientOptionKeys,
+} from "./option-keys.js";
 import type { ClientOptions } from "./types-client-options.js";
 import { DEFAULT_LIMITS, type LogEvent } from "./types-limits.js";
 import type { ClientSession } from "./types-session.js";
+import { callUserLog, nativeLogForwarder } from "./user-log.js";
 import {
 	mapServerCertificateHashes,
 	validateClientOptions,
@@ -38,6 +55,7 @@ export function connectWithNative(
 	setTimer: (cb: () => void, ms: number) => any = (cb, ms) =>
 		setTimeout(cb, ms),
 	clearTimer: (handle: any) => void = (handle) => clearTimeout(handle),
+	onLog?: (events: NativeLogEvent[]) => void,
 ): Promise<ClientSession> {
 	return new Promise<ClientSession>((resolve, reject) => {
 		const closedResolvers = new Map<string, (info: CloseInfo) => void>();
@@ -146,6 +164,7 @@ export function connectWithNative(
 					),
 				);
 			},
+			onLog,
 		);
 	});
 }
@@ -185,12 +204,19 @@ function clientIdentityOptsJson(opts?: ClientOptions): string {
  * token to pass to {@link importTicketVault}, or null when there is nothing
  * to export. Tokens reference live in-process state only — they are NOT
  * durable and mean nothing after a process restart.
+ *
+ * Only the identity fields of `opts` (`tls`, `serverCertificateHashes`) are
+ * read. The other {@link ClientOptions} keys, `log` and `debug` included, are
+ * accepted so the object passed to {@link connect} can be passed here too; they
+ * do nothing here, and nothing is logged.
  */
 export function exportTicketVault(
 	opts?: ClientOptions,
 	serverName?: string,
 ): string | null {
 	const native = getNativeOrThrow();
+	assertClientOptionKeys(opts);
+	assertClientBooleanOptions(opts);
 	if (typeof native.exportZeroRttVault !== "function") return null;
 	return native.exportZeroRttVault(
 		clientIdentityOptsJson(opts),
@@ -201,13 +227,16 @@ export function exportTicketVault(
 /**
  * Import a vault previously produced by {@link exportTicketVault} into a
  * client identity's ticket store. Consumes the token; returns false when the
- * token is unknown or already used.
+ * token is unknown or already used. Reads `opts` as {@link exportTicketVault}
+ * does: identity fields only, nothing logged.
  */
 export function importTicketVault(
 	token: string,
 	opts?: ClientOptions,
 ): boolean {
 	const native = getNativeOrThrow();
+	assertClientOptionKeys(opts);
+	assertClientBooleanOptions(opts);
 	if (typeof native.importZeroRttVault !== "function") return false;
 	return native.importZeroRttVault(clientIdentityOptsJson(opts), token);
 }
@@ -237,24 +266,46 @@ export async function connect(
 	url: string,
 	opts?: ClientOptions,
 ): Promise<ClientSession> {
+	return connectNativeClient(url, opts, true);
+}
+
+/** @internal `connect()`, or with `rejectUnknownKeys` false the W3C constructor's connect. */
+export async function connectNativeClient(
+	url: string,
+	opts: ClientOptions | undefined,
+	rejectUnknownKeys: boolean,
+): Promise<ClientSession> {
 	warnIfLeakyBunRuntime();
 	const native = getNativeOrThrow();
+	if (rejectUnknownKeys) {
+		assertClientOptionKeys(opts);
+		assertClientBooleanOptions(opts);
+	}
 	validateConnectUrl(url, opts?.strictW3CErrors);
 	validateClientOptions(opts, opts?.strictW3CErrors);
+	if (opts?.enable0Rtt === true && opts.allowPooling === true) {
+		// Pooling reuses live connections, while 0-RTT and its
+		// has0Rtt/accepted0Rtt reporting are per handshake.
+		throw createMappedError(
+			E_UNSUPPORTED_ARGUMENT as ErrorCode,
+			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
+			opts.strictW3CErrors,
+		);
+	}
 	const serverCertificateHashes = mapServerCertificateHashes(
 		opts?.serverCertificateHashes,
 	);
+	const userLog = opts?.log;
 	if (
 		opts?.tls?.insecureSkipVerify === true &&
-		(opts.log !== undefined || !shouldSuppressInsecureSkipVerifyWarning())
+		(userLog !== undefined || !shouldSuppressInsecureSkipVerifyWarning())
 	) {
-		const log =
-			opts.log ??
-			((e: LogEvent) => console.warn(`[webtransport] ${e.level}: ${e.msg}`));
-		log({
+		const warning: LogEvent = {
 			level: "warn",
 			msg: "tls.insecureSkipVerify is enabled — dev only, never use in production",
-		});
+		};
+		if (userLog) callUserLog(userLog, warning);
+		else console.warn(`[webtransport] ${warning.level}: ${warning.msg}`);
 	}
 
 	if (opts !== undefined) {
@@ -273,15 +324,27 @@ export async function connect(
 		enable0Rtt: opts?.enable0Rtt,
 		qpackMaxTableCapacity: opts?.qpackMaxTableCapacity,
 		enableDynamicQpack: opts?.enableDynamicQpack,
+		debug: opts?.debug === true,
 	});
 
 	const handshakeTimeout = mergedLimits.handshakeTimeoutMs;
-	return connectWithNative(
+	const session = await connectWithNative(
 		native,
 		url,
 		optsJson,
 		handshakeTimeout,
 		opts?.strictW3CErrors,
 		mergedLimits.backpressureTimeoutMs,
+		undefined,
+		undefined,
+		userLog ? nativeLogForwarder(userLog) : undefined,
 	);
+	sessionCongestionControl.set(session, opts?.congestionControl ?? "default");
+	return session;
 }
+
+/** The congestion control each connected session was opened with. */
+export const sessionCongestionControl = new WeakMap<
+	ClientSession,
+	WebTransportCongestionControl
+>();

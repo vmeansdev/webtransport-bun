@@ -100,6 +100,7 @@ export { createServer } from "./native/server.js";
 export type {
 	ClientOptions,
 	WebTransportClientOptions,
+	WebTransportWrapOptions,
 } from "./native/types-client-options.js";
 export type {
 	EgressPacerOptions,
@@ -123,6 +124,7 @@ export type {
 	WebTransportReceiveStream,
 } from "./native/types-session.js";
 export type {
+	ServerTlsOptions,
 	ServerTlsSnapshot,
 	ServerTlsSniEntry,
 	ServerTlsUpdate,
@@ -159,6 +161,7 @@ export type {
 	ExperimentalSinkErrorCode,
 	RateLimitOptions,
 	WebTransportCloseInfo,
+	WebTransportCongestionControl,
 } from "./types.js";
 export { nativeToWebTransportLike } from "./webtransport-like-native.js";
 
@@ -205,6 +208,7 @@ export const __TESTING__ = {
 	nativeStreamHandlesSnapshotForTests: () =>
 		native?.nativeStreamHandlesSnapshot?.(),
 	nativeAwaitProbeSnapshotForTests: () => native?.nativeAwaitProbeSnapshot?.(),
+	nativeEventBatchersLiveForTests: () => native?.nativeEventBatchersLive?.(),
 	pacerStatsForwardsForTests: pacerStatsForwards,
 	nativeErrorCodes: KNOWN_ERROR_CODES,
 	extractMessageErrorCodeForTests: extractMessageErrorCode,

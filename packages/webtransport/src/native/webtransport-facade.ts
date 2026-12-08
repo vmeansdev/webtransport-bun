@@ -1,10 +1,24 @@
+import { validateCloseInfo } from "../close-info.js";
 import { E_SESSION_CLOSED, type WebTransportError } from "../errors.js";
 import { type SendPolicy, SendScheduler } from "../send-scheduler.js";
-import type { ErrorCode, WebTransportCloseInfo } from "../types.js";
-import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
-import { connect } from "./client-connect.js";
-import { toCloseInfo, validateCloseInfo } from "./error-helpers.js";
-import type { WebTransportClientOptions } from "./types-client-options.js";
+import type {
+	ErrorCode,
+	WebTransportCloseInfo,
+	WebTransportCongestionControl,
+} from "../types.js";
+import {
+	createW3CMappedError as createMappedError,
+	validateW3CWrapOptions,
+} from "../w3c-client-options.js";
+import {
+	connectNativeClient,
+	sessionCongestionControl,
+} from "./client-connect.js";
+import { toCloseInfo, toWebTransportError } from "./error-helpers.js";
+import type {
+	WebTransportClientOptions,
+	WebTransportWrapOptions,
+} from "./types-client-options.js";
 import { DEFAULT_LIMITS } from "./types-limits.js";
 import type { WebTransportConnectionStats } from "./types-metrics.js";
 import type { ClientSession } from "./types-session.js";
@@ -62,22 +76,31 @@ export class WebTransport {
 		datagramsOut: 0,
 		datagramsIn: 0,
 	};
-	readonly #congestionControl: "default" | "throughput" | "low-latency";
+	readonly #congestionControl: WebTransportCongestionControl;
 	#strictW3CErrors = false;
 	readonly #configuredMaxDatagramSize: number;
 
+	constructor(session: ClientSession, options?: WebTransportWrapOptions);
+	// Last, so ConstructorParameters<typeof WebTransport> is the W3C one.
+	constructor(url: string, options?: WebTransportClientOptions);
 	constructor(
 		urlOrSession: string | ClientSession,
-		options?: WebTransportClientOptions,
+		options?: WebTransportClientOptions | WebTransportWrapOptions,
 	) {
-		this.#configuredMaxDatagramSize =
-			options?.limits?.maxDatagramSize ?? DEFAULT_LIMITS.maxDatagramSize;
-		this.#datagramsReadableType = options?.datagramsReadableType ?? "default";
-		this.#congestionControl = options?.congestionControl ?? "default";
-		this.#strictW3CErrors = options?.strictW3CErrors ?? false;
 		if (typeof urlOrSession === "string") {
+			const urlOptions = options as WebTransportClientOptions | undefined;
+			this.#configuredMaxDatagramSize =
+				urlOptions?.limits?.maxDatagramSize ?? DEFAULT_LIMITS.maxDatagramSize;
+			this.#datagramsReadableType =
+				urlOptions?.datagramsReadableType ?? "default";
+			this.#congestionControl = urlOptions?.congestionControl ?? "default";
+			this.#strictW3CErrors = urlOptions?.strictW3CErrors ?? false;
 			validateW3CConstructorUrl(urlOrSession, this.#strictW3CErrors);
-			this.#sessionPromise = connect(urlOrSession, mapToClientOptions(options));
+			this.#sessionPromise = connectNativeClient(
+				urlOrSession,
+				mapToClientOptions(urlOptions),
+				false,
+			);
 			this.#state = "connecting";
 			const lifecycle = wireConnectLifecycle({
 				sessionPromise: this.#sessionPromise,
@@ -97,6 +120,12 @@ export class WebTransport {
 			this.#ready = lifecycle.ready;
 			this.#closed = lifecycle.closed;
 		} else {
+			validateW3CWrapOptions(options);
+			this.#configuredMaxDatagramSize = DEFAULT_LIMITS.maxDatagramSize;
+			this.#datagramsReadableType = options?.datagramsReadableType ?? "default";
+			this.#congestionControl =
+				sessionCongestionControl.get(urlOrSession) ?? "default";
+			this.#strictW3CErrors = options?.strictW3CErrors ?? false;
 			this.#sessionPromise = Promise.resolve(urlOrSession);
 			this.#session = urlOrSession;
 			this.#state = "connected";
@@ -126,7 +155,7 @@ export class WebTransport {
 		return this.#draining;
 	}
 
-	get congestionControl(): "default" | "throughput" | "low-latency" {
+	get congestionControl(): WebTransportCongestionControl {
 		return this.#congestionControl;
 	}
 
@@ -278,7 +307,9 @@ export class WebTransport {
 		await this.#sendScheduler.enqueue(policy, async () => {
 			const s = await this.#sessionPromise;
 			if (chunk.byteLength > this._getMaxDatagramSize()) return;
-			await s.sendDatagram(chunk);
+			await s.sendDatagram(chunk).catch((err: unknown) => {
+				throw toWebTransportError(err, this.#strictW3CErrors);
+			});
 			this.#connStats.bytesSent += chunk.byteLength;
 			this.#connStats.datagramsOut += 1;
 			this._recordSendGroupBytes(policy.groupId, chunk.byteLength);

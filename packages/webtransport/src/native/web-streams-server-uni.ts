@@ -1,6 +1,7 @@
 import {
+	checkStreamErrorCode,
 	E_SESSION_CLOSED,
-	extractStreamErrorCode,
+	teardownStreamErrorCode,
 	WebTransportError,
 } from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
@@ -17,10 +18,10 @@ import type { NativeRecvStreamHandle } from "./addon-types.js";
 import { toWebTransportError } from "./error-helpers.js";
 import type { WebTransportReceiveStream } from "./types-session.js";
 import { createServerIncomingStreamLoop } from "./web-streams-server-accept.js";
-import type { ServerIncomingStreamResource } from "./web-streams-server-bidi.js";
+import type { ServerStreamResource } from "./web-streams-server-bidi.js";
 
 /** @internal */
-export class ServerIncomingUniResource implements ServerIncomingStreamResource {
+export class ServerIncomingUniResource implements ServerStreamResource {
 	handle: NativeRecvStreamHandle | null;
 	disposed = false;
 	/** Set when the session ended before this stream finished by itself. */
@@ -28,11 +29,11 @@ export class ServerIncomingUniResource implements ServerIncomingStreamResource {
 	/** True once the W3C readable began reading the handle (its first direct
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
-	readonly onDisposed: (resource: ServerIncomingStreamResource) => void;
+	readonly onDisposed: (resource: ServerStreamResource) => void;
 
 	constructor(
 		nativeStream: NativeRecvStreamHandle,
-		onDisposed: (resource: ServerIncomingStreamResource) => void,
+		onDisposed: (resource: ServerStreamResource) => void,
 	) {
 		this.handle = nativeStream;
 		this.onDisposed = onDisposed;
@@ -72,13 +73,14 @@ export class ServerIncomingUniResource implements ServerIncomingStreamResource {
 		this.release(true);
 	}
 
-	reset(code = 0): void {
-		this.release(true, code);
+	reset(code?: number): void {
+		this.release(true, checkStreamErrorCode(code));
 	}
 
-	stopSending(code = 0): void {
+	stopSending(code?: number): void {
+		const stopCode = checkStreamErrorCode(code);
 		try {
-			this.handle?.stopSending?.(code);
+			this.handle?.stopSending?.(stopCode);
 		} catch {
 			// Session teardown may already have closed the stream.
 		}
@@ -103,7 +105,9 @@ export class ServerIncomingUniResource implements ServerIncomingStreamResource {
 	};
 
 	cancel(reason: unknown): void {
-		this.release(true, extractStreamErrorCode(reason));
+		const { code, error } = teardownStreamErrorCode(reason);
+		this.release(true, code);
+		if (error) throw error;
 	}
 
 	/** See RecvStream.openReadSink — same contract on the W3C wrapper. */
@@ -121,9 +125,9 @@ export class ServerIncomingUniResource implements ServerIncomingStreamResource {
 /** @internal */
 export function createServerIncomingUniWebReadable(
 	nativeStream: NativeRecvStreamHandle,
-	onDisposed: (resource: ServerIncomingStreamResource) => void,
+	onDisposed: (resource: ServerStreamResource) => void,
 ): {
-	resource: ServerIncomingStreamResource;
+	resource: ServerStreamResource;
 	readable: WebTransportReceiveStream;
 } {
 	const resource = new ServerIncomingUniResource(nativeStream, onDisposed);

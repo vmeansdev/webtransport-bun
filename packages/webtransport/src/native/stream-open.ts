@@ -5,16 +5,22 @@ import {
 	E_SESSION_CLOSED,
 	WebTransportError,
 } from "../errors.js";
+import { assertKnownKeys, optionKeys } from "../options.js";
 import type { ErrorCode } from "../types.js";
 import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
 import { shouldRetryStreamOpen, toWebTransportError } from "./error-helpers.js";
 import type { StreamOpenOptions } from "./types-session.js";
+
+const STREAM_OPEN_OPTION_KEYS = optionKeys<StreamOpenOptions>()([
+	"waitUntilAvailable",
+]);
 
 /** @internal */
 export function parseWaitUntilAvailable(
 	options?: StreamOpenOptions,
 	strictW3CErrors?: boolean,
 ): boolean {
+	assertKnownKeys(options, STREAM_OPEN_OPTION_KEYS, undefined, strictW3CErrors);
 	const value = options?.waitUntilAvailable;
 	if (value === undefined) return false;
 	if (typeof value !== "boolean") {
@@ -25,6 +31,21 @@ export function parseWaitUntilAvailable(
 		);
 	}
 	return value;
+}
+
+/**
+ * What a W3C facade passes on to the session's stream open: its one session
+ * option. `sendOrder` and `sendGroup` are the facade's own scheduling, and the
+ * session refuses keys it does not take.
+ *
+ * @internal
+ */
+export function sessionStreamOpenOptions(options?: {
+	waitUntilAvailable?: boolean;
+}): StreamOpenOptions | undefined {
+	return options?.waitUntilAvailable === undefined
+		? undefined
+		: { waitUntilAvailable: options.waitUntilAvailable };
 }
 
 /** @internal */
@@ -65,8 +86,10 @@ export async function openStreamWithWait<T>(
 	if (!waitUntilAvailable) {
 		return openFn();
 	}
-	const waitForCapacityWithFallback =
-		waitForCapacity ?? createPollingCapacityWaiter(isClosed);
+	const waitForSlot = waitForCapacity ?? createPollingCapacityWaiter(isClosed);
+	// A local slot has a wakeup; the peer's stream credit has none, so a
+	// refusal for lack of it is retried with backoff.
+	const waitForPeerCredit = createPollingCapacityWaiter(isClosed);
 	const deadline = createMonotonicDeadline(backpressureTimeoutMs);
 	const timeoutMs = deadline.timeoutMs;
 	while (true) {
@@ -86,15 +109,22 @@ export async function openStreamWithWait<T>(
 				);
 			}
 			const remaining = deadline.remainingMs();
-			await withDeadline(
-				waitForCapacityWithFallback(Math.max(1, remaining)),
-				Math.max(1, remaining),
-				{
-					timeoutMessage: `E_BACKPRESSURE_TIMEOUT: waitUntilAvailable timed out after ${timeoutMs}ms`,
-				},
-			);
+			const wait = isPeerStreamCreditRefusal(err)
+				? waitForPeerCredit
+				: waitForSlot;
+			await withDeadline(wait(Math.max(1, remaining)), Math.max(1, remaining), {
+				timeoutMessage: `E_BACKPRESSURE_TIMEOUT: waitUntilAvailable timed out after ${timeoutMs}ms`,
+			});
 		}
 	}
+}
+
+/** Detail of the addon's refusal of an open the peer gave no stream credit for. */
+const PEER_STREAM_CREDIT_DETAIL = "no stream credit from the peer";
+
+function isPeerStreamCreditRefusal(err: unknown): boolean {
+	const message = err instanceof Error ? err.message : String(err);
+	return message.includes(PEER_STREAM_CREDIT_DETAIL);
 }
 
 /** @internal */

@@ -1,5 +1,5 @@
 import { isSessionCloseError, toWebTransportError } from "./error-helpers.js";
-import type { ServerIncomingStreamResource } from "./web-streams-server-bidi.js";
+import type { ServerStreamResource } from "./web-streams-server-bidi.js";
 
 /** @internal */
 export type ServerIncomingStreamLoopOptions<TStream> = {
@@ -8,8 +8,8 @@ export type ServerIncomingStreamLoopOptions<TStream> = {
 	discardAccepted: (nativeStream: any) => void;
 	wrap: (
 		nativeStream: any,
-		onDisposed: (resource: ServerIncomingStreamResource) => void,
-	) => { resource: ServerIncomingStreamResource; stream: TStream };
+		onDisposed: (resource: ServerStreamResource) => void,
+	) => { resource: ServerStreamResource; stream: TStream };
 	isClosed: () => boolean;
 	closedPromise?: Promise<unknown>;
 };
@@ -20,8 +20,8 @@ export function createServerIncomingStreamLoop<TStream>(
 ): ReadableStream<TStream> {
 	const { accept, discardAccepted, wrap, isClosed, closedPromise } = options;
 	let cancelled = false;
-	const activeStreams = new Set<ServerIncomingStreamResource>();
-	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
+	const activeStreams = new Set<ServerStreamResource>();
+	const removeActiveStream = (resource: ServerStreamResource) =>
 		activeStreams.delete(resource);
 	const endActiveStreams = () => {
 		for (const stream of activeStreams) stream.endWithSession();

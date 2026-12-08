@@ -1,3 +1,5 @@
+import type { WebTransportCongestionControl } from "../types.js";
+import type { W3CWrapOptions } from "../w3c-client-options.js";
 import type { LimitsOptions, LogEvent } from "./types-limits.js";
 import type { BufferSource } from "./types-session.js";
 
@@ -12,7 +14,7 @@ export type WebTransportClientOptions = {
 	allowPooling?: boolean;
 	requireUnreliable?: boolean;
 	/** Preference hint for congestion control. */
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 	/** When "bytes", datagrams.readable is a ReadableByteStream with BYOB support; default uses normal ReadableStream. */
 	datagramsReadableType?: "bytes" | "default";
 	/** Bun backend extension */
@@ -23,6 +25,15 @@ export type WebTransportClientOptions = {
 	};
 	limits?: Partial<LimitsOptions>;
 };
+
+/**
+ * Options of `new WebTransport(session, options)`: only what applies to a
+ * facade over a session that is already connected. Connect-time options
+ * (`congestionControl`, `allowPooling`, `requireUnreliable`,
+ * `serverCertificateHashes`, `tls`, `limits`) are refused with
+ * `E_INVALID_ARGUMENT`; pass them to {@link connect}.
+ */
+export type WebTransportWrapOptions = W3CWrapOptions;
 
 // ---------------------------------------------------------------------------
 // Client options (Node API)
@@ -37,14 +48,28 @@ export type ClientOptions = {
 		insecureSkipVerify?: boolean;
 	};
 	limits?: Partial<LimitsOptions>;
+	/**
+	 * Called with this connect's log events: a failed connect, a session the
+	 * server refused or that idled out, a local stream-cap refusal, a
+	 * backpressure timeout and the first stream released by garbage
+	 * collection — each at most once per session (docs/SPEC.md, "Client log
+	 * events"). Events are batched; a callback that throws is ignored. Without
+	 * a callback no native log task exists.
+	 */
 	log?: (event: LogEvent) => void;
+	/**
+	 * Detailed log events: the full connect error and the server's
+	 * `host:port`, and `sessionId`/`peerIp`/`peerPort` on session events.
+	 * Default false: static text with a stable `E_*` code only.
+	 */
+	debug?: boolean;
 	/** Cert pinning list; values are raw SHA-256 digests (BufferSource). */
 	serverCertificateHashes?: Array<{
 		algorithm: "sha-256";
 		value: BufferSource;
 	}>;
 	/** Internal/advanced: congestion hint passed to native runtime. */
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 	/** Enable connection pooling for compatible connects. */
 	allowPooling?: boolean;
 	/** Require unreliable (datagram) delivery; participates in pool compatibility. */

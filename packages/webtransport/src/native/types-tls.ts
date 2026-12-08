@@ -1,4 +1,4 @@
-/** TLS configuration for server (cert/key) or client (CA, SNI). */
+/** One hostname-specific certificate of the server's SNI map. */
 export type ServerTlsSniEntry = {
 	serverName: string;
 	certPem: string | Uint8Array;
@@ -37,27 +37,37 @@ export type ServerTlsUpdate = {
 	unknownSniPolicy?: UnknownSniPolicy;
 };
 
-export type TlsOptions = {
-	/** PEM-encoded certificate (server) or CA (client). */
+/** TLS configuration of {@link createServer} (`ServerOptions.tls`). */
+export type ServerTlsOptions = {
+	/** PEM-encoded certificate chain. */
 	certPem: string | Uint8Array;
 	/**
-	 * PEM-encoded private key (server only). Unencrypted PKCS#8
-	 * (`BEGIN PRIVATE KEY`), SEC1 ECDSA (`BEGIN EC PRIVATE KEY`), and PKCS#1 RSA
-	 * (`BEGIN RSA PRIVATE KEY`) are accepted; encrypted keys are not.
+	 * PEM-encoded private key. Unencrypted PKCS#8 (`BEGIN PRIVATE KEY`), SEC1
+	 * ECDSA (`BEGIN EC PRIVATE KEY`), and PKCS#1 RSA (`BEGIN RSA PRIVATE KEY`)
+	 * are accepted; encrypted keys are not.
 	 */
 	keyPem: string | Uint8Array;
-	/**
-	 * Client only: extra CA certificates (PEM) to trust when verifying the
-	 * server. `createServer` rejects it with `E_UNSUPPORTED_ARGUMENT` (no
-	 * client-certificate verification on the server).
-	 */
-	caPem?: string | Uint8Array;
-	/** SNI for client mode; for server, used in logs/metrics. */
-	serverName?: string;
-	/** Optional additional SNI certificates for server mode. */
+	/** Optional additional SNI certificates. */
 	sni?: ServerTlsSniEntry[];
-	/** Unknown SNI handling for server mode. Default "reject". No-SNI still uses default cert. */
+	/** Unknown SNI handling. Default "reject". No-SNI still uses default cert. */
 	unknownSniPolicy?: UnknownSniPolicy;
 	/** When true, allow empty cert/key fallback in production (dev only). */
 	allowSelfSigned?: boolean;
+};
+
+/**
+ * The TLS options type `createServer` took before {@link ServerTlsOptions}
+ * existed, kept so code that imports it still compiles. Its two extra fields
+ * are refused by the server: `createServer` and `updateTls()` throw
+ * `E_UNSUPPORTED_ARGUMENT` for `caPem` (no client-certificate verification)
+ * and for `serverName` (a server picks certificates by SNI through `sni`).
+ * The client's options are `ClientOptions.tls`.
+ *
+ * @deprecated Use {@link ServerTlsOptions} for `createServer`.
+ */
+export type TlsOptions = ServerTlsOptions & {
+	/** Refused by the server with `E_UNSUPPORTED_ARGUMENT`. */
+	caPem?: string | Uint8Array;
+	/** Refused by the server with `E_UNSUPPORTED_ARGUMENT`. */
+	serverName?: string;
 };

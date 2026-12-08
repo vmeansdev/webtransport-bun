@@ -1,5 +1,8 @@
 import { toUint8Array } from "../buffer-source.js";
+import { E_SESSION_CLOSED } from "../errors.js";
 import type { SendPolicy } from "../send-scheduler.js";
+import type { ErrorCode } from "../types.js";
+import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
 import type { ClientSession } from "./types-session.js";
 
 /** Internal transport state for facade method guards */
@@ -16,6 +19,7 @@ export interface WebTransportDatagramHost {
 	_getSession(): Promise<ClientSession>;
 	_getMaxDatagramSize(): number;
 	_getState(): WebTransportState;
+	_isStrictW3CErrors(): boolean;
 	_resolveSendPolicy(options?: {
 		sendOrder?: number;
 		sendGroup?: WebTransportSendGroup | null;
@@ -41,11 +45,22 @@ export type WebTransportDatagramDuplexStream = {
 	readonly maxDatagramSize: number;
 };
 
-/** W3C-style send group object used by sendOrder/sendGroup options. */
+const sendGroupKey = Symbol("WebTransportSendGroup");
+
+/**
+ * W3C-style send group object used by sendOrder/sendGroup options. As in W3C
+ * it has no constructor: get one from {@link WebTransport.createSendGroup};
+ * `new WebTransportSendGroup()` throws `TypeError`.
+ */
 export class WebTransportSendGroup {
 	readonly #transport: WebTransportDatagramHost;
 	readonly #id: number;
-	private constructor(transport: WebTransportDatagramHost, id: number) {
+	private constructor(
+		key: unknown,
+		transport: WebTransportDatagramHost,
+		id: number,
+	) {
+		if (key !== sendGroupKey) throw new TypeError("Illegal constructor");
 		this.#transport = transport;
 		this.#id = id;
 	}
@@ -54,7 +69,7 @@ export class WebTransportSendGroup {
 		transport: WebTransportDatagramHost,
 		id: number,
 	): WebTransportSendGroup {
-		return new WebTransportSendGroup(transport, id);
+		return new WebTransportSendGroup(sendGroupKey, transport, id);
 	}
 	/** @internal */
 	_getTransport(): WebTransportDatagramHost {
@@ -147,9 +162,10 @@ export function createDatagramStreams(
 		}): WritableStream<Uint8Array> {
 			const state = wt._getState();
 			if (state === "closed" || state === "failed") {
-				throw new DOMException(
-					"Transport is closed or failed",
-					"InvalidStateError",
+				throw createMappedError(
+					E_SESSION_CLOSED as ErrorCode,
+					`${E_SESSION_CLOSED}: transport is closed or failed`,
+					wt._isStrictW3CErrors(),
 				);
 			}
 			return createDatagramWritable(wt, wt._resolveSendPolicy(options));
