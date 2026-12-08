@@ -47,13 +47,13 @@ These are **1.0 requirements**, not permanent product omissions. Treat
     the stream-open rate) is stopped and reset with WT application code 0
     instead, the code the native server sends, so either client reads
     `E_STOP_SENDING` / `E_STREAM_RESET` with `streamErrorCode: 0`
-    (`endpoint_tests.rs::session_end_streams::an_over_cap_peer_stream_is_refused_with_application_code_0`).
+    (`endpoint_tests/session_end_streams.rs::an_over_cap_peer_stream_is_refused_with_application_code_0`).
   - `WT_SESSION_GONE` is written raw on every stream of an ended session and,
     inbound, is not a stream error: the stream is retired without a reset or
     stop event and the session-close sweep reports it as `E_SESSION_CLOSED`,
     as native reads it. Any other inbound code outside the application range
     passes through clamped to u32, as on native
-    (`endpoint_tests.rs::session_end_streams`).
+    (`endpoint_tests/session_end_streams.rs`).
 - WebTransport application error codes are mapped onto the reserved QUIC range
   and back per draft §4.4 (`wt_error.rs`), for QUIC **stream** codes only — the
   close capsule carries the raw 32-bit code. Proven against real Chromium in
@@ -72,7 +72,7 @@ These are **1.0 requirements**, not permanent product omissions. Treat
   application code 3992 / reason `E_LIMIT_EXCEEDED` when its CONNECT arrives
   (no response is written). The client side maps a 3992 close and a QUIC
   `CONNECTION_REFUSED` to `E_LIMIT_EXCEEDED`. Unit tests:
-  `endpoint_tests.rs::session_cap_refusal`.
+  `endpoint_tests/session_cap_refusal.rs`.
 - Client certificate pinning via `serverCertificateHashes` (ECDSA P-256,
   ≤ 14-day validity — enforced in `verify.rs`). This is the default and the
   only path with end-to-end proof.
