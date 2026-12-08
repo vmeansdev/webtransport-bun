@@ -831,6 +831,49 @@ fn unattributed_datagram_does_not_drive_any_connection() {
     assert_eq!(server.conns.len(), 51);
 }
 
+// An Initial-sized packet for a version the server does not speak is answered
+// statelessly with Version Negotiation to its source (RFC 9000 §6), and
+// creates no connection, event or error.
+#[test]
+fn unsupported_version_gets_a_version_negotiation_reply_and_no_connection() {
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, "127.0.0.1:1".parse().unwrap()).unwrap();
+    let src: SocketAddr = "203.0.113.7:4242".parse().unwrap();
+    let dcid = [0xd1u8; 8];
+    let scid = [0x5cu8; 8];
+    let mut packet = vec![0xc0];
+    // 0x?a?a?a?a versions are reserved to force Version Negotiation.
+    packet.extend_from_slice(&0x0a0a_0a0au32.to_be_bytes());
+    packet.push(dcid.len() as u8);
+    packet.extend_from_slice(&dcid);
+    packet.push(scid.len() as u8);
+    packet.extend_from_slice(&scid);
+    packet.resize(1200, 0);
+
+    server.recv(Instant::now(), src, &packet);
+
+    let mut out = Vec::new();
+    server.poll_transmits(Instant::now(), &mut out);
+    assert_eq!(out.len(), 1, "exactly one stateless reply");
+    let (reply, dest) = &out[0];
+    assert_eq!(*dest, src, "the reply goes back to the sender");
+    assert_eq!(reply[0] & 0x80, 0x80, "long header");
+    assert_eq!(
+        reply[1..5],
+        [0, 0, 0, 0],
+        "version 0 marks Version Negotiation"
+    );
+    // The reply swaps the connection ids: our source id is its destination.
+    assert_eq!(reply[5] as usize, scid.len());
+    assert_eq!(reply[6..14], scid);
+    assert_eq!(reply[14] as usize, dcid.len());
+    assert_eq!(reply[15..23], dcid);
+    assert!(server.conns.is_empty());
+    assert!(server.handle_to_id.is_empty());
+    assert!(server.poll_event().is_none());
+    assert!(server.take_last_error().is_none());
+}
+
 // Native drops an inbound datagram larger than the server's maxDatagramSize
 // and counts it in datagramsDropped and datagramsDroppedTooLarge; the session
 // lives on. wasm used to deliver it.

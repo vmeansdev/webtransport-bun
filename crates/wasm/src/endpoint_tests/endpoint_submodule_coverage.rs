@@ -27,6 +27,27 @@ fn establish_loopback_pair() -> (WtEndpoint, WtEndpoint, u32, u32) {
     (client, server, cid, sid)
 }
 
+// On Connected each side opens exactly three unidirectional streams, in order:
+// control (carrying SETTINGS), QPACK encoder, QPACK decoder; and records each.
+#[test]
+fn connected_opens_control_then_qpack_encoder_then_decoder_streams() {
+    use quinn_proto::{Dir, Side};
+    let (client, server, cid, sid) = establish_loopback_pair();
+    for (ep, id, side) in [(&client, cid, Side::Client), (&server, sid, Side::Server)] {
+        let h = ep.id_to_handle[&id];
+        let s = &ep.sessions[&h];
+        assert_eq!(
+            [
+                s.control_send_stream,
+                s.qpack_encoder_send,
+                s.qpack_decoder_send
+            ],
+            [0, 1, 2].map(|n| Some(StreamId::new(side, Dir::Uni, n))),
+            "{side:?}"
+        );
+    }
+}
+
 #[test]
 fn conn_accepted_0rtt_reports_false_without_0rtt_and_update_tls_combines_sni_and_upsert() {
     let (client, _server, cid, _sid) = establish_loopback_pair();

@@ -218,39 +218,31 @@ impl WtEndpoint {
         }
     }
 
+    /// Open one of our own HTTP/3 unidirectional streams and write its
+    /// preamble. `None` when the connection is gone or the peer allows no
+    /// further unidirectional stream.
+    fn open_protocol_uni(&mut self, h: ConnectionHandle, preamble: &[u8]) -> Option<StreamId> {
+        let id = self.conns.get_mut(&h)?.streams().open(Dir::Uni)?;
+        self.write_protocol(h, id, preamble, false);
+        Some(id)
+    }
+
     pub(super) fn on_connected(&mut self, h: ConnectionHandle) {
-        let Some(conn) = self.conns.get_mut(&h) else {
-            return;
+        let preamble = h3::encode_control_preamble_with(self.wt_max_sessions, &self.qpack_settings);
+        #[cfg(test)]
+        let preamble = h3::append_settings(preamble, &self.test_extra_settings);
+        let stream_type = |st: u64| {
+            let mut b = Vec::new();
+            crate::varint::encode(st, &mut b);
+            b
         };
-        if let Some(ctrl) = conn.streams().open(Dir::Uni) {
-            let preamble =
-                h3::encode_control_preamble_with(self.wt_max_sessions, &self.qpack_settings);
-            #[cfg(test)]
-            let preamble = h3::append_settings(preamble, &self.test_extra_settings);
-            self.write_protocol(h, ctrl, &preamble, false);
-            if let Some(s) = self.sessions.get_mut(&h) {
-                s.control_send_stream = Some(ctrl);
-            }
-        }
-        for st in [
-            h3::stream_type::QPACK_ENCODER,
-            h3::stream_type::QPACK_DECODER,
-        ] {
-            let Some(conn) = self.conns.get_mut(&h) else {
-                return;
-            };
-            if let Some(id) = conn.streams().open(Dir::Uni) {
-                let mut b = Vec::new();
-                crate::varint::encode(st, &mut b);
-                self.write_protocol(h, id, &b, false);
-                if let Some(s) = self.sessions.get_mut(&h) {
-                    if st == h3::stream_type::QPACK_DECODER {
-                        s.qpack_decoder_send = Some(id);
-                    } else if st == h3::stream_type::QPACK_ENCODER {
-                        s.qpack_encoder_send = Some(id);
-                    }
-                }
-            }
+        let control = self.open_protocol_uni(h, &preamble);
+        let encoder = self.open_protocol_uni(h, &stream_type(h3::stream_type::QPACK_ENCODER));
+        let decoder = self.open_protocol_uni(h, &stream_type(h3::stream_type::QPACK_DECODER));
+        if let Some(s) = self.sessions.get_mut(&h) {
+            s.control_send_stream = control;
+            s.qpack_encoder_send = encoder;
+            s.qpack_decoder_send = decoder;
         }
         if !self.is_server {
             if let Some(bidi) = self

@@ -608,6 +608,76 @@ fn server_handshake_rate_limit_answers_the_connect_with_429() {
     );
 }
 
+// The per-peer bucket table is bounded, and buckets pinned by live
+// connections cannot be evicted. A peer that arrives while every slot is
+// pinned is closed at accept with E_RATE_LIMITED and leaves no connection,
+// session or handshake reservation behind.
+#[test]
+fn server_closes_a_new_peer_when_the_rate_limit_table_is_pinned_full() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let now = Instant::now();
+    let mut pinned = 0u32;
+    let full = (0..1_000_000u32).any(|i| {
+        let peer = SocketAddr::from((std::net::Ipv4Addr::from(0x0a00_0000 + (i << 8)), 9));
+        let attached = server
+            .rate_limiter
+            .attach_connection(100_000 + i, peer, now)
+            .is_ok();
+        pinned += u32::from(attached);
+        !attached
+    });
+    assert!(full, "the bucket table must be bounded");
+    assert!(pinned > 0);
+    while server.poll_event().is_some() {}
+
+    client.connect("localhost");
+    let mut client_established = false;
+    let mut client_closed = false;
+    let mut server_close_detail = None;
+    for _ in 0..200 {
+        let moved = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            if let WtEvent::ConnectionClosed { detail, .. } = ev {
+                server_close_detail = Some(detail);
+            }
+        }
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => client_established = true,
+                WtEvent::ConnectionClosed { .. } => client_closed = true,
+                _ => {}
+            }
+        }
+        if client_closed {
+            break;
+        }
+        if !moved {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    let detail = server_close_detail.expect("the server must report the refusal");
+    assert!(detail.starts_with("E_RATE_LIMITED"), "{detail}");
+    assert!(server
+        .take_last_error()
+        .is_some_and(|e| e.starts_with("E_RATE_LIMITED")));
+    assert!(!client_established);
+    assert!(
+        client_closed,
+        "the client must be told, not left to time out"
+    );
+    assert!(server.conns.is_empty());
+    assert!(server.sessions.is_empty());
+    assert!(server.handle_to_id.is_empty());
+    assert!(server.handshake_reservations.is_empty());
+    assert!(server.session_reservations.is_empty());
+}
+
 #[test]
 fn process_in_stream_rejects_when_handle_space_exhausted() {
     use quinn_proto::{Dir, Side};
