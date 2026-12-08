@@ -106,7 +106,10 @@ changed, why, and how to migrate.
   `serverName`, or one no handshake could match (an over-long or empty label,
   an all-digit last label), is `E_INVALID_ARGUMENT` (was `E_INTERNAL` or
   accepted); bad certificate material in `updateCert`/`updateTls`/the SNI
-  methods is `E_TLS` (was `E_INTERNAL`); an unparsable client URL or SNI
+  methods is `E_TLS` (was `E_INTERNAL`); a TLS method argument of the wrong
+  type (`updateTls(undefined)`, `removeSniCert(5)`, a non-array
+  `replaceSniCerts` argument, a non-string PEM) is `E_INVALID_ARGUMENT` (was
+  `E_INTERNAL`); an unparsable client URL or SNI
   override is `E_INVALID_ARGUMENT` (was `E_TLS`). On the client, pins together
   with `tls.caPem` or with `tls.insecureSkipVerify` are `E_INVALID_ARGUMENT`
   (0.3.0 accepted both, and with `insecureSkipVerify` it dropped the pin), and
@@ -1117,6 +1120,18 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   (no `rlib`, no bins) and no longer depends on `ed25519-dalek` or `rand_core`.
 
 ### Fixed
+
+- The server TLS methods check their arguments the same way on both engines.
+  A wrong type (`updateTls(undefined)`, `updateCert({ certPem: 5 })`,
+  `replaceSniCerts("x")`, `removeSniCert(5)`, an SNI entry with a numeric
+  `serverName`, ...) is `E_INVALID_ARGUMENT`: native reported several as
+  `E_INTERNAL`, and wasm threw a raw `TypeError` or accepted some
+  (`replaceSniCerts(undefined)`, `setUnknownSniPolicy(undefined)`,
+  `updateTls({ unknownSniPolicy: 3 })`). Wasm `updateCert()` with half a pair
+  is `E_INVALID_ARGUMENT` as on native (it was `E_TLS`), and wasm
+  `createServer` / `updateTls()` refuse a server `tls.caPem` or
+  `tls.serverName` with native's `E_UNSUPPORTED_ARGUMENT` (they were unknown
+  keys).
 
 - `connect()`, `exportTicketVault()`, `importTicketVault()`, `connectWasm`,
   `connectWasmUnified` and `createUnifiedClient` refuse an unknown key in a

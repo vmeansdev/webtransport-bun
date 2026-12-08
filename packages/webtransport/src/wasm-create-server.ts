@@ -26,6 +26,18 @@ import {
 	assertKnownKeys,
 	optionKeys,
 } from "./options.js";
+import {
+	assertCertPairArgument,
+	assertNoServerCaPem,
+	assertNoServerName,
+	assertPemArgument,
+	assertServerNameArgument,
+	assertSniEntriesArgument,
+	assertSniEntryArgument,
+	assertTlsArgumentObject,
+	assertTlsUpdateArgument,
+	validateUnknownSniPolicy,
+} from "./server-tls-args.js";
 import type { UdpTransport } from "./wasm-relay.js";
 import {
 	toWasmServerSession,
@@ -106,6 +118,9 @@ const WASM_CREATE_SERVER_OPTION_KEYS = optionKeys<WasmCreateServerOptions>()([
 const WASM_TLS_UPDATE_KEYS = optionKeys<
 	Parameters<WasmWebTransportServer["updateTls"]>[0]
 >()(["certPem", "keyPem", "sni", "sniUpsert", "sniRemove", "unknownSniPolicy"]);
+// `caPem` and `serverName` are no server option, but they stay known keys so
+// that passing one gets native's E_UNSUPPORTED_ARGUMENT, not "unknown option".
+const SERVER_ONLY_REFUSED_KEYS = ["caPem", "serverName"] as const;
 const WASM_CERT_UPDATE_KEYS = optionKeys<
 	Parameters<WasmWebTransportServer["updateCert"]>[0]
 >()(["certPem", "keyPem"]);
@@ -295,7 +310,9 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 		certPem: string | Uint8Array;
 		keyPem: string | Uint8Array;
 	}): Promise<void> {
+		assertTlsArgumentObject(tls, "tls");
 		assertKnownKeys(tls, WASM_CERT_UPDATE_KEYS);
+		assertCertPairArgument(tls);
 		await this.#manager.updateTls({
 			certPem: decodePem(tls.certPem),
 			keyPem: decodePem(tls.keyPem),
@@ -310,9 +327,16 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 		sniRemove?: string[];
 		unknownSniPolicy?: "reject" | "default";
 	}): Promise<void> {
-		assertKnownKeys(tls, WASM_TLS_UPDATE_KEYS);
+		assertTlsArgumentObject(tls, "tls");
+		assertNoServerName(tls, "");
+		assertNoServerCaPem(tls, "");
+		assertKnownKeys(tls, [
+			...WASM_TLS_UPDATE_KEYS,
+			...SERVER_ONLY_REFUSED_KEYS,
+		]);
 		assertKnownEntryKeys(tls.sni, WASM_SNI_ENTRY_KEYS, "sni");
 		assertKnownEntryKeys(tls.sniUpsert, WASM_SNI_ENTRY_KEYS, "sniUpsert");
+		assertTlsUpdateArgument(tls);
 		await this.#manager.updateTls({
 			certPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,
 			keyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,
@@ -324,6 +348,7 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 	}
 
 	async replaceSniCerts(sni: WasmSniEntry[]): Promise<void> {
+		assertSniEntriesArgument(sni, "sni", true);
 		const snap = this.tlsSnapshot();
 		await this.updateTls({
 			sni,
@@ -332,15 +357,19 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 	}
 
 	async upsertSniCert(entry: WasmSniEntry): Promise<void> {
+		assertTlsArgumentObject(entry, "entry");
 		assertKnownKeys(entry, WASM_SNI_ENTRY_KEYS);
+		assertSniEntryArgument(entry, "entry");
 		await this.#manager.updateTls({ sniUpsert: [decodeSniEntry(entry)] });
 	}
 
 	async removeSniCert(serverName: string): Promise<void> {
+		assertServerNameArgument(serverName, "serverName");
 		await this.#manager.updateTls({ sniRemove: [serverName] });
 	}
 
 	async setUnknownSniPolicy(policy: "reject" | "default"): Promise<void> {
+		validateUnknownSniPolicy(policy, true);
 		await this.#manager.updateTls({ unknownSniPolicy: policy });
 	}
 
@@ -389,8 +418,18 @@ export async function createServer(
 	opts: WasmCreateServerOptions,
 ): Promise<WasmWebTransportServer> {
 	assertKnownKeys(opts, WASM_CREATE_SERVER_OPTION_KEYS);
-	assertKnownKeys(opts.tls, WASM_CREATE_SERVER_TLS_KEYS, "tls");
+	assertNoServerName(opts.tls, "tls.");
+	assertNoServerCaPem(opts.tls, "tls.");
+	assertKnownKeys(
+		opts.tls,
+		[...WASM_CREATE_SERVER_TLS_KEYS, ...SERVER_ONLY_REFUSED_KEYS],
+		"tls",
+	);
 	assertKnownEntryKeys(opts.tls?.sni, WASM_SNI_ENTRY_KEYS, "tls.sni");
+	assertPemArgument(opts.tls?.certPem, "tls.certPem");
+	assertPemArgument(opts.tls?.keyPem, "tls.keyPem");
+	assertSniEntriesArgument(opts.tls?.sni, "tls.sni");
+	validateUnknownSniPolicy(opts.tls?.unknownSniPolicy);
 	assertBooleanOption(opts.tls?.allowSelfSigned, "tls.allowSelfSigned");
 	assertBooleanOption(opts.debug, "debug");
 	assertFunctionOption(opts.onSession, "onSession", true);

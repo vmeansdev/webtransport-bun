@@ -1821,6 +1821,187 @@ const FILLABLE_BUDGET = {
 };
 const FULLY_FILLABLE_BUDGET = { ...FILLABLE_BUDGET, maxDatagramSize: 1050 };
 
+type TlsServer = {
+	updateCert(tls: unknown): Promise<void>;
+	updateTls(tls: unknown): Promise<void>;
+	replaceSniCerts(sni: unknown): Promise<void>;
+	upsertSniCert(entry: unknown): Promise<void>;
+	removeSniCert(serverName: unknown): Promise<void>;
+	setUnknownSniPolicy(policy: unknown): Promise<void>;
+	tlsSnapshot(): { unknownSniPolicy: string; sniServerNames: string[] };
+	close(): Promise<void>;
+};
+
+/** Start each engine's root server with `tls` (wasm adds `allowSelfSigned`). */
+async function startTlsServer(
+	engine: Engine,
+	tls: Record<string, unknown> = {},
+): Promise<TlsServer> {
+	if (engine === "native") {
+		return createNativeRootServer({
+			host: "127.0.0.1",
+			port: 0,
+			tls: { ...nativeTls, ...tls } as never,
+			onSession: () => {},
+		}) as unknown as TlsServer;
+	}
+	if (!wasmModule) throw new Error("wasm pkg unavailable");
+	const relay = new InMemoryRelay();
+	const addr = { address: "127.0.0.1", port: nextPort(37000, 2000) };
+	return (await createWasmRootServer({
+		host: addr.address,
+		port: addr.port,
+		tls: { allowSelfSigned: true, ...tls } as never,
+		wasm: wasmModule,
+		bind: async () => relay.endpoint(addr),
+		onSession: () => {},
+	})) as unknown as TlsServer;
+}
+
+/** The code a call fails with, or "accepted". */
+async function codeOf(call: () => unknown): Promise<string> {
+	const result = await outcome(call);
+	return "error" in result ? String(result.error.code) : "accepted";
+}
+
+const TLS_ARGUMENT_REFUSALS: [string, (s: TlsServer) => unknown, string][] = [
+	[
+		"updateCert() with only certPem",
+		(s) => s.updateCert({ certPem: nativeTls.certPem }),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"updateCert(undefined)",
+		(s) => s.updateCert(undefined),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"updateCert() with numeric PEM",
+		(s) => s.updateCert({ certPem: 5, keyPem: 5 }),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"setUnknownSniPolicy(undefined)",
+		(s) => s.setUnknownSniPolicy(undefined),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"updateTls() with unknownSniPolicy 3",
+		(s) => s.updateTls({ unknownSniPolicy: 3 }),
+		"E_INVALID_ARGUMENT",
+	],
+	["updateTls(undefined)", (s) => s.updateTls(undefined), "E_INVALID_ARGUMENT"],
+	[
+		"updateTls() with sni 'x'",
+		(s) => s.updateTls({ sni: "x" }),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"updateTls() with sniUpsert 'x'",
+		(s) => s.updateTls({ sniUpsert: "x" }),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"updateTls() with sniRemove 'x'",
+		(s) => s.updateTls({ sniRemove: "x" }),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"updateTls() with sniRemove [5]",
+		(s) => s.updateTls({ sniRemove: [5] }),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"updateTls() with a numeric serverName in sni",
+		(s) => s.updateTls({ sni: [{ ...nativeTls, serverName: 5 }] }),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"updateTls() with caPem",
+		(s) => s.updateTls({ caPem: "x" }),
+		"E_UNSUPPORTED_ARGUMENT",
+	],
+	[
+		"updateTls() with serverName",
+		(s) => s.updateTls({ serverName: "x" }),
+		"E_UNSUPPORTED_ARGUMENT",
+	],
+	["removeSniCert(5)", (s) => s.removeSniCert(5), "E_INVALID_ARGUMENT"],
+	[
+		"removeSniCert(undefined)",
+		(s) => s.removeSniCert(undefined),
+		"E_INVALID_ARGUMENT",
+	],
+	["replaceSniCerts('x')", (s) => s.replaceSniCerts("x"), "E_INVALID_ARGUMENT"],
+	[
+		"replaceSniCerts(undefined)",
+		(s) => s.replaceSniCerts(undefined),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"replaceSniCerts() with a numeric serverName",
+		(s) => s.replaceSniCerts([{ ...nativeTls, serverName: 5 }]),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"upsertSniCert(undefined)",
+		(s) => s.upsertSniCert(undefined),
+		"E_INVALID_ARGUMENT",
+	],
+	[
+		"upsertSniCert() with a numeric serverName",
+		(s) => s.upsertSniCert({ ...nativeTls, serverName: 5 }),
+		"E_INVALID_ARGUMENT",
+	],
+];
+
+function tlsArgumentCases(): ParityCase[] {
+	return [
+		{
+			name: "the server TLS methods refuse malformed arguments with the same code and change nothing",
+			expected: {
+				codes: Object.fromEntries(
+					TLS_ARGUMENT_REFUSALS.map(([name, , code]) => [name, code]),
+				),
+				snapshot: { unknownSniPolicy: "reject", sniServerNames: [] },
+			},
+			async run(engine) {
+				const server = await startTlsServer(engine);
+				try {
+					const codes: Record<string, string> = {};
+					for (const [name, call] of TLS_ARGUMENT_REFUSALS) {
+						codes[name] = await codeOf(() => call(server));
+					}
+					const { unknownSniPolicy, sniServerNames } = server.tlsSnapshot();
+					return { codes, snapshot: { unknownSniPolicy, sniServerNames } };
+				} finally {
+					await withTimeout(server.close(), WAIT_MS, "server close");
+				}
+			},
+		},
+		{
+			name: "createServer refuses the client-only tls.caPem and tls.serverName with E_UNSUPPORTED_ARGUMENT",
+			expected: {
+				caPem: "E_UNSUPPORTED_ARGUMENT",
+				serverName: "E_UNSUPPORTED_ARGUMENT",
+				emptyCaPem: "accepted",
+			},
+			async run(engine) {
+				const start = async (tls: Record<string, unknown>) =>
+					codeOf(async () => {
+						const server = await startTlsServer(engine, tls);
+						await withTimeout(server.close(), WAIT_MS, "server close");
+					});
+				return {
+					caPem: await start({ caPem: nativeTls.certPem }),
+					serverName: await start({ serverName: "example.test" }),
+					emptyCaPem: await start({ caPem: "" }),
+				};
+			},
+		},
+	];
+}
+
 function datagramBudgetCases(): ParityCase[] {
 	return [
 		{
@@ -2706,6 +2887,7 @@ const cases: ParityCase[] = [
 	...sessionEndCases(),
 	...peerStreamControlCases(),
 	...datagramBudgetCases(),
+	...tlsArgumentCases(),
 	{
 		name: "a server-created bidi stream: writer.close() resolves while the peer's half is open",
 		expected: { close: "settled", peerDone: true, read: [5] },

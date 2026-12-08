@@ -247,6 +247,17 @@ import {
 	withoutInternalMetrics,
 } from "./server-internals.js";
 import {
+	assertCertPairArgument,
+	assertNoServerName,
+	assertPemArgument,
+	assertServerNameArgument,
+	assertSniEntriesArgument,
+	assertSniEntryArgument,
+	assertTlsArgumentObject,
+	assertTlsUpdateArgument,
+	validateUnknownSniPolicy,
+} from "./server-tls-args.js";
+import {
 	parseStreamBatchBytes,
 	readStreamChunk,
 	resetStreamBatchDiagnostics,
@@ -2834,6 +2845,10 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		);
 	}
 	validateUnknownSniPolicy(opts.tls.unknownSniPolicy);
+	assertPemArgument(opts.tls.certPem, "tls.certPem");
+	assertPemArgument(opts.tls.keyPem, "tls.keyPem");
+	assertPemArgument((opts.tls as TlsOptions).caPem, "tls.caPem");
+	assertSniEntriesArgument(opts.tls.sni, "tls.sni");
 
 	const decodePem = (value: string | Uint8Array | undefined): string =>
 		typeof value === "string"
@@ -3185,23 +3200,29 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		congestionControl: opts.congestionControl ?? "default",
 		updateCert: (tls) =>
 			mapNative(async () => {
+				assertTlsArgumentObject(tls, "tls");
 				assertKnownKeys(tls, CERT_UPDATE_KEYS);
+				assertCertPairArgument(tls);
 				await handle.updateCert(decodePem(tls.certPem), decodePem(tls.keyPem));
 			}),
 		updateTls: (tls) =>
 			mapNative(async () => {
+				assertTlsArgumentObject(tls, "tls");
 				assertServerTlsUpdateKeys(tls);
-				validateUnknownSniPolicy(tls.unknownSniPolicy);
+				assertTlsUpdateArgument(tls);
 				await handle.updateTls(tlsUpdateToJson(tls));
 			}),
 		replaceSniCerts: (sni) =>
 			mapNative(async () => {
+				assertSniEntriesArgument(sni, "sni", true);
 				assertKnownEntryKeys(sni, SNI_ENTRY_KEYS, "sni");
 				await handle.replaceSniCerts(JSON.stringify(decodeSniEntries(sni)));
 			}),
 		upsertSniCert: (entry) =>
 			mapNative(async () => {
+				assertTlsArgumentObject(entry, "entry");
 				assertKnownKeys(entry, SNI_ENTRY_KEYS);
+				assertSniEntryArgument(entry, "entry");
 				await handle.upsertSniCert(
 					entry.serverName,
 					decodePem(entry.certPem),
@@ -3209,7 +3230,10 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 				);
 			}),
 		removeSniCert: (serverName) =>
-			mapNative(() => handle.removeSniCert(serverName)),
+			mapNative(async () => {
+				assertServerNameArgument(serverName, "serverName");
+				await handle.removeSniCert(serverName);
+			}),
 		setUnknownSniPolicy: (policy) =>
 			mapNative(async () => {
 				validateUnknownSniPolicy(policy, true);
@@ -4046,16 +4070,6 @@ function mapServerCertificateHashes(
 }
 
 /** `tls.unknownSniPolicy`: absent means default unless the caller requires it. */
-function validateUnknownSniPolicy(policy: unknown, required = false): void {
-	if (policy === undefined && !required) return;
-	if (policy !== "reject" && policy !== "default") {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			`E_INVALID_ARGUMENT: unknownSniPolicy must be "reject" or "default", got ${JSON.stringify(policy) ?? String(policy)}`,
-		);
-	}
-}
-
 const VALID_CONGESTION = new Set(["default", "throughput", "low-latency"]);
 /** Hard cap on advertised QPACK dynamic-table capacity (mirrors the native `MAX_QPACK_TABLE_CAPACITY`, 64 KiB). */
 const MAX_QPACK_TABLE_CAPACITY = 65536;
@@ -4156,19 +4170,6 @@ function assertClientBooleanOptions(opts: ClientOptions | undefined): void {
  * selects certificates by SNI through `sni`), so accepting it would declare a
  * field with no effect.
  */
-function assertNoServerName(tls: unknown, path: string): void {
-	if (
-		isPlainOptionsObject(tls) &&
-		Object.hasOwn(tls, "serverName") &&
-		tls.serverName !== undefined
-	) {
-		throw createMappedError(
-			E_UNSUPPORTED_ARGUMENT as ErrorCode,
-			`E_UNSUPPORTED_ARGUMENT: ${path}serverName is client-only (the SNI a client sends); a server selects certificates by SNI through ${path}sni`,
-		);
-	}
-}
-
 function assertServerTlsUpdateKeys(tls: ServerTlsUpdate): void {
 	assertKnownKeys(tls, SERVER_TLS_UPDATE_KEYS);
 	assertNoServerName(tls, "");

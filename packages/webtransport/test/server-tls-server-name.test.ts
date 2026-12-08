@@ -102,7 +102,7 @@ describe("server tls.serverName", () => {
 		}
 	});
 
-	test("/portable and the /wasm server never declared it: an unknown key", async () => {
+	test("/portable never declared it: an unknown key; the /wasm server refuses it as native does", async () => {
 		const relay = new InMemoryRelay();
 		for (const backend of ["native", "wasm"] as const) {
 			const error = await caught(() =>
@@ -131,9 +131,9 @@ describe("server tls.serverName", () => {
 				}),
 			),
 		);
-		expect(error.code).toBe(E_INVALID_ARGUMENT);
+		expect(error.code).toBe(E_UNSUPPORTED_ARGUMENT);
 		expect(error.message).toBe(
-			'E_INVALID_ARGUMENT: unknown option "tls.serverName"',
+			"E_UNSUPPORTED_ARGUMENT: tls.serverName is client-only (the SNI a client sends); a server selects certificates by SNI through tls.sni",
 		);
 	});
 });
