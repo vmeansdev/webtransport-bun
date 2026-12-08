@@ -13,6 +13,11 @@ import {
 	SessionStreams,
 } from "../streams.js";
 import type { CloseInfo, ErrorCode } from "../types.js";
+import type {
+	NativeBidiStreamHandle,
+	NativeRecvStreamHandle,
+	NativeSendStreamHandle,
+} from "./addon-stream-types.js";
 import type { NativeSessionHandle } from "./addon-types.js";
 import {
 	createIncomingDatagramIterator,
@@ -49,9 +54,12 @@ type NodeStreamClass<T> = new (opts: {
 }) => T;
 
 /** The Node stream `Stream` for an addon stream handle. */
-function wrapNative<T>(Stream: NodeStreamClass<T>, nativeStream: any): T {
+function wrapNative<T>(
+	Stream: NodeStreamClass<T>,
+	nativeStream: { readonly id: number },
+): T {
 	return new Stream({
-		handleId: nativeStream?.id ?? 0,
+		handleId: nativeStream.id ?? 0,
 		nativeHandle: nativeStream,
 	});
 }
@@ -217,7 +225,9 @@ export class NativeClientSession implements ClientSession {
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
 		const h = this.#nativeHandle;
 		try {
-			const nativeStream: any = await openStreamWithWait(
+			const nativeStream = await openStreamWithWait<
+				NativeBidiStreamHandle | NativeSendStreamHandle
+			>(
 				this.#idle.reportRefusals(() =>
 					(kind === "bidi" ? h.createBidiStream() : h.createUniStream()).then(
 						unwrapNativeValue,
@@ -248,7 +258,10 @@ export class NativeClientSession implements ClientSession {
 		while (!this.#closed) {
 			try {
 				const h = this.#nativeHandle;
-				const nativeStream: any = await (kind === "bidi"
+				const nativeStream:
+					| NativeBidiStreamHandle
+					| NativeRecvStreamHandle
+					| null = await (kind === "bidi"
 					? h.acceptBidiStream()
 					: h.acceptUniStream());
 				if (!nativeStream) break;
