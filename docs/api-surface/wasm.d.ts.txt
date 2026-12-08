@@ -427,8 +427,8 @@ export declare class WasmSession {
     close(info?: WtCloseInfo): void;
     onDatagram(cb: (data: Uint8Array, reservation?: WasmPayloadReservation) => void, options?: ReservationDeliveryOptions): void;
     metricsSnapshot(): SessionMetricsSnapshot;
-    createBidirectionalStream(): WasmStream;
-    createUnidirectionalStream(): WasmStream;
+    createBidirectionalStream(options?: Record<string, never>): WasmStream;
+    createUnidirectionalStream(options?: Record<string, never>): WasmStream;
     onIncomingStream(cb: (stream: WasmStream) => void): void;
     private _deliverDatagram;
     private assertOpen;
@@ -1016,7 +1016,9 @@ export declare class InMemoryRelay {
 // wasm-server-session.d.ts
 import type { WasmSession } from "./backend.js";
 import { WasmWebTransport, type WasmWebTransportOptions, type WebTransportBidirectionalStream } from "./wasm-webtransport.js";
-type PortableStreamOpenOptions = Parameters<WasmWebTransport["createBidirectionalStream"]>[0];
+type PortableStreamOpenOptions = {
+    waitUntilAvailable?: boolean;
+};
 export declare class WasmServerSession {
     #private;
     constructor(session: WasmSession, options?: WasmWebTransportOptions);

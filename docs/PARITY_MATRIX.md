@@ -102,7 +102,12 @@ the send tasks enqueued within the same microtask turn before they are handed
 to the transport. It is not a transport-level priority: bytes already handed
 over, retransmissions and QUIC's own stream scheduling are not reordered, and
 the draft's "starve lower send orders until higher ones are sent" is therefore
-not guaranteed on the wire.
+not guaranteed on the wire. Both facades convert `sendOrder` as the draft's
+WebIDL `long long` without `[EnforceRange]` does: `NaN` and infinities are `0`,
+a fraction is truncated and anything else wraps modulo 2^64 (`"x"` is `0`,
+`1.5` is `1`, `2 ** 70` is `0`); only a BigInt or a Symbol throws `TypeError`.
+Until 1.0.0 both threw `TypeError` for a non-integer and passed `2 ** 70`
+through unwrapped.
 
 ### Known divergences from the W3C draft (both facades unless noted)
 

@@ -1,5 +1,22 @@
 /** Shared sendOrder / sendGroup scheduling for native and wasm facades. */
 
+/**
+ * WebIDL `long long` conversion without `[EnforceRange]`, which is what
+ * `sendOrder` gets in the W3C `WebTransportSendOptions` dictionary: NaN and
+ * infinities become 0, a fraction is truncated, and anything else wraps
+ * modulo 2^64 into the signed range. A BigInt or a Symbol throws `TypeError`,
+ * as ECMAScript ToNumber does. Values past 2^53 come back as the nearest
+ * double, which is all the scheduler compares.
+ */
+export function webIdlLongLong(value: unknown): number {
+	if (typeof value === "bigint") {
+		throw new TypeError("Cannot convert a BigInt value to a number");
+	}
+	const x = Number(value);
+	if (!Number.isFinite(x)) return 0;
+	return Number(BigInt.asIntN(64, BigInt(Math.trunc(x))));
+}
+
 export type SendPolicy = {
 	groupId: number;
 	sendOrder: number;

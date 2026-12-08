@@ -295,7 +295,12 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   "<path>"` naming the key, nested objects included (`tls`, `tls.sni[]`,
   `limits`, `rateLimits`, `egressPacer`, `quicLb`, `reusePortSteering`,
   `wasmOptions`, and the TLS update methods' arguments); stream-sink options
-  throw `E_SINK_BAD_OPTIONS` the same way. The native-only
+  throw `E_SINK_BAD_OPTIONS` the same way. The session stream opens
+  (`ClientSession`/`ServerSession`, and on `/wasm` and `/portable` the server
+  session's) take only `waitUntilAvailable`, so a `sendOrder` or `sendGroup`
+  there, which 0.3.0 ignored because only the facades order sends, is
+  `E_INVALID_ARGUMENT: unknown option "sendOrder"`; the raw `WasmSession`
+  opens take no options at all. The native-only
   `rateLimits.handshakesBurstPerPrefix` passed to `/wasm` is refused too (the
   other native `rateLimits` names are aliases there, see Added).
   `new WebTransport()` and
@@ -1121,6 +1126,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   (no `rlib`, no bins) and no longer depends on `ed25519-dalek` or `rand_core`.
 
 ### Fixed
+
+- The W3C facades (`WebTransport`, `WasmWebTransport`) convert `sendOrder` as
+  WebIDL `long long` without `[EnforceRange]`, as the draft declares it: `"x"`
+  is `0`, `1.5` is `1` and `2 ** 70` wraps to `0`, where both facades threw
+  `TypeError` for the first two and kept the third unwrapped. A facade now
+  passes only `waitUntilAvailable` on to its session, which refuses any other
+  key (see the breaking entry on unknown option keys).
 
 - A native error whose only detail is its code reads `E_SESSION_CLOSED`, not
   `E_SESSION_CLOSED: E_SESSION_CLOSED` (seen on a stream read racing a client

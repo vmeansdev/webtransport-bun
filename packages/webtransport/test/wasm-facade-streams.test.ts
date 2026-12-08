@@ -563,7 +563,7 @@ describe("wasm facade send groups", () => {
 		expect(await group.getStats()).toEqual({ bytesSent: 4 });
 	});
 
-	test("send groups are rejected across transports and sendOrder must be an integer", () => {
+	test("send groups are rejected across transports and sendOrder converts as WebIDL long long", () => {
 		const facade = new WasmWebTransport(scriptedSession().session);
 		const foreign = new WasmWebTransport(scriptedSession().session);
 
@@ -573,9 +573,13 @@ describe("wasm facade send groups", () => {
 		expect(() =>
 			facade.datagrams.createWritable({ sendGroup: {} as never }),
 		).toThrow(/another transport/);
-		expect(() => facade.datagrams.createWritable({ sendOrder: 1.5 })).toThrow(
-			TypeError,
-		);
+		// No [EnforceRange] on sendOrder: a fraction truncates, it never throws.
+		expect(() =>
+			facade.datagrams.createWritable({ sendOrder: 1.5 }),
+		).not.toThrow();
+		expect(() =>
+			facade.datagrams.createWritable({ sendOrder: 1n as never }),
+		).toThrow(TypeError);
 	});
 });
 

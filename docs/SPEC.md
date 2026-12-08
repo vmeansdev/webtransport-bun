@@ -163,7 +163,12 @@ options)`; on `/wasm`, `enable0Rtt`, `shareProcess0RttTicketStore`,
 `tls.allowSelfSigned`; on `/portable`, `createServer`'s `tls.allowSelfSigned`,
 `debug` and `wasmOptions.strictW3CErrors`.
 `SinkReader`'s `copy` throws `E_SINK_BAD_OPTIONS: copy must be a boolean`; a
-stream open's `waitUntilAvailable` already threw. The W3C constructors keep
+stream open's `waitUntilAvailable` already threw. A session's stream open
+(`ClientSession` and `ServerSession` on native, `WasmServerSession`, the
+`/portable` server session) takes only `waitUntilAvailable`, and the raw
+`WasmSession` open takes no options: any other key, `sendOrder` and
+`sendGroup` included (send ordering belongs to the W3C facades), is
+`E_INVALID_ARGUMENT: unknown option "<key>"`. The W3C constructors keep
 their own option rules (`docs/PARITY_MATRIX.md`).
 
 ### Server

@@ -1,14 +1,27 @@
 import type { WasmSession } from "./backend.js";
+import { assertKnownKeys } from "./options.js";
 import {
 	WasmWebTransport,
 	type WasmWebTransportOptions,
 	type WebTransportBidirectionalStream,
 } from "./wasm-webtransport.js";
 
-/** Stream-open options, kept identical to the W3C client surface. */
-type PortableStreamOpenOptions = Parameters<
-	WasmWebTransport["createBidirectionalStream"]
->[0];
+/** Stream-open options, as on the native `ServerSession`. */
+type PortableStreamOpenOptions = { waitUntilAvailable?: boolean };
+
+/**
+ * Only the session's own option reaches the facade underneath, which checks
+ * its value; any other key is refused here, as the native session does.
+ */
+function streamOpenOptions(
+	options: PortableStreamOpenOptions | undefined,
+	strictW3CErrors: boolean | undefined,
+): PortableStreamOpenOptions | undefined {
+	assertKnownKeys(options, ["waitUntilAvailable"], undefined, strictW3CErrors);
+	return options?.waitUntilAvailable === undefined
+		? undefined
+		: { waitUntilAvailable: options.waitUntilAvailable };
+}
 
 /**
  * Server-session facade over {@link WasmSession}, shaped like the native
@@ -128,16 +141,20 @@ export class WasmServerSession {
 		return this.#web().incomingUnidirectionalStreams;
 	}
 
-	createBidirectionalStream(
+	async createBidirectionalStream(
 		options?: PortableStreamOpenOptions,
 	): Promise<WebTransportBidirectionalStream> {
-		return this.#web().createBidirectionalStream(options);
+		return this.#web().createBidirectionalStream(
+			streamOpenOptions(options, this.#options.strictW3CErrors),
+		);
 	}
 
-	createUnidirectionalStream(
+	async createUnidirectionalStream(
 		options?: PortableStreamOpenOptions,
 	): Promise<WritableStream<Uint8Array>> {
-		return this.#web().createUnidirectionalStream(options);
+		return this.#web().createUnidirectionalStream(
+			streamOpenOptions(options, this.#options.strictW3CErrors),
+		);
 	}
 
 	/** Quinn-backed connection counters, matching the W3C client `getStats()`. */

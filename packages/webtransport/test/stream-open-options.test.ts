@@ -1,0 +1,230 @@
+/**
+ * Stream-open options. The session APIs (native `ClientSession` and
+ * `ServerSession`, wasm `WasmSession` and `WasmServerSession`, the `/portable`
+ * server session) are this package's own: their one option is
+ * `waitUntilAvailable` (none on the raw `WasmSession`), and any other key,
+ * `sendOrder` included, is `E_INVALID_ARGUMENT`. The W3C facades convert
+ * `sendOrder` as WebIDL `long long` does, without `[EnforceRange]`.
+ */
+
+import { afterAll, describe, expect, test } from "bun:test";
+import { connectWasm, WasmWebTransport } from "../src/backend.js";
+import {
+	connect,
+	createServer as createNativeServer,
+	WebTransport,
+	WebTransportError,
+} from "../src/index.js";
+import { webIdlLongLong } from "../src/send-scheduler.js";
+import { createServer as createWasmServer } from "../src/wasm-create-server.js";
+import { InMemoryRelay } from "../src/wasm-relay.js";
+import { generateLocalhostCert } from "./helpers/certs.js";
+import { sleep, withTimeout } from "./helpers/harness.js";
+import { nextPort } from "./helpers/network.js";
+import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
+
+const generated = generateLocalhostCert();
+if (!generated) throw new Error("failed to generate the test certificate");
+const cert = generated;
+afterAll(() => cert.cleanup());
+const wasm = wasmAvailable ? await loadWasmModule() : null;
+const WAIT_MS = 5000;
+
+type Opener = {
+	createBidirectionalStream(options?: unknown): unknown;
+	createUnidirectionalStream(options?: unknown): unknown;
+};
+
+async function outcome(call: () => unknown) {
+	try {
+		const value = await withTimeout(Promise.resolve(call()), WAIT_MS, "open");
+		(value as { destroy?: () => void })?.destroy?.();
+		return "opened";
+	} catch (error) {
+		return error instanceof WebTransportError
+			? error.message
+			: `${(error as Error).name}: ${(error as Error).message}`;
+	}
+}
+
+const BAD_OPTIONS: [string, unknown][] = [
+	["sendOrder", { sendOrder: 1 }],
+	["misspelt key", { sendorder: 1 }],
+	["sendGroup", { sendGroup: null }],
+	["a number", 5],
+];
+
+async function refusals(session: Opener, keys: string[]) {
+	const out: Record<string, string> = {};
+	for (const [label, options] of BAD_OPTIONS) {
+		for (const kind of ["bidi", "uni"] as const) {
+			out[`${kind} ${label}`] = await outcome(() =>
+				kind === "bidi"
+					? session.createBidirectionalStream(options)
+					: session.createUnidirectionalStream(options),
+			);
+		}
+	}
+	const unknown = (key: string) =>
+		`E_INVALID_ARGUMENT: unknown option "${key}"`;
+	const expected: Record<string, string> = {};
+	for (const kind of ["bidi", "uni"]) {
+		expected[`${kind} sendOrder`] = unknown("sendOrder");
+		expected[`${kind} misspelt key`] = unknown("sendorder");
+		expected[`${kind} sendGroup`] = unknown("sendGroup");
+		expected[`${kind} a number`] =
+			"E_INVALID_ARGUMENT: options must be an object";
+	}
+	expect(out).toEqual(expected);
+	if (keys.includes("waitUntilAvailable")) {
+		expect(
+			await outcome(() =>
+				session.createBidirectionalStream({ waitUntilAvailable: true }),
+			),
+		).toBe("opened");
+	}
+}
+
+async function nativePair() {
+	const sessions: Opener[] = [];
+	const server = createNativeServer({
+		host: "127.0.0.1",
+		port: 0,
+		tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+		onSession: (s) => {
+			sessions.push(s as unknown as Opener);
+		},
+	});
+	const client = await connect(`https://127.0.0.1:${server.address.port}`, {
+		tls: { insecureSkipVerify: true },
+	});
+	const deadline = Date.now() + WAIT_MS;
+	while (sessions.length === 0 && Date.now() < deadline) await sleep(5);
+	return {
+		client,
+		server: sessions[0] as Opener,
+		close: async () => {
+			client.close();
+			await withTimeout(server.close(), WAIT_MS, "server close");
+		},
+	};
+}
+
+async function wasmPair() {
+	if (!wasm) throw new Error("wasm pkg unavailable");
+	const relay = new InMemoryRelay();
+	const sessions: Opener[] = [];
+	const serverAddr = { address: "127.0.0.1", port: nextPort(37000, 2000) };
+	const server = await createWasmServer({
+		host: serverAddr.address,
+		port: serverAddr.port,
+		tls: { allowSelfSigned: true },
+		wasm,
+		bind: async () => relay.endpoint(serverAddr),
+		onSession: (s) => {
+			sessions.push(s as unknown as Opener);
+		},
+	});
+	const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
+	const { session, manager } = await connectWasm(
+		wasm,
+		relay.endpoint(addr),
+		"localhost",
+		`${addr.address}:${addr.port}`,
+		`${serverAddr.address}:${serverAddr.port}`,
+		{ certHashBase64: server.certHashBase64 },
+	);
+	const deadline = Date.now() + WAIT_MS;
+	while (sessions.length === 0 && Date.now() < deadline) await sleep(5);
+	return {
+		client: session,
+		server: sessions[0] as Opener,
+		facade: new WasmWebTransport(session),
+		close: async () => {
+			manager.close();
+			await withTimeout(server.close(), WAIT_MS, "server close");
+		},
+	};
+}
+
+describe("session stream-open options", () => {
+	test("native ClientSession and ServerSession take only waitUntilAvailable", async () => {
+		const pair = await nativePair();
+		try {
+			await refusals(pair.client as unknown as Opener, ["waitUntilAvailable"]);
+			await refusals(pair.server, ["waitUntilAvailable"]);
+		} finally {
+			await pair.close();
+		}
+	});
+
+	test.skipIf(!wasmAvailable)(
+		"WasmSession takes none and WasmServerSession only waitUntilAvailable",
+		async () => {
+			const pair = await wasmPair();
+			try {
+				await refusals(pair.client as unknown as Opener, []);
+				await refusals(pair.server, ["waitUntilAvailable"]);
+			} finally {
+				await pair.close();
+			}
+		},
+	);
+});
+
+describe("W3C facade sendOrder", () => {
+	test("converts as WebIDL long long without [EnforceRange]", () => {
+		expect(webIdlLongLong(undefined)).toBe(0);
+		expect(webIdlLongLong("x")).toBe(0);
+		expect(webIdlLongLong(Number.NaN)).toBe(0);
+		expect(webIdlLongLong(Number.POSITIVE_INFINITY)).toBe(0);
+		expect(webIdlLongLong(1.5)).toBe(1);
+		expect(webIdlLongLong(-1.5)).toBe(-1);
+		expect(webIdlLongLong("7")).toBe(7);
+		expect(webIdlLongLong(2 ** 70)).toBe(0);
+		expect(webIdlLongLong(2 ** 63)).toBe(-(2 ** 63));
+		expect(webIdlLongLong(2 ** 64 + 2 ** 12)).toBe(2 ** 12);
+		expect(() => webIdlLongLong(1n)).toThrow(TypeError);
+		expect(() => webIdlLongLong(Symbol("s"))).toThrow(TypeError);
+	});
+
+	test("both facades open with any sendOrder a number converts from", async () => {
+		const native = await nativePair();
+		const wt = new WebTransport(native.client as never);
+		const values: unknown[] = ["x", 1.5, 2 ** 70, -1, Number.NaN];
+		try {
+			for (const sendOrder of values) {
+				expect(
+					await outcome(() =>
+						wt.createBidirectionalStream({ sendOrder } as never),
+					),
+				).toBe("opened");
+				expect(
+					await outcome(() =>
+						wt.createUnidirectionalStream({ sendOrder } as never),
+					),
+				).toBe("opened");
+			}
+		} finally {
+			await native.close();
+		}
+		if (!wasm) return;
+		const pair = await wasmPair();
+		try {
+			for (const sendOrder of values) {
+				expect(
+					await outcome(() =>
+						pair.facade.createBidirectionalStream({ sendOrder } as never),
+					),
+				).toBe("opened");
+				expect(
+					await outcome(() =>
+						pair.facade.createUnidirectionalStream({ sendOrder } as never),
+					),
+				).toBe("opened");
+			}
+		} finally {
+			await pair.close();
+		}
+	});
+});

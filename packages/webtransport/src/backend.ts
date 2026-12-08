@@ -1213,11 +1213,15 @@ export class WasmSession {
 		};
 	}
 
-	createBidirectionalStream(): WasmStream {
+	/** Takes no options: any key is `E_INVALID_ARGUMENT`. */
+	createBidirectionalStream(options?: Record<string, never>): WasmStream {
+		assertKnownKeys(options, []);
 		this.assertOpen("create a bidirectional stream");
 		return this.mgr.openStream(this, true);
 	}
-	createUnidirectionalStream(): WasmStream {
+	/** Takes no options: any key is `E_INVALID_ARGUMENT`. */
+	createUnidirectionalStream(options?: Record<string, never>): WasmStream {
+		assertKnownKeys(options, []);
 		this.assertOpen("create a unidirectional stream");
 		return this.mgr.openStream(this, false);
 	}

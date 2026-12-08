@@ -19,6 +19,10 @@ specific setups.
   that is `null`, non-finite, negative, fractional, below its floor or above
   its ceiling (`docs/SPEC.md`, "Accepted limit ranges"). In 0.3.0 these were
   ignored or silently defaulted, so the fix may change effective settings.
+  The session stream opens (`ClientSession` and `ServerSession`
+  `createBidirectionalStream`/`createUnidirectionalStream`) take only
+  `waitUntilAvailable`: drop a `sendOrder` or `sendGroup` passed there, which
+  0.3.0 ignored (send ordering is a `WebTransport` facade feature).
 - [ ] **Use an IP address for the server `host`.** `"localhost"` and other
   names throw; 0.3.0 bound `0.0.0.0` for them. Use `"127.0.0.1"`, `"::1"`,
   `"0.0.0.0"` or `"::"`.

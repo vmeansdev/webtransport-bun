@@ -233,7 +233,11 @@ import {
 	optionKeys,
 	unknownOptionError,
 } from "./options.js";
-import { type SendPolicy, SendScheduler } from "./send-scheduler.js";
+import {
+	type SendPolicy,
+	SendScheduler,
+	webIdlLongLong,
+} from "./send-scheduler.js";
 import {
 	createServerCloseContract,
 	SERVER_CLOSING_CLOSE_CODE,
@@ -410,10 +414,15 @@ function shouldRetryStreamOpen(err: unknown): boolean {
 	);
 }
 
+const STREAM_OPEN_OPTION_KEYS = optionKeys<StreamOpenOptions>()([
+	"waitUntilAvailable",
+]);
+
 function parseWaitUntilAvailable(
 	options?: StreamOpenOptions,
 	strictW3CErrors?: boolean,
 ): boolean {
+	assertKnownKeys(options, STREAM_OPEN_OPTION_KEYS, undefined, strictW3CErrors);
 	const value = options?.waitUntilAvailable;
 	if (value === undefined) return false;
 	if (typeof value !== "boolean") {
@@ -424,6 +433,19 @@ function parseWaitUntilAvailable(
 		);
 	}
 	return value;
+}
+
+/**
+ * What a W3C facade passes on to the session's stream open: its one session
+ * option. `sendOrder` and `sendGroup` are the facade's own scheduling, and the
+ * session refuses keys it does not take.
+ */
+function sessionStreamOpenOptions(options?: {
+	waitUntilAvailable?: boolean;
+}): StreamOpenOptions | undefined {
+	return options?.waitUntilAvailable === undefined
+		? undefined
+		: { waitUntilAvailable: options.waitUntilAvailable };
 }
 
 function boundNativeCapacityWait(
@@ -4626,7 +4648,7 @@ export class WebTransport {
 		}
 		const s = await this.#sessionPromise;
 		const duplex = await s
-			.createBidirectionalStream(options)
+			.createBidirectionalStream(sessionStreamOpenOptions(options))
 			.catch((err: unknown) => {
 				throw toWebTransportError(err, this.#strictW3CErrors);
 			});
@@ -4668,7 +4690,7 @@ export class WebTransport {
 		}
 		const s = await this.#sessionPromise;
 		const writable = await s
-			.createUnidirectionalStream(options)
+			.createUnidirectionalStream(sessionStreamOpenOptions(options))
 			.catch((err: unknown) => {
 				throw toWebTransportError(err, this.#strictW3CErrors);
 			});
@@ -4785,10 +4807,7 @@ export class WebTransport {
 		sendGroup?: WebTransportSendGroup | null;
 		waitUntilAvailable?: boolean;
 	}): SendPolicy {
-		const sendOrder = options?.sendOrder ?? 0;
-		if (!Number.isInteger(sendOrder)) {
-			throw new TypeError("sendOrder must be an integer");
-		}
+		const sendOrder = webIdlLongLong(options?.sendOrder);
 		let groupId = 0;
 		if (options?.sendGroup != null) {
 			if (!(options.sendGroup instanceof WebTransportSendGroup)) {

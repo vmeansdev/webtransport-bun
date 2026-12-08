@@ -24,7 +24,11 @@ import {
 	WebTransportError,
 } from "./errors.js";
 import { type ByteController, closeByteStream } from "./native-readable.js";
-import { type SendPolicy, SendScheduler } from "./send-scheduler.js";
+import {
+	type SendPolicy,
+	SendScheduler,
+	webIdlLongLong,
+} from "./send-scheduler.js";
 import {
 	type StreamSinkHandle,
 	type StreamSinkOptions,
@@ -868,10 +872,7 @@ export class WasmWebTransport {
 		sendOrder?: number;
 		sendGroup?: unknown | null;
 	}): SendPolicy {
-		const sendOrder = options?.sendOrder ?? 0;
-		if (!Number.isInteger(sendOrder)) {
-			throw new TypeError("sendOrder must be an integer");
-		}
+		const sendOrder = webIdlLongLong(options?.sendOrder);
 		let groupId = 0;
 		if (options?.sendGroup != null) {
 			if (!(options.sendGroup instanceof WasmWebTransportSendGroup)) {
