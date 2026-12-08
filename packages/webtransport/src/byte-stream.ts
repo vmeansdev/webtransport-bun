@@ -22,7 +22,7 @@ export function closeByteStream(controller: ByteController): void {
 }
 
 /**
- * After `enqueue`, whether another read may still be waiting. With
+ * @internal After `enqueue`, whether another read may still be waiting. With
  * `highWaterMark: 0` a chunk a waiting read took leaves the queue empty
  * (`desiredSize` 0); a chunk nobody waited for sits in it (negative). Bun pulls
  * a byte stream once for several waiting reads and does not pull again after

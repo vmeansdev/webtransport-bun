@@ -39,6 +39,7 @@ export type ByteController = {
     enqueue(chunk: Uint8Array): void;
     close(): void;
     error(err: unknown): void;
+    readonly desiredSize: number | null;
     readonly byobRequest?: {
         respond(bytesWritten: number): void;
     } | null;
