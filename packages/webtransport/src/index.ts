@@ -228,6 +228,7 @@ import {
 	assertFunctionOption,
 	assertKnownEntryKeys,
 	assertKnownKeys,
+	assertRequiredContainer,
 	isPlainOptionsObject,
 	optionKeys,
 	unknownOptionError,
@@ -4116,6 +4117,8 @@ function validateLimitsShape(
  * theirs in their own validators.
  */
 function assertServerOptionKeys(opts: ServerOptions): void {
+	assertRequiredContainer(opts);
+	assertRequiredContainer(opts.tls, "tls");
 	assertKnownKeys(opts, SERVER_OPTION_KEYS);
 	assertKnownKeys(opts.tls, SERVER_TLS_OPTION_KEYS, "tls");
 	assertNoServerName(opts.tls, "tls.");

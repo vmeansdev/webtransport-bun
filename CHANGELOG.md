@@ -1122,6 +1122,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `createServer()` with no options, or with options but no `tls`, throws
+  `E_INVALID_ARGUMENT: options must be an object` / `tls must be an object` on
+  the root, wasm and `/portable` entry points, as `null` already did, instead
+  of a raw `TypeError` from reading `opts.tls`.
+
 - `createWasmServer` refuses a positional `onSession` that is not a function
   with `E_INVALID_ARGUMENT: onSession must be a function` (`5` was accepted
   and failed on the first session), and every wasm endpoint refuses an

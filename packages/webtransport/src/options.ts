@@ -80,6 +80,15 @@ export function assertOptionsContainer(
 }
 
 /**
+ * {@link assertOptionsContainer} for a container that has no default, such as
+ * a server's options and `tls`: `undefined` is refused like `null`.
+ */
+export function assertRequiredContainer(value: unknown, path?: string): void {
+	if (value === undefined) assertOptionsContainer(null, path);
+	assertOptionsContainer(value, path);
+}
+
+/**
  * {@link assertOptionsContainer}, then throw
  * `E_INVALID_ARGUMENT: unknown option "<path>.<key>"` for the first key of
  * `value` that `allowed` does not list (see {@link unknownOptionError}).

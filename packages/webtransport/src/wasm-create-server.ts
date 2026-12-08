@@ -24,6 +24,7 @@ import {
 	assertFunctionOption,
 	assertKnownEntryKeys,
 	assertKnownKeys,
+	assertRequiredContainer,
 	optionKeys,
 } from "./options.js";
 import {
@@ -414,6 +415,8 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 export async function createServer(
 	opts: WasmCreateServerOptions,
 ): Promise<WasmWebTransportServer> {
+	assertRequiredContainer(opts);
+	assertRequiredContainer(opts.tls, "tls");
 	assertKnownKeys(opts, WASM_CREATE_SERVER_OPTION_KEYS);
 	assertNoServerName(opts.tls, "tls.");
 	assertNoServerCaPem(opts.tls, "tls.");

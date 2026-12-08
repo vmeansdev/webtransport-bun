@@ -14,6 +14,7 @@ import {
 	assertBooleanOption,
 	assertFunctionOption,
 	assertKnownKeys,
+	assertRequiredContainer,
 	optionKeys,
 } from "./options.js";
 import type { UdpTransport } from "./wasm-relay.js";
@@ -288,6 +289,8 @@ export interface PortableServer {
 export async function createServer(
 	opts: PortableCreateServerOptions,
 ): Promise<PortableServer> {
+	assertRequiredContainer(opts);
+	assertRequiredContainer(opts.tls, "tls");
 	assertKnownKeys(opts, PORTABLE_OPTION_KEYS);
 	assertKnownKeys(opts.tls, PORTABLE_TLS_KEYS, "tls");
 	assertKnownKeys(opts.limits, PORTABLE_LIMITS_KEYS, "limits");

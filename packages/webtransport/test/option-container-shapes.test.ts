@@ -218,3 +218,34 @@ for (const entry of ENTRY_POINTS) {
 		},
 	);
 }
+
+// The options object and a server's `tls` are required: leaving either out
+// is the same refusal as passing `null`, never a TypeError from reading it.
+describe("required server containers", () => {
+	const servers: [string, (opts: unknown) => unknown][] = [
+		["root createServer", (opts) => createServer(opts as never)],
+		["wasm createServer", (opts) => createWasmPlugServer(opts as never)],
+		["/portable createServer", (opts) => createPortableServer(opts as never)],
+	];
+	for (const [name, create] of servers) {
+		test(`${name} with no options or no tls is E_INVALID_ARGUMENT`, async () => {
+			const refusal = async (opts: unknown) => {
+				try {
+					await create(opts);
+					return "accepted";
+				} catch (error) {
+					const e = error as WebTransportError;
+					return e instanceof WebTransportError
+						? `${e.code}: ${e.message}`
+						: `${(error as Error).name}: ${(error as Error).message}`;
+				}
+			};
+			expect(await refusal(undefined)).toBe(
+				`${E_INVALID_ARGUMENT}: E_INVALID_ARGUMENT: options must be an object`,
+			);
+			expect(await refusal({ port: 0, onSession: () => {} })).toBe(
+				`${E_INVALID_ARGUMENT}: E_INVALID_ARGUMENT: tls must be an object`,
+			);
+		});
+	}
+});

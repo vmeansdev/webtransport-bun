@@ -127,7 +127,10 @@ object` (`options must be an object` for the options object itself), never
 read as omitted, on every entry point above and on both engines. Until 1.0.0
 the `/wasm` and `/portable` entry points and the native `tls` objects took
 `null` and other non-objects as omitted, or failed on them with a raw
-`TypeError`.
+`TypeError`. A server's options and its `tls` have no default, so on the
+root, wasm and `/portable` `createServer` leaving either out is the same
+`E_INVALID_ARGUMENT` (until 1.0.0 a raw `TypeError` on both engines).
+`connect()` refuses a missing or unparsable URL with `E_INVALID_ARGUMENT`.
 
 The W3C-shaped constructors are the exception: `new WebTransport(url,
 options)`, `new WebTransport(session, options)` and `new WasmWebTransport(session,
