@@ -39,12 +39,13 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 		this.onDisposed = onDisposed;
 	}
 
-	release(abort: boolean, code = 0): void {
+	release(abort: boolean, code = 0, wireAfter?: Promise<unknown>): void {
 		if (this.disposed) return;
 		this.disposed = true;
 		const current = this.handle;
 		this.handle = null;
-		if (current) {
+		const teardown = () => {
+			if (!current) return;
 			if (abort) {
 				try {
 					current.stopSending?.(code);
@@ -57,16 +58,18 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 			} catch {
 				// Resource disposal is best-effort during stream teardown.
 			}
-		}
+		};
+		if (wireAfter) wireAfter.then(teardown, teardown);
+		else teardown();
 		this.onDisposed(this);
 		// A group-fed readable detaches from the pump and settles.
 		this.readOwner.released?.();
 	}
 
-	endWithSession(): void {
+	endWithSession(wireAfter?: Promise<unknown>): void {
 		if (this.disposed) return;
 		this.sessionEnded = true;
-		this.release(true);
+		this.release(true, 0, wireAfter);
 	}
 
 	dispose(): void {
@@ -148,6 +151,7 @@ export function createServerIncomingUniStreams(
 	nativeHandle: any,
 	isClosed: () => boolean,
 	closedPromise?: Promise<unknown>,
+	wireAfter?: Promise<unknown>,
 ): ReadableStream<WebTransportReceiveStream> {
 	// Pull-based for the same backpressure reasons as the bidi variant.
 	return createServerIncomingStreamLoop({
@@ -162,5 +166,6 @@ export function createServerIncomingUniStreams(
 		},
 		isClosed,
 		closedPromise,
+		wireAfter,
 	});
 }

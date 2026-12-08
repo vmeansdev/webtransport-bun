@@ -22,8 +22,10 @@ import { toWebTransportError } from "./error-helpers.js";
 export type ServerStreamResource = {
 	dispose(): void;
 	/** The session ended: release the handle; the readable errors with
-	 * E_SESSION_CLOSED instead of closing as if the peer had finished. */
-	endWithSession(): void;
+	 * E_SESSION_CLOSED instead of closing as if the peer had finished. The
+	 * stream's own wire teardown waits for `wireAfter` (the session's closed
+	 * promise), so it never races ahead of the session close. */
+	endWithSession(wireAfter?: Promise<unknown>): void;
 	reset(code?: number): void;
 	stopSending(code?: number): void;
 };
@@ -64,12 +66,13 @@ export class ServerBidiResource implements ServerStreamResource {
 		return this.writableStream;
 	}
 
-	release(abort: boolean, code = 0): void {
+	release(abort: boolean, code = 0, wireAfter?: Promise<unknown>): void {
 		if (this.disposed) return;
 		this.disposed = true;
 		const current = this.handle;
 		this.handle = null;
-		if (current) {
+		const teardown = () => {
+			if (!current) return;
 			if (abort) {
 				try {
 					current.stopSending?.(code);
@@ -87,16 +90,18 @@ export class ServerBidiResource implements ServerStreamResource {
 			} catch {
 				// Resource disposal is best-effort during stream teardown.
 			}
-		}
+		};
+		if (wireAfter) wireAfter.then(teardown, teardown);
+		else teardown();
 		this.onDisposed(this);
 		// A group-fed readable detaches from the pump and settles.
 		this.readOwner.released?.();
 	}
 
-	endWithSession(): void {
+	endWithSession(wireAfter?: Promise<unknown>): void {
 		if (this.disposed) return;
 		this.sessionEnded = true;
-		this.release(true);
+		this.release(true, 0, wireAfter);
 	}
 
 	dispose(): void {

@@ -39,6 +39,8 @@ export class ServerSessionStreams {
 		private readonly nativeHandle: NativeSessionHandle,
 		private readonly streamOpenWaitTimeoutMs: number,
 		private readonly isClosed: () => boolean,
+		/** The session's closed promise: the streams' wire teardown waits for it. */
+		private readonly wireAfter?: Promise<unknown>,
 	) {}
 
 	/** Open a native stream, waiting for a slot under `waitUntilAvailable`. */
@@ -101,7 +103,8 @@ export class ServerSessionStreams {
 
 	/** The session ended: end every stream it opened that is still live. */
 	end(): void {
-		for (const stream of this.#webStreams) stream.endWithSession();
+		for (const stream of this.#webStreams)
+			stream.endWithSession(this.wireAfter);
 		this.#webStreams.clear();
 		this.nodeStreams.end();
 	}
@@ -114,7 +117,7 @@ export class ServerSessionStreams {
 	): T {
 		return adoptOpenedStream(() => {
 			const { resource, value } = wrap((r) => this.#webStreams.delete(r));
-			if (this.isClosed()) resource.endWithSession();
+			if (this.isClosed()) resource.endWithSession(this.wireAfter);
 			else this.#webStreams.add(resource);
 			return value;
 		}, this.isClosed);

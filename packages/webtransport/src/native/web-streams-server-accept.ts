@@ -11,20 +11,24 @@ export type ServerIncomingStreamLoopOptions<TStream> = {
 		onDisposed: (resource: ServerStreamResource) => void,
 	) => { resource: ServerStreamResource; stream: TStream };
 	isClosed: () => boolean;
+	/** Ends the accepted streams when it settles. */
 	closedPromise?: Promise<unknown>;
+	/** Defers their wire teardown (see ServerStreamResource.endWithSession). */
+	wireAfter?: Promise<unknown>;
 };
 
 /** @internal */
 export function createServerIncomingStreamLoop<TStream>(
 	options: ServerIncomingStreamLoopOptions<TStream>,
 ): ReadableStream<TStream> {
-	const { accept, discardAccepted, wrap, isClosed, closedPromise } = options;
+	const { accept, discardAccepted, wrap, isClosed, closedPromise, wireAfter } =
+		options;
 	let cancelled = false;
 	const activeStreams = new Set<ServerStreamResource>();
 	const removeActiveStream = (resource: ServerStreamResource) =>
 		activeStreams.delete(resource);
 	const endActiveStreams = () => {
-		for (const stream of activeStreams) stream.endWithSession();
+		for (const stream of activeStreams) stream.endWithSession(wireAfter);
 		activeStreams.clear();
 	};
 	void closedPromise?.then(endActiveStreams, endActiveStreams);
