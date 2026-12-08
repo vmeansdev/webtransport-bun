@@ -1,6 +1,11 @@
 // Cert helpers for the wasm backend: generate a short-lived P-256 cert and turn
 // its hash into a W3C `serverCertificateHashes` entry for browser clients.
 
+/**
+ * The slice of the raw wasm module the cert helpers call.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export interface WasmCertModule {
 	wt_generate_cert(
 		commonName: string,
@@ -61,6 +66,8 @@ const ROTATE_RETRY_DELAY_MS = 60 * 1000;
  * Generates a new certificate ahead of expiry and surfaces it for distribution.
  * A failed rotation is reported through `onError` (or `console.error`) and
  * retried after a short delay; it never stops the treadmill.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
  */
 export class WasmCertRotator {
 	public currentCert: GeneratedCert;

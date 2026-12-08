@@ -200,6 +200,7 @@ export type DecodedWasmEvent = {
 };
 export declare function decodeWasmEvent(ev: Uint8Array): DecodedWasmEvent | null;
 export declare function dispatchDecodedWasmEvent(decoded: DecodedWasmEvent | null, events: WasmSessionEvents, releaseHostReservation?: (token: number) => boolean): void;
+/** @experimental */
 export interface WasmSessionEvents {
     onConnected?: (conn: number) => void;
     onEstablished?: (conn: number, sessionId: bigint) => void;
@@ -382,6 +383,7 @@ export interface WasmPayloadReservation {
     release(): boolean;
 }
 type ReservationDeliveryOptions = {};
+/** @experimental */
 export declare function isWasmRuntime(): boolean;
 export type BackendKind = "native" | "wasm";
 export type WasmConnectionStats = {
@@ -1036,5 +1038,6 @@ export declare class WasmWebTransport {
     createBidirectionalStream(options?: StreamOpenOptions): Promise<WebTransportBidirectionalStream>;
     createUnidirectionalStream(options?: StreamOpenOptions): Promise<WritableStream<Uint8Array>>;
 }
+/** @experimental */
 export declare function validateWasmWebTransportOptions(options?: WasmWebTransportOptions): void;
 export {};

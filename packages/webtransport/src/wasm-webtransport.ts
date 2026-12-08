@@ -1020,6 +1020,8 @@ function createDatagramWritable(
  * option (`congestionControl`, `allowPooling`, `requireUnreliable`,
  * `serverCertificateHashes`) is refused here as it is there. Pass those to
  * `connectWasm`, which validates them.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
  */
 export function validateWasmWebTransportOptions(
 	options?: WasmWebTransportOptions,

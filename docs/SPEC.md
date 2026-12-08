@@ -1289,7 +1289,7 @@ stable.
 | Stream chunk batching (`WEBTRANSPORT_STREAM_BATCH_BYTES`, off by default) | the knob's name and its byte-budget semantics | "Incoming stream chunk delivery" above |
 | Egress pacer: `ServerOptions.egressPacer`, `sendDatagramMirrorPaced()`, `readMirrorReports()`, `EgressPacerOptions`, `DatagramMirrorAdmission`, `MirrorReport`, and the metrics `datagramMirrorPacedCalls`, `datagramMirrorPacedTargets`, `mirrorReportsDropped` | the option's shape, admission and report semantics, the ring size, and the `WEBTRANSPORT_PACER_*` fallback | "The paced mirror" above; `crates/native/docs/egress-pacer.md` |
 | Multi-process binds: `ServerOptions.reusePort`, `quicLb` (`QuicLbOptions`), `reusePortSteering`, and the decoders `decodeQuicLbServerId`, `decodeQuicLbConfigRotation`, `quicLbCidLength` | option shapes and validation, and the CID layout version (draft-ietf-quic-load-balancers) | `docs/OPERATIONS.md` ("Multi-process binds", "QUIC-LB connection IDs"); `docs/quic-lb.md` |
-| Wasm engine internals on `/wasm`: the `WasmModule` interface (the raw wasm-bindgen ABI), the `WasmSession` and `WasmStream` constructors and their `conn` and `handle` fields, `WasmTransportManager`, `WasmWebTransportServer.unwrap()`, and the helpers `selectBackend`, `createW3CMappedError`, `normalizeW3CBrowserName` and `validateW3CClientOptions` | anything: they expose the engine's plumbing. The loaders that return a `WasmModule` (`loadWasmModule()`, `loadWasmWebModule()`) are stable, and so are `close()`, `metricsSnapshot()` and `setLog()` on the manager that `serveOverUdp()` and `connectWasm()` return | `packages/webtransport/src/wasm.ts` |
+| Wasm engine internals on `/wasm`: the `WasmModule` interface (the raw wasm-bindgen ABI), the `WasmSession` and `WasmStream` constructors and their `conn` and `handle` fields, `WasmTransportManager`, `WasmWebTransportServer.unwrap()`, the engine's callback set `WasmSessionEvents`, the cert plumbing `WasmCertModule` and `WasmCertRotator`, and the helpers `selectBackend`, `isWasmRuntime`, `createW3CMappedError`, `normalizeW3CBrowserName`, `validateW3CClientOptions` and `validateWasmWebTransportOptions` | anything: they expose the engine's plumbing. The loaders that return a `WasmModule` (`loadWasmModule()`, `loadWasmWebModule()`) are stable, and so are `close()`, `metricsSnapshot()` and `setLog()` on the manager that `serveOverUdp()` and `connectWasm()` return | `packages/webtransport/src/wasm.ts` |
 | Native stream sink: `openReadSink()` (and the stream methods of the same name), `SinkReader`, `StreamSink*`, `SinkRecord*`, `SinkTaskStateName`, the `./sink-reader` subpath, the `E_SINK_*` error codes (`ExperimentalSinkErrorCode`), and the metrics `sinksActive` and `sinkDroppedRecords` | options, ring layout version, record types, and the set of `E_SINK_*` codes | `docs/RFC_STREAM_SINK.md` |
 
 An experimental surface becomes stable when this table stops listing it.
@@ -1354,7 +1354,9 @@ in the document named:
   `WebTransportDatagramDuplexStream`, `WebTransportBidirectionalStream`,
   `WebTransportReceiveStream`, `WebTransportErrorOptions` and
   `WebTransportErrorSource` (`docs/RFC_CLIENT_FACADE.md`,
-  `docs/PARITY_MATRIX.md`).
+  `docs/PARITY_MATRIX.md`), and `WebTransportWrapOptions`, the options of
+  `new WebTransport(session, options)`: `strictW3CErrors` and
+  `datagramsReadableType` only ("Unknown option keys").
 - **Root, backend-agnostic client contract:** `nativeToWebTransportLike()`,
   `WebTransportLike`, `WtBidiStream` and `WtCloseInfo`
   (`packages/webtransport/src/types.ts`; `/wasm` exports the same types).
@@ -1366,12 +1368,29 @@ in the document named:
   types listed in "Experimental surfaces".
 - **`./sink-reader`:** `SinkReaderOptions` alongside `SinkReader`
   (`docs/RFC_STREAM_SINK.md`).
-- **`./portable`:** `PortableCreateServerOptions`, `PortableLimits`,
-  `PortableTlsOptions`, `PortableStreamOpenOptions`, `PortableServerSession`
-  and `BackendKind` (`packages/webtransport/src/portable.ts`).
+- **`./portable`:** `PortableCreateServerOptions`, `PortableServer`,
+  `PortableLimits`, `PortableTlsOptions`, `PortableStreamOpenOptions`,
+  `PortableServerSession`, `PortableLogEvent`, `BackendKind` and
+  `PortableWasmModule` (an opaque `object`: the initialized wasm module
+  `loadWasmModule()` / `loadWasmWebModule()` return, passed through as
+  `wasmModule`) (`packages/webtransport/src/portable.ts`).
 - **`./wasm`:** the whole entrypoint (`packages/webtransport/src/wasm.ts`, the
   README's wasm section, `docs/WASM_PROTOCOL_SCOPE.md`), except the engine
-  internals listed in "Experimental surfaces".
+  internals listed in "Experimental surfaces". Its stable names beyond those
+  described above: the defaults `DEFAULT_WASM_LIMITS` and
+  `DEFAULT_WASM_RATE_LIMITS`; the option and argument types
+  `WasmEndpointOptions`, `WasmLimitsOptions`, `WasmRateLimitOptions`,
+  `WasmNormalizedEndpointOptions`, `WasmNormalizedLimits`,
+  `WasmNormalizedRateLimits`, `WasmConnectOptions`, `WasmClientArgs`,
+  `NativeClientArgs` (the native side of `createUnifiedClient`),
+  `WasmCreateServerOptions`, `WasmCreateServerTls`, `WasmSniEntry`,
+  `WasmWebTransportOptions`, `W3CClientOptionSurface`,
+  `W3CDatagramsReadableType`; the ticket hosts `TicketStoreHost`,
+  `MemoryTicketStoreHost`, `FileTicketStoreHost` and
+  `IndexedDBTicketStoreHost`; `wasmClientPoolMetricsSnapshot()`;
+  `toWasmServerSession()`; `WasmWebTransportSendGroup`; the Direct Sockets
+  transport `DirectSocketsUdpTransport`; and the cert helpers `generateCert()`,
+  `GeneratedCert` and `serverCertificateHashes()`.
 
 ### Semver rules
 

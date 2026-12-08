@@ -579,6 +579,11 @@ function decodeOptionalDetail(ev: Uint8Array, off: number): string {
 	return TEXT_DECODER.decode(ev.subarray(start, start + len));
 }
 
+/**
+ * The engine's per-event callbacks a {@link WasmEndpoint} delivers to its host.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export interface WasmSessionEvents {
 	onConnected?: (conn: number) => void;
 	onEstablished?: (conn: number, sessionId: bigint) => void;

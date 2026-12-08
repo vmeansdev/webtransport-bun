@@ -550,7 +550,11 @@ function accountedReservationBytes(
 	return Math.max(1, reservation?.bytes ?? data.length);
 }
 
-/** True when the wasm backend should be used (Direct Sockets available). */
+/**
+ * True when the wasm backend should be used (Direct Sockets available).
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export function isWasmRuntime(): boolean {
 	return (
 		typeof (globalThis as { UDPSocket?: unknown }).UDPSocket !== "undefined"

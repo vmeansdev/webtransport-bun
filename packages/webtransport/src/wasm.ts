@@ -15,7 +15,9 @@
 //   WasmSession/WasmStream constructors and handle fields, WasmTransportManager
 //   (beyond close()/metricsSnapshot()/setLog() of the manager serveOverUdp
 //   and connectWasm return),
-//   unwrap(), selectBackend and the W3C* helpers are tagged in their TSDoc and
+//   unwrap(), WasmSessionEvents, WasmCertModule, WasmCertRotator,
+//   selectBackend, isWasmRuntime, validateWasmWebTransportOptions and the W3C*
+//   helpers are tagged in their TSDoc and
 //   listed in docs/SPEC.md, "Experimental surfaces": they may change in a minor.
 //
 //   Stability label — still `candidate`. docs/release-status.json marks *both*
