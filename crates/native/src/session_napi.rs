@@ -13,8 +13,7 @@ use crate::session::{
     create_uni_stream_for_session, discard_bidi_streams_for_session, discard_datagram_for_session,
     discard_datagrams_for_session, discard_uni_streams_for_session, handle_bidi_probe_for_session,
     handle_uni_probe_for_session, read_datagram_batch_for_session, read_datagram_for_session,
-    send_datagram_batch_for_session, send_datagram_for_session, session_metrics_for_handle,
-    wait_session_stream_capacity,
+    send_datagram_batch_for_session, session_metrics_for_handle, wait_session_stream_capacity,
 };
 use crate::session_registry;
 use crate::RUNTIME;
@@ -209,10 +208,12 @@ impl SessionHandle {
     /// runtime already has a time driver.
     #[napi(ts_return_type = "Promise<void>")]
     pub fn send_datagram(&self, env: Env, data: Buffer) -> Result<JsObject> {
-        let id = self.id.clone();
         let bytes = data.as_ref().to_vec();
+        // Takes the send's place in line now, on the JS thread, so parked
+        // sends keep the order they were made in.
+        let send = crate::session::begin_datagram_send(&self.id, &bytes);
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
-            send_datagram_for_session(&id, &bytes).await
+            send.finish(&bytes).await
         })
     }
 
@@ -246,8 +247,9 @@ impl SessionHandle {
         let id = self.id.clone();
         let prepared = crate::datagram_batch::prepare_batch(&data);
         let elapsed = u64::from(elapsed_ms.unwrap_or(0));
+        let place = crate::session::begin_datagram_batch(&id);
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
-            Ok(send_datagram_batch_for_session(&id, prepared, elapsed).await)
+            Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)
         })
     }
 
@@ -509,7 +511,9 @@ mod tests {
              operation stays visible to the close contract"
         );
         assert!(
-            body.contains("Ok(send_datagram_batch_for_session(&id, prepared, elapsed).await)"),
+            body.contains(
+                "Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)"
+            ),
             "the batched datagram send must be spawned counted, like its peers"
         );
     }

@@ -2292,6 +2292,59 @@ function datagramBudgetCases(): ParityCase[] {
 			},
 		},
 		{
+			name: "parked server sendDatagrams go out in call order and the waiting-bytes cap refuses the last call",
+			// Two 1050-byte client datagrams leave 100 of the 2200 bytes; four
+			// 500-byte sends fit under the 2200-byte cap on waiting bytes, the
+			// fifth does not.
+			expected: {
+				refused: [{ tag: 5, code: "E_QUEUE_FULL" }],
+				sent: [1, 2, 3, 4],
+				received: [1, 2, 3, 4],
+			},
+			async run(engine) {
+				return withBudgetRig(
+					engine,
+					{ ...FULLY_FILLABLE_BUDGET, backpressureTimeoutMs: 4000 },
+					async (rig) => {
+						await fillServerBudgetFully(rig);
+						const sent: number[] = [];
+						const refused: { tag: number; code?: string }[] = [];
+						const sends = [1, 2, 3, 4, 5].map((tag) =>
+							rig.session.sendDatagram(new Uint8Array(500).fill(tag)).then(
+								() => {
+									sent.push(tag);
+								},
+								(error: { code?: string }) => {
+									refused.push({ tag, code: error?.code });
+								},
+							),
+						);
+						await sleep(100);
+						const iterator = rig.session
+							.incomingDatagrams()
+							[Symbol.asyncIterator]();
+						// One read frees 1050 bytes; each send gives its bytes back as
+						// soon as it is out, so all four go through that gap.
+						await nextWithTimeout(iterator, WAIT_MS, "read");
+						await withTimeout(Promise.all(sends), WAIT_MS, "sends");
+						const reader = rig.client.datagrams.readable.getReader();
+						const received: number[] = [];
+						for (let i = 0; i < 4; i += 1) {
+							const { done, value } = await readWithTimeout(
+								reader,
+								WAIT_MS,
+								"client datagram",
+							);
+							if (done) break;
+							received.push(value[0] as number);
+						}
+						reader.releaseLock();
+						return { refused, sent, received };
+					},
+				);
+			},
+		},
+		{
 			name: "a client datagram send that does not fit its byte budget fails with E_QUEUE_FULL at once",
 			expected: {
 				write: {

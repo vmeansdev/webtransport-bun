@@ -30,6 +30,115 @@ pub struct SessionMetrics {
     /// Payload bytes of datagram sends parked on backpressure, capped at
     /// `max_queued_bytes_per_session` so parked sends cannot grow without bound.
     pub datagram_bytes_waiting: AtomicU64,
+    /// Datagram sends that may wait, in the order they were made.
+    pub datagram_send_line: DatagramSendLine,
+}
+
+/// The order of a session's datagram sends that may wait for budget. Only the
+/// send at the front takes budget, and a send that would not wait still goes
+/// behind any that are waiting, so datagrams leave in the order they were sent.
+/// Every waiter wakes on each release (`notify_waiters`) and races for the
+/// budget; without the line the winner was arbitrary.
+#[derive(Default)]
+pub struct DatagramSendLine {
+    next_ticket: AtomicU64,
+    len: AtomicU64,
+    tickets: StdMutex<std::collections::VecDeque<u64>>,
+}
+
+impl DatagramSendLine {
+    /// No send is waiting. One atomic load: the non-parking send checks it per
+    /// datagram.
+    pub fn is_empty(&self) -> bool {
+        self.len.load(Ordering::Acquire) == 0
+    }
+
+    fn tickets(&self) -> std::sync::MutexGuard<'_, std::collections::VecDeque<u64>> {
+        self.tickets.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// A datagram send's place in its session's [`DatagramSendLine`], and the
+/// payload bytes it has charged to `datagram_bytes_waiting` while it waits.
+/// Dropping it leaves the line, gives the charge back and wakes the session's
+/// waiters so the next send can move to the front.
+pub struct SendLinePlace {
+    session_metrics: Arc<SessionMetrics>,
+    session_notify: Arc<Notify>,
+    ticket: u64,
+    waiting_bytes: AtomicU64,
+}
+
+impl SendLinePlace {
+    /// Joins the back of the line. Call it where the send is made, not where
+    /// its future first runs, so the line keeps the caller's order.
+    pub fn join(session_metrics: &Arc<SessionMetrics>, session_notify: &Arc<Notify>) -> Self {
+        let line = &session_metrics.datagram_send_line;
+        let mut tickets = line.tickets();
+        let ticket = line.next_ticket.fetch_add(1, Ordering::Relaxed);
+        tickets.push_back(ticket);
+        line.len.fetch_add(1, Ordering::Release);
+        Self {
+            session_metrics: Arc::clone(session_metrics),
+            session_notify: Arc::clone(session_notify),
+            ticket,
+            waiting_bytes: AtomicU64::new(0),
+        }
+    }
+
+    pub fn is_front(&self) -> bool {
+        self.session_metrics.datagram_send_line.tickets().front() == Some(&self.ticket)
+    }
+
+    /// Charges `bytes` as waiting, unless already charged; refused when the
+    /// session's waiting bytes would pass `cap`.
+    pub fn charge(&self, bytes: u64, cap: u64) -> std::result::Result<(), DatagramCapacityError> {
+        if self.waiting_bytes.load(Ordering::Relaxed) != 0 {
+            return Ok(());
+        }
+        self.session_metrics
+            .datagram_bytes_waiting
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current
+                    .checked_add(bytes)
+                    .and_then(|next| (next <= cap).then_some(next))
+            })
+            .map_err(|_| DatagramCapacityError::QueueFull)?;
+        self.waiting_bytes.store(bytes, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Gives back what [`charge`](Self::charge) took; the place stays.
+    pub fn uncharge(&self) {
+        let bytes = self.waiting_bytes.swap(0, Ordering::Relaxed);
+        if bytes != 0 {
+            self.session_metrics
+                .datagram_bytes_waiting
+                .fetch_sub(bytes, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for SendLinePlace {
+    fn drop(&mut self) {
+        self.uncharge();
+        let line = &self.session_metrics.datagram_send_line;
+        let was_front = {
+            let mut tickets = line.tickets();
+            match tickets.iter().position(|t| *t == self.ticket) {
+                Some(at) => {
+                    tickets.remove(at);
+                    line.len.fetch_sub(1, Ordering::Release);
+                    at == 0
+                }
+                None => false,
+            }
+        };
+        // Only the front's leaving lets another send move up.
+        if was_front {
+            self.session_notify.notify_waiters();
+        }
+    }
 }
 
 impl SessionMetrics {
@@ -48,44 +157,15 @@ pub enum DatagramCapacityError {
     QueueFull,
 }
 
-/// A parked send's charge against `SessionMetrics::datagram_bytes_waiting`,
-/// released when the send stops waiting, however it ends.
-struct WaitingDatagramBytes<'a> {
-    session_metrics: &'a SessionMetrics,
-    bytes: u64,
-}
-
-impl<'a> WaitingDatagramBytes<'a> {
-    fn charge(session_metrics: &'a SessionMetrics, bytes: u64, cap: u64) -> Option<Self> {
-        session_metrics
-            .datagram_bytes_waiting
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                current
-                    .checked_add(bytes)
-                    .and_then(|next| (next <= cap).then_some(next))
-            })
-            .ok()?;
-        Some(Self {
-            session_metrics,
-            bytes,
-        })
-    }
-}
-
-impl Drop for WaitingDatagramBytes<'_> {
-    fn drop(&mut self) {
-        self.session_metrics
-            .datagram_bytes_waiting
-            .fetch_sub(self.bytes, Ordering::Relaxed);
-    }
-}
-
 /// Reserve datagram queue credit without losing capacity or lifecycle wakes.
 ///
 /// A send that cannot reserve at once parks, but only while the payload bytes
 /// of every parked send on the session stay within
 /// `max_queued_bytes_per_session`; past that it fails with `QueueFull` and
-/// never counts a wait.
+/// never counts a wait. Sends take budget in [`DatagramSendLine`] order: a send
+/// with a `place` waits for the front, one without goes ahead only while no
+/// send is waiting and otherwise joins the back on its first wait.
+#[allow(clippy::too_many_arguments)]
 pub async fn reserve_datagram_capacity(
     metrics: &Arc<ServerMetrics>,
     session_metrics: &Arc<SessionMetrics>,
@@ -94,8 +174,10 @@ pub async fn reserve_datagram_capacity(
     limits: &crate::limits::Limits,
     reserved: u64,
     deadline: Instant,
+    place: Option<&SendLinePlace>,
 ) -> std::result::Result<(), DatagramCapacityError> {
-    let mut waiting = None;
+    let mut joined = None;
+    let mut first = true;
     loop {
         let session_notified = session_notify.notified();
         tokio::pin!(session_notified);
@@ -108,14 +190,19 @@ pub async fn reserve_datagram_capacity(
             return Err(DatagramCapacityError::Closed);
         }
 
-        if metrics
-            .try_reserve_queued_bytes_with_session(
-                &session_metrics.queued_bytes,
-                reserved,
-                limits.max_queued_bytes_global,
-                limits.max_queued_bytes_per_session,
-            )
-            .is_ok()
+        let at_front = match place.or(joined.as_ref()) {
+            Some(place) => place.is_front(),
+            None => session_metrics.datagram_send_line.is_empty(),
+        };
+        if at_front
+            && metrics
+                .try_reserve_queued_bytes_with_session(
+                    &session_metrics.queued_bytes,
+                    reserved,
+                    limits.max_queued_bytes_global,
+                    limits.max_queued_bytes_per_session,
+                )
+                .is_ok()
         {
             if lifecycle_closed.load(Ordering::Acquire) {
                 metrics.release_datagram_capacity(
@@ -125,23 +212,27 @@ pub async fn reserve_datagram_capacity(
                 );
                 return Err(DatagramCapacityError::Closed);
             }
+            if let Some(place) = place {
+                place.uncharge();
+            }
             return Ok(());
         }
 
-        if waiting.is_none() {
-            waiting = Some(
-                WaitingDatagramBytes::charge(
-                    session_metrics,
-                    reserved,
-                    limits.max_queued_bytes_per_session,
-                )
-                .ok_or(DatagramCapacityError::QueueFull)?,
-            );
-        }
+        let waiting = match place {
+            Some(place) => place,
+            None => {
+                joined.get_or_insert_with(|| SendLinePlace::join(session_metrics, session_notify))
+            }
+        };
+        waiting.charge(reserved, limits.max_queued_bytes_per_session)?;
 
-        metrics
-            .backpressure_wait_count
-            .fetch_add(1, Ordering::Relaxed);
+        // Each send that has to wait counts once, however often it is woken.
+        if first {
+            metrics
+                .backpressure_wait_count
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        first = false;
 
         let now = Instant::now();
         if now >= deadline {
@@ -1044,6 +1135,7 @@ mod tests {
             &limits(),
             reserved,
             deadline,
+            None,
         )
         .await
         .map_err(|err| match err {
@@ -1288,6 +1380,7 @@ mod tests {
                 &limits,
                 1,
                 Instant::now() + Duration::from_millis(500),
+                None,
             ),
         )
         .await
@@ -1322,6 +1415,7 @@ mod tests {
             &limits,
             1,
             Instant::now() + Duration::from_millis(20),
+            None,
         )
         .await;
 
@@ -1377,6 +1471,7 @@ mod tests {
             &limits,
             1,
             Instant::now() + Duration::from_millis(20),
+            None,
         )
         .await;
 
@@ -1422,6 +1517,7 @@ mod tests {
             &parking_limits(100, 500),
             101,
             Instant::now() + Duration::from_millis(500),
+            None,
         )
         .await;
 
@@ -1439,7 +1535,9 @@ mod tests {
         let deadline = Instant::now() + Duration::from_millis(50);
 
         let park = |bytes| {
-            reserve_datagram_capacity(&metrics, &sm, &notify, &closed, &limits, bytes, deadline)
+            reserve_datagram_capacity(
+                &metrics, &sm, &notify, &closed, &limits, bytes, deadline, None,
+            )
         };
         let first = park(60);
         tokio::pin!(first);
@@ -1458,6 +1556,81 @@ mod tests {
         assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 0);
     }
 
+    /// Five 25-byte sends made in order against a full 100-byte session: the
+    /// waiting-bytes cap refuses the fifth at its call, and the four parked
+    /// ones take freed budget in call order even though their futures first
+    /// run in reverse.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn parked_datagram_sends_take_budget_in_call_order_and_the_cap_refuses_the_last_call() {
+        let (metrics, sm) = full_session_budget(100);
+        let notify = Arc::new(Notify::new());
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let limits = parking_limits(100, 2_000);
+        let deadline = Instant::now() + Duration::from_secs(2);
+
+        let places: Vec<_> = (0..5).map(|_| SendLinePlace::join(&sm, &notify)).collect();
+        let charged: Vec<_> = places.iter().map(|place| place.charge(25, 100)).collect();
+        assert_eq!(
+            charged,
+            [
+                Ok(()),
+                Ok(()),
+                Ok(()),
+                Ok(()),
+                Err(DatagramCapacityError::QueueFull)
+            ]
+        );
+        let mut places: Vec<_> = places.into_iter().take(4).map(Some).collect();
+
+        let order = Arc::new(StdMutex::new(Vec::new()));
+        let mut sends = Vec::new();
+        for call in (0..4).rev() {
+            let place = places[call].take().expect("place");
+            let (metrics, sm, notify, closed, limits, order) = (
+                Arc::clone(&metrics),
+                Arc::clone(&sm),
+                Arc::clone(&notify),
+                Arc::clone(&closed),
+                limits.clone(),
+                Arc::clone(&order),
+            );
+            sends.push(tokio::spawn(async move {
+                let reserved = reserve_datagram_capacity(
+                    &metrics,
+                    &sm,
+                    &notify,
+                    &closed,
+                    &limits,
+                    25,
+                    deadline,
+                    Some(&place),
+                )
+                .await;
+                if reserved.is_ok() {
+                    order.lock().unwrap().push(call + 1);
+                    // The quinn send is synchronous; the reservation goes back
+                    // straight after it, before the place leaves the line.
+                    metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 25);
+                }
+                drop(place);
+                reserved
+            }));
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert!(order.lock().unwrap().is_empty(), "nothing has budget yet");
+        metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 25);
+        for send in sends {
+            let outcome = timeout(Duration::from_secs(3), send)
+                .await
+                .expect("bounded")
+                .expect("task");
+            assert_eq!(outcome, Ok(()));
+        }
+        assert_eq!(*order.lock().unwrap(), vec![1, 2, 3, 4]);
+        assert!(sm.datagram_send_line.is_empty());
+        assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 0);
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn parked_datagram_send_releases_its_waiting_bytes_once_it_reserves() {
         let (metrics, sm) = full_session_budget(100);
@@ -1473,6 +1646,7 @@ mod tests {
             &limits,
             60,
             Instant::now() + Duration::from_millis(500),
+            None,
         );
         tokio::pin!(send);
         assert!(timeout(Duration::from_millis(5), &mut send).await.is_err());
@@ -1490,7 +1664,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn datagram_backpressure_unrelated_server_release_does_not_retry_waiter() {
+    async fn datagram_backpressure_unrelated_server_release_does_not_release_waiter() {
         let owner_a = Arc::new(ServerMetrics::default());
         let owner_a_sm = Arc::new(SessionMetrics::default());
         let owner_a_notify = Arc::new(Notify::new());
@@ -1517,12 +1691,10 @@ mod tests {
         owner_b.release_datagram_capacity(&owner_b_sm.queued_bytes, &owner_b_notify, 1);
 
         tokio::time::sleep(Duration::from_millis(25)).await;
-        assert_eq!(
-            owner_a.backpressure_wait_count.load(Ordering::Relaxed),
-            1,
-            "an unrelated server release must not wake and retry owner A"
+        assert!(
+            !owner_a_waiter.is_finished(),
+            "an unrelated server release must not let owner A's waiter through"
         );
-        assert!(!owner_a_waiter.is_finished());
 
         owner_a.release_datagram_capacity(&owner_a_sm.queued_bytes, &owner_a_notify, SESSION_MAX);
         timeout(Duration::from_millis(100), owner_a_waiter)

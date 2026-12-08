@@ -1122,6 +1122,19 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Server `sendDatagram()` calls that wait for byte budget go out in the order
+  they were called on native, as on wasm. Every native waiter woke on each
+  release and raced for the budget, so five 500-byte sends parked behind a
+  full 2200-byte budget arrived as `[3,2,4,1]` in nine runs of ten; and the
+  waiting-bytes cap of `maxQueuedBytesPerSession` was checked when each send's
+  future first ran rather than at the call, so it sometimes refused call 2
+  instead of call 5. A send now takes its place in its session's line at the
+  call; only the earliest still waiting takes budget, and a send made while
+  others wait goes behind them. Wasm keeps the same order strictly too (a later
+  smaller send could pass an earlier one that did not fit yet). Each waiting
+  send now counts one `backpressureWaitCount` on both engines instead of one
+  per failed retry, so the count no longer depends on wake-ups.
+
 - A wasm server's `limits.idleTimeoutMs` ends a healthy session that has gone
   quiet, as a native server's does. The wasm server sent QUIC keep-alives on
   every connection, so only a dead path ever idled out: with a 1.5 s idle

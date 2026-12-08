@@ -219,14 +219,16 @@ pub(crate) fn try_send_datagram_on_state(
         return Some("E_SESSION_CLOSED");
     }
     let sz_u64 = sz as u64;
-    if !metrics
-        .try_reserve_queued_bytes_with_session(
-            &sm.queued_bytes,
-            sz_u64,
-            limits.max_queued_bytes_global,
-            limits.max_queued_bytes_per_session,
-        )
-        .is_ok()
+    // Behind a waiting send this one waits too, so it cannot overtake it.
+    if !sm.datagram_send_line.is_empty()
+        || !metrics
+            .try_reserve_queued_bytes_with_session(
+                &sm.queued_bytes,
+                sz_u64,
+                limits.max_queued_bytes_global,
+                limits.max_queued_bytes_per_session,
+            )
+            .is_ok()
     {
         return Some(WOULD_BLOCK);
     }
@@ -333,16 +335,73 @@ pub(crate) fn send_datagram_mirror_paced_for_owner(
     ))
 }
 
+/// Both halves of a parking send in one call, for tests that need no call order.
+#[cfg(test)]
 pub(crate) async fn send_datagram_for_session(id: &str, bytes: &[u8]) -> Result<()> {
+    begin_datagram_send(id, bytes).finish(bytes).await
+}
+
+/// A server `sendDatagram` from the call to its outcome.
+pub(crate) enum DatagramSend {
+    /// Settled at the call: sent (`None`) or refused with a code.
+    Settled(Option<&'static str>),
+    /// Waiting for budget, in its session's send line since the call.
+    Parked(Box<ParkedDatagramSend>),
+}
+
+pub(crate) struct ParkedDatagramSend {
+    state: session_registry::DatagramSendState,
+    place: session_registry::SendLinePlace,
+    deadline: Instant,
+}
+
+/// The synchronous half of a parking send, run where the call is made. A send
+/// that has budget and finds nobody waiting goes out at once; any other takes
+/// its place in the session's send line here, and its payload counts against
+/// the waiting-bytes cap here, so both follow the order of the calls rather
+/// than the order their futures first run in.
+pub(crate) fn begin_datagram_send(id: &str, bytes: &[u8]) -> DatagramSend {
     let Some(state) = session_registry::get_datagram_send_state(id) else {
-        return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
+        return DatagramSend::Settled(Some("E_SESSION_CLOSED"));
     };
-    // Counted here rather than at the binding: this function *is* the parking
-    // path, so the counter reads as "datagrams that needed an N-API promise",
-    // which is the exposure this server has to the host-loop reference class.
+    // Counted here rather than at the binding: this is the parking path, so
+    // the counter reads as "datagrams that needed an N-API promise", which is
+    // the exposure this server has to the host-loop reference class.
     state.1.datagram_sends_async.fetch_add(1, Ordering::Relaxed);
+    match try_send_datagram_on_state(&state, bytes) {
+        Some(WOULD_BLOCK) => {}
+        settled => return DatagramSend::Settled(settled),
+    }
+    let place = session_registry::SendLinePlace::join(&state.2, &state.4);
+    if place
+        .charge(bytes.len() as u64, state.3.max_queued_bytes_per_session)
+        .is_err()
+    {
+        return DatagramSend::Settled(Some("E_QUEUE_FULL"));
+    }
     let deadline = Instant::now() + Duration::from_millis(state.3.backpressure_timeout_ms);
-    send_datagram_on_state(&state, bytes, deadline).await
+    DatagramSend::Parked(Box::new(ParkedDatagramSend {
+        state,
+        place,
+        deadline,
+    }))
+}
+
+impl DatagramSend {
+    pub(crate) async fn finish(self, bytes: &[u8]) -> Result<()> {
+        match self {
+            Self::Settled(None) => Ok(()),
+            Self::Settled(Some(code)) => Err(napi::Error::from_reason(code)),
+            Self::Parked(parked) => {
+                let ParkedDatagramSend {
+                    state,
+                    place,
+                    deadline,
+                } = *parked;
+                send_datagram_on_state(&state, bytes, deadline, Some(&place)).await
+            }
+        }
+    }
 }
 
 /// Send up to `DATAGRAM_BATCH_MAX` datagrams across one N-API crossing.
@@ -368,10 +427,16 @@ pub(crate) async fn send_datagram_for_session(id: &str, bytes: &[u8]) -> Result<
 /// budget is smaller than the batch. At N=1 this is the same state lookup, the
 /// same deadline expression and the same reservation call as
 /// `send_datagram_for_session`, so batch-of-1 is that function.
+///
+/// `place` is the batch's place in the session's send line, taken where the
+/// call was made ([`begin_datagram_batch`]); its elements go out from the front
+/// of the line, in order. Without one each element waits like an unordered
+/// send.
 pub(crate) async fn send_datagram_batch_for_session(
     id: &str,
     prepared: crate::datagram_batch::PreparedBatch,
     elapsed_ms: u64,
+    place: Option<session_registry::SendLinePlace>,
 ) -> crate::datagram_batch::DatagramBatchResult {
     let Some(state) = session_registry::get_datagram_send_state(id) else {
         return crate::datagram_batch::DatagramBatchResult::new(
@@ -387,10 +452,11 @@ pub(crate) async fn send_datagram_batch_for_session(
         .fetch_add(prepared.items.len() as u64, Ordering::Relaxed);
     let deadline = Instant::now()
         + Duration::from_millis(state.3.backpressure_timeout_ms.saturating_sub(elapsed_ms));
+    let place = place.as_ref();
     crate::datagram_batch::send_prepared(prepared, |bytes| {
         let state = &state;
         async move {
-            send_datagram_on_state(state, &bytes, deadline)
+            send_datagram_on_state(state, &bytes, deadline, place)
                 .await
                 .map_err(|err| err.reason.clone())
         }
@@ -398,11 +464,19 @@ pub(crate) async fn send_datagram_batch_for_session(
     .await
 }
 
+/// A batch send's place in its session's send line, taken at the call;
+/// `None` when the session is gone (the batch then reports that itself).
+pub(crate) fn begin_datagram_batch(id: &str) -> Option<session_registry::SendLinePlace> {
+    let (_, _, sm, _, notify, _) = session_registry::get_datagram_send_state(id)?;
+    Some(session_registry::SendLinePlace::join(&sm, &notify))
+}
+
 /// One datagram against an already-resolved session state and deadline.
 async fn send_datagram_on_state(
     state: &session_registry::DatagramSendState,
     bytes: &[u8],
     deadline: Instant,
+    place: Option<&session_registry::SendLinePlace>,
 ) -> Result<()> {
     let (conn, metrics, sm, limits, datagram_capacity_notify, lifecycle_closed) = state;
     let sz = bytes.len();
@@ -418,6 +492,7 @@ async fn send_datagram_on_state(
         limits,
         sz_u64,
         deadline,
+        place,
     )
     .await
     .map_err(|err| match err {
@@ -1926,6 +2001,7 @@ mod tests {
                 truncated: None,
             },
             0,
+            None,
         )
         .await;
         assert_eq!(
@@ -1981,6 +2057,7 @@ mod tests {
                 truncated: None,
             },
             0,
+            None,
         )
         .await;
         let elapsed = started.elapsed();
@@ -2009,6 +2086,7 @@ mod tests {
                 truncated: None,
             },
             150,
+            None,
         )
         .await;
         let elapsed = started.elapsed();
@@ -2045,6 +2123,7 @@ mod tests {
                 truncated: None,
             },
             0,
+            None,
         )
         .await;
         assert_eq!(
@@ -2069,6 +2148,7 @@ mod tests {
                 truncated: None,
             },
             0,
+            None,
         )
         .await;
         assert_eq!(

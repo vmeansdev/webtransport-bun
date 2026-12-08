@@ -1107,7 +1107,9 @@ export class WasmSession {
 			// The code and bare message native reports for the same refusal.
 			throw new WebTransportError(E_QUEUE_FULL, E_QUEUE_FULL);
 		}
-		if (this._trySendDatagram(data)) return;
+		// A server send made while others wait goes behind them, as on native.
+		const behind = this.mgr.isServer && this.mgr._hasDatagramWaiters(this);
+		if (!behind && this._trySendDatagram(data)) return;
 		// As on native: a server send waits for the byte budget, a client send
 		// fails at once.
 		if (!this.mgr.isServer)
@@ -1463,6 +1465,8 @@ export class WasmTransportManager {
 	private datagramWaiters = new Set<DatagramWaiter>();
 	/** Payload bytes parked in {@link datagramWaiters}, per session. */
 	private datagramBytesWaiting = new Map<WasmSession, number>();
+	/** Parked sends in {@link datagramWaiters}, per session. */
+	private datagramWaiterCount = new Map<WasmSession, number>();
 	private datagramRetryScheduled = false;
 	private logFn:
 		| ((event: { type: string; [k: string]: unknown }) => void)
@@ -2034,17 +2038,23 @@ export class WasmTransportManager {
 	_recordDatagramOut(): void {
 		this.datagramsOut += 1;
 		// Native releases a send's transient reservation and wakes every
-		// waiter; a waiter that still does not fit counts another wait.
+		// waiter; the first of each session's waiters tries again.
 		this._wakeDatagramWaiters();
+	}
+
+	/** @internal Whether `session` has a server send parked. */
+	_hasDatagramWaiters(session: WasmSession): boolean {
+		return this.datagramWaiterCount.has(session);
 	}
 
 	/**
 	 * @internal Park a server send until the byte budget fits it, like native:
-	 * each failed attempt counts a wait, an attempt is retried whenever budget
-	 * is released or a datagram is sent, and the send rejects with
-	 * E_BACKPRESSURE_TIMEOUT once `backpressureTimeoutMs` passes. Nothing is
-	 * reserved while parked; the waiter holds its own copy of the payload, and
-	 * the parked payload bytes of one session stay within
+	 * it counts one wait, is retried whenever budget is released, a datagram
+	 * is sent or the send ahead of it leaves, and rejects with
+	 * E_BACKPRESSURE_TIMEOUT once `backpressureTimeoutMs` passes. A session's
+	 * parked sends go out in call order: only the first one still waiting is
+	 * tried. Nothing is reserved while parked; the waiter holds its own copy of
+	 * the payload, and the parked payload bytes of one session stay within
 	 * `maxQueuedBytesPerSession`: a send past that fails with E_QUEUE_FULL at
 	 * once and counts no wait.
 	 */
@@ -2055,6 +2065,10 @@ export class WasmTransportManager {
 			return Promise.reject(new WebTransportError(E_QUEUE_FULL, E_QUEUE_FULL));
 		}
 		this.datagramBytesWaiting.set(session, waiting);
+		this.datagramWaiterCount.set(
+			session,
+			(this.datagramWaiterCount.get(session) ?? 0) + 1,
+		);
 		this.backpressureWaitCount += 1;
 		return new Promise<void>((resolve, reject) => {
 			const waiter: DatagramWaiter = {
@@ -2066,6 +2080,8 @@ export class WasmTransportManager {
 			};
 			waiter.timer = setTimeout(() => {
 				this._unparkDatagramWaiter(waiter);
+				// The send behind it may fit where this one did not.
+				this._wakeDatagramWaiters();
 				this.backpressureTimeoutCount += 1;
 				reject(
 					new WebTransportError(E_BACKPRESSURE_TIMEOUT, E_BACKPRESSURE_TIMEOUT),
@@ -2083,6 +2099,9 @@ export class WasmTransportManager {
 			waiter.data.byteLength;
 		if (waiting > 0) this.datagramBytesWaiting.set(waiter.session, waiting);
 		else this.datagramBytesWaiting.delete(waiter.session);
+		const count = (this.datagramWaiterCount.get(waiter.session) ?? 0) - 1;
+		if (count > 0) this.datagramWaiterCount.set(waiter.session, count);
+		else this.datagramWaiterCount.delete(waiter.session);
 	}
 
 	/** @internal Reject the parked sends of `session` (every session when omitted). */
@@ -2104,7 +2123,11 @@ export class WasmTransportManager {
 	}
 
 	private _retryDatagramWaiters(): void {
+		// Insertion order is call order; a session's first send that still does
+		// not fit holds the ones behind it.
+		const blocked = new Set<WasmSession>();
 		for (const waiter of this.datagramWaiters) {
+			if (blocked.has(waiter.session)) continue;
 			let sent: boolean;
 			try {
 				sent = waiter.session._trySendDatagram(waiter.data);
@@ -2114,7 +2137,7 @@ export class WasmTransportManager {
 				continue;
 			}
 			if (!sent) {
-				this.backpressureWaitCount += 1;
+				blocked.add(waiter.session);
 				continue;
 			}
 			this._unparkDatagramWaiter(waiter);
