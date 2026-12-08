@@ -9,41 +9,43 @@ use napi::Result;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 
-pub(super) struct ReadCtx<'a> {
-    pub(super) direct: DirectReadCtx<'a>,
-    pub(super) bridge: BridgeReadCtx<'a>,
+pub(super) trait ReadHandle: Sync {
+    fn direct_ctx(&self) -> DirectReadCtx<'_>;
+    fn bridge_ctx(&self) -> BridgeReadCtx<'_>;
+    fn ensure_bridge(&self) -> impl Future<Output = Result<()>> + Send;
 }
 
-pub(super) async fn read_deferred_direct(
-    ctx: &DirectReadCtx<'_>,
+pub(super) async fn read_deferred_direct<H: ReadHandle>(
+    handle: &H,
 ) -> Result<Option<Option<PayloadBuffer>>> {
     // A reset a batch already consumed is reported here too: mixing
     // `read()` and `readBatch()` on one stream must not lose it.
-    if let Some(fault) = ctx.deferred_terminal.get() {
+    if let Some(fault) = handle.direct_ctx().deferred_terminal.get() {
         return Err(fault.into_napi());
     }
     // Ownership gate: see `read_deferred_direct_batch` — only a
     // `Deferred` readable half may be read directly.
-    if !ctx.ownership.begin_direct_read() {
+    if !handle.direct_ctx().ownership.begin_direct_read() {
         return Ok(None);
     }
-    let pending = ctx
+    let pending = handle
+        .direct_ctx()
         .deferred_recv
         .lock()
         .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?
         .take();
     let Some((mut recv_stream, guard)) = pending else {
-        ctx.ownership.direct_read_lost();
+        handle.direct_ctx().ownership.direct_read_lost();
         return Ok(None);
     };
-    if ctx.read_aborted.load(Ordering::Acquire) {
+    if handle.direct_ctx().read_aborted.load(Ordering::Acquire) {
         recv_stream.stop(0);
         drop(guard);
-        ctx.ownership.end_direct_read_consumed();
+        handle.direct_ctx().ownership.end_direct_read_consumed();
         return Err(wt_from_reason("E_STREAM_RESET"));
     }
 
-    let notified = ctx.read_abort.notified();
+    let notified = handle.direct_ctx().read_abort.notified();
     tokio::pin!(notified);
     // read_chunk hands out the transport's refcounted bytes: no 4 KiB
     // stack scratch inflating the boxed future, no copy-out. One quinn
@@ -55,7 +57,7 @@ pub(super) async fn read_deferred_direct(
         _ = &mut notified => {
             recv_stream.stop(0);
             drop(guard);
-            ctx.ownership.end_direct_read_consumed();
+            handle.direct_ctx().ownership.end_direct_read_consumed();
             return Err(wt_from_reason("E_STREAM_RESET"));
         }
     };
@@ -63,22 +65,25 @@ pub(super) async fn read_deferred_direct(
         Ok(value) => value,
         Err(error) => {
             drop(guard);
-            ctx.ownership.end_direct_read_consumed();
+            handle.direct_ctx().ownership.end_direct_read_consumed();
             return Err(StreamFault::from_quic_read(&error).into_napi());
         }
     };
     let Some(chunk_bytes) = read_result.map(|chunk| chunk.bytes) else {
         drop(guard);
-        ctx.ownership.end_direct_read_consumed();
+        handle.direct_ctx().ownership.end_direct_read_consumed();
         return Ok(Some(None));
     };
     let n = chunk_bytes.len();
-    let budget = installed_budget(ctx.budget, ctx.deferred_budget)?;
+    let budget = installed_budget(
+        handle.direct_ctx().budget,
+        handle.direct_ctx().deferred_budget,
+    )?;
     if let Some(ref b) = budget {
         if should_reset_on_oversized_chunk(n as u64, &Some(b.clone())) {
             recv_stream.stop(0);
             drop(guard);
-            ctx.ownership.end_direct_read_consumed();
+            handle.direct_ctx().ownership.end_direct_read_consumed();
             return Err(wt_from_reason("E_STREAM_RESET"));
         }
         if !{
@@ -87,34 +92,37 @@ pub(super) async fn read_deferred_direct(
         } {
             recv_stream.stop(0);
             drop(guard);
-            ctx.ownership.end_direct_read_consumed();
+            handle.direct_ctx().ownership.end_direct_read_consumed();
             return Err(wt_from_reason("E_BACKPRESSURE_TIMEOUT"));
         }
     }
-    if ctx.read_aborted.load(Ordering::Acquire) {
+    if handle.direct_ctx().read_aborted.load(Ordering::Acquire) {
         if let Some(ref b) = budget {
             b.release(n as u64);
         }
         recv_stream.stop(0);
         drop(guard);
-        ctx.ownership.end_direct_read_consumed();
+        handle.direct_ctx().ownership.end_direct_read_consumed();
         return Err(wt_from_reason("E_STREAM_RESET"));
     }
     let chunk = StreamChunk::new_shared(chunk_bytes, budget, n as u64);
     let value = chunk.take_bytes().into();
-    ctx.direct_bytes_consumed
+    handle
+        .direct_ctx()
+        .direct_bytes_consumed
         .fetch_add(n as u64, Ordering::Relaxed);
-    let mut deferred = ctx
+    let mut deferred = handle
+        .direct_ctx()
         .deferred_recv
         .lock()
         .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?;
-    if ctx.read_aborted.load(Ordering::Acquire) {
+    if handle.direct_ctx().read_aborted.load(Ordering::Acquire) {
         recv_stream.stop(0);
         drop(guard);
-        ctx.ownership.end_direct_read_consumed();
+        handle.direct_ctx().ownership.end_direct_read_consumed();
     } else {
         *deferred = Some((recv_stream, guard));
-        ctx.ownership.end_direct_read_keep();
+        handle.direct_ctx().ownership.end_direct_read_keep();
     }
     Ok(Some(Some(value)))
 }
@@ -147,51 +155,46 @@ where
     .await
 }
 
-pub(super) async fn read_batch(
-    ctx: ReadCtx<'_>,
+pub(super) async fn read_batch<H: ReadHandle>(
+    handle: &H,
     max_bytes: u32,
-    ensure_bridge: impl Future<Output = Result<()>>,
 ) -> Result<Option<CoalescedChunks>> {
     let _probe_method = await_probe::enter(&await_probe::READ_METHOD);
-    let ownership = ctx.direct.ownership;
-    let (budget, deferred_budget) = (ctx.direct.budget, ctx.direct.deferred_budget);
-    if let Some(result) = read_deferred_direct_batch(ctx.direct, max_bytes).await? {
+    if let Some(result) = read_deferred_direct_batch(handle.direct_ctx(), max_bytes).await? {
         return Ok(result);
     }
     // A sink owns the readable half permanently; surface that as its
     // own code instead of the bridge path's E_STREAM_RESET. Raw
     // napi::Error, not wt_from_reason: sink codes are outside the WtCode
     // table and the read methods resolve the reason string verbatim.
-    if ownership.state() == ReadOwnershipState::Sink {
+    if handle.direct_ctx().ownership.state() == ReadOwnershipState::Sink {
         return Err(napi::Error::from_reason("E_SINK_ACTIVE"));
     }
-    ensure_bridge.await?;
-    let installed = installed_budget(budget, deferred_budget)?;
+    handle.ensure_bridge().await?;
+    let direct = handle.direct_ctx();
+    let installed = installed_budget(direct.budget, direct.deferred_budget)?;
     read_bridge_batch(
-        ctx.bridge,
+        handle.bridge_ctx(),
         resolve_batch_budget(max_bytes, installed.as_ref()),
     )
     .await
 }
 
-pub(super) async fn read_single(
-    ctx: ReadCtx<'_>,
-    ensure_bridge: impl Future<Output = Result<()>>,
-) -> Result<Option<PayloadBuffer>> {
+pub(super) async fn read_single<H: ReadHandle>(handle: &H) -> Result<Option<PayloadBuffer>> {
     let _probe_method = await_probe::enter(&await_probe::READ_METHOD);
-    if let Some(result) = read_deferred_direct(&ctx.direct).await? {
+    if let Some(result) = read_deferred_direct(handle).await? {
         return Ok(result);
     }
     // A sink owns the readable half permanently; surface that as its
     // own code instead of the bridge path's E_STREAM_RESET. Raw
     // napi::Error, not wt_from_reason: sink codes are outside the WtCode
     // table and the read methods resolve the reason string verbatim.
-    if ctx.direct.ownership.state() == ReadOwnershipState::Sink {
+    if handle.direct_ctx().ownership.state() == ReadOwnershipState::Sink {
         return Err(napi::Error::from_reason("E_SINK_ACTIVE"));
     }
-    ensure_bridge.await?;
-    let read_rx = ctx
-        .bridge
+    handle.ensure_bridge().await?;
+    let read_rx = handle
+        .bridge_ctx()
         .read_rx
         .lock()
         .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream read lock poisoned"))?
@@ -202,9 +205,9 @@ pub(super) async fn read_single(
         let _probe = await_probe::enter(&await_probe::RX_MUTEX);
         read_rx.lock().await
     };
-    let read_abort = ctx.bridge.read_abort.notified();
+    let read_abort = handle.bridge_ctx().read_abort.notified();
     tokio::pin!(read_abort);
-    if ctx.bridge.read_aborted.load(Ordering::Acquire) {
+    if handle.bridge_ctx().read_aborted.load(Ordering::Acquire) {
         return Err(wt_from_reason("E_STREAM_RESET"));
     }
     let _probe_recv = await_probe::enter(&await_probe::RX_RECV);
@@ -218,13 +221,13 @@ pub(super) async fn read_single(
         // when the chunk drops at the end of this scope (see StreamChunk).
         Some(chunk) => Some(chunk.take().into()),
         None => {
-            let deferred_slot = ctx
-                .bridge
+            let bridge = handle.bridge_ctx();
+            let deferred_slot = bridge
                 .deferred_read_error_slot
                 .lock()
                 .ok()
                 .and_then(|guard| guard.clone());
-            if let Some(slot) = ctx.bridge.read_error_slot.or(deferred_slot.as_ref()) {
+            if let Some(slot) = bridge.read_error_slot.or(deferred_slot.as_ref()) {
                 if let Ok(guard) = slot.lock() {
                     if let Some(fault) = *guard {
                         return Err(fault.into_napi());
