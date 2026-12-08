@@ -44,6 +44,7 @@ export function streamReadable(
 	// next pull, which comes only once the queue is drained.
 	let wanted = false;
 	let delivering = false;
+	let again = false;
 	let finPending = false;
 	let didPull = false;
 	let sinkTaken = false;
@@ -120,30 +121,41 @@ export function streamReadable(
 		}
 		answerPull();
 	};
+	const deliverOnce = () => {
+		while (wanted && pending.length > 0) {
+			const item = pending.shift() as (typeof pending)[number];
+			serve(item);
+			if (item.fin) {
+				finPending = true;
+				break;
+			}
+		}
+		if (pending.length > 0) return;
+		if (finPending) {
+			finPending = false;
+			wanted = false;
+			try {
+				close();
+			} catch {}
+		} else if (wanted) {
+			stream.resume();
+		}
+	};
 	const deliver = () => {
-		// Node pulls again from inside enqueue; that pull only sets `wanted`
-		// and this loop serves it.
-		if (cancelled || delivering) return;
+		// Re-entered from inside this loop (Node pulls again from inside
+		// enqueue; resume() hands over data the transport buffered while the
+		// stream was paused), the call only asks the loop to run again.
+		if (cancelled) return;
+		if (delivering) {
+			again = true;
+			return;
+		}
 		delivering = true;
 		try {
-			while (wanted && pending.length > 0) {
-				const item = pending.shift() as (typeof pending)[number];
-				serve(item);
-				if (item.fin) {
-					finPending = true;
-					break;
-				}
-			}
-			if (pending.length > 0) return;
-			if (finPending) {
-				finPending = false;
-				wanted = false;
-				try {
-					close();
-				} catch {}
-			} else if (wanted) {
-				stream.resume();
-			}
+			do {
+				again = false;
+				deliverOnce();
+			} while (again && !cancelled);
 		} finally {
 			delivering = false;
 		}

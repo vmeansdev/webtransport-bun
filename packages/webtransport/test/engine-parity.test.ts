@@ -1892,6 +1892,51 @@ async function concurrentReads(
 }
 
 /**
+ * The peer writes `size` bytes on a uni stream in 64 KiB chunks while
+ * `reader` pauses after every chunk it reads, so data arrives while no read
+ * waits and resuming the stream hands over data the transport buffered:
+ * every byte arrives, then FIN, and every write resolves.
+ */
+async function slowReaderGetsEverything(
+	engine: Engine,
+	reader: Side,
+	size: number,
+) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const [from, to] =
+			reader === "server" ? [client, session] : [session, client];
+		const writer = (await from.createUnidirectionalStream()).getWriter();
+		const chunk = new Uint8Array(64 * 1024).fill(7);
+		const written = outcome(async () => {
+			for (let sent = 0; sent < size; sent += chunk.length) {
+				await withTimeout(writer.write(chunk), WAIT_MS, "write");
+			}
+			await withTimeout(writer.close(), WAIT_MS, "close");
+		});
+		const next = await readWithTimeout(
+			(to.incomingUnidirectionalStreams as ReadableStream<unknown>).getReader(),
+			WAIT_MS,
+			"accept",
+		);
+		if (next.done) throw new Error("no incoming stream");
+		const r = (next.value as ReadableStream<Uint8Array>).getReader();
+		const read = await outcome(async () => {
+			let bytes = 0;
+			for (let reads = 0; reads <= size; reads++) {
+				const x = await readWithTimeout(r, WAIT_MS, `read at ${bytes}`);
+				if (x.done) return bytes;
+				bytes += x.value.length;
+				await sleep(3);
+			}
+			throw new Error("more reads than bytes");
+		});
+		return { read, written: await written };
+	});
+}
+
+/**
  * `count` reads issued at once on a client's datagram readable of
  * `datagramsReadableType: "bytes"`, then one datagram sent per read, each
  * only after the previous read settled: every read gets its own datagram.
@@ -4467,6 +4512,13 @@ const cases: ParityCase[] = [
 				}),
 			),
 		),
+	),
+	...(["server", "client"] as const).map(
+		(reader): ParityCase => ({
+			name: `a ${reader} that pauses after every read still gets every byte of a 1 MiB uni stream, then FIN`,
+			expected: { read: { ok: 1024 * 1024 }, written: { ok: "undefined" } },
+			run: (engine) => slowReaderGetsEverything(engine, reader, 1024 * 1024),
+		}),
 	),
 	...[false, true].map(
 		(strict): ParityCase => ({
