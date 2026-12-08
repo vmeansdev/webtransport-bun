@@ -3556,13 +3556,17 @@ const refusalCode = (result: Awaited<ReturnType<typeof streamOutcome>>) =>
  */
 async function serverIdleStreams(engine: Engine) {
 	const pair = await idlePair(engine, IDLE_CAPS, {});
+	// The client's streams stay referenced to the end: a native client stream
+	// the collector takes ends with a FIN, and the server, which reads one
+	// chunk ahead, would see it and give the stream's slot back.
+	const held: Awaited<ReturnType<typeof openWritten>>[] = [];
 	try {
-		await openWritten(pair.client, 1);
+		held.push(await openWritten(pair.client, 1));
 		const a = await acceptNext(pair.incoming);
 		await sleep(PAST_IDLE_MS);
 		const peerWroteOnly = streamsIdle(pair.session);
 		const beforeCap = idleWarnings(pair.serverLogs).length;
-		await openWritten(pair.client, 2);
+		held.push(await openWritten(pair.client, 2));
 		const b = await acceptNext(pair.incoming);
 		const atCap = idleWarnings(pair.serverLogs);
 		const justHandedOut = streamsIdle(pair.session);
@@ -3603,6 +3607,7 @@ async function serverIdleStreams(engine: Engine) {
 			warnings: { beforeCap, atCap, afterSecondCap },
 		};
 	} finally {
+		for (const stream of held) stream.writer.releaseLock();
 		await pair.close();
 	}
 }
