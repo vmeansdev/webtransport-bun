@@ -1115,6 +1115,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Every W3C facade error is named from the one `strictW3CErrors` mapping table
+  on both engines and carries its `E_*` code. A wasm stream write after a peer
+  stop-sending or after close and a wasm open over the own stream cap kept the
+  name `WebTransportError` under strict; a stream open after close was
+  `WebTransportError` on both engines; a native datagram write after close was
+  not renamed and a wasm one was `InvalidStateError` even with strict off; and
+  native `datagrams.createWritable()` on a closed transport threw a code-less
+  `DOMException` instead of `E_SESSION_CLOSED`.
+
 - Wasm stream readables are readable byte streams, as native ones and W3C
   receive streams are, so `getReader({ mode: "byob" })` works on them; it threw
   a `TypeError`. Default readers and backpressure are unchanged.

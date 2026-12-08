@@ -364,10 +364,12 @@ function streamReadable(
  */
 function streamWritable(
 	stream: WasmStream,
+	strictW3CErrors: boolean,
 	scheduler?: SendScheduler,
 	policy?: SendPolicy,
 	onBytesSent?: (bytes: number) => void,
 ): WritableStream<Uint8Array> {
+	const named = (error: unknown) => withW3CBrowserName(error, strictW3CErrors);
 	return new WritableStream<Uint8Array>({
 		write(chunk) {
 			// Taken by underlying bytes once, before any length arithmetic. No
@@ -375,7 +377,11 @@ function streamWritable(
 			// handed every byte to the engine (which snapshots before yielding).
 			const bytes = toUint8Array(chunk);
 			const run = async () => {
-				await stream.writeAll(bytes);
+				try {
+					await stream.writeAll(bytes);
+				} catch (error) {
+					throw named(error);
+				}
 				onBytesSent?.(bytes.byteLength);
 			};
 			if (scheduler && policy) {
@@ -384,7 +390,11 @@ function streamWritable(
 			return run();
 		},
 		close() {
-			stream.finish();
+			try {
+				stream.finish();
+			} catch (error) {
+				throw named(error);
+			}
 		},
 		abort(reason) {
 			const { code, error } = teardownStreamErrorCode(reason);
@@ -404,7 +414,13 @@ function toBidi(
 ): WebTransportBidirectionalStream {
 	return {
 		readable: streamReadable(stream, strictW3CErrors, live),
-		writable: streamWritable(stream, scheduler, policy, onBytesSent),
+		writable: streamWritable(
+			stream,
+			strictW3CErrors,
+			scheduler,
+			policy,
+			onBytesSent,
+		),
 	};
 }
 
@@ -936,7 +952,9 @@ export class WasmWebTransport {
 			this.session.backpressureTimeoutMs,
 			() => this.session.isClosingOrClosed,
 			this.#strictW3CErrors,
-		);
+		).catch((error: unknown) => {
+			throw this.#mapError(error);
+		});
 		return toBidi(
 			stream,
 			this.#strictW3CErrors,
@@ -957,9 +975,15 @@ export class WasmWebTransport {
 			this.session.backpressureTimeoutMs,
 			() => this.session.isClosingOrClosed,
 			this.#strictW3CErrors,
-		);
-		return streamWritable(stream, this.#sendScheduler, policy, (bytes) =>
-			this._recordSendGroupBytes(policy.groupId, bytes),
+		).catch((error: unknown) => {
+			throw this.#mapError(error);
+		});
+		return streamWritable(
+			stream,
+			this.#strictW3CErrors,
+			this.#sendScheduler,
+			policy,
+			(bytes) => this._recordSendGroupBytes(policy.groupId, bytes),
 		);
 	}
 

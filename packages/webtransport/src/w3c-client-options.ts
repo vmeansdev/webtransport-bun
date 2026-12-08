@@ -102,10 +102,13 @@ export function normalizeW3CBrowserName(code: ErrorCode): string | undefined {
 }
 
 /**
- * Re-name an existing error for strict W3C clients, preserving its stable code
- * and message. Returns the error untouched when strict mode is off, when the
- * code has no browser name, or when the name already matches — so both backends
- * reach browser-style names through this one mapper.
+ * Name an existing error as `strictW3CErrors` asks, preserving its stable
+ * code, message, source and stream code: the mapping table's browser name
+ * when strict, `WebTransportError` otherwise (an error named by a strict
+ * session reaches a non-strict facade as `WebTransportError`). Returns the
+ * error untouched when it is not a `WebTransportError`, when the code has no
+ * browser name, or when the name already matches — so both backends reach
+ * browser-style names through this one mapper.
  *
  * Deliberately NOT on the frozen `/wasm` surface, unlike its siblings
  * {@link normalizeW3CBrowserName} and {@link createW3CMappedError}: those let
@@ -117,11 +120,11 @@ export function withW3CBrowserName(
 	error: unknown,
 	strictW3CErrors?: boolean,
 ): unknown {
-	if (strictW3CErrors !== true || !(error instanceof WebTransportError)) {
-		return error;
-	}
-	const browserName = normalizeW3CBrowserName(error.code);
-	if (!browserName || error.name === browserName) return error;
+	if (!(error instanceof WebTransportError)) return error;
+	const browserName =
+		strictW3CErrors === true ? normalizeW3CBrowserName(error.code) : undefined;
+	if (error.name === (browserName ?? "WebTransportError")) return error;
+	if (strictW3CErrors === true && !browserName) return error;
 	return new WebTransportError(error.code, error.message, {
 		browserName,
 		source: error.source,

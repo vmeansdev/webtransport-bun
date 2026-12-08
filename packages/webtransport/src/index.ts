@@ -472,13 +472,9 @@ async function openStreamWithWait<T>(
 			const wait = isPeerStreamCreditRefusal(err)
 				? waitForPeerCredit
 				: waitForSlot;
-			await withDeadline(
-				wait(Math.max(1, remaining)),
-				Math.max(1, remaining),
-				{
-					timeoutMessage: `E_BACKPRESSURE_TIMEOUT: waitUntilAvailable timed out after ${timeoutMs}ms`,
-				},
-			);
+			await withDeadline(wait(Math.max(1, remaining)), Math.max(1, remaining), {
+				timeoutMessage: `E_BACKPRESSURE_TIMEOUT: waitUntilAvailable timed out after ${timeoutMs}ms`,
+			});
 		}
 	}
 }
@@ -4623,10 +4619,18 @@ export class WebTransport {
 			this.#state === "closed" ||
 			this.#state === "failed"
 		) {
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+			throw createMappedError(
+				E_SESSION_CLOSED as ErrorCode,
+				E_SESSION_CLOSED,
+				this.#strictW3CErrors,
+			);
 		}
 		const s = await this.#sessionPromise;
-		const duplex = await s.createBidirectionalStream(options);
+		const duplex = await s
+			.createBidirectionalStream(options)
+			.catch((err: unknown) => {
+				throw toWebTransportError(err, this.#strictW3CErrors);
+			});
 		return nodeDuplexToWebBidi(
 			duplex,
 			this.#sendScheduler,
@@ -4657,10 +4661,18 @@ export class WebTransport {
 			this.#state === "closed" ||
 			this.#state === "failed"
 		) {
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+			throw createMappedError(
+				E_SESSION_CLOSED as ErrorCode,
+				E_SESSION_CLOSED,
+				this.#strictW3CErrors,
+			);
 		}
 		const s = await this.#sessionPromise;
-		const writable = await s.createUnidirectionalStream(options);
+		const writable = await s
+			.createUnidirectionalStream(options)
+			.catch((err: unknown) => {
+				throw toWebTransportError(err, this.#strictW3CErrors);
+			});
 		return nodeWritableToWebWritable(
 			writable,
 			this.#sendScheduler,
@@ -4825,7 +4837,9 @@ export class WebTransport {
 			// W3C: a datagram larger than maxDatagramSize is discarded and the
 			// write resolves, so the writable stays usable for later writes.
 			if (chunk.byteLength > this._getMaxDatagramSize()) return;
-			await s.sendDatagram(chunk);
+			await s.sendDatagram(chunk).catch((err: unknown) => {
+				throw toWebTransportError(err, this.#strictW3CErrors);
+			});
 			this.#connStats.bytesSent += chunk.byteLength;
 			this.#connStats.datagramsOut += 1;
 			this._recordSendGroupBytes(policy.groupId, chunk.byteLength);
@@ -4917,9 +4931,10 @@ function createDatagramStreams(
 		}): WritableStream<Uint8Array> {
 			const state = wt._getState();
 			if (state === "closed" || state === "failed") {
-				throw new DOMException(
-					"Transport is closed or failed",
-					"InvalidStateError",
+				throw createMappedError(
+					E_SESSION_CLOSED as ErrorCode,
+					`${E_SESSION_CLOSED}: transport is closed or failed`,
+					wt._isStrictW3CErrors(),
 				);
 			}
 			return createDatagramWritable(wt, wt._resolveSendPolicy(options));

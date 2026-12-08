@@ -63,7 +63,10 @@ type Rig = {
 	 * the engine's W3C facade with `options` (`new WebTransport(session, …)` /
 	 * `new WasmWebTransport(session, …)`).
 	 */
-	wrapSession(options: Record<string, unknown>): Promise<ClientTransport>;
+	wrapSession(
+		options: Record<string, unknown>,
+		limits?: Record<string, number>,
+	): Promise<ClientTransport>;
 	close(): Promise<void>;
 };
 
@@ -179,11 +182,12 @@ async function startRig(
 				await withTimeout(wt.ready, WAIT_MS, "native client ready");
 				return { client: wt, cut: proxy.cut };
 			},
-			async wrapSession(options) {
+			async wrapSession(options, limits) {
 				const session = await withTimeout(
 					connectNative(`https://127.0.0.1:${server.address.port}`, {
 						tls: { insecureSkipVerify: true },
 						congestionControl: "throughput",
+						...(limits ? { limits } : {}),
 					}),
 					WAIT_MS,
 					"native connect",
@@ -267,10 +271,10 @@ async function startRig(
 				},
 			};
 		},
-		async wrapSession(options) {
+		async wrapSession(options, limits) {
 			const { client } = await connect(
 				(transport) => transport,
-				undefined,
+				limits,
 				(session) => new WasmWebTransport(session, options as never),
 				"throughput",
 			);
@@ -1390,6 +1394,166 @@ async function byobReads(engine: Engine, sender: Side) {
 	});
 }
 
+const W3C_NAMES: Record<string, string> = {
+	E_SESSION_CLOSED: "InvalidStateError",
+	E_STREAM_RESET: "AbortError",
+	E_STOP_SENDING: "AbortError",
+	E_LIMIT_EXCEEDED: "QuotaExceededError",
+};
+
+/**
+ * Every facade failure of one session, under `strictW3CErrors` on or off: a
+ * peer stop-sending on a bidi and a uni writable (and the writer's `closed`),
+ * a peer reset on a bidi and an incoming uni readable, the client's own uni
+ * cap, and after the server closes the session a pending read, a stream
+ * write, both stream opens, a datagram write and a `createWritable()` write.
+ */
+async function facadeErrorShapes(engine: Engine, strict: boolean) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.wrapSession(
+			{ strictW3CErrors: strict },
+			{ maxStreamsPerSessionUni: 2 },
+		);
+		const session = await rig.session();
+		const shape = async (fn: () => Promise<unknown>) => {
+			try {
+				await withTimeout(fn(), WAIT_MS, "facade failure");
+				return "no error";
+			} catch (error) {
+				const e = error as {
+					name?: unknown;
+					code?: unknown;
+					source?: unknown;
+					streamErrorCode?: unknown;
+				};
+				return {
+					name: e.name,
+					code: e.code,
+					source: e.source ?? null,
+					streamErrorCode: e.streamErrorCode ?? null,
+				};
+			}
+		};
+		const writeUntilFails = (w: WritableStreamDefaultWriter<Uint8Array>) =>
+			shape(async () => {
+				for (let i = 0; i < 100; i++) {
+					await w.write(Uint8Array.of(i));
+					await sleep(20);
+				}
+			});
+		const out: Record<string, unknown> = {};
+
+		const bidi = await client.createBidirectionalStream();
+		const bidiWriter = bidi.writable.getWriter();
+		await bidiWriter.write(Uint8Array.of(1));
+		const accepted = await readWithTimeout(
+			session.incomingBidirectionalStreams.getReader(),
+			WAIT_MS,
+			"accept bidi",
+		);
+		if (accepted.done) throw new Error("no incoming bidi stream");
+		await accepted.value.readable.cancel(5);
+		out.bidiWriteAfterPeerStop = await writeUntilFails(bidiWriter);
+		out.writerClosedAfterPeerStop = await shape(() => bidiWriter.closed);
+		await accepted.value.writable.abort(6);
+		const bidiReader = bidi.readable.getReader();
+		out.bidiReadAfterPeerReset = await shape(async () => {
+			for (;;) {
+				const r = await readWithTimeout(bidiReader, WAIT_MS, "read");
+				if (r.done) return;
+			}
+		});
+
+		const uniWriter = (await client.createUnidirectionalStream()).getWriter();
+		await uniWriter.write(Uint8Array.of(1));
+		const uni = await readWithTimeout(
+			session.incomingUnidirectionalStreams.getReader(),
+			WAIT_MS,
+			"accept uni",
+		);
+		if (uni.done) throw new Error("no incoming uni stream");
+		await uni.value.cancel(7);
+		out.uniWriteAfterPeerStop = await writeUntilFails(uniWriter);
+
+		const serverUni = (await session.createUnidirectionalStream()).getWriter();
+		await serverUni.write(Uint8Array.of(1));
+		const incomingUni = await readWithTimeout(
+			client.incomingUnidirectionalStreams.getReader(),
+			WAIT_MS,
+			"client accept uni",
+		);
+		if (incomingUni.done) throw new Error("no incoming uni stream");
+		await serverUni.abort(8);
+		const incomingReader = incomingUni.value.getReader();
+		out.incomingUniReadAfterPeerReset = await shape(async () => {
+			for (;;) {
+				const r = await readWithTimeout(incomingReader, WAIT_MS, "read");
+				if (r.done) return;
+			}
+		});
+
+		// The stopped uni stream gave its slot back: two more fill the cap.
+		await client.createUnidirectionalStream();
+		await client.createUnidirectionalStream();
+		out.uniOverOwnCap = await shape(() => client.createUnidirectionalStream());
+
+		const open = await client.createBidirectionalStream();
+		const openWriter = open.writable.getWriter();
+		await openWriter.write(Uint8Array.of(1));
+		const openReader = open.readable.getReader();
+		const pendingRead = shape(() =>
+			readWithTimeout(openReader, WAIT_MS, "read across close"),
+		);
+		session.close({ code: 2 });
+		await withTimeout(client.closed, WAIT_MS, "client closed").catch(() => {});
+		out.readAcrossClose = await pendingRead;
+		out.streamWriteAfterClose = await shape(() =>
+			openWriter.write(Uint8Array.of(1)),
+		);
+		out.createBidiAfterClose = await shape(() =>
+			client.createBidirectionalStream(),
+		);
+		out.createUniAfterClose = await shape(() =>
+			client.createUnidirectionalStream(),
+		);
+		out.datagramWriteAfterClose = await shape(() =>
+			client.datagrams.writable.getWriter().write(Uint8Array.of(1)),
+		);
+		out.createWritableWriteAfterClose = await shape(() =>
+			client.datagrams.createWritable().getWriter().write(Uint8Array.of(1)),
+		);
+		return out;
+	});
+}
+
+/** What `facadeErrorShapes` must report: one name per code, from SPEC's table. */
+function expectedFacadeErrorShapes(strict: boolean) {
+	const err = (
+		code: string,
+		source: "stream" | "session",
+		streamErrorCode: number | null = null,
+	) => ({
+		name: strict ? W3C_NAMES[code] : "WebTransportError",
+		code,
+		source,
+		streamErrorCode,
+	});
+	return {
+		bidiWriteAfterPeerStop: err("E_STOP_SENDING", "stream", 5),
+		writerClosedAfterPeerStop: err("E_STOP_SENDING", "stream", 5),
+		bidiReadAfterPeerReset: err("E_STREAM_RESET", "stream", 6),
+		uniWriteAfterPeerStop: err("E_STOP_SENDING", "stream", 7),
+		incomingUniReadAfterPeerReset: err("E_STREAM_RESET", "stream", 8),
+		uniOverOwnCap: err("E_LIMIT_EXCEEDED", "session"),
+		readAcrossClose: err("E_SESSION_CLOSED", "session"),
+		streamWriteAfterClose: err("E_SESSION_CLOSED", "session"),
+		createBidiAfterClose: err("E_SESSION_CLOSED", "session"),
+		createUniAfterClose: err("E_SESSION_CLOSED", "session"),
+		datagramWriteAfterClose: err("E_SESSION_CLOSED", "session"),
+		createWritableWriteAfterClose: err("E_SESSION_CLOSED", "session"),
+	};
+}
+
 const IDLE_STREAM_AT_SESSION_END = {
 	write: SESSION_CLOSED,
 	writeAgain: SESSION_CLOSED,
@@ -2402,6 +2566,13 @@ const cases: ParityCase[] = [
 				},
 			},
 			run: (engine) => byobReads(engine, sender),
+		}),
+	),
+	...[false, true].map(
+		(strict): ParityCase => ({
+			name: `every facade failure carries its E_* code and, with strictW3CErrors ${strict ? "on" : "off"}, the name SPEC's mapping table gives that code`,
+			expected: expectedFacadeErrorShapes(strict),
+			run: (engine) => facadeErrorShapes(engine, strict),
 		}),
 	),
 	...sessionEndCases(),
