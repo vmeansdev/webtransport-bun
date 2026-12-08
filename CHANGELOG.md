@@ -1127,6 +1127,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm stream open with `waitUntilAvailable` counts its refusal once in
+  `limitExceededCount`, as native does, instead of once per retry while it
+  waits (34 for one 1.5 s wait). The engine takes a retry through a
+  non-counting reservation (`wt_retry_open_stream`). The `streamsActive`
+  difference METRICS.md described (wasm counting refused peer streams) was
+  misattributed: neither engine counts a refused stream; native frees the slot
+  of a stream it opened and the application dropped once that object is
+  garbage-collected, wasm when the stream or session ends. The docs now say so.
+
 - SPEC states that a client's `limits.maxDatagramSize` caps what it sends
   only: a larger inbound datagram is delivered on both engines, while a server
   drops one. The old wording ("both sides enforce maxDatagramSize") read as if

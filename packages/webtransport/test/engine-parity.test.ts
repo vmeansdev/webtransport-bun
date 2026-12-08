@@ -1589,6 +1589,8 @@ type BudgetRig = {
 	counters(): { wait: number; timeout: number };
 	/** The server's datagram drop counters since the rig started. */
 	drops(): { dropped: number; tooLarge: number | undefined };
+	/** The server's `limitExceededCount`. */
+	limitExceeded(): number;
 	close(): Promise<void>;
 };
 
@@ -1647,6 +1649,7 @@ async function startBudgetRig(
 						tooLarge: m.datagramsDroppedTooLarge,
 					};
 				},
+				limitExceeded: () => server.metricsSnapshot().limitExceededCount,
 				close,
 			};
 		} catch (error) {
@@ -1707,6 +1710,7 @@ async function startBudgetRig(
 					tooLarge: m.datagramsDroppedTooLarge,
 				};
 			},
+			limitExceeded: () => server.metricsSnapshot().limitExceededCount,
 			close,
 		};
 	} catch (error) {
@@ -2289,6 +2293,47 @@ function datagramBudgetCases(): ParityCase[] {
 						counters: { waitsAtLeastOnePerSend: wait >= 5, timeout },
 					};
 				});
+			},
+		},
+		{
+			name: "a server stream open waiting for a slot counts one refusal in limitExceededCount, however long it waits",
+			expected: {
+				plain: { error: { code: "E_LIMIT_EXCEEDED" } },
+				waited: { error: { code: "E_BACKPRESSURE_TIMEOUT" } },
+				counted: { plain: 1, waited: 1 },
+			},
+			async run(engine) {
+				return withBudgetRig(
+					engine,
+					{ maxStreamsPerSessionBidi: 1, backpressureTimeoutMs: 600 },
+					async (rig) => {
+						const session = rig.session as unknown as {
+							createBidirectionalStream(options?: {
+								waitUntilAvailable?: boolean;
+							}): Promise<unknown>;
+						};
+						const held = await session.createBidirectionalStream();
+						const code = async (open: () => Promise<unknown>) => {
+							const result = await outcome(open);
+							return "error" in result
+								? { error: { code: result.error.code } }
+								: result;
+						};
+						const before = rig.limitExceeded();
+						const plain = await code(() => session.createBidirectionalStream());
+						const afterPlain = rig.limitExceeded();
+						const waited = await code(() =>
+							session.createBidirectionalStream({ waitUntilAvailable: true }),
+						);
+						const counted = {
+							plain: afterPlain - before,
+							waited: rig.limitExceeded() - afterPlain,
+						};
+						// Still referenced: a collected native stream gives its slot back.
+						expect(held).toBeDefined();
+						return { plain, waited, counted };
+					},
+				);
 			},
 		},
 		{

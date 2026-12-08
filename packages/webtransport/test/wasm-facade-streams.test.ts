@@ -176,6 +176,11 @@ function scriptedSession(
 			if (!overrides.openUni) throw new Error("openUni not scripted");
 			return overrides.openUni();
 		},
+		_retryStreamOpen(bidi: boolean) {
+			const open = bidi ? overrides.openBidi : overrides.openUni;
+			if (!open) throw new Error("open not scripted");
+			return open();
+		},
 		connectionStats() {
 			return {
 				bytesSent: 1,

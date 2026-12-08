@@ -1225,6 +1225,18 @@ export class WasmSession {
 		this.assertOpen("create a unidirectional stream");
 		return this.mgr.openStream(this, false);
 	}
+
+	/**
+	 * @internal Open again after a refused open, for a caller waiting for a
+	 * slot (`waitUntilAvailable`): the first refusal counted in
+	 * `limitExceededCount`, a retry's does not.
+	 */
+	_retryStreamOpen(bidi: boolean): WasmStream {
+		this.assertOpen(
+			bidi ? "create a bidirectional stream" : "create a unidirectional stream",
+		);
+		return this.mgr.openStream(this, bidi, true);
+	}
 	onIncomingStream(cb: (stream: WasmStream) => void): void {
 		this.incomingCb = cb;
 		for (const s of this.incomingQueue) cb(s);
@@ -2015,11 +2027,12 @@ export class WasmTransportManager {
 	}
 
 	/** @internal */
-	openStream(session: WasmSession, bidi: boolean): WasmStream {
+	openStream(session: WasmSession, bidi: boolean, retry = false): WasmStream {
 		const handle = this.endpoint.openStream(
 			session.conn,
 			session.sessionId,
 			bidi,
+			retry,
 		);
 		if (handle < 0) {
 			const detail = this.endpoint.takeLastError();

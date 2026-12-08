@@ -145,6 +145,7 @@ function sleep(ms: number): Promise<void> {
 
 async function openStreamWithWait<T>(
 	openFn: () => T,
+	retryFn: () => T,
 	options: StreamOpenOptions | undefined,
 	backpressureTimeoutMs: number,
 	isClosed: () => boolean,
@@ -162,12 +163,14 @@ async function openStreamWithWait<T>(
 
 	const started = Date.now();
 	let backoffMs = 2;
+	// Only the first refusal counts in limitExceededCount, as on native.
+	let open = openFn;
 	while (true) {
 		if (isClosed()) {
 			throw new WebTransportError(E_SESSION_CLOSED);
 		}
 		try {
-			return openFn();
+			return open();
 		} catch (err) {
 			if (!shouldRetryStreamOpen(err)) throw err;
 			const elapsed = Date.now() - started;
@@ -180,6 +183,7 @@ async function openStreamWithWait<T>(
 			const remaining = Math.max(1, backpressureTimeoutMs - elapsed);
 			await sleep(Math.min(backoffMs, remaining));
 			backoffMs = Math.min(backoffMs * 2, 50);
+			open = retryFn;
 		}
 	}
 }
@@ -950,6 +954,7 @@ export class WasmWebTransport {
 		const policy = this._resolveSendPolicy(options);
 		const stream = await openStreamWithWait(
 			() => this.#session.createBidirectionalStream(),
+			() => this.#session._retryStreamOpen(true),
 			options,
 			this.#session.backpressureTimeoutMs,
 			() => this.#session.isClosingOrClosed,
@@ -973,6 +978,7 @@ export class WasmWebTransport {
 		const policy = this._resolveSendPolicy(options);
 		const stream = await openStreamWithWait(
 			() => this.#session.createUnidirectionalStream(),
+			() => this.#session._retryStreamOpen(false),
 			options,
 			this.#session.backpressureTimeoutMs,
 			() => this.#session.isClosingOrClosed,

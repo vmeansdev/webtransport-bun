@@ -716,6 +716,18 @@ pub fn wt_open_stream(eid: u32, conn: u32, session_id: u64, bidi: bool) -> i32 {
         .unwrap_or(-1)
 }
 
+/// [`wt_open_stream`] for an open retrying while it waits for a slot
+/// (`waitUntilAvailable`): its refusal was counted on the first try.
+#[wasm_bindgen]
+pub fn wt_retry_open_stream(eid: u32, conn: u32, session_id: u64, bidi: bool) -> i32 {
+    with_endpoint_mut(eid, |endpoint| {
+        endpoint.retry_open_stream(conn, session_id, bidi)
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(-1)
+}
+
 #[wasm_bindgen]
 pub fn wt_open_session(eid: u32, conn: u32) -> f64 {
     with_endpoint_mut(eid, |endpoint| endpoint.open_wt_session(conn) as f64)

@@ -838,9 +838,33 @@ impl Governor {
         session_id: u64,
         kind: StreamKind,
     ) -> Result<Reservation, Cow<'static, str>> {
+        self.reserve_stream_counting(conn, session_id, kind, true)
+    }
+
+    /// [`reserve_stream`](Self::reserve_stream) for a local open that already
+    /// counted its refusal and is trying again while it waits for a slot: a
+    /// refusal here is not counted a second time.
+    pub fn retry_reserve_stream(
+        &self,
+        conn: u32,
+        session_id: u64,
+        kind: StreamKind,
+    ) -> Result<Reservation, Cow<'static, str>> {
+        self.reserve_stream_counting(conn, session_id, kind, false)
+    }
+
+    fn reserve_stream_counting(
+        &self,
+        conn: u32,
+        session_id: u64,
+        kind: StreamKind,
+        count_refusal: bool,
+    ) -> Result<Reservation, Cow<'static, str>> {
         let mut inner = self.inner.borrow_mut();
         if inner.streams_active_global >= inner.limits.max_streams_global {
-            inner.count_limit_exceeded();
+            if count_refusal {
+                inner.count_limit_exceeded();
+            }
             return Err("E_LIMIT_EXCEEDED: maxStreamsGlobal reached".into());
         }
         let per_session_limit = match kind {
@@ -857,7 +881,9 @@ impl Governor {
                 StreamKind::Bidi => "maxStreamsPerSessionBidi",
                 StreamKind::Uni => "maxStreamsPerSessionUni",
             };
-            inner.count_limit_exceeded();
+            if count_refusal {
+                inner.count_limit_exceeded();
+            }
             return Err(format!("E_LIMIT_EXCEEDED: {name} reached").into());
         }
         map.insert((conn, session_id), per_session + 1);
@@ -1896,6 +1922,39 @@ mod tests {
         assert_eq!(governor.snapshot(conn, None).limit_exceeded_count, 3);
         assert!(governor.inner.borrow().streams_bidi_per_session.is_empty());
         assert!(governor.inner.borrow().streams_uni_per_session.is_empty());
+    }
+
+    /// A local open waiting for a slot (`waitUntilAvailable`) counts one
+    /// refusal, as native does, not one per retry while it waits.
+    #[test]
+    fn a_retried_stream_reservation_does_not_count_its_refusal_again() {
+        let governor = Governor::new(WasmLimits {
+            max_streams_per_session_bidi: 1,
+            ..WasmLimits::default()
+        })
+        .unwrap();
+        let (conn, session) = (7, 0);
+        let held = governor
+            .reserve_stream(conn, session, StreamKind::Bidi)
+            .unwrap();
+        assert!(governor
+            .reserve_stream(conn, session, StreamKind::Bidi)
+            .is_err());
+        for _ in 0..30 {
+            assert_eq!(
+                governor
+                    .retry_reserve_stream(conn, session, StreamKind::Bidi)
+                    .err()
+                    .as_deref(),
+                Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
+            );
+        }
+        assert_eq!(governor.snapshot(conn, None).limit_exceeded_count, 1);
+        drop(held);
+        let retried = governor
+            .retry_reserve_stream(conn, session, StreamKind::Bidi)
+            .expect("a freed slot is taken by the retry");
+        drop(retried);
     }
 
     #[test]

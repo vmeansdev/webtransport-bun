@@ -115,6 +115,7 @@ export interface WasmModule {
     wt_send_datagram(eid: number, conn: number, sessionId: bigint | number, data: Uint8Array): boolean;
     wt_max_datagram_size(eid: number, conn: number, sessionId: bigint | number): number;
     wt_open_stream(eid: number, conn: number, sessionId: bigint | number, bidi: boolean): number;
+    wt_retry_open_stream(eid: number, conn: number, sessionId: bigint | number, bidi: boolean): number;
     wt_open_session(eid: number, conn: number): number;
     wt_close_session(eid: number, conn: number, sessionId: bigint | number, code: number, reason: string): boolean;
     wt_drain_session(eid: number, conn: number, sessionId: bigint | number): boolean;
@@ -267,7 +268,7 @@ export declare class WasmEndpoint {
     sendDatagram(conn: number, sessionId: bigint, data: Uint8Array): boolean;
     maxDatagramSize(conn: number, sessionId: bigint): number;
     takeDatagramSendError(): string;
-    openStream(conn: number, sessionId: bigint, bidi: boolean): number;
+    openStream(conn: number, sessionId: bigint, bidi: boolean, retry?: boolean): number;
     openSession(conn: number): bigint | null;
     closeSession(conn: number, sessionId: bigint, code: number, reason: string): boolean;
     drainSession(conn: number, sessionId: bigint): boolean;

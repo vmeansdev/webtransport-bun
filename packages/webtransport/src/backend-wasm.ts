@@ -156,6 +156,13 @@ export interface WasmModule {
 		sessionId: bigint | number,
 		bidi: boolean,
 	): number;
+	/** `wt_open_stream` retried while waiting for a slot; counts no refusal. */
+	wt_retry_open_stream(
+		eid: number,
+		conn: number,
+		sessionId: bigint | number,
+		bidi: boolean,
+	): number;
 	wt_open_session(eid: number, conn: number): number;
 	wt_close_session(
 		eid: number,
@@ -925,10 +932,20 @@ export class WasmEndpoint {
 		return error;
 	}
 
-	/** Open a WebTransport stream; returns its handle or -1. */
-	openStream(conn: number, sessionId: bigint, bidi: boolean): number {
+	/**
+	 * Open a WebTransport stream; returns its handle or -1. `retry` marks an
+	 * open waiting for a slot whose refusal was already counted.
+	 */
+	openStream(
+		conn: number,
+		sessionId: bigint,
+		bidi: boolean,
+		retry = false,
+	): number {
 		if (this.closed) return -1;
-		const s = this.wasm.wt_open_stream(this.eid, conn, sessionId, bidi);
+		const s = (
+			retry ? this.wasm.wt_retry_open_stream : this.wasm.wt_open_stream
+		)(this.eid, conn, sessionId, bidi);
 		this.pump();
 		return s;
 	}
