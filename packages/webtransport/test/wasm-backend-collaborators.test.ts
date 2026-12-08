@@ -1,7 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import { ManagerLogger } from "../src/backend/manager-logger.js";
+import {
+	closeManagerResources,
+	hydrateManagerTickets,
+	readManagerTlsSnapshot,
+	updateManagerTls,
+} from "../src/backend/manager-tls.js";
+import type { WasmNormalizedEndpointOptions } from "../src/backend/options-defaults.js";
 import { sessionConnectionStats } from "../src/backend/session-stats.js";
+import type { WasmEndpoint } from "../src/backend-wasm.js";
 import type { ConnStatsSnapshot } from "../src/wasm/endpoint-helpers.js";
+import {
+	clientConstructionError,
+	isConstructorOptions,
+	MemoryTicketStoreHost,
+	parseDest,
+} from "../src/wasm/endpoint-types.js";
 
 const ZERO_STATS = {
 	bytesSent: 0,
@@ -97,5 +111,203 @@ describe("ManagerLogger", () => {
 		logger.set(null, false);
 		logger.emit("b", {});
 		expect(events).toEqual([{ type: "a" }]);
+	});
+});
+
+/** A stand-in endpoint carrying only the methods a helper reaches for. */
+function fakeEndpoint(methods: Record<string, unknown>): WasmEndpoint {
+	return methods as unknown as WasmEndpoint;
+}
+
+function logSink() {
+	const logged: { type: string; fields?: Record<string, unknown> }[] = [];
+	return {
+		logged,
+		emit: (type: string, fields?: Record<string, unknown>) => {
+			logged.push({ type, fields });
+		},
+	};
+}
+
+describe("wasm manager TLS helpers", () => {
+	test("a TLS update on a build without wt_update_tls is refused with E_UNSUPPORTED_ARGUMENT", async () => {
+		const log = logSink();
+		const error = await updateManagerTls(fakeEndpoint({}), {}, log.emit).catch(
+			(e: unknown) => e,
+		);
+		expect((error as { code?: string }).code).toBe("E_UNSUPPORTED_ARGUMENT");
+		expect(log.logged).toEqual([]);
+	});
+
+	test("a refused TLS update throws the refusal's own code and logs it; one without a code is E_TLS", async () => {
+		for (const [refusal, code] of [
+			["E_LIMIT_EXCEEDED: too many SNI entries", "E_LIMIT_EXCEEDED"],
+			["bad key", "E_TLS"],
+		] as const) {
+			const log = logSink();
+			const endpoint = fakeEndpoint({
+				updateTls: () => JSON.stringify({ error: refusal }),
+			});
+			const error = await updateManagerTls(endpoint, {}, log.emit).catch(
+				(e: unknown) => e,
+			);
+			expect((error as { code?: string }).code).toBe(code);
+			expect(log.logged).toEqual([
+				{ type: "tls_update_failed", fields: { error: refusal } },
+			]);
+		}
+	});
+
+	test("a TLS snapshot falls back to the reject-unknown default when the build has none or it is not JSON", () => {
+		const fallback = {
+			unknownSniPolicy: "reject" as const,
+			defaultCertPresent: true,
+			sniServerNames: [],
+		};
+		expect(readManagerTlsSnapshot(fakeEndpoint({}))).toEqual(fallback);
+		expect(
+			readManagerTlsSnapshot(fakeEndpoint({ tlsSnapshot: () => "{" })),
+		).toEqual(fallback);
+		expect(
+			readManagerTlsSnapshot(
+				fakeEndpoint({
+					tlsSnapshot: () =>
+						JSON.stringify({
+							unknownSniPolicy: "default",
+							defaultCertPresent: false,
+							sniServerNames: ["a.test"],
+						}),
+				}),
+			),
+		).toEqual({
+			unknownSniPolicy: "default",
+			defaultCertPresent: false,
+			sniServerNames: ["a.test"],
+		});
+	});
+
+	test("a ticket store whose take rejects leaves the connect without a ticket and reports the error", async () => {
+		const log = logSink();
+		const reported: unknown[] = [];
+		const failure = new Error("store down");
+		const imported = await hydrateManagerTickets({
+			endpoint: fakeEndpoint({
+				importClientTicket: () => {
+					throw new Error("must not import");
+				},
+			}),
+			ticketStore: {
+				get: async () => null,
+				put: async () => {},
+				take: async () => {
+					throw failure;
+				},
+			},
+			options: {
+				enable0Rtt: true,
+				limits: { handshakeTimeoutMs: 1000 },
+			} as WasmNormalizedEndpointOptions,
+			authority: "localhost:443",
+			emitLog: log.emit,
+			reportResourceError: (e) => reported.push(e),
+		});
+		expect(imported).toBe(false);
+		expect(log.logged).toEqual([
+			{ type: "ticket_hydrate_failed", fields: { authority: "localhost:443" } },
+		]);
+		expect(reported).toEqual([failure]);
+	});
+
+	test("endpoint teardown runs every step even when a step and the error reporter both throw", () => {
+		const steps: string[] = [];
+		const boom = () => {
+			throw new Error("boom");
+		};
+		closeManagerResources({
+			endpoint: fakeEndpoint({
+				beginClose: () => {
+					steps.push("beginClose");
+					boom();
+				},
+				finishClose: () => steps.push("finishClose"),
+			}),
+			sessions: new Map([["s", { _markClosed: () => steps.push("session") }]]),
+			streams: new Map([[1, { _dropRetained: () => steps.push("stream") }]]),
+			streamSessionIds: new Map([[1, "s"]]),
+			failedPendingOpens: new Map([["p", "E_SESSION_CLOSED"]]),
+			hostReservations: new Set([
+				{
+					release: () => {
+						steps.push("reservation");
+						return boom();
+					},
+				},
+			]),
+			rejectDatagramWaiters: () => steps.push("datagrams"),
+			closeListeners: new Set([() => steps.push("listener")]),
+			takeOwnedTransport: () => ({ close: () => steps.push("transport") }),
+			captureSnapshot: () => steps.push("snapshot"),
+			reportError: () => {
+				steps.push("reported");
+				boom();
+			},
+		});
+		expect(steps).toEqual([
+			"beginClose",
+			"reported",
+			"session",
+			"datagrams",
+			"stream",
+			"reservation",
+			"reported",
+			"snapshot",
+			"finishClose",
+			"transport",
+			"listener",
+		]);
+	});
+});
+
+describe("wasm endpoint types", () => {
+	test("a memory ticket store's get copies without consuming; take consumes once", async () => {
+		const store = new MemoryTicketStoreHost();
+		const ticket = Uint8Array.of(1, 2, 3);
+		await store.put("k", ticket);
+		ticket[0] = 9;
+		const got = await store.get("k");
+		expect(got).toEqual(Uint8Array.of(1, 2, 3));
+		(got as Uint8Array)[1] = 9;
+		expect(await store.get("k")).toEqual(Uint8Array.of(1, 2, 3));
+		expect(await store.take("k")).toEqual(Uint8Array.of(1, 2, 3));
+		expect(await store.take("k")).toBeNull();
+		expect(await store.get("k")).toBeNull();
+	});
+
+	test("parseDest splits on the last colon and unbrackets an IPv6 host", () => {
+		expect(parseDest("127.0.0.1:443")).toEqual({
+			address: "127.0.0.1",
+			port: 443,
+		});
+		expect(parseDest("[::1]:4433")).toEqual({ address: "::1", port: 4433 });
+	});
+
+	test("a client construction failure keeps a coded message and prefixes E_INTERNAL otherwise", () => {
+		const tls = clientConstructionError("E_TLS: no usable CA certificate");
+		expect([tls.code, tls.message]).toEqual([
+			"E_TLS",
+			"E_TLS: no usable CA certificate",
+		]);
+		const other = clientConstructionError(undefined);
+		expect([other.code, other.message]).toEqual([
+			"E_INTERNAL",
+			"E_INTERNAL: unknown error",
+		]);
+	});
+
+	test("constructor options are told apart from session event callbacks", () => {
+		expect(isConstructorOptions({ limits: {}, rateLimits: {} } as never)).toBe(
+			true,
+		);
+		expect(isConstructorOptions({ onConnected: () => {} })).toBe(false);
 	});
 });
