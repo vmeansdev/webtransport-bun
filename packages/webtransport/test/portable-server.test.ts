@@ -464,6 +464,43 @@ describe("portable createServer", () => {
 		}
 	});
 
+	for (const backend of ["native", "wasm"] as const) {
+		test.skipIf(backend === "wasm" && !wasmAvailable)(
+			`refuses allowSelfSigned together with a PEM pair on the ${backend} backend`,
+			async () => {
+				const relay = new InMemoryRelay();
+				for (const pem of [nativeTls, { certPem: cert.certPem }]) {
+					const err = await createServer({
+						backend,
+						host: "127.0.0.1",
+						port: backend === "wasm" ? 4490 : 0,
+						tls: { ...pem, allowSelfSigned: true },
+						...(backend === "wasm"
+							? {
+									wasmModule: wasm,
+									wasmBind: async () =>
+										relay.endpoint({ address: "127.0.0.1", port: 4490 }),
+								}
+							: {}),
+						onSession: () => {},
+					}).then(
+						(server) => {
+							void server.close();
+							return null;
+						},
+						(e: unknown) => e,
+					);
+					expect(err).toBeInstanceOf(WebTransportError);
+					expect(err).toMatchObject({
+						code: "E_INVALID_ARGUMENT",
+						message:
+							"E_INVALID_ARGUMENT: portable createServer: tls.allowSelfSigned cannot be combined with tls.certPem/tls.keyPem",
+					});
+				}
+			},
+		);
+	}
+
 	test("rejects wasm-only allowSelfSigned on the native backend", async () => {
 		const err = await createServer({
 			backend: "native",

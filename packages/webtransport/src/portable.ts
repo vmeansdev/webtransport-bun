@@ -293,6 +293,17 @@ export async function createServer(
 		opts.wasmOptions?.strictW3CErrors,
 		"wasmOptions.strictW3CErrors",
 	);
+	// Generating a certificate and supplying one are opposite requests; neither
+	// backend picks one silently.
+	if (
+		opts.tls?.allowSelfSigned === true &&
+		(hasPemText(opts.tls.certPem) || hasPemText(opts.tls.keyPem))
+	) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT,
+			"E_INVALID_ARGUMENT: portable createServer: tls.allowSelfSigned cannot be combined with tls.certPem/tls.keyPem",
+		);
+	}
 	if (
 		opts.backend !== undefined &&
 		opts.backend !== "native" &&
@@ -312,6 +323,13 @@ export async function createServer(
 	// Dynamic so the native adapter's `node:stream` import never reaches an IWA.
 	const { createNativePortableServer } = await import("./portable-native.js");
 	return createNativePortableServer(resolved);
+}
+
+function hasPemText(value: string | Uint8Array | undefined): boolean {
+	if (value == null) return false;
+	return typeof value === "string"
+		? value.trim().length > 0
+		: value.byteLength > 0;
 }
 
 async function createWasmPortableServer(

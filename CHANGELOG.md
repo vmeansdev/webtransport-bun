@@ -1118,6 +1118,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `/portable` `createServer` refuses `tls.allowSelfSigned: true` beside
+  `tls.certPem`/`tls.keyPem` with `E_INVALID_ARGUMENT` on both backends. Native
+  accepted it and ignored the flag, though `docs/PARITY_MATRIX.md` said it was
+  refused, and wasm served the PEM pair.
+
 - `validateWasmWebTransportOptions(options)` applies the rule
   `new WasmWebTransport(session, options)` applies and takes
   `WasmWebTransportOptions`: it refuses a connect-time option

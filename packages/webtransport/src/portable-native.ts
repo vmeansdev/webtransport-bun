@@ -86,7 +86,8 @@ export async function createNativePortableServer(
 			"E_INVALID_ARGUMENT: portable createServer: tls.certPem and tls.keyPem must both be set or both omitted",
 		);
 	}
-	if (opts.tls.allowSelfSigned && !hasPem) {
+	// `createServer` already refused allowSelfSigned beside a PEM pair.
+	if (opts.tls.allowSelfSigned) {
 		throw new WebTransportError(
 			E_UNSUPPORTED_ARGUMENT,
 			"E_UNSUPPORTED_ARGUMENT: portable createServer: tls.allowSelfSigned is wasm-only — supply tls.certPem/keyPem on the native backend",
