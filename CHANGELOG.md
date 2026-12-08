@@ -1122,6 +1122,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `createWasmServer` refuses a positional `onSession` that is not a function
+  with `E_INVALID_ARGUMENT: onSession must be a function` (`5` was accepted
+  and failed on the first session), and every wasm endpoint refuses an
+  `addr`/`peerAddr` that is not a socket address with `E_INVALID_ARGUMENT`
+  instead of a plain `Error` ("wt_new_endpoint failed: invalid addr or
+  peerAddr").
+
 - `serveOverUdp` applies `createServer`'s port and host rule to `localPort` and
   `localAddress`: an integer in `0..65535` and an IP literal, anything else
   `E_INVALID_ARGUMENT` before it binds. It accepted `localPort: "0"` and

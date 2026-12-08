@@ -2951,6 +2951,7 @@ export function createWasmServer(
 	peerAddr = "127.0.0.1:0",
 	opts: WasmEndpointOptions = {},
 ): WasmTransportManager {
+	assertFunctionOption(onSession, "onSession", true);
 	assertOptionsContainer(opts);
 	assertNoServerTicketStore(opts);
 	const normalized = normalizeWasmEndpointOptions(opts);

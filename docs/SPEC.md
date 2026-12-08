@@ -108,10 +108,14 @@ below); the native-only `handshakesBurstPerPrefix` is unknown there. On
 Server callbacks are checked the same way: `onSession` must be a function and
 `log`, when given, a function, or the server throws `E_INVALID_ARGUMENT:
 <path> must be a function` before it binds. This covers the root
-`createServer`, the wasm `createServer` / `createIwaServer` and
-`serveOverUdp` (`onSession`), every wasm entry point that takes the endpoint
-options (`log`), and `/portable` `createServer` on both backends. Until 1.0.0
-`onSession: 5` failed on the first session and `log: 5` on the first event.
+`createServer`, the wasm `createServer` / `createIwaServer`,
+`serveOverUdp` and `createWasmServer` (its positional `onSession`), every wasm
+entry point that takes the endpoint options (`log`), and `/portable`
+`createServer` on both backends. Until 1.0.0 `onSession: 5` failed on the
+first session and `log: 5` on the first event. A `createWasmServer`,
+`connectWasm` or other wasm endpoint `addr`/`peerAddr` that is not a socket
+address (`"127.0.0.1:4433"`, `"[::1]:4433"`) throws `E_INVALID_ARGUMENT`
+naming both (until 1.0.0 a plain `Error`, "wt_new_endpoint failed").
 Stream-sink options (`openReadSink`) refuse unknown keys, `framing` included,
 with their own code: `E_SINK_BAD_OPTIONS: unknown option "<path>"`.
 

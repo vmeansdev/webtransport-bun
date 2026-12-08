@@ -471,3 +471,33 @@ describe("stream error codes", () => {
 		expect(error?.code).toBe(E_INVALID_ARGUMENT);
 	});
 });
+
+describe("createWasmServer positional arguments", () => {
+	test("a non-function onSession is E_INVALID_ARGUMENT", async () => {
+		for (const onSession of [5, "f", null, {}]) {
+			const error = await invalid(() =>
+				createWasmServer(noWasm, relay.a, loose(onSession)),
+			);
+			expect(error.message).toBe(
+				"E_INVALID_ARGUMENT: onSession must be a function",
+			);
+		}
+	});
+
+	test("an addr or peerAddr that is not a socket address is E_INVALID_ARGUMENT", async () => {
+		const { loadWasmModule } = await import("./helpers/wasm-availability.js");
+		const wasm = await loadWasmModule();
+		for (const [addr, peerAddr] of [
+			["localhost:443", "127.0.0.1:0"],
+			["0.0.0.0:443", "nope"],
+			["0.0.0.0", "127.0.0.1:0"],
+		]) {
+			const error = await invalid(() =>
+				createWasmServer(wasm, relay.a, () => {}, addr, peerAddr),
+			);
+			expect(error.message).toBe(
+				`E_INVALID_ARGUMENT: addr and peerAddr must be socket addresses such as "127.0.0.1:4433" or "[::1]:4433", got "${addr}" and "${peerAddr}"`,
+			);
+		}
+	});
+});
