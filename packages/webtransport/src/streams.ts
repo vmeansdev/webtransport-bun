@@ -320,9 +320,10 @@ export class BidiStream
 		if (this.#directRead || !this.#nativeHandle || this.#destroyed) return null;
 		this.#directRead = true;
 		return {
-			current: () => (this.#destroyed ? null : this.#nativeHandle),
+			current: () =>
+				this.#destroyed || this.#sessionEnded ? null : this.#nativeHandle,
 			releasedError: () =>
-				this.#sessionEnded ? sessionClosedError() : undefined,
+				this.#sessionEnded ? mapping.toError(sessionClosedError()) : undefined,
 			onRead: () => {
 				this.#directReadStarted = true;
 			},
@@ -505,30 +506,21 @@ export class BidiStream
 	}
 
 	/**
-	 * The session ended: release the native handle. A direct web readable
-	 * then errors with E_SESSION_CLOSED; a Node reader gets it on its next
-	 * read, or now when bytes are already buffered for it, so none of them
-	 * is delivered after the session ended.
+	 * The session ended: stop using the native handle. A direct web readable
+	 * errors with E_SESSION_CLOSED; a Node reader gets it on its next read,
+	 * or now when bytes are already buffered for it, so none of them is
+	 * delivered after the session ended. Nothing goes on the wire: the
+	 * session's close ends the stream there, and a FIN or reset sent now
+	 * could reach the peer ahead of it. The handle is released with the
+	 * stream, without STOP_SENDING or RESET_STREAM.
 	 */
 	[WT_SESSION_END](): void {
 		if (this.#sessionEnded) return;
 		if (this.#readableEnded && this.#writableFinished) return;
 		this.#sessionEnded = true;
-		if (this.#destroyed) return;
-		if (this.#directRead || this.#readableEnded) {
-			this.destroy();
-			return;
-		}
-		if (this.readableLength > 0) {
+		this.#nativeTerminationRequested = true;
+		if (!this.#destroyed && !this.#directRead && this.readableLength > 0) {
 			this.destroy(sessionClosedError());
-			return;
-		}
-		const handle = this.#nativeHandle;
-		this.#nativeHandle = null;
-		try {
-			handle?.dispose?.();
-		} catch {
-			// Session teardown may already have closed the native stream.
 		}
 	}
 
@@ -698,7 +690,7 @@ export class SendStream
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
-			if (error) {
+			if (error && !this.#sessionEnded) {
 				try {
 					nativeHandle?.reset?.(
 						this.#sendError ? sendResetCode(this.#sendError) : 0,
@@ -724,17 +716,10 @@ export class SendStream
 		return this.#sessionEnded ? sessionClosedError() : this.#sendError;
 	}
 
-	/** The session ended: release the native handle; the next write or end fails. */
+	/** The session ended: the next write or end fails (see BidiStream's). */
 	[WT_SESSION_END](): void {
 		if (this.#sessionEnded || this.writableFinished) return;
 		this.#sessionEnded = true;
-		const handle = this.#nativeHandle;
-		this.#nativeHandle = null;
-		try {
-			handle?.dispose?.();
-		} catch {
-			// Session teardown may already have closed the native stream.
-		}
 	}
 
 	[WT_RESET](code?: number): void {
@@ -805,9 +790,10 @@ export class RecvStream
 		if (this.#directRead || !this.#nativeHandle || this.#destroyed) return null;
 		this.#directRead = true;
 		return {
-			current: () => (this.#destroyed ? null : this.#nativeHandle),
+			current: () =>
+				this.#destroyed || this.#sessionEnded ? null : this.#nativeHandle,
 			releasedError: () =>
-				this.#sessionEnded ? sessionClosedError() : undefined,
+				this.#sessionEnded ? mapping.toError(sessionClosedError()) : undefined,
 			onRead: () => {
 				this.#directReadStarted = true;
 			},
@@ -874,16 +860,8 @@ export class RecvStream
 	[WT_SESSION_END](): void {
 		if (this.#sessionEnded || this.#destroyed || this.readableEnded) return;
 		this.#sessionEnded = true;
-		if (this.#directRead || this.readableLength > 0) {
-			this.destroy(this.#directRead ? undefined : sessionClosedError());
-			return;
-		}
-		const handle = this.#nativeHandle;
-		this.#nativeHandle = null;
-		try {
-			handle?.dispose?.();
-		} catch {
-			// Session teardown may already have closed the native stream.
+		if (!this.#directRead && this.readableLength > 0) {
+			this.destroy(sessionClosedError());
 		}
 	}
 
@@ -894,7 +872,7 @@ export class RecvStream
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
-			if (error) {
+			if (error && !this.#sessionEnded) {
 				try {
 					nativeHandle?.stopSending?.(0);
 				} catch (err) {
