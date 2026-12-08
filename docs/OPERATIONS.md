@@ -52,11 +52,12 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   index outbound CONNECT/status; expect extra encoder/decoder-stream traffic.
 - **CONNECT admission (wasm)**: concurrent unlatched + active WT sessions are
   capped by `wtMaxSessions` / peer `SETTINGS_WT_MAX_SESSIONS`; over-cap
-  CONNECTs get early RESET (no MiB HEADERS buffering). Handshake /
-  stream-open **rate-limit buckets are not charged** at CONNECT classify —
-  those buckets still gate UDP handshakes and WT stream opens only. Size
-  `wtMaxSessions` for CONNECT storm resistance; do not assume handshake
-  rate limits alone throttle Extended CONNECT floods.
+  CONNECTs get early RESET (no MiB HEADERS buffering). The handshake
+  rate-limit bucket is charged once per connection, at its first CONNECT
+  (answered 429 when over, as native); further CONNECTs on the same
+  connection are not charged, and the stream-open bucket gates WT stream
+  opens only. Size `wtMaxSessions` for CONNECT storm resistance; do not
+  assume handshake rate limits alone throttle Extended CONNECT floods.
 
 - **Session flow control (wasm)**: with `wtMaxSessions > 1` (the default is
   2) the engine grants each session stream and data credit with
@@ -224,6 +225,17 @@ server clearing a handshake in ~10 ms sustains hundreds of establishments per
 second under a cap of 200, while a single synchronized wave deeper than the
 cap sees its overflow refused in the first instant, however idle the server
 was a moment earlier.
+
+Over the per-IP handshake rate (`rateLimits.handshakesPerSec` /
+`handshakesBurst`), the server completes the QUIC handshake and answers the
+CONNECT with HTTP 429; `connect()` rejects with `E_RATE_LIMITED`, counted in
+`rateLimitedCount`, on both engines and against either server (until 1.0.0 the
+wasm server refused such a connection at the QUIC level and its clients saw
+`E_LIMIT_EXCEEDED`; a wasm client also read a 429 as `E_SESSION_CLOSED`). A
+connection carrying several wasm sessions (`wtMaxSessions` > 1) is charged one
+handshake. A native client reports any non-2xx CONNECT answer as
+`E_RATE_LIMITED`; a wasm client reports 429 so and any other status as
+`E_SESSION_CLOSED`.
 
 A third limit looks like a rate but caps concurrency:
 `rateLimits.handshakesBurst` (default 40) is also the most sessions one client

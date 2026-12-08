@@ -181,10 +181,6 @@ struct Session {
     /// True when we (client) opened the primary CONNECT stream ourselves.
     connect_self_opened: bool,
     established: bool,
-    /// Server: the QUIC handshake was admitted while `maxSessions` was full.
-    /// The connection holds only its handshake reservation and is closed with
-    /// 3992 when its CONNECT arrives, as native refuses an over-cap session.
-    over_session_limit: bool,
     /// Set once the *primary* WT session has been closed (graceful CONNECT-stream
     /// end), so Closed is emitted exactly once for the connection teardown path.
     connect_closed: bool,
@@ -862,6 +858,21 @@ fn classify_connect_status(status: Option<u16>) -> ConnectStatusKind {
     }
 }
 
+/// Why a CONNECT that was answered with a failure status failed. A 429 is a
+/// server's handshake rate limit (native and wasm servers both send it), which
+/// a native client reports as `E_RATE_LIMITED` too.
+fn connect_rejected_detail(status: Option<u16>) -> String {
+    match status {
+        Some(429) => {
+            "E_RATE_LIMITED: server rejected WebTransport session request (status 429)".to_string()
+        }
+        Some(status) => {
+            format!("E_SESSION_CLOSED: WebTransport CONNECT rejected with status {status}")
+        }
+        None => "E_SESSION_CLOSED: WebTransport CONNECT response had no valid status".to_string(),
+    }
+}
+
 fn headers_are_webtransport_connect(headers: &[h3::HeaderField]) -> bool {
     headers
         .iter()
@@ -1520,7 +1531,7 @@ impl WtEndpoint {
             return -1;
         };
         let now = Instant::now();
-        let (handshake, session_reservation) = match self.admit_new_connection(now, None) {
+        let (handshake, session_reservation) = match self.admit_new_connection() {
             Ok(pair) => pair,
             Err(err) => {
                 self.set_last_error(err);
@@ -2054,8 +2065,7 @@ impl WtEndpoint {
             match ev {
                 DatagramEvent::NewConnection(incoming) => {
                     let mut accept_buf = Vec::new();
-                    let source_for_admit = self.is_server.then_some(source);
-                    let handshake = match self.admit_handshake(now, source_for_admit) {
+                    let handshake = match self.admit_handshake() {
                         Ok(handshake) => handshake,
                         Err(err) => {
                             self.set_last_error(err);
@@ -2064,9 +2074,8 @@ impl WtEndpoint {
                             return;
                         }
                     };
-                    // Over maxSessions the handshake still completes and the
-                    // session is refused at its CONNECT (parse_server_connect).
-                    let session = self.governor.reserve_session(0).ok();
+                    // The session slot is taken at the CONNECT, as native
+                    // counts it (parse_server_connect).
                     match self.inner.accept(incoming, now, &mut accept_buf, None) {
                         Ok((handle, conn)) => {
                             let id = match self.register(handle) {
@@ -2091,7 +2100,6 @@ impl WtEndpoint {
                             wt_session.connect_deadline = Some(
                                 now + std::time::Duration::from_millis(self.handshake_timeout_ms),
                             );
-                            wt_session.over_session_limit = session.is_none();
                             self.sessions.insert(handle, wt_session);
                             if self.is_server {
                                 if let Err(err) =
@@ -2103,9 +2111,6 @@ impl WtEndpoint {
                                 }
                             }
                             self.handshake_reservations.insert(handle, handshake);
-                            if let Some(session) = session {
-                                self.session_reservations.insert(handle, session);
-                            }
                             affected = Some(handle);
                         }
                         Err(err) => {
@@ -2449,29 +2454,17 @@ impl WtEndpoint {
         self.cleanup_connection(h, now);
     }
 
-    /// Admission checks for a brand-new inbound QUIC connection (server) or the
-    /// local connect path's mirrored budgets.
-    fn admit_new_connection(
-        &mut self,
-        now: Instant,
-        source: Option<SocketAddr>,
-    ) -> Result<(Reservation, Reservation), String> {
-        let handshake = self.admit_handshake(now, source)?;
+    /// The local connect path's mirrored budgets.
+    fn admit_new_connection(&mut self) -> Result<(Reservation, Reservation), String> {
+        let handshake = self.admit_handshake()?;
         let session = self.governor.reserve_session(0)?;
         Ok((handshake, session))
     }
 
-    /// The handshake rate limit and `maxHandshakesInFlight`: a refusal here is
-    /// a QUIC CONNECTION_REFUSED, before any TLS work.
-    fn admit_handshake(
-        &mut self,
-        now: Instant,
-        source: Option<SocketAddr>,
-    ) -> Result<Reservation, String> {
-        if let Some(source) = source {
-            self.rate_limiter
-                .check(now, source, RateLimitDimension::Handshake)?;
-        }
+    /// `maxHandshakesInFlight`: a refusal here is a QUIC CONNECTION_REFUSED,
+    /// before any TLS work, as on native. The handshake rate is checked at the
+    /// CONNECT instead (see `parse_server_connect`).
+    fn admit_handshake(&mut self) -> Result<Reservation, String> {
         Ok(self.governor.reserve_handshake()?)
     }
 
@@ -4273,15 +4266,55 @@ impl WtEndpoint {
                         continue;
                     }
 
-                    if self.sessions.get(&h).is_some_and(|s| s.over_session_limit) {
-                        self.set_last_error("E_LIMIT_EXCEEDED: maxSessions reached");
-                        self.close_conn_local(
-                            h,
-                            LIMIT_EXCEEDED_CLOSE_CODE,
-                            b"E_LIMIT_EXCEEDED",
-                            "E_LIMIT_EXCEEDED: maxSessions reached".into(),
-                        );
-                        return;
+                    // Over the per-IP handshake rate: answer 429, as native
+                    // does after the QUIC handshake; clients report
+                    // E_RATE_LIMITED. The client closes the connection. One
+                    // handshake per connection: a further session on it
+                    // (wtMaxSessions > 1) costs no handshake.
+                    let first_connect = self.sessions.get(&h).is_some_and(|s| !s.established);
+                    let admitted = if first_connect {
+                        self.rate_limiter.check_connection(
+                            self.last_now,
+                            id,
+                            RateLimitDimension::Handshake,
+                        )
+                    } else {
+                        Ok(())
+                    };
+                    match admitted {
+                        Ok(()) => {}
+                        Err(err) if err.starts_with("E_RATE_LIMITED") => {
+                            self.set_last_error(err);
+                            let resp = self.encode_status_for_session(h, "429");
+                            self.write_encoded_headers(h, stream_id, resp);
+                            self.finish_protocol(h, stream_id);
+                            continue;
+                        }
+                        Err(err) => {
+                            self.close_conn_local(h, 0, b"rate limiter unavailable", err);
+                            return;
+                        }
+                    }
+
+                    // Over maxSessions: close with 3992 at the CONNECT,
+                    // without answering it, as native refuses an over-cap
+                    // session. The connection's sessions share one slot.
+                    if !self.session_reservations.contains_key(&h) {
+                        match self.governor.reserve_session(id) {
+                            Ok(session) => {
+                                self.session_reservations.insert(h, session);
+                            }
+                            Err(err) => {
+                                self.set_last_error(err.to_string());
+                                self.close_conn_local(
+                                    h,
+                                    LIMIT_EXCEEDED_CLOSE_CODE,
+                                    b"E_LIMIT_EXCEEDED",
+                                    "E_LIMIT_EXCEEDED: maxSessions reached".into(),
+                                );
+                                return;
+                            }
+                        }
                     }
 
                     let active = self
@@ -4459,12 +4492,7 @@ impl WtEndpoint {
                 // helper (exactly one Closed, QUIC torn down, FIN then a no-op).
                 ConnectStatusKind::Failure => {
                     if !established {
-                        let detail = match status {
-                            Some(status) => format!(
-                                "E_SESSION_CLOSED: WebTransport CONNECT rejected with status {status}"
-                            ),
-                            None => "E_SESSION_CLOSED: WebTransport CONNECT response had no valid status".to_string(),
-                        };
+                        let detail = connect_rejected_detail(status);
                         self.fail_session_before_establish(h, detail);
                         return;
                     }
@@ -4639,15 +4667,7 @@ impl WtEndpoint {
                         let _ = conn.send_stream(stream_id).reset(VarInt::from_u32(0));
                         let _ = conn.recv_stream(stream_id).stop(VarInt::from_u32(0));
                     }
-                    let detail = match status {
-                        Some(status) => format!(
-                            "E_SESSION_CLOSED: WebTransport CONNECT rejected with status {status}"
-                        ),
-                        None => {
-                            "E_SESSION_CLOSED: WebTransport CONNECT response had no valid status"
-                                .to_string()
-                        }
-                    };
+                    let detail = connect_rejected_detail(status);
                     self.push_session_closed(
                         conn_id,
                         u64::from(stream_id),

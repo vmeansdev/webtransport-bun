@@ -1115,6 +1115,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server over its handshake rate answers the CONNECT with 429 after the
+  QUIC handshake, as native does, and a wasm client reports a 429 as
+  `E_RATE_LIMITED`, so a rate-limited connect rejects with `E_RATE_LIMITED`
+  for every client and server engine pair. The wasm server refused the QUIC
+  connection, which clients read as `E_LIMIT_EXCEEDED`, and a wasm client of a
+  native server got `E_SESSION_CLOSED`. A wasm server also takes the
+  `maxSessions` slot at the CONNECT, as native counts it, so a rate-limited
+  dial no longer adds to `limitExceededCount`.
+
 - A wasm server drops an inbound datagram larger than its `maxDatagramSize`
   and counts it in `datagramsDropped`, the new wasm `datagramsDroppedTooLarge`
   and the session's `getStats()` `droppedIncoming`, as native does. It

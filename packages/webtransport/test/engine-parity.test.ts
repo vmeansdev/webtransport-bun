@@ -388,8 +388,14 @@ async function rootServerAccepts(
  * `maxSessions: 1` (`/portable` does not take that limit). Reports how the
  * second connect fails and whether the first session is still open.
  */
-async function overSessionCap(engine: Engine) {
-	const limits = { maxSessions: 1 };
+async function overSessionCap(
+	engine: Engine,
+	refusal: {
+		limits?: Record<string, number>;
+		rateLimits?: Record<string, number>;
+	} = { limits: { maxSessions: 1 } },
+) {
+	const { limits, rateLimits } = refusal;
 	const clients: ClientTransport[] = [];
 	let open: () => Promise<ClientTransport>;
 	let close: () => Promise<void>;
@@ -400,6 +406,7 @@ async function overSessionCap(engine: Engine) {
 			port,
 			tls: nativeTls,
 			limits,
+			rateLimits,
 			onSession: () => {},
 		});
 		open = async () => {
@@ -421,6 +428,7 @@ async function overSessionCap(engine: Engine) {
 			port: serverAddr.port,
 			tls: { allowSelfSigned: true },
 			limits,
+			rateLimits,
 			wasm,
 			bind: async () => relay.endpoint(serverAddr),
 			onSession: () => {},
@@ -2234,6 +2242,14 @@ const cases: ParityCase[] = [
 		name: "a connect beyond maxSessions fails with E_LIMIT_EXCEEDED and the first session stays open",
 		expected: { second: "E_LIMIT_EXCEEDED", first: "pending" },
 		run: overSessionCap,
+	},
+	{
+		name: "a connect over the handshake rate fails with E_RATE_LIMITED and the first session stays open",
+		expected: { second: "E_RATE_LIMITED", first: "pending" },
+		run: (engine) =>
+			overSessionCap(engine, {
+				rateLimits: { handshakesPerSec: 1, handshakesBurst: 1 },
+			}),
 	},
 	{
 		name: "an inbound datagram over the server's maxDatagramSize is dropped and counted in datagramsDropped and datagramsDroppedTooLarge",

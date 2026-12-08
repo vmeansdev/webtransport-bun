@@ -59,6 +59,8 @@ type ServerOptions = Partial<
 > & {
 	/** Build each engine's root server with these limits instead (`/portable` takes no `maxSessions`). */
 	rootLimits?: { maxSessions: number };
+	/** Build each engine's root server with these rate limits (`/portable` takes none). */
+	rootRateLimits?: { handshakesPerSec: number; handshakesBurst: number };
 };
 type ClientLimits = { idleTimeoutMs?: number; handshakeTimeoutMs?: number };
 
@@ -128,57 +130,60 @@ async function withPair<T>(
 		else accepted.push(s);
 	};
 	const tls = { certPem: cert.certPem, keyPem: cert.keyPem };
-	const { rootLimits, ...portableOpts } = opts;
-	const server = rootLimits
-		? pair.server === "native"
-			? await (async () => {
-					const root = createNativeRootServer({
+	const { rootLimits, rootRateLimits, ...portableOpts } = opts;
+	const server =
+		rootLimits || rootRateLimits
+			? pair.server === "native"
+				? await (async () => {
+						const root = createNativeRootServer({
+							host: "127.0.0.1",
+							port: 0,
+							tls,
+							limits: rootLimits,
+							rateLimits: rootRateLimits,
+							onSession: () => {},
+						});
+						return { address: root.address, close: () => root.close() };
+					})()
+				: await (async () => {
+						const udp = await BunUdpTransport.bind("127.0.0.1", 0);
+						const root = await createWasmRootServer({
+							host: "127.0.0.1",
+							port: udp.localPort as number,
+							tls,
+							limits: rootLimits,
+							rateLimits: rootRateLimits,
+							wasm,
+							bind: async () => udp,
+							onSession: () => {},
+						});
+						return {
+							address: { port: udp.localPort as number },
+							close: () => root.close(),
+						};
+					})()
+			: pair.server === "native"
+				? await createServer({
 						host: "127.0.0.1",
 						port: 0,
-						tls,
-						limits: rootLimits,
-						onSession: () => {},
-					});
-					return { address: root.address, close: () => root.close() };
-				})()
-			: await (async () => {
-					const udp = await BunUdpTransport.bind("127.0.0.1", 0);
-					const root = await createWasmRootServer({
-						host: "127.0.0.1",
-						port: udp.localPort as number,
-						tls,
-						limits: rootLimits,
-						wasm,
-						bind: async () => udp,
-						onSession: () => {},
-					});
-					return {
-						address: { port: udp.localPort as number },
-						close: () => root.close(),
-					};
-				})()
-		: pair.server === "native"
-			? await createServer({
-					host: "127.0.0.1",
-					port: 0,
-					...portableOpts,
-					backend: "native",
-					tls,
-					onSession,
-				})
-			: await (async () => {
-					const udp = await BunUdpTransport.bind("127.0.0.1", 0);
-					return createServer({
-						host: "127.0.0.1",
-						port: udp.localPort as number,
 						...portableOpts,
-						backend: "wasm",
+						backend: "native",
 						tls,
-						wasmModule: wasm,
-						wasmBind: async () => udp,
 						onSession,
-					});
-				})();
+					})
+				: await (async () => {
+						const udp = await BunUdpTransport.bind("127.0.0.1", 0);
+						return createServer({
+							host: "127.0.0.1",
+							port: udp.localPort as number,
+							...portableOpts,
+							backend: "wasm",
+							tls,
+							wasmModule: wasm,
+							wasmBind: async () => udp,
+							onSession,
+						});
+					})();
 	let serverClosed = false;
 	const closeServer = async () => {
 		if (serverClosed) return;
@@ -360,6 +365,27 @@ const cases: CrossCase[] = [
 					first: firstClosed,
 				};
 			}),
+	},
+	{
+		name: "a connect over the server's handshake rate fails with E_RATE_LIMITED",
+		expected: { error: "E_RATE_LIMITED", first: "open" },
+		run: (pair) =>
+			withPair(
+				pair,
+				{ rootRateLimits: { handshakesPerSec: 1, handshakesBurst: 1 } },
+				async (rig) => {
+					const first = await rig.open();
+					const second = await outcome(() => rig.open());
+					const firstClosed = await Promise.race([
+						first.closed.then(() => "closed"),
+						sleep(200).then(() => "open"),
+					]);
+					return {
+						error: "error" in second ? second.error.code : "connected",
+						first: firstClosed,
+					};
+				},
+			),
 	},
 	{
 		name: "a stream over the server's stream cap is refused with E_STOP_SENDING code 0",

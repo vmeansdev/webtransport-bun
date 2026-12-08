@@ -1368,6 +1368,10 @@ fn server_with_request(frame: Vec<u8>) -> (WtEndpoint, ConnectionHandle, StreamI
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
     server.id_to_handle.insert(1, h);
+    server
+        .rate_limiter
+        .attach_connection(1, caddr, Instant::now())
+        .unwrap();
     let stream_id = StreamId::new(Side::Client, Dir::Bi, 0);
     let mut sess = Session::default();
     sess.in_streams.insert(
@@ -3052,41 +3056,62 @@ fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
     );
 }
 
+// Native answers a CONNECT over the handshake rate with 429 after the QUIC
+// handshake, which a client reports as E_RATE_LIMITED. wasm refused the QUIC
+// connection (CONNECTION_REFUSED), which clients read as the admission limit
+// E_LIMIT_EXCEEDED.
 #[test]
-fn server_handshake_rate_limit_refuses_new_connection() {
+fn server_handshake_rate_limit_answers_the_connect_with_429() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let limits = WasmLimits::default();
     let rate = WasmRateLimits {
         handshakes_per_sec: 1,
         handshakes_burst: 1,
-        stream_opens_per_sec: 1,
-        stream_opens_burst: 1,
-        datagrams_ingress_per_sec: 1,
-        datagrams_ingress_burst: 1,
+        ..WasmRateLimits::default()
     };
     let mut server =
         WtEndpoint::new_with_limits_and_rate_limits(true, saddr, caddr, limits.clone(), rate)
             .unwrap();
     let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
-    client.connect("localhost");
-    // Exhaust handshake burst for the client source address.
-    let now = Instant::now();
+    // Exhaust the handshake burst for the client's address.
     let _ = server
         .rate_limiter
-        .check(now, caddr, RateLimitDimension::Handshake);
-    for _ in 0..40 {
-        relay_client_to_server(&mut client, &mut server);
-        relay_server_to_client(&mut server, &mut client);
+        .check(Instant::now(), caddr, RateLimitDimension::Handshake);
+    client.connect("localhost");
+    let mut closed_detail = None;
+    let mut established = false;
+    for _ in 0..200 {
+        let moved = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
         while server.poll_event().is_some() {}
-        while client.poll_event().is_some() {}
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => established = true,
+                WtEvent::SessionClosed { detail, .. }
+                | WtEvent::ConnectionClosed { detail, .. }
+                    if closed_detail.is_none() =>
+                {
+                    closed_detail = Some(detail)
+                }
+                _ => {}
+            }
+        }
+        if closed_detail.is_some() {
+            break;
+        }
+        if !moved {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
     }
-    // Either refused (rate limited) or never established — must not hang.
-    let err = server.take_last_error();
-    assert!(
-        err.as_deref()
-            .is_none_or(|e| e.contains("E_RATE_LIMITED") || e.contains("E_")),
-        "unexpected error: {err:?}"
+    assert!(!established);
+    let detail = closed_detail.expect("the client's connect must fail");
+    assert!(detail.starts_with("E_RATE_LIMITED"), "{detail}");
+    assert_eq!(
+        server.rate_limiter.snapshot().rate_limited_handshake_count,
+        1
     );
 }
 
@@ -3427,6 +3452,10 @@ fn read_stream_none_conn_and_retry_blocked_connects() {
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
     server.id_to_handle.insert(1, h);
+    server
+        .rate_limiter
+        .attach_connection(1, caddr, Instant::now())
+        .unwrap();
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
     server.sessions.insert(
         h,
@@ -3692,37 +3721,9 @@ fn connection_lost_signal_covers_transport_error_variants() {
 }
 
 #[test]
-fn admit_new_connection_covers_rate_handshake_and_session_limits() {
+fn admit_new_connection_covers_handshake_and_session_limits() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
-    let now = Instant::now();
-    let mut server = WtEndpoint::new_with_limits_and_rate_limits(
-        true,
-        saddr,
-        caddr,
-        WasmLimits {
-            max_handshakes_in_flight: 1,
-            max_sessions: 1,
-            ..WasmLimits::default()
-        },
-        WasmRateLimits {
-            handshakes_per_sec: 1,
-            handshakes_burst: 1,
-            ..WasmRateLimits::default()
-        },
-    )
-    .unwrap();
-
-    let ok = server
-        .admit_new_connection(now, Some(caddr))
-        .expect("first admit");
-    drop(ok);
-
-    assert!(match server.admit_new_connection(now, Some(caddr)) {
-        Err(err) => err.contains("E_RATE_LIMITED"),
-        Ok(_) => false,
-    });
-
     let mut server2 = WtEndpoint::new_with_limits(
         true,
         saddr,
@@ -3734,10 +3735,8 @@ fn admit_new_connection_covers_rate_handshake_and_session_limits() {
         },
     )
     .unwrap();
-    let hold = server2
-        .admit_new_connection(now, None)
-        .expect("client-style admit");
-    assert!(match server2.admit_new_connection(now, None) {
+    let hold = server2.admit_new_connection().expect("client-style admit");
+    assert!(match server2.admit_new_connection() {
         Err(err) => err.contains("maxHandshakesInFlight"),
         Ok(_) => false,
     });
@@ -3755,7 +3754,7 @@ fn admit_new_connection_covers_rate_handshake_and_session_limits() {
     )
     .unwrap();
     let hold_session = server3.governor.reserve_session(9).unwrap();
-    assert!(match server3.admit_new_connection(now, None) {
+    assert!(match server3.admit_new_connection() {
         Err(err) => err.contains("maxSessions"),
         Ok(_) => false,
     });
@@ -9421,6 +9420,10 @@ mod qpack_peer_settings {
         let h2 = ConnectionHandle(1);
         server.handle_to_id.insert(h2, 2);
         server.id_to_handle.insert(2, h2);
+        server
+            .rate_limiter
+            .attach_connection(2, CADDR.parse().unwrap(), Instant::now())
+            .unwrap();
         let sid2 = StreamId::new(Side::Client, Dir::Bi, 0);
         let mut sess = Session::default();
         sess.in_streams.insert(
