@@ -1127,6 +1127,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native stream open that completes just as its session is closed rejects
+  with `E_SESSION_CLOSED` instead of resolving with a stream that is already
+  ended, whose first write then failed. A `waitUntilAvailable` open woken by a
+  slot freed while `close()` ran could still be in the addon, and the open
+  returned whatever the addon handed back. Every native open, client and
+  server, Node and W3C streams, now re-checks the session after the addon
+  answers; the stream it got is ended with the session. Wasm opens complete
+  synchronously and were not affected.
+
 - Native client datagram sends that wait for room in the session's send
   channel go out in the order they were called, and a send made while one
   waits goes behind it, as parked server sends do. They took their turn in

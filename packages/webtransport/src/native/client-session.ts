@@ -25,6 +25,7 @@ import {
 	sendNativeDatagramBatch,
 } from "./session-common.js";
 import {
+	adoptOpenedStream,
 	boundNativeCapacityWait,
 	createPollingCapacityWaiter,
 	openStreamWithWait,
@@ -179,12 +180,16 @@ export class NativeClientSession implements ClientSession {
 					createPollingCapacityWaiter(() => this.#closed),
 				this.#strictW3CErrors,
 			)) as any;
-			return this.#streams.track(
-				new BidiStream({
-					handleId: nativeStream?.id ?? 0,
-					nativeHandle: nativeStream,
-				}),
-				nativeStream,
+			return adoptOpenedStream(
+				() =>
+					this.#streams.track(
+						new BidiStream({
+							handleId: nativeStream?.id ?? 0,
+							nativeHandle: nativeStream,
+						}),
+						nativeStream,
+					),
+				() => this.#closed,
 			);
 		} catch (err) {
 			throw toWebTransportError(err, this.#strictW3CErrors);
@@ -225,12 +230,16 @@ export class NativeClientSession implements ClientSession {
 					createPollingCapacityWaiter(() => this.#closed),
 				this.#strictW3CErrors,
 			)) as any;
-			return this.#streams.track(
-				new SendStream({
-					handleId: nativeStream?.id ?? 0,
-					nativeHandle: nativeStream,
-				}),
-				nativeStream,
+			return adoptOpenedStream(
+				() =>
+					this.#streams.track(
+						new SendStream({
+							handleId: nativeStream?.id ?? 0,
+							nativeHandle: nativeStream,
+						}),
+						nativeStream,
+					),
+				() => this.#closed,
 			);
 		} catch (err) {
 			throw toWebTransportError(err, this.#strictW3CErrors);

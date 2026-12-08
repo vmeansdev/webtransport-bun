@@ -119,6 +119,25 @@ export async function openStreamWithWait<T>(
 	}
 }
 
+/**
+ * The last step of every stream open: `adopt` hands the opened stream to its
+ * session, so the session's end ends it and releases its native handle, and
+ * the open then rejects with E_SESSION_CLOSED if the session ended while the
+ * open was in flight. A waiting open woken by the slots a closing session
+ * gives back, or any open the addon completed just as `close()` ran, never
+ * hands the caller a stream that is already dead.
+ *
+ * @internal
+ */
+export function adoptOpenedStream<T>(
+	adopt: () => T,
+	isClosed: () => boolean,
+): T {
+	const stream = adopt();
+	if (isClosed()) throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+	return stream;
+}
+
 /** Detail of the addon's refusal of an open the peer gave no stream credit for. */
 const PEER_STREAM_CREDIT_DETAIL = "no stream credit from the peer";
 

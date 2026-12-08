@@ -241,8 +241,11 @@ export type LimitsOptions = {
   // credit from the peer) rejects at once with E_LIMIT_EXCEEDED. With
   // `waitUntilAvailable: true` it waits for a stream instead, at most
   // backpressureTimeoutMs (then E_BACKPRESSURE_TIMEOUT), and rejects with
-  // E_SESSION_CLOSED if the session ends first. Same on both engines, client
-  // and server.
+  // E_SESSION_CLOSED if the session ends first. The slots a session's own
+  // streams give back as it ends never open a waiting stream, and an open
+  // still completing when close() runs rejects with E_SESSION_CLOSED instead
+  // of resolving with a stream that is already ended. Same on both engines,
+  // client and server.
   /** Max bidi streams per session. At limit, createBidirectionalStream rejects with E_LIMIT_EXCEEDED. */
   maxStreamsPerSessionBidi: number;
   /** Max uni streams per session. At limit, createUnidirectionalStream rejects with E_LIMIT_EXCEEDED. */

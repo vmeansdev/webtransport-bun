@@ -12,7 +12,11 @@ import type {
 	NativeSessionHandle,
 } from "./addon-types.js";
 import { toWebTransportError } from "./error-helpers.js";
-import { boundNativeCapacityWait, openStreamWithWait } from "./stream-open.js";
+import {
+	adoptOpenedStream,
+	boundNativeCapacityWait,
+	openStreamWithWait,
+} from "./stream-open.js";
 import type { StreamOpenOptions } from "./types-session.js";
 import {
 	createServerBidiWebStreams,
@@ -61,6 +65,14 @@ export class ServerSessionStreams {
 		}
 	}
 
+	/** Hand an opened Node stream to the session; see {@link adoptOpenedStream}. */
+	adoptNode<T extends Parameters<SessionStreams["track"]>[0]>(stream: T): T {
+		return adoptOpenedStream(
+			() => this.nodeStreams.track(stream),
+			this.isClosed,
+		);
+	}
+
 	/** Give `session` the W3C stream opens `/portable` uses. */
 	registerWebOpens(session: object): void {
 		registerSessionWebStreams(session, {
@@ -100,9 +112,11 @@ export class ServerSessionStreams {
 			value: T;
 		},
 	): T {
-		const { resource, value } = wrap((r) => this.#webStreams.delete(r));
-		if (this.isClosed()) resource.endWithSession();
-		else this.#webStreams.add(resource);
-		return value;
+		return adoptOpenedStream(() => {
+			const { resource, value } = wrap((r) => this.#webStreams.delete(r));
+			if (this.isClosed()) resource.endWithSession();
+			else this.#webStreams.add(resource);
+			return value;
+		}, this.isClosed);
 	}
 }

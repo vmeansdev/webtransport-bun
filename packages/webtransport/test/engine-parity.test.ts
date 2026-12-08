@@ -2457,6 +2457,7 @@ async function rootPair(
 	const accepted: StreamOpener[] = [];
 	const cleanup: (() => unknown)[] = [];
 	let client: ClientTransport;
+	let closeServer: () => unknown;
 	if (engine === "native") {
 		const server = createNativeRootServer({
 			host: "127.0.0.1",
@@ -2467,7 +2468,8 @@ async function rootPair(
 				accepted.push(session);
 			},
 		});
-		cleanup.push(() => server.close());
+		closeServer = () => server.close();
+		cleanup.push(closeServer);
 		client = new WebTransport(`https://127.0.0.1:${server.address.port}`, {
 			tls: { insecureSkipVerify: true },
 			limits: clientLimits,
@@ -2487,7 +2489,8 @@ async function rootPair(
 				accepted.push(session);
 			},
 		});
-		cleanup.push(() => server.close());
+		closeServer = () => server.close();
+		cleanup.push(closeServer);
 		const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
 		const { session, manager } = await withTimeout(
 			connectWasm(
@@ -2527,7 +2530,12 @@ async function rootPair(
 		await close();
 		throw error;
 	}
-	return { client, session: accepted[0] as StreamOpener, close };
+	return {
+		client,
+		session: accepted[0] as StreamOpener,
+		close,
+		closeServer: () => closeServer(),
+	};
 }
 
 type CreditSide = "client" | "server";
@@ -2679,8 +2687,152 @@ function streamCreditCases(): ParityCase[] {
 	return out;
 }
 
+type SessionEnder = "local close" | "peer close" | "server close";
+
+const WAITING_OPENS = 3;
+
+/**
+ * `side` holds its one bidi and one uni slot, queues WAITING_OPENS more opens
+ * of each kind with `waitUntilAvailable`, then its session ends by `ender`.
+ * The slots the session's streams give back as it ends must not hand a
+ * waiting open a stream: every one rejects with E_SESSION_CLOSED.
+ */
+async function waitingOpensAtSessionEnd(
+	engine: Engine,
+	side: CreditSide,
+	ender: SessionEnder,
+) {
+	const caps = {
+		maxStreamsPerSessionBidi: 1,
+		maxStreamsPerSessionUni: 1,
+		backpressureTimeoutMs: 20_000,
+	};
+	const pair = await rootPair(
+		engine,
+		side === "server" ? caps : {},
+		side === "client" ? caps : {},
+	);
+	try {
+		const from: StreamOpener = side === "client" ? pair.client : pair.session;
+		const peer: StreamOpener = side === "client" ? pair.session : pair.client;
+		const held = [
+			await from.createBidirectionalStream(),
+			await from.createUnidirectionalStream(),
+		];
+		const opens: Promise<unknown>[] = [];
+		for (let i = 0; i < WAITING_OPENS; i++) {
+			opens.push(from.createBidirectionalStream({ waitUntilAvailable: true }));
+			opens.push(from.createUnidirectionalStream({ waitUntilAvailable: true }));
+		}
+		for (const open of opens) open.catch(() => {});
+		const whileHeld = await settledWithin(Promise.race(opens), 100);
+		if (ender === "local close") from.close();
+		else if (ender === "peer close") peer.close();
+		else
+			await withTimeout(
+				Promise.resolve(pair.closeServer()),
+				WAIT_MS,
+				"server close",
+			);
+		const ended = await Promise.all(
+			opens.map((open) =>
+				streamOutcome(async () => {
+					await withTimeout(open, WAIT_MS, "waiting open after session end");
+					return "opened";
+				}),
+			),
+		);
+		// Still referenced: a collected native stream gives its slot back.
+		expect(held).toHaveLength(2);
+		return { whileHeld, ended };
+	} finally {
+		await pair.close();
+	}
+}
+
+const RACE_ROUNDS = 20;
+
+/** Abort a held send stream, W3C or Node, giving its slot back. */
+function abortHeld(stream: unknown): void {
+	const s = stream as {
+		getWriter?: () => WritableStreamDefaultWriter<Uint8Array>;
+		destroy?: (error: Error) => void;
+	};
+	if (s.getWriter)
+		s.getWriter()
+			.abort(1)
+			.catch(() => {});
+	else s.destroy?.(new Error("release the slot"));
+}
+
+/**
+ * `side` holds its one uni slot with opens waiting behind it, aborts the held
+ * stream and closes its session up to a few milliseconds later, so a woken
+ * open can still be in the addon when `close()` runs. An open may have opened
+ * before the close; none may hand back a stream after it.
+ */
+async function slotFreedAsSessionCloses(engine: Engine, side: CreditSide) {
+	const caps = { maxStreamsPerSessionUni: 1, backpressureTimeoutMs: 20_000 };
+	const after = new Set<string>();
+	for (let round = 0; round < RACE_ROUNDS; round++) {
+		const pair = await rootPair(
+			engine,
+			side === "server" ? caps : {},
+			side === "client" ? caps : {},
+		);
+		try {
+			const from: StreamOpener = side === "client" ? pair.client : pair.session;
+			const held = await from.createUnidirectionalStream();
+			let closed = false;
+			const opens = Array.from({ length: 4 }, () =>
+				from.createUnidirectionalStream({ waitUntilAvailable: true }).then(
+					() => (closed ? "opened after close()" : "opened before close()"),
+					(error: { code?: string }) => `rejected ${error.code}`,
+				),
+			);
+			await sleep(20);
+			abortHeld(held);
+			const spinUntil = performance.now() + (round % 10) * 0.5;
+			while (performance.now() < spinUntil) await Promise.resolve();
+			closed = true;
+			from.close();
+			for (const end of await withTimeout(
+				Promise.all(opens),
+				WAIT_MS,
+				"opens after close",
+			))
+				if (end !== "opened before close()") after.add(end);
+		} finally {
+			await pair.close();
+		}
+	}
+	return [...after].sort();
+}
+
+function waitingOpenAtSessionEndCases(): ParityCase[] {
+	const enders: SessionEnder[] = ["local close", "peer close", "server close"];
+	return (["client", "server"] as const).flatMap((side): ParityCase[] => [
+		...enders.map(
+			(ender): ParityCase => ({
+				name: `${side} opens waiting for a slot when the session ends by ${ender}: every one rejects with E_SESSION_CLOSED, none opens`,
+				expected: {
+					whileHeld: "pending",
+					ended: Array(WAITING_OPENS * 2).fill(refusedWith("E_SESSION_CLOSED")),
+				},
+				run: (engine) => waitingOpensAtSessionEnd(engine, side, ender),
+			}),
+		),
+		{
+			name: `${side} opens woken by a slot freed as the session closes: none hands back a stream after close(), the rest reject with E_SESSION_CLOSED`,
+			expected: ["rejected E_SESSION_CLOSED"],
+			run: (engine) => slotFreedAsSessionCloses(engine, side),
+		},
+	]);
+}
+
 const cases: ParityCase[] = [
 	...streamCreditCases(),
+	...waitingOpenAtSessionEndCases(),
 	{
 		name: "a facade wrapping a session refuses connect-time options and reports the session's own congestion control",
 		run: (engine) =>

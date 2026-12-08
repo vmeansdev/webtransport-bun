@@ -205,7 +205,7 @@ export class NativeServerSession implements ServerSession {
 		options?: StreamOpenOptions,
 	): Promise<Duplex> {
 		const nativeStream = (await this.#streams.open("bidi", options)) as any;
-		return this.#streams.nodeStreams.track(
+		return this.#streams.adoptNode(
 			new BidiStream({
 				handleId: nativeStream?.id ?? 0,
 				nativeHandle: nativeStream,
@@ -228,7 +228,7 @@ export class NativeServerSession implements ServerSession {
 		options?: StreamOpenOptions,
 	): Promise<Writable> {
 		const nativeStream = (await this.#streams.open("uni", options)) as any;
-		return this.#streams.nodeStreams.track(
+		return this.#streams.adoptNode(
 			new SendStream({
 				handleId: nativeStream?.id ?? 0,
 				nativeHandle: nativeStream,
