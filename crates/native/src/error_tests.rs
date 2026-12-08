@@ -9,6 +9,34 @@ fn assert_clean(msg: &str) {
 }
 
 #[test]
+fn the_caller_visible_code_looks_through_a_wrapper_to_its_cause() {
+    assert_eq!(
+        caller_visible_code(
+            "E_SESSION_CLOSED: connection closed by peer: E_LIMIT_EXCEEDED (code 3992)"
+        ),
+        "E_LIMIT_EXCEEDED"
+    );
+    assert_eq!(
+        caller_visible_code("E_TLS: TLS handshake failed: E_SESSION_CLOSED"),
+        "E_TLS"
+    );
+    assert_eq!(
+        caller_visible_code("E_SESSION_CLOSED: connection closed by peer"),
+        "E_SESSION_CLOSED"
+    );
+    assert_eq!(
+        caller_visible_code("E_HANDSHAKE_TIMEOUT"),
+        "E_HANDSHAKE_TIMEOUT"
+    );
+    assert_eq!(
+        caller_visible_code("socket gone, E_RATE_LIMITED"),
+        "E_RATE_LIMITED"
+    );
+    assert_eq!(caller_visible_code("E_NOT_A_CODE: x"), "E_INTERNAL");
+    assert_eq!(caller_visible_code(""), "E_INTERNAL");
+}
+
+#[test]
 fn timed_out_connection_is_an_idle_timeout() {
     let msg = connection_error_message(&ConnectionError::TimedOut);
     assert!(msg.starts_with("E_SESSION_IDLE_TIMEOUT: "), "{msg}");
@@ -56,7 +84,7 @@ fn string_inputs_map_to_the_same_codes() {
             "connection closed by peer: code 7",
             "E_SESSION_CLOSED: connection closed by peer: code 7",
         ),
-        ("E_LIMIT_EXCEEDED", "E_LIMIT_EXCEEDED: E_LIMIT_EXCEEDED"),
+        ("E_LIMIT_EXCEEDED", "E_LIMIT_EXCEEDED"),
         ("something odd", "E_INTERNAL: codeless: something odd"),
     ];
     for (input, expected) in cases {

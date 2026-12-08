@@ -39,22 +39,7 @@ impl WtCode {
     }
 
     fn parse(message: &str) -> Option<Self> {
-        const CODES: [WtCode; 13] = [
-            WtCode::EInvalidArgument,
-            WtCode::EUnsupportedArgument,
-            WtCode::ETls,
-            WtCode::EHandshakeTimeout,
-            WtCode::ESessionClosed,
-            WtCode::ESessionIdleTimeout,
-            WtCode::EStreamReset,
-            WtCode::EStopSending,
-            WtCode::EQueueFull,
-            WtCode::EBackpressureTimeout,
-            WtCode::ELimitExceeded,
-            WtCode::ERateLimited,
-            WtCode::EInternal,
-        ];
-        for code in CODES {
+        for code in Self::ALL {
             let marker = code.as_str();
             if message == marker {
                 return Some(code);
@@ -67,6 +52,47 @@ impl WtCode {
         }
         None
     }
+
+    const ALL: [WtCode; 13] = [
+        WtCode::EInvalidArgument,
+        WtCode::EUnsupportedArgument,
+        WtCode::ETls,
+        WtCode::EHandshakeTimeout,
+        WtCode::ESessionClosed,
+        WtCode::ESessionIdleTimeout,
+        WtCode::EStreamReset,
+        WtCode::EStopSending,
+        WtCode::EQueueFull,
+        WtCode::EBackpressureTimeout,
+        WtCode::ELimitExceeded,
+        WtCode::ERateLimited,
+        WtCode::EInternal,
+    ];
+
+    fn is_wrapper(self) -> bool {
+        matches!(self, Self::ESessionClosed | Self::EInternal)
+    }
+}
+
+/// The code the TypeScript layer assigns a mapped message
+/// (`extractMessageErrorCode`): the leading code, unless that is a wrapper
+/// (`E_SESSION_CLOSED`, `E_INTERNAL`) around a more specific code later in
+/// the message, as in `E_SESSION_CLOSED: connection closed by peer:
+/// E_LIMIT_EXCEEDED (code 3992)`.
+pub(crate) fn caller_visible_code(message: &str) -> &'static str {
+    let tokens: Vec<WtCode> = message
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter_map(|token| WtCode::ALL.into_iter().find(|c| c.as_str() == token))
+        .collect();
+    let causal = tokens.iter().rev().copied().find(|c| !c.is_wrapper());
+    let code = match WtCode::parse(message) {
+        Some(start) if start.is_wrapper() => causal.unwrap_or(start),
+        Some(start) => start,
+        None => causal
+            .or_else(|| tokens.first().copied())
+            .unwrap_or(WtCode::EInternal),
+    };
+    code.as_str()
 }
 
 #[derive(Debug, Clone)]
@@ -107,20 +133,21 @@ impl WtError {
 }
 
 impl WtError {
-    /// The `E_CODE: detail` wire message, built in one exact-size allocation.
+    /// The `E_CODE: detail` wire message, or the bare code when the detail is
+    /// the code itself (`E_CODE`, never `E_CODE: E_CODE`).
     fn napi_message(&self) -> String {
-        let code = self.code.as_str();
-        let mut msg = String::with_capacity(code.len() + 2 + self.detail.len());
-        msg.push_str(code);
-        msg.push_str(": ");
-        msg.push_str(&self.detail);
-        msg
+        self.to_string()
     }
 }
 
 impl fmt::Display for WtError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.code.as_str(), self.detail)
+        let code = self.code.as_str();
+        if self.detail == code {
+            f.write_str(code)
+        } else {
+            write!(f, "{}: {}", code, self.detail)
+        }
     }
 }
 
@@ -138,15 +165,10 @@ pub fn from_reason(detail: impl std::fmt::Display) -> napi::Error {
     WtError::from_detail(detail.to_string()).into()
 }
 
-/// A bare `&'static` code as the whole detail (`E_CODE: E_CODE`), skipping the
-/// parse walk and building the message in one allocation.
+/// A bare `&'static` code as the whole message, skipping the parse walk.
 pub fn from_static_code(code: &'static str) -> napi::Error {
     debug_assert!(WtCode::parse(code).is_some(), "unknown wire code {code}");
-    let mut msg = String::with_capacity(code.len() * 2 + 2);
-    msg.push_str(code);
-    msg.push_str(": ");
-    msg.push_str(code);
-    napi::Error::from_reason(msg)
+    napi::Error::from_reason(code)
 }
 
 pub fn from_code(code: WtCode, detail: impl std::fmt::Display) -> napi::Error {
@@ -221,6 +243,19 @@ pub fn stream_opening_error_message(err: &wtransport::error::StreamOpeningError)
         S::Refused => WtCode::ELimitExceeded,
     };
     WtError::with_code(code, err.to_string()).napi_message()
+}
+
+/// Detail of the refusal of a stream open the peer has given no QUIC stream
+/// credit for. JS reads it to wait for the peer rather than for a local slot.
+pub const PEER_STREAM_CREDIT_DETAIL: &str = "no stream credit from the peer";
+
+/// Wire message for a stream open refused for lack of peer stream credit.
+pub fn peer_stream_credit_message() -> String {
+    WtError::with_code(
+        WtCode::ELimitExceeded,
+        PEER_STREAM_CREDIT_DETAIL.to_string(),
+    )
+    .napi_message()
 }
 
 /// True when a mapped message reports the session having ended (closed
