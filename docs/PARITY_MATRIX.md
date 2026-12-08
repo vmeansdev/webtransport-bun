@@ -162,7 +162,7 @@ the TypeScript signature.
 
 | Field | Native | WASM | Verdict |
 |---|---|---|---|
-| `backend: BackendKind` | `"native"` | `"wasm"` | Equal |
+| `backend: BackendKind` | `"native"` | `"wasm"` | Equal. The `backend` option takes `"native"`, `"wasm"` or nothing (the runtime's default); any other value throws `E_INVALID_ARGUMENT` (until 1.0.0 it started a native server). Pinned by `test/portable-server.test.ts` |
 | `address: { host, port }` | Bound address; `port: 0` reads back the OS-assigned port; an omitted `host` binds `127.0.0.1`; `host` must be an IP literal (brackets stripped), anything else is `E_INVALID_ARGUMENT` | Same, with the same validator (`src/bind-host.ts`) and message | Equal (the root native `createServer` alone defaults to `0.0.0.0`). Pinned by `test/engine-parity.test.ts` |
 | `certHashBase64?: string` | `undefined` | SHA-256(DER) of the default cert | **Deliberately optional.** Wasm clients pin a hash; native clients chain-validate. The only optional field in the contract, and typed as such |
 | `close(): Promise<void>` | Wraps `WebTransportServer.close()` | Wraps `WasmWebTransportServer.close()`, which awaits `WasmTransportManager.close()` | Equal — resolves to `undefined` on both |

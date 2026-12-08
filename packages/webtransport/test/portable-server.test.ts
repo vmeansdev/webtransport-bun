@@ -447,6 +447,23 @@ describe("portable createServer", () => {
 		},
 	);
 
+	test("refuses a backend that is neither native nor wasm instead of starting native", async () => {
+		for (const backend of ["quic", "", "Native", 1, null]) {
+			const err = await createServer({
+				backend: backend as never,
+				host: "127.0.0.1",
+				port: 0,
+				tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+				onSession: () => {},
+			}).catch((e: unknown) => e);
+			expect(err).toBeInstanceOf(WebTransportError);
+			expect(err).toMatchObject({
+				code: "E_INVALID_ARGUMENT",
+				message: `E_INVALID_ARGUMENT: backend must be "native" or "wasm", got ${JSON.stringify(backend)}`,
+			});
+		}
+	});
+
 	test("rejects wasm-only allowSelfSigned on the native backend", async () => {
 		const err = await createServer({
 			backend: "native",

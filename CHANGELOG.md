@@ -1115,6 +1115,9 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `/portable` `createServer` refuses a `backend` other than `"native"` or
+  `"wasm"` with `E_INVALID_ARGUMENT`; `backend: "quic"` started a native server.
+
 - `connectWasm`, `connectWasmUnified` and `createUnifiedClient({ kind: "wasm" })`
   refuse `rateLimits` with `E_INVALID_ARGUMENT: unknown option "rateLimits"`, as
   native `connect()` does. The key was validated, split the client pool, and had

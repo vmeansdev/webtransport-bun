@@ -9,6 +9,7 @@
 
 import { type BackendKind, selectBackend } from "./backend.js";
 import type { WasmModule } from "./backend-wasm.js";
+import { E_INVALID_ARGUMENT, WebTransportError } from "./errors.js";
 import { assertBooleanOption, assertKnownKeys, optionKeys } from "./options.js";
 import type { UdpTransport } from "./wasm-relay.js";
 import type {
@@ -292,6 +293,16 @@ export async function createServer(
 		opts.wasmOptions?.strictW3CErrors,
 		"wasmOptions.strictW3CErrors",
 	);
+	if (
+		opts.backend !== undefined &&
+		opts.backend !== "native" &&
+		opts.backend !== "wasm"
+	) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT,
+			`E_INVALID_ARGUMENT: backend must be "native" or "wasm", got ${JSON.stringify(opts.backend)}`,
+		);
+	}
 	const backend = opts.backend ?? selectBackend();
 	// One default for both backends; the root native createServer keeps 0.0.0.0.
 	const resolved = { ...opts, host: opts.host ?? "127.0.0.1" };
