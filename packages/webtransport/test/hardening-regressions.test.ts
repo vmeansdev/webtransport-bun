@@ -163,11 +163,14 @@ describe("hardening regressions", () => {
 
 	it("2. close() during connect settles closed and releases the session", async () => {
 		const port = nextPort(24610, 500);
+		let accepted = 0;
 		const server = createServer({
 			port,
 			tls: EMPTY_TLS,
 			rateLimits: NO_RATE_LIMIT,
-			onSession: () => {},
+			onSession: () => {
+				accepted++;
+			},
 		});
 
 		try {
@@ -223,14 +226,18 @@ describe("hardening regressions", () => {
 				}
 			}
 
-			// Every session that was actually established must be torn down, not
-			// leaked until idle timeout.
+			// close() does not abort the connect: a session that finishes
+			// connecting afterwards is closed on arrival (docs/PARITY_MATRIX.md),
+			// so the server sees every one of them, possibly after its client's
+			// `closed` settled. Each must be torn down, not leaked until idle
+			// timeout; the drain counts once all of them have arrived.
 			await waitFor(
-				() => server.metricsSnapshot().sessionsActive === 0,
+				() =>
+					accepted === runs && server.metricsSnapshot().sessionsActive === 0,
 				Boolean,
 				15000,
 				25,
-				"sessionsActive drain after close/connect race",
+				"every raced session arrived and sessionsActive drained",
 			);
 			expect(server.metricsSnapshot().sessionsActive).toBe(0);
 		} finally {
