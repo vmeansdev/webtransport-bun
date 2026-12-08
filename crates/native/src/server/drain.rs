@@ -1,0 +1,146 @@
+//! Server handshake deadline and graceful close-drain coordination.
+
+use super::*;
+
+/// The single `handshakeTimeoutMs` budget of one incoming connection.
+///
+/// Started when the endpoint hands the accept loop a new connection attempt
+/// (its first Initial packet), so one deadline covers the QUIC and TLS
+/// handshake, reading the CONNECT request and answering it. Each step that
+/// runs under [`HandshakeDeadline::bound`] gets only what the earlier steps
+/// left, and a peer that stalls anywhere gives its `maxHandshakesInFlight`
+/// slot back when the budget runs out rather than at the idle timeout.
+pub(crate) struct HandshakeDeadline {
+    started: tokio::time::Instant,
+    deadline: tokio::time::Instant,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct HandshakeTimedOut;
+
+impl HandshakeDeadline {
+    pub(crate) fn start(timeout_ms: u64) -> Self {
+        let started = tokio::time::Instant::now();
+        // tokio's own timeout() saturates the same way: a budget too large for
+        // the clock means "effectively never", not a panic in the accept loop.
+        let deadline = match started.checked_add(Duration::from_millis(timeout_ms)) {
+            Some(deadline) => deadline,
+            None => started + Duration::from_secs(365 * 24 * 60 * 60),
+        };
+        Self { started, deadline }
+    }
+
+    /// Runs one handshake step under the shared deadline. On expiry the step is
+    /// dropped, which for an incoming session drops the connection with it.
+    pub(crate) async fn bound<F: IntoFuture>(
+        &self,
+        step: F,
+    ) -> std::result::Result<F::Output, HandshakeTimedOut> {
+        tokio::time::timeout_at(self.deadline, step)
+            .await
+            .map_err(|_| HandshakeTimedOut)
+    }
+
+    /// Time since the connection attempt arrived: the handshake latency once
+    /// the CONNECT request has been accepted.
+    pub(crate) fn elapsed(&self) -> Duration {
+        self.started.elapsed()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct CloseDrainTiming {
+    pub(crate) grace_period: Duration,
+    pub(crate) abort_period: Duration,
+    pub(crate) poll_interval: Duration,
+}
+
+impl CloseDrainTiming {
+    pub(crate) const fn production() -> Self {
+        Self {
+            grace_period: Duration::from_secs(5),
+            abort_period: Duration::from_secs(5),
+            poll_interval: Duration::from_millis(50),
+        }
+    }
+}
+
+/// Whether nothing this server owns can still run.
+///
+/// `pending_async_ops` is the N-API half of the answer and the reason this
+/// predicate exists in this shape: tracked tokio tasks are abortable, but an
+/// unsettled `Env::spawn_future` promise is not — it keeps the host event loop
+/// referenced until it resolves. A close that ignored them could report a
+/// clean shutdown and still leave the process alive with no sockets open.
+pub(crate) fn server_runtime_is_idle(
+    session_tasks: u64,
+    stream_tasks: u64,
+    sessions_active: u64,
+    tracked_tasks: usize,
+    pending_async_ops: u64,
+) -> bool {
+    session_tasks == 0
+        && stream_tasks == 0
+        && sessions_active == 0
+        && tracked_tasks == 0
+        && pending_async_ops == 0
+}
+
+pub(crate) async fn wait_for_server_drain(
+    metrics: &ServerMetrics,
+    server_id: u64,
+    timing: CloseDrainTiming,
+) -> Option<String> {
+    let mut aborted_tasks = 0usize;
+    let mut abort_attempted = false;
+    let mut phase_deadline = tokio::time::Instant::now() + timing.grace_period;
+    loop {
+        let session_tasks = metrics.session_tasks_active.load(Ordering::Relaxed);
+        let stream_tasks = metrics.stream_tasks_active.load(Ordering::Relaxed);
+        let accept_tasks = metrics.accept_tasks_active.load(Ordering::Relaxed);
+        let sessions_active = metrics.sessions_active.load(Ordering::SeqCst);
+        let tracked_tasks = crate::spawn_tracked::server_task_count(server_id);
+        let pending_async_ops = crate::async_ops::owner_pending(server_id);
+        if server_runtime_is_idle(
+            session_tasks,
+            stream_tasks,
+            sessions_active,
+            tracked_tasks,
+            pending_async_ops,
+        ) {
+            crate::async_ops::forget_owner(server_id);
+            return None;
+        }
+
+        let now = tokio::time::Instant::now();
+        if now >= phase_deadline {
+            if !abort_attempted {
+                aborted_tasks = crate::spawn_tracked::abort_server_tasks(server_id);
+                crate::session_registry::close_all_for_owner(
+                    server_id,
+                    crate::SERVER_CLOSING_CLOSE_CODE,
+                    crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
+                );
+                abort_attempted = true;
+                phase_deadline = now + timing.abort_period;
+            } else {
+                // Name what is still in flight. An `asyncOps` remainder here is
+                // the retained-reference signature: the process will stay alive
+                // until those promises settle, and this string is the only
+                // evidence of which lane held them.
+                return Some(format!(
+                    "E_BACKPRESSURE_TIMEOUT: server close abort timed out sessionsActive={} sessionTasksActive={} streamTasksActive={} acceptTasksActive={} trackedTasksActive={} abortedTasks={} asyncOpsPending={} asyncOps=[{}]",
+                    sessions_active,
+                    session_tasks,
+                    stream_tasks,
+                    accept_tasks,
+                    tracked_tasks,
+                    aborted_tasks,
+                    pending_async_ops,
+                    crate::async_ops::owner_breakdown(server_id),
+                ));
+            }
+        }
+        tokio::time::sleep(timing.poll_interval).await;
+    }
+}

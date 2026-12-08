@@ -125,7 +125,7 @@ impl ClientUniSendHandle {
         self.write_bytes(chunk.to_vec()).await
     }
 
-    pub(super) async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {
+    pub(crate) async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {
         if self.finished.load(Ordering::Acquire) {
             return Err(napi::Error::from_reason("E_STREAM_RESET"));
         }

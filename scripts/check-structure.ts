@@ -38,14 +38,10 @@ export const DEFAULT_MAX_LINES = 300;
  *    its entry here so the ratchet only tightens over time.
  */
 export const FILE_LINE_RATCHETS: Record<string, number> = {
-	"crates/wasm/src/h3.rs": 3094,
 	"crates/native/src/udp_send_batch.rs": 2952,
 	"packages/webtransport/src/backend.ts": 2866,
-	"crates/native/src/session.rs": 2755,
-	"crates/wasm/src/governor.rs": 2510,
 	"crates/native/src/stream_sink.rs": 2358,
 	"crates/native/src/egress_pacer.rs": 1885,
-	"crates/native/src/server.rs": 1656,
 	"crates/native/src/session_registry.rs": 1411,
 	"packages/webtransport/src/backend-wasm.ts": 1291,
 	"crates/native/src/datagram_reflector.rs": 1129,
@@ -82,7 +78,13 @@ const SOURCE_ROOTS = [
 const FLOORED_NATIVE_LOGIC_FILES = new Set([
 	"crates/native/src/limits.rs",
 	"crates/native/src/server.rs",
+	"crates/native/src/server/drain.rs",
+	"crates/native/src/server/tls_rotation.rs",
 	"crates/native/src/session.rs",
+	"crates/native/src/session/datagrams_recv.rs",
+	"crates/native/src/session/datagrams_send.rs",
+	"crates/native/src/session/stream_discard.rs",
+	"crates/native/src/session/streams.rs",
 	"crates/native/src/spawn_tracked.rs",
 ]);
 

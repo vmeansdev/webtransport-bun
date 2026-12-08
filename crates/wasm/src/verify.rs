@@ -270,14 +270,14 @@ fn ca_roots_verifier(
 /// (via a process-local cache) so rustls resumption `compatible_config` stays
 /// true when tickets are hydrated into a fresh endpoint's ticket store.
 pub(crate) fn client_crypto_pinned(hashes: Vec<[u8; 32]>) -> Result<rustls::ClientConfig, String> {
-    use std::sync::{Mutex, OnceLock};
+    use std::sync::{Mutex, OnceLock, PoisonError};
 
     static CACHE: OnceLock<Mutex<HashMap<Vec<[u8; 32]>, rustls::ClientConfig>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
     let mut key = hashes;
     key.sort();
     {
-        let guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(cfg) = guard.get(&key) {
             return Ok(cfg.clone());
         }
@@ -290,7 +290,7 @@ pub(crate) fn client_crypto_pinned(hashes: Vec<[u8; 32]>) -> Result<rustls::Clie
         .with_custom_certificate_verifier(Arc::new(PinnedCertVerifier::new(key.clone())))
         .with_no_client_auth();
     cfg.alpn_protocols = vec![b"h3".to_vec()];
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
     Ok(guard.entry(key).or_insert(cfg).clone())
 }
 
