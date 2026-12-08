@@ -1122,6 +1122,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native error whose only detail is its code reads `E_SESSION_CLOSED`, not
+  `E_SESSION_CLOSED: E_SESSION_CLOSED` (seen on a stream read racing a client
+  idle timeout). The addon built `E_CODE: detail` even when the detail was the
+  code; it now sends the bare code, as wasm does. `.code` was already right.
+
 - `/portable` `createServer` refuses `tls.serverName` and a non-empty
   `tls.caPem` with `E_UNSUPPORTED_ARGUMENT`, as the root and wasm servers do,
   instead of `E_INVALID_ARGUMENT: unknown option`.

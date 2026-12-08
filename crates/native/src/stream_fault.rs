@@ -79,11 +79,12 @@ impl StreamFault {
         }
     }
 
-    /// The wire message: `E_CODE: detail`. A peer code is rendered exactly as
-    /// the wasm backend renders it, so one TS parser serves both backends.
+    /// The wire message: the bare `E_CODE`, or `E_CODE: detail` for a peer
+    /// code, rendered exactly as the wasm backend renders it, so one TS parser
+    /// serves both backends.
     pub fn message(self) -> String {
         match self {
-            Self::Code(code) => format!("{code}: {code}"),
+            Self::Code(code) => code.to_string(),
             Self::PeerReset(app) => format!("{E_STREAM_RESET}: stream reset by peer (code {app})"),
             Self::PeerStopped(app) => {
                 format!("{E_STOP_SENDING}: stream stopped by peer (code {app})")
@@ -178,7 +179,7 @@ mod tests {
     fn quic_connection_errors_have_no_peer_code() {
         let fault = StreamFault::from_quic_read(&wtransport::quinn::ReadError::ClosedStream);
         assert_eq!(fault, StreamFault::Code("E_SESSION_CLOSED"));
-        assert_eq!(fault.message(), "E_SESSION_CLOSED: E_SESSION_CLOSED");
+        assert_eq!(fault.message(), "E_SESSION_CLOSED");
     }
 
     #[test]
@@ -220,7 +221,7 @@ mod tests {
     fn into_napi_preserves_the_bare_code_message() {
         assert_eq!(
             StreamFault::Code("E_STREAM_RESET").into_napi().reason,
-            "E_STREAM_RESET: E_STREAM_RESET"
+            "E_STREAM_RESET"
         );
         assert_eq!(
             StreamFault::PeerReset(42).into_napi().reason,

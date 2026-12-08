@@ -133,20 +133,21 @@ impl WtError {
 }
 
 impl WtError {
-    /// The `E_CODE: detail` wire message, built in one exact-size allocation.
+    /// The `E_CODE: detail` wire message, or the bare code when the detail is
+    /// the code itself (`E_CODE`, never `E_CODE: E_CODE`).
     fn napi_message(&self) -> String {
-        let code = self.code.as_str();
-        let mut msg = String::with_capacity(code.len() + 2 + self.detail.len());
-        msg.push_str(code);
-        msg.push_str(": ");
-        msg.push_str(&self.detail);
-        msg
+        self.to_string()
     }
 }
 
 impl fmt::Display for WtError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.code.as_str(), self.detail)
+        let code = self.code.as_str();
+        if self.detail == code {
+            f.write_str(code)
+        } else {
+            write!(f, "{}: {}", code, self.detail)
+        }
     }
 }
 
@@ -164,15 +165,10 @@ pub fn from_reason(detail: impl std::fmt::Display) -> napi::Error {
     WtError::from_detail(detail.to_string()).into()
 }
 
-/// A bare `&'static` code as the whole detail (`E_CODE: E_CODE`), skipping the
-/// parse walk and building the message in one allocation.
+/// A bare `&'static` code as the whole message, skipping the parse walk.
 pub fn from_static_code(code: &'static str) -> napi::Error {
     debug_assert!(WtCode::parse(code).is_some(), "unknown wire code {code}");
-    let mut msg = String::with_capacity(code.len() * 2 + 2);
-    msg.push_str(code);
-    msg.push_str(": ");
-    msg.push_str(code);
-    napi::Error::from_reason(msg)
+    napi::Error::from_reason(code)
 }
 
 pub fn from_code(code: WtCode, detail: impl std::fmt::Display) -> napi::Error {
@@ -359,7 +355,7 @@ mod tests {
                 "connection closed by peer: code 7",
                 "E_SESSION_CLOSED: connection closed by peer: code 7",
             ),
-            ("E_LIMIT_EXCEEDED", "E_LIMIT_EXCEEDED: E_LIMIT_EXCEEDED"),
+            ("E_LIMIT_EXCEEDED", "E_LIMIT_EXCEEDED"),
             ("something odd", "E_INTERNAL: codeless: something odd"),
         ];
         for (input, expected) in cases {
