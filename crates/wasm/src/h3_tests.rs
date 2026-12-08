@@ -399,14 +399,14 @@ fn section_of_refs_to_one_big_entry(value_len: usize, refs: usize) -> (QpackDeco
     qpack_int(0x40, 5, 1, &mut enc_stream);
     enc_stream.push(b'x');
     qpack_int(0x00, 7, value_len as u64, &mut enc_stream);
-    enc_stream.extend(std::iter::repeat(b'v').take(value_len));
+    enc_stream.extend(std::iter::repeat_n(b'v', value_len));
     assert_eq!(
         feed_encoder_stream(&mut dec, &enc_stream).unwrap(),
         enc_stream.len()
     );
     // RIC 1 with MaxEntries 2048 encodes as 2; Base = RIC.
     let mut section = vec![0x02, 0x00];
-    section.extend(std::iter::repeat(0x80).take(refs));
+    section.extend(std::iter::repeat_n(0x80, refs));
     (dec, section)
 }
 
@@ -439,7 +439,7 @@ fn a_static_only_section_over_the_field_count_cap_is_rejected() {
     let dec = QpackDecoder::disabled();
     let mut section = vec![0x00, 0x00];
     // Indexed static `:method CONNECT` (index 15), one byte per field.
-    section.extend(std::iter::repeat(0xc0 | 15).take(MAX_FIELD_COUNT));
+    section.extend(std::iter::repeat_n(0xc0 | 15, MAX_FIELD_COUNT));
     assert_eq!(
         decode_field_section(&section, &dec).unwrap().0.len(),
         MAX_FIELD_COUNT

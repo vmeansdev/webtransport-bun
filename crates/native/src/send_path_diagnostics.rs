@@ -37,7 +37,6 @@ pub(crate) enum IntervalKind {
     ReflectQueueWait,
     ReflectSendCall,
     RingFull,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     FlusherEagain,
     UdpQueueWait,
 }

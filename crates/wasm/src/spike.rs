@@ -5,6 +5,7 @@
 //! Kept as a regression test of the QUIC core; the crypto helpers are reused by
 //! the real endpoint state machine.
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -22,6 +23,7 @@ const SERVER_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCAL
 #[cfg(all(test, not(target_arch = "wasm32")))]
 const CLIENT_ADDR: SocketAddr = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 5544));
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 /// Build a rustls server config from DER cert + PKCS8 key, with the `h3` ALPN.
 pub(crate) fn server_config_from_der(
     cert_der: Vec<u8>,
@@ -41,13 +43,14 @@ pub(crate) fn server_config_from_der(
     Ok(cfg)
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 /// Generate a self-signed P-256 cert and build the rustls server config.
 pub(crate) fn server_crypto() -> Result<(rustls::ServerConfig, Vec<u8>), String> {
     let (cfg, cert_der, _resolver) = server_crypto_with_resolver()?;
     Ok((cfg, cert_der))
 }
 
-/// Same as [`server_crypto`] but returns the live TLS resolver for `update_tls`.
+/// Same as `server_crypto` but returns the live TLS resolver for `update_tls`.
 pub(crate) fn server_crypto_with_resolver() -> Result<
     (
         rustls::ServerConfig,

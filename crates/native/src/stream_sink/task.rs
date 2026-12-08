@@ -269,7 +269,3 @@ async fn sink_task_body<R: Send + 'static>(
     counters.task_state.store(task_state, Ordering::Release);
     drop(retain);
 }
-
-// ---------------------------------------------------------------------------
-// napi option/result shapes (consumed by the handle methods in client_stream)
-// ---------------------------------------------------------------------------

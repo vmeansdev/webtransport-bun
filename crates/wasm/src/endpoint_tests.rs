@@ -454,9 +454,11 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
     let stream_id = StreamId::new(Side::Client, Dir::Bi, 1);
     endpoint.handle_to_id.insert(h, 1);
     endpoint.id_to_handle.insert(1, h);
-    let mut session = Session::default();
-    session.connect_stream = Some(session_sid);
-    session.established = true;
+    let mut session = Session {
+        connect_stream: Some(session_sid),
+        established: true,
+        ..Default::default()
+    };
     session.in_streams.insert(
         stream_id,
         InStream {
@@ -1685,7 +1687,7 @@ fn client_connect_deadline_fails_unanswered_handshake() {
     // A tick past the deadline must fail the session.
     client.handle_timeout(t0 + std::time::Duration::from_millis(1));
     // The failed connection is reaped by the same call.
-    assert!(client.sessions.get(&h).is_none());
+    assert!(!client.sessions.contains_key(&h));
     assert!(client
         .events
         .iter()
@@ -3472,7 +3474,7 @@ fn close_conn_protocol_error_and_release_budget_are_safe() {
             ..
         }
     )));
-    assert!(endpoint.handshake_reservations.get(&h).is_none());
+    assert!(!endpoint.handshake_reservations.contains_key(&h));
 }
 
 #[test]
@@ -4655,7 +4657,7 @@ fn server_post_accept_connect_deadline_fires() {
     );
     server.handle_timeout(t0 + std::time::Duration::from_millis(1));
     // The failed connection is reaped by the same call.
-    assert!(server.sessions.get(&h).is_none());
+    assert!(!server.sessions.contains_key(&h));
     assert!(server
         .events
         .iter()
@@ -4683,10 +4685,10 @@ fn open_and_close_wt_session_live_multi_session() {
         while let Some(ev) = client.poll_event() {
             match ev {
                 WtEvent::SessionEstablished { .. } => client_est += 1,
-                WtEvent::SessionClosed { session_id, .. } => {
-                    if secondary == Some(session_id as i64) {
-                        secondary_closed = true;
-                    }
+                WtEvent::SessionClosed { session_id, .. }
+                    if secondary == Some(session_id as i64) =>
+                {
+                    secondary_closed = true;
                 }
                 _ => {}
             }
@@ -5092,7 +5094,7 @@ fn next_timeout_tracks_pending_client_connect_deadline() {
         );
     let ms = client.next_timeout_ms();
     assert!(
-        ms >= 0.0 && ms <= 40.0,
+        (0.0..=40.0).contains(&ms),
         "pending CONNECT deadline must contribute to next_timeout_ms (got {ms})"
     );
 }
@@ -5952,11 +5954,13 @@ fn tls_server_name_from_authority_strips_port_and_brackets() {
 fn qpack_blocked_stream_cap_refuses_additional_streams() {
     let mut sessions = HashMap::new();
     let h = ConnectionHandle(0);
-    let mut sess = Session::default();
-    sess.qpack_decoder = h3::QpackDecoder::new(&h3::QpackLocalSettings {
-        max_table_capacity: 4096,
-        max_blocked_streams: 1,
-    });
+    let sess = Session {
+        qpack_decoder: h3::QpackDecoder::new(&h3::QpackLocalSettings {
+            max_table_capacity: 4096,
+            max_blocked_streams: 1,
+        }),
+        ..Default::default()
+    };
     sessions.insert(h, sess);
     let s0 = StreamId::new(quinn_proto::Side::Client, Dir::Bi, 0);
     let s1 = StreamId::new(quinn_proto::Side::Client, Dir::Bi, 1);
@@ -8070,8 +8074,10 @@ mod session_lifecycle {
             let (_stype, n) = crate::varint::decode(&preamble).unwrap();
             preamble[n..].to_vec()
         };
-        let mut sess = Session::default();
-        sess.control_rx = frames(2);
+        let sess = Session {
+            control_rx: frames(2),
+            ..Default::default()
+        };
         server.sessions.insert(h, sess);
         server.parse_control(h);
         assert_eq!(
@@ -9392,15 +9398,13 @@ mod close_event_detail {
                 .unwrap(),
         );
         let chunk = vec![0xabu8; 64 * 1024];
-        'fill: for _ in 0..12 {
-            let stream = server.open_stream(conn_a, session_a, false);
-            assert!(stream > 0);
-            loop {
-                let n = server.stream_write(stream as u32, &chunk);
-                assert!(n >= 0);
-                if n == 0 {
-                    break 'fill;
-                }
+        let stream = server.open_stream(conn_a, session_a, false);
+        assert!(stream > 0);
+        loop {
+            let n = server.stream_write(stream as u32, &chunk);
+            assert!(n >= 0);
+            if n == 0 {
+                break;
             }
         }
         assert!(

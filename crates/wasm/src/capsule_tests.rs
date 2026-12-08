@@ -85,7 +85,7 @@ fn over_length_close_value_rejected() {
     let mut bytes = Vec::new();
     varint::encode(CAPSULE_CLOSE_WT_SESSION, &mut bytes);
     varint::encode((4 + MAX_REASON_LEN + 1) as u64, &mut bytes);
-    bytes.extend(std::iter::repeat(0u8).take(4 + MAX_REASON_LEN + 1));
+    bytes.extend(std::iter::repeat_n(0u8, 4 + MAX_REASON_LEN + 1));
     assert_eq!(
         parse_capsule(&bytes),
         CapsuleParse::Error(CapsuleError::TooLarge)
@@ -298,12 +298,7 @@ fn parser_never_panics_on_arbitrary_bytes() {
         asm.push(&buf[..mid]);
         let _ = asm.next();
         asm.push(&buf[mid..]);
-        loop {
-            match asm.next() {
-                Ok(Some(_)) => continue,
-                Ok(None) | Err(_) => break,
-            }
-        }
+        while let Ok(Some(_)) = asm.next() {}
         assert!(asm.buffered() <= buf.len());
     }
 }

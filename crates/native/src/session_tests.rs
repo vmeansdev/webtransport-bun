@@ -1715,7 +1715,7 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths() {
     // Paced mirror returns None when no egress pacer env is active.
     assert!(send_datagram_mirror_paced_for_owner(
         owner_id,
-        &[id.clone()],
+        std::slice::from_ref(&id),
         b"paced",
         &session.metrics,
     )

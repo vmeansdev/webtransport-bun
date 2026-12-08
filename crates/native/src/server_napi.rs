@@ -259,7 +259,6 @@ impl ServerHandle {
 }
 
 mod init;
-mod mirror;
 mod ops;
 
 #[cfg(test)]

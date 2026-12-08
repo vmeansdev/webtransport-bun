@@ -33,34 +33,6 @@ impl ClientUniRecvHandle {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_with_slot(
-        read_rx: mpsc::Receiver<StreamChunk>,
-        stop_tx: oneshot::Sender<u32>,
-        read_error_slot: Option<ReadErrorSlot>,
-    ) -> Self {
-        LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
-            read_ownership: ReadOwnership::bridged(),
-            bridge_runtime: BridgeRuntime::Server,
-            direct_bytes_consumed: AtomicU64::new(0),
-            sink: Mutex::new(None),
-            read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
-            stop_tx: std::sync::Mutex::new(Some(stop_tx)),
-            read_error_slot,
-            deferred_recv: Mutex::new(None),
-            deferred_terminal: TerminalLatch::default(),
-            budget: Mutex::new(None),
-            deferred_budget: Mutex::new(None),
-            deferred_read_error_slot: Mutex::new(None),
-            read_abort: Notify::new(),
-            read_aborted: AtomicBool::new(false),
-            delivered: AtomicBool::new(true),
-            released: AtomicBool::new(false),
-            slot_watch: std::sync::OnceLock::new(),
-        }
-    }
-
     /// Construct an accepted server uni stream without starting its receive
     /// bridge. The bridge starts only when the application calls `read()`.
     pub fn new_deferred(

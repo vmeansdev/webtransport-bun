@@ -181,7 +181,3 @@ pub struct ZeroRttHandleState {
     /// handshake completes (or the connection dies, which also resolves it).
     pub accepted: Arc<std::sync::OnceLock<bool>>,
 }
-
-// ---------------------------------------------------------------------------
-// Opaque vault: move live ticket values between identities in-process.
-// ---------------------------------------------------------------------------

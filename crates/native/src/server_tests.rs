@@ -464,12 +464,10 @@ fn create_server_config_refusals_use_the_same_codes_as_rotation() {
         unknown_sni_policy: UnknownSniPolicy::Reject,
     };
     let material = build_live_resolver_from_config(&config("nope", "nope", "a.example"))
-        .err()
-        .expect("material refusal");
+        .expect_err("material refusal");
     assert_eq!(material.code, "E_TLS");
     let bad_name = build_live_resolver_from_config(&config(&cert_pem, &key_pem, "*"))
-        .err()
-        .expect("name refusal");
+        .expect_err("name refusal");
     assert_eq!(bad_name.code, "E_INVALID_ARGUMENT");
     assert!(parse_tls_resolver_config(
         r#"{"certPem":"","keyPem":"","unknownSniPolicy":"default"}"#
@@ -527,9 +525,7 @@ fn sni_map_over_the_entry_cap_is_refused_as_limit_exceeded() {
             .collect(),
         unknown_sni_policy: UnknownSniPolicy::Reject,
     };
-    let refused = build_live_resolver_from_config(&config)
-        .err()
-        .expect("createServer cap refusal");
+    let refused = build_live_resolver_from_config(&config).expect_err("createServer cap refusal");
     assert_eq!(refused.code, "E_LIMIT_EXCEEDED");
 
     // Exactly at the cap is accepted; a new name then overflows it, while

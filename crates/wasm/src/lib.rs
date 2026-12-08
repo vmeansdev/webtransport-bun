@@ -36,7 +36,6 @@ mod bridge;
 // The spike's loopback handshake is a native regression test; its helpers
 // (crypto config) are reused by `endpoint`, so the module is always compiled but
 // the loopback driver itself is only exercised under `cargo test`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 mod spike;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

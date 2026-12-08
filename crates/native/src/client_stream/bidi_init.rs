@@ -44,52 +44,6 @@ impl ClientBidiStreamHandle {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_with_budget(
-        read_rx: mpsc::Receiver<StreamChunk>,
-        write_tx: mpsc::Sender<StreamCmd>,
-        stop_tx: oneshot::Sender<u32>,
-        budget: Option<StreamBudget>,
-    ) -> Self {
-        Self::new_with_budget_and_slot(read_rx, write_tx, stop_tx, budget, None, None)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn new_with_budget_and_slot(
-        read_rx: mpsc::Receiver<StreamChunk>,
-        write_tx: mpsc::Sender<StreamCmd>,
-        stop_tx: oneshot::Sender<u32>,
-        budget: Option<StreamBudget>,
-        write_error_slot: Option<WriteErrorSlot>,
-        read_error_slot: Option<ReadErrorSlot>,
-    ) -> Self {
-        LIVE_BIDI_HANDLES.fetch_add(1, Ordering::Relaxed);
-        Self {
-            read_ownership: ReadOwnership::bridged(),
-            bridge_runtime: BridgeRuntime::Server,
-            direct_bytes_consumed: AtomicU64::new(0),
-            sink: Mutex::new(None),
-            read_rx: Mutex::new(Some(Arc::new(TokioMutex::new(read_rx)))),
-            write_tx: Mutex::new(Some(write_tx)),
-            lazy_send_stream: Mutex::new(None),
-            deferred_recv: Mutex::new(None),
-            deferred_terminal: TerminalLatch::default(),
-            stop_tx: std::sync::Mutex::new(Some(stop_tx)),
-            budget: Mutex::new(budget),
-            send_budget: Mutex::new(None),
-            deferred_budget: Mutex::new(None),
-            write_error_slot: Mutex::new(write_error_slot),
-            read_error_slot,
-            deferred_read_error_slot: Mutex::new(None),
-            read_abort: Notify::new(),
-            read_aborted: AtomicBool::new(false),
-            finished: AtomicBool::new(false),
-            delivered: AtomicBool::new(true),
-            released: AtomicBool::new(false),
-            slot_watch: std::sync::OnceLock::new(),
-        }
-    }
-
     /// Construct an accepted server bidi stream without starting its receive
     /// bridge. The bridge starts on the first `read()` call, so unread streams
     /// remain a small bounded handle rather than retaining a task and scratch
