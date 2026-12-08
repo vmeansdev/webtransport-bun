@@ -1,11 +1,12 @@
 //! Client session task bootstrap (datagram send/recv forwarders and close settle).
 
 use super::session_streams::spawn_client_stream_tasks;
+use super::until_ended;
 use super::{
     client_recv_payload, finalize_client_terminal_state, run_client_datagram_forwarder,
-    settle_client_receive_accounting_after_close, AcceptBiReq, AcceptUniReq, ClientMetrics,
-    ClientSessionClosed, ClientSessionHandle, ForwarderDoneGuard, OpenBiReq, OpenUniReq,
-    CLIENT_DATAGRAM_RECV_CAPACITY,
+    settle_client_receive_accounting_after_close, AcceptBiReq, AcceptUniReq, ClientEndpoint,
+    ClientMetrics, ClientSessionClosed, ClientSessionHandle, ForwarderDoneGuard, OpenBiReq,
+    OpenUniReq, SessionTransport, CLIENT_DATAGRAM_RECV_CAPACITY,
 };
 use crate::client_pool::PoolReleaseGuard;
 use crate::client_stream::StreamBudget;
@@ -19,16 +20,18 @@ use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
 
 impl ClientSessionHandle {
     #[allow(clippy::too_many_arguments)]
-    pub fn spawn_session_task(
+    pub(crate) fn spawn_session_task(
         id: String,
         peer_ip: String,
         peer_port: u32,
         conn: wtransport::Connection,
+        endpoint: Option<Arc<ClientEndpoint>>,
         _release_guard: Option<PoolReleaseGuard>,
         on_closed: Option<ThreadsafeFunction<ClientSessionClosed, ErrorStrategy::Fatal>>,
         backpressure_timeout_ms: u64,
         limits: crate::limits::Limits,
         zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
+        log_channel: Option<crate::client_log::ClientLogChannel>,
     ) -> Self {
         let (dgram_send_tx, mut dgram_send_rx) = mpsc::channel::<Vec<u8>>(256);
         let (dgram_recv_tx, dgram_recv_rx) =
@@ -39,7 +42,13 @@ impl ClientSessionHandle {
         let (accept_bi_tx, accept_bi_rx) = mpsc::channel::<AcceptBiReq>(8);
         let (accept_uni_tx, accept_uni_rx) = mpsc::channel::<AcceptUniReq>(8);
         let (close_tx, mut close_rx) = watch::channel((0u32, String::new()));
-        let cm = Arc::new(ClientMetrics::default());
+        let log = log_channel
+            .as_ref()
+            .map(|chan| chan.for_session(&id, &peer_ip, peer_port));
+        let cm = Arc::new(ClientMetrics {
+            log: log.clone(),
+            ..ClientMetrics::default()
+        });
         let closed_flag = Arc::new(AtomicBool::new(false));
         let lifecycle_notify = Arc::new(Notify::new());
 
@@ -51,6 +60,11 @@ impl ClientSessionHandle {
         let max_streams_bidi = limits.max_streams_per_session_bidi;
         let max_streams_uni = limits.max_streams_per_session_uni;
         let datagram_budget_bytes = std::cmp::min(max_global, max_session);
+        let transport = Arc::new(SessionTransport::new(conn.clone(), endpoint));
+        // Ends the request loops below with the session. They otherwise wait
+        // on senders the JavaScript handle owns, keeping their connection
+        // clones (and so the UDP socket) until it is garbage collected.
+        let (ended_tx, ended_rx) = watch::channel(false);
 
         let handle = Self {
             id: id.clone(),
@@ -69,7 +83,7 @@ impl ClientSessionHandle {
             client_metrics: Arc::clone(&cm),
             closed: Arc::clone(&closed_flag),
             datagram_lifecycle_notify: Arc::clone(&lifecycle_notify),
-            conn: Some(conn.clone()),
+            transport: Arc::clone(&transport),
             zero_rtt,
         };
 
@@ -83,19 +97,24 @@ impl ClientSessionHandle {
             capacity_notify: StreamBudget::new_notify(),
             direction: crate::client_stream::BudgetDirection::Receive,
             backpressure_timeout_ms,
+            client_log: log.clone(),
         };
 
         CLIENT_RUNTIME.spawn(async move {
             let _guard = _release_guard;
+            // The only strong sender left once connect has returned: it goes
+            // when this task ends, and with it the batcher and the JS callback.
+            let _log_channel = log_channel;
             let conn_dgram_send = conn.clone();
             let conn_dgram_recv = conn.clone();
             let conn_closed = conn.clone();
 
             let cm_send = Arc::clone(&cm);
+            let mut ended = ended_rx.clone();
             crate::panic_guard::spawn_quic_task_scoped(
                 crate::panic_guard::PanicScope::Conn(conn.clone()),
                 async move {
-                    while let Some(bytes) = dgram_send_rx.recv().await {
+                    while let Some(bytes) = until_ended(&mut ended, dgram_send_rx.recv()).await {
                         let sz = bytes.len() as u64;
                         cm_send.queued_bytes.fetch_sub(sz, Ordering::Relaxed);
                         match conn_dgram_send.send_datagram(bytes.as_slice()) {
@@ -158,11 +177,16 @@ impl ClientSessionHandle {
                 open_uni_rx,
                 accept_bi_rx,
                 accept_uni_rx,
+                &ended_rx,
             );
 
             let (close_code, close_reason) = tokio::select! {
                 close_err = conn_closed.closed() => {
-                    crate::resolve_close_info(&conn_closed, &close_err).await
+                    let info = crate::resolve_close_info(&conn_closed, &close_err).await;
+                    cm.log(crate::client_log::ClientLogEvent::SessionEnded {
+                        reason: info.1.as_deref(),
+                    });
+                    info
                 }
                 _ = close_rx.changed() => {
                     let (code, reason) = close_rx.borrow().clone();
@@ -188,6 +212,8 @@ impl ClientSessionHandle {
                 },
             )
             .await;
+            ended_tx.send_replace(true);
+            transport.release();
         });
 
         handle

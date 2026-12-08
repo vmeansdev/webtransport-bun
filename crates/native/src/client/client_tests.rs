@@ -137,7 +137,7 @@ const TEARDOWN_BOUND: Duration = Duration::from_secs(5);
 const PAYLOAD: usize = 8;
 
 /// A detached handle plus the plumbing a datagram test needs. Handles built
-/// here have `conn: None`, so `initiate_close` exercises exactly the local
+/// here have no transport, so `initiate_close` exercises exactly the local
 /// close origin: sticky flag, lifecycle notify, close watch.
 struct DatagramTestHarness {
     handle: ClientSessionHandle,
@@ -182,7 +182,7 @@ impl DatagramTestHarness {
             client_metrics: Arc::clone(&metrics),
             closed: Arc::clone(&closed),
             datagram_lifecycle_notify: Arc::clone(&lifecycle_notify),
-            conn: None,
+            transport: Arc::default(),
             zero_rtt: None,
         };
         Self {
@@ -418,9 +418,9 @@ async fn accept_admitted_refuses_streams_over_the_cap_and_keeps_accepting() {
             let n = next.fetch_add(1, Ordering::Relaxed);
             async move { Ok::<u32, ()>(n) }
         },
-        |n: &mut u32| {
+        |n: u32| {
             let mut refused = refused.lock().unwrap();
-            refused.push(*n);
+            refused.push(n);
             if refused.len() == 3 {
                 held.lock().unwrap().take();
             }
@@ -662,7 +662,7 @@ async fn delivery_failure_removes_registry_entry_and_signals_close() {
         client_metrics: Arc::new(ClientMetrics::default()),
         closed: Arc::clone(&closed_flag),
         datagram_lifecycle_notify: Arc::new(Notify::new()),
-        conn: None,
+        transport: Arc::default(),
         zero_rtt: None,
     };
     let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
@@ -713,7 +713,7 @@ fn remove_registry_entry_recovers_poison_and_removes_entry() {
             client_metrics: Arc::new(ClientMetrics::default()),
             closed: Arc::new(AtomicBool::new(false)),
             datagram_lifecycle_notify: Arc::new(Notify::new()),
-            conn: None,
+            transport: Arc::default(),
             zero_rtt: None,
         },
     );
@@ -1550,5 +1550,102 @@ async fn the_single_read_lane_is_the_max_one_extraction() {
         h.queued_bytes(),
         PAYLOAD as u64,
         "the single lane takes exactly one item's bytes"
+    );
+}
+
+/// Binds a loopback client endpoint, connects it to a fresh server, and
+/// returns the connection with the client's local port and the server side.
+async fn loopback_client_connection() -> (
+    wtransport::Connection,
+    super::ClientEndpoint,
+    u16,
+    tokio::task::JoinHandle<(
+        wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>,
+        wtransport::Connection,
+    )>,
+) {
+    use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
+    let identity = Identity::self_signed(["localhost", "127.0.0.1"]).expect("identity");
+    let server = Endpoint::server(
+        ServerConfig::builder()
+            .with_bind_address(([127, 0, 0, 1], 0).into())
+            .with_identity(identity)
+            .build(),
+    )
+    .expect("server endpoint");
+    let server_port = server.local_addr().expect("server addr").port();
+    let accepted = tokio::spawn(async move {
+        let request = server.accept().await.await.expect("incoming");
+        let session = request.accept().await.expect("session");
+        (server, session)
+    });
+    let client = Endpoint::client(
+        ClientConfig::builder()
+            .with_bind_address(([127, 0, 0, 1], 0).into())
+            .with_no_cert_validation()
+            .build(),
+    )
+    .expect("client endpoint");
+    let client_port = client.local_addr().expect("client addr").port();
+    let conn = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        client.connect(format!("https://127.0.0.1:{server_port}")),
+    )
+    .await
+    .expect("connect in time")
+    .expect("connect");
+    (conn, client, client_port, accepted)
+}
+
+/// Whether the UDP port is free again, polled until `deadline`.
+async fn udp_port_released(port: u16, deadline: std::time::Duration) -> bool {
+    let until = tokio::time::Instant::now() + deadline;
+    loop {
+        if std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// The session close path, minus the napi handle: the connection is
+/// recorded as closing, the session is closed, and every other holder lets
+/// go. Nothing else touches the closing registry afterwards.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recorded_close_lets_go_of_the_client_socket_without_a_later_close_or_flush() {
+    let (conn, endpoint, port, accepted) = loopback_client_connection().await;
+    let _server = accepted.await.expect("accept task");
+    super::note_closing_connection(&conn, Some(&Arc::new(endpoint)));
+    conn.close_session(0, "");
+    drop(conn);
+    assert!(
+        udp_port_released(port, std::time::Duration::from_secs(5)).await,
+        "the closing registry still holds the client socket on port {port}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flush_returns_once_the_close_is_out_rather_than_at_the_age_limit() {
+    let (conn, endpoint, _port, accepted) = loopback_client_connection().await;
+    let _server = accepted.await.expect("accept task");
+    super::note_closing_connection(&conn, Some(&Arc::new(endpoint)));
+    conn.close_session(0, "");
+    let started = std::time::Instant::now();
+    let left = tokio::task::spawn_blocking(|| {
+        super::wait_until_drained(
+            super::prune_closing_connections,
+            super::CLOSE_IN_FLIGHT_LIMIT,
+        )
+    })
+    .await
+    .expect("flush");
+    assert_eq!(left, 0);
+    assert!(
+        started.elapsed() < super::CLOSE_IN_FLIGHT_LIMIT / 2,
+        "the flush waited {:?}, as if the close were never seen to go out",
+        started.elapsed()
     );
 }

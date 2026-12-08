@@ -13,14 +13,18 @@ use napi_derive::napi;
 
 /// Connect to a WebTransport server. Calls callback(err, handleId) when done.
 /// On success, use takeClientSession(handleId) to get the handle.
+///
+/// `log`, when given, receives this connect's log events in batches; it is
+/// released once the connect fails or its session ends.
 #[napi]
 pub fn connect(
     url: String,
     opts_json: String,
     on_closed: JsFunction,
     callback: JsFunction,
+    log: Option<JsFunction>,
 ) -> Result<()> {
-    crate::panic_guard::catch_panic(|| connect_inner(url, opts_json, on_closed, callback))
+    crate::panic_guard::catch_panic(|| connect_inner(url, opts_json, on_closed, callback, log))
 }
 
 fn connect_inner(
@@ -28,6 +32,7 @@ fn connect_inner(
     opts_json: String,
     on_closed: JsFunction,
     callback: JsFunction,
+    log: Option<JsFunction>,
 ) -> Result<()> {
     let on_closed_tsfn: ThreadsafeFunction<ClientSessionClosed, ErrorStrategy::Fatal> = on_closed
         .create_threadsafe_function(
@@ -75,29 +80,50 @@ fn connect_inner(
 
     let client_limits = parse_client_limits(&opts_json).map_err(napi::Error::from_reason)?;
     let bp_timeout_ms = client_limits.backpressure_timeout_ms;
+    let log_channel = match log {
+        Some(log_fn) => crate::client_log::open_client_log_channel(
+            CLIENT_RUNTIME.handle(),
+            Some(crate::deliver_to_tsfn(crate::log_callback_bridge(&log_fn)?)),
+            parse_log_debug(&opts_json),
+        ),
+        None => None,
+    };
 
     CLIENT_RUNTIME.spawn(async move {
         let result = match run_connect(&url, opts_json)
             .await
-            .map_err(|e| wt_from_upstream_error(e.to_string()))
-            .map(|(id, peer_ip, peer_port, conn, release_guard, zero_rtt)| {
-                let handle = ClientSessionHandle::spawn_session_task(
-                    id.clone(),
-                    peer_ip,
-                    peer_port,
-                    conn,
-                    release_guard,
-                    Some(on_closed_tsfn),
-                    bp_timeout_ms,
-                    client_limits,
-                    zero_rtt,
-                );
-                let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
-                if insertion.poison_recovered {
-                    report_client_registry_recovery("connect registry insert", &id);
+            .map_err(|e| {
+                let error = wt_from_upstream_error(e.to_string());
+                if let Some(chan) = &log_channel {
+                    chan.for_connect(&crate::client_log::connect_target(&url))
+                        .emit(crate::client_log::ClientLogEvent::ConnectFailed {
+                            message: &error.reason,
+                        });
                 }
-                id
-            }) {
+                error
+            })
+            .map(
+                |(id, peer_ip, peer_port, conn, endpoint, release_guard, zero_rtt)| {
+                    let handle = ClientSessionHandle::spawn_session_task(
+                        id.clone(),
+                        peer_ip,
+                        peer_port,
+                        conn,
+                        endpoint,
+                        release_guard,
+                        Some(on_closed_tsfn),
+                        bp_timeout_ms,
+                        client_limits,
+                        zero_rtt,
+                        log_channel,
+                    );
+                    let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
+                    if insertion.poison_recovered {
+                        report_client_registry_recovery("connect registry insert", &id);
+                    }
+                    id
+                },
+            ) {
             std::result::Result::Ok(id) => ConnectResult::Ok(id),
             std::result::Result::Err(msg) => ConnectResult::Err(msg.to_string()),
         };
@@ -110,6 +136,14 @@ fn connect_inner(
     });
 
     Ok(())
+}
+
+/// `debug` in the connect options: log events keep their detail.
+fn parse_log_debug(opts_json: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(opts_json)
+        .ok()
+        .and_then(|opts| opts.get("debug")?.as_bool())
+        .unwrap_or(false)
 }
 
 /// Take the client session handle from the registry. Call after connect callback succeeds.

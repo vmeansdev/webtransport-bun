@@ -14,6 +14,7 @@ mod session_handle;
 mod session_ops;
 mod session_streams;
 mod session_task;
+mod session_transport;
 mod tls;
 mod tls_pinning;
 
@@ -21,6 +22,7 @@ mod tls_pinning;
 mod client_tests;
 
 pub use close_flush::flush_client_closes;
+pub(crate) use close_flush::ClientEndpoint;
 pub use config::DEFAULT_CLIENT_IDLE_TIMEOUT_MS;
 pub(crate) use config::{
     apply_congestion_controller, build_client_tls_parts, effective_keep_alive_ms,
@@ -42,8 +44,8 @@ pub(crate) use config::{congestion_controller_label, insecure_loopback_client_co
 
 use close_flush::note_closing_connection;
 use config::{
-    build_quic_transport_config, build_wtransport_client_config, effective_max_datagram_size,
-    parse_client_limits,
+    build_quic_transport_config, build_wtransport_client_config, check_pooling_compatibility,
+    effective_max_datagram_size, parse_client_limits,
 };
 use connect::run_connect;
 use connect_0rtt::run_connect_0rtt;
@@ -65,13 +67,12 @@ use resolver::{
     accept_admitted, client_bind_config, connect_destination_ip, connect_url_and_resolver,
     DEFAULT_HANDSHAKE_TIMEOUT_MS,
 };
+use session_transport::{until_ended, SessionTransport};
 
 #[cfg(test)]
 use crate::datagram_batch::DATAGRAM_BATCH_MAX;
 #[cfg(test)]
-use close_flush::wait_until_drained;
-#[cfg(test)]
-use connect::check_pooling_compatibility;
+use close_flush::{prune_closing_connections, wait_until_drained, CLOSE_IN_FLIGHT_LIMIT};
 #[cfg(test)]
 use registry::remove_registry_entry;
 #[cfg(test)]

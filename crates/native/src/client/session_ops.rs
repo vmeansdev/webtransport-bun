@@ -105,7 +105,7 @@ impl ClientSessionHandle {
     }
 
     pub(super) fn wait_draining_inner(&self, env: Env) -> Result<JsObject> {
-        let conn = self.conn.clone();
+        let conn = self.transport.conn();
         env.spawn_future(async move {
             let Some(conn) = conn else { return Ok(()) };
             CLIENT_RUNTIME
@@ -222,8 +222,8 @@ impl ClientSessionHandle {
                 crate::report_channel_closed("client close signal");
             }
         }
-        if let Some(ref conn) = self.conn {
-            note_closing_connection(conn);
+        if let Some((conn, endpoint)) = self.transport.get() {
+            note_closing_connection(&conn, endpoint.as_ref());
             conn.close_session(code, &reason);
         }
     }

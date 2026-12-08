@@ -257,3 +257,28 @@ pub(super) fn effective_max_datagram_size(configured: usize, path: Option<usize>
     let effective = path.map_or(configured, |p| p.min(configured));
     u32::try_from(effective).unwrap_or(u32::MAX)
 }
+
+/// Option combinations pooling cannot honor. The TypeScript layer refuses
+/// them first with the same codes; this keeps the addon from accepting them
+/// when called directly.
+pub(super) fn check_pooling_compatibility(
+    allow_pooling: bool,
+    has_pinned_hashes: bool,
+    enable_0rtt: bool,
+) -> std::result::Result<(), &'static str> {
+    if !allow_pooling {
+        return Ok(());
+    }
+    if has_pinned_hashes {
+        return Err(
+            "E_UNSUPPORTED_ARGUMENT: serverCertificateHashes cannot be used with allowPooling=true",
+        );
+    }
+    // Pooling reuses live connections; 0-RTT is about new-connection latency
+    // and its has0Rtt/accepted0Rtt reporting is per-handshake. Combining the
+    // two would silently report nothing, so reject loudly instead.
+    if enable_0rtt {
+        return Err("E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true");
+    }
+    Ok(())
+}

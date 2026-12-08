@@ -116,6 +116,10 @@ impl ClientDatagramSendState {
                 self.client_metrics
                     .queued_bytes
                     .fetch_sub(sz, Ordering::Relaxed);
+                self.client_metrics
+                    .log(crate::client_log::ClientLogEvent::BackpressureTimeout(
+                        crate::client_log::BackpressureOp::DatagramSend,
+                    ));
                 Err(napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT"))
             }
         }

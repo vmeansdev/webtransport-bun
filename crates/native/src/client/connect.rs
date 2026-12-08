@@ -1,8 +1,8 @@
 //! Client connect orchestration, pooling compatibility, and 1-RTT connection driver.
 
 use super::{
-    build_wtransport_client_config, connect_destination_ip, connect_url_and_resolver,
-    map_connecting_error, parse_client_limits, parse_congestion_control,
+    build_wtransport_client_config, check_pooling_compatibility, connect_destination_ip,
+    connect_url_and_resolver, map_connecting_error, parse_client_limits, parse_congestion_control,
     parse_qpack_max_table_capacity, parse_server_certificate_hashes, run_connect_0rtt, CLIENT_POOL,
     CLIENT_SESSION_ID_COUNTER, CLIENT_SESSION_ID_SEED, DEFAULT_CLIENT_IDLE_TIMEOUT_MS,
     DEFAULT_HANDSHAKE_TIMEOUT_MS,
@@ -15,34 +15,10 @@ pub type RunConnectResult = (
     String,
     u32,
     wtransport::Connection,
+    Option<std::sync::Arc<super::ClientEndpoint>>,
     Option<PoolReleaseGuard>,
     Option<crate::zero_rtt::ZeroRttHandleState>,
 );
-
-/// Option combinations pooling cannot honor. The TypeScript layer refuses
-/// them first with the same codes; this keeps the addon from accepting them
-/// when called directly.
-pub(super) fn check_pooling_compatibility(
-    allow_pooling: bool,
-    has_pinned_hashes: bool,
-    enable_0rtt: bool,
-) -> std::result::Result<(), &'static str> {
-    if !allow_pooling {
-        return Ok(());
-    }
-    if has_pinned_hashes {
-        return Err(
-            "E_UNSUPPORTED_ARGUMENT: serverCertificateHashes cannot be used with allowPooling=true",
-        );
-    }
-    // Pooling reuses live connections; 0-RTT is about new-connection latency
-    // and its has0Rtt/accepted0Rtt reporting is per-handshake. Combining the
-    // two would silently report nothing, so reject loudly instead.
-    if enable_0rtt {
-        return Err("E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true");
-    }
-    Ok(())
-}
 
 type ConnectResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -215,7 +191,15 @@ async fn connect_pooled(
     let addr = conn.remote_address();
     let peer_ip = addr.ip().to_string();
     let peer_port = addr.port() as u32;
-    Ok((id, peer_ip, peer_port, conn, Some(release_guard), None))
+    Ok((
+        id,
+        peer_ip,
+        peer_port,
+        conn,
+        None,
+        Some(release_guard),
+        None,
+    ))
 }
 
 pub(super) async fn run_connect(url: &str, opts_json: String) -> ConnectResult<RunConnectResult> {
@@ -284,5 +268,13 @@ pub(super) async fn run_connect(url: &str, opts_json: String) -> ConnectResult<R
     let peer_ip = addr.ip().to_string();
     let peer_port = addr.port() as u32;
 
-    Ok((id, peer_ip, peer_port, conn, None, None))
+    Ok((
+        id,
+        peer_ip,
+        peer_port,
+        conn,
+        Some(std::sync::Arc::new(endpoint)),
+        None,
+        None,
+    ))
 }

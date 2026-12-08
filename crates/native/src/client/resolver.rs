@@ -6,12 +6,12 @@ use std::sync::Arc;
 
 pub(super) const DEFAULT_HANDSHAKE_TIMEOUT_MS: u64 = 10_000;
 
-/// Accepts the next peer stream that fits under the session cap, refusing (and
-/// dropping) the ones over it, the way the server's accept loop does. Returns
+/// Accepts the next peer stream that fits under the session cap, handing the
+/// ones over it to `refuse`, the way the server's accept loop does. Returns
 /// the stream with the guard that releases its slot.
 pub(super) async fn accept_admitted<T, E, F, Fut>(
     mut accept: F,
-    refuse: impl Fn(&mut T),
+    refuse: impl Fn(T),
     metrics: &Arc<ClientMetrics>,
     bidi: bool,
     cap: u64,
@@ -21,12 +21,12 @@ where
     Fut: std::future::Future<Output = std::result::Result<T, E>>,
 {
     loop {
-        let mut stream = accept().await?;
+        let stream = accept().await?;
         if metrics.try_admit_stream(bidi, cap) {
             let guard = crate::client_stream::StreamGuard::client(Arc::clone(metrics), bidi);
             return Ok((stream, guard));
         }
-        refuse(&mut stream);
+        refuse(stream);
     }
 }
 

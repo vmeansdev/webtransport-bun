@@ -120,6 +120,7 @@ pub(super) async fn run_connect_0rtt(
         peer_ip,
         peer_port,
         conn,
+        Some(Arc::new(endpoint)),
         None,
         Some(crate::zero_rtt::ZeroRttHandleState { has_0rtt, accepted }),
     ))

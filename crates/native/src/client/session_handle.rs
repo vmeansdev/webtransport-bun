@@ -2,6 +2,7 @@
 
 use super::{
     effective_max_datagram_size, AcceptBiReq, AcceptUniReq, ClientMetrics, OpenBiReq, OpenUniReq,
+    SessionTransport,
 };
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use crate::error::WtResult;
@@ -31,7 +32,9 @@ pub struct ClientSessionHandle {
     pub(super) client_metrics: Arc<ClientMetrics>,
     pub(super) closed: Arc<AtomicBool>,
     pub(super) datagram_lifecycle_notify: Arc<Notify>,
-    pub(super) conn: Option<wtransport::Connection>,
+    /// The connection, for wire-level stats, drain and close; empty for
+    /// detached/test handles and once the session has ended.
+    pub(super) transport: Arc<SessionTransport>,
     pub(super) zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
 }
 
@@ -77,20 +80,24 @@ impl ClientSessionHandle {
         if self.closed.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        Ok(self.conn.as_ref().map(crate::metrics::quic_stats_from_conn))
+        Ok(self
+            .transport
+            .conn()
+            .as_ref()
+            .map(crate::metrics::quic_stats_from_conn))
     }
 
     #[napi]
     pub fn max_datagram_size(&self) -> u32 {
-        let path = self.conn.as_ref().and_then(|c| c.max_datagram_size());
+        let path = self.transport.conn().and_then(|c| c.max_datagram_size());
         effective_max_datagram_size(self.max_datagram_size, path)
     }
 
     #[napi]
     pub fn path_max_datagram_size(&self) -> WtResult<Option<u32>> {
         Ok(self
-            .conn
-            .as_ref()
+            .transport
+            .conn()
             .and_then(|c| c.max_datagram_size())
             .map(|n| n as u32))
     }
@@ -139,7 +146,7 @@ impl ClientSessionHandle {
 
     #[napi]
     pub fn drain(&self) -> WtResult<()> {
-        if let Some(ref conn) = self.conn {
+        if let Some(conn) = self.transport.conn() {
             conn.drain_session();
         }
         Ok(())
