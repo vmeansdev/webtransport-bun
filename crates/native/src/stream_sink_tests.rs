@@ -1,0 +1,1065 @@
+use super::*;
+
+/// Aligned test buffer standing in for a SAB backing store.
+struct TestBuffer(Vec<u64>);
+
+impl TestBuffer {
+    fn new(data_capacity: u32) -> Self {
+        Self(vec![0u64; (DATA_OFFSET + data_capacity as usize) / 8])
+    }
+    fn base(&mut self) -> *mut u8 {
+        self.0.as_mut_ptr() as *mut u8
+    }
+    fn len(&self) -> usize {
+        self.0.len() * 8
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RefRecord {
+    kind: u8,
+    timestamp_ns: u64,
+    stream_offset: u64,
+    payload: Vec<u8>,
+    aux: u32,
+}
+
+/// Reference consumer: the Rust twin of the worker-side SinkReader,
+/// used to prove FIFO byte-exactness against the producer.
+struct RefConsumer {
+    base: *mut u8,
+    data_capacity: u32,
+}
+
+impl RefConsumer {
+    fn new(base: *mut u8, data_capacity: u32) -> Self {
+        Self {
+            base,
+            data_capacity,
+        }
+    }
+    fn atomic_u32(&self, off: usize) -> &AtomicU32 {
+        unsafe { &*(self.base.add(off) as *const AtomicU32) }
+    }
+    fn read_u32(&self, pos: u32, off: usize) -> u32 {
+        unsafe { (self.base.add(DATA_OFFSET + pos as usize + off) as *const u32).read_unaligned() }
+    }
+    fn read_u64(&self, pos: u32, off: usize) -> u64 {
+        unsafe { (self.base.add(DATA_OFFSET + pos as usize + off) as *const u64).read_unaligned() }
+    }
+    fn next(&mut self) -> Option<RefRecord> {
+        loop {
+            let head = self.atomic_u32(OFF_HEAD).load(Ordering::Relaxed);
+            let tail = self.atomic_u32(OFF_TAIL).load(Ordering::Acquire);
+            if head == tail {
+                return None;
+            }
+            let pos = head & (self.data_capacity - 1);
+            let rec_len = u32::from_le(self.read_u32(pos, 0));
+            let kind = unsafe { self.base.add(DATA_OFFSET + pos as usize + 4).read() };
+            if kind == RecordType::Wrap as u8 {
+                self.atomic_u32(OFF_HEAD)
+                    .store(head.wrapping_add(rec_len), Ordering::Release);
+                continue;
+            }
+            let payload_len = u32::from_le(self.read_u32(pos, 24)) as usize;
+            let mut payload = vec![0u8; payload_len];
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    self.base
+                        .add(DATA_OFFSET + pos as usize + RECORD_HEADER_BYTES),
+                    payload.as_mut_ptr(),
+                    payload_len,
+                );
+            }
+            let record = RefRecord {
+                kind,
+                timestamp_ns: u64::from_le(self.read_u64(pos, 8)),
+                stream_offset: u64::from_le(self.read_u64(pos, 16)),
+                payload,
+                aux: u32::from_le(self.read_u32(pos, 28)),
+            };
+            self.atomic_u32(OFF_HEAD)
+                .store(head.wrapping_add(rec_len), Ordering::Release);
+            self.atomic_u32(OFF_HEARTBEAT)
+                .fetch_add(1, Ordering::Relaxed);
+            return Some(record);
+        }
+    }
+}
+
+/// Deterministic xorshift so fuzz loops are reproducible.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+    fn below(&mut self, bound: usize) -> usize {
+        (self.next() % bound as u64) as usize
+    }
+}
+
+fn patterned(seq: u64, len: usize) -> Vec<u8> {
+    (0..len)
+        .map(|i| ((seq as usize).wrapping_add(i) % 251) as u8)
+        .collect()
+}
+
+#[test]
+fn init_validates_geometry() {
+    let mut buffer = TestBuffer::new(1024);
+    let base = buffer.base();
+    let len = buffer.len();
+    unsafe {
+        assert!(SinkRing::init(base, len, 1000, 0, OverflowMode::Block).is_err());
+        assert!(SinkRing::init(base, len, 512, 0, OverflowMode::Block).is_err());
+        assert!(SinkRing::init(base, 100, 1024, 0, OverflowMode::Block).is_err());
+        let ring = SinkRing::init(base, len, 1024, FLAG_FRAMING, OverflowMode::Block).unwrap();
+        assert_eq!(ring.state(), STATE_ACTIVE);
+    }
+    let consumer = RefConsumer::new(base, 1024);
+    assert_eq!(
+        consumer.atomic_u32(OFF_MAGIC).load(Ordering::Relaxed),
+        MAGIC
+    );
+    assert_eq!(
+        consumer.atomic_u32(OFF_VERSION).load(Ordering::Relaxed),
+        LAYOUT_VERSION
+    );
+    assert_eq!(
+        consumer.atomic_u32(OFF_FLAGS).load(Ordering::Relaxed),
+        FLAG_FRAMING
+    );
+}
+
+#[test]
+fn round_trip_preserves_records_exactly() {
+    let mut buffer = TestBuffer::new(4096);
+    let base = buffer.base();
+    let len = buffer.len();
+    let mut ring = unsafe { SinkRing::init(base, len, 4096, 0, OverflowMode::Block).unwrap() };
+    let mut consumer = RefConsumer::new(base, 4096);
+    let payloads = [3usize, 0, 17, 256, 800];
+    for (i, plen) in payloads.iter().enumerate() {
+        let payload = patterned(i as u64, *plen);
+        assert_eq!(
+            ring.push(RecordType::Data, 1000 + i as u64, 10 * i as u64, &payload)
+                .unwrap(),
+            PushOutcome::Written
+        );
+    }
+    assert!(ring.push_terminal(RecordType::Eof, 9999, 1076, &[], 0));
+    for (i, plen) in payloads.iter().enumerate() {
+        let record = consumer.next().expect("record present");
+        assert_eq!(record.kind, RecordType::Data as u8);
+        assert_eq!(record.timestamp_ns, 1000 + i as u64);
+        assert_eq!(record.stream_offset, 10 * i as u64);
+        assert_eq!(record.payload, patterned(i as u64, *plen));
+    }
+    let eof = consumer.next().expect("terminal present");
+    assert_eq!(eof.kind, RecordType::Eof as u8);
+    assert_eq!(eof.stream_offset, 1076);
+    assert!(consumer.next().is_none());
+}
+
+#[test]
+fn fuzz_wraparound_fifo_integrity() {
+    let cap: u32 = 4096;
+    let mut buffer = TestBuffer::new(cap);
+    let base = buffer.base();
+    let len = buffer.len();
+    let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
+    let mut consumer = RefConsumer::new(base, cap);
+    let mut rng = Rng(0x5744_2026);
+    let mut next_seq: u64 = 0;
+    let mut expect_seq: u64 = 0;
+    let mut offset: u64 = 0;
+    for _ in 0..200_000 {
+        if rng.next().is_multiple_of(2) {
+            let plen = rng.below(max_payload_bytes(cap) + 1);
+            let payload = patterned(next_seq, plen);
+            match ring
+                .push(RecordType::Data, next_seq, offset, &payload)
+                .unwrap()
+            {
+                PushOutcome::Written => {
+                    next_seq += 1;
+                    offset += plen as u64;
+                }
+                PushOutcome::WouldBlock => {
+                    let record = consumer.next().expect("full ring must have records");
+                    assert_eq!(record.timestamp_ns, expect_seq);
+                    assert_eq!(record.payload, patterned(expect_seq, record.payload.len()));
+                    expect_seq += 1;
+                }
+                PushOutcome::Dropped => unreachable!("block mode never drops"),
+            }
+        } else if let Some(record) = consumer.next() {
+            assert_eq!(record.timestamp_ns, expect_seq, "FIFO order violated");
+            assert_eq!(record.payload, patterned(expect_seq, record.payload.len()));
+            expect_seq += 1;
+        }
+    }
+    while let Some(record) = consumer.next() {
+        assert_eq!(record.timestamp_ns, expect_seq);
+        expect_seq += 1;
+    }
+    assert_eq!(expect_seq, next_seq);
+    assert!(ring.high_water_bytes() > 0);
+    assert!(ring.consumer_heartbeat() > 0);
+}
+
+#[test]
+fn cursor_wraparound_across_u32_boundary() {
+    let cap: u32 = 1024;
+    let mut buffer = TestBuffer::new(cap);
+    let base = buffer.base();
+    let len = buffer.len();
+    let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
+    // Park both free-running cursors just below u32::MAX at a position
+    // that is ring-aligned (a multiple of cap keeps geometry honest).
+    let start = u32::MAX - (u32::MAX % cap) - 4 * cap;
+    ring.config_u32(OFF_TAIL).store(start, Ordering::Relaxed);
+    ring.config_u32(OFF_HEAD).store(start, Ordering::Relaxed);
+    let mut consumer = RefConsumer::new(base, cap);
+    let mut expect = 0u64;
+    for seq in 0..2_000u64 {
+        let payload = patterned(seq, 100);
+        loop {
+            match ring.push(RecordType::Data, seq, 0, &payload).unwrap() {
+                PushOutcome::Written => break,
+                PushOutcome::WouldBlock => {
+                    let record = consumer.next().unwrap();
+                    assert_eq!(record.timestamp_ns, expect);
+                    expect += 1;
+                }
+                PushOutcome::Dropped => unreachable!(),
+            }
+        }
+    }
+    while let Some(record) = consumer.next() {
+        assert_eq!(record.timestamp_ns, expect);
+        expect += 1;
+    }
+    assert_eq!(expect, 2_000);
+    // Both cursors crossed the 2^32 boundary during the run.
+    assert!(ring.tail() < start);
+}
+
+#[test]
+fn drop_newest_counts_and_discloses_gap() {
+    let cap: u32 = 1024;
+    let mut buffer = TestBuffer::new(cap);
+    let base = buffer.base();
+    let len = buffer.len();
+    let mut ring = unsafe {
+        SinkRing::init(base, len, cap, FLAG_DROP_NEWEST, OverflowMode::DropNewest).unwrap()
+    };
+    let mut consumer = RefConsumer::new(base, cap);
+    let payload = patterned(0, 200);
+    let mut written = 0u64;
+    let mut offset = 0u64;
+    // Fill until drops start.
+    loop {
+        match ring
+            .push(RecordType::Data, written, offset, &payload)
+            .unwrap()
+        {
+            PushOutcome::Written => {
+                written += 1;
+                offset += payload.len() as u64;
+            }
+            PushOutcome::Dropped => break,
+            PushOutcome::WouldBlock => unreachable!("drop mode never blocks"),
+        }
+    }
+    let gap_start = offset;
+    // Two more drops accumulate into the same pending gap.
+    for _ in 0..2 {
+        assert_eq!(
+            ring.push(RecordType::Data, 99, offset, &payload).unwrap(),
+            PushOutcome::Dropped
+        );
+        offset += payload.len() as u64;
+    }
+    assert_eq!(ring.dropped_records(), 3);
+    assert_eq!(ring.dropped_bytes(), 3 * payload.len() as u64);
+    // Drain one record; the next push must disclose the gap first.
+    consumer.next().unwrap();
+    consumer.next().unwrap();
+    assert_eq!(
+        ring.push(RecordType::Data, written, offset, &payload)
+            .unwrap(),
+        PushOutcome::Written
+    );
+    let mut kinds = Vec::new();
+    while let Some(record) = consumer.next() {
+        if record.kind == RecordType::DropGap as u8 {
+            assert_eq!(record.aux, 3);
+            assert_eq!(record.stream_offset, gap_start);
+        }
+        kinds.push(record.kind);
+    }
+    assert!(kinds.contains(&(RecordType::DropGap as u8)));
+    // The gap precedes the record written after it.
+    let gap_index = kinds
+        .iter()
+        .position(|k| *k == RecordType::DropGap as u8)
+        .unwrap();
+    assert_eq!(kinds[gap_index + 1], RecordType::Data as u8);
+}
+
+#[test]
+fn terminal_always_commits_and_is_exactly_once() {
+    let cap: u32 = 1024;
+    // Sweep tail geometry: park the tail at every 8-byte alignment class
+    // near the region end, fill to the usable limit, and require the
+    // terminal to commit from the reserve every time.
+    for park in 0..28u32 {
+        let mut buffer = TestBuffer::new(cap);
+        let base = buffer.base();
+        let len = buffer.len();
+        let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
+        let mut consumer = RefConsumer::new(base, cap);
+        // Position the tail: write one record whose padded length lands
+        // the tail at an arbitrary spot, then drain it so fill is zero.
+        let plen = (park * 8) as usize;
+        ring.push(RecordType::Data, 0, 0, &patterned(0, plen))
+            .unwrap();
+        consumer.next().unwrap();
+        // Fill with mid-size records until WouldBlock.
+        let filler = patterned(1, 96);
+        while ring.push(RecordType::Data, 1, 0, &filler).unwrap() == PushOutcome::Written {}
+        // Terminal with the largest allowed payload must still commit.
+        let code = b"E_SINK_STALLED_MAX_LEN_PAD_PAD__";
+        assert_eq!(code.len(), MAX_TERMINAL_PAYLOAD_BYTES);
+        assert!(ring.push_terminal(RecordType::Error, 7, 0, code, 0));
+        assert!(!ring.push_terminal(RecordType::Error, 8, 0, code, 0));
+        assert_eq!(ring.state(), STATE_TERMINAL_COMMITTED);
+        // The consumer sees every filler record, then the terminal, in
+        // order and intact.
+        let mut last = None;
+        while let Some(record) = consumer.next() {
+            last = Some(record);
+        }
+        let last = last.unwrap();
+        assert_eq!(last.kind, RecordType::Error as u8);
+        assert_eq!(last.payload, code);
+    }
+}
+
+#[test]
+fn exited_state_is_visible() {
+    let mut buffer = TestBuffer::new(1024);
+    let base = buffer.base();
+    let len = buffer.len();
+    let ring = unsafe {
+        SinkRing::init(base, len, 1024, FLAG_PRODUCER_NOTIFIES, OverflowMode::Block).unwrap()
+    };
+    ring.set_exited();
+    assert_eq!(ring.state(), STATE_EXITED);
+    let consumer = RefConsumer::new(base, 1024);
+    assert_eq!(
+        consumer.atomic_u32(OFF_FLAGS).load(Ordering::Relaxed),
+        FLAG_PRODUCER_NOTIFIES
+    );
+}
+
+#[test]
+fn deframer_cuts_frames_at_every_split_point() {
+    let config = FramingConfig {
+        header_bytes: 8,
+        length_offset: 2,
+        length_width: 2,
+        little_endian: true,
+        length_includes_header: false,
+        max_frame_bytes: 512,
+    };
+    // Three frames with varied payload sizes, concatenated.
+    let mut wire = Vec::new();
+    let mut frames = Vec::new();
+    for (seq, plen) in [(1u8, 0usize), (2, 33), (3, 120)] {
+        let mut frame = vec![seq, 0xAA, 0, 0, 0, 0, 0, 0];
+        frame[2..4].copy_from_slice(&(plen as u16).to_le_bytes());
+        frame.extend(patterned(seq as u64, plen));
+        wire.extend_from_slice(&frame);
+        frames.push(frame);
+    }
+    for split in 0..=wire.len() {
+        let mut deframer = Deframer::new(config.clone()).unwrap();
+        let mut seen: Vec<Vec<u8>> = Vec::new();
+        for chunk in [&wire[..split], &wire[split..]] {
+            deframer
+                .push::<String>(chunk, |frame| {
+                    seen.push(frame.to_vec());
+                    Ok(())
+                })
+                .unwrap();
+        }
+        assert_eq!(seen, frames, "split at {split}");
+        assert_eq!(deframer.pending_bytes(), 0);
+    }
+}
+
+#[test]
+fn deframer_variants_and_faults() {
+    // Big-endian, length includes header.
+    let config = FramingConfig {
+        header_bytes: 4,
+        length_offset: 0,
+        length_width: 4,
+        little_endian: false,
+        length_includes_header: true,
+        max_frame_bytes: 64,
+    };
+    let mut deframer = Deframer::new(config.clone()).unwrap();
+    let mut frame = 12u32.to_be_bytes().to_vec();
+    frame.extend(patterned(9, 8));
+    let mut seen = 0;
+    deframer
+        .push::<String>(&frame, |f| {
+            assert_eq!(f.len(), 12);
+            seen += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(seen, 1);
+    // Claimed length below header size is a wire fault.
+    let mut deframer = Deframer::new(config.clone()).unwrap();
+    assert!(deframer
+        .push::<String>(&2u32.to_be_bytes(), |_| Ok(()))
+        .is_err());
+    // Oversized frame is a wire fault.
+    let mut deframer = Deframer::new(config).unwrap();
+    assert!(deframer
+        .push::<String>(&65u32.to_be_bytes(), |_| Ok(()))
+        .is_err());
+    // Invalid configs are rejected up front.
+    assert!(Deframer::new(FramingConfig {
+        header_bytes: 0,
+        length_offset: 0,
+        length_width: 1,
+        little_endian: true,
+        length_includes_header: false,
+        max_frame_bytes: 16,
+    })
+    .is_err());
+    assert!(Deframer::new(FramingConfig {
+        header_bytes: 4,
+        length_offset: 3,
+        length_width: 2,
+        little_endian: true,
+        length_includes_header: false,
+        max_frame_bytes: 16,
+    })
+    .is_err());
+}
+
+fn wide_config(includes_header: bool, little_endian: bool) -> FramingConfig {
+    FramingConfig {
+        header_bytes: 8,
+        length_offset: 0,
+        length_width: 8,
+        little_endian,
+        length_includes_header: includes_header,
+        max_frame_bytes: 1024,
+    }
+}
+
+fn encode_len(value: u64, little_endian: bool) -> [u8; 8] {
+    if little_endian {
+        value.to_le_bytes()
+    } else {
+        value.to_be_bytes()
+    }
+}
+
+/// Run a header through every deframer entry point and require a frame fault.
+fn assert_frame_fault(config: &FramingConfig, header: [u8; 8]) {
+    let mut deframer = Deframer::new(config.clone()).unwrap();
+    let err = deframer
+        .push::<String>(&header, |_| Ok(()))
+        .expect_err("push must fault");
+    assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+    let mut deframer = Deframer::new(config.clone()).unwrap();
+    let mut out = Vec::new();
+    let err = deframer
+        .push_bytes(&bytes::Bytes::copy_from_slice(&header), &mut out)
+        .expect_err("push_bytes must fault");
+    assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+    assert!(out.is_empty());
+    // Same header arriving split across the staging path.
+    let mut deframer = Deframer::new(config.clone()).unwrap();
+    deframer.push::<String>(&header[..3], |_| Ok(())).unwrap();
+    let err = deframer
+        .push::<String>(&header[3..], |_| Ok(()))
+        .expect_err("staged push must fault");
+    assert!(err.starts_with("E_SINK_FRAME_FAULT"), "{err}");
+}
+
+#[test]
+fn frame_len_rejects_wrapping_and_oversized_lengths() {
+    for little_endian in [false, true] {
+        let config = wide_config(false, little_endian);
+        let header = config.header_bytes as u64;
+        for value in [
+            u64::MAX,
+            u64::MAX - header + 1,
+            u64::MAX - header,
+            u64::MAX - header - 1,
+            config.max_frame_bytes as u64 - header + 1,
+        ] {
+            assert_frame_fault(&config, encode_len(value, little_endian));
+        }
+        // Exactly at the cap is accepted.
+        let ok = config.max_frame_bytes as u64 - header;
+        assert_eq!(
+            config.frame_len(&encode_len(ok, little_endian)),
+            Ok(config.max_frame_bytes)
+        );
+        // Zero-length payload is legitimate and advances by the header.
+        assert_eq!(config.frame_len(&encode_len(0, little_endian)), Ok(8));
+    }
+}
+
+#[test]
+fn frame_len_rejects_wrapping_lengths_that_include_the_header() {
+    for little_endian in [false, true] {
+        let config = wide_config(true, little_endian);
+        for value in [0u64, 7, u64::MAX, u64::MAX - 7, 1025] {
+            assert_frame_fault(&config, encode_len(value, little_endian));
+        }
+        assert_eq!(config.frame_len(&encode_len(8, little_endian)), Ok(8));
+        assert_eq!(config.frame_len(&encode_len(1024, little_endian)), Ok(1024));
+    }
+}
+
+#[test]
+fn zero_payload_frames_advance_without_looping() {
+    let config = wide_config(false, false);
+    let mut wire = Vec::new();
+    for _ in 0..5 {
+        wire.extend_from_slice(&0u64.to_be_bytes());
+    }
+    let mut deframer = Deframer::new(config.clone()).unwrap();
+    let mut seen = 0;
+    deframer
+        .push::<String>(&wire, |f| {
+            assert_eq!(f.len(), 8);
+            seen += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(seen, 5);
+    let mut deframer = Deframer::new(config).unwrap();
+    let mut out = Vec::new();
+    deframer
+        .push_bytes(&bytes::Bytes::from(wire), &mut out)
+        .unwrap();
+    assert_eq!(out.len(), 5);
+    assert_eq!(deframer.pending_bytes(), 0);
+}
+
+struct TaskHarness {
+    tx: tokio::sync::mpsc::Sender<std::result::Result<bytes::Bytes, SinkWireError>>,
+    counters: std::sync::Arc<SinkCounters>,
+    stop: std::sync::Arc<SinkStop>,
+    exited: std::sync::Arc<SinkStop>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// Drive `run_sink_task` over the test source against a caller-owned
+/// buffer. The buffer must outlive the task; tests await `task` before
+/// dropping it.
+fn spawn_task_harness(
+    buffer: &mut TestBuffer,
+    data_capacity: u32,
+    flags: u32,
+    mode: OverflowMode,
+    config_framing: Option<FramingConfig>,
+    backpressure_timeout: std::time::Duration,
+    idle_timeout: Option<std::time::Duration>,
+) -> TaskHarness {
+    let base = buffer.base();
+    let len = buffer.len();
+    let ring = unsafe { SinkRing::init(base, len, data_capacity, flags, mode).unwrap() };
+    let (tx, rx) = tokio::sync::mpsc::channel(16);
+    let counters = std::sync::Arc::new(SinkCounters::default());
+    let stop = std::sync::Arc::new(SinkStop::new());
+    let exited = std::sync::Arc::new(SinkStop::new());
+    let config = SinkTaskConfig {
+        clock: SinkClock::Monotonic,
+        framing: config_framing.map(|f| Deframer::new(f).unwrap()),
+        backpressure_timeout,
+        idle_timeout,
+        base_offset: 0,
+    };
+    let task = tokio::spawn(run_sink_task(
+        SinkSource::Test(rx),
+        ring,
+        config,
+        std::sync::Arc::clone(&counters),
+        std::sync::Arc::clone(&stop),
+        SinkExitGuard::new(std::sync::Arc::clone(&exited), || {}),
+        (),
+    ));
+    TaskHarness {
+        tx,
+        counters,
+        stop,
+        exited,
+        task,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_raw_mode_records_chunks_and_eof() {
+    let cap: u32 = 4096;
+    let mut buffer = TestBuffer::new(cap);
+    let harness = spawn_task_harness(
+        &mut buffer,
+        cap,
+        0,
+        OverflowMode::Block,
+        None,
+        std::time::Duration::from_secs(5),
+        None,
+    );
+    for seq in 0..3u64 {
+        harness
+            .tx
+            .send(Ok(bytes::Bytes::from(patterned(seq, 50))))
+            .await
+            .unwrap();
+    }
+    drop(harness.tx); // channel close = EOF
+    harness.task.await.unwrap();
+    assert!(harness.exited.fired());
+    assert_eq!(harness.counters.records.load(Ordering::Relaxed), 3);
+    assert_eq!(harness.counters.bytes_in.load(Ordering::Relaxed), 150);
+    assert_eq!(
+        harness.counters.task_state.load(Ordering::Acquire),
+        TASK_EOF
+    );
+    let mut consumer = RefConsumer::new(buffer.base(), cap);
+    for seq in 0..3u64 {
+        let record = consumer.next().unwrap();
+        assert_eq!(record.kind, RecordType::Data as u8);
+        assert_eq!(record.stream_offset, seq * 50);
+        assert_eq!(record.payload, patterned(seq, 50));
+        assert!(record.timestamp_ns > 0);
+    }
+    let terminal = consumer.next().unwrap();
+    assert_eq!(terminal.kind, RecordType::Eof as u8);
+    assert_eq!(terminal.stream_offset, 150);
+    assert!(consumer.next().is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_framed_mode_emits_messages_and_faults() {
+    let framing = FramingConfig {
+        header_bytes: 4,
+        length_offset: 0,
+        length_width: 2,
+        little_endian: true,
+        length_includes_header: false,
+        max_frame_bytes: 256,
+    };
+    let cap: u32 = 4096;
+    let mut buffer = TestBuffer::new(cap);
+    let harness = spawn_task_harness(
+        &mut buffer,
+        cap,
+        FLAG_FRAMING,
+        OverflowMode::Block,
+        Some(framing),
+        std::time::Duration::from_secs(5),
+        None,
+    );
+    // Two frames, the second split across chunks.
+    let mut frame_a = vec![10, 0, 0xAA, 0xBB];
+    frame_a[0..2].copy_from_slice(&10u16.to_le_bytes());
+    frame_a.extend(patterned(1, 10));
+    let mut frame_b = vec![0, 0, 0xCC, 0xDD];
+    frame_b[0..2].copy_from_slice(&30u16.to_le_bytes());
+    frame_b.extend(patterned(2, 30));
+    let mut wire = frame_a.clone();
+    wire.extend_from_slice(&frame_b);
+    let (first, second) = wire.split_at(frame_a.len() + 7);
+    harness
+        .tx
+        .send(Ok(bytes::Bytes::copy_from_slice(first)))
+        .await
+        .unwrap();
+    harness
+        .tx
+        .send(Ok(bytes::Bytes::copy_from_slice(second)))
+        .await
+        .unwrap();
+    // A frame claiming more than max_frame_bytes is a wire fault.
+    let mut oversized = vec![0, 0, 0, 0];
+    oversized[0..2].copy_from_slice(&1000u16.to_le_bytes());
+    harness
+        .tx
+        .send(Ok(bytes::Bytes::from(oversized)))
+        .await
+        .unwrap();
+    harness.task.await.unwrap();
+    assert_eq!(
+        harness.counters.task_state.load(Ordering::Acquire),
+        TASK_ERROR
+    );
+    let mut consumer = RefConsumer::new(buffer.base(), cap);
+    let a = consumer.next().unwrap();
+    assert_eq!(a.kind, RecordType::Message as u8);
+    assert_eq!(a.payload, frame_a);
+    assert_eq!(a.stream_offset, 0);
+    let b = consumer.next().unwrap();
+    assert_eq!(b.payload, frame_b);
+    assert_eq!(b.stream_offset, frame_a.len() as u64);
+    let terminal = consumer.next().unwrap();
+    assert_eq!(terminal.kind, RecordType::Error as u8);
+    assert_eq!(terminal.payload, b"E_SINK_FRAME_FAULT");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_block_mode_stalls_without_consumer_heartbeat() {
+    let cap: u32 = MIN_DATA_CAPACITY;
+    let mut buffer = TestBuffer::new(cap);
+    let harness = spawn_task_harness(
+        &mut buffer,
+        cap,
+        0,
+        OverflowMode::Block,
+        None,
+        std::time::Duration::from_millis(80),
+        None,
+    );
+    // More bytes than the ring holds, and nobody drains.
+    for seq in 0..16u64 {
+        if harness
+            .tx
+            .send(Ok(bytes::Bytes::from(patterned(seq, 200))))
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    harness.task.await.unwrap();
+    assert_eq!(
+        harness.counters.task_state.load(Ordering::Acquire),
+        TASK_STALLED
+    );
+    // The terminal committed from the reserve even though the ring was
+    // full; it is the last record.
+    let mut consumer = RefConsumer::new(buffer.base(), cap);
+    let mut last = None;
+    while let Some(record) = consumer.next() {
+        last = Some(record);
+    }
+    let last = last.unwrap();
+    assert_eq!(last.kind, RecordType::Error as u8);
+    assert_eq!(last.payload, b"E_SINK_STALLED");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_stop_commits_closed_terminal() {
+    let cap: u32 = 4096;
+    let mut buffer = TestBuffer::new(cap);
+    let harness = spawn_task_harness(
+        &mut buffer,
+        cap,
+        0,
+        OverflowMode::Block,
+        None,
+        std::time::Duration::from_secs(5),
+        None,
+    );
+    harness
+        .tx
+        .send(Ok(bytes::Bytes::from(patterned(0, 20))))
+        .await
+        .unwrap();
+    harness.stop.fire();
+    harness.task.await.unwrap();
+    assert_eq!(
+        harness.counters.task_state.load(Ordering::Acquire),
+        TASK_CLOSED
+    );
+    let mut consumer = RefConsumer::new(buffer.base(), cap);
+    let mut last = None;
+    while let Some(record) = consumer.next() {
+        last = Some(record);
+    }
+    assert_eq!(last.unwrap().payload, b"E_SINK_CLOSED");
+}
+
+#[test]
+fn exit_guard_fires_exited_then_callback_once_on_normal_drop() {
+    let exited = std::sync::Arc::new(SinkStop::new());
+    let calls = std::sync::Arc::new(AtomicU32::new(0));
+    let seen_exited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (callback_calls, seen, callback_exited) = (
+            std::sync::Arc::clone(&calls),
+            std::sync::Arc::clone(&seen_exited),
+            std::sync::Arc::clone(&exited),
+        );
+        let _guard = SinkExitGuard::new(std::sync::Arc::clone(&exited), move || {
+            seen.store(callback_exited.fired(), Ordering::SeqCst);
+            callback_calls.fetch_add(1, Ordering::SeqCst);
+        });
+        assert!(!exited.fired());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+    }
+    assert!(exited.fired());
+    assert!(seen_exited.load(Ordering::SeqCst));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn exit_guard_fires_on_panic_unwind() {
+    let exited = std::sync::Arc::new(SinkStop::new());
+    let calls = std::sync::Arc::new(AtomicU32::new(0));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let calls = std::sync::Arc::clone(&calls);
+        let _guard = SinkExitGuard::new(std::sync::Arc::clone(&exited), move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+        });
+        panic!("task body panicked");
+    }));
+    assert!(result.is_err());
+    assert!(exited.fired());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+/// The task future dropped before it ever ran (abort / runtime teardown)
+/// still reports exit and runs the callback once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_exit_callback_runs_once_when_the_future_is_cancelled() {
+    let cap: u32 = 4096;
+    let mut buffer = TestBuffer::new(cap);
+    let ring = unsafe {
+        SinkRing::init(buffer.base(), buffer.len(), cap, 0, OverflowMode::Block).unwrap()
+    };
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let calls = std::sync::Arc::new(AtomicU32::new(0));
+    let exited = std::sync::Arc::new(SinkStop::new());
+    let task = tokio::spawn(run_sink_task(
+        SinkSource::Test(rx),
+        ring,
+        SinkTaskConfig {
+            clock: SinkClock::Monotonic,
+            framing: None,
+            backpressure_timeout: std::time::Duration::from_secs(5),
+            idle_timeout: None,
+            base_offset: 0,
+        },
+        std::sync::Arc::new(SinkCounters::default()),
+        std::sync::Arc::new(SinkStop::new()),
+        SinkExitGuard::new(std::sync::Arc::clone(&exited), {
+            let calls = std::sync::Arc::clone(&calls);
+            move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+            }
+        }),
+        (),
+    ));
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    task.abort();
+    let _ = task.await;
+    assert!(exited.fired());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    drop(tx);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_exit_callback_runs_once_after_eof() {
+    let cap: u32 = 4096;
+    let mut buffer = TestBuffer::new(cap);
+    let ring = unsafe {
+        SinkRing::init(buffer.base(), buffer.len(), cap, 0, OverflowMode::Block).unwrap()
+    };
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
+    let calls = std::sync::Arc::new(AtomicU32::new(0));
+    let exited = std::sync::Arc::new(SinkStop::new());
+    let task = tokio::spawn(run_sink_task(
+        SinkSource::Test(rx),
+        ring,
+        SinkTaskConfig {
+            clock: SinkClock::Monotonic,
+            framing: None,
+            backpressure_timeout: std::time::Duration::from_secs(5),
+            idle_timeout: None,
+            base_offset: 0,
+        },
+        std::sync::Arc::new(SinkCounters::default()),
+        std::sync::Arc::new(SinkStop::new()),
+        SinkExitGuard::new(std::sync::Arc::clone(&exited), {
+            let calls = std::sync::Arc::clone(&calls);
+            move || {
+                calls.fetch_add(1, Ordering::SeqCst);
+            }
+        }),
+        (),
+    ));
+    drop(tx);
+    task.await.unwrap();
+    assert!(exited.fired());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+/// A stop that lands before the task ever parks must still end it: the
+/// source stays idle, so only the stop can wake the task.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_stop_fired_before_first_poll_exits_on_idle_source() {
+    for _ in 0..50 {
+        let cap: u32 = 4096;
+        let mut buffer = TestBuffer::new(cap);
+        let harness = spawn_task_harness(
+            &mut buffer,
+            cap,
+            0,
+            OverflowMode::Block,
+            None,
+            std::time::Duration::from_secs(5),
+            None,
+        );
+        harness.stop.fire();
+        let exited = tokio::time::timeout(std::time::Duration::from_millis(500), harness.task)
+            .await
+            .is_ok();
+        assert!(exited, "stop fired right after spawn did not end the task");
+        assert!(harness.exited.fired());
+        assert_eq!(
+            harness.counters.task_state.load(Ordering::Acquire),
+            TASK_CLOSED
+        );
+        drop(harness.tx);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_wire_reset_carries_app_code() {
+    let cap: u32 = 4096;
+    let mut buffer = TestBuffer::new(cap);
+    let harness = spawn_task_harness(
+        &mut buffer,
+        cap,
+        0,
+        OverflowMode::Block,
+        None,
+        std::time::Duration::from_secs(5),
+        None,
+    );
+    harness
+        .tx
+        .send(Err(SinkWireError {
+            kind: RecordType::Reset,
+            code: "E_STREAM_RESET",
+            aux: 42,
+        }))
+        .await
+        .unwrap();
+    harness.task.await.unwrap();
+    assert_eq!(
+        harness.counters.task_state.load(Ordering::Acquire),
+        TASK_RESET
+    );
+    let mut consumer = RefConsumer::new(buffer.base(), cap);
+    let terminal = consumer.next().unwrap();
+    assert_eq!(terminal.kind, RecordType::Reset as u8);
+    assert_eq!(terminal.aux, 42);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_drop_newest_survives_full_ring_and_idle_deadline_ends_it() {
+    let cap: u32 = MIN_DATA_CAPACITY;
+    let mut buffer = TestBuffer::new(cap);
+    let harness = spawn_task_harness(
+        &mut buffer,
+        cap,
+        FLAG_DROP_NEWEST,
+        OverflowMode::DropNewest,
+        None,
+        std::time::Duration::from_secs(5),
+        Some(std::time::Duration::from_millis(60)),
+    );
+    let before = SINK_DROPPED_RECORDS_TOTAL.load(Ordering::Relaxed);
+    // Keep sending well past capacity: never blocks, drops instead, and
+    // the idle deadline (heartbeat frozen) eventually ends the task.
+    let start = std::time::Instant::now();
+    loop {
+        if harness
+            .tx
+            .send(Ok(bytes::Bytes::from(patterned(0, 200))))
+            .await
+            .is_err()
+        {
+            break;
+        }
+        if start.elapsed() > std::time::Duration::from_secs(3) {
+            panic!("idle deadline never fired");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    harness.task.await.unwrap();
+    assert_eq!(
+        harness.counters.task_state.load(Ordering::Acquire),
+        TASK_STALLED
+    );
+    assert!(SINK_DROPPED_RECORDS_TOTAL.load(Ordering::Relaxed) > before);
+}
+
+/// Byte-exact pin of LAYOUT_VERSION 1: a fixed scenario must serialize
+/// to exactly these bytes. The TS RingWriter/SinkReader (phases 4-5)
+/// replay this same scenario against this dump. If this test breaks, the
+/// layout changed: bump LAYOUT_VERSION or fix the regression.
+#[test]
+fn golden_vector_layout_v1() {
+    let cap: u32 = 1024;
+    let mut buffer = TestBuffer::new(cap);
+    let base = buffer.base();
+    let len = buffer.len();
+    let mut ring = unsafe {
+        SinkRing::init(
+            base,
+            len,
+            cap,
+            FLAG_FRAMING | FLAG_CLOCK_WALL,
+            OverflowMode::Block,
+        )
+        .unwrap()
+    };
+    ring.push(RecordType::Data, 0x0102_0304_0506_0708, 0, &patterned(7, 5))
+        .unwrap();
+    ring.push(
+        RecordType::Message,
+        0x1112_1314_1516_1718,
+        5,
+        &patterned(8, 40),
+    )
+    .unwrap();
+    ring.push_terminal(RecordType::Reset, 0x2122_2324_2526_2728, 45, &[], 77);
+
+    let dump: Vec<u8> = (0..DATA_OFFSET + 160)
+        .map(|i| unsafe { base.add(i).read() })
+        .collect();
+    let hex: String = dump.iter().map(|b| format!("{b:02x}")).collect();
+    // Spot-check the load-bearing fields before pinning the whole dump:
+    // records at 0 / 40 / 112 (recLen 40, 72, 32), TAIL = 144.
+    let consumer = RefConsumer::new(base, cap);
+    assert_eq!(consumer.atomic_u32(OFF_TAIL).load(Ordering::Relaxed), 144);
+    assert_eq!(consumer.read_u32(0, 0), 40);
+    assert_eq!(consumer.read_u32(40, 0), 72);
+    assert_eq!(consumer.read_u32(112, 0), 32);
+    assert_eq!(consumer.read_u32(112, 28), 77);
+    let expected = "4b535457010000000004000005000000c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000900000000100000000000000000000000000000000000000900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000028000000010000000807060504030201000000000000000005000000000000000708090a0b000000480000000200000018171615141312110500000000000000280000000000000008090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f200000000500000028272625242322212d00000000000000000000004d00000000000000000000000000000000000000";
+    assert_eq!(hex, expected, "layout v1 golden vector drifted");
+}

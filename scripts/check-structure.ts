@@ -38,11 +38,7 @@ export const DEFAULT_MAX_LINES = 300;
  *    its entry here so the ratchet only tightens over time.
  */
 export const FILE_LINE_RATCHETS: Record<string, number> = {
-	"crates/native/src/udp_send_batch.rs": 2952,
 	"packages/webtransport/src/backend.ts": 2866,
-	"crates/native/src/stream_sink.rs": 2358,
-	"crates/native/src/egress_pacer.rs": 1885,
-	"crates/native/src/session_registry.rs": 1411,
 	"packages/webtransport/src/backend-wasm.ts": 1291,
 	"packages/webtransport/src/wasm-webtransport.ts": 917,
 	"packages/webtransport/src/streams.ts": 704,
