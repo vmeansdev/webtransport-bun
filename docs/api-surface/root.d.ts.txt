@@ -168,6 +168,8 @@ export type NativeReadableOwner = {
     onRead?: () => void;
     released?: () => void;
     onBytes?: (bytes: number) => void;
+    onPullStart?: () => void;
+    onPullEnd?: () => void;
     onEnd(): void;
     onError(err: unknown): unknown;
     onCancel(reason: unknown): void;

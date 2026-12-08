@@ -9,15 +9,22 @@ import { E_LIMIT_EXCEEDED } from "./errors.js";
 const activities = new WeakMap<object, StreamActivity>();
 
 /**
- * When the application last used one stream, on the monotonic clock. Set when
- * the stream is handed to the application and on every operation the
- * application drives: a read asked for or served, a write, close, abort,
- * cancel, reset, stop or sink attach. Nothing the peer does counts, so a
- * stream the peer keeps writing to and the application never reads goes idle.
- * `NaN` (never idle) until the stream is handed out.
+ * When the application last used one stream, on the monotonic clock, and
+ * whether it is waiting on the stream right now. Set when the stream is
+ * handed to the application and on every operation the application drives:
+ * a read asked for or served, a write, close, abort, cancel, reset, stop or
+ * sink attach. Nothing the peer does counts, so a stream the peer keeps
+ * writing to and the application never reads goes idle. `NaN` (never idle)
+ * until the stream is handed out.
+ *
+ * A stream the application waits on is never idle, however long it waits: a
+ * read it asked for and the stream has not answered yet (a readable's pull,
+ * which a pending `read()`, `pipeTo` or `for await` makes; a Node `_read`),
+ * or a read sink attached to it ({@link engage}).
  */
 export class StreamActivity {
 	at = Number.NaN;
+	#engaged = 0;
 
 	/** With `owner`, {@link activityOf} finds this record from the stream. */
 	constructor(owner?: object) {
@@ -28,9 +35,36 @@ export class StreamActivity {
 		this.at = performance.now();
 	}
 
+	/** The application waits on the stream until {@link disengage}. */
+	engage(): void {
+		this.#engaged += 1;
+		this.touch();
+	}
+
+	/** What {@link engage} began has ended (a read answered, a sink closed). */
+	disengage(): void {
+		if (this.#engaged > 0) this.#engaged -= 1;
+		this.touch();
+	}
+
+	/** Engage until the application closes `sink`. */
+	attachSink<T extends { close(): Promise<void> }>(sink: T): T {
+		this.engage();
+		const close = sink.close.bind(sink);
+		let attached = true;
+		sink.close = () => {
+			if (attached) {
+				attached = false;
+				this.disengage();
+			}
+			return close();
+		};
+		return sink;
+	}
+
 	/** Whether the application left the stream unused for `thresholdMs`. */
 	idle(now: number, thresholdMs: number): boolean {
-		return now - this.at >= thresholdMs;
+		return this.#engaged === 0 && now - this.at >= thresholdMs;
 	}
 }
 

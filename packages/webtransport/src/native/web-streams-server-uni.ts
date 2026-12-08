@@ -106,6 +106,8 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 			this.activity.touch();
 		},
 		onBytes: () => this.activity.touch(),
+		onPullStart: () => this.activity.engage(),
+		onPullEnd: () => this.activity.disengage(),
 		onEnd: () => this.release(false),
 		onError: (err) => {
 			this.release(true);
@@ -127,9 +129,11 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 		const current = this.handle;
 		if (!current || this.disposed) throw new Error("E_STREAM_RESET");
 		if (this.didRead) throw new Error("E_SINK_READ_ACTIVE");
-		return openReadSinkOnNativeHandle(
-			current as unknown as SinkCapableNativeHandle,
-			opts,
+		return this.activity.attachSink(
+			openReadSinkOnNativeHandle(
+				current as unknown as SinkCapableNativeHandle,
+				opts,
+			),
 		);
 	}
 }

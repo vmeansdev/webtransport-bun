@@ -179,6 +179,10 @@ export function directNativeReadable(
 		activity?.touch();
 		onReadBytes?.(bytes);
 	};
+	if (activity) {
+		direct.onPullStart = () => activity.engage();
+		direct.onPullEnd = () => activity.disengage();
+	}
 	return createNativeByteReadable(direct);
 }
 

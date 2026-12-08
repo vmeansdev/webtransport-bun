@@ -839,7 +839,11 @@ branch, relative to `v1.0.0-rc.5`.
   `metricsSnapshot()` reports `streamsIdle`, the active streams the
   application holds and has not read, written, closed, aborted, cancelled,
   reset, stopped or handed to a sink for that long (what the peer does does
-  not count), and a session that reaches a stream cap while streams are idle
+  not count). A stream the application is waiting on is never idle: one with
+  a read outstanding (a pending `read()`, a `pipeTo` or `for await`, a
+  flowing native Node stream, a group-fed server read) or a read sink
+  attached, so a quiet control stream parked on a read is not reported. A
+  session that reaches a stream cap while streams are idle
   logs one `warn` to its `log`: `stream limit reached with <N> idle
   stream(s) ...`. It names streams the application dropped without
   `close()` or `cancel()` before the caps run out, on wasm too, where no

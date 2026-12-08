@@ -243,8 +243,17 @@ export function settlePull(sink: Sink): void {
 	wake?.();
 }
 
+/** A pull: a read is outstanding (the owner's `onPullStart`) until the
+ * pump answers it (`onPullEnd`, see {@link settlePull}). */
 export function pullAnswered(sink: Sink): Promise<void> {
+	const { onPullStart, onPullEnd } = sink.owner;
+	onPullStart?.();
 	return new Promise<void>((resolve) => {
-		sink.wake = resolve;
+		sink.wake = onPullEnd
+			? () => {
+					resolve();
+					onPullEnd();
+				}
+			: resolve;
 	});
 }

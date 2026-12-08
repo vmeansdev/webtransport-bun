@@ -6,6 +6,7 @@ import {
 	type StreamSinkOptions,
 } from "../sink.js";
 import { readStreamChunk } from "../stream-chunk-batch.js";
+import { activityOf } from "../stream-idle.js";
 import {
 	finishNativeSendHandle,
 	normalizeError,
@@ -41,6 +42,7 @@ export function reportUnhandledStreamErrors(
 /**
  * One Node `_read` from a native handle: E_SESSION_CLOSED once the session
  * ended, EOF once the handle is gone, else one native crossing and one push.
+ * The stream counts as waited on (not idle) until the crossing is answered.
  */
 export function readNativeIntoNode(
 	stream: Readable,
@@ -55,11 +57,18 @@ export function readNativeIntoNode(
 		stream.push(null);
 		return;
 	}
+	let activity = activityOf(stream);
+	activity?.engage();
+	const answered = () => {
+		activity?.disengage();
+		activity = undefined;
+	};
 	// One crossing, one push: batching enlarges the chunk and never turns a
 	// single push into a loop, so `push() === false` still stops the reader
 	// exactly where it did before.
 	readStreamChunk(h as Parameters<typeof readStreamChunk>[0])
 		.then((buf: Uint8Array | string | null) => {
+			answered();
 			if (state.sessionEnded()) {
 				stream.destroy(sessionClosedError());
 				return;
@@ -73,11 +82,12 @@ export function readNativeIntoNode(
 			if (buf && !state.destroyed()) stream.push(buf);
 			else stream.push(null);
 		})
-		.catch((err: unknown) =>
+		.catch((err: unknown) => {
+			answered();
 			stream.destroy(
 				state.sessionEnded() ? sessionClosedError() : streamError(err),
-			),
-		);
+			);
+		});
 }
 
 /** What a native Node stream's `_write` and `_final` check first. */
@@ -171,8 +181,9 @@ export function openNodeReadSink(
 	) {
 		throw streamError("E_SINK_READ_ACTIVE");
 	}
-	return openReadSinkOnNativeHandle(
+	const sink = openReadSinkOnNativeHandle(
 		h as Parameters<typeof openReadSinkOnNativeHandle>[0],
 		opts,
 	);
+	return activityOf(stream)?.attachSink(sink) ?? sink;
 }

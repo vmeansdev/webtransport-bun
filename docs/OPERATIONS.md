@@ -514,11 +514,14 @@ streams the application holds and has not read, written, closed, cancelled,
 reset or stopped for that long, whatever the engine or the stream form. A
 session that reaches a stream cap while any of them are idle logs one `warn`
 event to its `log` (`stream limit reached with <N> idle stream(s) ...`),
-before the caps run out rather than after garbage collection. A long-lived
-stream the application parks on a read with no traffic also reads as idle,
-so judge `streamsIdle` against the streams you expect to be quiet; set the
-threshold above your longest expected quiet period, or 0 to turn the check
-off.
+before the caps run out rather than after garbage collection. A stream the
+application is waiting on is not idle however quiet the peer is: a read
+outstanding (a pending `read()`, a `pipeTo` or `for await`, a flowing Node
+stream, a group-fed server read) or a read sink attached. So a long-lived
+control stream parked on a read stays out of `streamsIdle`; what remains is a
+stream nobody reads or writes, which is what a leak looks like. Set the
+threshold above the longest gap you expect between one read being answered
+and the next being asked for, or 0 to turn the check off.
 
 ### Flow-control windows
 

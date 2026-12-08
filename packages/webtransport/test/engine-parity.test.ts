@@ -3667,6 +3667,112 @@ async function clientIdleStreams(engine: Engine, thresholdMs: number) {
 	}
 }
 
+/**
+ * `reader` reads a stream once, then leaves a second read parked past the
+ * threshold while the peer stays quiet: a stream waiting on a read is not
+ * idle, and neither is one a `pipeTo` is draining. The peer's next byte
+ * answers the read; left without a new read past the threshold, the stream
+ * is idle.
+ */
+async function pendingReadIdle(engine: Engine, reader: Side) {
+	const limits = { streamIdleWarningMs: STREAM_IDLE_MS };
+	const pair = await idlePair(
+		engine,
+		reader === "server" ? limits : {},
+		reader === "client" ? limits : {},
+	);
+	// Every client stream stays referenced to the end (see serverIdleStreams).
+	const held: Awaited<ReturnType<typeof openWritten>>[] = [];
+	try {
+		const opened = await openWritten(pair.client, 1);
+		held.push(opened);
+		const accepted = await acceptNext(pair.incoming);
+		const peerWriter =
+			reader === "server" ? opened.writer : accepted.writable.getWriter();
+		if (reader === "client") {
+			await withTimeout(peerWriter.write(Uint8Array.of(1)), WAIT_MS, "write");
+		}
+		const r =
+			reader === "server" ? accepted.readable.getReader() : opened.reader;
+		const counted = reader === "server" ? pair.session : pair.raw;
+		const first = await readWithTimeout(r, WAIT_MS, "first read");
+		const pending = readWithTimeout(r, WAIT_MS, "parked read");
+		await sleep(PAST_IDLE_MS);
+		const parked = streamsIdle(counted);
+		await withTimeout(peerWriter.write(Uint8Array.of(2)), WAIT_MS, "write");
+		const answered = await pending;
+		await sleep(PAST_IDLE_MS);
+		const afterAnswered = streamsIdle(counted);
+		const piped = await openWritten(pair.client, 3);
+		held.push(piped);
+		const pipedPeer = await acceptNext(pair.incoming);
+		const target =
+			reader === "server" ? pipedPeer.readable : piped.stream.readable;
+		if (reader === "client") piped.reader.releaseLock();
+		const got: number[] = [];
+		void target
+			.pipeTo(
+				new WritableStream<Uint8Array>({ write: (c) => void got.push(...c) }),
+			)
+			.catch(() => {});
+		await sleep(PAST_IDLE_MS);
+		const whilePiping = streamsIdle(counted);
+		return {
+			first: Array.from(first.value ?? []),
+			parked,
+			answered: Array.from(answered.value ?? []),
+			afterAnswered,
+			whilePiping,
+		};
+	} finally {
+		for (const stream of held) stream.writer.releaseLock();
+		await pair.close();
+	}
+}
+
+/**
+ * A stream the server handed to a read sink is not idle while the sink is
+ * attached, however long nothing else touches it. (What closing the sink
+ * leaves behind differs: wasm ends the stream, native keeps it open.)
+ */
+async function sinkAttachedIdle(engine: Engine) {
+	const pair = await idlePair(
+		engine,
+		{ streamIdleWarningMs: STREAM_IDLE_MS },
+		{},
+	);
+	try {
+		const writer = (
+			(await withTimeout(
+				pair.client.createUnidirectionalStream(),
+				WAIT_MS,
+				"open uni",
+			)) as WritableStream<Uint8Array>
+		).getWriter();
+		await withTimeout(writer.write(Uint8Array.of(1)), WAIT_MS, "write");
+		const incoming = (
+			pair.session as unknown as {
+				incomingUnidirectionalStreams: ReadableStream<
+					ReadableStream<Uint8Array>
+				>;
+			}
+		).incomingUnidirectionalStreams.getReader();
+		const next = await readWithTimeout(incoming, WAIT_MS, "accept uni");
+		if (!next.value) throw new Error("incoming uni streams ended");
+		const sink = (
+			next.value as unknown as {
+				openReadSink(): { close(): Promise<void> };
+			}
+		).openReadSink();
+		await sleep(PAST_IDLE_MS);
+		const attached = streamsIdle(pair.session);
+		await withTimeout(sink.close(), WAIT_MS, "sink close");
+		return { attached };
+	} finally {
+		await pair.close();
+	}
+}
+
 const idleMessage = (count: number) =>
 	`stream limit reached with ${count === 1 ? "1 idle stream" : `${count} idle streams`} (no application activity for ${STREAM_IDLE_MS} ms or more): a stream dropped without close() or cancel() keeps its slot until the stream ends or the session closes (or, for some native streams, until garbage collection)`;
 
@@ -3792,6 +3898,24 @@ function streamIdleCases(): ParityCase[] {
 			},
 			run: async (engine) =>
 				(await clientIdleStreams(engine, STREAM_IDLE_MS)).metrics,
+		},
+		...(["server", "client"] as const).map(
+			(reader): ParityCase => ({
+				name: `a stream the ${reader} waits on with a read, or drains with pipeTo, is not idle however long it waits; once the read is answered and the threshold passes without a new one, it is`,
+				expected: {
+					first: [1],
+					parked: 0,
+					answered: [2],
+					afterAnswered: 1,
+					whilePiping: 1,
+				},
+				run: (engine) => pendingReadIdle(engine, reader),
+			}),
+		),
+		{
+			name: "a stream attached to a read sink is not idle while the sink is attached",
+			expected: { attached: 0 },
+			run: sinkAttachedIdle,
 		},
 		{
 			name: "streamIdleWarningMs 0 reads streamsIdle as 0",

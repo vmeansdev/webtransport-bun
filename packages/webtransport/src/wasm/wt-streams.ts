@@ -54,6 +54,18 @@ export function streamReadable(
 	}> = [];
 	const queued: WasmPayloadReservation[] = [];
 	let controller!: ByteController;
+	// Settles the pending pull once a chunk, the end or an error answers the
+	// read it was made for; until then a read is outstanding and the stream
+	// is not idle. A pending pull also makes Bun pull again for a read that
+	// arrives meanwhile, as on native (native-readable.ts).
+	let answer: (() => void) | null = null;
+	const answerPull = () => {
+		const resolve = answer;
+		if (!resolve) return;
+		answer = null;
+		stream._activity.disengage();
+		resolve();
+	};
 
 	const releaseQueued = () => {
 		for (const reservation of queued) reservation.release();
@@ -70,6 +82,7 @@ export function streamReadable(
 	const endWithSession = () => {
 		releasePending();
 		settle();
+		answerPull();
 		try {
 			controller.error(
 				createW3CMappedError(
@@ -88,6 +101,7 @@ export function streamReadable(
 	const close = () => {
 		settle();
 		releaseQueued();
+		answerPull();
 		closeByteStream(controller);
 	};
 	const serve = (item: (typeof pending)[number]) => {
@@ -104,6 +118,7 @@ export function streamReadable(
 			wanted = false;
 			if (item.reservation) queued.push(item.reservation);
 		}
+		answerPull();
 	};
 	const deliver = () => {
 		// Node pulls again from inside enqueue; that pull only sets `wanted`
@@ -166,6 +181,7 @@ export function streamReadable(
 				stream.onReset((code) => {
 					releasePending();
 					settle();
+					answerPull();
 					try {
 						controller.error(
 							createW3CMappedError(
@@ -188,14 +204,24 @@ export function streamReadable(
 				}
 				didPull = true;
 				wanted = true;
-				stream._activity.touch();
-				releaseQueued();
-				deliver();
+				stream._activity.engage();
+				const answered = new Promise<void>((resolve) => {
+					answer = resolve;
+				});
+				try {
+					releaseQueued();
+					deliver();
+				} catch (error) {
+					answerPull();
+					throw error;
+				}
+				return answered;
 			},
 			cancel(reason: unknown) {
 				cancelled = true;
 				releasePending();
 				settle();
+				answerPull();
 				// STOP_SENDING carries the cancel reason's application code, the same
 				// mapping the native facade applies to `readable.cancel()`.
 				const { code, error } = teardownStreamErrorCode(reason);
@@ -227,7 +253,9 @@ export function streamReadable(
 		const handover: CapturedWasmChunk[] = pending.splice(0);
 		if (finPending) handover.push({ data: new Uint8Array(0), fin: true });
 		finPending = false;
-		return openWasmReadSink(stream, opts, handover);
+		return stream._activity.attachSink(
+			openWasmReadSink(stream, opts, handover),
+		);
 	};
 	return readable;
 }

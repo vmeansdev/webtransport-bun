@@ -58,6 +58,10 @@ export type NativeReadableOwner = {
 	released?: () => void;
 	/** Bytes about to be delivered (connection statistics). */
 	onBytes?: (bytes: number) => void;
+	/** A read is outstanding (a pull) until `onPullEnd`, when it is answered:
+	 * data, EOF, an error or a release. Idle-stream tracking. */
+	onPullStart?: () => void;
+	onPullEnd?: () => void;
 	/** The peer finished cleanly; called before the stream closes. */
 	onEnd(): void;
 	/** A read failed; release whatever the owner holds and return the error
@@ -97,9 +101,22 @@ export function closeQuietly(controller: ByteController): void {
 	}
 }
 
-type PullState = { cancelled: boolean };
+type PullState = {
+	cancelled: boolean;
+	/** The read in flight, if any: the pull's own, or the one read ahead. */
+	reading: Promise<void> | undefined;
+};
 
-function pullOnce(
+/**
+ * One read of the handle into the stream. After a chunk a waiting read took
+ * it reads once more, detached from any pull: Bun pulls a byte stream once
+ * for several waiting reads and not again after serving one, so a read may
+ * still wait. A chunk nobody waited for stops it in the queue, so at most one
+ * chunk is read ahead of the reader. Detached, so the pull settles as soon as
+ * its read is answered and a later `read()` pulls again — what tells the
+ * owner a read is outstanding (`onPullStart`).
+ */
+function readOnce(
 	owner: NativeReadableOwner,
 	controller: ByteController,
 	state: PullState,
@@ -112,8 +129,9 @@ function pullOnce(
 		return undefined;
 	}
 	owner.onRead?.();
-	return readStreamChunk(handle).then(
+	const reading = readStreamChunk(handle).then(
 		(value): Promise<void> | undefined => {
+			state.reading = undefined;
 			if (state.cancelled) return undefined;
 			const live = owner.current();
 			if (live !== handle) {
@@ -133,21 +151,15 @@ function pullOnce(
 				closeByteStream(controller);
 				return undefined;
 			}
-			// A byte stream refuses an empty chunk, and a pull that enqueues
-			// nothing is not re-run while the reader waits: read again instead.
-			if (value.byteLength === 0) return pullOnce(owner, controller, state);
+			// A byte stream refuses an empty chunk: read again instead.
+			if (value.byteLength === 0) return readOnce(owner, controller, state);
 			owner.onBytes?.(value.byteLength);
 			controller.enqueue(value);
-			// Bun pulls a byte stream once for several waiting reads and not
-			// again after serving one: keep reading while one may still wait.
-			// A chunk nobody waited for stops the loop in the queue, so at most
-			// one chunk is read ahead of the reader.
-			if (readMayBeWaiting(controller)) {
-				return pullOnce(owner, controller, state);
-			}
+			if (readMayBeWaiting(controller)) readAhead(owner, controller, state);
 			return undefined;
 		},
 		(err: unknown) => {
+			state.reading = undefined;
 			if (state.cancelled) return;
 			const live = owner.current();
 			if (live !== handle) {
@@ -157,6 +169,54 @@ function pullOnce(
 			controller.error(owner.onError(err));
 		},
 	);
+	state.reading = reading;
+	return reading;
+}
+
+/** A read no pull waits on yet; a failure ends the stream like a pull's. */
+function readAhead(
+	owner: NativeReadableOwner,
+	controller: ByteController,
+	state: PullState,
+): void {
+	const fail = (err: unknown) => {
+		try {
+			controller.error(err);
+		} catch {
+			// Already closed or errored: the reader has its answer.
+		}
+	};
+	try {
+		readOnce(owner, controller, state)?.catch(fail);
+	} catch (err) {
+		fail(err);
+	}
+}
+
+/** A pull: a read waits. It is answered by the read in flight, if any. */
+function pull(
+	owner: NativeReadableOwner,
+	controller: ByteController,
+	state: PullState,
+): Promise<void> | undefined {
+	const end = owner.onPullEnd;
+	owner.onPullStart?.();
+	let answered: Promise<void> | undefined;
+	try {
+		answered = state.reading ?? readOnce(owner, controller, state);
+	} catch (err) {
+		end?.();
+		throw err;
+	}
+	if (!end) return answered;
+	if (!answered) {
+		end();
+		return undefined;
+	}
+	return answered.then(end, (err: unknown) => {
+		end();
+		throw err;
+	});
 }
 
 export function createNativeByteReadable(
@@ -166,11 +226,11 @@ export function createNativeByteReadable(
 	// this package's tsconfig omits the DOM lib that defines
 	// `UnderlyingByteSource`; the runtime supports it (see the datagram
 	// readables), so bypass the constructor's overloads here.
-	const state: PullState = { cancelled: false };
+	const state: PullState = { cancelled: false, reading: undefined };
 	return new ReadableStream<Uint8Array>(
 		{
 			type: "bytes",
-			pull: (controller: ByteController) => pullOnce(owner, controller, state),
+			pull: (controller: ByteController) => pull(owner, controller, state),
 			cancel: (reason: unknown) => {
 				state.cancelled = true;
 				owner.onCancel(reason);

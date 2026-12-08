@@ -872,10 +872,28 @@ anything the application does with the stream: the stream being handed to it
 (an open resolving, an incoming stream delivered), a read asked for or served,
 a write, close, abort, cancel, reset, stop-sending, or attaching a read sink.
 What the peer does never counts: a stream the peer keeps writing to that the
-application never reads goes idle. A read the application is still waiting on
-counts from when it asked, so a stream parked on a long read for longer than
-the threshold also reads as idle. A stream handed to a read sink counts from
-the attach: the sink's own reads are not application activity.
+application never reads goes idle.
+
+A stream the application is consuming or waiting on is never idle, however
+long it waits:
+
+- **A read outstanding.** From the moment the readable asks the stream for
+  data on behalf of a reader (a pull: a pending default or BYOB `read()`, a
+  `pipeTo` or `for await` in progress) until that read is answered by data,
+  the end or an error. A quiet control stream parked on a read is not idle.
+  On native, a server stream fed by the read group counts the same way while
+  the group is feeding that read, and a Node stream counts while a `_read` is
+  waiting on the transport (a flowing stream, or a `read()` below the
+  high-water mark).
+- **A read sink attached.** From `openReadSink` until the sink's `close()`.
+
+A stream is idle once none of that holds and the application has not touched
+it for the threshold, counted from its last operation or from when its last
+read was answered. Both engines apply the same rule. One limit, from the
+runtimes: a readable asks again only when its last request was answered, so
+of several `read()` calls made at once only the ones the runtime asked for
+count (on Bun the first two); the rest are served (see "Read-ahead") but a
+stream waiting only on them can read as idle.
 
 Every session's `metricsSnapshot()` reports `streamsIdle`: the active streams
 of the session the application holds and has left idle for at least the
