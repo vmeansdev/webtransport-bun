@@ -1009,9 +1009,13 @@ well as its index:
   process. At ten thousand subscribers reaping is normal, so this list *is* the
   reap list.
 - `E_QUEUE_FULL` — the payload is longer than `maxDatagramSize`, or the target
-  had no queued-byte budget at this instant. The mirror never waits, so this is
-  where backpressure lands; the remedy is `session.sendDatagram()` on just those
-  targets, which is the only path allowed to park.
+  had no queued-byte budget at this instant, or a `session.sendDatagram()` to
+  that target is still waiting (parked) for budget: the mirror never goes ahead
+  of a waiting send, so such a target refuses it even when its budget has room.
+  Internally the last two are the non-parking send's `E_WOULD_BLOCK`, which has
+  no public identity and reads as `E_QUEUE_FULL`. The mirror never waits, so
+  this is where backpressure lands; the remedy is `session.sendDatagram()` on
+  just those targets, which is the only path allowed to park.
 
 Contract points worth stating:
 

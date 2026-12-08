@@ -1843,3 +1843,36 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths() {
 
     session_registry::close_session(&id, 0, "done");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothing() {
+    let owner_id = u64::MAX - 45;
+    let session = start_loopback_session(owner_id).await;
+    let id = session.id.clone();
+    let (_, _, sm, _, notify, _) =
+        crate::session_registry::get_datagram_send_state_for_owner(&id, owner_id)
+            .expect("live session");
+    // A send waiting in the session's line: the budget is free, yet the
+    // mirror must not go ahead of it.
+    let waiting = crate::session_registry::SendLinePlace::join(&sm, &notify);
+    let outcome = send_datagram_mirror_for_owner(
+        owner_id,
+        std::slice::from_ref(&id),
+        b"mirror",
+        &session.metrics,
+    );
+    assert_eq!(outcome.sent, 0);
+    assert_eq!(outcome.failed, vec![0]);
+    assert_eq!(
+        outcome.codes,
+        vec![crate::datagram_mirror::MirrorFailure::WouldBlock as u8]
+    );
+    drop(waiting);
+    let outcome = send_datagram_mirror_for_owner(
+        owner_id,
+        std::slice::from_ref(&id),
+        b"mirror",
+        &session.metrics,
+    );
+    assert_eq!(outcome.sent, 1, "with nobody waiting the target takes it");
+}

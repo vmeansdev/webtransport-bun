@@ -46,9 +46,10 @@ pub(crate) enum MirrorFailure {
     /// Payload is larger than the target's `maxDatagramSize`, or quinn refused
     /// the send outright. Permanent for this payload.
     QueueFull = 2,
-    /// The target had no queued-byte budget at this instant. The mirror never
-    /// waits (design M3), so this is where backpressure lands; the caller's
-    /// remedy is `session.sendDatagram()` on just these targets.
+    /// The target had no queued-byte budget at this instant, or a parked send
+    /// to it is still waiting (the mirror never overtakes one). The mirror
+    /// never waits (design M3), so this is where backpressure lands; the
+    /// caller's remedy is `session.sendDatagram()` on just these targets.
     WouldBlock = 3,
     /// The caller handed over more than `DATAGRAM_MIRROR_MAX` targets and this
     /// index is past the cap. Unreachable through the TypeScript wrapper, which
