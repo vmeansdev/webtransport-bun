@@ -375,7 +375,8 @@ function toWebTransportError(
 		knownExplicitCode ??
 			extractMessageErrorCode(msg) ??
 			(E_INTERNAL as ErrorCode),
-		msg,
+		// The N-API status the host prepends ("GenericFailure, ") is not ours.
+		msg.replace(NAPI_STATUS_PREFIX_RE, ""),
 		strictW3CErrors,
 		{ streamErrorCode },
 	);

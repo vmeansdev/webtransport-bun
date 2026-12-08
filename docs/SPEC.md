@@ -1391,6 +1391,15 @@ in the document named:
   `E_SINK_FRAME_FAULT`, `E_SINK_INTERNAL`, `E_SINK_LIMIT`, `E_SINK_OVERSIZED`,
   `E_SINK_READ_ACTIVE`, `E_SINK_STALLED`). Those are **experimental** with the
   sink and may change in a 1.x minor.
+- **Error messages are not stable**: match on `.code` (and `.name` under
+  `strictW3CErrors`), never on `.message`. The two engines word the same
+  refusal differently (a bare code, a code repeated as a prefix, a wrapper code
+  such as `E_SESSION_CLOSED: connection closed by peer: E_LIMIT_EXCEEDED` whose
+  `.code` is the causal `E_LIMIT_EXCEEDED`), and an `E_*` token inside a
+  message, such as the wasm engine's `E_PROTOCOL: …` detail on a session closed
+  for a protocol violation, is text, not a code: `E_PROTOCOL` is in no
+  `ErrorCode` set and the error's `.code` is `E_SESSION_CLOSED`. Wording may
+  change in any release.
 - **Metrics fields**: `MetricsSnapshot` and `SessionMetricsSnapshot` field names are stable; new fields may be added in minor releases. The exception is the **diagnostic** addon-bookkeeping fields of `MetricsSnapshot` (`nativeSessionRegistryEntries`, `nativeTrackedTasks`, `nativeRateLimitEntries`, `nativeBidiHandlesLive`, `nativeUniSendHandlesLive`, `nativeUniRecvHandlesLive`, `nativeAsyncOpsPending`): their names and presence may change in a minor release (`docs/METRICS.md`, "Diagnostic fields"). The experimental metrics are listed in "Experimental surfaces".
 - **`__TESTING__` is explicitly unstable**: the root module's `__TESTING__`
   export is a bag of internal test seams (addon loading, session/stream

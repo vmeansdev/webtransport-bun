@@ -1121,6 +1121,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Native error messages no longer start with the host's N-API status
+  (`GenericFailure, E_SESSION_CLOSED: …` is `E_SESSION_CLOSED: …`).
+  `docs/SPEC.md` ("Semver rules") now says messages are not stable and only
+  `.code` is, and that an `E_*` token inside a message (the wasm
+  `E_PROTOCOL: …` detail) is text, not a code.
+
 - `WasmWebTransport` keeps its engine session and its draining resolver in
   private fields: `wt.session` and `wt.resolveDraining` were reachable at run
   time (TypeScript-only `private`), so a caller could close the session behind

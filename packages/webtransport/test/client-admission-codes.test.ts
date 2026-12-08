@@ -97,6 +97,8 @@ describe("admission refusals reach the client as E_LIMIT_EXCEEDED", () => {
 				expect(info).toMatchObject({ code: 3992 });
 			} else {
 				expect(codeOf(err)).toBe(E_LIMIT_EXCEEDED);
+				// The addon's N-API status is not part of the message.
+				expect((err as Error).message).not.toContain("GenericFailure");
 			}
 		} finally {
 			for (const s of sessions) s.close();
