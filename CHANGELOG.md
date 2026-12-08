@@ -1115,6 +1115,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Documented that right after `ready` a wasm session can still report
+  `maxDatagramSize` 1161 for a few milliseconds, until QUIC path MTU discovery
+  raises it, while native has usually finished discovery by then; the docs
+  claimed 1200 at once on both.
+
 - A wasm server gives a session's `maxSessions` slot back when the session
   closes, as native does. A connection left without sessions lingers up to
   `handshakeTimeoutMs` before it closes, and it kept the slot all that time,
