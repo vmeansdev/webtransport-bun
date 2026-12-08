@@ -1061,7 +1061,7 @@ export {};
 // wasm-webtransport.d.ts
 import type { WasmConnectionStats, WasmSession } from "./backend.js";
 import type { WebTransportCloseInfo } from "./types.js";
-import { type W3CClientOptionSurface, type W3CCongestionControl, type W3CWrapOptions } from "./w3c-client-options.js";
+import { type W3CCongestionControl, type W3CWrapOptions } from "./w3c-client-options.js";
 export interface WebTransportBidirectionalStream {
     readonly readable: ReadableStream<Uint8Array>;
     readonly writable: WritableStream<Uint8Array>;
@@ -1113,5 +1113,5 @@ export declare class WasmWebTransport {
     createBidirectionalStream(options?: StreamOpenOptions): Promise<WebTransportBidirectionalStream>;
     createUnidirectionalStream(options?: StreamOpenOptions): Promise<WritableStream<Uint8Array>>;
 }
-export declare function validateWasmWebTransportOptions(options?: W3CClientOptionSurface): void;
+export declare function validateWasmWebTransportOptions(options?: WasmWebTransportOptions): void;
 export {};

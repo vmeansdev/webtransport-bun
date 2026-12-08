@@ -14,8 +14,7 @@ import {
 import {
 	E_INVALID_ARGUMENT,
 	E_TLS,
-	E_UNSUPPORTED_ARGUMENT,
-	WebTransportError,
+	type WebTransportError,
 } from "../src/errors.js";
 import { serverCertificateHashes } from "../src/wasm-cert.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
@@ -27,35 +26,82 @@ const wasm = wasmAvailable
 	: (null as unknown as Awaited<ReturnType<typeof loadWasmModule>>);
 
 describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
-	test("validateWasmWebTransportOptions rejects invalid congestionControl", () => {
-		expect(() =>
-			validateWasmWebTransportOptions({
-				congestionControl: "invalid" as "default",
-			}),
-		).toThrow(WebTransportError);
+	test("validateWasmWebTransportOptions applies the rule new WasmWebTransport(session, options) applies", async () => {
+		const relay = new InMemoryRelay();
+		const server = createWasmServer(
+			wasm,
+			relay.endpoint({ address: "127.0.0.1", port: 4481 }),
+			() => {},
+			"127.0.0.1:4481",
+			"127.0.0.1:5481",
+		);
+		const outcome = (call: () => unknown) => {
+			try {
+				call();
+				return "accepted";
+			} catch (e) {
+				const error = e as WebTransportError;
+				return { code: error.code, name: error.name, message: error.message };
+			}
+		};
 		try {
-			validateWasmWebTransportOptions({
-				congestionControl: "invalid" as "default",
-			});
-		} catch (e) {
-			expect(e).toBeInstanceOf(WebTransportError);
-			expect((e as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
-		}
-	});
-
-	test("allowPooling + serverCertificateHashes throws NotSupportedError", () => {
-		try {
-			validateWasmWebTransportOptions({
-				allowPooling: true,
-				serverCertificateHashes: [
-					{ algorithm: "sha-256", value: new Uint8Array(32) },
-				],
-			});
-			expect(true).toBe(false);
-		} catch (e) {
-			expect(e).toBeInstanceOf(WebTransportError);
-			expect((e as WebTransportError).code).toBe(E_UNSUPPORTED_ARGUMENT);
-			expect((e as WebTransportError).name).toBe("NotSupportedError");
+			const { session, manager } = await connectWasm(
+				wasm,
+				relay.endpoint({ address: "127.0.0.1", port: 5481 }),
+				"localhost",
+				"127.0.0.1:5481",
+				"127.0.0.1:4481",
+			);
+			try {
+				const cases: unknown[] = [
+					undefined,
+					{},
+					{ strictW3CErrors: true, datagramsReadableType: "bytes" },
+					{ datagramsReadableType: "stream" },
+					{ strictW3CErrors: "yes" },
+					{ congestionControl: "low-latency" },
+					{ congestionControl: "invalid" },
+					{ allowPooling: false },
+					{ requireUnreliable: true },
+					{
+						allowPooling: true,
+						serverCertificateHashes: [
+							{ algorithm: "sha-256", value: new Uint8Array(32) },
+						],
+					},
+					{ strictW3CErrors: true, congestionControl: "throughput" },
+					{ bogus: 1 },
+				];
+				for (const options of cases) {
+					const viaValidator = outcome(() =>
+						validateWasmWebTransportOptions(options as never),
+					);
+					const viaConstructor = outcome(() => {
+						new WasmWebTransport(session, options as never).close();
+					});
+					expect({ options, result: viaValidator }).toEqual({
+						options,
+						result: viaConstructor,
+					});
+				}
+				expect(
+					outcome(() =>
+						validateWasmWebTransportOptions({
+							strictW3CErrors: true,
+							congestionControl: "throughput",
+						} as never),
+					),
+				).toEqual({
+					code: E_INVALID_ARGUMENT,
+					name: "TypeError",
+					message:
+						"E_INVALID_ARGUMENT: congestionControl cannot apply to an existing session; pass it when connecting",
+				});
+			} finally {
+				manager.close();
+			}
+		} finally {
+			server.close();
 		}
 	});
 
@@ -95,19 +141,6 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 			manager.close();
 		} finally {
 			server.close();
-		}
-	});
-
-	test("strictW3CErrors maps invalid option to TypeError name", () => {
-		try {
-			validateWasmWebTransportOptions({
-				strictW3CErrors: true,
-				congestionControl: "invalid" as "default",
-			});
-			expect(true).toBe(false);
-		} catch (e) {
-			expect((e as WebTransportError).name).toBe("TypeError");
-			expect((e as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
 		}
 	});
 

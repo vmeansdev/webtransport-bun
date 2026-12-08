@@ -1118,6 +1118,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `validateWasmWebTransportOptions(options)` applies the rule
+  `new WasmWebTransport(session, options)` applies and takes
+  `WasmWebTransportOptions`: it refuses a connect-time option
+  (`congestionControl`, `allowPooling`, `requireUnreliable`,
+  `serverCertificateHashes`) with the constructor's `E_INVALID_ARGUMENT`. It
+  validated the connect-time surface, so it accepted options the constructor
+  refuses. `connectWasm` validates the connect-time options.
+
 - Wasm `createServer` refuses a `tls.validityDays` that is not an integer in
   `1..14` and a `tls.commonName` that is not a non-empty string with
   `E_INVALID_ARGUMENT` (`serveOverUdp` the same for `validityDays` and

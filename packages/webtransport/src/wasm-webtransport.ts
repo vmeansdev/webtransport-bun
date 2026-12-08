@@ -11,7 +11,6 @@ import type {
 } from "./backend.js";
 import { toUint8Array } from "./buffer-source.js";
 import { validateCloseInfo } from "./close-info.js";
-import { type ByteController, closeByteStream } from "./native-readable.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_INVALID_ARGUMENT,
@@ -24,6 +23,7 @@ import {
 	teardownStreamErrorCode,
 	WebTransportError,
 } from "./errors.js";
+import { type ByteController, closeByteStream } from "./native-readable.js";
 import { type SendPolicy, SendScheduler } from "./send-scheduler.js";
 import {
 	type StreamSinkHandle,
@@ -33,9 +33,7 @@ import {
 import type { WebTransportCloseInfo } from "./types.js";
 import {
 	createW3CMappedError,
-	validateW3CClientOptions,
 	validateW3CWrapOptions,
-	type W3CClientOptionSurface,
 	type W3CCongestionControl,
 	type W3CDatagramsReadableType,
 	type W3CWrapOptions,
@@ -1014,11 +1012,14 @@ function createDatagramWritable(
 }
 
 /**
- * Validate the W3C connect-time option surface without connecting (the
- * options `connectWasm` takes on top of its own).
+ * Validate the options of `new WasmWebTransport(session, options)` without
+ * building a facade: the same rule the constructor applies, so a connect-time
+ * option (`congestionControl`, `allowPooling`, `requireUnreliable`,
+ * `serverCertificateHashes`) is refused here as it is there. Pass those to
+ * `connectWasm`, which validates them.
  */
 export function validateWasmWebTransportOptions(
-	options: W3CClientOptionSurface = {},
+	options?: WasmWebTransportOptions,
 ): void {
-	validateW3CClientOptions(options, options.strictW3CErrors);
+	validateW3CWrapOptions(options);
 }
