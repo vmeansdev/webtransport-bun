@@ -3,6 +3,7 @@
 
 import type { WasmEndpointOptions, WasmTransportManager } from "../backend.js";
 import type { WasmModule } from "../backend-wasm.js";
+import { decodePem } from "../server-tls-args.js";
 import type { UdpTransport } from "../wasm-relay.js";
 import type { WasmServerSession } from "../wasm-server-session.js";
 
@@ -20,9 +21,9 @@ export type WasmCreateServerTls = {
 	keyPem?: string | Uint8Array;
 	/** When true, empty PEM is allowed and a fresh P-256 cert is generated. */
 	allowSelfSigned?: boolean;
-	/** Common name for generated certs (default "localhost"). */
+	/** Common name for generated certs (default "localhost"); a non-empty string. */
 	commonName?: string;
-	/** Validity days for generated certs (default 14, clamped by wasm). */
+	/** Validity days for generated certs: an integer in 1..14 (default 14). */
 	validityDays?: number;
 	/** SNI entries; names are normalized as on the native server (see `updateTls`). */
 	sni?: WasmSniEntry[];
@@ -30,7 +31,10 @@ export type WasmCreateServerTls = {
 };
 
 export type WasmCreateServerOptions = {
-	/** Bind host. Default "127.0.0.1" (IWA loopback-friendly). */
+	/**
+	 * Bind host: an IPv4 or IPv6 literal (brackets optional), as on native.
+	 * Default "127.0.0.1" (IWA loopback-friendly).
+	 */
 	host?: string;
 	/**
 	 * UDP port. Pass 0 for an OS-assigned ephemeral port; the real port is on
@@ -93,13 +97,12 @@ export interface WasmWebTransportServer {
 	};
 	close(): Promise<void>;
 	metricsSnapshot(): ReturnType<WasmTransportManager["metricsSnapshot"]>;
-	/** Underlying manager for advanced use. */
+	/**
+	 * Underlying manager for advanced use.
+	 *
+	 * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+	 */
 	unwrap(): WasmTransportManager;
-}
-
-export function decodePem(value: string | Uint8Array | undefined): string {
-	if (value == null) return "";
-	return typeof value === "string" ? value : new TextDecoder().decode(value);
 }
 
 export function decodeSniEntry(entry: WasmSniEntry): {

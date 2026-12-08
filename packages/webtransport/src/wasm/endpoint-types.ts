@@ -114,8 +114,14 @@ export function parseDest(dest: string): UdpAddr {
 	return { address, port };
 }
 
-// The wasm-bindgen (nodejs target) glue built by crates/wasm/build-wasm.sh.
-// Typed structurally so the package does not hard-depend on generated artifacts.
+/**
+ * The raw wasm-bindgen ABI (`wt_*` functions) of the module built by
+ * crates/wasm/build-wasm.sh, typed structurally so the package does not
+ * hard-depend on generated artifacts. Obtain one from `loadWasmModule()` or
+ * `loadWasmWebModule()` and pass it on; do not call its functions.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export interface WasmModule {
 	wt_new_endpoint(isServer: boolean, addr: string, peerAddr: string): number;
 	wt_new_endpoint_with_options(configJson: string): string;
@@ -145,6 +151,13 @@ export interface WasmModule {
 		sessionId: bigint | number,
 		bidi: boolean,
 	): number;
+	/** `wt_open_stream` retried while waiting for a slot; counts no refusal. */
+	wt_retry_open_stream(
+		eid: number,
+		conn: number,
+		sessionId: bigint | number,
+		bidi: boolean,
+	): number;
 	wt_open_session(eid: number, conn: number): number;
 	wt_close_session(
 		eid: number,
@@ -166,7 +179,7 @@ export interface WasmModule {
 	wt_stream_stop(eid: number, stream: number, code: number): void;
 	wt_conn_has_0rtt(eid: number, conn: number): boolean;
 	wt_conn_accepted_0rtt(eid: number, conn: number): boolean;
-	wt_conn_stats(eid: number, conn: number): string;
+	wt_conn_stats(eid: number, conn: number, sessionId: bigint): string;
 	/** Optional: absent on wasm packages built before the `peer` accessor landed. */
 	wt_conn_peer?(eid: number, conn: number): string;
 	wt_tls_snapshot?(eid: number): string;
@@ -202,6 +215,11 @@ export interface WasmModule {
 	wt_new_server_with_options(configJson: string): string;
 }
 
+/**
+ * The engine's per-event callbacks a {@link WasmEndpoint} delivers to its host.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export interface WasmSessionEvents {
 	onConnected?: (conn: number) => void;
 	onEstablished?: (conn: number, sessionId: bigint) => void;

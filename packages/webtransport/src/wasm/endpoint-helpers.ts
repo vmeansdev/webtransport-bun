@@ -13,12 +13,7 @@ export type ConnStatsSnapshot = {
 	bytesReceived: number;
 	packetsSent: number;
 	packetsReceived: number;
-	datagrams: {
-		droppedIncoming: number;
-		expiredIncoming: number;
-		expiredOutgoing: number;
-		lostOutgoing: number;
-	};
+	datagrams: { droppedIncoming: number };
 	smoothedRttMs?: number;
 	error?: string;
 };
@@ -48,10 +43,13 @@ export function readConnStats(
 	wasm: WasmModule,
 	eid: number,
 	conn: number,
+	sessionId: bigint,
 ): ConnStatsSnapshot | null {
 	if (typeof wasm.wt_conn_stats !== "function") return null;
 	try {
-		return JSON.parse(wasm.wt_conn_stats(eid, conn)) as ConnStatsSnapshot;
+		return JSON.parse(
+			wasm.wt_conn_stats(eid, conn, sessionId),
+		) as ConnStatsSnapshot;
 	} catch {
 		return null;
 	}

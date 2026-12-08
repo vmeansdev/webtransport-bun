@@ -6,7 +6,7 @@ import {
 	E_SESSION_CLOSED,
 	WebTransportError,
 } from "../errors.js";
-import type { W3CClientOptionSurface } from "../w3c-client-options.js";
+import type { W3CWrapOptions } from "../w3c-client-options.js";
 import { createW3CMappedError } from "../w3c-client-options.js";
 import type { WasmWebTransport } from "../wasm-webtransport.js";
 
@@ -25,8 +25,14 @@ export type WebTransportDatagramDuplexStream = {
 	readonly maxDatagramSize: number;
 };
 
-/** Options for {@link WasmWebTransport} — W3C-shaped, validated loudly. */
-export type WasmWebTransportOptions = W3CClientOptionSurface;
+/**
+ * Options for {@link WasmWebTransport}, which wraps a session that is already
+ * connected: only what applies to the facade. Connect-time options
+ * (`congestionControl`, `allowPooling`, `requireUnreliable`,
+ * `serverCertificateHashes`, `tls`, `limits`) are refused with
+ * `E_INVALID_ARGUMENT`; pass them to `connectWasm`.
+ */
+export type WasmWebTransportOptions = W3CWrapOptions;
 
 export type StreamOpenOptions = {
 	waitUntilAvailable?: boolean;
@@ -34,19 +40,29 @@ export type StreamOpenOptions = {
 	sendGroup?: WasmWebTransportSendGroup | null;
 };
 
-/** Minimal send-group handle for API parity with the native facade. */
+const sendGroupKey = Symbol("WasmWebTransportSendGroup");
+
+/**
+ * Send-group handle, as the native `WebTransportSendGroup`. It has no
+ * constructor: get one from {@link WasmWebTransport.createSendGroup};
+ * `new WasmWebTransportSendGroup()` throws `TypeError`.
+ */
 export class WasmWebTransportSendGroup {
-	private constructor(
-		private readonly transport: WasmWebTransport,
-		private readonly id: number,
-	) {}
+	private readonly transport: WasmWebTransport;
+	private readonly id: number;
+
+	private constructor(key: unknown, transport: WasmWebTransport, id: number) {
+		if (key !== sendGroupKey) throw new TypeError("Illegal constructor");
+		this.transport = transport;
+		this.id = id;
+	}
 
 	/** @internal */
 	static _create(
 		transport: WasmWebTransport,
 		id: number,
 	): WasmWebTransportSendGroup {
-		return new WasmWebTransportSendGroup(transport, id);
+		return new WasmWebTransportSendGroup(sendGroupKey, transport, id);
 	}
 
 	/** @internal */
@@ -89,6 +105,7 @@ function sleep(ms: number): Promise<void> {
 
 export async function openStreamWithWait<T>(
 	openFn: () => T,
+	retryFn: () => T,
 	options: StreamOpenOptions | undefined,
 	backpressureTimeoutMs: number,
 	isClosed: () => boolean,
@@ -106,12 +123,14 @@ export async function openStreamWithWait<T>(
 
 	const started = Date.now();
 	let backoffMs = 2;
+	// Only the first refusal counts in limitExceededCount, as on native.
+	let open = openFn;
 	while (true) {
 		if (isClosed()) {
 			throw new WebTransportError(E_SESSION_CLOSED);
 		}
 		try {
-			return openFn();
+			return open();
 		} catch (err) {
 			if (!shouldRetryStreamOpen(err)) throw err;
 			const elapsed = Date.now() - started;
@@ -124,6 +143,7 @@ export async function openStreamWithWait<T>(
 			const remaining = Math.max(1, backpressureTimeoutMs - elapsed);
 			await sleep(Math.min(backoffMs, remaining));
 			backoffMs = Math.min(backoffMs * 2, 50);
+			open = retryFn;
 		}
 	}
 }

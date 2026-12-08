@@ -72,6 +72,8 @@ export function wireWasmIncomingStreams(
 	datagrams: { close(): void; fail(err: Error): void },
 	strictW3CErrors: boolean,
 	mapError: (err: unknown) => WebTransportError,
+	live: Set<() => void>,
+	serverRole: boolean,
 ): {
 	incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
 	incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
@@ -85,7 +87,7 @@ export function wireWasmIncomingStreams(
 		});
 	};
 	const bidi = createIncomingStreamQueue(
-		(stream) => toBidi(stream, strictW3CErrors),
+		(stream) => toBidi(stream, strictW3CErrors, live),
 		(stream) => {
 			stream.stop(0);
 			stream.reset(0);
@@ -93,7 +95,7 @@ export function wireWasmIncomingStreams(
 		startIncoming,
 	);
 	const uni = createIncomingStreamQueue(
-		(stream) => streamReadable(stream, strictW3CErrors),
+		(stream) => streamReadable(stream, strictW3CErrors, live),
 		(stream) => stream.stop(0),
 		startIncoming,
 	);
@@ -105,8 +107,9 @@ export function wireWasmIncomingStreams(
 			uni.drain();
 			// W3C cleanup algorithm: a clean close closes the incoming readables,
 			// an abrupt end (idle timeout) errors them. The datagram readable
-			// keeps closing cleanly either way.
-			if (isIdleTimeoutReason(info.reason)) {
+			// keeps closing cleanly either way, and a server session closes
+			// the incoming readables too.
+			if (!serverRole && isIdleTimeoutReason(info.reason)) {
 				const idle = createW3CMappedError(
 					E_SESSION_IDLE_TIMEOUT,
 					info.reason ?? E_SESSION_IDLE_TIMEOUT,

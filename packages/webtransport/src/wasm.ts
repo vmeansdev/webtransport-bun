@@ -11,6 +11,15 @@
 //   renaming one is a breaking change needing a major bump, exactly as on the
 //   root entrypoint. Additive names still need the frozen list updated.
 //
+//   Engine internals — `@experimental`. The raw `WasmModule` ABI, the
+//   WasmSession/WasmStream constructors and handle fields, WasmTransportManager
+//   (beyond close()/metricsSnapshot()/setLog() of the manager serveOverUdp
+//   and connectWasm return),
+//   unwrap(), WasmSessionEvents, WasmCertModule, WasmCertRotator,
+//   selectBackend, isWasmRuntime, validateWasmWebTransportOptions and the W3C*
+//   helpers are tagged in their TSDoc and
+//   listed in docs/SPEC.md, "Experimental surfaces": they may change in a minor.
+//
 //   Stability label — still `candidate`. docs/release-status.json marks *both*
 //   `native` and `wasm` as `candidate`; `/wasm` becomes `stable` only once its
 //   required claims (chromium-wasm-interop, iwa-direct-sockets,
@@ -61,6 +70,7 @@ export type {
 	WtBidiStream,
 	WtCloseInfo,
 } from "./shared.js";
+export type { WebTransportCongestionControl } from "./types.js";
 export {
 	createW3CMappedError,
 	normalizeW3CBrowserName,

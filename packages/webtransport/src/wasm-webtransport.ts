@@ -1,11 +1,16 @@
-import type { WasmSession } from "./backend.js";
+import type { WasmConnectionStats, WasmSession } from "./backend.js";
 import { toUint8Array } from "./buffer-source.js";
+import { validateCloseInfo } from "./close-info.js";
 import { E_SESSION_CLOSED, WebTransportError } from "./errors.js";
-import { type SendPolicy, SendScheduler } from "./send-scheduler.js";
+import {
+	type SendPolicy,
+	SendScheduler,
+	webIdlLongLong,
+} from "./send-scheduler.js";
 import type { WebTransportCloseInfo } from "./types.js";
 import {
 	createW3CMappedError,
-	validateW3CClientOptions,
+	validateW3CWrapOptions,
 	type W3CCongestionControl,
 	type W3CDatagramsReadableType,
 	withW3CBrowserName,
@@ -49,28 +54,45 @@ export class WasmWebTransport {
 	readonly incomingUnidirectionalStreams: ReadableStream<
 		ReadableStream<Uint8Array>
 	>;
-	private resolveDraining!: () => void;
+	readonly #session: WasmSession;
+	#resolveDraining!: () => void;
 	readonly #congestionControl: W3CCongestionControl;
 	readonly #strictW3CErrors: boolean;
 	readonly #sendGroupBytes = new Map<number, number>();
 	readonly #sendScheduler = new SendScheduler();
+	/** Stream readables not yet settled, each ended when the session closes. */
+	readonly #liveReadables = new Set<() => void>();
 	#nextSendGroupId = 1;
 
 	constructor(
-		private readonly session: WasmSession,
-		options: WasmWebTransportOptions = {},
+		session: WasmSession,
+		options?: WasmWebTransportOptions,
+		/**
+		 * @internal Set by `WasmServerSession`: a server session's incoming
+		 * readables end cleanly on every session end, idle timeout included, as
+		 * native `ServerSession` does. The cause stays on `closed`.
+		 */
+		serverRole = false,
 	) {
-		validateW3CClientOptions(options, options.strictW3CErrors);
-		this.#congestionControl = options.congestionControl ?? "default";
-		this.#strictW3CErrors = options.strictW3CErrors === true;
+		validateW3CWrapOptions(options);
+		this.#session = session;
+		this.#congestionControl = session.congestionControl ?? "default";
+		// `?.`, not a default parameter: `null` means no options, as on native.
+		this.#strictW3CErrors = options?.strictW3CErrors === true;
 		const datagramsReadableType: W3CDatagramsReadableType =
-			options.datagramsReadableType ?? "default";
+			options?.datagramsReadableType ?? "default";
 
 		this.ready = session.ready;
 		this.draining = new Promise<undefined>((resolve) => {
-			this.resolveDraining = () => resolve(undefined);
+			this.#resolveDraining = () => resolve(undefined);
 		});
 
+		const endReadables = () => {
+			const live = [...this.#liveReadables];
+			this.#liveReadables.clear();
+			for (const end of live) end();
+		};
+		session.closed.then(endReadables, endReadables);
 		this.closed = session.closed
 			.then((info) => ({
 				closeCode: info.code,
@@ -106,17 +128,19 @@ export class WasmWebTransport {
 			datagrams,
 			this.#strictW3CErrors,
 			(err) => this.#mapError(err),
+			this.#liveReadables,
+			serverRole,
 		);
 		this.incomingBidirectionalStreams = incoming.incomingBidirectionalStreams;
 		this.incomingUnidirectionalStreams = incoming.incomingUnidirectionalStreams;
 		// The peer's WT_DRAIN_SESSION is the real wire signal. The close-based
 		// resolution stays as a fallback so a peer that never drains cannot
 		// leave a consumer awaiting `draining` forever.
-		session.draining.then(this.resolveDraining, this.resolveDraining);
-		this.closed.then(this.resolveDraining, this.resolveDraining);
+		session.draining.then(this.#resolveDraining, this.#resolveDraining);
+		this.closed.then(this.#resolveDraining, this.#resolveDraining);
 	}
 
-	/** Effective congestion control mode (preference; wired in Phase 2 to quinn). */
+	/** The congestion control the session's endpoint was created with. */
 	get congestionControl(): W3CCongestionControl {
 		return this.#congestionControl;
 	}
@@ -130,10 +154,7 @@ export class WasmWebTransport {
 		sendOrder?: number;
 		sendGroup?: unknown | null;
 	}): SendPolicy {
-		const sendOrder = options?.sendOrder ?? 0;
-		if (!Number.isInteger(sendOrder)) {
-			throw new TypeError("sendOrder must be an integer");
-		}
+		const sendOrder = webIdlLongLong(options?.sendOrder);
 		let groupId = 0;
 		if (options?.sendGroup != null) {
 			if (!(options.sendGroup instanceof WasmWebTransportSendGroup)) {
@@ -180,8 +201,8 @@ export class WasmWebTransport {
 			await this.#sendScheduler.enqueue(policy, async () => {
 				// W3C: a datagram larger than maxDatagramSize is discarded and
 				// the write resolves, so the writable stays usable.
-				if (chunk.byteLength > this.session.maxDatagramSize) return;
-				await this.session.sendDatagram(chunk);
+				if (chunk.byteLength > this.#session.maxDatagramSize) return;
+				await this.#session.sendDatagram(chunk);
 				this._recordSendGroupBytes(policy.groupId, chunk.byteLength);
 			});
 		} catch (error) {
@@ -193,26 +214,16 @@ export class WasmWebTransport {
 	}
 
 	close(info?: WebTransportCloseInfo): void {
-		this.resolveDraining();
-		this.session.close({ code: info?.closeCode, reason: info?.reason });
+		validateCloseInfo(info, this.#strictW3CErrors, "closeCode");
+		this.#resolveDraining();
+		this.#session.close({ code: info?.closeCode, reason: info?.reason });
 	}
 
 	/**
 	 * W3C WebTransportConnectionStats subset backed by quinn Connection::stats.
 	 */
-	async getStats(): Promise<{
-		bytesSent: number;
-		bytesReceived: number;
-		packetsSent: number;
-		packetsReceived: number;
-		datagrams: {
-			droppedIncoming: number;
-			expiredIncoming: number;
-			expiredOutgoing: number;
-			lostOutgoing: number;
-		};
-	}> {
-		return this.session.connectionStats();
+	async getStats(): Promise<WasmConnectionStats> {
+		return this.#session.connectionStats();
 	}
 
 	async createBidirectionalStream(
@@ -220,15 +231,19 @@ export class WasmWebTransport {
 	): Promise<WebTransportBidirectionalStream> {
 		const policy = this._resolveSendPolicy(options);
 		const stream = await openStreamWithWait(
-			() => this.session.createBidirectionalStream(),
+			() => this.#session.createBidirectionalStream(),
+			() => this.#session._retryStreamOpen(true),
 			options,
-			this.session.backpressureTimeoutMs,
-			() => this.session.isClosingOrClosed,
+			this.#session.backpressureTimeoutMs,
+			() => this.#session.isClosingOrClosed,
 			this.#strictW3CErrors,
-		);
+		).catch((error: unknown) => {
+			throw this.#mapError(error);
+		});
 		return toBidi(
 			stream,
 			this.#strictW3CErrors,
+			this.#liveReadables,
 			this.#sendScheduler,
 			policy,
 			(bytes) => this._recordSendGroupBytes(policy.groupId, bytes),
@@ -240,14 +255,21 @@ export class WasmWebTransport {
 	): Promise<WritableStream<Uint8Array>> {
 		const policy = this._resolveSendPolicy(options);
 		const stream = await openStreamWithWait(
-			() => this.session.createUnidirectionalStream(),
+			() => this.#session.createUnidirectionalStream(),
+			() => this.#session._retryStreamOpen(false),
 			options,
-			this.session.backpressureTimeoutMs,
-			() => this.session.isClosingOrClosed,
+			this.#session.backpressureTimeoutMs,
+			() => this.#session.isClosingOrClosed,
 			this.#strictW3CErrors,
-		);
-		return streamWritable(stream, this.#sendScheduler, policy, (bytes) =>
-			this._recordSendGroupBytes(policy.groupId, bytes),
+		).catch((error: unknown) => {
+			throw this.#mapError(error);
+		});
+		return streamWritable(
+			stream,
+			this.#strictW3CErrors,
+			this.#sendScheduler,
+			policy,
+			(bytes) => this._recordSendGroupBytes(policy.groupId, bytes),
 		);
 	}
 
@@ -266,9 +288,17 @@ export class WasmWebTransport {
 	}
 }
 
-/** Validate W3C options without constructing a session (parity selector tests). */
+/**
+ * Validate the options of `new WasmWebTransport(session, options)` without
+ * building a facade: the same rule the constructor applies, so a connect-time
+ * option (`congestionControl`, `allowPooling`, `requireUnreliable`,
+ * `serverCertificateHashes`) is refused here as it is there. Pass those to
+ * `connectWasm`, which validates them.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export function validateWasmWebTransportOptions(
-	options: WasmWebTransportOptions = {},
+	options?: WasmWebTransportOptions,
 ): void {
-	validateW3CClientOptions(options, options.strictW3CErrors);
+	validateW3CWrapOptions(options);
 }

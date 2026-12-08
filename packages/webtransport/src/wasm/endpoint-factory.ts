@@ -1,3 +1,4 @@
+import { E_INVALID_ARGUMENT, WebTransportError } from "../errors.js";
 import type { UdpTransport } from "../wasm-relay.js";
 import {
 	clientConstructionError,
@@ -14,6 +15,13 @@ export type EndpointFactory<T> = (
 	eid: number,
 	events: WasmSessionEvents,
 ) => T;
+
+/** What the engine answers for an `addr` or `peerAddr` it cannot parse. */
+const ENDPOINT_ADDRESS_ERRORS = new Set([
+	"addr missing",
+	"peerAddr missing",
+	"invalid addr or peerAddr",
+]);
 
 const DEFAULT_ENDPOINT_OPTIONS: WasmEndpointConstructorOptions = {
 	limits: {
@@ -62,6 +70,12 @@ export function createEndpointWithFactory<T>(
 		),
 	) as { eid?: number; error?: string };
 	if (parsed.error || parsed.eid == null) {
+		if (ENDPOINT_ADDRESS_ERRORS.has(parsed.error ?? "")) {
+			throw new WebTransportError(
+				E_INVALID_ARGUMENT,
+				`E_INVALID_ARGUMENT: addr and peerAddr must be socket addresses such as "127.0.0.1:4433" or "[::1]:4433", got ${JSON.stringify(addr)} and ${JSON.stringify(peerAddr)}`,
+			);
+		}
 		throw new Error(
 			`wt_new_endpoint failed: ${parsed.error ?? "unknown error"}`,
 		);

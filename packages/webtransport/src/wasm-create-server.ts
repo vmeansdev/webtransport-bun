@@ -3,6 +3,7 @@ import {
 	type WasmSession,
 	type WasmTransportManager,
 } from "./backend.js";
+import { normalizeBindHost } from "./bind-host.js";
 import { DirectSocketsUdpTransport } from "./direct-sockets.js";
 import {
 	E_INVALID_ARGUMENT,
@@ -12,7 +13,13 @@ import {
 	WebTransportError,
 } from "./errors.js";
 import {
+	assertPemPairComplete,
+	assertServerNameArgument,
+	assertSniEntriesArgument,
 	decodePem,
+	validateUnknownSniPolicy,
+} from "./server-tls-args.js";
+import {
 	decodeSniEntry,
 	loadWasmWebModule,
 	reportSessionCallbackError,
@@ -21,6 +28,12 @@ import {
 	type WasmSniEntry,
 	type WasmWebTransportServer,
 } from "./wasm/create-server-loader.js";
+import {
+	assertCertUpdateArgument,
+	assertCreateServerOptions,
+	assertSniUpsertArgument,
+	assertWasmTlsUpdate,
+} from "./wasm/create-server-options.js";
 import { toWasmServerSession } from "./wasm-server-session.js";
 
 export {
@@ -68,6 +81,7 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 		certPem: string | Uint8Array;
 		keyPem: string | Uint8Array;
 	}): Promise<void> {
+		assertCertUpdateArgument(tls);
 		await this.#manager.updateTls({
 			certPem: decodePem(tls.certPem),
 			keyPem: decodePem(tls.keyPem),
@@ -82,6 +96,7 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 		sniRemove?: string[];
 		unknownSniPolicy?: "reject" | "default";
 	}): Promise<void> {
+		assertWasmTlsUpdate(tls);
 		await this.#manager.updateTls({
 			certPem: tls.certPem != null ? decodePem(tls.certPem) : undefined,
 			keyPem: tls.keyPem != null ? decodePem(tls.keyPem) : undefined,
@@ -93,6 +108,7 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 	}
 
 	async replaceSniCerts(sni: WasmSniEntry[]): Promise<void> {
+		assertSniEntriesArgument(sni, "sni", true);
 		const snap = this.tlsSnapshot();
 		await this.updateTls({
 			sni,
@@ -101,14 +117,17 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 	}
 
 	async upsertSniCert(entry: WasmSniEntry): Promise<void> {
+		assertSniUpsertArgument(entry);
 		await this.#manager.updateTls({ sniUpsert: [decodeSniEntry(entry)] });
 	}
 
 	async removeSniCert(serverName: string): Promise<void> {
+		assertServerNameArgument(serverName, "serverName");
 		await this.#manager.updateTls({ sniRemove: [serverName] });
 	}
 
 	async setUnknownSniPolicy(policy: "reject" | "default"): Promise<void> {
+		validateUnknownSniPolicy(policy, true);
 		await this.#manager.updateTls({ unknownSniPolicy: policy });
 	}
 
@@ -156,22 +175,11 @@ class WasmWebTransportServerImpl implements WasmWebTransportServer {
 export async function createServer(
 	opts: WasmCreateServerOptions,
 ): Promise<WasmWebTransportServer> {
-	if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) {
-		throw new WebTransportError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: port must be an integer in 0..65535 (0 selects an ephemeral port)",
-		);
-	}
+	assertCreateServerOptions(opts);
 
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
-	const hasPem = certPem.trim().length > 0 && keyPem.trim().length > 0;
-	if (certPem.trim().length > 0 !== keyPem.trim().length > 0) {
-		throw new WebTransportError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted",
-		);
-	}
+	const hasPem = assertPemPairComplete(certPem, keyPem);
 	if (!hasPem && opts.tls.allowSelfSigned !== true) {
 		throw new WebTransportError(
 			E_TLS as ErrorCode,
@@ -179,7 +187,14 @@ export async function createServer(
 		);
 	}
 
-	const host = opts.host ?? "127.0.0.1";
+	const bindHost = normalizeBindHost(opts.host ?? "127.0.0.1");
+	if ("error" in bindHost) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			`E_INVALID_ARGUMENT: ${bindHost.error}`,
+		);
+	}
+	const { host } = bindHost;
 	const bind =
 		opts.bind ??
 		((localAddress: string, localPort: number) =>

@@ -78,9 +78,16 @@ export class EndpointOps {
 		return error;
 	}
 
-	openStream(conn: number, sessionId: bigint, bidi: boolean): number {
+	openStream(
+		conn: number,
+		sessionId: bigint,
+		bidi: boolean,
+		retry = false,
+	): number {
 		if (this.pumper.closed) return -1;
-		const s = this.wasm.wt_open_stream(this.eid, conn, sessionId, bidi);
+		const s = (
+			retry ? this.wasm.wt_retry_open_stream : this.wasm.wt_open_stream
+		)(this.eid, conn, sessionId, bidi);
 		this.pumper.pump();
 		return s;
 	}
@@ -130,8 +137,10 @@ export class EndpointOps {
 		return this.pumper.closed ? null : readConnPeer(this.wasm, this.eid, conn);
 	}
 
-	connStats(conn: number): ConnStatsSnapshot | null {
-		return this.pumper.closed ? null : readConnStats(this.wasm, this.eid, conn);
+	connStats(conn: number, sessionId: bigint): ConnStatsSnapshot | null {
+		return this.pumper.closed
+			? null
+			: readConnStats(this.wasm, this.eid, conn, sessionId);
 	}
 
 	updateTls(configJson: string): string {

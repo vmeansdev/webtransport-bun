@@ -17,6 +17,7 @@
  * native queue where QUIC flow control pushes back on the peer.
  */
 
+import { type ByteController, closeByteStream } from "./byte-stream.js";
 import {
 	type BatchableRecvHandle,
 	readStreamChunk,
@@ -54,23 +55,6 @@ export type NativeReadableOwner = {
 	/** The consumer cancelled the readable. */
 	onCancel(reason: unknown): void;
 };
-
-type ByteController = {
-	enqueue(chunk: Uint8Array): void;
-	close(): void;
-	error(err: unknown): void;
-	readonly byobRequest?: { respond(bytesWritten: number): void } | null;
-};
-
-/**
- * Close a byte stream, completing a BYOB read that is waiting on it: a byte
- * source must answer a pending pull-into with `respond(0)` after `close()`,
- * or that read never settles.
- */
-export function closeByteStream(controller: ByteController): void {
-	controller.close();
-	controller.byobRequest?.respond(0);
-}
 
 /**
  * Settle a stream whose owner released the handle: error it when the owner
@@ -178,4 +162,4 @@ export function createNativeByteReadable(
 	);
 }
 
-export type { ByteController };
+export { type ByteController, closeByteStream };

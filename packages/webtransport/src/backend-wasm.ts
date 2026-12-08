@@ -180,9 +180,17 @@ export class WasmEndpoint {
 		return this.ops.takeDatagramSendError();
 	}
 
-	/** Open a WebTransport stream; returns its handle or -1. */
-	openStream(conn: number, sessionId: bigint, bidi: boolean): number {
-		return this.ops.openStream(conn, sessionId, bidi);
+	/**
+	 * Open a WebTransport stream; returns its handle or -1. `retry` marks an
+	 * open waiting for a slot whose refusal was already counted.
+	 */
+	openStream(
+		conn: number,
+		sessionId: bigint,
+		bidi: boolean,
+		retry = false,
+	): number {
+		return this.ops.openStream(conn, sessionId, bidi, retry);
 	}
 
 	openSession(conn: number): bigint | null {
@@ -210,8 +218,9 @@ export class WasmEndpoint {
 		return this.ops.connPeer(conn);
 	}
 
-	connStats(conn: number): ConnStatsSnapshot | null {
-		return this.ops.connStats(conn);
+	/** Connection counters, with the endpoint's datagram drops for `sessionId`. */
+	connStats(conn: number, sessionId: bigint): ConnStatsSnapshot | null {
+		return this.ops.connStats(conn, sessionId);
 	}
 
 	updateTls(configJson: string): string {
