@@ -2228,6 +2228,7 @@ export class WasmTransportManager {
 				this.datagramsDropped +
 				(rust.rateLimitedDatagramIngressCount ?? 0) +
 				(rust.datagramsDroppedCount ?? 0),
+			datagramsDroppedTooLarge: rust.datagramsDroppedTooLargeCount ?? 0,
 			queuedBytesGlobal: this.hostQueuedBytesGlobal,
 			backpressureWaitCount: this.backpressureWaitCount,
 			backpressureTimeoutCount: this.backpressureTimeoutCount,

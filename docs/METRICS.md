@@ -50,7 +50,7 @@ every server into one group. Snapshot fields not listed here are available from
 | datagramsIn | number | Datagrams received |
 | datagramsOut | number | Datagrams sent |
 | datagramsDropped | number | Inbound datagrams dropped at ingest (oversize, datagram rate-limit, or queued-bytes budget). Native identity: this equals the four reason fields below when those fields are present. |
-| datagramsDroppedTooLarge | number? | Native ingest: datagram larger than `maxDatagramSize`. Omitted on WASM. |
+| datagramsDroppedTooLarge | number? | Inbound datagram larger than the server's `maxDatagramSize`, dropped at ingest after the rate check and counted in `datagramsDropped` too. Native and WASM (WASM up to 1.0.0-rc.5 delivered such a datagram and omitted the field). A client delivers an inbound datagram over its own `maxDatagramSize` on both engines and counts nothing. |
 | datagramsDroppedQueueSession | number? | Native ingest: per-session queued-bytes budget. Omitted on WASM. |
 | datagramsSkippedQueueFull | number? | Native ingest: times the session task parked `receive_datagram` because remaining session slack could not fit `maxDatagramSize`. Park events, not datagrams. Not part of the drop-reason identity. Omitted on WASM. |
 | datagramsDroppedQueueGlobal | number? | Native ingest: global queued-bytes budget. Omitted on WASM. |
@@ -164,8 +164,8 @@ Use `histogram_quantile(0.99, rate(webtransport_handshake_latency_seconds_bucket
 
 ## Drop reasons (datagramsDropped)
 
-Native snapshots expose four optional ingest-reason fields. When they are
-present:
+Native snapshots expose four optional ingest-reason fields; WASM exposes
+`datagramsDroppedTooLarge` alone. When all four are present (native):
 
 `datagramsDropped == datagramsDroppedTooLarge + datagramsDroppedQueueSession + datagramsDroppedQueueGlobal + datagramsDroppedRateLimited`
 
@@ -174,7 +174,7 @@ present:
 - **datagramsDroppedQueueGlobal**: global queued-bytes budget
 - **datagramsDroppedRateLimited**: per-IP datagram ingress rate limit (also counted in `rateLimitedCount`)
 
-WASM omits the reason fields. Do not treat omitted-or-undefined reasons as
+WASM omits the other three reason fields. Do not treat omitted-or-undefined reasons as
 zero, and do not use mixed `rateLimitedCount` (handshakes + streams + datagrams)
 to attribute datagram drops. Prometheus `datagrams_dropped` remains the sum.
 

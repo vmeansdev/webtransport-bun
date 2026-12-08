@@ -1235,6 +1235,33 @@ async function unreadBytesAtSessionEnd(
 	});
 }
 
+/**
+ * A server with `maxDatagramSize: 500` and a client that allows 1200: the
+ * client sends 500-, 501- and 900-byte datagrams. What the server delivers
+ * and counts as dropped.
+ */
+async function inboundOversizeDatagrams(engine: Engine) {
+	const rig = await startBudgetRig(engine, { maxDatagramSize: 500 });
+	try {
+		const incoming = rig.session.incomingDatagrams()[Symbol.asyncIterator]();
+		const writer = rig.client.datagrams.writable.getWriter();
+		const delivered: number[] = [];
+		for (const size of [500, 501, 900]) {
+			await writer.write(new Uint8Array(size));
+		}
+		for (;;) {
+			const next = await nextWithTimeout(incoming, 400, "datagram").catch(
+				() => null,
+			);
+			if (!next || next.done) break;
+			delivered.push(next.value.byteLength);
+		}
+		return { delivered, drops: rig.drops() };
+	} finally {
+		await rig.close();
+	}
+}
+
 const IDLE_STREAM_AT_SESSION_END = {
 	write: SESSION_CLOSED,
 	writeAgain: SESSION_CLOSED,
@@ -1268,6 +1295,8 @@ type BudgetRig = {
 	client: ClientTransport;
 	/** Server backpressure counters since the rig started. */
 	counters(): { wait: number; timeout: number };
+	/** The server's datagram drop counters since the rig started. */
+	drops(): { dropped: number; tooLarge: number | undefined };
 	close(): Promise<void>;
 };
 
@@ -1317,6 +1346,13 @@ async function startBudgetRig(
 					return {
 						wait: m.backpressureWaitCount,
 						timeout: m.backpressureTimeoutCount,
+					};
+				},
+				drops() {
+					const m = server.metricsSnapshot();
+					return {
+						dropped: m.datagramsDropped,
+						tooLarge: m.datagramsDroppedTooLarge,
 					};
 				},
 				close,
@@ -1370,6 +1406,13 @@ async function startBudgetRig(
 				return {
 					wait: m.backpressureWaitCount,
 					timeout: m.backpressureTimeoutCount,
+				};
+			},
+			drops() {
+				const m = server.metricsSnapshot();
+				return {
+					dropped: m.datagramsDropped,
+					tooLarge: m.datagramsDroppedTooLarge,
 				};
 			},
 			close,
@@ -2191,6 +2234,11 @@ const cases: ParityCase[] = [
 		name: "a connect beyond maxSessions fails with E_LIMIT_EXCEEDED and the first session stays open",
 		expected: { second: "E_LIMIT_EXCEEDED", first: "pending" },
 		run: overSessionCap,
+	},
+	{
+		name: "an inbound datagram over the server's maxDatagramSize is dropped and counted in datagramsDropped and datagramsDroppedTooLarge",
+		expected: { delivered: [500], drops: { dropped: 2, tooLarge: 2 } },
+		run: inboundOversizeDatagrams,
 	},
 	...sessionEndCases(),
 	...peerStreamControlCases(),

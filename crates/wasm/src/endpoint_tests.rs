@@ -10684,3 +10684,46 @@ fn every_client_config_applies_the_transport_derived_from_its_limits() {
         }
     }
 }
+
+// Native drops an inbound datagram larger than the server's maxDatagramSize
+// and counts it in datagramsDropped and datagramsDroppedTooLarge; the session
+// lives on. wasm used to deliver it.
+#[test]
+fn server_drops_and_counts_an_inbound_datagram_over_max_datagram_size() {
+    let server_limits = WasmLimits {
+        max_datagram_size: 500,
+        ..WasmLimits::default()
+    };
+    let (mut server, mut client, cid) =
+        establish_pair_with_limits(server_limits, WasmLimits::default(), 1);
+    for size in [500usize, 501, 900] {
+        assert!(client.send_datagram(cid, 0, &vec![7u8; size]));
+    }
+    let mut delivered = Vec::new();
+    let mut client_closed = false;
+    for _ in 0..80 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            if let WtEvent::Datagram { data, .. } = ev {
+                delivered.push(data.len());
+            }
+        }
+        while let Some(ev) = client.poll_event() {
+            client_closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
+        }
+    }
+    assert_eq!(delivered, vec![500]);
+    assert!(
+        !client_closed,
+        "an oversize datagram must not close the connection"
+    );
+    let snapshot: serde_json::Value =
+        serde_json::from_str(&server.governor_snapshot_json()).expect("snapshot json");
+    assert_eq!(snapshot["datagramsDroppedCount"], 2, "{snapshot}");
+    assert_eq!(snapshot["datagramsDroppedTooLargeCount"], 2, "{snapshot}");
+    let server_conn = *server.handle_to_id.values().next().expect("server conn");
+    let stats: serde_json::Value =
+        serde_json::from_str(&server.connection_stats_json(server_conn, 0)).expect("stats json");
+    assert_eq!(stats["datagrams"]["droppedIncoming"], 2, "{stats}");
+}

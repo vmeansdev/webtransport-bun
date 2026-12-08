@@ -2000,6 +2000,7 @@ impl WtEndpoint {
             "rateLimitedByPrefixCount": rate_limit_snapshot.rate_limited_by_prefix_count,
             "limitExceededCount": snapshot.limit_exceeded_count,
             "datagramsDroppedCount": snapshot.datagrams_dropped_count,
+            "datagramsDroppedTooLargeCount": snapshot.datagrams_dropped_too_large_count,
             "handshakeTimeoutMs": self.handshake_timeout_ms,
             "idleTimeoutMs": self.idle_timeout_ms,
             "wtSessionsActive": wt_sessions_active,
@@ -4712,6 +4713,13 @@ impl WtEndpoint {
                         "E_INTERNAL: rate limiter unavailable".into(),
                     );
                     break;
+                }
+                // Larger than this server's `maxDatagramSize`: drop and count
+                // it, after the rate check, as native does.
+                if payload.len() > self.governor.limits().max_datagram_size {
+                    self.governor.count_datagram_dropped_too_large();
+                    self.count_session_datagram_dropped(h, session_id);
+                    continue;
                 }
             }
             if let Err(err) = self.try_push_event(WtEvent::Datagram {

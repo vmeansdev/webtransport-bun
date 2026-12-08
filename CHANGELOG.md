@@ -1115,6 +1115,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server drops an inbound datagram larger than its `maxDatagramSize`
+  and counts it in `datagramsDropped`, the new wasm `datagramsDroppedTooLarge`
+  and the session's `getStats()` `droppedIncoming`, as native does. It
+  delivered it.
+
 - Bytes a peer sent before closing the session, with or without a FIN, that
   the application had not read yet are discarded on every receive stream and
   the read fails with `E_SESSION_CLOSED`, on both engines and both sides

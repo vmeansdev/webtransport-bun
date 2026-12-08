@@ -230,7 +230,7 @@ export type LimitsOptions = {
   /** Max streams across all sessions. At limit, new streams (accept or create) are rejected. */
   maxStreamsGlobal: number;
 
-  maxDatagramSize: number; // hard cap in bytes (also must respect negotiated max)
+  maxDatagramSize: number; // hard cap in bytes (also must respect negotiated max); a server drops a larger inbound datagram and counts it in datagramsDroppedTooLarge, on both engines
   // Byte governors for queued data. Stream bytes are accounted per direction:
   // queued sends and queued receives each get half of maxQueuedBytesGlobal and
   // of maxQueuedBytesPerSession, and each direction of a stream gets the whole
