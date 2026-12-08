@@ -92,11 +92,11 @@ export function checkRuntimeContract(): void {
 	const source = readText(RUNTIME_SOURCE_PATH);
 	if (architecture === undefined || source === undefined) return;
 	for (const { name, threadName, workers, workerExpr } of RUNTIME_CONTRACTS) {
-		const constructor = exactConstructor(workers);
-		if (!architecture.includes(constructor)) {
+		const runtimeConstructor = exactConstructor(workers);
+		if (!architecture.includes(runtimeConstructor)) {
 			report(
 				relative(ROOT, ARCHITECTURE_PATH),
-				`must state the exact runtime constructor ${constructor} for ${name}`,
+				`must state the exact runtime constructor ${runtimeConstructor} for ${name}`,
 			);
 		}
 		const block = runtimeBlock(source, name);

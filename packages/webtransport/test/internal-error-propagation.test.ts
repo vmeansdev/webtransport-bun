@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Duplex } from "node:stream";
+import { fileURLToPath } from "node:url";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
@@ -22,7 +23,6 @@ import {
 } from "../src/index.js";
 import { __TESTING__ } from "../src/internal.js";
 import { nextWithTimeout, readWithTimeout } from "./helpers/harness.js";
-import { fileURLToPath } from "node:url";
 
 describe("internal TS error propagation", () => {
 	it("native error parser only recognizes enumerated stable codes", async () => {

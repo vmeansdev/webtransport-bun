@@ -13,9 +13,9 @@ import {
 	createParityHarness,
 	isWasmParityBackend,
 	PARITY_BACKEND,
-	skipWasmParityIfUnavailable,
 	type ParityHarness,
 	type ParityTransport,
+	skipWasmParityIfUnavailable,
 } from "./helpers/parity-backend.js";
 
 describe.skipIf(skipWasmParityIfUnavailable)(

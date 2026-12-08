@@ -3,7 +3,7 @@
  * P1.2: Backpressure metrics (backpressureWaitCount, backpressureTimeoutCount).
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import {
 	createServer,
 	E_BACKPRESSURE_TIMEOUT,

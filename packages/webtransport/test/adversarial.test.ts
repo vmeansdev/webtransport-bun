@@ -3,8 +3,8 @@
  * Verifies server withstands abuse without panic; metrics and drain behavior remain sane.
  */
 
-import { describe, it, expect } from "bun:test";
-import { connect, createServer } from "../src/index.js";
+import { describe, expect, it } from "bun:test";
+import { type connect, createServer } from "../src/index.js";
 import {
 	forEachWithTimeout,
 	nextWithTimeout,

@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { connectWasm, normalizeWasmEndpointOptions } from "../src/backend.js";
 import { WasmEndpoint, type WasmSessionEvents } from "../src/backend-wasm.js";
 import { E_TLS } from "../src/errors.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
 import { wasmCaFingerprint, wasmPoolKey } from "../src/wasm-endpoint-pool.js";
+import { InMemoryRelay } from "../src/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 const wasm = wasmAvailable

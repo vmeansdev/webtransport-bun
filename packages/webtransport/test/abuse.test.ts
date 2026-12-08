@@ -2,7 +2,7 @@
  * P0-D: Adversarial / abuse-resistance tests.
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { connect, createServer } from "../src/index.js";
 import { withHarness } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";

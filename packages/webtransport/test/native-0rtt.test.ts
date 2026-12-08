@@ -17,13 +17,13 @@
  * onSession only once handshakeConfirmed is true.
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import {
+	type ClientOptions,
 	connect,
 	createServer,
 	exportTicketVault,
 	importTicketVault,
-	type ClientOptions,
 	type ServerSession,
 } from "../src/index.js";
 import { nextPort } from "./helpers/network.js";

@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, jest, test } from "bun:test";
 import {
 	type GeneratedCert,
-	WasmCertRotator,
 	type WasmCertModule,
+	WasmCertRotator,
 } from "../src/wasm-cert.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;

@@ -10,8 +10,8 @@ import {
 } from "../src/backend.js";
 import type { WasmModule } from "../src/backend-wasm.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
-import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 import { withTimeout } from "./helpers/harness.js";
+import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 // Soft-skip when pkg is absent (local `bun test packages/`). With
 // WEBTRANSPORT_REQUIRE_WASM=1 the helper throws at import time instead.

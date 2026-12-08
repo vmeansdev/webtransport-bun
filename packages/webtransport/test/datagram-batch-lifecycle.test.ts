@@ -15,8 +15,8 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { nextPort } from "./helpers/network.js";
 import { fileURLToPath } from "node:url";
+import { nextPort } from "./helpers/network.js";
 
 const BASE_PORT = 19800;
 const CHILD_TIMEOUT_MS = 60_000;

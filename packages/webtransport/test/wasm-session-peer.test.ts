@@ -5,8 +5,8 @@ import {
 	type WasmSession,
 } from "../src/backend.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
-import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 import { withTimeout } from "./helpers/harness.js";
+import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 const wasm = wasmAvailable
 	? await loadWasmModule()

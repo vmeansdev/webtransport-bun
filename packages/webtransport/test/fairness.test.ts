@@ -5,14 +5,14 @@
  * - Explicit non-starvation: compliant makes forward progress after abusive burst.
  */
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
+import { connect, createServer } from "../src/index.js";
 import {
 	createHarness,
 	forEachWithTimeout,
 	nextWithTimeout,
 } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
-import { connect, createServer } from "../src/index.js";
 
 const harness = createHarness();
 

@@ -9,8 +9,8 @@ import {
 	forEachWithTimeout,
 	nextWithTimeout,
 	readWithTimeout,
-	withTimeout,
 	withHarness,
+	withTimeout,
 } from "./helpers/harness.js";
 import { nextPort } from "./helpers/network.js";
 

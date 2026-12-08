@@ -2,7 +2,19 @@
  * Hardening tests: byte-budget enforcement, error-code mapping, close-path settlement.
  */
 
-import { describe, it, expect, afterEach } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
+import {
+	type connect,
+	createServer,
+	E_BACKPRESSURE_TIMEOUT,
+	E_HANDSHAKE_TIMEOUT,
+	E_INTERNAL,
+	E_LIMIT_EXCEEDED,
+	E_QUEUE_FULL,
+	E_SESSION_CLOSED,
+	releaseNativeMemory,
+	WebTransportError,
+} from "../src/index.js";
 import {
 	createHarness,
 	forEachWithTimeout,
@@ -11,18 +23,6 @@ import {
 	withTimeout,
 } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
-import {
-	connect,
-	createServer,
-	WebTransportError,
-	E_SESSION_CLOSED,
-	E_QUEUE_FULL,
-	E_BACKPRESSURE_TIMEOUT,
-	E_HANDSHAKE_TIMEOUT,
-	E_INTERNAL,
-	E_LIMIT_EXCEEDED,
-	releaseNativeMemory,
-} from "../src/index.js";
 
 const BASE_PORT = 18500;
 

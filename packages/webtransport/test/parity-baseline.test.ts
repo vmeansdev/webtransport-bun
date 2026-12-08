@@ -6,15 +6,15 @@
  * Backend selector: WEBTRANSPORT_PARITY_BACKEND=wasm (requires wasm pkg).
  */
 
-import { describe, expect, test, beforeAll, afterAll } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { WebTransport } from "../src/index.js";
 import { WasmWebTransport } from "../src/wasm-webtransport.js";
 import {
 	createParityHarness,
 	isWasmParityBackend,
 	PARITY_BACKEND,
-	skipWasmParityIfUnavailable,
 	type ParityHarness,
+	skipWasmParityIfUnavailable,
 } from "./helpers/parity-backend.js";
 
 describe.skipIf(skipWasmParityIfUnavailable)(

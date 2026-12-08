@@ -10,8 +10,8 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { nextPort } from "./helpers/network.js";
 import { fileURLToPath } from "node:url";
+import { nextPort } from "./helpers/network.js";
 
 const BASE_PORT = 26_900;
 const PORT_SPREAD = 60;

@@ -1,8 +1,8 @@
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import {
 	BidiStream,
-	SendStream,
 	RecvStream,
+	SendStream,
 	WT_RESET,
 	WT_STOP_SENDING,
 } from "../src/streams.js";

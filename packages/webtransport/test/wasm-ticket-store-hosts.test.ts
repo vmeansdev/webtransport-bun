@@ -3,10 +3,10 @@ import * as fs from "node:fs";
 import {
 	mkdirSync,
 	mkdtempSync,
-	writeFileSync,
 	readdirSync,
 	rmSync,
 	statSync,
+	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

@@ -8,8 +8,8 @@ import { WebTransport } from "../src/index.js";
 import { nextPort } from "./helpers/network.js";
 import {
 	createParityHarness,
-	type ParityHarness,
 	isWasmParityBackend,
+	type ParityHarness,
 	skipWasmParityIfUnavailable,
 	wasmParityReady,
 } from "./helpers/parity-backend.js";

@@ -7,12 +7,12 @@
 
 import { describe, expect, it } from "bun:test";
 import { createServer, openReadSink } from "../src/index.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../src/sink.js";
 import {
 	SINK_DATA_OFFSET,
 	type StreamSinkDescriptor,
 } from "../src/sink-layout.js";
 import { SinkReader, type SinkRecord } from "../src/sink-reader.js";
-import type { StreamSinkHandle, StreamSinkOptions } from "../src/sink.js";
 import { nextWithTimeout, readWithTimeout } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
 
