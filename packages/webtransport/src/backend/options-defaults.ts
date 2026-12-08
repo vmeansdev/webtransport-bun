@@ -35,6 +35,8 @@ export type WasmLimitsOptions = {
 	backpressureTimeoutMs?: number;
 	handshakeTimeoutMs?: number;
 	idleTimeoutMs?: number;
+	/** Idle-stream threshold in ms, as native's; 0 turns it off. */
+	streamIdleWarningMs?: number;
 };
 
 export const WASM_LIMITS_OPTION_KEYS = optionKeys<WasmLimitsOptions>()([
@@ -50,6 +52,7 @@ export const WASM_LIMITS_OPTION_KEYS = optionKeys<WasmLimitsOptions>()([
 	"backpressureTimeoutMs",
 	"handshakeTimeoutMs",
 	"idleTimeoutMs",
+	"streamIdleWarningMs",
 ]);
 export const WASM_RATE_LIMIT_OPTION_KEYS = optionKeys<WasmRateLimitOptions>()([
 	"handshakesPerSec",
@@ -93,6 +96,7 @@ export const DEFAULT_WASM_LIMITS: Readonly<Required<WasmLimitsOptions>> =
 		backpressureTimeoutMs: 5_000,
 		handshakeTimeoutMs: 10_000,
 		idleTimeoutMs: 60_000,
+		streamIdleWarningMs: 30_000,
 	});
 
 /** Default wasm rate limits, under the wasm names. Frozen for the same reason. */

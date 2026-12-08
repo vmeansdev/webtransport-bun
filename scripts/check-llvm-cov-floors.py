@@ -113,6 +113,7 @@ bun_floors = {
     "packages/webtransport/src/backend/reservations.ts": (90.0, 90.0, None),
     "packages/webtransport/src/backend/server.ts": (90.0, 90.0, None),
     "packages/webtransport/src/backend/session.ts": (90.0, 90.0, None),
+    "packages/webtransport/src/backend/session-idle.ts": (90.0, 90.0, None),
     "packages/webtransport/src/backend/session-datagrams.ts": (90.0, 90.0, None),
     "packages/webtransport/src/backend/session-inbound.ts": (90.0, 90.0, None),
     "packages/webtransport/src/backend/session-signals.ts": (90.0, 90.0, None),

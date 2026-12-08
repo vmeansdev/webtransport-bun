@@ -10,6 +10,7 @@ import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamReadable, toBidi } from "./wt-streams.js";
 
 function createIncomingStreamQueue<T>(
+	session: WasmSession,
 	convert: (stream: WasmStream) => T,
 	reject: (stream: WasmStream) => void,
 	startIncoming: () => void,
@@ -22,6 +23,7 @@ function createIncomingStreamQueue<T>(
 		const stream = pending.shift();
 		if (!stream) return;
 		pullPending = false;
+		session._idle.handOut(stream);
 		try {
 			controller.enqueue(convert(stream));
 		} catch {
@@ -82,11 +84,12 @@ export function wireWasmIncomingStreams(
 	const startIncoming = () => {
 		if (incomingStarted) return;
 		incomingStarted = true;
-		session.onIncomingStream((stream) => {
+		session._onIncomingStreamWrapped((stream) => {
 			(stream.bidi ? bidi : uni).push(stream);
 		});
 	};
 	const bidi = createIncomingStreamQueue(
+		session,
 		(stream) => toBidi(stream, strictW3CErrors, live),
 		(stream) => {
 			stream.stop(0);
@@ -95,6 +98,7 @@ export function wireWasmIncomingStreams(
 		startIncoming,
 	);
 	const uni = createIncomingStreamQueue(
+		session,
 		(stream) => streamReadable(stream, strictW3CErrors, live),
 		(stream) => stream.stop(0),
 		startIncoming,

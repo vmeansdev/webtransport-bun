@@ -156,6 +156,7 @@ export type SessionMetricsSnapshot = {
     streamsActive: number;
     queuedBytes: number;
     streamsAbandoned?: number;
+    streamsIdle?: number;
 };
 
 // native-readable.d.ts
@@ -307,6 +308,7 @@ export type SessionEndable = {
 export declare function sessionClosedError(): WebTransportError;
 export declare class SessionStreams {
     #private;
+    private readonly idle?;
     track<T extends SessionEndable & (Duplex | Writable | Readable)>(stream: T, nativeHandle?: NativeDisposable): T;
     end(released?: Promise<unknown>): void;
 }
@@ -446,6 +448,7 @@ export type LimitsOptions = {
     handshakeTimeoutMs: number;
     idleTimeoutMs: number;
     keepAliveIntervalMs?: number;
+    streamIdleWarningMs?: number;
 };
 export declare const DEFAULT_LIMITS: Readonly<LimitsOptions>;
 export declare const DEFAULT_RATE_LIMITS: Readonly<RateLimitOptions>;

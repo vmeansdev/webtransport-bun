@@ -83,6 +83,7 @@ const PORTABLE_LIMITS_KEYS = optionKeys<PortableLimits>()([
 	"maxStreamsPerSessionBidi",
 	"maxStreamsGlobal",
 	"backpressureTimeoutMs",
+	"streamIdleWarningMs",
 ]);
 const WASM_FACADE_OPTION_KEYS = optionKeys<WasmWebTransportOptions>()([
 	"strictW3CErrors",

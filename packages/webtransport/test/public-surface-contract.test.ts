@@ -432,6 +432,7 @@ const METRICS_FIELDS = [
 	"datagramsOut",
 	"queuedBytes",
 	"streamsActive",
+	"streamsIdle",
 ];
 
 /** Capabilities that must never leak onto the common session contract. */

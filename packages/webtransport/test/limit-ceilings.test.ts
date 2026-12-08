@@ -17,6 +17,7 @@ const MS_KEYS = [
 	"handshakeTimeoutMs",
 	"idleTimeoutMs",
 	"keepAliveIntervalMs",
+	"streamIdleWarningMs",
 ] as const;
 const STREAM_CEILING = 65_536;
 const MS_CEILING = 2 ** 31 - 1;

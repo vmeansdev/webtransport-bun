@@ -92,6 +92,7 @@ export const LIMITS_OPTION_KEYS = optionKeys<LimitsOptions>()([
 	"handshakeTimeoutMs",
 	"idleTimeoutMs",
 	"keepAliveIntervalMs",
+	"streamIdleWarningMs",
 ]);
 export const RATE_LIMIT_OPTION_KEYS = optionKeys<RateLimitOptions>()([
 	"handshakesPerSec",

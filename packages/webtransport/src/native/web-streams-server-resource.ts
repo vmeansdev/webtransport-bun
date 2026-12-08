@@ -14,12 +14,15 @@ import {
 	type StreamSinkHandle as StreamSinkHandleType,
 	type StreamSinkOptions as StreamSinkOptionsType,
 } from "../sink.js";
+import { StreamActivity } from "../stream-idle.js";
 import type { ErrorCode } from "../types.js";
 import type { NativeBidiStreamHandle } from "./addon-types.js";
 import { toWebTransportError } from "./error-helpers.js";
 
 /** @internal */
 export type ServerStreamResource = {
+	/** When the application last used the stream (`streamsIdle`). */
+	readonly activity: StreamActivity;
 	dispose(): void;
 	/** The session ended: release the handle; the readable errors with
 	 * E_SESSION_CLOSED instead of closing as if the peer had finished. The
@@ -51,6 +54,7 @@ export class ServerBidiResource implements ServerStreamResource {
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
 	private writableStream: WritableStream<Uint8Array> | null = null;
+	readonly activity = new StreamActivity();
 	readonly onDisposed: (resource: ServerStreamResource) => void;
 
 	constructor(
@@ -109,11 +113,13 @@ export class ServerBidiResource implements ServerStreamResource {
 	}
 
 	reset(code?: number): void {
+		this.activity.touch();
 		this.release(true, checkStreamErrorCode(code));
 	}
 
 	stopSending(code?: number): void {
 		const stopCode = checkStreamErrorCode(code);
+		this.activity.touch();
 		try {
 			this.handle?.stopSending?.(stopCode);
 		} catch {
@@ -130,7 +136,9 @@ export class ServerBidiResource implements ServerStreamResource {
 				: undefined,
 		onRead: () => {
 			this.didRead = true;
+			this.activity.touch();
 		},
+		onBytes: () => this.activity.touch(),
 		onEnd: () => {
 			this.readableDone = true;
 			this.maybeRelease();
@@ -151,6 +159,7 @@ export class ServerBidiResource implements ServerStreamResource {
 
 	/** See BidiStream.openReadSink — same contract on the W3C wrapper. */
 	openReadSink(opts?: StreamSinkOptionsType): StreamSinkHandleType {
+		this.activity.touch();
 		const current = this.handle;
 		if (!current || this.disposed) throw new Error("E_STREAM_RESET");
 		if (this.didRead) throw new Error("E_SINK_READ_ACTIVE");
@@ -161,6 +170,7 @@ export class ServerBidiResource implements ServerStreamResource {
 	}
 
 	cancel(reason: unknown): void {
+		this.activity.touch();
 		if (this.disposed) return;
 		this.readableDone = true;
 		// W3C half-close: canceling the readable stops only the peer's sending
@@ -172,6 +182,7 @@ export class ServerBidiResource implements ServerStreamResource {
 	}
 
 	async write(chunk: Uint8Array): Promise<void> {
+		this.activity.touch();
 		const current = this.handle;
 		if (!current || this.disposed) {
 			throw (
@@ -197,6 +208,7 @@ export class ServerBidiResource implements ServerStreamResource {
 	}
 
 	async close(): Promise<void> {
+		this.activity.touch();
 		const current = this.handle;
 		if (!current || this.disposed) {
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
@@ -219,6 +231,7 @@ export class ServerBidiResource implements ServerStreamResource {
 	}
 
 	abort(reason: unknown): void {
+		this.activity.touch();
 		if (this.disposed) return;
 		this.writableDone = true;
 		// W3C half-close: aborting the writable resets only our sending half;

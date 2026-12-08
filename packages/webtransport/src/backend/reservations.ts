@@ -27,6 +27,12 @@ export type RetainedStreamPayload = RetainedPayload & { fin: boolean };
 export type ReservationDeliveryOptions = {
 	/** @internal The callback assumes ownership and must release on dequeue/drop. */
 	retainReservation?: boolean;
+	/**
+	 * @internal The consumer is a library wrapper (a W3C stream, a sink) that
+	 * reports the application's own reads and handovers, so delivering to it
+	 * is not application activity (`streamsIdle`).
+	 */
+	wrapped?: boolean;
 };
 
 export function accountedReservationBytes(

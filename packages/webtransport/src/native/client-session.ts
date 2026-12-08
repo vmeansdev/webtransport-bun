@@ -25,6 +25,7 @@ import {
 	sendNativeDatagram,
 	sendNativeDatagramBatch,
 } from "./session-common.js";
+import { SessionIdleStreams } from "./session-idle.js";
 import {
 	adoptOpenedStream,
 	boundNativeCapacityWait,
@@ -66,7 +67,8 @@ export class NativeClientSession implements ClientSession {
 	#streamOpenWaitTimeoutMs: number;
 	#incomingDatagramsCache: AsyncIterable<Uint8Array> | null = null;
 	#drainingPromise: Promise<void> | null = null;
-	#streams = new SessionStreams();
+	#idle: SessionIdleStreams;
+	#streams: SessionStreams;
 
 	constructor(
 		nativeHandle: NativeSessionHandle,
@@ -74,7 +76,11 @@ export class NativeClientSession implements ClientSession {
 		closedPromise: Promise<CloseInfo>,
 		strictW3CErrors = false,
 		streamOpenWaitTimeoutMs = DEFAULT_LIMITS.backpressureTimeoutMs,
+		/** `limits.streamIdleWarningMs`; 0 (the default here) turns it off. */
+		streamIdleWarningMs = 0,
 	) {
+		this.#idle = new SessionIdleStreams(streamIdleWarningMs);
+		this.#streams = new SessionStreams(this.#idle);
 		this.#nativeHandle = nativeHandle;
 		this.#readyPromise = readyPromise;
 		this.#closedPromise = closedPromise.then((info) =>
@@ -145,6 +151,7 @@ export class NativeClientSession implements ClientSession {
 	#endStreams(): void {
 		this.#closed = true;
 		this.#streams.end(this.#nativeHandle.connectionClosed?.());
+		this.#idle.end();
 	}
 
 	drain(): void {
@@ -256,7 +263,10 @@ export class NativeClientSession implements ClientSession {
 	}
 
 	metricsSnapshot(): SessionMetricsSnapshot {
-		return this.#nativeHandle.metricsSnapshot();
+		return {
+			...this.#nativeHandle.metricsSnapshot(),
+			streamsIdle: this.#idle.count(),
+		};
 	}
 
 	/** @internal */

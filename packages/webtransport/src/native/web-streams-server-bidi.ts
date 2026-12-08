@@ -8,6 +8,7 @@ import type {
 	NativeBidiStreamHandle,
 	NativeSendStreamHandle,
 } from "./addon-types.js";
+import type { StreamRegistry } from "./stream-common.js";
 import type { WebTransportBidirectionalStream } from "./types-session.js";
 import { createServerIncomingStreamLoop } from "./web-streams-server-accept.js";
 
@@ -85,6 +86,7 @@ export function createServerIncomingBidiStreams(
 	isClosed: () => boolean,
 	closedPromise?: Promise<unknown>,
 	wireAfter?: Promise<unknown>,
+	idle?: StreamRegistry,
 ): ReadableStream<WebTransportBidirectionalStream> {
 	// Pull-based: streams are accepted from native only as fast as the
 	// consumer reads them, so a slow/stalled consumer cannot pile up
@@ -100,5 +102,6 @@ export function createServerIncomingBidiStreams(
 		isClosed,
 		closedPromise,
 		wireAfter,
+		idle,
 	});
 }

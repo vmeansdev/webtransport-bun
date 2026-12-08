@@ -122,6 +122,7 @@ describe("limits and rateLimits values outside their documented range", () => {
 		["handshakeTimeoutMs", [0, 50, 99, 150.5], 100],
 		["idleTimeoutMs", [0, 500, 999, 1000.5], 1000],
 		["keepAliveIntervalMs", [-1, 2.5], 0],
+		["streamIdleWarningMs", [-1, 2.5], 0],
 	];
 	const RATE_LIMITS: [string, unknown[], number][] = [
 		["handshakesPerSec", [-1], 0],

@@ -86,6 +86,7 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		native,
 		opts,
 		backpressureTimeoutMs: cfg.mergedLimits.backpressureTimeoutMs,
+		streamIdleWarningMs: cfg.mergedLimits.streamIdleWarningMs ?? 0,
 		emitUserLog,
 		state,
 	});

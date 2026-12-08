@@ -66,6 +66,7 @@ function toPortableSession(session: ServerSession): PortableServerSession {
 				datagramsOut: m.datagramsOut,
 				streamsActive: m.streamsActive,
 				queuedBytes: m.queuedBytes,
+				streamsIdle: m.streamsIdle,
 			};
 		},
 		createBidirectionalStream: (options) =>

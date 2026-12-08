@@ -1,5 +1,6 @@
 import { toUint8Array } from "../buffer-source.js";
 import { checkStreamErrorCode } from "../errors.js";
+import { StreamActivity } from "../stream-idle.js";
 import type { WasmTransportManager } from "./manager.js";
 import { sessionEndedError } from "./options-defaults.js";
 import {
@@ -22,6 +23,9 @@ export class WasmStream {
 		  ) => void)
 		| null = null;
 	private dataCbRetainsReservation = false;
+	private dataCbWrapped = false;
+	/** @internal When the application last used this stream (`streamsIdle`). */
+	readonly _activity = new StreamActivity();
 	private readonly signals = new StreamSignals();
 	/** Set once the session ended: reads and writes fail with E_SESSION_CLOSED. */
 	private sessionEnded = false;
@@ -52,6 +56,7 @@ export class WasmStream {
 	}
 
 	write(data: Uint8Array): number {
+		this._activity.touch();
 		return this.mgr.endpoint.streamWrite(this.handle, toUint8Array(data));
 	}
 	/**
@@ -80,6 +85,7 @@ export class WasmStream {
 	}
 	/** Throws `E_SESSION_CLOSED`, sending nothing, once the stream's session ended. */
 	finish(): void {
+		this._activity.touch();
 		if (this._isSessionEnded()) throw sessionEndedError();
 		this.mgr.endpoint.streamFinish(this.handle);
 		this.sendDone = true;
@@ -87,6 +93,7 @@ export class WasmStream {
 	}
 	/** Throws `E_INVALID_ARGUMENT`, changing nothing, unless `code` is an integer in `0..2^32-1`. */
 	reset(code: number): void {
+		this._activity.touch();
 		this.mgr.endpoint.streamReset(this.handle, checkStreamErrorCode(code));
 		this.sendDone = true;
 		this._maybeRelease();
@@ -97,6 +104,7 @@ export class WasmStream {
 	 * `0..2^32-1`.
 	 */
 	stop(code: number): void {
+		this._activity.touch();
 		this.mgr.endpoint.streamStop(this.handle, checkStreamErrorCode(code));
 		this.recvDone = true;
 		this._dropRetained();
@@ -113,6 +121,8 @@ export class WasmStream {
 	): void {
 		this.dataCb = cb;
 		this.dataCbRetainsReservation = options.retainReservation === true;
+		this.dataCbWrapped = options.wrapped === true;
+		if (!this.dataCbWrapped) this._activity.touch();
 		const buffered = this.buffered;
 		this.buffered = [];
 		this.bufferedBytes = 0;
@@ -254,6 +264,7 @@ export class WasmStream {
 	private _deliverData(item: RetainedStreamPayload): void {
 		const callback = this.dataCb;
 		if (!callback) return;
+		if (!this.dataCbWrapped) this._activity.touch();
 		if (this.dataCbRetainsReservation) {
 			try {
 				callback(item.data, item.fin, item.reservation);

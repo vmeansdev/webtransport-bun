@@ -12,10 +12,12 @@ import {
 	type StreamSinkHandle as StreamSinkHandleType,
 	type StreamSinkOptions as StreamSinkOptionsType,
 } from "../sink.js";
+import { StreamActivity } from "../stream-idle.js";
 import { WT_STOP_SENDING } from "../streams.js";
 import type { ErrorCode } from "../types.js";
 import type { NativeRecvStreamHandle } from "./addon-types.js";
 import { toWebTransportError } from "./error-helpers.js";
+import type { StreamRegistry } from "./stream-common.js";
 import type { WebTransportReceiveStream } from "./types-session.js";
 import { createServerIncomingStreamLoop } from "./web-streams-server-accept.js";
 import type { ServerStreamResource } from "./web-streams-server-resource.js";
@@ -29,6 +31,7 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 	/** True once the W3C readable began reading the handle (its first direct
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
+	readonly activity = new StreamActivity();
 	readonly onDisposed: (resource: ServerStreamResource) => void;
 
 	constructor(
@@ -77,11 +80,13 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 	}
 
 	reset(code?: number): void {
+		this.activity.touch();
 		this.release(true, checkStreamErrorCode(code));
 	}
 
 	stopSending(code?: number): void {
 		const stopCode = checkStreamErrorCode(code);
+		this.activity.touch();
 		try {
 			this.handle?.stopSending?.(stopCode);
 		} catch {
@@ -98,7 +103,9 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 				: undefined,
 		onRead: () => {
 			this.didRead = true;
+			this.activity.touch();
 		},
+		onBytes: () => this.activity.touch(),
 		onEnd: () => this.release(false),
 		onError: (err) => {
 			this.release(true);
@@ -108,6 +115,7 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 	};
 
 	cancel(reason: unknown): void {
+		this.activity.touch();
 		const { code, error } = teardownStreamErrorCode(reason);
 		this.release(true, code);
 		if (error) throw error;
@@ -115,6 +123,7 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 
 	/** See RecvStream.openReadSink — same contract on the W3C wrapper. */
 	openReadSink(opts?: StreamSinkOptionsType): StreamSinkHandleType {
+		this.activity.touch();
 		const current = this.handle;
 		if (!current || this.disposed) throw new Error("E_STREAM_RESET");
 		if (this.didRead) throw new Error("E_SINK_READ_ACTIVE");
@@ -152,6 +161,7 @@ export function createServerIncomingUniStreams(
 	isClosed: () => boolean,
 	closedPromise?: Promise<unknown>,
 	wireAfter?: Promise<unknown>,
+	idle?: StreamRegistry,
 ): ReadableStream<WebTransportReceiveStream> {
 	// Pull-based for the same backpressure reasons as the bidi variant.
 	return createServerIncomingStreamLoop({
@@ -167,5 +177,6 @@ export function createServerIncomingUniStreams(
 		isClosed,
 		closedPromise,
 		wireAfter,
+		idle,
 	});
 }

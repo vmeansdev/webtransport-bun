@@ -69,6 +69,15 @@ export type LimitsOptions = {
 	 * disable.
 	 */
 	keepAliveIntervalMs?: number;
+	/**
+	 * Idle-stream threshold in ms. A stream the application has not used
+	 * (read, written, closed, aborted, cancelled, reset, stopped, or handed
+	 * to a sink) for this long counts in its session's `streamsIdle`, and a
+	 * session that reaches a stream cap while it has idle streams logs one
+	 * `warn` event. Default 30000; 0 turns both off. Read by the TypeScript
+	 * layer only (docs/SPEC.md, "Idle streams").
+	 */
+	streamIdleWarningMs?: number;
 };
 
 /**
@@ -89,6 +98,7 @@ export const DEFAULT_LIMITS: Readonly<LimitsOptions> = Object.freeze({
 	backpressureTimeoutMs: 5000,
 	handshakeTimeoutMs: 10_000,
 	idleTimeoutMs: 60_000,
+	streamIdleWarningMs: 30_000,
 });
 
 /** Default rate-limit values from AGENTS.md. Frozen for the same reason. */

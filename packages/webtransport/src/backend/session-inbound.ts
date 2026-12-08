@@ -6,6 +6,7 @@ import {
 	type RetainedPayload,
 	type WasmPayloadReservation,
 } from "./reservations.js";
+import type { WasmSessionIdle } from "./session-idle.js";
 import type { WasmStream } from "./stream.js";
 
 /** What the inbound queues need from the owning manager. */
@@ -24,12 +25,17 @@ export class SessionInboundQueues {
 	private datagramQueue: RetainedPayload[] = [];
 	private datagramQueuedBytes = 0;
 	private incomingCb: ((stream: WasmStream) => void) | null = null;
+	/** The incoming callback is a wrapper that hands streams out itself. */
+	private incomingWrapped = false;
 	private incomingQueue: WasmStream[] = [];
 
 	constructor(
 		private readonly host: SessionInboundHost,
-		/** Counts a datagram dropped here on the session and its manager. */
-		private readonly recordDatagramDropped: () => void,
+		/** Counts dropped datagrams; learns of each stream handed out. */
+		private readonly session: {
+			recordDatagramDropped(): void;
+			readonly _idle: Pick<WasmSessionIdle, "handOut">;
+		},
 	) {}
 
 	onDatagram(
@@ -61,7 +67,7 @@ export class SessionInboundQueues {
 			this.host._reportResourceError(
 				new Error("E_QUEUE_FULL: maxQueuedBytesPerSession reached"),
 			);
-			this.recordDatagramDropped();
+			this.session.recordDatagramDropped();
 			return false;
 		}
 		this.datagramQueue.push(retained);
@@ -69,15 +75,16 @@ export class SessionInboundQueues {
 		return true;
 	}
 
-	onIncomingStream(cb: (stream: WasmStream) => void): void {
+	onIncomingStream(cb: (stream: WasmStream) => void, wrapped: boolean): void {
 		this.incomingCb = cb;
-		for (const s of this.incomingQueue) cb(s);
+		this.incomingWrapped = wrapped;
+		for (const s of this.incomingQueue) this.deliverIncoming(s);
 		this.incomingQueue = [];
 	}
 
 	pushIncomingStream(stream: WasmStream): void {
 		if (this.incomingCb) {
-			this.incomingCb(stream);
+			this.deliverIncoming(stream);
 			return;
 		}
 		const queuedOfKind = this.incomingQueue.filter(
@@ -113,6 +120,11 @@ export class SessionInboundQueues {
 		// still drop its pre-subscribe references so a user-held closed session
 		// cannot retain every incoming stream object indefinitely.
 		this.incomingQueue = [];
+	}
+
+	private deliverIncoming(stream: WasmStream): void {
+		if (!this.incomingWrapped) this.session._idle.handOut(stream);
+		this.incomingCb?.(stream);
 	}
 
 	private deliverDatagram(item: RetainedPayload): void {

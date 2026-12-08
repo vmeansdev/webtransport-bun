@@ -40,7 +40,7 @@ export interface WasmSinkStream {
 			fin: boolean,
 			reservation?: { release(): void },
 		) => void,
-		options?: { retainReservation?: boolean },
+		options?: { retainReservation?: boolean; wrapped?: boolean },
 	): void;
 	onReset(cb: (code: number) => void): void;
 	/** The stream's session ended under a live recv half. */
@@ -267,7 +267,7 @@ export function openWasmReadSink(
 			stream.pause();
 			void drain();
 		},
-		{ retainReservation: true },
+		{ retainReservation: true, wrapped: true },
 	);
 	stream.onReset((code) => {
 		finish(REC_RESET, "", code >>> 0, "reset", false);

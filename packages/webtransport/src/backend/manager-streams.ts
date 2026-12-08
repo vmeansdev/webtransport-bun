@@ -66,13 +66,31 @@ export class ManagerStreamRegistry {
 		this.owners.delete(handle);
 	}
 
-	activeCount(conn: number, sessionId: bigint): number {
+	/** Live streams of one session, of one kind when `bidi` is given. */
+	activeCount(conn: number, sessionId: bigint, bidi?: boolean): number {
 		let count = 0;
-		for (const [handle, owner] of this.owners) {
-			if (owner.conn !== conn || owner.sessionId !== sessionId) continue;
-			if (this.streams.has(handle)) count += 1;
+		for (const stream of this.sessionStreams(conn, sessionId)) {
+			if (bidi === undefined || stream.bidi === bidi) count += 1;
 		}
 		return count;
+	}
+
+	/** Live streams of one session the application has left unused for `thresholdMs`. */
+	idleCount(conn: number, sessionId: bigint, thresholdMs: number): number {
+		const now = performance.now();
+		let count = 0;
+		for (const stream of this.sessionStreams(conn, sessionId)) {
+			if (stream._activity.idle(now, thresholdMs)) count += 1;
+		}
+		return count;
+	}
+
+	private *sessionStreams(conn: number, sessionId: bigint) {
+		for (const [handle, owner] of this.owners) {
+			if (owner.conn !== conn || owner.sessionId !== sessionId) continue;
+			const stream = this.streams.get(handle);
+			if (stream) yield stream;
+		}
 	}
 
 	private track(

@@ -280,8 +280,9 @@ export type WasmLimitsOptions = {
     backpressureTimeoutMs?: number;
     handshakeTimeoutMs?: number;
     idleTimeoutMs?: number;
+    streamIdleWarningMs?: number;
 };
-export declare const WASM_LIMITS_OPTION_KEYS: readonly ["maxSessions", "maxHandshakesInFlight", "maxStreamsPerSessionBidi", "maxStreamsPerSessionUni", "maxStreamsGlobal", "maxDatagramSize", "maxQueuedBytesGlobal", "maxQueuedBytesPerSession", "maxQueuedBytesPerStream", "backpressureTimeoutMs", "handshakeTimeoutMs", "idleTimeoutMs"];
+export declare const WASM_LIMITS_OPTION_KEYS: readonly ["maxSessions", "maxHandshakesInFlight", "maxStreamsPerSessionBidi", "maxStreamsPerSessionUni", "maxStreamsGlobal", "maxDatagramSize", "maxQueuedBytesGlobal", "maxQueuedBytesPerSession", "maxQueuedBytesPerStream", "backpressureTimeoutMs", "handshakeTimeoutMs", "idleTimeoutMs", "streamIdleWarningMs"];
 export declare const WASM_RATE_LIMIT_OPTION_KEYS: readonly ["handshakesPerSec", "handshakesBurst", "streamsPerSec", "streamsBurst", "datagramsPerSec", "datagramsBurst", "streamOpensPerSec", "streamOpensBurst", "datagramsIngressPerSec", "datagramsIngressBurst"];
 export type WasmRateLimitName = keyof typeof DEFAULT_WASM_RATE_LIMITS;
 export declare const NATIVE_RATE_LIMIT_NAMES: Partial<Record<WasmRateLimitName, keyof WasmRateLimitOptions>>;
@@ -442,6 +443,7 @@ export declare class WasmStream {
     private session;
     private dataCb;
     private dataCbRetainsReservation;
+    private dataCbWrapped;
     private readonly signals;
     private sessionEnded;
     private buffered;
@@ -620,6 +622,7 @@ export type SessionMetricsSnapshot = {
     streamsActive: number;
     queuedBytes: number;
     streamsAbandoned?: number;
+    streamsIdle?: number;
 };
 
 // portable-types.d.ts
@@ -657,6 +660,7 @@ export interface PortableServerSession {
         datagramsOut: number;
         streamsActive: number;
         queuedBytes: number;
+        streamsIdle?: number;
     };
 }
 export type PortableTlsOptions = {
@@ -674,6 +678,7 @@ export type PortableLimits = {
     maxStreamsPerSessionBidi?: number;
     maxStreamsGlobal?: number;
     backpressureTimeoutMs?: number;
+    streamIdleWarningMs?: number;
 };
 export type PortableCreateServerOptions = {
     backend?: BackendKind;
@@ -933,6 +938,7 @@ export declare class WasmServerSession {
         datagramsOut: number;
         streamsActive: number;
         queuedBytes: number;
+        streamsIdle?: number;
     };
     close(info?: {
         code?: number;

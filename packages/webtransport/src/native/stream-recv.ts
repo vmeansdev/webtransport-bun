@@ -2,6 +2,7 @@ import { Readable, type ReadableOptions } from "node:stream";
 import { checkStreamErrorCode, teardownStreamErrorCode } from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../sink.js";
+import { StreamActivity } from "../stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,
@@ -37,6 +38,7 @@ export class RecvStream
 	/** A direct web readable began reading the handle (sink exclusivity). */
 	#directReadStarted = false;
 	#strictStreamErrors = DEFAULT_STRICT_STREAM_ERRORS;
+	readonly #activity = new StreamActivity(this);
 
 	constructor(opts: RecvStreamOptions) {
 		super({
@@ -97,6 +99,7 @@ export class RecvStream
 	}
 
 	override _read(_size: number): void {
+		this.#activity.touch();
 		// The web readable owns the stream; see BidiStream._read.
 		if (this.#directRead) return;
 		readNativeIntoNode(this, this.#nativeHandle, {
@@ -143,6 +146,7 @@ export class RecvStream
 
 	[WT_STOP_SENDING](code?: number): void {
 		const stopCode = checkStreamErrorCode(code);
+		this.#activity.touch();
 		this.#nativeHandle?.stopSending(stopCode);
 	}
 
@@ -156,6 +160,7 @@ export class RecvStream
 	 * @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
 	 */
 	openReadSink(opts?: StreamSinkOptions): StreamSinkHandle {
+		this.#activity.touch();
 		return openNodeReadSink(
 			this,
 			this.#nativeHandle,

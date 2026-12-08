@@ -17,6 +17,7 @@ import {
 	sendNativeDatagram,
 	sendNativeDatagramBatch,
 } from "./session-common.js";
+import { SessionIdleStreams } from "./session-idle.js";
 import type {
 	QuicConnectionStats,
 	SessionMetricsSnapshot,
@@ -43,6 +44,7 @@ export class NativeServerSession implements ServerSession {
 		null;
 	#incomingUniCache: ReadableStream<WebTransportReceiveStream> | null = null;
 	#streams: ServerSessionStreams;
+	#idle: SessionIdleStreams;
 	#has0Rtt: boolean;
 	#handshakeConfirmedLatch = false;
 	/** Settles when the session ends for its streams: at `close()` or when
@@ -53,8 +55,11 @@ export class NativeServerSession implements ServerSession {
 		nativeHandle: NativeSessionHandle,
 		closedPromise: Promise<CloseInfo>,
 		streamOpenWaitTimeoutMs: number,
+		/** `limits.streamIdleWarningMs`; 0 (the default here) turns it off. */
+		streamIdleWarningMs = 0,
 	) {
 		this.#nativeHandle = nativeHandle;
+		this.#idle = new SessionIdleStreams(streamIdleWarningMs);
 		this.#has0Rtt = nativeHandle.has0Rtt ?? false;
 		this.#closedPromise = closedPromise.then(
 			(info) => this.#requestedCloseInfo ?? normalizeCloseInfo(info, undefined),
@@ -63,6 +68,7 @@ export class NativeServerSession implements ServerSession {
 			nativeHandle,
 			streamOpenWaitTimeoutMs,
 			() => this.#closed,
+			this.#idle,
 			this.#closedPromise,
 		);
 		this.#closedPromise.then(() => this.#endStreams());
@@ -131,6 +137,7 @@ export class NativeServerSession implements ServerSession {
 	#endStreams(): void {
 		this.#closed = true;
 		this.#streams.end();
+		this.#idle.end();
 		this.#ended.resolve();
 	}
 
@@ -229,6 +236,7 @@ export class NativeServerSession implements ServerSession {
 				() => this.#closed,
 				this.#ended.promise,
 				this.#closedPromise,
+				this.#idle,
 			);
 		}
 		return this.#incomingBidiCache;
@@ -253,13 +261,17 @@ export class NativeServerSession implements ServerSession {
 				() => this.#closed,
 				this.#ended.promise,
 				this.#closedPromise,
+				this.#idle,
 			);
 		}
 		return this.#incomingUniCache;
 	}
 
 	metricsSnapshot(): SessionMetricsSnapshot {
-		return this.#nativeHandle.metricsSnapshot();
+		return {
+			...this.#nativeHandle.metricsSnapshot(),
+			streamsIdle: this.#idle.count(),
+		};
 	}
 
 	/** @internal */

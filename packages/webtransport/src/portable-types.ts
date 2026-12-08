@@ -104,6 +104,8 @@ export interface PortableServerSession {
 		datagramsOut: number;
 		streamsActive: number;
 		queuedBytes: number;
+		/** Active streams unused for `limits.streamIdleWarningMs`. */
+		streamsIdle?: number;
 	};
 }
 
@@ -142,6 +144,8 @@ export type PortableLimits = {
 	maxStreamsPerSessionBidi?: number;
 	maxStreamsGlobal?: number;
 	backpressureTimeoutMs?: number;
+	/** Idle-stream threshold in ms (default 30000, 0 off); see `streamsIdle`. */
+	streamIdleWarningMs?: number;
 };
 
 export type PortableCreateServerOptions = {

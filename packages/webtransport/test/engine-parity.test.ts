@@ -12,6 +12,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import {
 	connectWasm,
+	normalizeWasmEndpointOptions,
 	type WasmConnectOptions,
 	WasmWebTransport,
 } from "../src/backend.js";
@@ -3356,8 +3357,455 @@ function waitingOpenAtSessionEndCases(): ParityCase[] {
 	]);
 }
 
+const STREAM_IDLE_MS = 100;
+/** Comfortably past the threshold, so a stream left alone is idle. */
+const PAST_IDLE_MS = 180;
+/** Two bidi streams and no uni ones: native reads one total for both kinds,
+ * so its cap is the sum (docs/SPEC.md, "Idle streams"). */
+const IDLE_CAPS = {
+	maxStreamsPerSessionBidi: 2,
+	maxStreamsPerSessionUni: 0,
+	streamIdleWarningMs: STREAM_IDLE_MS,
+};
+
+type LogLine = { level?: unknown; msg?: unknown };
+type Snapshotting = { metricsSnapshot(): { streamsIdle?: number } };
+type W3CBidi = {
+	readable: ReadableStream<Uint8Array>;
+	writable: WritableStream<Uint8Array>;
+};
+
+/** The idle-stream warnings among `events`, as `{ level, msg }`. */
+function idleWarnings(events: LogLine[]): { level: unknown; msg: unknown }[] {
+	return events
+		.filter(
+			(e) =>
+				typeof e.msg === "string" && e.msg.startsWith("stream limit reached"),
+		)
+		.map(({ level, msg }) => ({ level, msg }));
+}
+
+/**
+ * A root server and a client of `engine`, both logging into `logs`: the
+ * client is the engine's own session (`connect()` / `connectWasm()`) for
+ * metrics, wrapped in its W3C facade for streams.
+ */
+async function idlePair(
+	engine: Engine,
+	serverLimits: Record<string, number>,
+	clientLimits: Record<string, number>,
+) {
+	const serverLogs: LogLine[] = [];
+	const clientLogs: LogLine[] = [];
+	const accepted: (Snapshotting &
+		StreamOpener & {
+			incomingBidirectionalStreams: ReadableStream<W3CBidi>;
+		})[] = [];
+	const cleanup: (() => unknown)[] = [];
+	let raw: { metricsSnapshot(): unknown; close(): void };
+	let client: ClientTransport;
+	if (engine === "native") {
+		const server = createNativeRootServer({
+			host: "127.0.0.1",
+			port: 0,
+			tls: nativeTls,
+			limits: serverLimits,
+			log: (e) => serverLogs.push(e),
+			onSession: (session) => {
+				accepted.push(session as never);
+			},
+		});
+		cleanup.push(() => server.close());
+		const session = await withTimeout(
+			connectNative(`https://127.0.0.1:${server.address.port}`, {
+				tls: { insecureSkipVerify: true },
+				limits: clientLimits,
+				log: (e) => clientLogs.push(e),
+			}),
+			WAIT_MS,
+			"native connect",
+		);
+		raw = session;
+		client = new WebTransport(session);
+	} else {
+		if (!wasmModule) throw new Error("wasm pkg unavailable");
+		const relay = new InMemoryRelay();
+		const serverAddr = { address: "127.0.0.1", port: nextPort(37000, 2000) };
+		const server = await createWasmRootServer({
+			host: serverAddr.address,
+			port: serverAddr.port,
+			tls: { allowSelfSigned: true },
+			limits: serverLimits,
+			log: (e) => serverLogs.push(e as LogLine),
+			wasm: wasmModule,
+			bind: async () => relay.endpoint(serverAddr),
+			onSession: (session) => {
+				accepted.push(session as never);
+			},
+		});
+		cleanup.push(() => server.close());
+		const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
+		const { session, manager } = await withTimeout(
+			connectWasm(
+				wasmModule,
+				relay.endpoint(addr),
+				"localhost",
+				`${addr.address}:${addr.port}`,
+				`${serverAddr.address}:${serverAddr.port}`,
+				{
+					certHashBase64: server.certHashBase64,
+					limits: clientLimits,
+					log: (e) => clientLogs.push(e),
+				},
+			),
+			WAIT_MS,
+			"wasm client connect",
+		);
+		cleanup.unshift(() => manager.close());
+		raw = session;
+		client = new WasmWebTransport(session);
+	}
+	cleanup.unshift(() => client.close());
+	const close = async () => {
+		for (const fn of cleanup)
+			await withTimeout(Promise.resolve(fn()), WAIT_MS, "pair close");
+	};
+	try {
+		await withTimeout(client.ready, WAIT_MS, `${engine} client ready`);
+		const deadline = Date.now() + WAIT_MS;
+		while (accepted.length === 0) {
+			if (Date.now() > deadline)
+				throw new Error(`${engine}: no server session`);
+			await sleep(5);
+		}
+		// Let the wasm stream-credit capsule land (see rootPair).
+		await sleep(50);
+	} catch (error) {
+		await close();
+		throw error;
+	}
+	const session = accepted[0] as NonNullable<(typeof accepted)[0]>;
+	return {
+		client,
+		raw,
+		session,
+		incoming: session.incomingBidirectionalStreams.getReader(),
+		serverLogs,
+		clientLogs,
+		close,
+	};
+}
+
+/** Open a bidi stream on `client` and write one byte so the peer sees it. */
+async function openWritten(client: ClientTransport, byte: number) {
+	const stream = (await withTimeout(
+		client.createBidirectionalStream(),
+		WAIT_MS,
+		"open",
+	)) as W3CBidi;
+	const writer = stream.writable.getWriter();
+	await withTimeout(writer.write(new Uint8Array([byte])), WAIT_MS, "write");
+	return { stream, writer, reader: stream.readable.getReader() };
+}
+
+async function acceptNext(
+	incoming: Parameters<typeof readWithTimeout<W3CBidi>>[0],
+): Promise<W3CBidi> {
+	const { value } = await readWithTimeout(incoming, WAIT_MS, "accept");
+	if (!value) throw new Error("incoming streams ended");
+	return value;
+}
+
+const streamsIdle = (s: { metricsSnapshot(): unknown }) =>
+	(s.metricsSnapshot() as { streamsIdle?: number }).streamsIdle;
+
+/** The code a refused open failed with, or "opened". */
+const refusalCode = (result: Awaited<ReturnType<typeof streamOutcome>>) =>
+	"error" in result ? result.error.code : "opened";
+
+/**
+ * The server holds two streams the client opened and wrote to. One it never
+ * touches goes idle; handing out the second takes the session to its cap, so
+ * the session warns once. Reading one and writing the other make them active
+ * again; a refused open at the cap later warns no more.
+ */
+async function serverIdleStreams(engine: Engine) {
+	const pair = await idlePair(engine, IDLE_CAPS, {});
+	try {
+		await openWritten(pair.client, 1);
+		const a = await acceptNext(pair.incoming);
+		await sleep(PAST_IDLE_MS);
+		const peerWroteOnly = streamsIdle(pair.session);
+		const beforeCap = idleWarnings(pair.serverLogs).length;
+		await openWritten(pair.client, 2);
+		const b = await acceptNext(pair.incoming);
+		const atCap = idleWarnings(pair.serverLogs);
+		const justHandedOut = streamsIdle(pair.session);
+		await sleep(PAST_IDLE_MS);
+		const bothIdle = streamsIdle(pair.session);
+		const read = await readWithTimeout(a.readable.getReader(), WAIT_MS, "read");
+		const afterRead = streamsIdle(pair.session);
+		await withTimeout(
+			b.writable.getWriter().write(new Uint8Array([3])),
+			WAIT_MS,
+			"write",
+		);
+		const afterWrite = streamsIdle(pair.session);
+		await sleep(PAST_IDLE_MS);
+		const refused = refusalCode(
+			await streamOutcome(() =>
+				withTimeout(
+					pair.session.createBidirectionalStream(),
+					WAIT_MS,
+					"open at cap",
+				),
+			),
+		);
+		const afterSecondCap = idleWarnings(pair.serverLogs).length;
+		pair.session.close();
+		const afterClose = streamsIdle(pair.session);
+		return {
+			metrics: {
+				peerWroteOnly,
+				justHandedOut,
+				bothIdle,
+				read: read.value?.[0],
+				afterRead,
+				afterWrite,
+				refused,
+				afterClose,
+			},
+			warnings: { beforeCap, atCap, afterSecondCap },
+		};
+	} finally {
+		await pair.close();
+	}
+}
+
+/**
+ * The client's side of the same: opening its second stream takes it to its
+ * cap while the first is idle; a stream only the peer writes to stays idle.
+ */
+async function clientIdleStreams(engine: Engine, thresholdMs: number) {
+	const pair = await idlePair(
+		engine,
+		{},
+		{
+			...IDLE_CAPS,
+			streamIdleWarningMs: thresholdMs,
+		},
+	);
+	try {
+		const a = await openWritten(pair.client, 1);
+		await sleep(PAST_IDLE_MS);
+		const oneIdle = streamsIdle(pair.raw);
+		const b = await openWritten(pair.client, 2);
+		const atCap = idleWarnings(pair.clientLogs);
+		const refused = refusalCode(
+			await streamOutcome(() =>
+				withTimeout(pair.client.createBidirectionalStream(), WAIT_MS, "open"),
+			),
+		);
+		const accepted = await acceptNext(pair.incoming);
+		await withTimeout(
+			accepted.writable.getWriter().write(new Uint8Array([9])),
+			WAIT_MS,
+			"peer write",
+		);
+		await sleep(PAST_IDLE_MS);
+		const peerWroteOnly = streamsIdle(pair.raw);
+		await withTimeout(b.writer.write(new Uint8Array([4])), WAIT_MS, "write");
+		const afterWrite = streamsIdle(pair.raw);
+		const read = await readWithTimeout(a.reader, WAIT_MS, "read");
+		const afterRead = streamsIdle(pair.raw);
+		const warnings = idleWarnings(pair.clientLogs);
+		pair.raw.close();
+		return {
+			metrics: {
+				oneIdle,
+				refused,
+				peerWroteOnly,
+				afterWrite,
+				read: read.value?.[0],
+				afterRead,
+				afterClose: streamsIdle(pair.raw),
+			},
+			warnings: { atCap, all: warnings },
+		};
+	} finally {
+		await pair.close();
+	}
+}
+
+function streamIdleCases(): ParityCase[] {
+	return [
+		{
+			name: "streamsIdle on a server session counts the streams it holds and has not used for streamIdleWarningMs",
+			expected: {
+				peerWroteOnly: 1,
+				justHandedOut: 1,
+				bothIdle: 2,
+				read: 1,
+				afterRead: 1,
+				afterWrite: 0,
+				refused: "E_LIMIT_EXCEEDED",
+				afterClose: 0,
+			},
+			run: async (engine) => (await serverIdleStreams(engine)).metrics,
+		},
+		{
+			name: "streamsIdle on a client session counts the streams it holds and has not used for streamIdleWarningMs",
+			expected: {
+				oneIdle: 1,
+				refused: "E_LIMIT_EXCEEDED",
+				peerWroteOnly: 2,
+				afterWrite: 1,
+				read: 9,
+				afterRead: 0,
+				afterClose: 0,
+			},
+			run: async (engine) =>
+				(await clientIdleStreams(engine, STREAM_IDLE_MS)).metrics,
+		},
+		{
+			name: "streamIdleWarningMs 0 reads streamsIdle as 0",
+			expected: {
+				oneIdle: 0,
+				refused: "E_LIMIT_EXCEEDED",
+				peerWroteOnly: 0,
+				afterWrite: 0,
+				read: 9,
+				afterRead: 0,
+				afterClose: 0,
+			},
+			run: async (engine) => (await clientIdleStreams(engine, 0)).metrics,
+		},
+		{
+			name: "a /portable session reports streamsIdle, 0 under the default threshold",
+			expected: {
+				threshold: {
+					keys: [
+						"datagramsIn",
+						"datagramsOut",
+						"queuedBytes",
+						"streamsActive",
+						"streamsIdle",
+					],
+					held: 1,
+					afterClose: 0,
+				},
+				default: {
+					keys: [
+						"datagramsIn",
+						"datagramsOut",
+						"queuedBytes",
+						"streamsActive",
+						"streamsIdle",
+					],
+					held: 0,
+					afterClose: 0,
+				},
+			},
+			run: async (engine) => ({
+				threshold: await portableIdleMetric(engine, {
+					streamIdleWarningMs: STREAM_IDLE_MS,
+				}),
+				default: await portableIdleMetric(engine),
+			}),
+		},
+		{
+			name: "limits.streamIdleWarningMs is validated through the shared limit ranges",
+			expected: {
+				"a string":
+					"E_INVALID_ARGUMENT: limits.streamIdleWarningMs must be a finite number, got 100",
+				null: "E_INVALID_ARGUMENT: limits.streamIdleWarningMs must be a finite number, got null",
+				NaN: "E_INVALID_ARGUMENT: limits.streamIdleWarningMs must be a finite number, got NaN",
+				"a negative value":
+					"E_INVALID_ARGUMENT: limits.streamIdleWarningMs must be an integer >= 0, got -1",
+				"a fraction":
+					"E_INVALID_ARGUMENT: limits.streamIdleWarningMs must be an integer >= 0, got 2.5",
+				"2^31":
+					"E_INVALID_ARGUMENT: limits.streamIdleWarningMs must be <= 2147483647, got 2147483648",
+				"0": "accepted",
+				"2^31 - 1": "accepted",
+				misspelt:
+					'E_INVALID_ARGUMENT: unknown option "limits.streamIdleWarning"',
+			},
+			async run(engine) {
+				const out: Record<string, string> = {};
+				const render = (o: Outcome) =>
+					"error" in o ? o.error.message : "accepted";
+				for (const [name, value] of IDLE_LIMIT_VALUES) {
+					out[name] = render(
+						await serverLimitsOutcome(engine, { streamIdleWarningMs: value }),
+					);
+				}
+				out.misspelt = render(
+					await serverLimitsOutcome(engine, { streamIdleWarning: 100 }),
+				);
+				return out;
+			},
+		},
+	];
+}
+
+const IDLE_LIMIT_VALUES: [string, unknown][] = [
+	["a string", "100"],
+	["null", null],
+	["NaN", Number.NaN],
+	["a negative value", -1],
+	["a fraction", 2.5],
+	["2^31", 2 ** 31],
+	["0", 0],
+	["2^31 - 1", 2 ** 31 - 1],
+];
+
+/** How `limits` fares on the engine's server options. */
+async function serverLimitsOutcome(
+	engine: Engine,
+	limits: Record<string, unknown>,
+) {
+	return outcome(async () => {
+		if (engine === "wasm") {
+			normalizeWasmEndpointOptions({ limits } as never);
+			return;
+		}
+		const server = createNativeRootServer({
+			host: "127.0.0.1",
+			port: 0,
+			tls: nativeTls,
+			limits: limits as never,
+			onSession: () => {},
+		});
+		await withTimeout(server.close(), WAIT_MS, "server close");
+	});
+}
+
+/** A `/portable` session's `metricsSnapshot()` around one stream it never touches. */
+async function portableIdleMetric(
+	engine: Engine,
+	limits?: { streamIdleWarningMs: number },
+) {
+	return withRig(engine, limits ? { limits } : {}, async (rig) => {
+		const client = await rig.open();
+		await openWritten(client, 1);
+		const session = await rig.session();
+		const incoming = session.incomingBidirectionalStreams.getReader();
+		await acceptNext(incoming as never);
+		await sleep(PAST_IDLE_MS);
+		const held = session.metricsSnapshot();
+		session.close();
+		return {
+			keys: Object.keys(held).sort(),
+			held: held.streamsIdle,
+			afterClose: session.metricsSnapshot().streamsIdle,
+		};
+	});
+}
+
 const cases: ParityCase[] = [
 	...streamCreditCases(),
+	...streamIdleCases(),
 	...waitingOpenAtSessionEndCases(),
 	{
 		name: "a facade wrapping a session refuses connect-time options and reports the session's own congestion control",

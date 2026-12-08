@@ -1,5 +1,6 @@
 import { Writable, type WritableOptions } from "node:stream";
 import { checkStreamErrorCode } from "../errors.js";
+import { StreamActivity } from "../stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type Resettable,
@@ -36,6 +37,7 @@ export class SendStream
 	/** The failure whose peer code the destroy-time reset echoes. */
 	#sendError: Error | null = null;
 	#strictStreamErrors = DEFAULT_STRICT_STREAM_ERRORS;
+	readonly #activity = new StreamActivity(this);
 
 	constructor(opts: SendStreamOptions) {
 		super({
@@ -58,12 +60,14 @@ export class SendStream
 		_encoding: BufferEncoding,
 		callback: (error?: Error | null) => void,
 	): void {
+		this.#activity.touch();
 		writeNodeChunk(this.#sendState(), chunk, callback, (err) => {
 			this.#sendError = err;
 		});
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
+		this.#activity.touch();
 		finishNodeWriter(this.#sendState(), callback, (err) => {
 			this.#sendError = err;
 		});
@@ -119,6 +123,7 @@ export class SendStream
 
 	[WT_RESET](code?: number): void {
 		const resetCode = checkStreamErrorCode(code);
+		this.#activity.touch();
 		this.#nativeHandle?.reset(resetCode);
 		this.destroy();
 	}

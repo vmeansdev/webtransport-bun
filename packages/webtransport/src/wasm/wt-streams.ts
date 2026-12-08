@@ -98,6 +98,7 @@ export function streamReadable(
 			throw error;
 		}
 		if (readMayBeWaiting(controller)) {
+			stream._activity.touch();
 			item.reservation?.release();
 		} else {
 			wanted = false;
@@ -159,7 +160,7 @@ export function streamReadable(
 						}
 						deliver();
 					},
-					{ retainReservation: true },
+					{ retainReservation: true, wrapped: true },
 				);
 				live?.add(endWithSession);
 				stream.onReset((code) => {
@@ -187,6 +188,7 @@ export function streamReadable(
 				}
 				didPull = true;
 				wanted = true;
+				stream._activity.touch();
 				releaseQueued();
 				deliver();
 			},
@@ -216,6 +218,7 @@ export function streamReadable(
 		// readable exactly as it was.
 		validateStreamSinkOptions(opts);
 		validateWasmSinkFraming(opts);
+		stream._activity.touch();
 		if (didPull || cancelled || sinkTaken) {
 			throw new Error("E_SINK_READ_ACTIVE");
 		}

@@ -1,7 +1,8 @@
 /**
  * The accepted range of every integer `limits` field, shared by both engines
  * so their ranges cannot drift apart. Pure: loads no addon and no `node:`
- * module. The native parser mirrors it (`crates/native/src/limits.rs`).
+ * module. The native parser mirrors it (`crates/native/src/limits.rs`), except
+ * for `streamIdleWarningMs`, which only the TypeScript layer reads.
  */
 
 /**
@@ -32,6 +33,7 @@ export const LIMIT_FLOORS: Readonly<Record<string, number>> = Object.freeze({
 	handshakeTimeoutMs: 100,
 	idleTimeoutMs: 1000,
 	keepAliveIntervalMs: 0,
+	streamIdleWarningMs: 0,
 });
 
 /** Largest accepted value of a bounded `limits` field. */
@@ -42,6 +44,7 @@ export const LIMIT_CEILINGS: Readonly<Record<string, number>> = Object.freeze({
 	handshakeTimeoutMs: MAX_TIMER_MS,
 	idleTimeoutMs: MAX_TIMER_MS,
 	keepAliveIntervalMs: MAX_TIMER_MS,
+	streamIdleWarningMs: MAX_TIMER_MS,
 });
 
 /**

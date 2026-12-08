@@ -23,6 +23,8 @@ export interface ServerSessionDispatcherContext {
 	native: NativeAddon;
 	opts: ServerOptions;
 	backpressureTimeoutMs: number;
+	/** `limits.streamIdleWarningMs` of every session. */
+	streamIdleWarningMs: number;
 	emitUserLog: (event: LogEvent) => void;
 	state: ServerDispatchState;
 }
@@ -41,7 +43,14 @@ export function createServerDispatchState(): ServerDispatchState {
 export function createServerSessionDispatcher(
 	ctx: ServerSessionDispatcherContext,
 ): (events: NativeServerSessionEvent[]) => void {
-	const { native, opts, backpressureTimeoutMs, emitUserLog, state } = ctx;
+	const {
+		native,
+		opts,
+		backpressureTimeoutMs,
+		streamIdleWarningMs,
+		emitUserLog,
+		state,
+	} = ctx;
 	const closeLateAcceptedSession = (
 		id: string,
 		peerIp: string,
@@ -89,6 +98,7 @@ export function createServerSessionDispatcher(
 					nativeSession,
 					closedPromise,
 					backpressureTimeoutMs,
+					streamIdleWarningMs,
 				);
 				state.activeOnSessionCallbacks++;
 				let maybePromise: void | Promise<void>;

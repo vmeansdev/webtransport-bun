@@ -6,6 +6,7 @@ import {
 } from "../errors.js";
 import { createNativeByteReadable } from "../native-readable.js";
 import type { SendPolicy, SendScheduler } from "../send-scheduler.js";
+import { activityOf } from "../stream-idle.js";
 import {
 	type DirectReadable,
 	type StopSendable,
@@ -167,7 +168,17 @@ export function directNativeReadable(
 		destroyOnCancel,
 	});
 	if (!direct) return null;
-	if (onReadBytes) direct.onBytes = onReadBytes;
+	// A read asked for and a read served are the application's activity.
+	const activity = activityOf(r);
+	const onRead = direct.onRead;
+	direct.onRead = () => {
+		activity?.touch();
+		onRead?.();
+	};
+	direct.onBytes = (bytes) => {
+		activity?.touch();
+		onReadBytes?.(bytes);
+	};
 	return createNativeByteReadable(direct);
 }
 

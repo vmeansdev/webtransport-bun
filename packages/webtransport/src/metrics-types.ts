@@ -178,4 +178,13 @@ export type SessionMetricsSnapshot = {
 	 * (docs/OPERATIONS.md, "Abandoned streams").
 	 */
 	streamsAbandoned?: number;
+	/**
+	 * Active streams of this session the application holds and has not used
+	 * for `limits.streamIdleWarningMs`, computed when the snapshot is taken:
+	 * nothing read, written, closed, aborted, cancelled, reset, stopped or
+	 * handed to a sink since (what the peer does does not count). 0 after
+	 * close and when the threshold is 0. Every session type on both engines
+	 * reports it (docs/SPEC.md, "Idle streams").
+	 */
+	streamsIdle?: number;
 };

@@ -15,6 +15,7 @@ import {
 	WebTransportError,
 } from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
+import { activityOf, type StreamActivity } from "../stream-idle.js";
 import type { ErrorCode } from "../types.js";
 
 /**
@@ -78,6 +79,9 @@ export class SessionStreams {
 	#ended = false;
 	#released: Promise<unknown> | undefined;
 
+	/** @internal `idle` learns of every stream handed out, and of its end. */
+	constructor(private readonly idle?: StreamRegistry) {}
+
 	/**
 	 * `nativeHandle` is the stream's native handle, disposed once the
 	 * session's connection has closed (see {@link end}); held weakly too.
@@ -94,7 +98,12 @@ export class SessionStreams {
 		const ref = new WeakRef<SessionEndable>(stream);
 		this.#live.add(ref);
 		if (nativeHandle) this.#handles.add(new WeakRef(nativeHandle));
-		stream.once("close", () => this.#live.delete(ref));
+		const activity = activityOf(stream);
+		stream.once("close", () => {
+			this.#live.delete(ref);
+			if (activity) this.idle?.delete(activity);
+		});
+		if (activity) this.idle?.add(activity, stream);
 		return stream;
 	}
 
@@ -117,6 +126,12 @@ export class SessionStreams {
 		disposeAfter(released, handles);
 	}
 }
+
+/** @internal Where a session records the streams it hands out (`streamsIdle`). */
+export type StreamRegistry = {
+	add(activity: StreamActivity, owner?: object): void;
+	delete(activity: StreamActivity): void;
+};
 
 /** A native stream handle as {@link SessionStreams} disposes it. */
 export type NativeDisposable = { dispose?(): unknown };

@@ -6,6 +6,7 @@ import {
 	WasmTransportManager,
 	WasmWebTransport,
 } from "../src/backend.js";
+import { StreamActivity } from "../src/stream-idle.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
 import { readWithTimeout } from "./helpers/harness.js";
 import {
@@ -53,6 +54,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			({
 				bidi,
 				handle: id,
+				_activity: new StreamActivity(),
 				stop: () => calls.push(`stop:${id}`),
 				reset: () => calls.push(`reset:${id}`),
 			}) as unknown as WasmStream;

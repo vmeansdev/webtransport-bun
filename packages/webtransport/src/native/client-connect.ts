@@ -58,6 +58,7 @@ export function connectWithNative(
 		setTimeout(cb, ms),
 	clearTimer: (handle: any) => void = (handle) => clearTimeout(handle),
 	onLog?: (events: NativeLogEvent[]) => void,
+	streamIdleWarningMs = 0,
 ): Promise<ClientSession> {
 	return new Promise<ClientSession>((resolve, reject) => {
 		const closedResolvers = new Map<string, (info: CloseInfo) => void>();
@@ -163,6 +164,7 @@ export function connectWithNative(
 						closedPromise,
 						strictW3CErrors,
 						streamOpenWaitTimeoutMs,
+						streamIdleWarningMs,
 					),
 				);
 			},
@@ -268,6 +270,7 @@ export async function connectNativeClient(
 		undefined,
 		undefined,
 		userLog ? nativeLogForwarder(userLog) : undefined,
+		mergedLimits.streamIdleWarningMs,
 	);
 	sessionCongestionControl.set(session, opts?.congestionControl ?? "default");
 	return session;

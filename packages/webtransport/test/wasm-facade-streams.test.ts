@@ -25,6 +25,7 @@ import {
 	E_SESSION_IDLE_TIMEOUT,
 	WebTransportError,
 } from "../src/errors.js";
+import { StreamActivity } from "../src/stream-idle.js";
 import { WasmServerSession } from "../src/wasm-server-session.js";
 import {
 	WasmWebTransport,
@@ -58,6 +59,7 @@ function scriptedStream(bidi = true): ScriptedStream {
 
 	const stream = {
 		bidi,
+		_activity: new StreamActivity(),
 		onData(cb: typeof onData) {
 			onData = cb;
 		},
@@ -167,6 +169,10 @@ function scriptedSession(
 		onIncomingStream(cb: typeof onIncoming) {
 			onIncoming = cb;
 		},
+		_onIncomingStreamWrapped(cb: typeof onIncoming) {
+			onIncoming = cb;
+		},
+		_idle: { handOut() {} },
 		async sendDatagram(data: Uint8Array) {
 			if (overrides.sendDatagram) return overrides.sendDatagram(data);
 			sent.push(data.slice());

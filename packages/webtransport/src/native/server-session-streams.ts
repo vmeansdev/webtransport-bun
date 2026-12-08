@@ -12,6 +12,7 @@ import type {
 	NativeSessionHandle,
 } from "./addon-types.js";
 import { toWebTransportError } from "./error-helpers.js";
+import type { SessionIdleStreams } from "./session-idle.js";
 import {
 	adoptOpenedStream,
 	boundNativeCapacityWait,
@@ -33,15 +34,19 @@ import type { ServerStreamResource } from "./web-streams-server-resource.js";
  */
 export class ServerSessionStreams {
 	readonly #webStreams = new Set<ServerStreamResource>();
-	readonly nodeStreams = new SessionStreams();
+	readonly nodeStreams: SessionStreams;
 
 	constructor(
 		private readonly nativeHandle: NativeSessionHandle,
 		private readonly streamOpenWaitTimeoutMs: number,
 		private readonly isClosed: () => boolean,
+		/** Learns of every stream handed to the application, and of its end. */
+		private readonly idle: SessionIdleStreams,
 		/** The session's closed promise: the streams' wire teardown waits for it. */
 		private readonly wireAfter?: Promise<unknown>,
-	) {}
+	) {
+		this.nodeStreams = new SessionStreams(idle);
+	}
 
 	/** Open a native stream, waiting for a slot under `waitUntilAvailable`. */
 	async open(
@@ -116,9 +121,16 @@ export class ServerSessionStreams {
 		},
 	): T {
 		return adoptOpenedStream(() => {
-			const { resource, value } = wrap((r) => this.#webStreams.delete(r));
-			if (this.isClosed()) resource.endWithSession(this.wireAfter);
-			else this.#webStreams.add(resource);
+			const { resource, value } = wrap((r) => {
+				this.#webStreams.delete(r);
+				this.idle.delete(r.activity);
+			});
+			if (this.isClosed()) {
+				resource.endWithSession(this.wireAfter);
+			} else {
+				this.#webStreams.add(resource);
+				this.idle.add(resource.activity);
+			}
 			return value;
 		}, this.isClosed);
 	}

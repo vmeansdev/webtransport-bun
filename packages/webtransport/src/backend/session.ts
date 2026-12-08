@@ -14,6 +14,7 @@ import type {
 	WasmPayloadReservation,
 } from "./reservations.js";
 import { SessionDatagrams } from "./session-datagrams.js";
+import { WasmSessionIdle } from "./session-idle.js";
 import { SessionInboundQueues } from "./session-inbound.js";
 import {
 	createSessionSignals,
@@ -42,6 +43,8 @@ export class WasmSession {
 	private established = false;
 	private readonly inbound: SessionInboundQueues;
 	private readonly datagrams: SessionDatagrams;
+	/** @internal Idle-stream bookkeeping (`streamsIdle`). */
+	readonly _idle: WasmSessionIdle;
 
 	/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 	constructor(
@@ -56,9 +59,8 @@ export class WasmSession {
 		this.closed = this.signals.closed;
 		this.draining = this.signals.draining;
 		this.datagrams = new SessionDatagrams(mgr, this);
-		this.inbound = new SessionInboundQueues(mgr, () =>
-			this.recordDatagramDropped(),
-		);
+		this._idle = new WasmSessionIdle(mgr, this);
+		this.inbound = new SessionInboundQueues(mgr, this);
 	}
 
 	get sessionId(): bigint {
@@ -209,6 +211,7 @@ export class WasmSession {
 			// Retained bytes, not cumulative traffic: use the same reservation
 			// accounting the governor charges limits against.
 			queuedBytes: this.mgr._sessionQueuedBytes(this.conn, this.sessionId),
+			streamsIdle: this._idle.count(),
 		};
 	}
 
@@ -216,13 +219,13 @@ export class WasmSession {
 	createBidirectionalStream(options?: Record<string, never>): WasmStream {
 		assertKnownKeys(options, []);
 		this.assertOpen("create a bidirectional stream");
-		return this.mgr.openStream(this, true);
+		return this._idle.open(true, false);
 	}
 	/** Takes no options: any key is `E_INVALID_ARGUMENT`. */
 	createUnidirectionalStream(options?: Record<string, never>): WasmStream {
 		assertKnownKeys(options, []);
 		this.assertOpen("create a unidirectional stream");
-		return this.mgr.openStream(this, false);
+		return this._idle.open(false, false);
 	}
 
 	/**
@@ -234,10 +237,14 @@ export class WasmSession {
 		this.assertOpen(
 			bidi ? "create a bidirectional stream" : "create a unidirectional stream",
 		);
-		return this.mgr.openStream(this, bidi, true);
+		return this._idle.open(bidi, true);
 	}
 	onIncomingStream(cb: (stream: WasmStream) => void): void {
-		this.inbound.onIncomingStream(cb);
+		this.inbound.onIncomingStream(cb, false);
+	}
+	/** @internal For a wrapper that hands each stream to the application itself. */
+	_onIncomingStreamWrapped(cb: (stream: WasmStream) => void): void {
+		this.inbound.onIncomingStream(cb, true);
 	}
 
 	/** @internal */

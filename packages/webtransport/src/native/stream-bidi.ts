@@ -2,6 +2,7 @@ import { Duplex, type DuplexOptions } from "node:stream";
 import { checkStreamErrorCode } from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../sink.js";
+import { StreamActivity } from "../stream-idle.js";
 import { bidiDirectReadOwner } from "./stream-bidi-direct-read.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
@@ -62,6 +63,7 @@ export class BidiStream
 	/** A direct web readable began reading the handle (sink exclusivity). */
 	#directReadStarted = false;
 	#strictStreamErrors = DEFAULT_STRICT_STREAM_ERRORS;
+	readonly #activity = new StreamActivity(this);
 
 	constructor(opts: BidiStreamOptions) {
 		super({
@@ -161,6 +163,7 @@ export class BidiStream
 	// -- Node stream overrides -----------------------
 
 	override _read(_size: number): void {
+		this.#activity.touch();
 		// The web readable owns the receive half; the Node side stays silent
 		// rather than pushing an EOF that would free the handle under it.
 		if (this.#directRead) return;
@@ -175,12 +178,14 @@ export class BidiStream
 		_encoding: BufferEncoding,
 		callback: (error?: Error | null) => void,
 	): void {
+		this.#activity.touch();
 		writeNodeChunk(this.#sendState(), chunk, callback, (err) =>
 			this.#failSend(err),
 		);
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
+		this.#activity.touch();
 		finishNodeWriter(this.#sendState(), callback, (err) => this.#failSend(err));
 	}
 
@@ -247,6 +252,7 @@ export class BidiStream
 	 */
 	[WT_RESET](code?: number): void {
 		const resetCode = checkStreamErrorCode(code);
+		this.#activity.touch();
 		this.#nativeTerminationRequested = true;
 		this.#nativeHandle?.stopSending?.(resetCode);
 		this.#nativeHandle?.reset(resetCode);
@@ -254,6 +260,7 @@ export class BidiStream
 	}
 
 	[WT_ABORT_SEND](code: number): void {
+		this.#activity.touch();
 		if (this.#destroyed || this.#writableFinished) return;
 		this.#nativeHandle?.reset(code);
 		this.#sendError ??= streamError("E_STREAM_RESET");
@@ -263,6 +270,7 @@ export class BidiStream
 
 	[WT_STOP_SENDING](code?: number): void {
 		const stopCode = checkStreamErrorCode(code);
+		this.#activity.touch();
 		this.#nativeHandle?.stopSending(stopCode);
 	}
 
@@ -277,6 +285,7 @@ export class BidiStream
 	 * @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
 	 */
 	openReadSink(opts?: StreamSinkOptions): StreamSinkHandle {
+		this.#activity.touch();
 		return openNodeReadSink(
 			this,
 			this.#nativeHandle,

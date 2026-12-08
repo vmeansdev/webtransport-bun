@@ -1,4 +1,5 @@
 import { isSessionCloseError, toWebTransportError } from "./error-helpers.js";
+import type { StreamRegistry } from "./stream-common.js";
 import type { ServerStreamResource } from "./web-streams-server-resource.js";
 
 /** @internal */
@@ -15,18 +16,29 @@ export type ServerIncomingStreamLoopOptions<TStream> = {
 	closedPromise?: Promise<unknown>;
 	/** Defers their wire teardown (see ServerStreamResource.endWithSession). */
 	wireAfter?: Promise<unknown>;
+	/** Learns of every stream handed to the application, and of its end. */
+	idle?: StreamRegistry;
 };
 
 /** @internal */
 export function createServerIncomingStreamLoop<TStream>(
 	options: ServerIncomingStreamLoopOptions<TStream>,
 ): ReadableStream<TStream> {
-	const { accept, discardAccepted, wrap, isClosed, closedPromise, wireAfter } =
-		options;
+	const {
+		accept,
+		discardAccepted,
+		wrap,
+		isClosed,
+		closedPromise,
+		wireAfter,
+		idle,
+	} = options;
 	let cancelled = false;
 	const activeStreams = new Set<ServerStreamResource>();
-	const removeActiveStream = (resource: ServerStreamResource) =>
+	const removeActiveStream = (resource: ServerStreamResource) => {
 		activeStreams.delete(resource);
+		idle?.delete(resource.activity);
+	};
 	const endActiveStreams = () => {
 		for (const stream of activeStreams) stream.endWithSession(wireAfter);
 		activeStreams.clear();
@@ -52,6 +64,7 @@ export function createServerIncomingStreamLoop<TStream>(
 				}
 				const direct = wrap(nativeStream, removeActiveStream);
 				activeStreams.add(direct.resource);
+				idle?.add(direct.resource.activity);
 				controller.enqueue(direct.stream);
 			} catch (err) {
 				if (isClosed() || isSessionCloseError(err)) {
