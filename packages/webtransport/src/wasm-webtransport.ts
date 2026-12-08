@@ -11,6 +11,7 @@ import type {
 } from "./backend.js";
 import { toUint8Array } from "./buffer-source.js";
 import { validateCloseInfo } from "./close-info.js";
+import { type ByteController, closeByteStream } from "./native-readable.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_INVALID_ARGUMENT,
@@ -202,7 +203,7 @@ function streamReadable(
 		fin: boolean;
 		reservation?: WasmPayloadReservation;
 	}> = [];
-	let controller!: ReadableStreamDefaultController<Uint8Array>;
+	let controller!: ByteController;
 
 	const releasePending = () => {
 		for (const item of pending) item.reservation?.release();
@@ -231,7 +232,7 @@ function streamReadable(
 	};
 	const close = () => {
 		settle();
-		controller.close();
+		closeByteStream(controller);
 	};
 	const deliver = () => {
 		if (cancelled) return;
@@ -262,9 +263,16 @@ function streamReadable(
 		}
 	};
 
+	// A readable byte stream, as W3C specifies receive streams, so a BYOB
+	// reader works. `highWaterMark: 0` keeps backpressure as it was: the
+	// stream is pulled only while a reader waits. `enqueue` transfers each
+	// chunk's buffer, which is the chunk's own copy out of the engine.
+	// Bun's `UnderlyingSource` type does not model `type: "bytes"` (see
+	// native-readable.ts), hence the cast.
 	const readable = new ReadableStream<Uint8Array>(
 		{
-			start(sourceController) {
+			type: "bytes",
+			start(sourceController: ByteController) {
 				controller = sourceController;
 				stream.onData(
 					(data, fin, reservation) => {
@@ -311,7 +319,7 @@ function streamReadable(
 				pullPending = true;
 				deliver();
 			},
-			cancel(reason) {
+			cancel(reason: unknown) {
 				cancelled = true;
 				releasePending();
 				settle();
@@ -321,8 +329,8 @@ function streamReadable(
 				stream.stop(code);
 				if (error) throw error;
 			},
-		},
-		new CountQueuingStrategy({ highWaterMark: 0 }),
+		} as unknown as object,
+		{ highWaterMark: 0 },
 	);
 	// Shape parity with the native facades (RFC_STREAM_SINK §7): a wasm
 	// readable carries openReadSink too. The takeover is lossless — chunks

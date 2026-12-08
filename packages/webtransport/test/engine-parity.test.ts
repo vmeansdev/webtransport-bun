@@ -1298,6 +1298,98 @@ async function inboundOversizeDatagrams(engine: Engine) {
 	}
 }
 
+type ByobReader = {
+	read(view: Uint8Array): Promise<{ done: boolean; value?: Uint8Array }>;
+	cancel(reason?: unknown): Promise<void>;
+};
+
+/** One BYOB read into a fresh `size`-byte view: its bytes, or "done". */
+async function byobRead(reader: ByobReader, size: number) {
+	const r = await readWithTimeout(
+		reader as unknown as Parameters<
+			typeof readWithTimeout<Uint8Array, [Uint8Array]>
+		>[0],
+		WAIT_MS,
+		"byob read",
+		new Uint8Array(size),
+	);
+	return r.done ? "done" : Array.from(r.value ?? []);
+}
+
+/**
+ * BYOB reads on a stream `sender` opened (bidi from the server, uni from the
+ * client): an exact-size read, a short read of what is buffered, reads across
+ * a later chunk to the FIN; then on a second stream a BYOB reader's cancel
+ * with code 41, read back from the sender's next write.
+ */
+async function byobReads(engine: Engine, sender: Side) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const [from, to] =
+			sender === "server" ? [session, client] : [client, session];
+		const open = async () => {
+			if (sender === "server") {
+				return (await from.createBidirectionalStream()).writable.getWriter();
+			}
+			return (await from.createUnidirectionalStream()).getWriter();
+		};
+		const incoming = (
+			sender === "server"
+				? to.incomingBidirectionalStreams
+				: to.incomingUnidirectionalStreams
+		) as ReadableStream<unknown>;
+		const accepts = incoming.getReader();
+		const accept = async () => {
+			const next = await readWithTimeout(accepts, WAIT_MS, "accept");
+			if (next.done) throw new Error("no incoming stream");
+			const readable = (
+				sender === "server"
+					? (next.value as { readable: ReadableStream<Uint8Array> }).readable
+					: next.value
+			) as ReadableStream<Uint8Array>;
+			return (
+				readable as unknown as {
+					getReader(o: { mode: "byob" }): ByobReader;
+				}
+			).getReader({ mode: "byob" });
+		};
+		const bytes = (from: number, to: number) =>
+			Uint8Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+		const writer = await open();
+		await writer.write(bytes(1, 10));
+		const reader = await accept();
+		const exact = await byobRead(reader, 4);
+		await sleep(50);
+		const short = await byobRead(reader, 100);
+		await writer.write(bytes(11, 20));
+		await writer.close();
+		const across: unknown[] = [];
+		for (let i = 0; i < 4; i++) {
+			const r = await byobRead(reader, 8);
+			across.push(r);
+			if (r === "done") break;
+		}
+
+		const stopped = await open();
+		await stopped.write(Uint8Array.of(1));
+		const cancelled = await accept();
+		await withTimeout(cancelled.cancel(41), WAIT_MS, "byob cancel");
+		const afterCancel = await (async () => {
+			for (let i = 0; i < 100; i++) {
+				const w = await streamOutcome(() =>
+					withTimeout(stopped.write(Uint8Array.of(2)), WAIT_MS, "write"),
+				);
+				if ("error" in w) return w;
+				await sleep(20);
+			}
+			return "never refused";
+		})();
+		return { exact, short, across, afterCancel };
+	});
+}
+
 const IDLE_STREAM_AT_SESSION_END = {
 	write: SESSION_CLOSED,
 	writeAgain: SESSION_CLOSED,
@@ -2294,6 +2386,24 @@ const cases: ParityCase[] = [
 		expected: { delivered: [500], drops: { dropped: 2, tooLarge: 2 } },
 		run: inboundOversizeDatagrams,
 	},
+	...(["server", "client"] as const).map(
+		(sender): ParityCase => ({
+			name: `BYOB readers on a stream the ${sender} opened: exact, short and cross-chunk reads, and a cancel with code 41`,
+			expected: {
+				exact: [1, 2, 3, 4],
+				short: [5, 6, 7, 8, 9, 10],
+				across: [[11, 12, 13, 14, 15, 16, 17, 18], [19, 20], "done"],
+				afterCancel: {
+					error: {
+						code: "E_STOP_SENDING",
+						source: "stream",
+						streamErrorCode: 41,
+					},
+				},
+			},
+			run: (engine) => byobReads(engine, sender),
+		}),
+	),
 	...sessionEndCases(),
 	...peerStreamControlCases(),
 	...datagramBudgetCases(),

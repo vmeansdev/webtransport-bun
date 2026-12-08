@@ -50,6 +50,12 @@ surface:
   `createBidirectionalStream`, `createUnidirectionalStream`, `close`
 - Datagrams: `readable`, `writable`, `createWritable()`, `maxDatagramSize` (the configured `limits.maxDatagramSize`, lowered to the path maximum, on both backends; an oversize write is discarded and resolves, per the W3C write algorithm, on both backends). **Timing differs right after `ready`:** both engines start from QUIC's 1200-byte initial MTU (a 1161-byte datagram payload) and raise it by path MTU discovery. A native client and server have usually finished that discovery when `ready` resolves, so they allow 1200 at once; a wasm client and server answer the CONNECT earlier and report 1161 for the first few milliseconds after `ready` (about 5 ms on loopback, real UDP or the in-memory relay), during which a 1200-byte `sendDatagram()` rejects with `E_QUEUE_FULL` and a 1200-byte writable chunk is discarded. Neither engine raises the initial MTU: doing so would send unvalidated packets above 1200 bytes. Send at most `maxDatagramSize` bytes as read at send time
   (`WebTransportDatagramDuplexStream`)
+- Stream readables (created and incoming, client facades and server
+  sessions) are readable byte streams, as W3C specifies receive streams, on
+  both backends: `getReader({ mode: "byob" })` works, a read fills at most the
+  given view and leaves the rest queued, and a BYOB reader's `cancel(code)`
+  sends STOP_SENDING with that code (wasm threw `TypeError` until 1.0.0;
+  pinned by `test/engine-parity.test.ts`)
 - `getStats()`: returns a `WebTransportConnectionStats`-shaped object; only a
   subset of its members is real, see "Known divergences" below for exactly
   which

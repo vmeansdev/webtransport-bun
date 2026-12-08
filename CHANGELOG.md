@@ -1115,6 +1115,10 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Wasm stream readables are readable byte streams, as native ones and W3C
+  receive streams are, so `getReader({ mode: "byob" })` works on them; it threw
+  a `TypeError`. Default readers and backpressure are unchanged.
+
 - Documented that right after `ready` a wasm session can still report
   `maxDatagramSize` 1161 for a few milliseconds, until QUIC path MTU discovery
   raises it, while native has usually finished discovery by then; the docs
