@@ -834,9 +834,12 @@ describe("/portable runtime contract", () => {
 	});
 });
 
-// Compile-time only, never called: WebTransportSendGroup has no public
-// constructor (W3C); instances come from createSendGroup().
+// Compile-time only, never called: WebTransportSendGroup and
+// WasmWebTransportSendGroup have no public constructor (W3C); instances come
+// from createSendGroup().
 export function assertSendGroupNotConstructible(): void {
 	// @ts-expect-error private constructor
 	new rootSurface.WebTransportSendGroup();
+	// @ts-expect-error private constructor
+	new wasmSurface.WasmWebTransportSendGroup();
 }

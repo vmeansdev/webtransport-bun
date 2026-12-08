@@ -122,7 +122,7 @@ export class WasmWebTransport {
 	}
 
 	createSendGroup(): WasmWebTransportSendGroup {
-		return new WasmWebTransportSendGroup(this, this.#nextSendGroupId++);
+		return WasmWebTransportSendGroup._create(this, this.#nextSendGroupId++);
 	}
 
 	/** @internal */

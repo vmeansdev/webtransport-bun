@@ -25,7 +25,10 @@ import {
 	E_SESSION_IDLE_TIMEOUT,
 	WebTransportError,
 } from "../src/errors.js";
-import { WasmWebTransport } from "../src/wasm-webtransport.js";
+import {
+	WasmWebTransport,
+	WasmWebTransportSendGroup,
+} from "../src/wasm-webtransport.js";
 import { readWithTimeout } from "./helpers/harness.js";
 
 type ScriptedStream = {
@@ -459,6 +462,7 @@ describe("wasm facade send groups", () => {
 		const group = facade.createSendGroup();
 		const other = facade.createSendGroup();
 
+		expect(group).toBeInstanceOf(WasmWebTransportSendGroup);
 		expect(await group.getStats()).toEqual({ bytesSent: 0 });
 
 		const grouped = facade.datagrams.createWritable({

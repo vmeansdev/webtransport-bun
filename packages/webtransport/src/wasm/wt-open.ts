@@ -36,10 +36,18 @@ export type StreamOpenOptions = {
 
 /** Minimal send-group handle for API parity with the native facade. */
 export class WasmWebTransportSendGroup {
-	constructor(
+	private constructor(
 		private readonly transport: WasmWebTransport,
 		private readonly id: number,
 	) {}
+
+	/** @internal */
+	static _create(
+		transport: WasmWebTransport,
+		id: number,
+	): WasmWebTransportSendGroup {
+		return new WasmWebTransportSendGroup(transport, id);
+	}
 
 	/** @internal */
 	_getId(): number {
