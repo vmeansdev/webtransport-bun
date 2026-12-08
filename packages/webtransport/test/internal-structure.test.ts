@@ -58,14 +58,14 @@ describe("structural and modularity policy", () => {
 		expect(res.stderr).toContain("max 300");
 	});
 
-	it("rejects a ratcheted legacy file that grows past its pinned ceiling", () => {
-		const grown = Array.from({ length: 2900 }, () => "// line").join("\n");
+	it("enforces the 300-line ceiling uniformly with no ratchet exceptions", () => {
+		const grown = Array.from({ length: 305 }, () => "// line").join("\n");
 		const res = runStructure({
 			"packages/webtransport/src/backend.ts": grown,
 		});
 		expect(res.status).toBe(1);
 		expect(res.stderr).toContain("packages/webtransport/src/backend.ts");
-		expect(res.stderr).toContain("ratcheted ceiling");
+		expect(res.stderr).toContain("max 300");
 	});
 
 	it("exempts *_tests.rs test-only Rust files from the production line cap", () => {

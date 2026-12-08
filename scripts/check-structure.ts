@@ -1,9 +1,8 @@
 #!/usr/bin/env bun
 /**
  * Structural & modularity lint for webtransport-bun:
- *  1. Ratcheted file-size limits (300 lines default for production TS/Rust
- *     sources; legacy files above 300 lines are pinned to their current size so
- *     they cannot grow and must drop off the ratchet table as they are split).
+ *  1. Hard file-size ceiling (300 lines max for every production TS/Rust
+ *     source across packages/webtransport/src, crates/native/src, crates/wasm/src).
  *  2. TypeScript engine-isolation and facade layering rules in
  *     packages/webtransport/src (WASM vs native separation; no value back-edges
  *     into index.ts outside explicit entrypoints).
@@ -26,18 +25,8 @@ if (process.env.CHECK_STRUCTURE_ROOT && rootOverride === undefined) {
 	);
 }
 const ROOT = resolve(rootOverride ?? resolve(import.meta.dir, ".."));
-const IS_SYNTHETIC_ROOT = rootOverride !== undefined;
 
 export const DEFAULT_MAX_LINES = 300;
-
-/**
- * Legacy production files currently above DEFAULT_MAX_LINES.
- * Ratchet rules:
- *  - No listed file may grow past its pinned line ceiling.
- *  - When a file is refactored down to <= DEFAULT_MAX_LINES (or deleted), remove
- *    its entry here so the ratchet only tightens over time.
- */
-export const FILE_LINE_RATCHETS: Record<string, number> = {};
 
 const SOURCE_ROOTS = [
 	{ dir: "packages/webtransport/src", ext: ".ts" },
@@ -192,7 +181,6 @@ function stripRustCommentsAndStrings(source: string): string {
 }
 
 function checkFileSizes(): void {
-	const seenRatchets = new Set<string>();
 	for (const { dir, ext } of SOURCE_ROOTS) {
 		const rootDir = resolve(ROOT, dir);
 		for (const fullPath of listFiles(rootDir, ext)) {
@@ -200,35 +188,10 @@ function checkFileSizes(): void {
 			if (isTestOnlySource(relPosix)) continue;
 			const text = readFileSync(fullPath, "utf8");
 			const lineCount = text.split("\n").length;
-			const ratchet = FILE_LINE_RATCHETS[relPosix];
-			if (ratchet !== undefined) {
-				seenRatchets.add(relPosix);
-				if (lineCount > ratchet) {
-					report(
-						relPosix,
-						`has ${lineCount} lines, exceeding its ratcheted ceiling of ${ratchet} lines. Split cohesive logic into focused submodules instead of growing this legacy monolith.`,
-					);
-				} else if (!IS_SYNTHETIC_ROOT && lineCount <= DEFAULT_MAX_LINES) {
-					report(
-						relPosix,
-						`has shrunk to ${lineCount} lines (<= ${DEFAULT_MAX_LINES}). Remove its obsolete entry from FILE_LINE_RATCHETS in scripts/check-structure.ts.`,
-					);
-				}
-			} else if (lineCount > DEFAULT_MAX_LINES) {
+			if (lineCount > DEFAULT_MAX_LINES) {
 				report(
 					relPosix,
 					`has ${lineCount} lines (max ${DEFAULT_MAX_LINES}). Extract focused submodules so each file stays readable and easy for agents to navigate.`,
-				);
-			}
-		}
-	}
-
-	if (!IS_SYNTHETIC_ROOT) {
-		for (const ratcheted of Object.keys(FILE_LINE_RATCHETS)) {
-			if (!seenRatchets.has(ratcheted)) {
-				report(
-					ratcheted,
-					"is listed in FILE_LINE_RATCHETS in scripts/check-structure.ts but no longer exists. Remove the stale ratchet entry.",
 				);
 			}
 		}
