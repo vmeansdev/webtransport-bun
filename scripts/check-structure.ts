@@ -238,6 +238,9 @@ function resolveTsRelativeImport(
 	return null;
 }
 
+// With verbatimModuleSyntax only statement-level `import type` and
+// `export type ... from` are erased; inline `type` specifiers still emit the
+// module request. Dynamic import() is deliberately not an edge.
 function collectTsImports(srcRoot: string, filePath: string): TsImportEdge[] {
 	const text = readFileSync(filePath, "utf8");
 	const sf = ts.createSourceFile(
@@ -257,16 +260,11 @@ function collectTsImports(srcRoot: string, filePath: string): TsImportEdge[] {
 			const target = resolveTsRelativeImport(srcRoot, filePath, spec);
 			if (target) {
 				const clause = node.importClause;
-				const isTypeOnly =
-					Boolean(clause?.isTypeOnly) ||
-					(!clause?.name &&
-						Boolean(
-							clause?.namedBindings &&
-								ts.isNamedImports(clause.namedBindings) &&
-								clause.namedBindings.elements.length > 0 &&
-								clause.namedBindings.elements.every((el) => el.isTypeOnly),
-						));
-				edges.push({ specifier: spec, targetRelFromSrc: target, isTypeOnly });
+				edges.push({
+					specifier: spec,
+					targetRelFromSrc: target,
+					isTypeOnly: Boolean(clause?.isTypeOnly),
+				});
 			}
 		} else if (
 			ts.isExportDeclaration(node) &&
@@ -279,14 +277,7 @@ function collectTsImports(srcRoot: string, filePath: string): TsImportEdge[] {
 				edges.push({
 					specifier: spec,
 					targetRelFromSrc: target,
-					isTypeOnly:
-						Boolean(node.isTypeOnly) ||
-						Boolean(
-							node.exportClause &&
-								ts.isNamedExports(node.exportClause) &&
-								node.exportClause.elements.length > 0 &&
-								node.exportClause.elements.every((el) => el.isTypeOnly),
-						),
+					isTypeOnly: Boolean(node.isTypeOnly),
 				});
 			}
 		}

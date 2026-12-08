@@ -159,13 +159,62 @@ describe("structural and modularity policy", () => {
 		});
 		expect(typeOnly.status, typeOnly.stderr).toBe(0);
 
-		const inlineType = runStructure({
+		const typeOnlyExport = runStructure({
 			"packages/webtransport/src/a.ts":
 				'import { b } from "./b.js";\nexport const a = () => b;\nexport type A = number;\n',
 			"packages/webtransport/src/b.ts":
-				'import { type A } from "./a.js";\nexport const b: A = 1;\n',
+				'export type { A } from "./a.js";\nexport const b = 1;\n',
 		});
-		expect(inlineType.status, inlineType.stderr).toBe(0);
+		expect(typeOnlyExport.status, typeOnlyExport.stderr).toBe(0);
+	});
+
+	const runtimeCycleForms: Array<[string, string]> = [
+		[
+			"inline type specifier",
+			'import { type A } from "./a.js";\nexport const b = 1;\n',
+		],
+		[
+			"inline type re-export",
+			'export { type A } from "./a.js";\nexport const b = 1;\n',
+		],
+		[
+			"default plus inline type",
+			'import x, { type A } from "./a.js";\nexport const b = x;\n',
+		],
+		[
+			"namespace import",
+			'import * as ns from "./a.js";\nexport const b = ns;\n',
+		],
+		[
+			"namespace re-export",
+			'export * as ns from "./a.js";\nexport const b = 1;\n',
+		],
+		["star re-export", 'export * from "./a.js";\nexport const b = 1;\n'],
+		["side-effect import", 'import "./a.js";\nexport const b = 1;\n'],
+	];
+	for (const [name, bSource] of runtimeCycleForms) {
+		it(`treats ${name} as a runtime cycle edge`, () => {
+			const res = runStructure({
+				"packages/webtransport/src/a.ts":
+					'import { b } from "./b.js";\nexport const a = () => b;\nexport type A = number;\n',
+				"packages/webtransport/src/b.ts": bSource,
+			});
+			expect(res.status).toBe(1);
+			expect(res.stderr).toContain("runtime import cycle");
+		});
+	}
+
+	it("blocks inline-type and re-export back-edges into index.ts", () => {
+		for (const source of [
+			'import { type MetricsSnapshot } from "./index.js";\nexport const x = 1;\n',
+			'export { type MetricsSnapshot } from "./index.js";\n',
+		]) {
+			const res = runStructure({
+				"packages/webtransport/src/helper.ts": source,
+			});
+			expect(res.status).toBe(1);
+			expect(res.stderr).toContain("runtime value import");
+		}
 	});
 
 	it("blocks #[napi] and napi::Env bindings in floored native Rust logic modules", () => {
