@@ -396,6 +396,70 @@ fn a_raw_call_past_the_cap_reports_the_tail_instead_of_panicking() {
 }
 
 #[test]
+fn the_paced_mirror_counts_what_it_offers_and_hands_it_to_the_schedule() {
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
+    let metrics = crate::server_metrics::ServerMetrics::default();
+    let cap = crate::datagram_mirror::DATAGRAM_MIRROR_MAX as usize;
+    let owner = u64::MAX - 103;
+    let submits_before = SUBMITS.load(Ordering::Relaxed);
+
+    let targets: Vec<String> = (0..cap + 3).map(|i| format!("t{i}")).collect();
+    let over_cap = crate::session::send_datagram_mirror_paced_with(
+        &cfg(30_000, 32),
+        owner,
+        &targets,
+        &[7; 8],
+        &metrics,
+    );
+    let pair = ["a".to_string(), "b".to_string()];
+    let small = crate::session::send_datagram_mirror_paced_with(
+        &cfg(30_000, 32),
+        owner,
+        &pair,
+        &[7; 8],
+        &metrics,
+    );
+    FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
+
+    assert_eq!(
+        SUBMITS.load(Ordering::Relaxed) - submits_before,
+        2,
+        "each paced mirror is exactly one submission to the schedule"
+    );
+    assert_eq!(
+        metrics.datagram_mirror_paced_calls.load(Ordering::Relaxed),
+        2
+    );
+    assert_eq!(
+        metrics
+            .datagram_mirror_paced_targets
+            .load(Ordering::Relaxed),
+        (cap + 2) as u64,
+        "the over-cap tail is reported, never offered, so it is not counted as offered"
+    );
+    assert_eq!(
+        metrics.datagram_mirror_calls.load(Ordering::Relaxed),
+        0,
+        "the paced front door never runs the inline mirror"
+    );
+    assert_eq!(metrics.datagram_mirror_targets.load(Ordering::Relaxed), 0);
+
+    // With no worker the schedule admits nothing: every in-cap target comes
+    // back WouldBlock and the tail TooManyTargets, as `submit` answers.
+    let would_block = crate::datagram_mirror::MirrorFailure::WouldBlock as u8;
+    let too_many = crate::datagram_mirror::MirrorFailure::TooManyTargets as u8;
+    assert_eq!(over_cap.sent, 0);
+    assert_eq!(over_cap.failed.len(), cap + 3);
+    assert!(over_cap.codes[..cap].iter().all(|c| *c == would_block));
+    assert!(over_cap.codes[cap..].iter().all(|c| *c == too_many));
+    assert_eq!(small.sent, 0);
+    assert_eq!(small.failed, vec![0u32, 1]);
+    assert_eq!(small.codes, vec![would_block, would_block]);
+    assert_eq!(queue_totals(), (0, 0, 0));
+}
+
+#[test]
 fn knobs_parse_in_range_and_name_the_bad_value() {
     assert_eq!(parse_knob("K", None, 1, 9), Knob::Unset);
     assert_eq!(parse_knob("K", Some(" "), 1, 9), Knob::Unset);

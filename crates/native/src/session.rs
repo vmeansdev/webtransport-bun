@@ -189,6 +189,8 @@ pub(crate) use datagrams_recv::{
     discard_datagram_for_session, discard_datagrams_for_session, read_datagram_batch_for_session,
     read_datagram_for_session,
 };
+#[cfg(test)]
+pub(crate) use datagrams_send::send_datagram_mirror_paced_with;
 pub(crate) use datagrams_send::{
     send_datagram_mirror_for_owner, send_datagram_mirror_paced_for_owner,
     try_send_datagram_for_session, try_send_datagram_on_state, WOULD_BLOCK,

@@ -147,6 +147,25 @@ pub(crate) fn send_datagram_mirror_paced_for_owner(
     metrics: &crate::server_metrics::ServerMetrics,
 ) -> Option<crate::datagram_mirror::MirrorOutcome> {
     let cfg = crate::egress_pacer::config()?;
+    Some(send_datagram_mirror_paced_with(
+        cfg,
+        owner_server_id,
+        targets,
+        payload,
+        metrics,
+    ))
+}
+
+/// The paced mirror against an explicit configuration. The process resolves
+/// the pacer configuration once, so taking it as an argument is what lets the
+/// counters and the hand-off be tested in a process whose pacer is off.
+pub(crate) fn send_datagram_mirror_paced_with(
+    cfg: &crate::egress_pacer::PacerConfig,
+    owner_server_id: u64,
+    targets: &[String],
+    payload: &[u8],
+    metrics: &crate::server_metrics::ServerMetrics,
+) -> crate::datagram_mirror::MirrorOutcome {
     metrics
         .datagram_mirror_paced_calls
         .fetch_add(1, Ordering::Relaxed);
@@ -157,10 +176,5 @@ pub(crate) fn send_datagram_mirror_paced_for_owner(
         crate::datagram_mirror::split_at_cap(targets.len()) as u64,
         Ordering::Relaxed,
     );
-    Some(crate::egress_pacer::submit(
-        cfg,
-        owner_server_id,
-        targets,
-        payload,
-    ))
+    crate::egress_pacer::submit(cfg, owner_server_id, targets, payload)
 }
