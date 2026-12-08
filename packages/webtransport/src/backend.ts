@@ -59,7 +59,12 @@ import {
 
 export type { WasmRateLimitOptions } from "./types.js";
 
-import { assertBooleanOption, assertKnownKeys, optionKeys } from "./options.js";
+import {
+	assertBooleanOption,
+	assertKnownKeys,
+	assertOptionsContainer,
+	optionKeys,
+} from "./options.js";
 import type { WebTransportLike, WtCloseInfo } from "./shared.js";
 import {
 	createW3CMappedError,
@@ -2871,6 +2876,7 @@ export function createWasmServer(
 	peerAddr = "127.0.0.1:0",
 	opts: WasmEndpointOptions = {},
 ): WasmTransportManager {
+	assertOptionsContainer(opts);
 	assertNoServerTicketStore(opts);
 	const normalized = normalizeWasmEndpointOptions(opts);
 	const mgr = WasmTransportManager.create(
@@ -3019,6 +3025,7 @@ export async function connectWasmUnified(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ transport: WebTransportLike; manager: WasmTransportManager }> {
+	assertOptionsContainer(opts);
 	// connectWasm checks every option before it dials and applies the
 	// connect-time ones; the facade takes only what applies to a wrapper.
 	const wrapOptions = {

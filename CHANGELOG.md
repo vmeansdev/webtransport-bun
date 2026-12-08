@@ -1115,6 +1115,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Every options container on every entry point must be a plain object, as
+  native `limits` and `rateLimits` already had to be: the options object
+  itself, `tls`, `limits`, `rateLimits` and `wasmOptions` on `/wasm`,
+  `/portable` (both backends) and the native `createServer`/`connect()` `tls`.
+  `null`, arrays, strings, numbers, `Map`s and functions are refused with
+  `E_INVALID_ARGUMENT: <path> must be an object` instead of being read as
+  omitted (or, for some `/wasm` options objects, failing with a raw
+  `TypeError`). The W3C constructors keep their dictionary rules.
+
 - A native server refuses a session over `maxSessions` by closing the
   connection with 3992 / `E_LIMIT_EXCEEDED` when its CONNECT arrives, as the
   wasm server does, instead of answering it with `200` first. With concurrent

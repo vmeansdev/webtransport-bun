@@ -62,8 +62,27 @@ export function unknownOptionError(
 }
 
 /**
- * Throw `E_INVALID_ARGUMENT: unknown option "<path>.<key>"` for the first key
- * of `value` that `allowed` does not list (see {@link unknownOptionError}).
+ * Throw `E_INVALID_ARGUMENT: <path> must be an object` (`options` for the
+ * options object itself) unless `value` is `undefined`, the default, or a
+ * container ({@link isPlainOptionsObject}).
+ */
+export function assertOptionsContainer(
+	value: unknown,
+	path?: string,
+	strictW3CErrors?: boolean,
+): void {
+	if (value === undefined || isPlainOptionsObject(value)) return;
+	throw createW3CMappedError(
+		E_INVALID_ARGUMENT,
+		`E_INVALID_ARGUMENT: ${path ?? "options"} must be an object`,
+		strictW3CErrors,
+	);
+}
+
+/**
+ * {@link assertOptionsContainer}, then throw
+ * `E_INVALID_ARGUMENT: unknown option "<path>.<key>"` for the first key of
+ * `value` that `allowed` does not list (see {@link unknownOptionError}).
  */
 export function assertKnownKeys(
 	value: unknown,
@@ -71,6 +90,7 @@ export function assertKnownKeys(
 	path?: string,
 	strictW3CErrors?: boolean,
 ): void {
+	assertOptionsContainer(value, path, strictW3CErrors);
 	const error = unknownOptionError(value, allowed, path);
 	if (error !== null) {
 		throw createW3CMappedError(

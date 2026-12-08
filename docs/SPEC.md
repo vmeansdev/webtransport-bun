@@ -105,6 +105,16 @@ below); the native-only `handshakesBurstPerPrefix` is unknown there. On
 Stream-sink options (`openReadSink`) refuse unknown keys, `framing` included,
 with their own code: `E_SINK_BAD_OPTIONS: unknown option "<path>"`.
 
+Each of those objects, and the options object itself, must be a plain object
+(an object literal or one with a `null` prototype). Only `undefined` means
+"use the default": `null`, an array, a string, a number, a `Map`, a function or
+a class instance is refused with `E_INVALID_ARGUMENT: <path> must be an
+object` (`options must be an object` for the options object itself), never
+read as omitted, on every entry point above and on both engines. Until 1.0.0
+the `/wasm` and `/portable` entry points and the native `tls` objects took
+`null` and other non-objects as omitted, or failed on them with a raw
+`TypeError`.
+
 The W3C-shaped constructors are the exception: `new WebTransport(url,
 options)`, `new WebTransport(session, options)` and `new WasmWebTransport(session,
 options)` ignore unknown keys, at the top level and inside `tls` and `limits`,
