@@ -85,15 +85,14 @@ pub(crate) fn stream_kind_view_has_capacity(
 }
 
 /// Async wait loop shared by `wait_bidi_capacity` / `wait_uni_capacity`.
-/// `load` returns `None` when the session is gone (`E_SESSION_CLOSED`).
-pub(crate) async fn wait_stream_kind_capacity_with_timeout<F>(
+/// `load` returns `None` when the session is gone (`E_SESSION_CLOSED`). It
+/// takes `load` as a trait object so the loop exists once, not once per
+/// caller's closure type.
+pub(crate) async fn wait_stream_kind_capacity_with_timeout(
     timeout_ms: u32,
     kind: &'static str,
-    mut load: F,
-) -> Result<()>
-where
-    F: FnMut() -> Option<StreamCapacityView>,
-{
+    load: &mut (dyn FnMut() -> Option<StreamCapacityView> + Send),
+) -> Result<()> {
     let deadline = Instant::now() + Duration::from_millis(timeout_ms as u64);
     loop {
         let Some(view) = load() else {

@@ -139,7 +139,7 @@ pub(crate) async fn wait_session_stream_capacity(
     timeout_ms: u32,
     kind: &'static str,
 ) -> Result<()> {
-    wait_stream_kind_capacity_with_timeout(timeout_ms, kind, || {
+    wait_stream_kind_capacity_with_timeout(timeout_ms, kind, &mut || {
         let (_, _, metrics, _, _, _, _) = session_registry::get(&id)?;
         let sm = session_registry::get_session_metrics(&id)?;
         let limits = session_registry::get_limits(&id)?;

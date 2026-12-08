@@ -458,7 +458,7 @@ async fn wait_capacity_with_timeout_unknown_session_is_closed() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn wait_capacity_returns_closed_when_snapshot_missing() {
-    let err = wait_stream_kind_capacity_with_timeout(50, "bidi", || None)
+    let err = wait_stream_kind_capacity_with_timeout(50, "bidi", &mut || None)
         .await
         .unwrap_err();
     assert!(err.reason.contains("E_SESSION_CLOSED"));
@@ -467,7 +467,7 @@ async fn wait_capacity_returns_closed_when_snapshot_missing() {
 #[tokio::test(flavor = "current_thread")]
 async fn wait_capacity_succeeds_when_already_under_cap() {
     let notify = Arc::new(Notify::new());
-    wait_stream_kind_capacity_with_timeout(50, "bidi", || {
+    wait_stream_kind_capacity_with_timeout(50, "bidi", &mut || {
         Some(StreamCapacityView {
             global_active: 0,
             max_global: 10,
@@ -485,7 +485,7 @@ async fn wait_capacity_succeeds_when_already_under_cap() {
 #[tokio::test(flavor = "current_thread")]
 async fn wait_capacity_times_out_when_cap_never_frees() {
     let notify = Arc::new(Notify::new());
-    let err = wait_stream_kind_capacity_with_timeout(20, "uni", || {
+    let err = wait_stream_kind_capacity_with_timeout(20, "uni", &mut || {
         Some(StreamCapacityView {
             global_active: 0,
             max_global: 10,
@@ -508,7 +508,7 @@ async fn wait_capacity_wakes_when_notify_fires() {
     let polls_c = Arc::clone(&polls);
     let notify_c = Arc::clone(&notify);
     let waiter = tokio::spawn(async move {
-        wait_stream_kind_capacity_with_timeout(500, "bidi", || {
+        wait_stream_kind_capacity_with_timeout(500, "bidi", &mut || {
             let n = polls_c.fetch_add(1, Ordering::Relaxed);
             Some(StreamCapacityView {
                 global_active: 0,
@@ -1181,7 +1181,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
 
     // Zero timeout while over capacity hits the deadline branch before sleep.
     let notify = Arc::new(Notify::new());
-    let deadline_err = wait_stream_kind_capacity_with_timeout(0, "bidi", || {
+    let deadline_err = wait_stream_kind_capacity_with_timeout(0, "bidi", &mut || {
         Some(StreamCapacityView {
             global_active: 0,
             max_global: 10,
