@@ -25,7 +25,7 @@ const wasm = wasmAvailable
 
 // Mirrors DATAGRAM_QUEUE_MAX_ITEMS in wasm-webtransport.ts.
 const QUEUE_BOUND = 256;
-// Mirrors DATAGRAM_QUEUE_MAX_BYTES in wasm-webtransport.ts.
+// Mirrors DATAGRAM_QUEUE_MAX_BYTES in wasm/wt-datagrams.ts.
 const QUEUE_BYTES_BOUND = 256 * 1024;
 const WAIT_MS = 10_000;
 

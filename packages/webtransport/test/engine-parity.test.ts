@@ -1773,8 +1773,7 @@ function counterDelta(
 /**
  * The client fills the server session's 2200-byte budget with one unread
  * 1050-byte datagram, so a 1200-byte server send cannot fit until the
- * application reads it. The datagram stays within half the budget, which the
- * wasm facade queue keeps when the application starts reading.
+ * application reads it.
  */
 async function fillServerBudget(rig: BudgetRig) {
 	const writer = rig.client.datagrams.writable.getWriter();
@@ -2292,6 +2291,26 @@ function datagramBudgetCases(): ParityCase[] {
 						sends,
 						counters: { waitsAtLeastOnePerSend: wait >= 5, timeout },
 					};
+				});
+			},
+		},
+		{
+			name: "two unread datagrams filling maxQueuedBytesPerSession are both delivered once the application reads",
+			expected: { lengths: [1050, 1050], dropped: 0 },
+			async run(engine) {
+				return withBudgetRig(engine, FULLY_FILLABLE_BUDGET, async (rig) => {
+					await fillServerBudgetFully(rig);
+					const iterator = rig.session
+						.incomingDatagrams()
+						[Symbol.asyncIterator]();
+					const lengths: (number | string)[] = [];
+					for (let i = 0; i < 2; i += 1) {
+						const next = await nextWithTimeout(iterator, 1000, "read").catch(
+							() => null,
+						);
+						lengths.push(next && !next.done ? next.value.byteLength : "none");
+					}
+					return { lengths, dropped: rig.drops().dropped };
 				});
 			},
 		},

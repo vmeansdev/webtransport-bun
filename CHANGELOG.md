@@ -1127,6 +1127,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm session whose unread datagrams fill `maxQueuedBytesPerSession`
+  delivers all of them once the application reads, as native does. The facade
+  queue was bounded by half the session budget, so a late reader of two
+  1050-byte datagrams under a 2200-byte budget got one and the second read
+  never came; the bound is now the budget itself (still at most 256 KiB).
+
 - A wasm endpoint holds at most `maxSessions + maxHandshakesInFlight`
   connections in QUIC's closing period; past that the oldest is retired at
   once. The closing period was bounded by time only (three PTOs), so a burst

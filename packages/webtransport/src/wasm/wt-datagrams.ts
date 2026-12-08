@@ -29,19 +29,12 @@ export function createDatagramReadable(
 	close: () => void;
 	fail: (error: unknown) => void;
 } {
-	// Within the session's own byte budget: half of it at most, so a small
-	// configured budget is never exceeded by the facade queue. Never below one
-	// datagram (or the whole budget if that is smaller), or nothing could queue.
-	const sessionBudget = session.maxQueuedBytesPerSession ?? Infinity;
-	let oneDatagram = 0;
-	try {
-		oneDatagram = session.maxDatagramSize ?? 0;
-	} catch {
-		// A scripted session double without a manager has no live path size.
-	}
-	const maxQueuedBytes = Math.max(
-		Math.min(DATAGRAM_QUEUE_MAX_BYTES, Math.floor(sessionBudget / 2)),
-		Math.min(sessionBudget, oneDatagram),
+	// Never more than the session's own byte budget, which native fills with
+	// unread datagrams before it drops one: every datagram the session queued
+	// before the first read also fits here.
+	const maxQueuedBytes = Math.min(
+		DATAGRAM_QUEUE_MAX_BYTES,
+		session.maxQueuedBytesPerSession ?? Infinity,
 	);
 	let datagramPullPending = false;
 	let queuedBytes = 0;
