@@ -1876,3 +1876,34 @@ async fn a_mirror_target_with_a_send_waiting_reports_would_block_and_takes_nothi
     );
     assert_eq!(outcome.sent, 1, "with nobody waiting the target takes it");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front() {
+    use crate::datagram_batch::PreparedBatch;
+    let owner_id = u64::MAX - 46;
+    let session = start_loopback_session(owner_id).await;
+    let id = session.id.clone();
+    assert!(
+        begin_datagram_batch("missing-batch-place").is_none(),
+        "a missing session has no line to join"
+    );
+    let place = begin_datagram_batch(&id).expect("live session");
+    assert!(place.is_front(), "nobody waits ahead of it");
+    // A send made after the batch's place was taken goes behind it.
+    assert_eq!(
+        try_send_datagram_for_session(&id, b"later"),
+        Some(WOULD_BLOCK)
+    );
+    let result = send_datagram_batch_for_session(
+        &id,
+        PreparedBatch {
+            items: vec![vec![1u8; 8], vec![2u8; 8]],
+            truncated: None,
+        },
+        0,
+        Some(place),
+    )
+    .await;
+    assert_eq!((result.sent, result.code.as_deref()), (2, None));
+    assert_eq!(try_send_datagram_for_session(&id, b"later"), None);
+}

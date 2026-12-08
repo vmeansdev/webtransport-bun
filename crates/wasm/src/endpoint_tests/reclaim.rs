@@ -599,3 +599,16 @@ fn closing_connections_past_the_connection_caps_retire_the_oldest_at_once() {
     assert_eq!(closing, newest, "the oldest closing connection is retired");
     assert_eq!(server.inner.open_connections(), 2);
 }
+
+/// A closing connection already retired (or never closing) is serviced as a
+/// no-op: a late timer or packet for its handle must not touch a reused slot.
+#[test]
+fn servicing_a_handle_that_is_not_closing_changes_nothing() {
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let before = server.inner.open_connections();
+    server.service_closing(ConnectionHandle(4242), Instant::now());
+    assert!(server.closing.is_empty());
+    assert_eq!(server.inner.open_connections(), before);
+}
