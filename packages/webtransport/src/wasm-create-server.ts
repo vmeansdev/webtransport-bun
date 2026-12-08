@@ -2,6 +2,7 @@
 // Distinct from the root native `createServer` (sync, napi addon).
 
 import {
+	assertCertGenerationOptions,
 	serveOverUdp,
 	WASM_ENDPOINT_OPTION_KEYS,
 	type WasmEndpointOptions,
@@ -44,9 +45,9 @@ export type WasmCreateServerTls = {
 	keyPem?: string | Uint8Array;
 	/** When true, empty PEM is allowed and a fresh P-256 cert is generated. */
 	allowSelfSigned?: boolean;
-	/** Common name for generated certs (default "localhost"). */
+	/** Common name for generated certs (default "localhost"); a non-empty string. */
 	commonName?: string;
-	/** Validity days for generated certs (default 14, clamped by wasm). */
+	/** Validity days for generated certs: an integer in 1..14 (default 14). */
 	validityDays?: number;
 	/** SNI entries; names are normalized as on the native server (see `updateTls`). */
 	sni?: WasmSniEntry[];
@@ -391,6 +392,11 @@ export async function createServer(
 	assertKnownEntryKeys(opts.tls?.sni, WASM_SNI_ENTRY_KEYS, "tls.sni");
 	assertBooleanOption(opts.tls?.allowSelfSigned, "tls.allowSelfSigned");
 	assertBooleanOption(opts.debug, "debug");
+	assertCertGenerationOptions(
+		opts.tls?.commonName,
+		opts.tls?.validityDays,
+		"tls.",
+	);
 	if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) {
 		throw new WebTransportError(
 			E_INVALID_ARGUMENT as ErrorCode,

@@ -2947,6 +2947,40 @@ const SERVE_OVER_UDP_OPTION_KEYS = optionKeys<ServeOverUdpOptions>()([
 ]);
 
 /**
+ * @internal Refuse a generated-certificate `commonName` that is not a
+ * non-empty string or a `validityDays` outside the integer range `1..14` the
+ * engine would otherwise clamp into (browsers accept a hash-pinned
+ * certificate for at most 14 days). `prefix` is the path the caller's options
+ * put them under, such as `"tls."`.
+ */
+export function assertCertGenerationOptions(
+	commonName: unknown,
+	validityDays: unknown,
+	prefix = "",
+): void {
+	if (
+		commonName !== undefined &&
+		(typeof commonName !== "string" || commonName.length === 0)
+	) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT,
+			`E_INVALID_ARGUMENT: ${prefix}commonName must be a non-empty string`,
+		);
+	}
+	if (
+		validityDays !== undefined &&
+		(!Number.isInteger(validityDays) ||
+			(validityDays as number) < 1 ||
+			(validityDays as number) > 14)
+	) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT,
+			`E_INVALID_ARGUMENT: ${prefix}validityDays must be an integer in 1..14, got ${JSON.stringify(validityDays)}`,
+		);
+	}
+}
+
+/**
  * Browser/IWA convenience: serve WebTransport over a Direct Sockets UDPSocket.
  * Returns the manager and the `serverCertificateHashes` value clients must pin.
  * `bind` is `(localAddress, localPort) => Promise<UdpTransport>` — pass
@@ -2964,6 +2998,7 @@ export async function serveOverUdp(
 }> {
 	assertNoServerTicketStore(opts);
 	const normalized = normalizeEndpointOptions(opts, SERVE_OVER_UDP_OPTION_KEYS);
+	assertCertGenerationOptions(opts.commonName, opts.validityDays);
 	const udp = await bind(opts.localAddress ?? "0.0.0.0", opts.localPort);
 	// With the ephemeral port 0 the OS picks; the endpoint must be told the real
 	// port or it advertises :0 as its own address.

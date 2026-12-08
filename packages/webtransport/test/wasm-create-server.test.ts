@@ -10,8 +10,8 @@ import {
 	resetWasmWebModuleLoaderForTests,
 } from "../src/wasm-create-server.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
-import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 import { withTimeout } from "./helpers/harness.js";
+import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 const wasm = wasmAvailable
 	? await loadWasmModule()
@@ -74,6 +74,53 @@ describe("wasm createServer plug-and-play", () => {
 				onSession: () => {},
 			}),
 		).rejects.toThrow(/certPem\/keyPem required|E_TLS/);
+	});
+
+	test("refuses a generated-certificate validityDays or commonName it would clamp or misread", async () => {
+		const relay = new InMemoryRelay();
+		const cases: [Record<string, unknown>, string][] = [
+			[
+				{ validityDays: 365 },
+				"tls.validityDays must be an integer in 1..14, got 365",
+			],
+			[
+				{ validityDays: 0 },
+				"tls.validityDays must be an integer in 1..14, got 0",
+			],
+			[
+				{ validityDays: -5 },
+				"tls.validityDays must be an integer in 1..14, got -5",
+			],
+			[
+				{ validityDays: 1.5 },
+				"tls.validityDays must be an integer in 1..14, got 1.5",
+			],
+			[
+				{ validityDays: "x" },
+				'tls.validityDays must be an integer in 1..14, got "x"',
+			],
+			[{ commonName: 5 }, "tls.commonName must be a non-empty string"],
+			[{ commonName: "" }, "tls.commonName must be a non-empty string"],
+		];
+		for (const [tls, message] of cases) {
+			const error = await createServer({
+				port: 4433,
+				tls: { allowSelfSigned: true, ...tls } as never,
+				wasm: wasmAvailable ? wasm : ({} as never),
+				bind: async () => relay.a,
+				onSession: () => {},
+			}).then(
+				(server) => {
+					void server.close();
+					return null;
+				},
+				(e: { code?: string; message?: string }) => e,
+			);
+			expect(error).toMatchObject({
+				code: "E_INVALID_ARGUMENT",
+				message: `E_INVALID_ARGUMENT: ${message}`,
+			});
+		}
 	});
 
 	test("createIwaServer is an alias of createServer", () => {

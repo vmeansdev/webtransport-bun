@@ -1118,6 +1118,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Wasm `createServer` refuses a `tls.validityDays` that is not an integer in
+  `1..14` and a `tls.commonName` that is not a non-empty string with
+  `E_INVALID_ARGUMENT` (`serveOverUdp` the same for `validityDays` and
+  `commonName`); `365` and `-5` were clamped, `1.5` floored, `"x"` and
+  `commonName: 5` passed through.
+
 - `new WebTransport(url, options)` refuses a non-boolean
   `tls.insecureSkipVerify` with `E_INVALID_ARGUMENT`, as `connect()` does and
   `docs/SPEC.md` promised; `1` was read as `false`. It no longer validates
