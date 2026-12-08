@@ -1122,6 +1122,10 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `/portable` `createServer` refuses `tls.serverName` and a non-empty
+  `tls.caPem` with `E_UNSUPPORTED_ARGUMENT`, as the root and wasm servers do,
+  instead of `E_INVALID_ARGUMENT: unknown option`.
+
 - `createServer()` with no options, or with options but no `tls`, throws
   `E_INVALID_ARGUMENT: options must be an object` / `tls must be an object` on
   the root, wasm and `/portable` entry points, as `null` already did, instead

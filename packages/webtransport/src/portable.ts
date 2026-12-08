@@ -17,6 +17,7 @@ import {
 	assertRequiredContainer,
 	optionKeys,
 } from "./options.js";
+import { assertNoServerCaPem, assertNoServerName } from "./server-tls-args.js";
 import type { UdpTransport } from "./wasm-relay.js";
 import type {
 	WasmWebTransportOptions,
@@ -292,7 +293,15 @@ export async function createServer(
 	assertRequiredContainer(opts);
 	assertRequiredContainer(opts.tls, "tls");
 	assertKnownKeys(opts, PORTABLE_OPTION_KEYS);
-	assertKnownKeys(opts.tls, PORTABLE_TLS_KEYS, "tls");
+	// Neither is a portable option, but both get the code the root and wasm
+	// servers refuse them with rather than "unknown option".
+	assertNoServerName(opts.tls, "tls.");
+	assertNoServerCaPem(opts.tls, "tls.");
+	assertKnownKeys(
+		opts.tls,
+		[...PORTABLE_TLS_KEYS, "caPem", "serverName"],
+		"tls",
+	);
 	assertKnownKeys(opts.limits, PORTABLE_LIMITS_KEYS, "limits");
 	assertKnownKeys(opts.wasmOptions, WASM_FACADE_OPTION_KEYS, "wasmOptions");
 	assertBooleanOption(opts.tls?.allowSelfSigned, "tls.allowSelfSigned");

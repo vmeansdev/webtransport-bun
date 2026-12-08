@@ -2,8 +2,8 @@
  * `tls.serverName` is the client's SNI override and nothing on a server: the
  * root `createServer` and the server's `updateTls()` refuse it with
  * `E_UNSUPPORTED_ARGUMENT`, as they refuse `tls.caPem`, instead of accepting a
- * field that has never had an effect. `/portable` and the `/wasm` server never
- * declared it, so it is an unknown key there.
+ * field that has never had an effect. The `/wasm` server and `/portable` refuse
+ * both the same way, though neither declares them.
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
@@ -11,7 +11,6 @@ import type { WasmModule } from "../src/backend-wasm.js";
 import {
 	connect,
 	createServer,
-	E_INVALID_ARGUMENT,
 	E_UNSUPPORTED_ARGUMENT,
 	type LogEvent,
 	type ServerOptions,
@@ -102,7 +101,7 @@ describe("server tls.serverName", () => {
 		}
 	});
 
-	test("/portable never declared it: an unknown key; the /wasm server refuses it as native does", async () => {
+	test("/portable and the /wasm server refuse it, and tls.caPem, as native does", async () => {
 		const relay = new InMemoryRelay();
 		for (const backend of ["native", "wasm"] as const) {
 			const error = await caught(() =>
@@ -115,9 +114,21 @@ describe("server tls.serverName", () => {
 					}),
 				),
 			);
-			expect(error.code).toBe(E_INVALID_ARGUMENT);
-			expect(error.message).toBe(
-				'E_INVALID_ARGUMENT: unknown option "tls.serverName"',
+			expect(error.code).toBe(E_UNSUPPORTED_ARGUMENT);
+			expect(error.message).toBe(MESSAGE);
+			const caPem = await caught(() =>
+				createPortableServer(
+					loose({
+						backend,
+						port: 0,
+						tls: { ...tls, caPem: cert.certPem },
+						onSession: () => {},
+					}),
+				),
+			);
+			expect(caPem.code).toBe(E_UNSUPPORTED_ARGUMENT);
+			expect(caPem.message).toBe(
+				"E_UNSUPPORTED_ARGUMENT: server tls.caPem is not supported yet",
 			);
 		}
 		const error = await caught(() =>
