@@ -7,6 +7,7 @@ export type ByteController = {
 	enqueue(chunk: Uint8Array): void;
 	close(): void;
 	error(err: unknown): void;
+	readonly desiredSize: number | null;
 	readonly byobRequest?: { respond(bytesWritten: number): void } | null;
 };
 
@@ -18,4 +19,15 @@ export type ByteController = {
 export function closeByteStream(controller: ByteController): void {
 	controller.close();
 	controller.byobRequest?.respond(0);
+}
+
+/**
+ * After `enqueue`, whether another read may still be waiting. With
+ * `highWaterMark: 0` a chunk a waiting read took leaves the queue empty
+ * (`desiredSize` 0); a chunk nobody waited for sits in it (negative). Bun pulls
+ * a byte stream once for several waiting reads and does not pull again after
+ * serving one, so a source must keep serving while this holds.
+ */
+export function readMayBeWaiting(controller: ByteController): boolean {
+	return (controller.desiredSize ?? -1) >= 0;
 }

@@ -1,4 +1,5 @@
 import type { WasmPayloadReservation, WasmSession } from "../backend.js";
+import { type ByteController, readMayBeWaiting } from "../byte-stream.js";
 import type { SendPolicy } from "../send-scheduler.js";
 import type { W3CDatagramsReadableType } from "../w3c-client-options.js";
 import type { WasmWebTransport } from "../wasm-webtransport.js";
@@ -52,6 +53,7 @@ export function createDatagramReadable(
 		for (const item of pendingDatagrams) item.reservation?.release();
 		pendingDatagrams.length = 0;
 		queuedBytes = 0;
+		releaseQueued();
 	};
 
 	const dropOldest = () => {
@@ -62,15 +64,25 @@ export function createDatagramReadable(
 		recordFacadeDatagramDrop(session);
 	};
 
-	const deliverDatagram = () => {
-		if (!datagramPullPending || pendingDatagrams.length === 0) return;
-		const item = pendingDatagrams.shift();
-		if (!item || !datagramsController) return;
-		queuedBytes -= item.data.byteLength;
-		datagramPullPending = false;
+	// The reservation of a datagram that landed in the readable's queue
+	// because no read was waiting (see `serveDatagram`); kept until the next
+	// pull, which comes once the queue is drained.
+	const queued: WasmPayloadReservation[] = [];
+	const releaseQueued = () => {
+		for (const reservation of queued) reservation.release();
+		queued.length = 0;
+	};
+	let delivering = false;
+
+	const serveDatagram = (
+		controller:
+			| ReadableStreamDefaultController<Uint8Array>
+			| ReadableByteStreamController,
+		item: (typeof pendingDatagrams)[number],
+	) => {
+		let held = false;
 		try {
-			const byteController =
-				datagramsController as ReadableByteStreamController;
+			const byteController = controller as ReadableByteStreamController;
 			if (
 				readableType === "bytes" &&
 				byteController.byobRequest &&
@@ -78,18 +90,46 @@ export function createDatagramReadable(
 			) {
 				const view = byteController.byobRequest.view as Uint8Array;
 				if (view.byteLength < item.data.length) {
-					item.reservation?.release();
 					throw new RangeError("BYOB buffer smaller than datagram size");
 				}
 				view.set(item.data.subarray(0, item.data.length));
 				byteController.byobRequest.respond(item.data.length);
-				return;
+			} else {
+				controller.enqueue(
+					item.data as Uint8Array<ArrayBuffer> & ArrayBufferView<ArrayBuffer>,
+				);
 			}
-			datagramsController.enqueue(
-				item.data as Uint8Array<ArrayBuffer> & ArrayBufferView<ArrayBuffer>,
-			);
+			// Bun pulls a byte stream once for several waiting reads: keep
+			// serving while one may wait. A default stream is pulled per read.
+			if (readableType === "bytes") {
+				datagramPullPending = readMayBeWaiting(
+					controller as unknown as ByteController,
+				);
+				held = !datagramPullPending && item.reservation !== undefined;
+				if (held) queued.push(item.reservation as WasmPayloadReservation);
+			}
 		} finally {
-			item.reservation?.release();
+			if (!held) item.reservation?.release();
+		}
+	};
+
+	const deliverDatagram = () => {
+		// Node pulls again from inside enqueue; that pull only sets the flag
+		// and this loop serves it.
+		if (delivering) return;
+		delivering = true;
+		try {
+			while (datagramPullPending && pendingDatagrams.length > 0) {
+				const controller = datagramsController;
+				if (!controller) return;
+				const item =
+					pendingDatagrams.shift() as (typeof pendingDatagrams)[number];
+				queuedBytes -= item.data.byteLength;
+				datagramPullPending = false;
+				serveDatagram(controller, item);
+			}
+		} finally {
+			delivering = false;
 		}
 	};
 
@@ -138,6 +178,7 @@ export function createDatagramReadable(
 	) => {
 		datagramsController = controller;
 		datagramPullPending = true;
+		releaseQueued();
 		deliverDatagram();
 	};
 

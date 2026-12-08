@@ -1,6 +1,10 @@
 import type { WasmPayloadReservation, WasmStream } from "../backend.js";
 import { toUint8Array } from "../buffer-source.js";
-import { type ByteController, closeByteStream } from "../byte-stream.js";
+import {
+	type ByteController,
+	closeByteStream,
+	readMayBeWaiting,
+} from "../byte-stream.js";
 import {
 	E_SESSION_CLOSED,
 	E_STREAM_RESET,
@@ -35,7 +39,14 @@ export function streamReadable(
 	live?: Set<() => void>,
 ): ReadableStream<Uint8Array> {
 	let cancelled = false;
-	let pullPending = false;
+	// A read may be waiting. pull() sets it; Bun pulls a byte stream once for
+	// several waiting reads and never again after serving one (the spec pulls
+	// again), so after each enqueue `deliver` decides it from the queue: a
+	// chunk a waiting read took leaves the queue empty, one nobody waited for
+	// sits in it. The chunk that lands there keeps its reservation until the
+	// next pull, which comes only once the queue is drained.
+	let wanted = false;
+	let delivering = false;
 	let finPending = false;
 	let didPull = false;
 	let sinkTaken = false;
@@ -44,11 +55,17 @@ export function streamReadable(
 		fin: boolean;
 		reservation?: WasmPayloadReservation;
 	}> = [];
+	const queued: WasmPayloadReservation[] = [];
 	let controller!: ByteController;
 
+	const releaseQueued = () => {
+		for (const reservation of queued) reservation.release();
+		queued.length = 0;
+	};
 	const releasePending = () => {
 		for (const item of pending) item.reservation?.release();
 		pending.length = 0;
+		releaseQueued();
 	};
 	// Ends the readable when its session ends, even after the transport
 	// finished the stream: bytes and a FIN not yet delivered are discarded
@@ -73,34 +90,49 @@ export function streamReadable(
 	};
 	const close = () => {
 		settle();
+		releaseQueued();
 		closeByteStream(controller);
 	};
+	const serve = (item: (typeof pending)[number]) => {
+		try {
+			if (item.data.length > 0) controller.enqueue(item.data);
+		} catch (error) {
+			item.reservation?.release();
+			throw error;
+		}
+		if (readMayBeWaiting(controller)) {
+			item.reservation?.release();
+		} else {
+			wanted = false;
+			if (item.reservation) queued.push(item.reservation);
+		}
+	};
 	const deliver = () => {
-		if (cancelled) return;
-		if (pending.length === 0) {
+		// Node pulls again from inside enqueue; that pull only sets `wanted`
+		// and this loop serves it.
+		if (cancelled || delivering) return;
+		delivering = true;
+		try {
+			while (wanted && pending.length > 0) {
+				const item = pending.shift() as (typeof pending)[number];
+				serve(item);
+				if (item.fin) {
+					finPending = true;
+					break;
+				}
+			}
+			if (pending.length > 0) return;
 			if (finPending) {
 				finPending = false;
-				pullPending = false;
+				wanted = false;
 				try {
 					close();
 				} catch {}
+			} else if (wanted) {
+				stream.resume();
 			}
-			return;
-		}
-		if (!pullPending) return;
-		const item = pending.shift();
-		if (!item) return;
-		pullPending = false;
-		try {
-			if (item.data.length > 0) controller.enqueue(item.data);
 		} finally {
-			item.reservation?.release();
-		}
-		if (item.fin || (finPending && pending.length === 0)) {
-			finPending = false;
-			close();
-		} else if (pending.length === 0) {
-			stream.resume();
+			delivering = false;
 		}
 	};
 
@@ -157,7 +189,8 @@ export function streamReadable(
 					return;
 				}
 				didPull = true;
-				pullPending = true;
+				wanted = true;
+				releaseQueued();
 				deliver();
 			},
 			cancel(reason: unknown) {

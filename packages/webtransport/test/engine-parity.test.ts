@@ -79,8 +79,10 @@ type ParityCase = {
 	run(engine: Engine): Promise<unknown>;
 	/** Optionally pin the shared answer too, not only equality. */
 	expected?: unknown;
-	/** The engines are known to differ here; names the phase that fixes it. */
+	/** The engines are known to differ here; names the phase that fixes it.
+	 * With `expected` set, `wasmMatchesExpected` still pins the wasm side. */
 	knownDivergence?: string;
+	wasmMatchesExpected?: boolean;
 };
 
 const WAIT_MS = 5000;
@@ -1391,6 +1393,126 @@ async function byobReads(engine: Engine, sender: Side) {
 			return "never refused";
 		})();
 		return { exact, short, across, afterCancel };
+	});
+}
+
+/**
+ * Bun pulls a byte stream once for several waiting reads and pulls again only
+ * if a read arrived while a pull was pending, so a native readable that reads
+ * the addon only from pull serves the second of several concurrent default
+ * reads and parks the rest (BYOB and bytes-datagram readables park the
+ * second). Wasm keeps serving because its chunks are already in JavaScript;
+ * native would have to read one chunk ahead of the reader, which its
+ * backpressure contract rules out (native-readable.ts). Maintainer decision.
+ */
+const NATIVE_CONCURRENT_READS =
+	"native: Bun does not pull a byte stream again for every waiting read";
+
+/**
+ * `count` reads issued at once on a uni stream `reader` accepted, then one
+ * single-byte chunk written per read, each only after the previous read
+ * settled: every read gets its own chunk, in order. Bun pulls a byte stream
+ * once for several waiting reads, so a source that enqueues only from pull
+ * served the first read and parked every later chunk.
+ */
+async function concurrentReads(
+	engine: Engine,
+	reader: Side,
+	mode: "default" | "byob",
+	count: number,
+) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const [from, to] =
+			reader === "server" ? [client, session] : [session, client];
+		const writer = (await from.createUnidirectionalStream()).getWriter();
+		await writer.write(Uint8Array.of(0));
+		const next = await readWithTimeout(
+			(to.incomingUnidirectionalStreams as ReadableStream<unknown>).getReader(),
+			WAIT_MS,
+			"accept",
+		);
+		if (next.done) throw new Error("no incoming stream");
+		const readable = next.value as ReadableStream<Uint8Array>;
+		const read: () => Promise<{ done: boolean; value?: Uint8Array }> =
+			mode === "byob"
+				? (() => {
+						const r = (
+							readable as unknown as {
+								getReader(o: { mode: "byob" }): ByobReader;
+							}
+						).getReader({ mode: "byob" });
+						return () => r.read(new Uint8Array(8));
+					})()
+				: (() => {
+						const r = readable.getReader();
+						return () => r.read();
+					})();
+		const first = await withTimeout(read(), WAIT_MS, "first read");
+		const reads = Array.from({ length: count }, () => read());
+		const results: unknown[] = [Array.from(first.value ?? [])];
+		for (let i = 0; i < count; i++) {
+			await writer.write(Uint8Array.of(i + 1));
+			results.push(
+				await outcome(async () => {
+					const r = await withTimeout(
+						reads[i] as Promise<{ value?: Uint8Array }>,
+						2000,
+						`read ${i + 1}`,
+					);
+					return Array.from(r.value ?? []);
+				}),
+			);
+		}
+		return results;
+	});
+}
+
+/**
+ * `count` reads issued at once on a client's datagram readable of
+ * `datagramsReadableType: "bytes"`, then one datagram sent per read, each
+ * only after the previous read settled: every read gets its own datagram.
+ */
+async function concurrentDatagramReads(
+	engine: Engine,
+	mode: "default" | "byob",
+	count: number,
+) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.wrapSession({ datagramsReadableType: "bytes" });
+		const session = await rig.session();
+		const readable = client.datagrams.readable as ReadableStream<Uint8Array>;
+		const read: () => Promise<{ done: boolean; value?: Uint8Array }> =
+			mode === "byob"
+				? (() => {
+						const r = (
+							readable as unknown as {
+								getReader(o: { mode: "byob" }): ByobReader;
+							}
+						).getReader({ mode: "byob" });
+						return () => r.read(new Uint8Array(8));
+					})()
+				: (() => {
+						const r = readable.getReader();
+						return () => r.read();
+					})();
+		const reads = Array.from({ length: count }, () => read());
+		const results: unknown[] = [];
+		for (let i = 0; i < count; i++) {
+			await session.sendDatagram(Uint8Array.of(i + 1));
+			results.push(
+				await outcome(async () => {
+					const r = await withTimeout(
+						reads[i] as Promise<{ value?: Uint8Array }>,
+						2000,
+						`datagram read ${i + 1}`,
+					);
+					return Array.from(r.value ?? []);
+				}),
+			);
+		}
+		return results;
 	});
 }
 
@@ -3183,6 +3305,37 @@ const cases: ParityCase[] = [
 			run: (engine) => byobReads(engine, sender),
 		}),
 	),
+	...(["default", "byob"] as const).flatMap((mode) =>
+		[2, 5].map(
+			(count): ParityCase => ({
+				name: `${count} concurrent ${mode} reads on a client's bytes datagram readable each get their own datagram, in order`,
+				expected: Array.from({ length: count }, (_, i) => ({ ok: [i + 1] })),
+				knownDivergence: NATIVE_CONCURRENT_READS,
+				wasmMatchesExpected: true,
+				run: (engine) => concurrentDatagramReads(engine, mode, count),
+			}),
+		),
+	),
+	...(["server", "client"] as const).flatMap((reader) =>
+		(["default", "byob"] as const).flatMap((mode) =>
+			[2, 5].map(
+				(count): ParityCase => ({
+					name: `${count} concurrent ${mode} reads on a stream the ${reader} accepted each get their own chunk, in order`,
+					expected: [
+						[0],
+						...Array.from({ length: count }, (_, i) => ({ ok: [i + 1] })),
+					],
+					...(mode === "byob" || count > 2
+						? {
+								knownDivergence: NATIVE_CONCURRENT_READS,
+								wasmMatchesExpected: true,
+							}
+						: {}),
+					run: (engine) => concurrentReads(engine, reader, mode, count),
+				}),
+			),
+		),
+	),
 	...[false, true].map(
 		(strict): ParityCase => ({
 			name: `every facade failure carries its E_* code and, with strictW3CErrors ${strict ? "on" : "off"}, the name SPEC's mapping table gives that code`,
@@ -3505,6 +3658,11 @@ describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 			? (name: string, fn: () => Promise<void>, ms: number) =>
 					test.todo(`${name} [${c.knownDivergence}]`, fn, ms)
 			: test;
+		if (c.knownDivergence && c.wasmMatchesExpected) {
+			test(`${c.name} [wasm alone]`, async () => {
+				expect(await c.run("wasm")).toStrictEqual(c.expected);
+			}, 30_000);
+		}
 		register(
 			c.name,
 			async () => {

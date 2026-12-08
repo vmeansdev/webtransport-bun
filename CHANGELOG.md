@@ -1127,6 +1127,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm stream readable, and a wasm `datagrams.readable` with
+  `datagramsReadableType: "bytes"`, serve every read waiting at once, default
+  and BYOB. Bun pulls a byte stream once for several waiting reads, and the
+  readable enqueued only on a pull, so the second concurrent `read()` waited
+  forever. After serving a read the readable keeps serving while the queue
+  shows a read took the chunk; a chunk nobody waited for waits in the queue
+  and keeps its receive reservation until the next pull. Native has the same
+  Bun limit (it serves two concurrent default reads, one BYOB read) and is
+  listed as a known divergence in `docs/PARITY_MATRIX.md`.
+
 - A raw `WasmStream` op on the half a unidirectional stream does not have no
   longer kills the wasm engine. `stop()` on an outgoing uni stream, and
   `finish()`, `reset()` or `write()` on an incoming one, reached an assertion
