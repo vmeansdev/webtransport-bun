@@ -82,7 +82,7 @@ pub(super) fn spawn_bidi_write_bridge_on(
     rt.spawn(run_write_bridge(send_stream, write_rx, state));
 }
 
-pub fn spawn_uni_send_bridge(
+pub(crate) fn spawn_uni_send_bridge(
     send_stream: wtransport::SendStream,
     guard: Option<StreamGuard>,
     budget: Option<StreamBudget>,
@@ -90,7 +90,7 @@ pub fn spawn_uni_send_bridge(
     spawn_uni_send_bridge_on(&RUNTIME, send_stream, guard, budget)
 }
 
-pub fn spawn_uni_send_bridge_on(
+pub(crate) fn spawn_uni_send_bridge_on(
     rt: &tokio::runtime::Runtime,
     send_stream: wtransport::SendStream,
     guard: Option<StreamGuard>,

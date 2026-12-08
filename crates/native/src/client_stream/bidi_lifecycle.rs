@@ -3,7 +3,6 @@
 use super::*;
 use crate::error::from_reason as wt_from_reason;
 use crate::error::WtResult;
-use crate::read_ownership::ReadOwnershipState;
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo};
 use napi::{Env, JsTypedArray, Result};
 use std::sync::atomic::Ordering;

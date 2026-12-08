@@ -6,7 +6,6 @@ use crate::error::WtResult;
 use crate::stream_fault::StreamFault;
 use napi::Result;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
 impl ClientBidiStreamHandle {

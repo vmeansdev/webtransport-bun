@@ -1,6 +1,5 @@
 //! Stream admission slot guard and abandoned-stream finalizer tracking.
 
-use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::Notify;

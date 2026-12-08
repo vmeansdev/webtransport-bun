@@ -7,7 +7,6 @@ use napi::{Env, JsTypedArray, Result};
 use napi_derive::napi;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex};
 
 pub(crate) struct ActiveSink {
     pub(super) stop: Arc<SinkStop>,

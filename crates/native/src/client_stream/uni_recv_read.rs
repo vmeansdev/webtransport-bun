@@ -6,7 +6,6 @@ use crate::read_ownership::ReadOwnershipState;
 use crate::stream_fault::StreamFault;
 use napi::Result;
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 
 impl ClientUniRecvHandle {
     pub(super) async fn read_deferred_direct(

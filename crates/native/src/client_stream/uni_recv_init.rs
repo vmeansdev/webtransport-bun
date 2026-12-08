@@ -1,7 +1,7 @@
 //! ClientUniRecvHandle constructors, lazy read-bridge startup, and disposal.
 
 use super::*;
-use crate::read_ownership::{ReadOwnership, ReadOwnershipState};
+use crate::read_ownership::ReadOwnership;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,7 +33,8 @@ impl ClientUniRecvHandle {
         }
     }
 
-    pub fn new_with_slot(
+    #[cfg(test)]
+    pub(crate) fn new_with_slot(
         read_rx: mpsc::Receiver<StreamChunk>,
         stop_tx: oneshot::Sender<u32>,
         read_error_slot: Option<ReadErrorSlot>,

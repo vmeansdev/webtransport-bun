@@ -26,7 +26,8 @@ pub struct ClientUniSendHandle {
 }
 
 impl ClientUniSendHandle {
-    pub fn new(write_tx: mpsc::Sender<StreamCmd>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(write_tx: mpsc::Sender<StreamCmd>) -> Self {
         LIVE_UNI_SEND_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self {
             write_tx: Mutex::new(Some(write_tx)),
@@ -39,14 +40,15 @@ impl ClientUniSendHandle {
         }
     }
 
-    pub fn new_with_budget(
+    #[cfg(test)]
+    pub(crate) fn new_with_budget(
         write_tx: mpsc::Sender<StreamCmd>,
         budget: Option<StreamBudget>,
     ) -> Self {
         Self::new_with_budget_and_slot(write_tx, budget, None)
     }
 
-    pub fn new_with_budget_and_slot(
+    pub(crate) fn new_with_budget_and_slot(
         write_tx: mpsc::Sender<StreamCmd>,
         budget: Option<StreamBudget>,
         write_error_slot: Option<WriteErrorSlot>,

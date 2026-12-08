@@ -2,7 +2,6 @@
 
 use super::*;
 use napi::Result;
-use std::sync::Arc;
 
 pub struct StreamChunk {
     data: StreamData,

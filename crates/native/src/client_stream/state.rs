@@ -4,9 +4,9 @@ use super::*;
 use crate::error::from_reason as wt_from_reason;
 use crate::stream_fault::StreamFault;
 use napi::Result;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
+use tokio::sync::{mpsc, oneshot, Notify};
 
 pub(super) struct SendAbort {
     pub(super) code: AtomicU64,
@@ -129,7 +129,7 @@ pub(super) fn admission_deadline(budget: Option<&StreamBudget>) -> Option<tokio:
 
 /// Commands sent from JS to the write bridge task. A reset is not one of them:
 /// it is signalled through [`SendAbort`] so it cannot queue behind stalled data.
-pub enum StreamCmd {
+pub(crate) enum StreamCmd {
     /// Outbound stream data carrying its own byte-budget reservation, so a
     /// buffered write released on teardown cannot leak the budget.
     Data(StreamChunk),

@@ -3,7 +3,7 @@
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tokio::sync::{oneshot, Notify};
+use tokio::sync::oneshot;
 
 #[derive(Clone)]
 pub struct StreamBudget {

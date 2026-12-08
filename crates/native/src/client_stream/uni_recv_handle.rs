@@ -5,7 +5,7 @@ use crate::error::WtResult;
 use crate::read_ownership::ReadOwnership;
 use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSinkStatsSnapshot};
 use napi::bindgen_prelude::Either;
-use napi::{Env, JsTypedArray, Result};
+use napi::{Env, JsTypedArray};
 use napi_derive::napi;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};

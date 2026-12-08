@@ -30,8 +30,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
 pub use bidi_handle::ClientBidiStreamHandle;
-pub use bridges_write::{spawn_uni_send_bridge, spawn_uni_send_bridge_on};
+pub(crate) use bridges_write::{spawn_uni_send_bridge, spawn_uni_send_bridge_on};
 pub use budget::{BudgetDirection, DeferredStreamBudgetConfig, StreamBudget};
+#[cfg(test)]
 pub(crate) use chunk::STREAM_BATCH_MAX_BYTES;
 pub use chunk::{CoalescedChunks, StreamChunk};
 pub(crate) use discard::{
@@ -40,7 +41,8 @@ pub(crate) use discard::{
 pub use guard::StreamGuard;
 pub use sink_ref::sink_buffer_refs_live_for_tests;
 pub(crate) use sink_ref::ActiveSink;
-pub use state::{StreamCmd, WriteState};
+pub(crate) use state::StreamCmd;
+pub use state::WriteState;
 pub use uni_recv_handle::ClientUniRecvHandle;
 pub use uni_send_handle::ClientUniSendHandle;
 
@@ -68,9 +70,9 @@ use state::{
 };
 
 #[cfg(test)]
-use discard::{should_abort_undelivered_send, DEFERRED_READ_BRIDGES};
+use discard::should_abort_undelivered_send;
 #[cfg(test)]
-use state::{remaining_until, SendAbort};
+use state::SendAbort;
 
 /// Which tokio runtime a handle's lazily-created bridges spawn on.
 #[derive(Clone, Copy)]

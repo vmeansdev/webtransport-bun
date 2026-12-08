@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
 
 impl ClientBidiStreamHandle {
-    pub fn new(
+    #[cfg(test)]
+    pub(crate) fn new(
         read_rx: mpsc::Receiver<StreamChunk>,
         write_tx: mpsc::Sender<StreamCmd>,
         stop_tx: oneshot::Sender<u32>,
@@ -39,7 +40,8 @@ impl ClientBidiStreamHandle {
         }
     }
 
-    pub fn new_with_budget(
+    #[cfg(test)]
+    pub(crate) fn new_with_budget(
         read_rx: mpsc::Receiver<StreamChunk>,
         write_tx: mpsc::Sender<StreamCmd>,
         stop_tx: oneshot::Sender<u32>,
@@ -48,7 +50,8 @@ impl ClientBidiStreamHandle {
         Self::new_with_budget_and_slot(read_rx, write_tx, stop_tx, budget, None, None)
     }
 
-    pub fn new_with_budget_and_slot(
+    #[cfg(test)]
+    pub(crate) fn new_with_budget_and_slot(
         read_rx: mpsc::Receiver<StreamChunk>,
         write_tx: mpsc::Sender<StreamCmd>,
         stop_tx: oneshot::Sender<u32>,
