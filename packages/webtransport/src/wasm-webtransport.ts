@@ -652,7 +652,7 @@ export class WasmWebTransport {
 
 	constructor(
 		private readonly session: WasmSession,
-		options: WasmWebTransportOptions = {},
+		options?: WasmWebTransportOptions,
 		/**
 		 * @internal Set by `WasmServerSession`: a server session's incoming
 		 * readables end cleanly on every session end, idle timeout included, as
@@ -662,9 +662,10 @@ export class WasmWebTransport {
 	) {
 		validateW3CWrapOptions(options);
 		this.#congestionControl = session.congestionControl ?? "default";
-		this.#strictW3CErrors = options.strictW3CErrors === true;
+		// `?.`, not a default parameter: `null` means no options, as on native.
+		this.#strictW3CErrors = options?.strictW3CErrors === true;
 		const datagramsReadableType: W3CDatagramsReadableType =
-			options.datagramsReadableType ?? "default";
+			options?.datagramsReadableType ?? "default";
 
 		this.ready = session.ready;
 		this.draining = new Promise<undefined>((resolve) => {

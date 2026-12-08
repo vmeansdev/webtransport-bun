@@ -55,6 +55,8 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 			try {
 				const cases: unknown[] = [
 					undefined,
+					// As `new WebTransport(session, null)` on native: no options.
+					null,
 					{},
 					{ strictW3CErrors: true, datagramsReadableType: "bytes" },
 					{ datagramsReadableType: "stream" },

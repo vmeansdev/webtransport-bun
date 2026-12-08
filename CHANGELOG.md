@@ -1121,6 +1121,10 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `new WasmWebTransport(session, null)` builds a facade with no options, as
+  `new WebTransport(session, null)` does on native; it threw a raw
+  `TypeError`.
+
 - The server TLS methods check their arguments the same way on both engines.
   A wrong type (`updateTls(undefined)`, `updateCert({ certPem: 5 })`,
   `replaceSniCerts("x")`, `removeSniCert(5)`, an SNI entry with a numeric
