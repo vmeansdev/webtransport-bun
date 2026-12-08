@@ -792,3 +792,67 @@ fn session_close_under_backpressure_delivers_code_and_reason() {
     assert_eq!(closed, Some((77, "going away".to_string())));
     assert!(!has_pending_out(&server));
 }
+
+/// §3.2: a primary session closed while its CONNECT still awaits the 2xx has
+/// no capsule to write. The client aborts the CONNECT stream with the close
+/// code, reports the session closed at once, and the server never
+/// establishes it.
+#[test]
+fn closing_a_primary_session_before_its_connect_is_answered_aborts_the_connect() {
+    let (mut server, mut client, cid) = endpoints();
+    let h = client.id_to_handle[&cid];
+    let mut connect_sent = false;
+    for _ in 0..200 {
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        let s = &client.sessions[&h];
+        assert!(
+            !s.established,
+            "the CONNECT must be caught before its answer"
+        );
+        if s.connect_stream.is_some() {
+            connect_sent = true;
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert!(connect_sent, "the client never sent its CONNECT");
+    while client.poll_event().is_some() {}
+
+    assert!(client.close_wt_session(cid, 0, 9, b"never mind"));
+    let s = &client.sessions[&h];
+    assert!(s.connect_closed);
+    assert!(!s
+        .connect_stop_after_fin_ack
+        .contains(&s.connect_stream.unwrap()));
+    assert!(matches!(
+        client.poll_event(),
+        Some(WtEvent::SessionClosed {
+            session_id: 0,
+            code: 9,
+            ..
+        })
+    ));
+    // Closed once: a second close finds no session to close.
+    assert!(!client.close_wt_session(cid, 0, 9, b""));
+
+    let mut server_established = false;
+    for _ in 0..200 {
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            server_established |= matches!(ev, WtEvent::SessionEstablished { .. });
+        }
+        if !a && !b {
+            break;
+        }
+    }
+    assert!(
+        !server_established,
+        "an aborted CONNECT must not establish a session on the server"
+    );
+}

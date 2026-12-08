@@ -126,13 +126,11 @@ pub struct WtEndpoint {
     pub(super) next_stream: u32,
     pub(super) events: VecDeque<WtEvent>,
     pub(super) event_reservations: VecDeque<Option<Reservation>>,
-    /// The server's QUIC config, kept so its transport can be rebuilt when
-    /// `wt_max_sessions` changes.
-    pub(super) server_config: Option<ServerConfig>,
-    pub(super) client_config: Option<ClientConfig>,
-    /// What the QUIC transport is built from; `None` when it is not ours to
-    /// rebuild (the shared accept-any 0-RTT client config).
-    transport_settings: Option<TransportSettings>,
+    /// The QUIC config new connections are built from, kept so its transport
+    /// can be rebuilt when `wt_max_sessions` changes.
+    pub(super) quic_config: QuicConfig,
+    /// What the QUIC transport is built from.
+    transport_settings: TransportSettings,
     pub(super) endpoint_tx: Vec<(Vec<u8>, SocketAddr)>,
     /// Scratch for quinn's stateless responses (retry / version negotiation).
     /// Reused across `recv` calls; cleared on entry, never read before use.
@@ -171,6 +169,13 @@ pub struct WtEndpoint {
     pub(super) tls_resolver: Option<crate::server_tls::LiveServerCertResolver>,
 }
 
+/// A server endpoint's QUIC config or a client endpoint's: an endpoint is
+/// exactly one of the two.
+pub(super) enum QuicConfig {
+    Server(ServerConfig),
+    Client(ClientConfig),
+}
+
 impl WtEndpoint {
     pub(super) fn datagram_event_charge(data: &[u8]) -> usize {
         data.len().max(1)
@@ -197,16 +202,16 @@ impl WtEndpoint {
     /// completes so the control preamble advertises the intended value.
     pub fn set_wt_max_sessions(&mut self, max_sessions: u64) {
         self.wt_max_sessions = clamp_wt_max_sessions(max_sessions);
-        let Some(settings) = &self.transport_settings else {
-            return;
-        };
-        let transport = settings.build(self.wt_max_sessions);
-        if let Some(server_config) = &mut self.server_config {
-            server_config.transport = transport;
-            self.inner
-                .set_server_config(Some(Arc::new(server_config.clone())));
-        } else if let Some(client_config) = &mut self.client_config {
-            client_config.transport_config(transport);
+        let transport = self.transport_settings.build(self.wt_max_sessions);
+        match &mut self.quic_config {
+            QuicConfig::Server(server_config) => {
+                server_config.transport = transport;
+                self.inner
+                    .set_server_config(Some(Arc::new(server_config.clone())));
+            }
+            QuicConfig::Client(client_config) => {
+                client_config.transport_config(transport);
+            }
         }
     }
 

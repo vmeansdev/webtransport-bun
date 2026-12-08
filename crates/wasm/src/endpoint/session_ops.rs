@@ -2,9 +2,23 @@
 
 use super::*;
 
+/// The HTTP/3 session state of the connection `conn_id` names, with its
+/// handle. A registered id always has its session: `connect` and `ingress`
+/// register the id and insert the session together, and `cleanup_connection`
+/// removes both. It borrows only these two maps, so the caller can still reach
+/// the connection.
+fn session_of<'a>(
+    ids: &HashMap<u32, ConnectionHandle>,
+    sessions: &'a mut HashMap<ConnectionHandle, Session>,
+    conn_id: u32,
+) -> Option<(ConnectionHandle, &'a mut Session)> {
+    let h = *ids.get(&conn_id)?;
+    sessions.get_mut(&h).map(|s| (h, s))
+}
+
 impl WtEndpoint {
     pub fn open_wt_session(&mut self, conn_id: u32) -> i64 {
-        let Some(&h) = self.id_to_handle.get(&conn_id) else {
+        let Some((h, session)) = session_of(&self.id_to_handle, &mut self.sessions, conn_id) else {
             self.set_last_error("E_SESSION_CLOSED: unknown connection");
             return -1;
         };
@@ -12,10 +26,6 @@ impl WtEndpoint {
             self.set_last_error("E_UNSUPPORTED_ARGUMENT: open_wt_session is client-only");
             return -1;
         }
-        let Some(session) = self.sessions.get(&h) else {
-            self.set_last_error("E_SESSION_CLOSED: session missing");
-            return -1;
-        };
         if !session.established {
             self.set_last_error("E_SESSION_CLOSED: primary session not established");
             return -1;
@@ -29,7 +39,6 @@ impl WtEndpoint {
             self.set_last_error("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded");
             return -1;
         }
-        let authority = session.authority.clone();
         let now = Instant::now();
         let Some(conn) = self.conns.get_mut(&h) else {
             self.set_last_error("E_SESSION_CLOSED: connection missing");
@@ -39,29 +48,27 @@ impl WtEndpoint {
             self.set_last_error("E_LIMIT_EXCEEDED: stream capacity unavailable");
             return -1;
         };
-        let encoded = match self.sessions.get_mut(&h).and_then(|s| {
-            h3::encode_connect_request_with(&mut s.qpack_encoder, &authority, "/").ok()
-        }) {
-            Some(encoded) => encoded,
-            None => h3::EncodedHeaders {
-                headers_frame: h3::encode_connect_request(&authority, "/"),
+        let encoded = match h3::encode_connect_request_with(
+            &mut session.qpack_encoder,
+            &session.authority,
+            "/",
+        ) {
+            Ok(encoded) => encoded,
+            Err(_) => h3::EncodedHeaders {
+                headers_frame: h3::encode_connect_request(&session.authority, "/"),
                 encoder_stream: Vec::new(),
                 ric: 0,
             },
         };
+        session.connect_deadline = None;
+        session.pending_client_connects.insert(
+            bidi,
+            PendingClientConnect {
+                rx: Vec::new(),
+                deadline: Some(now + std::time::Duration::from_millis(self.handshake_timeout_ms)),
+            },
+        );
         self.write_encoded_headers(h, bidi, encoded);
-        if let Some(s) = self.sessions.get_mut(&h) {
-            s.connect_deadline = None;
-            s.pending_client_connects.insert(
-                bidi,
-                PendingClientConnect {
-                    rx: Vec::new(),
-                    deadline: Some(
-                        now + std::time::Duration::from_millis(self.handshake_timeout_ms),
-                    ),
-                },
-            );
-        }
         i64::try_from(u64::from(bidi)).unwrap_or(-1)
     }
 
@@ -78,12 +85,8 @@ impl WtEndpoint {
         code: u32,
         reason: &[u8],
     ) -> bool {
-        let Some(&h) = self.id_to_handle.get(&conn_id) else {
+        let Some((h, session)) = session_of(&self.id_to_handle, &mut self.sessions, conn_id) else {
             self.set_last_error("E_SESSION_CLOSED: unknown connection");
-            return false;
-        };
-        let Some(session) = self.sessions.get(&h) else {
-            self.set_last_error("E_SESSION_CLOSED: session missing");
             return false;
         };
         let Some(sid) = session.resolve_closable_session(session_id) else {
@@ -98,40 +101,34 @@ impl WtEndpoint {
         } else {
             session.extra_sessions.contains(&sid)
         };
-        if let Some(s) = self.sessions.get_mut(&h) {
-            // Nothing may be written on the CONNECT stream after the close capsule.
-            s.flow.remove(&sid);
-            s.recv_flow.remove(&sid);
+        // Nothing may be written on the CONNECT stream after the close capsule.
+        session.flow.remove(&sid);
+        session.recv_flow.remove(&sid);
+        if is_primary {
+            session.connect_closed = true;
+        } else {
+            session.extra_sessions.remove(&sid);
         }
+        session.pending_client_connects.remove(&sid);
+        session.capsules.remove(&sid);
+        session.extra_rx.remove(&sid);
+        session.datagrams_dropped.remove(&u64::from(sid));
         if established {
+            // Leave the STOP_SENDING for when the peer has acknowledged the
+            // capsule and FIN (see `connect_stop_after_fin_ack`).
+            session.connect_stop_after_fin_ack.insert(sid);
             let frame = crate::capsule::close_data_frame(code, reason);
             self.write_protocol(h, sid, &frame, true);
-            // Forget the stream now so it stops counting toward admission, but
-            // leave the STOP_SENDING for when the peer has acknowledged the
-            // capsule and FIN (see `connect_stop_after_fin_ack`).
-            self.retire_in_stream(h, sid);
-            if let Some(s) = self.sessions.get_mut(&h) {
-                s.connect_stop_after_fin_ack.insert(sid);
+        } else {
+            // An aborted CONNECT has nothing left to send.
+            session.pending_out.remove(&sid);
+            if let Some(conn) = self.conns.get_mut(&h) {
+                let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
+                let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
             }
-        } else if let Some(conn) = self.conns.get_mut(&h) {
-            let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
-            let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
-            if let Some(s) = self.sessions.get_mut(&h) {
-                s.pending_out.remove(&sid);
-            }
-            self.retire_in_stream(h, sid);
         }
-        if let Some(s) = self.sessions.get_mut(&h) {
-            if is_primary {
-                s.connect_closed = true;
-            } else {
-                s.extra_sessions.remove(&sid);
-            }
-            s.pending_client_connects.remove(&sid);
-            s.capsules.remove(&sid);
-            s.extra_rx.remove(&sid);
-            s.datagrams_dropped.remove(&u64::from(sid));
-        }
+        // Forget the CONNECT stream so it stops counting toward admission.
+        self.retire_in_stream(h, sid);
         self.reset_session_streams(h, session_id);
         self.push_session_closed(conn_id, session_id, code, String::new(), String::new());
         self.refresh_idle_deadline(h);
@@ -143,12 +140,8 @@ impl WtEndpoint {
     /// session stays open until it is actually closed. Only meaningful on an
     /// established session (§3.2).
     pub fn drain_wt_session(&mut self, conn_id: u32, session_id: u64) -> bool {
-        let Some(&h) = self.id_to_handle.get(&conn_id) else {
+        let Some((h, session)) = session_of(&self.id_to_handle, &mut self.sessions, conn_id) else {
             self.set_last_error("E_SESSION_CLOSED: unknown connection");
-            return false;
-        };
-        let Some(session) = self.sessions.get(&h) else {
-            self.set_last_error("E_SESSION_CLOSED: session missing");
             return false;
         };
         let Some(sid) = session.resolve_closable_session(session_id) else {

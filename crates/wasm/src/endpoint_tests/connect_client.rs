@@ -638,7 +638,7 @@ fn open_wt_session_stream_capacity_unavailable_arm() {
     // the client runs out of QUIC credit first; open_wt_session must then fail
     // on streams().open(Dir::Bi) == None.
     let (_server, mut client, cid) = establish_pair_with(8, |server, _| {
-        server.transport_settings.as_mut().unwrap().streams_bidi = 0;
+        server.transport_settings.streams_bidi = 0;
         server.set_wt_max_sessions(8);
     });
     let mut opened = 0usize;

@@ -3,21 +3,26 @@
 use super::*;
 
 impl WtEndpoint {
+    /// The live connection `conn_id` names. A registered id always has its
+    /// connection: `register` and the insert into `conns` happen together, and
+    /// `cleanup_connection` removes both.
+    fn live_conn(&self, conn_id: u32) -> Option<(ConnectionHandle, &Connection)> {
+        let handle = *self.id_to_handle.get(&conn_id)?;
+        self.conns.get(&handle).map(|conn| (handle, conn))
+    }
+
     /// Quinn connection counters for W3C `getStats()` (JSON), with the
     /// inbound datagrams the endpoint dropped for `session_id`. quinn-proto
     /// counts no lost or expired datagrams, so those members are absent.
     pub fn connection_stats_json(&self, conn_id: u32, session_id: u64) -> String {
-        let Some(handle) = self.id_to_handle.get(&conn_id) else {
+        let Some((handle, conn)) = self.live_conn(conn_id) else {
             return serde_json::json!({ "error": "E_SESSION_CLOSED: unknown connection" })
                 .to_string();
-        };
-        let Some(conn) = self.conns.get(handle) else {
-            return serde_json::json!({ "error": "E_SESSION_CLOSED: connection gone" }).to_string();
         };
         let stats = conn.stats();
         let dropped_incoming = self
             .sessions
-            .get(handle)
+            .get(&handle)
             .and_then(|s| s.datagrams_dropped.get(&session_id))
             .copied()
             .unwrap_or(0);
@@ -34,12 +39,9 @@ impl WtEndpoint {
 
     /// Remote address of a live connection for the session `peer` accessor (JSON).
     pub fn connection_peer_json(&self, conn_id: u32) -> String {
-        let Some(handle) = self.id_to_handle.get(&conn_id) else {
+        let Some((_, conn)) = self.live_conn(conn_id) else {
             return serde_json::json!({ "error": "E_SESSION_CLOSED: unknown connection" })
                 .to_string();
-        };
-        let Some(conn) = self.conns.get(handle) else {
-            return serde_json::json!({ "error": "E_SESSION_CLOSED: connection gone" }).to_string();
         };
         let addr = conn.remote_address();
         serde_json::json!({
@@ -84,18 +86,13 @@ impl WtEndpoint {
     /// Client: whether the connection currently has 0-RTT keys (ticket present).
     /// Does not imply the peer accepted early data.
     pub fn conn_has_0rtt(&self, conn_id: u32) -> bool {
-        self.id_to_handle
-            .get(&conn_id)
-            .and_then(|h| self.conns.get(h))
-            .is_some_and(|c| c.has_0rtt())
+        self.live_conn(conn_id).is_some_and(|(_, c)| c.has_0rtt())
     }
 
     /// Client: whether the peer accepted 0-RTT data for this connection.
     pub fn conn_accepted_0rtt(&self, conn_id: u32) -> bool {
-        self.id_to_handle
-            .get(&conn_id)
-            .and_then(|h| self.conns.get(h))
-            .is_some_and(|c| c.accepted_0rtt())
+        self.live_conn(conn_id)
+            .is_some_and(|(_, c)| c.accepted_0rtt())
     }
 
     pub fn governor_snapshot_json(&self) -> String {

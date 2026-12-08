@@ -45,7 +45,7 @@ impl WtEndpoint {
         } else {
             None
         };
-        let (inner, server_config, client_config, transport_settings) = if is_server {
+        let (inner, quic_config) = if is_server {
             let mut cfg =
                 server_cfg.ok_or_else(|| "E_INTERNAL: server config required".to_string())?;
             let store = ticket_store
@@ -62,9 +62,7 @@ impl WtEndpoint {
             server_config.transport = transport;
             (
                 Endpoint::new(ep_cfg, Some(Arc::new(server_config.clone())), true, None),
-                Some(server_config),
-                None,
-                Some(transport_settings),
+                QuicConfig::Server(server_config),
             )
         } else {
             let crypto = Self::client_quic_crypto(
@@ -77,9 +75,7 @@ impl WtEndpoint {
             client_config.transport_config(transport);
             (
                 Endpoint::new(ep_cfg, None, true, None),
-                None,
-                Some(client_config),
-                Some(transport_settings),
+                QuicConfig::Client(client_config),
             )
         };
         Ok(Self {
@@ -106,8 +102,7 @@ impl WtEndpoint {
             next_stream: 1,
             events: VecDeque::new(),
             event_reservations: VecDeque::new(),
-            server_config,
-            client_config,
+            quic_config,
             transport_settings,
             endpoint_tx: Vec::new(),
             stateless_resp: Vec::new(),
@@ -164,10 +159,11 @@ impl WtEndpoint {
     /// or -1 if this is a server endpoint or quinn rejects the connect params
     /// (never panics — a wasm panic would poison the whole registry).
     pub fn connect(&mut self, authority: &str) -> i64 {
-        let Some(cfg) = self.client_config.clone() else {
+        let QuicConfig::Client(cfg) = &self.quic_config else {
             self.set_last_error("E_INTERNAL: client config unavailable");
             return -1;
         };
+        let cfg = cfg.clone();
         let now = Instant::now();
         let (handshake, session_reservation) = match self.admit_new_connection() {
             Ok(pair) => pair,
