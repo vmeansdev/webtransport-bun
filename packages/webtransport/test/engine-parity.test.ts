@@ -1565,11 +1565,19 @@ async function concurrentReads(
 								getReader(o: { mode: "byob" }): ByobReader;
 							}
 						).getReader({ mode: "byob" });
-						return () => r.read(new Uint8Array(8));
+						return () =>
+							readWithTimeout(
+								r as unknown as Parameters<
+									typeof readWithTimeout<Uint8Array, [Uint8Array]>
+								>[0],
+								WAIT_MS,
+								"byob read",
+								new Uint8Array(8),
+							);
 					})()
 				: (() => {
 						const r = readable.getReader();
-						return () => r.read();
+						return () => readWithTimeout(r, WAIT_MS, "read");
 					})();
 		const first = await withTimeout(read(), WAIT_MS, "first read");
 		const reads = Array.from({ length: count }, () => read());
@@ -1613,11 +1621,19 @@ async function concurrentDatagramReads(
 								getReader(o: { mode: "byob" }): ByobReader;
 							}
 						).getReader({ mode: "byob" });
-						return () => r.read(new Uint8Array(8));
+						return () =>
+							readWithTimeout(
+								r as unknown as Parameters<
+									typeof readWithTimeout<Uint8Array, [Uint8Array]>
+								>[0],
+								WAIT_MS,
+								"byob read",
+								new Uint8Array(8),
+							);
 					})()
 				: (() => {
 						const r = readable.getReader();
-						return () => r.read();
+						return () => readWithTimeout(r, WAIT_MS, "read");
 					})();
 		const reads = Array.from({ length: count }, () => read());
 		const results: unknown[] = [];
