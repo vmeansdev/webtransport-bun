@@ -1,10 +1,10 @@
+import type { WebTransportError } from "../errors.js";
 import {
 	DATAGRAM_MIRROR_MAX,
 	type DatagramMirrorFailure,
-	MIRROR_FAILURE_CODES,
+	mirrorError,
 	NO_FAILURES,
-} from "../datagram-mirror.js";
-import { E_INTERNAL, WebTransportError } from "../errors.js";
+} from "./datagram-mirror-core.js";
 
 /** What native returns from the paced call: refusals only, as parallel arrays. */
 export type NativeDatagramMirrorAdmission = {
@@ -66,21 +66,6 @@ export type MirrorReport = {
 };
 
 const NO_REPORTS: readonly MirrorReport[] = Object.freeze([]);
-
-/** Shared decode for both envelopes: one native code, one error identity. */
-export function mirrorError(
-	code: number,
-	target: string,
-	what: string,
-): WebTransportError {
-	const decoded = MIRROR_FAILURE_CODES[code];
-	return new WebTransportError(
-		decoded ?? E_INTERNAL,
-		decoded
-			? `${decoded}: ${what} ${target} failed`
-			: `E_INTERNAL: unknown mirror failure code ${code}`,
-	);
-}
 
 /** Turn native's parallel refusal arrays into the admission envelope. */
 export function decodeMirrorAdmission(

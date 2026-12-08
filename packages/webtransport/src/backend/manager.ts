@@ -27,6 +27,11 @@ import {
 import { PENDING_SESSION_ID } from "./reservations.js";
 import type { WasmSession } from "./session.js";
 
+/**
+ * Owns one wasm endpoint and routes its events to per-connection sessions and
+ * per-handle streams. Used for both the client (single session) and server
+ * (one session per accepted connection) facades.
+ */
 export class WasmTransportManager extends WasmTransportManagerBase {
 	private constructor(
 		isServer: boolean,

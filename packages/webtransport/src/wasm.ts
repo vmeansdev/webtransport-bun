@@ -20,6 +20,8 @@
 // The cross-backend subset that is contract-tested on native *and* wasm is
 // `/portable`, not this module. See docs/WASM_1.0_PLAN.md.
 
+import type { WasmModule } from "./backend-wasm.js";
+
 export {
 	type BackendKind,
 	connectWasm,
@@ -81,8 +83,6 @@ export {
 	type WasmWebTransportOptions,
 	WasmWebTransportSendGroup,
 } from "./wasm-webtransport.js";
-
-import type { WasmModule } from "./backend-wasm.js";
 
 /**
  * Load the prebuilt Node/Bun wasm-bindgen module shipped with the npm package

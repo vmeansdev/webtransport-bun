@@ -264,9 +264,3 @@ export class WasmStream {
 		}
 	}
 }
-
-/** A WebTransport session (one QUIC connection) through the wasm facade. */
-/**
- * Settle with `operation`, or reject once `ms` pass. The operation is left to
- * finish (or not) on its own; its late result is ignored.
- */

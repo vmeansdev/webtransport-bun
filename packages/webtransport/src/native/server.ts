@@ -35,7 +35,33 @@ import { validateUnknownSniPolicy } from "./validate-limits.js";
  * Validates options, binds a UDP socket on the specified port (or ephemeral port 0),
  * and calls `opts.onSession` for each incoming client session.
  *
- * @throws WebTransportError with E_INVALID_ARGUMENT or E_TLS on invalid options
+ * @param opts - Server configuration. Requires `port`, `tls` (certPem, keyPem), and `onSession` callback.
+ * A `certPem` without a `keyPem` (or the reverse) is `E_INVALID_ARGUMENT`; the SNI map holds at most 1024 entries (`E_LIMIT_EXCEEDED`).
+ * @returns WebTransportServer with address, live TLS management methods, `close()`, and `metricsSnapshot()`.
+ * @throws Error if native addon is not loaded.
+ * @throws WebTransportError with a stable `code` for every other failure:
+ *   `E_INVALID_ARGUMENT` (malformed options, including a missing or
+ *   out-of-range `port`, an invalid or duplicate SNI `serverName`, a bad
+ *   `unknownSniPolicy`, SNI management without an explicit default
+ *   certificate), `E_UNSUPPORTED_ARGUMENT` (e.g. server `tls.caPem`), `E_TLS`
+ *   (the certificate/key material itself is missing, unparseable or
+ *   mismatched) or `E_INTERNAL` (the server could not start, e.g. the port is
+ *   in use). The TLS methods reject the same way.
+ *
+ * @example
+ * ```ts
+ * const server = createServer({
+ *   port: 4433,
+ *   tls: { certPem: "...", keyPem: "..." },
+ *   onSession: async (session) => {
+ *     for await (const d of session.incomingDatagrams()) {
+ *       await session.sendDatagram(d);
+ *     }
+ *   },
+ * });
+ * // server.address.port
+ * await server.close();
+ * ```
  */
 export function createServer(opts: ServerOptions): WebTransportServer {
 	warnIfLeakyBunRuntime();

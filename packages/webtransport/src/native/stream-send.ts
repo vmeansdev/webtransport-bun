@@ -18,7 +18,6 @@ export interface SendStreamOptions extends WritableOptions {
 }
 
 export class SendStream extends Writable implements Resettable {
-	private readonly _handleId: StreamHandleId;
 	#nativeHandle: any;
 	#destroyed = false;
 	/** The failure whose peer code the destroy-time reset echoes. */
@@ -31,7 +30,6 @@ export class SendStream extends Writable implements Resettable {
 			autoDestroy: true,
 			highWaterMark: opts.highWaterMark ?? 256 * 1024,
 		});
-		this._handleId = opts.handleId;
 		this.#nativeHandle = opts.nativeHandle;
 		this.#strictStreamErrors =
 			opts.strictStreamErrors ?? DEFAULT_STRICT_STREAM_ERRORS;
@@ -83,25 +81,7 @@ export class SendStream extends Writable implements Resettable {
 			this.#sendError = err;
 			callback(err);
 		};
-		try {
-			const finishFn = h.finishWait ?? h.finish;
-			if (typeof finishFn !== "function") {
-				callback();
-				return;
-			}
-			const ret = finishFn.call(h);
-			if (ret && typeof ret.then === "function") {
-				ret.then(
-					(code: string | null | undefined) =>
-						typeof code === "string" ? fail(code) : callback(),
-					fail,
-				);
-				return;
-			}
-			callback();
-		} catch (err) {
-			fail(err);
-		}
+		finishNativeSendHandle(h, callback, fail);
 	}
 
 	override _destroy(
@@ -138,7 +118,3 @@ export class SendStream extends Writable implements Resettable {
 		this.destroy();
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Incoming uni stream (Readable)
-// ---------------------------------------------------------------------------

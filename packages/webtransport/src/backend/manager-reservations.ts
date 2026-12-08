@@ -29,13 +29,6 @@ export class ManagerHostReservation implements WasmPayloadReservation {
 		return this.manager._releaseHostReservation(this);
 	}
 }
-
-/**
- * Owns one wasm endpoint and routes its events to per-connection sessions and
- * per-handle streams. Used for both the client (single session) and server
- * (one session per accepted connection) facades.
- */
-
 export interface ReservationBookHost {
 	readonly endpoint: WasmEndpoint;
 	readonly options: WasmNormalizedEndpointOptions;

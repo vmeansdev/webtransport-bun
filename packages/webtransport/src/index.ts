@@ -9,6 +9,57 @@
  * @see docs/PARITY_MATRIX.md W3C spec alignment
  */
 
+import {
+	buildNativeAddonLoadErrorMessage,
+	native,
+	nativeAddonOverrideRequestsFromEnv,
+	tryLoadNativeAddon,
+} from "./native/addon.js";
+import { connectWithNative } from "./native/client-connect.js";
+import { NativeClientSession } from "./native/client-session.js";
+import {
+	createIncomingDatagramIterator,
+	DATAGRAM_BATCH_MISMATCH_MESSAGE,
+	DEFAULT_DATAGRAM_BATCH,
+	datagramBatchDiagnosticsEnabled,
+	datagramBatchDiagnosticsSnapshot,
+	datagramBatchSize,
+	MAX_DATAGRAM_BATCH,
+	parseDatagramBatchSize,
+} from "./native/datagrams.js";
+import {
+	extractMessageErrorCode,
+	KNOWN_ERROR_CODES,
+} from "./native/error-helpers.js";
+import { pacerStatsForwards } from "./native/server-internals-binding.js";
+import { NativeServerSession } from "./native/server-session.js";
+import { DEFAULT_LIMITS, type LimitsOptions } from "./native/types-limits.js";
+import type { ClientSession, ServerSession } from "./native/types-session.js";
+import {
+	createServerIncomingBidiStreams,
+	createServerIncomingUniStreams,
+} from "./native/web-streams-server-uni.js";
+import { WebTransport } from "./native/webtransport-facade.js";
+import { createNativeByteReadable } from "./native-readable.js";
+import {
+	type NativeReadGroup,
+	ReadGroupPump,
+	readGroupConfig,
+	readGroupDiagnosticsSnapshot,
+	readGroupStateSnapshot,
+	resetReadGroupDiagnostics,
+	setReadGroupMaxEntriesForTests,
+} from "./read-group.js";
+import { serverInternals } from "./server-internals.js";
+import {
+	parseStreamBatchBytes,
+	readStreamChunk,
+	resetStreamBatchDiagnostics,
+	streamBatchConfig,
+	streamBatchDiagnosticsSnapshot,
+} from "./stream-chunk-batch.js";
+import type { CloseInfo } from "./types.js";
+
 export type {
 	DatagramMirrorAdmission,
 	DatagramMirrorFailure,
@@ -112,57 +163,6 @@ export type {
 	WebTransportCloseInfo,
 } from "./types.js";
 export { nativeToWebTransportLike } from "./webtransport-like-native.js";
-
-import {
-	buildNativeAddonLoadErrorMessage,
-	native,
-	nativeAddonOverrideRequestsFromEnv,
-	tryLoadNativeAddon,
-} from "./native/addon.js";
-import { connectWithNative } from "./native/client-connect.js";
-import { NativeClientSession } from "./native/client-session.js";
-import {
-	createIncomingDatagramIterator,
-	DATAGRAM_BATCH_MISMATCH_MESSAGE,
-	DEFAULT_DATAGRAM_BATCH,
-	datagramBatchDiagnosticsEnabled,
-	datagramBatchDiagnosticsSnapshot,
-	datagramBatchSize,
-	MAX_DATAGRAM_BATCH,
-	parseDatagramBatchSize,
-} from "./native/datagrams.js";
-import {
-	extractMessageErrorCode,
-	KNOWN_ERROR_CODES,
-} from "./native/error-helpers.js";
-import { NativeServerSession } from "./native/server-session.js";
-import { DEFAULT_LIMITS, type LimitsOptions } from "./native/types-limits.js";
-import type { ClientSession, ServerSession } from "./native/types-session.js";
-import { pacerStatsForwards } from "./native/validate-limits.js";
-import {
-	createServerIncomingBidiStreams,
-	createServerIncomingUniStreams,
-} from "./native/web-streams-server-uni.js";
-import { WebTransport } from "./native/webtransport-facade.js";
-import { createNativeByteReadable } from "./native-readable.js";
-import {
-	type NativeReadGroup,
-	ReadGroupPump,
-	readGroupConfig,
-	readGroupDiagnosticsSnapshot,
-	readGroupStateSnapshot,
-	resetReadGroupDiagnostics,
-	setReadGroupMaxEntriesForTests,
-} from "./read-group.js";
-import { serverInternals } from "./server-internals.js";
-import {
-	parseStreamBatchBytes,
-	readStreamChunk,
-	resetStreamBatchDiagnostics,
-	streamBatchConfig,
-	streamBatchDiagnosticsSnapshot,
-} from "./stream-chunk-batch.js";
-import type { CloseInfo } from "./types.js";
 
 /** Wrap an existing {@link ClientSession} as a browser-style WebTransport. */
 export function toWebTransport(session: ClientSession): WebTransport {

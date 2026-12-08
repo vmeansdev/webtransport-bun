@@ -1,10 +1,8 @@
 import {
 	serveOverUdp,
-	type WasmEndpointOptions,
 	type WasmSession,
 	type WasmTransportManager,
 } from "./backend.js";
-import type { WasmModule } from "./backend-wasm.js";
 import { DirectSocketsUdpTransport } from "./direct-sockets.js";
 import {
 	E_INVALID_ARGUMENT,
@@ -23,11 +21,7 @@ import {
 	type WasmSniEntry,
 	type WasmWebTransportServer,
 } from "./wasm/create-server-loader.js";
-import type { UdpTransport } from "./wasm-relay.js";
-import {
-	toWasmServerSession,
-	type WasmServerSession,
-} from "./wasm-server-session.js";
+import { toWasmServerSession } from "./wasm-server-session.js";
 
 export {
 	loadWasmWebModule,

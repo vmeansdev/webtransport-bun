@@ -20,6 +20,7 @@ import type {
 	WasmEndpointOptions,
 	WasmLimitsOptions,
 } from "./options-defaults.js";
+import { awaitClientReady } from "./reservations.js";
 import type { WasmSession } from "./session.js";
 
 export interface WasmConnectOptions {
@@ -68,8 +69,6 @@ export interface WasmConnectOptions {
 	strictW3CErrors?: boolean;
 	datagramsReadableType?: "bytes" | "default";
 }
-
-import { awaitClientReady } from "./reservations.js";
 
 /**
  * Client: connect to a WebTransport server over the given UDP transport.
@@ -234,10 +233,3 @@ export async function connectWasm(
 		throw err;
 	}
 }
-
-/**
- * `ticketStore` hydrates and persists CLIENT tickets for 0-RTT resumption. The
- * wasm server keeps its ticket-encryption state inside the engine and has no
- * host-side store to feed, so the option would do nothing; refuse it rather
- * than ignore it.
- */

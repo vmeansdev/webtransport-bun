@@ -6,6 +6,11 @@ import {
 import type { WasmTransportManager } from "./manager.js";
 import type { WasmSession } from "./session.js";
 
+/**
+ * Opaque ownership of one payload already charged to the Rust governor.
+ * Queues move this object with the payload and release it exactly once when
+ * the library no longer retains that payload.
+ */
 export interface WasmPayloadReservation {
 	readonly bytes: number;
 	readonly released: boolean;
@@ -35,8 +40,10 @@ export function accountedReservationBytes(
 	return Math.max(1, reservation?.bytes ?? data.length);
 }
 
-/** True when the wasm backend should be used (Direct Sockets available). */
-
+/**
+ * Settle with `operation`, or reject once `ms` pass. The operation is left to
+ * finish (or not) on its own; its late result is ignored.
+ */
 export function withTicketStoreBound<T>(
 	operation: Promise<T>,
 	ms: number,

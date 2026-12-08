@@ -25,7 +25,6 @@ export interface RecvStreamOptions extends ReadableOptions {
 }
 
 export class RecvStream extends Readable implements StopSendable {
-	private readonly _handleId: StreamHandleId;
 	#nativeHandle: any;
 	#destroyed = false;
 	#directRead = false;
@@ -39,7 +38,6 @@ export class RecvStream extends Readable implements StopSendable {
 			autoDestroy: true,
 			highWaterMark: opts.highWaterMark ?? 256 * 1024,
 		});
-		this._handleId = opts.handleId;
 		this.#nativeHandle = opts.nativeHandle;
 		this.#strictStreamErrors =
 			opts.strictStreamErrors ?? DEFAULT_STRICT_STREAM_ERRORS;

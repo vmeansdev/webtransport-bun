@@ -263,9 +263,3 @@ export function normalizeWasmEndpointOptions(
 			: { congestionControl: options.congestionControl }),
 	};
 }
-
-/**
- * Opaque ownership of one payload already charged to the Rust governor.
- * Queues move this object with the payload and release it exactly once when
- * the library no longer retains that payload.
- */

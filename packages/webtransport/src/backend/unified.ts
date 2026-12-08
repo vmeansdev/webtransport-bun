@@ -9,6 +9,7 @@ import { connectWasm, type WasmConnectOptions } from "./connect.js";
 import type { WasmTransportManager } from "./manager.js";
 import type { WasmLimitsOptions } from "./options-defaults.js";
 
+/** True when the wasm backend should be used (Direct Sockets available). */
 export function isWasmRuntime(): boolean {
 	return (
 		typeof (globalThis as { UDPSocket?: unknown }).UDPSocket !== "undefined"
@@ -21,8 +22,11 @@ export function selectBackend(): BackendKind {
 	return isWasmRuntime() ? "wasm" : "native";
 }
 
-/** A WebTransport stream surfaced through the wasm facade. */
-
+/**
+ * Connect over the wasm backend and present the session through the shared
+ * {@link WebTransportLike} contract. The returned `transport` is backend
+ * agnostic; `manager` is exposed so callers can `close()` the endpoint.
+ */
 export async function connectWasmUnified(
 	wasm: WasmModule,
 	udp: UdpTransport,

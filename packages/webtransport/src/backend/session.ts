@@ -11,6 +11,7 @@ import {
 import { WasmSessionBase } from "./session-base.js";
 import type { WasmStream } from "./stream.js";
 
+/** A WebTransport session (one QUIC connection) through the wasm facade. */
 export class WasmSession extends WasmSessionBase {
 	onDatagram(
 		cb: (data: Uint8Array, reservation?: WasmPayloadReservation) => void,

@@ -29,7 +29,6 @@ export interface BidiStreamOptions extends DuplexOptions {
 }
 
 export class BidiStream extends Duplex implements Resettable, StopSendable {
-	private readonly _handleId: StreamHandleId;
 	#nativeHandle: any;
 	#destroyed = false;
 	#readableEnded = false;
@@ -55,7 +54,6 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 			readableHighWaterMark: opts.readableHighWaterMark ?? 256 * 1024,
 			writableHighWaterMark: opts.writableHighWaterMark ?? 256 * 1024,
 		});
-		this._handleId = opts.handleId;
 		this.#nativeHandle = opts.nativeHandle;
 		this.#strictStreamErrors =
 			opts.strictStreamErrors ?? DEFAULT_STRICT_STREAM_ERRORS;
@@ -280,7 +278,3 @@ export class BidiStream extends Duplex implements Resettable, StopSendable {
 		return openReadSinkOnNativeHandle(h, opts);
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Outgoing uni stream (Writable)
-// ---------------------------------------------------------------------------

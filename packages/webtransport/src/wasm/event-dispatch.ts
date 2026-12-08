@@ -1,6 +1,15 @@
 import type { WasmSessionEvents } from "./endpoint-types.js";
 import type { DecodedWasmEvent } from "./event-decode.js";
 
+// INVARIANT (double-release safety): the catch blocks below release the raw
+// hostToken after a throwing callback that may itself have already released the
+// same token (via a manager reservation, e.g. WasmStream._deliverData). That
+// second release is a safe no-op ONLY because both releases run synchronously
+// within this one dispatch: Rust reuses freed token ids, and only wt_poll_event
+// processing allocates new ones, so nothing can interleave and rebind the id to
+// a different live reservation between the two calls. Any change that defers
+// either release (queueMicrotask, await, re-entrant pump) breaks this.
+
 export function dispatchDecodedWasmEvent(
 	decoded: DecodedWasmEvent | null,
 	events: WasmSessionEvents,
@@ -86,9 +95,3 @@ export function dispatchDecodedWasmEvent(
 			return;
 	}
 }
-
-/**
- * The engine appends a `detail` string (varint length + UTF-8) to CLOSED and
- * SESSION_CLOSED records. A record from an older wasm artifact ends before it;
- * a missing or truncated field reads as empty.
- */

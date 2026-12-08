@@ -4,7 +4,10 @@ import {
 } from "../datagram-mirror.js";
 import { datagramReflectorRuleChecked } from "../datagram-reflector.js";
 import { E_UNSUPPORTED_ARGUMENT, WebTransportError } from "../errors.js";
-import { registerServerInternals } from "../server-internals.js";
+import {
+	registerServerInternals,
+	type ServerInternals,
+} from "../server-internals.js";
 import type {
 	NativeLogEvent,
 	NativeServerHandle,
@@ -13,7 +16,39 @@ import type {
 import { SUPPRESS_LOG_CALLBACK_WARN } from "./error-helpers.js";
 import type { LogEvent } from "./types-limits.js";
 import type { WebTransportServer } from "./types-server.js";
-import { pacerStatsForwards } from "./validate-limits.js";
+
+/**
+ * Forward the pacer's diagnostic accessors, or forward nothing.
+ *
+ * The facade closes over the native handle, so without these the pacer's own
+ * counters are unreachable from bench code. Pure accessors — they cannot
+ * influence pacing or any measured path.
+ *
+ * The absence is the point. A current addon answers `"{}"` when the pacer knob
+ * is off, so a forward that substituted `"{}"` for a method the addon does not
+ * have would make a stale addon read as a deliberate unpaced run: a paced bench
+ * cell would then produce an artifact with no pacer stats and nothing saying
+ * why. Callers that need the pacer must check `typeof
+ * __TESTING__.serverInternals(server).__pacerStatsJson === "function"` and
+ * refuse when it is not.
+ *
+ * @internal
+ */
+export function pacerStatsForwards(handle: {
+	__pacerStatsSnapshot?(): number;
+	__pacerStatsJson?(token?: number): string;
+}): Pick<ServerInternals, "__pacerStatsSnapshot" | "__pacerStatsJson"> {
+	const snapshot = handle.__pacerStatsSnapshot;
+	const json = handle.__pacerStatsJson;
+	return {
+		...(typeof snapshot === "function"
+			? { __pacerStatsSnapshot: () => snapshot.call(handle) }
+			: {}),
+		...(typeof json === "function"
+			? { __pacerStatsJson: (token?: number) => json.call(handle, token) }
+			: {}),
+	};
+}
 
 /** @internal */
 export function createServerLogHelpers(log?: (event: LogEvent) => void): {

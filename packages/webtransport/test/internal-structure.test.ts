@@ -111,6 +111,35 @@ describe("structural and modularity policy", () => {
 		expect(good.status, good.stderr).toBe(0);
 	});
 
+	it("rejects runtime import cycles but allows cycles broken by type-only imports", () => {
+		const bad = runStructure({
+			"packages/webtransport/src/a.ts":
+				'import { b } from "./b.js";\nexport const a = () => b;\n',
+			"packages/webtransport/src/b.ts":
+				'import {\n\ta,\n} from "./a.js";\nexport const b = () => a;\n',
+		});
+		expect(bad.status).toBe(1);
+		expect(bad.stderr).toContain("runtime import cycle");
+		expect(bad.stderr).toContain("packages/webtransport/src/a.ts");
+		expect(bad.stderr).toContain("packages/webtransport/src/b.ts");
+
+		const typeOnly = runStructure({
+			"packages/webtransport/src/a.ts":
+				'import { b } from "./b.js";\nexport const a = () => b;\nexport type A = number;\n',
+			"packages/webtransport/src/b.ts":
+				'import type { A } from "./a.js";\nexport const b: A = 1;\n',
+		});
+		expect(typeOnly.status, typeOnly.stderr).toBe(0);
+
+		const inlineType = runStructure({
+			"packages/webtransport/src/a.ts":
+				'import { b } from "./b.js";\nexport const a = () => b;\nexport type A = number;\n',
+			"packages/webtransport/src/b.ts":
+				'import { type A } from "./a.js";\nexport const b: A = 1;\n',
+		});
+		expect(inlineType.status, inlineType.stderr).toBe(0);
+	});
+
 	it("blocks #[napi] and napi::Env bindings in floored native Rust logic modules", () => {
 		const badAttr = runStructure({
 			"crates/native/src/session.rs": "#[napi]\npub fn oops() {}\n",

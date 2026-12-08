@@ -7,6 +7,12 @@ import { normalizeWasmEndpointOptions } from "./options.js";
 import type { WasmEndpointOptions } from "./options-defaults.js";
 import type { WasmSession } from "./session.js";
 
+/**
+ * `ticketStore` hydrates and persists CLIENT tickets for 0-RTT resumption. The
+ * wasm server keeps its ticket-encryption state inside the engine and has no
+ * host-side store to feed, so the option would do nothing; refuse it rather
+ * than ignore it.
+ */
 function assertNoServerTicketStore(opts: WasmEndpointOptions): void {
 	if (opts.ticketStore !== undefined) {
 		throw new WebTransportError(
@@ -146,9 +152,3 @@ export async function serveOverUdp(
 		throw err;
 	}
 }
-
-/**
- * Connect over the wasm backend and present the session through the shared
- * {@link WebTransportLike} contract. The returned `transport` is backend
- * agnostic; `manager` is exposed so callers can `close()` the endpoint.
- */
