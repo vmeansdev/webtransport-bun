@@ -1453,6 +1453,8 @@ export class WasmTransportManager {
 	private backpressureWaitCount = 0;
 	private backpressureTimeoutCount = 0;
 	private datagramWaiters = new Set<DatagramWaiter>();
+	/** Payload bytes parked in {@link datagramWaiters}, per session. */
+	private datagramBytesWaiting = new Map<WasmSession, number>();
 	private datagramRetryScheduled = false;
 	private logFn:
 		| ((event: { type: string; [k: string]: unknown }) => void)
@@ -2033,10 +2035,18 @@ export class WasmTransportManager {
 	 * each failed attempt counts a wait, an attempt is retried whenever budget
 	 * is released or a datagram is sent, and the send rejects with
 	 * E_BACKPRESSURE_TIMEOUT once `backpressureTimeoutMs` passes. Nothing is
-	 * reserved while parked; the waiter holds its own copy of the payload,
-	 * which is at most `maxDatagramSize` bytes.
+	 * reserved while parked; the waiter holds its own copy of the payload, and
+	 * the parked payload bytes of one session stay within
+	 * `maxQueuedBytesPerSession`: a send past that fails with E_QUEUE_FULL at
+	 * once and counts no wait.
 	 */
 	_awaitDatagramBudget(session: WasmSession, data: Uint8Array): Promise<void> {
+		const waiting =
+			(this.datagramBytesWaiting.get(session) ?? 0) + data.byteLength;
+		if (waiting > this.options.limits.maxQueuedBytesPerSession) {
+			return Promise.reject(new WebTransportError(E_QUEUE_FULL, E_QUEUE_FULL));
+		}
+		this.datagramBytesWaiting.set(session, waiting);
 		this.backpressureWaitCount += 1;
 		return new Promise<void>((resolve, reject) => {
 			const waiter: DatagramWaiter = {
@@ -2047,7 +2057,7 @@ export class WasmTransportManager {
 				timer: undefined,
 			};
 			waiter.timer = setTimeout(() => {
-				this.datagramWaiters.delete(waiter);
+				this._unparkDatagramWaiter(waiter);
 				this.backpressureTimeoutCount += 1;
 				reject(
 					new WebTransportError(E_BACKPRESSURE_TIMEOUT, E_BACKPRESSURE_TIMEOUT),
@@ -2057,12 +2067,21 @@ export class WasmTransportManager {
 		});
 	}
 
+	private _unparkDatagramWaiter(waiter: DatagramWaiter): void {
+		this.datagramWaiters.delete(waiter);
+		clearTimeout(waiter.timer);
+		const waiting =
+			(this.datagramBytesWaiting.get(waiter.session) ?? 0) -
+			waiter.data.byteLength;
+		if (waiting > 0) this.datagramBytesWaiting.set(waiter.session, waiting);
+		else this.datagramBytesWaiting.delete(waiter.session);
+	}
+
 	/** @internal Reject the parked sends of `session` (every session when omitted). */
 	_rejectDatagramWaiters(session?: WasmSession): void {
 		for (const waiter of this.datagramWaiters) {
 			if (session && waiter.session !== session) continue;
-			this.datagramWaiters.delete(waiter);
-			clearTimeout(waiter.timer);
+			this._unparkDatagramWaiter(waiter);
 			waiter.reject(new WebTransportError(E_SESSION_CLOSED, E_SESSION_CLOSED));
 		}
 	}
@@ -2082,8 +2101,7 @@ export class WasmTransportManager {
 			try {
 				sent = waiter.session._trySendDatagram(waiter.data);
 			} catch (error) {
-				this.datagramWaiters.delete(waiter);
-				clearTimeout(waiter.timer);
+				this._unparkDatagramWaiter(waiter);
 				waiter.reject(error as Error);
 				continue;
 			}
@@ -2091,8 +2109,7 @@ export class WasmTransportManager {
 				this.backpressureWaitCount += 1;
 				continue;
 			}
-			this.datagramWaiters.delete(waiter);
-			clearTimeout(waiter.timer);
+			this._unparkDatagramWaiter(waiter);
 			waiter.resolve();
 		}
 	}

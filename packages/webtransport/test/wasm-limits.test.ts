@@ -1637,11 +1637,15 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			// The client cannot send while its one retained datagram fills its
 			// budget (a client send fails fast, as on native), so the server
 			// answers the second datagram with two: the echo and [9, 10, 11, 12].
-			// Its own sends wait for the inbound reservation the callback holds.
+			// Its own sends wait for the inbound reservation the callback holds,
+			// one at a time: the waiting bytes of a session stay within its
+			// 4-byte budget.
 			pair.serverSession.onDatagram((data) => {
-				void pair.serverSession.sendDatagram(data);
+				const echo = pair.serverSession.sendDatagram(data);
 				if (data[0] === 5) {
-					void pair.serverSession.sendDatagram(new Uint8Array([9, 10, 11, 12]));
+					void echo.then(() =>
+						pair.serverSession.sendDatagram(new Uint8Array([9, 10, 11, 12])),
+					);
 				}
 			});
 			const facade = new WasmWebTransport(pair.clientSession);

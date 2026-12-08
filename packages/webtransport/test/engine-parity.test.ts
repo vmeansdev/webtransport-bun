@@ -1789,10 +1789,37 @@ async function fillServerBudget(rig: BudgetRig) {
 	}
 }
 
+/**
+ * Fill the server session's 2200-byte budget to 2100 bytes with two unread
+ * datagrams, so a server send of more than 100 bytes waits while several of
+ * them still fit under the 2200-byte cap on bytes waiting to be sent. Needs
+ * {@link FULLY_FILLABLE_BUDGET}: native stops reading datagrams while one of
+ * `maxDatagramSize` would not fit.
+ */
+async function fillServerBudgetFully(rig: BudgetRig) {
+	const writer = rig.client.datagrams.writable.getWriter();
+	for (let i = 0; i < 2; i += 1) {
+		await withTimeout(
+			writer.write(new Uint8Array(1050).fill(1)),
+			WAIT_MS,
+			"client datagram write",
+		);
+	}
+	writer.releaseLock();
+	const deadline = performance.now() + WAIT_MS;
+	while (rig.session.metricsSnapshot().queuedBytes < 2100) {
+		if (performance.now() > deadline) {
+			throw new Error("server budget never filled");
+		}
+		await sleep(10);
+	}
+}
+
 const FILLABLE_BUDGET = {
 	maxQueuedBytesPerSession: 2200,
 	maxQueuedBytesPerStream: 2200,
 };
+const FULLY_FILLABLE_BUDGET = { ...FILLABLE_BUDGET, maxDatagramSize: 1050 };
 
 function datagramBudgetCases(): ParityCase[] {
 	return [
@@ -1846,11 +1873,12 @@ function datagramBudgetCases(): ParityCase[] {
 			async run(engine) {
 				return withBudgetRig(
 					engine,
-					{ ...TINY_BUDGET, backpressureTimeoutMs: SHORT_BACKPRESSURE_MS },
+					{ ...FILLABLE_BUDGET, backpressureTimeoutMs: SHORT_BACKPRESSURE_MS },
 					async (rig) => {
+						await fillServerBudget(rig);
 						const before = rig.counters();
 						const send = await timedSend(
-							() => rig.session.sendDatagram(new Uint8Array(NEVER_FITS)),
+							() => rig.session.sendDatagram(new Uint8Array(1200)),
 							SHORT_BACKPRESSURE_MS,
 						);
 						const counters = counterDelta(rig, before);
@@ -1858,6 +1886,103 @@ function datagramBudgetCases(): ParityCase[] {
 							rig.session.sendDatagram(new Uint8Array(50)),
 						);
 						return { send, fits, counters };
+					},
+				);
+			},
+		},
+		{
+			name: "a server sendDatagram larger than maxQueuedBytesPerSession fails with E_QUEUE_FULL at once and never waits",
+			expected: {
+				send: {
+					result: { error: { code: "E_QUEUE_FULL", message: "E_QUEUE_FULL" } },
+					timing: "immediate",
+				},
+				counters: { wait: 0, timeout: 0 },
+			},
+			async run(engine) {
+				return withBudgetRig(
+					engine,
+					{ ...TINY_BUDGET, backpressureTimeoutMs: SHORT_BACKPRESSURE_MS },
+					async (rig) => {
+						const before = rig.counters();
+						const send = await timedSend(() =>
+							rig.session.sendDatagram(new Uint8Array(NEVER_FITS)),
+						);
+						return { send, counters: counterDelta(rig, before) };
+					},
+				);
+			},
+		},
+		{
+			name: "a server sendDatagram that would take the bytes waiting to be sent past maxQueuedBytesPerSession fails with E_QUEUE_FULL at once",
+			expected: {
+				first: "pending",
+				second: {
+					result: { error: { code: "E_QUEUE_FULL", message: "E_QUEUE_FULL" } },
+					timing: "immediate",
+				},
+				counters: { wait: 1, timeout: 0 },
+				firstAfterRead: { ok: "undefined" },
+				afterRelease: { result: { ok: "undefined" }, timing: "immediate" },
+			},
+			async run(engine) {
+				return withBudgetRig(engine, FILLABLE_BUDGET, async (rig) => {
+					await fillServerBudget(rig);
+					const before = rig.counters();
+					const pending = rig.session.sendDatagram(new Uint8Array(1200));
+					pending.catch(() => {});
+					const first = await settledWithin(pending, 100);
+					const second = await timedSend(() =>
+						rig.session.sendDatagram(new Uint8Array(1200)),
+					);
+					const counters = counterDelta(rig, before);
+					const iterator = rig.session
+						.incomingDatagrams()
+						[Symbol.asyncIterator]();
+					await nextWithTimeout(iterator, WAIT_MS, "read");
+					const firstAfterRead = await outcome(() =>
+						withTimeout(pending, WAIT_MS, "send"),
+					);
+					const afterRelease = await timedSend(() =>
+						rig.session.sendDatagram(new Uint8Array(1200)),
+					);
+					return { first, second, counters, firstAfterRead, afterRelease };
+				});
+			},
+		},
+		{
+			name: "server sendDatagrams waiting on backpressure hold at most maxQueuedBytesPerSession bytes: the rest of 20000 fail with E_QUEUE_FULL at once",
+			expected: { waiting: 1, refused: 19_999, otherOutcomes: 0 },
+			async run(engine) {
+				return withBudgetRig(
+					engine,
+					{ ...FILLABLE_BUDGET, backpressureTimeoutMs: 3000 },
+					async (rig) => {
+						await fillServerBudget(rig);
+						const payload = new Uint8Array(1200);
+						let refused = 0;
+						let otherOutcomes = 0;
+						const sends = Array.from({ length: 20_000 }, () =>
+							rig.session.sendDatagram(payload).then(
+								() => {
+									otherOutcomes += 1;
+								},
+								(error: { code?: string }) => {
+									if (error?.code === "E_QUEUE_FULL") refused += 1;
+									else otherOutcomes += 1;
+								},
+							),
+						);
+						const deadline = performance.now() + WAIT_MS;
+						while (refused + otherOutcomes < 19_999) {
+							if (performance.now() > deadline) break;
+							await sleep(10);
+						}
+						const waiting = sends.length - refused - otherOutcomes;
+						const result = { waiting, refused, otherOutcomes };
+						rig.session.close({ code: 1 });
+						await withTimeout(Promise.all(sends), WAIT_MS, "parked sends");
+						return result;
 					},
 				);
 			},
@@ -1900,12 +2025,11 @@ function datagramBudgetCases(): ParityCase[] {
 				async run(engine) {
 					return withBudgetRig(
 						engine,
-						{ ...TINY_BUDGET, backpressureTimeoutMs: 3000 },
+						{ ...FILLABLE_BUDGET, backpressureTimeoutMs: 3000 },
 						async (rig) => {
+							await fillServerBudget(rig);
 							const before = rig.counters();
-							const pending = rig.session.sendDatagram(
-								new Uint8Array(NEVER_FITS),
-							);
+							const pending = rig.session.sendDatagram(new Uint8Array(1200));
 							pending.catch(() => {});
 							await sleep(100);
 							if (closer === "server") rig.session.close({ code: 1 });
@@ -1934,13 +2058,17 @@ function datagramBudgetCases(): ParityCase[] {
 			async run(engine) {
 				return withBudgetRig(
 					engine,
-					{ ...TINY_BUDGET, backpressureTimeoutMs: SHORT_BACKPRESSURE_MS },
+					{
+						...FULLY_FILLABLE_BUDGET,
+						backpressureTimeoutMs: SHORT_BACKPRESSURE_MS,
+					},
 					async (rig) => {
+						await fillServerBudgetFully(rig);
 						const before = rig.counters();
 						const sends = await Promise.all(
 							Array.from({ length: 5 }, () =>
 								timedSend(
-									() => rig.session.sendDatagram(new Uint8Array(NEVER_FITS)),
+									() => rig.session.sendDatagram(new Uint8Array(200)),
 									SHORT_BACKPRESSURE_MS,
 								),
 							),
@@ -1959,11 +2087,11 @@ function datagramBudgetCases(): ParityCase[] {
 				counters: { waitsAtLeastOnePerSend: true, timeout: 0 },
 			},
 			async run(engine) {
-				return withBudgetRig(engine, FILLABLE_BUDGET, async (rig) => {
-					await fillServerBudget(rig);
+				return withBudgetRig(engine, FULLY_FILLABLE_BUDGET, async (rig) => {
+					await fillServerBudgetFully(rig);
 					const before = rig.counters();
 					const pending = Array.from({ length: 5 }, () =>
-						rig.session.sendDatagram(new Uint8Array(1200)),
+						rig.session.sendDatagram(new Uint8Array(200)),
 					);
 					for (const p of pending) p.catch(() => {});
 					await sleep(100);

@@ -1115,6 +1115,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Server `sendDatagram()` calls waiting on backpressure are bounded on both
+  engines: the payload bytes of one session's waiting sends stay within
+  `maxQueuedBytesPerSession`, and a send that would take them past it (or a
+  payload larger than that budget, which could never fit) rejects at once with
+  `E_QUEUE_FULL` and counts no wait. Waiting sends were unbounded, each holding
+  a copy of its payload (200,000 on wasm took about 700 MB). 0.3.0 never waited,
+  so this is not a break from it.
+
 - Every W3C facade error is named from the one `strictW3CErrors` mapping table
   on both engines and carries its `E_*` code. A wasm stream write after a peer
   stop-sending or after close and a wasm open over the own stream cap kept the

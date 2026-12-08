@@ -427,6 +427,9 @@ async fn send_datagram_on_state(
         session_registry::DatagramCapacityError::Timeout => {
             napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT")
         }
+        session_registry::DatagramCapacityError::QueueFull => {
+            napi::Error::from_reason("E_QUEUE_FULL")
+        }
     })?;
     let start = std::time::Instant::now();
     let result = conn
@@ -1945,16 +1948,16 @@ mod tests {
             "every element released its own reservation"
         );
 
-        // A budget no element can ever fit makes every reservation time out.
-        // The whole call must cost one `backpressure_timeout_ms`, not one per
-        // element, and it reports the index it stopped at.
+        // A budget that stays full makes every reservation time out. The whole
+        // call must cost one `backpressure_timeout_ms`, not one per element,
+        // and it reports the index it stopped at.
         let starved_id = format!("{id}-starved");
         let starved = Limits {
-            max_queued_bytes_per_session: 1,
+            max_queued_bytes_per_session: 100,
             backpressure_timeout_ms: 150,
             ..Default::default()
         };
-        session_registry::insert(
+        let (_, _, _, _, _, starved_sm, _) = session_registry::insert(
             starved_id.clone(),
             server_id,
             session.conn.clone(),
@@ -1962,6 +1965,14 @@ mod tests {
             starved,
             false,
         );
+        assert!(metrics
+            .try_reserve_queued_bytes_with_session(
+                &starved_sm.queued_bytes,
+                100,
+                Limits::default().max_queued_bytes_global,
+                100,
+            )
+            .is_ok());
         let started = std::time::Instant::now();
         let result = send_datagram_batch_for_session(
             &starved_id,
@@ -2260,16 +2271,20 @@ mod tests {
 
         // No budget: the synchronous send declines instead of waiting, and only
         // the fallback pays for a promise — which is exactly what the counter
-        // is there to report.
+        // is there to report. The one byte the budget holds is taken, so the
+        // one-byte send waits rather than failing as larger than the budget.
+        assert!(metrics
+            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 1, 1, 1)
+            .is_ok());
         assert_eq!(
-            try_send_datagram_for_session(&client_id, b"ab"),
+            try_send_datagram_for_session(&client_id, b"a"),
             Some(WOULD_BLOCK),
             "a send with no budget must decline rather than block the JS thread"
         );
         let async_sends_before_fallback = metrics
             .datagram_sends_async
             .load(std::sync::atomic::Ordering::Relaxed);
-        let timeout_err = send_datagram_for_session(&client_id, b"ab")
+        let timeout_err = send_datagram_for_session(&client_id, b"a")
             .await
             .unwrap_err();
         assert!(timeout_err.reason.contains("E_BACKPRESSURE_TIMEOUT"));
@@ -2279,6 +2294,18 @@ mod tests {
                 .load(std::sync::atomic::Ordering::Relaxed),
             async_sends_before_fallback + 1,
             "the parking send must count itself"
+        );
+        let too_large_err = send_datagram_for_session(&client_id, b"ab")
+            .await
+            .unwrap_err();
+        assert!(
+            too_large_err.reason.contains("E_QUEUE_FULL"),
+            "a send larger than the session budget can never wait its way in"
+        );
+        crate::server_metrics::ServerMetrics::release_session_queued_bytes(
+            &sm.queued_bytes,
+            &metrics,
+            1,
         );
 
         let slot = session_registry::DatagramSlot::new(

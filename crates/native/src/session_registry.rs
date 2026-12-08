@@ -27,6 +27,9 @@ pub struct SessionMetrics {
     pub queued_bytes_send: AtomicU64,
     /// This session's share of `ServerMetrics::streams_abandoned`.
     pub streams_abandoned: AtomicU64,
+    /// Payload bytes of datagram sends parked on backpressure, capped at
+    /// `max_queued_bytes_per_session` so parked sends cannot grow without bound.
+    pub datagram_bytes_waiting: AtomicU64,
 }
 
 impl SessionMetrics {
@@ -40,9 +43,49 @@ impl SessionMetrics {
 pub enum DatagramCapacityError {
     Closed,
     Timeout,
+    /// Parking this send would take the session's waiting payload bytes past
+    /// `max_queued_bytes_per_session`.
+    QueueFull,
+}
+
+/// A parked send's charge against `SessionMetrics::datagram_bytes_waiting`,
+/// released when the send stops waiting, however it ends.
+struct WaitingDatagramBytes<'a> {
+    session_metrics: &'a SessionMetrics,
+    bytes: u64,
+}
+
+impl<'a> WaitingDatagramBytes<'a> {
+    fn charge(session_metrics: &'a SessionMetrics, bytes: u64, cap: u64) -> Option<Self> {
+        session_metrics
+            .datagram_bytes_waiting
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                current
+                    .checked_add(bytes)
+                    .and_then(|next| (next <= cap).then_some(next))
+            })
+            .ok()?;
+        Some(Self {
+            session_metrics,
+            bytes,
+        })
+    }
+}
+
+impl Drop for WaitingDatagramBytes<'_> {
+    fn drop(&mut self) {
+        self.session_metrics
+            .datagram_bytes_waiting
+            .fetch_sub(self.bytes, Ordering::Relaxed);
+    }
 }
 
 /// Reserve datagram queue credit without losing capacity or lifecycle wakes.
+///
+/// A send that cannot reserve at once parks, but only while the payload bytes
+/// of every parked send on the session stay within
+/// `max_queued_bytes_per_session`; past that it fails with `QueueFull` and
+/// never counts a wait.
 pub async fn reserve_datagram_capacity(
     metrics: &Arc<ServerMetrics>,
     session_metrics: &Arc<SessionMetrics>,
@@ -52,6 +95,7 @@ pub async fn reserve_datagram_capacity(
     reserved: u64,
     deadline: Instant,
 ) -> std::result::Result<(), DatagramCapacityError> {
+    let mut waiting = None;
     loop {
         let session_notified = session_notify.notified();
         tokio::pin!(session_notified);
@@ -82,6 +126,17 @@ pub async fn reserve_datagram_capacity(
                 return Err(DatagramCapacityError::Closed);
             }
             return Ok(());
+        }
+
+        if waiting.is_none() {
+            waiting = Some(
+                WaitingDatagramBytes::charge(
+                    session_metrics,
+                    reserved,
+                    limits.max_queued_bytes_per_session,
+                )
+                .ok_or(DatagramCapacityError::QueueFull)?,
+            );
         }
 
         metrics
@@ -994,6 +1049,7 @@ mod tests {
         .map_err(|err| match err {
             DatagramCapacityError::Closed => "closed",
             DatagramCapacityError::Timeout => "timeout",
+            DatagramCapacityError::QueueFull => "queue_full",
         })
     }
 
@@ -1332,6 +1388,105 @@ mod tests {
                 .load(Ordering::Relaxed),
             0
         );
+    }
+
+    fn full_session_budget(cap: u64) -> (Arc<ServerMetrics>, Arc<SessionMetrics>) {
+        let metrics = Arc::new(ServerMetrics::default());
+        let sm = Arc::new(SessionMetrics::default());
+        assert!(metrics
+            .try_reserve_queued_bytes_with_session(&sm.queued_bytes, cap, GLOBAL_MAX, cap)
+            .is_ok());
+        (metrics, sm)
+    }
+
+    fn parking_limits(cap: u64, timeout_ms: u64) -> crate::limits::Limits {
+        crate::limits::Limits {
+            max_queued_bytes_global: GLOBAL_MAX,
+            max_queued_bytes_per_session: cap,
+            backpressure_timeout_ms: timeout_ms,
+            ..crate::limits::Limits::default()
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn datagram_send_larger_than_session_budget_fails_queue_full_without_waiting() {
+        let (metrics, sm) = full_session_budget(100);
+        let notify = Arc::new(Notify::new());
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let result = reserve_datagram_capacity(
+            &metrics,
+            &sm,
+            &notify,
+            &closed,
+            &parking_limits(100, 500),
+            101,
+            Instant::now() + Duration::from_millis(500),
+        )
+        .await;
+
+        assert_eq!(result, Err(DatagramCapacityError::QueueFull));
+        assert_eq!(metrics.backpressure_wait_count.load(Ordering::Relaxed), 0);
+        assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn parked_datagram_sends_hold_at_most_the_session_budget_and_release_it() {
+        let (metrics, sm) = full_session_budget(100);
+        let notify = Arc::new(Notify::new());
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let limits = parking_limits(100, 50);
+        let deadline = Instant::now() + Duration::from_millis(50);
+
+        let park = |bytes| {
+            reserve_datagram_capacity(&metrics, &sm, &notify, &closed, &limits, bytes, deadline)
+        };
+        let first = park(60);
+        tokio::pin!(first);
+        assert!(
+            timeout(Duration::from_millis(5), &mut first).await.is_err(),
+            "the first send must park"
+        );
+        assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 60);
+
+        assert_eq!(park(41).await, Err(DatagramCapacityError::QueueFull));
+        assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 60);
+
+        let (first, second) = tokio::join!(first, park(40));
+        assert_eq!(first, Err(DatagramCapacityError::Timeout));
+        assert_eq!(second, Err(DatagramCapacityError::Timeout));
+        assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 0);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn parked_datagram_send_releases_its_waiting_bytes_once_it_reserves() {
+        let (metrics, sm) = full_session_budget(100);
+        let notify = Arc::new(Notify::new());
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let limits = parking_limits(100, 500);
+
+        let send = reserve_datagram_capacity(
+            &metrics,
+            &sm,
+            &notify,
+            &closed,
+            &limits,
+            60,
+            Instant::now() + Duration::from_millis(500),
+        );
+        tokio::pin!(send);
+        assert!(timeout(Duration::from_millis(5), &mut send).await.is_err());
+        assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 60);
+
+        metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 100);
+        assert_eq!(
+            timeout(Duration::from_millis(200), send)
+                .await
+                .expect("woken"),
+            Ok(())
+        );
+        assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 0);
+        assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 60);
     }
 
     #[tokio::test(flavor = "current_thread")]
