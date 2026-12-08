@@ -1,0 +1,784 @@
+use super::*;
+
+/// A graceful WT session end (CONNECT-stream FIN) on an established session
+/// emits exactly one SessionClosed and leaves the QUIC connection alive.
+#[test]
+fn connect_stream_end_emits_session_closed_once() {
+    use quinn_proto::{Dir, Side};
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let h = ConnectionHandle(0);
+    server.handle_to_id.insert(h, 7);
+    server.id_to_handle.insert(7, h);
+    let sid = StreamId::new(Side::Client, Dir::Bi, 0);
+    let sess = Session {
+        established: true,
+        connect_stream: Some(sid),
+        ..Session::default()
+    };
+    server.sessions.insert(h, sess);
+
+    // No live quinn conn, so the stream teardown is a no-op; the event path is
+    // what we assert.
+    server.on_connect_stream_ended(h, sid, true);
+    server.on_connect_stream_ended(h, sid, true); // idempotent
+
+    let closes = server
+        .events
+        .iter()
+        .filter(|e| matches!(e, WtEvent::SessionClosed { conn: 7, .. }))
+        .count();
+    assert_eq!(
+        closes, 1,
+        "exactly one SessionClosed for a graceful session end"
+    );
+    assert!(
+        !server
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })),
+        "a session close must not tear down the QUIC connection"
+    );
+    assert!(server.sessions.get(&h).unwrap().connect_closed);
+}
+
+/// close_conn tears down exactly one connection: the closed peer sees the
+/// application code, the other client keeps working, and the closer's own
+/// state for that connection is pruned.
+#[test]
+fn close_conn_is_per_connection_and_carries_code() {
+    let saddr: SocketAddr = "127.0.0.1:443".parse().unwrap();
+    let a_addr: SocketAddr = "127.0.0.1:1001".parse().unwrap();
+    let b_addr: SocketAddr = "127.0.0.1:1002".parse().unwrap();
+
+    let mut server = WtEndpoint::new(true, saddr, a_addr).unwrap();
+    let mut client_a = WtEndpoint::new(false, a_addr, saddr).unwrap();
+    let mut client_b = WtEndpoint::new(false, b_addr, saddr).unwrap();
+    client_a.connect("localhost");
+    let cid_b = client_b.connect("localhost") as u32;
+
+    fn drain2(from: &mut WtEndpoint) -> Vec<(SocketAddr, Vec<u8>)> {
+        let mut pkts = Vec::new();
+        from.poll_transmits(Instant::now(), &mut pkts);
+        pkts.into_iter().map(|(p, dest)| (dest, p)).collect()
+    }
+
+    let mut a_est = false;
+    let mut b_est = false;
+    let mut server_conn_a: Option<u32> = None;
+    let mut a_closed_code: Option<u32> = None;
+    let mut b_echo = false;
+    let mut closed_sent = false;
+    let mut b_probed = false;
+
+    for _ in 0..3000 {
+        let mut wire: Vec<(SocketAddr, SocketAddr, Vec<u8>)> = Vec::new();
+        for (dest, p) in drain2(&mut client_a) {
+            wire.push((a_addr, dest, p));
+        }
+        for (dest, p) in drain2(&mut client_b) {
+            wire.push((b_addr, dest, p));
+        }
+        for (dest, p) in drain2(&mut server) {
+            wire.push((saddr, dest, p));
+        }
+        let moved = !wire.is_empty();
+        for (src, dest, p) in wire {
+            let now = Instant::now();
+            if dest == saddr {
+                server.recv(now, src, &p);
+            } else if dest == a_addr {
+                client_a.recv(now, src, &p);
+            } else if dest == b_addr {
+                client_b.recv(now, src, &p);
+            }
+        }
+
+        while let Some(ev) = server.poll_event() {
+            match ev {
+                // First establishment is client A (it connected first).
+                WtEvent::SessionEstablished { conn, .. } if server_conn_a.is_none() => {
+                    server_conn_a = Some(conn);
+                }
+                WtEvent::SessionEstablished { .. } => {}
+                WtEvent::Datagram { conn, data, .. } => {
+                    server.send_datagram(conn, 0, &data);
+                }
+                _ => {}
+            }
+        }
+        while let Some(ev) = client_a.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => a_est = true,
+                WtEvent::ConnectionClosed { code, .. } => a_closed_code = Some(code),
+                _ => {}
+            }
+        }
+        while let Some(ev) = client_b.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => b_est = true,
+                WtEvent::Datagram { .. } => b_echo = true,
+                _ => {}
+            }
+        }
+
+        if a_est && b_est && !closed_sent {
+            let conn_a = server_conn_a.expect("server saw A's session");
+            server.close_conn(conn_a, 42, b"kick", Instant::now());
+            closed_sent = true;
+        }
+        if a_closed_code.is_some() && !b_probed {
+            // After A is gone, B must still round-trip on the same endpoint.
+            client_b.send_datagram(cid_b, 0, b"still-alive");
+            b_probed = true;
+        }
+        if b_echo {
+            break;
+        }
+        if !moved {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client_a.handle_timeout(now);
+            client_b.handle_timeout(now);
+        }
+    }
+
+    assert_eq!(
+        a_closed_code,
+        Some(42),
+        "closed client must observe the application close code"
+    );
+    assert!(
+        b_echo,
+        "the other client must keep working after close_conn"
+    );
+    assert_eq!(
+        server.conns.len(),
+        1,
+        "server must prune exactly the closed connection"
+    );
+    let conn_a = server_conn_a.expect("server saw A's session");
+    assert!(
+        matches!(
+            server.rate_limiter.check_connection(
+                Instant::now(),
+                conn_a,
+                RateLimitDimension::DatagramIngress
+            ),
+            Err(ref err)
+                if err
+                    == "E_INTERNAL: missing peer ownership for datagramsIngress rate limiting"
+        ),
+        "closed connection must fail closed after limiter ownership cleanup"
+    );
+    assert_eq!(
+        server.governor.snapshot(0, None).sessions_active,
+        1,
+        "close_conn must release the closed session reservation"
+    );
+}
+
+#[test]
+fn connection_lost_signal_covers_local_app_timeout_and_other() {
+    assert!(connection_lost_signal(&quinn_proto::ConnectionError::LocallyClosed).is_none());
+
+    let app = quinn_proto::ConnectionError::ApplicationClosed(quinn_proto::ApplicationClose {
+        error_code: VarInt::from_u32(0x5c),
+        reason: Bytes::from_static(b"bye"),
+    });
+    assert_eq!(connection_lost_signal(&app), Some((None, 0x5c)));
+
+    assert_eq!(
+        connection_lost_signal(&quinn_proto::ConnectionError::TimedOut),
+        Some((
+            Some("E_SESSION_IDLE_TIMEOUT: connection idle timeout".to_string()),
+            0
+        ))
+    );
+    assert_eq!(
+        connection_lost_signal(&quinn_proto::ConnectionError::Reset),
+        Some((None, 0))
+    );
+    assert_eq!(
+        connection_lost_signal(&quinn_proto::ConnectionError::VersionMismatch),
+        Some((None, 0))
+    );
+}
+
+#[test]
+fn read_stream_none_conn_and_retry_blocked_connects() {
+    use quinn_proto::{Dir, Side};
+    use std::collections::HashMap;
+    let mut out = Vec::new();
+    assert_eq!(
+        read_stream(
+            None,
+            StreamId::new(quinn_proto::Side::Client, Dir::Bi, 0),
+            &mut out,
+            8
+        ),
+        ReadOutcome::Open
+    );
+
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let h = ConnectionHandle(0);
+    server.handle_to_id.insert(h, 1);
+    server.id_to_handle.insert(1, h);
+    let sid = StreamId::new(Side::Client, Dir::Bi, 0);
+    server.sessions.insert(
+        h,
+        Session {
+            in_streams: {
+                let mut m = HashMap::new();
+                m.insert(
+                    sid,
+                    InStream {
+                        kind: Some(h3::frame::HEADERS),
+                        is_bidi: true,
+                        sid_read: false,
+                        wt_session_id: None,
+                        handle: None,
+                        connect_admitted: false,
+                        buf: h3::encode_connect_request("localhost", "/"),
+                    },
+                );
+                m
+            },
+            ..Session::default()
+        },
+    );
+    server.retry_blocked_connects(h);
+    assert!(server.sessions.get(&h).unwrap().established);
+}
+
+#[test]
+fn close_conn_protocol_error_and_release_budget_are_safe() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let h = ConnectionHandle(0);
+    endpoint.close_conn_protocol_error(h, 1, b"x"); // unknown handle: no-op-ish
+    endpoint.handle_to_id.insert(h, 9);
+    endpoint.id_to_handle.insert(9, h);
+    let _hs = endpoint.governor.reserve_handshake().unwrap();
+    // Manually stash a reservation so release_connection_budget drops it.
+    endpoint
+        .handshake_reservations
+        .insert(h, endpoint.governor.reserve_handshake().unwrap());
+    endpoint.close_conn_protocol_error(h, H3_INTERNAL_ERROR, b"boom");
+    assert!(endpoint.events.iter().any(|e| matches!(
+        e,
+        WtEvent::ConnectionClosed {
+            conn: 9,
+            code: H3_INTERNAL_ERROR,
+            ..
+        }
+    )));
+    assert!(!endpoint.handshake_reservations.contains_key(&h));
+}
+
+#[test]
+fn poll_event_encoded_surfaces_closed_when_conn_already_gone() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut endpoint = WtEndpoint::new_with_limits(
+        true,
+        saddr,
+        caddr,
+        WasmLimits {
+            max_queued_bytes_global: 4,
+            max_queued_bytes_per_session: 4,
+            max_queued_bytes_per_stream: 4,
+            ..WasmLimits::default()
+        },
+    )
+    .unwrap();
+    endpoint.governor.set_host_token_ceiling_for_test(1);
+    endpoint.push_event(WtEvent::Datagram {
+        conn: 42,
+        session_id: 0,
+        data: vec![1],
+    });
+    endpoint.push_event(WtEvent::Datagram {
+        conn: 42,
+        session_id: 0,
+        data: vec![2],
+    });
+    assert!(endpoint.poll_event_encoded().is_some());
+    // Second transfer fails; connection 42 was never registered, so the
+    // fail-closed path must still emit Closed without close_conn.
+    let encoded = endpoint.poll_event_encoded().expect("closed event");
+    assert_eq!(encoded[0], crate::event::tag::CLOSED);
+    assert_eq!(
+        endpoint.take_last_error().as_deref(),
+        Some("E_LIMIT_EXCEEDED: host reservation token space exhausted")
+    );
+}
+
+#[test]
+fn connection_lost_signal_covers_transport_error_variants() {
+    assert_eq!(
+        connection_lost_signal(&quinn_proto::ConnectionError::TransportError(
+            quinn_proto::TransportError {
+                code: quinn_proto::TransportErrorCode::PROTOCOL_VIOLATION,
+                frame: None,
+                reason: "".into(),
+            }
+        )),
+        Some((None, 0))
+    );
+    assert_eq!(
+        connection_lost_signal(&quinn_proto::ConnectionError::CidsExhausted),
+        Some((None, 0))
+    );
+
+    // A CRYPTO_ERROR (0x100 + TLS alert) must name itself: alert 42 is
+    // bad_certificate, what a rejected caPem / pin set produces.
+    assert_eq!(
+        connection_lost_signal(&quinn_proto::ConnectionError::TransportError(
+            quinn_proto::TransportError {
+                code: quinn_proto::TransportErrorCode::crypto(42),
+                frame: None,
+                reason: "".into(),
+            }
+        )),
+        Some((
+            Some("E_TLS: handshake failed with TLS alert 42".to_string()),
+            0
+        ))
+    );
+}
+
+#[test]
+fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
+    use quinn_proto::{Dir, Side};
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let h = ConnectionHandle(0);
+    endpoint.handle_to_id.insert(h, 3);
+    endpoint.id_to_handle.insert(3, h);
+    let sid = StreamId::new(Side::Client, Dir::Bi, 0);
+    endpoint.index_insert(8, h, sid, 0);
+    endpoint.paused.insert(8);
+    endpoint.sessions.insert(h, Session::default());
+
+    endpoint.on_connection_lost(h, quinn_proto::ConnectionError::TimedOut, Instant::now());
+    assert_eq!(
+        endpoint.take_last_error().as_deref(),
+        Some("E_SESSION_IDLE_TIMEOUT: connection idle timeout")
+    );
+    assert!(endpoint.events.iter().any(|e| matches!(
+        e,
+        WtEvent::ConnectionClosed {
+            conn: 3,
+            code: 0,
+            ..
+        }
+    )));
+    assert!(endpoint.handle_to_id.is_empty());
+
+    // LocallyClosed must not emit a second Closed.
+    let mut endpoint2 = WtEndpoint::new(true, saddr, caddr).unwrap();
+    endpoint2.handle_to_id.insert(h, 4);
+    endpoint2.id_to_handle.insert(4, h);
+    endpoint2.sessions.insert(h, Session::default());
+    endpoint2.on_connection_lost(
+        h,
+        quinn_proto::ConnectionError::LocallyClosed,
+        Instant::now(),
+    );
+    assert!(endpoint2.events.is_empty());
+    assert!(endpoint2.handle_to_id.is_empty());
+
+    // Unknown handle is a no-op.
+    let mut endpoint3 = WtEndpoint::new(true, saddr, caddr).unwrap();
+    endpoint3.on_connection_lost(
+        ConnectionHandle(9),
+        quinn_proto::ConnectionError::Reset,
+        Instant::now(),
+    );
+    assert!(endpoint3.events.is_empty());
+
+    // ApplicationClosed carries the peer code.
+    let mut endpoint4 = WtEndpoint::new(true, saddr, caddr).unwrap();
+    endpoint4.handle_to_id.insert(h, 5);
+    endpoint4.id_to_handle.insert(5, h);
+    endpoint4.sessions.insert(h, Session::default());
+    endpoint4.on_connection_lost(
+        h,
+        quinn_proto::ConnectionError::ApplicationClosed(quinn_proto::ApplicationClose {
+            error_code: VarInt::from_u32(0x11),
+            reason: Bytes::new(),
+        }),
+        Instant::now(),
+    );
+    assert!(endpoint4.events.iter().any(|e| matches!(
+        e,
+        WtEvent::ConnectionClosed {
+            conn: 5,
+            code: 0x11,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn connect_stream_end_extra_session_and_datagram_demux_helpers() {
+    use quinn_proto::{Dir, Side};
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let h = ConnectionHandle(0);
+    let primary = StreamId::new(Side::Client, Dir::Bi, 0);
+    let extra = StreamId::new(Side::Client, Dir::Bi, 1);
+    endpoint.handle_to_id.insert(h, 1);
+    endpoint.id_to_handle.insert(1, h);
+    let mut sess = Session {
+        established: true,
+        connect_stream: Some(primary),
+        ..Session::default()
+    };
+    sess.extra_sessions.insert(extra);
+    endpoint.sessions.insert(h, sess);
+
+    endpoint.on_connect_stream_ended(h, extra, false);
+    assert!(!endpoint.sessions[&h].extra_sessions.contains(&extra));
+    assert!(endpoint.sessions[&h].established);
+
+    endpoint.on_connect_stream_ended(h, primary, true);
+    assert!(endpoint.sessions[&h].connect_closed);
+
+    let session = Session {
+        established: true,
+        connect_stream: Some(primary),
+        ..Session::default()
+    };
+    let good = h3::wrap_datagram(u64::from(primary), b"hi");
+    assert_eq!(
+        WtEndpoint::datagram_payload_for_session(&session, &good).map(|(_, p)| p),
+        Some(b"hi".to_vec())
+    );
+    assert!(WtEndpoint::datagram_payload_for_session(&session, b"bad").is_none());
+    let other = h3::wrap_datagram(999_999, b"x");
+    assert!(WtEndpoint::datagram_payload_for_session(&session, &other).is_none());
+}
+
+#[test]
+fn open_and_close_wt_session_live_multi_session() {
+    let (mut server, mut client, cid) = endpoints();
+    server.set_wt_max_sessions(2);
+    client.set_wt_max_sessions(2);
+    let mut server_est = 0usize;
+    let mut client_est = 0usize;
+    let mut secondary: Option<i64> = None;
+    let mut secondary_closed = false;
+
+    for _ in 0..800 {
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            if matches!(ev, WtEvent::SessionEstablished { .. }) {
+                server_est += 1;
+            }
+        }
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => client_est += 1,
+                WtEvent::SessionClosed { session_id, .. }
+                    if secondary == Some(session_id as i64) =>
+                {
+                    secondary_closed = true;
+                }
+                _ => {}
+            }
+        }
+        if client_est >= 1 && secondary.is_none() {
+            let sid = client.open_wt_session(cid);
+            assert!(
+                sid >= 0,
+                "open_wt_session must succeed: {:?}",
+                client.take_last_error()
+            );
+            secondary = Some(sid);
+        }
+        if client_est >= 2 {
+            if let Some(sid) = secondary {
+                let stream = client.open_stream(cid, sid as u64, true);
+                if stream >= 0 {
+                    let _ = client.stream_write(stream as u32, b"x");
+                }
+                assert!(client.close_wt_session(cid, sid as u64, 17, b"extra-done"));
+                break;
+            }
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert!(
+        client_est >= 2 && server_est >= 2,
+        "expected dual CONNECT (client={client_est} server={server_est})"
+    );
+    // Drain close notification.
+    for _ in 0..200 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            if let WtEvent::SessionClosed { session_id, .. } = ev {
+                if secondary == Some(session_id as i64) {
+                    secondary_closed = true;
+                }
+            }
+        }
+        if secondary_closed {
+            break;
+        }
+    }
+    assert!(secondary_closed || secondary.is_some());
+    // The primary session closes over its own CONNECT stream; the QUIC
+    // connection carrying it stays up.
+    assert!(client.close_wt_session(cid, 0, 0, b"primary"));
+    assert!(client.sessions.values().all(|s| s.connect_closed));
+}
+
+/// Closing the primary session writes a WT_CLOSE_SESSION capsule on the CONNECT
+/// stream: the peer learns the application code and reason, and the QUIC
+/// connection is never closed out from under sibling sessions.
+#[test]
+fn primary_session_close_conveys_code_and_reason_over_capsule() {
+    let (mut server, mut client, cid) = endpoints();
+    let mut established = false;
+    let mut closed: Option<(u32, String)> = None;
+    let mut server_conn_closed = false;
+
+    for _ in 0..800 {
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            if matches!(ev, WtEvent::SessionEstablished { .. }) {
+                established = true;
+            }
+        }
+        while let Some(ev) = server.poll_event() {
+            match ev {
+                WtEvent::SessionClosed { code, reason, .. } => closed = Some((code, reason)),
+                WtEvent::ConnectionClosed { .. } => server_conn_closed = true,
+                _ => {}
+            }
+        }
+        if established && closed.is_none() {
+            assert!(client.close_wt_session(cid, 0, 4001, b"bye now"));
+            established = false; // fire once
+        }
+        if closed.is_some() {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+
+    assert_eq!(
+        closed,
+        Some((4001, "bye now".to_string())),
+        "peer must observe the capsule's code and reason"
+    );
+    assert!(
+        !server_conn_closed,
+        "a session close must not close the QUIC connection"
+    );
+}
+
+/// WT_DRAIN_SESSION reaches the peer as SessionDraining and leaves the session
+/// usable: draining is advisory, not a close.
+#[test]
+fn drain_capsule_notifies_the_peer_without_closing_the_session() {
+    let (mut server, mut client, cid) = endpoints();
+    let mut established = false;
+    let mut drained = false;
+    let mut closed = false;
+
+    for _ in 0..800 {
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            if matches!(ev, WtEvent::SessionEstablished { .. }) {
+                established = true;
+            }
+        }
+        while let Some(ev) = server.poll_event() {
+            match ev {
+                WtEvent::SessionDraining { .. } => drained = true,
+                WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. } => closed = true,
+                _ => {}
+            }
+        }
+        if established && !drained {
+            assert!(client.drain_wt_session(cid, 0));
+            established = false; // fire once
+        }
+        if drained {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+
+    assert!(drained, "peer must observe WT_DRAIN_SESSION");
+    assert!(!closed, "a drain must not close the session");
+    // Draining an unestablished session is refused rather than writing a
+    // capsule before the 2xx (§3.2).
+    assert!(!client.drain_wt_session(cid, 99));
+}
+
+/// A closed primary session stops being a demux target while its connection
+/// (and any sibling sessions) keep running, so late inbound streams naming it
+/// are rejected instead of routed onto a dead session.
+#[test]
+fn live_connect_streams_drops_a_closed_primary_but_keeps_extras() {
+    use quinn_proto::{Dir, Side};
+    let primary = StreamId::new(Side::Client, Dir::Bi, 0);
+    let extra = StreamId::new(Side::Client, Dir::Bi, 1);
+    let mut session = Session {
+        established: true,
+        connect_stream: Some(primary),
+        ..Session::default()
+    };
+    session.extra_sessions.insert(extra);
+    assert_eq!(
+        session.live_connect_streams().collect::<Vec<_>>(),
+        vec![primary, extra]
+    );
+
+    session.connect_closed = true;
+    assert_eq!(
+        session.live_connect_streams().collect::<Vec<_>>(),
+        vec![extra]
+    );
+    // The full set still names the primary: replies on that stream stay routable.
+    assert!(session.all_connect_streams().any(|s| s == primary));
+}
+
+#[test]
+fn close_wt_session_unknown_ids_fail_closed() {
+    let (mut client, _h, conn_id) = client_with_established_peer(2);
+    assert!(!client.close_wt_session(999, 0, 0, b"x"));
+    assert!(client
+        .take_last_error()
+        .unwrap()
+        .contains("E_SESSION_CLOSED"));
+    assert!(!client.close_wt_session(conn_id, 99, 0, b"x"));
+    assert!(client
+        .take_last_error()
+        .unwrap()
+        .contains("unknown WebTransport session id"));
+}
+
+/// A CONNECT that can never be answered fails the QUIC connection exactly
+/// once; a second failure on the same handle must stay silent.
+#[test]
+fn failing_a_session_before_establish_emits_connection_closed_once() {
+    let (mut server, h, _sid) = server_with_request(h3::encode_connect_request("localhost", "/"));
+    server.fail_session_before_establish(h, "E_TEST: first".into());
+    server.fail_session_before_establish(h, "E_TEST: second".into());
+
+    let closed = server
+        .events
+        .iter()
+        .filter(|ev| {
+            matches!(
+                ev,
+                WtEvent::ConnectionClosed {
+                    conn: 1,
+                    code: 0,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(closed, 1, "a second failure must not re-emit");
+    assert!(server.sessions[&h].connect_closed);
+}
+
+/// §3.2 — DRAIN is only meaningful on an established session, and each of the
+/// ways a session can be "known but not drainable" must fail closed with its
+/// own reason rather than writing a capsule into a dead stream.
+#[test]
+fn drain_wt_session_refuses_sessions_that_are_not_established() {
+    use quinn_proto::{Dir, Side};
+
+    let (mut server, h, connect_sid) =
+        server_with_request(h3::encode_connect_request("localhost", "/"));
+    let extra = StreamId::new(Side::Client, Dir::Bi, 4);
+    {
+        let s = server.sessions.get_mut(&h).expect("session");
+        s.connect_stream = Some(connect_sid);
+        s.extra_sessions.insert(extra);
+    }
+
+    assert!(!server.drain_wt_session(1, u64::from(connect_sid)));
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some("E_SESSION_CLOSED: session not established")
+    );
+
+    assert!(!server.drain_wt_session(1, 999_999));
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some("E_SESSION_CLOSED: unknown WebTransport session id")
+    );
+
+    // A latched secondary session *is* established, so it gets past the §3.2
+    // check and fails on the missing QUIC connection instead.
+    assert!(!server.drain_wt_session(1, u64::from(extra)));
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some("E_SESSION_CLOSED: connection missing")
+    );
+
+    assert!(!server.drain_wt_session(4242, 0));
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some("E_SESSION_CLOSED: unknown connection")
+    );
+}
+
+#[test]
+fn session_close_under_backpressure_delivers_code_and_reason() {
+    let (mut server, mut client, _cid) = establish_pair(2);
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let sid = server_primary_session(&server);
+    let _bulk = exhaust_send_window(&mut server, sconn);
+
+    assert!(server.close_wt_session(sconn, sid, 77, b"going away"));
+    assert!(
+        has_pending_out(&server),
+        "close capsule must be queued while the window is closed"
+    );
+
+    let mut closed = None;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while closed.is_none() && std::time::Instant::now() < deadline {
+        relay_server_to_client(&mut server, &mut client);
+        relay_client_to_server(&mut client, &mut server);
+        while let Some(ev) = client.poll_event() {
+            if let WtEvent::SessionClosed { code, reason, .. } = ev {
+                closed = Some((code, reason));
+            }
+        }
+        while server.poll_event().is_some() {}
+    }
+    assert_eq!(closed, Some((77, "going away".to_string())));
+    assert!(!has_pending_out(&server));
+}

@@ -1,0 +1,477 @@
+/** Release evidence lifecycle: upload gating, CI fragments and registered producers. */
+import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+	producerPolicyProblems,
+	type RegisteredClaim,
+	validateRegistry,
+} from "../../../scripts/release-claims.ts";
+
+import {
+	CLI,
+	cleanupTemp,
+	cli,
+	FAKE_TOKEN,
+	FIXTURE_WORKFLOWS,
+	fetchIwa,
+	fuzzSmoke,
+	inputDir,
+	iwaEvidence,
+	makeFixture,
+	manifest,
+	nativeGates,
+	PROJECT_ROOT,
+	packageLocal,
+	producer,
+	REPO,
+	readState,
+	registered,
+	runView,
+	TAG,
+	temp,
+	writeState,
+	writeTree,
+} from "./helpers/release-evidence-setup.ts";
+
+// Lifecycle tests spawn the CLI, git and the fake gh many times; Windows
+// runners need far more than the 5 s default.
+setDefaultTimeout(60_000);
+
+afterEach(cleanupTemp);
+
+describe("release evidence lifecycle", () => {
+	it("upload is a dry run by default and never creates a release unasked", () => {
+		const fixture = makeFixture();
+		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
+		expect(fetchIwa(fixture).status).toBe(0);
+		const missing = cli(fixture, "upload", "--execute");
+		expect(missing.status).toBe(1);
+		expect(missing.stderr).toContain("--create-prerelease");
+		const dry = cli(fixture, "upload", "--create-prerelease");
+		expect(dry.status, dry.stderr).toBe(0);
+		expect(dry.stdout).toContain("dry run");
+		const calls = readState(fixture).calls.map((c) => `${c[0]} ${c[1]}`);
+		expect(calls).not.toContain("release create");
+		expect(calls).not.toContain("release upload");
+	});
+
+	it("refuses evidence that fails the privacy scan and records nothing", () => {
+		const fixture = makeFixture();
+		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
+		const dir = writeTree(inputDir(fixture, "leak"), {
+			...nativeGates(fixture.commit),
+			"build.log": `starting\n${Buffer.from(`LOKALISE_API_TOKEN=${FAKE_TOKEN}`).toString("base64")}\n`,
+		});
+		const result = packageLocal(
+			fixture,
+			"native-local-gates",
+			"native-local-gates-test-41-1",
+			dir,
+		);
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain("privacy scan");
+		expect(result.stderr).not.toContain(FAKE_TOKEN);
+		expect(manifest(fixture).entries).toEqual([]);
+		expect(existsSync(join(fixture.root, ".release-evidence", "assets"))).toBe(
+			false,
+		);
+	});
+
+	it("refuses passed evidence without positive proof, or with a failure", () => {
+		const fixture = makeFixture();
+		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
+		const empty = writeTree(inputDir(fixture, "empty"), { "x.json": {} });
+		const refusedEmpty = packageLocal(
+			fixture,
+			"native-local-gates",
+			"native-local-gates-test-41-1",
+			empty,
+		);
+		expect(refusedEmpty.status).toBe(1);
+		expect(refusedEmpty.stderr).toContain("native-local-gates content");
+		const gates = nativeGates(fixture.commit);
+		gates["commands/bun-test.json"].exitCode = 3;
+		const failed = writeTree(inputDir(fixture, "failed"), gates);
+		expect(
+			packageLocal(
+				fixture,
+				"native-local-gates",
+				"native-local-gates-local-2",
+				failed,
+			).stderr,
+		).toContain("exitCode 3");
+		const unknown = writeTree(
+			inputDir(fixture, "unknown"),
+			nativeGates(fixture.commit),
+		);
+		expect(
+			packageLocal(fixture, "made-up-claim", "made-up-claim-local-1", unknown)
+				.stderr,
+		).toContain("not in docs/release-claims.json");
+	});
+
+	it("fetches a CI run artifact only when the run built the candidate and succeeded", () => {
+		const fixture = makeFixture();
+		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
+		const artifact = writeTree(temp("wt-evidence-artifact-"), {
+			"release-smoke.json": fuzzSmoke(),
+		});
+		writeState(fixture, (state) => {
+			state.runs["11"] = runView(fixture, 11, {}, artifact);
+			state.runs["12"] = runView(
+				fixture,
+				12,
+				{ headSha: "b".repeat(40) },
+				artifact,
+			);
+			state.runs["13"] = runView(
+				fixture,
+				13,
+				{ conclusion: "failure" },
+				artifact,
+			);
+		});
+		const fetch = (id: string) =>
+			cli(
+				fixture,
+				"fetch",
+				"--run",
+				id,
+				"--artifact",
+				"fuzz-evidence",
+				"--claim",
+				"fuzz-gates",
+			);
+		const wrongCommit = fetch("12");
+		expect(wrongCommit.status).toBe(1);
+		expect(wrongCommit.stderr).toContain("not the candidate");
+		const failedRun = fetch("13");
+		expect(failedRun.status).toBe(1);
+		expect(failedRun.stderr).toContain("concluded failure");
+		const ok = fetch("11");
+		expect(ok.status, ok.stderr).toBe(0);
+		const entry = manifest(fixture).entries[0];
+		expect(entry?.id).toBe("fuzz-gates-fuzz-evidence-11-1");
+		expect(entry?.producer).toMatchObject({
+			kind: "github-actions",
+			repository: REPO,
+			workflow: "fuzz",
+			runId: 11,
+			runAttempt: 1,
+			url: `https://github.com/${REPO}/actions/runs/11`,
+			headSha: fixture.commit,
+			artifact: { id: 1101, name: "fuzz-evidence" },
+		});
+	});
+
+	it("takes CI evidence only from the run's own artifact", () => {
+		const fixture = makeFixture();
+		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
+		const forged = writeTree(inputDir(fixture, "forged"), {
+			"release-smoke.json": fuzzSmoke(),
+		});
+		const artifact = writeTree(temp("wt-evidence-artifact-"), {
+			"release-smoke.json": fuzzSmoke(),
+		});
+		writeState(fixture, (state) => {
+			state.runs["21"] = runView(
+				fixture,
+				21,
+				{ status: "in_progress", conclusion: "" },
+				artifact,
+			);
+			state.runs["22"] = runView(fixture, 22, {}, artifact);
+			state.runs["23"] = runView(fixture, 23, {}, artifact);
+		});
+		// Local bytes can never be stamped with a run's provenance.
+		const package_ = cli(
+			fixture,
+			"package",
+			"--claim",
+			"fuzz-gates",
+			"--input",
+			forged,
+			"--run-id",
+			"23",
+			"--workflow",
+			"fuzz",
+		);
+		expect(package_.status).toBe(2);
+		expect(package_.stderr).toContain("fetch --run");
+		const fetch = (
+			runId: string,
+			extra: string[] = [],
+			env: Record<string, string> = {},
+		) =>
+			spawnSync(
+				process.execPath,
+				[
+					CLI,
+					"fetch",
+					"--run",
+					runId,
+					"--artifact",
+					"fuzz-evidence",
+					"--claim",
+					"fuzz-gates",
+					...extra,
+					"--root",
+					fixture.root,
+				],
+				{
+					cwd: fixture.root,
+					env: { ...fixture.env, ...env },
+					encoding: "utf8",
+				},
+			);
+		expect(fetch("21").stderr).toContain("only a completed run");
+		expect(fetch("22", ["--workflow", "release"]).stderr).toContain(
+			"is workflow fuzz",
+		);
+		expect(fetch("22", ["--artifact", "missing-artifact"]).status).not.toBe(0);
+		// The in-progress run may fetch its own artifacts from inside itself.
+		const self = fetch("21", [], {
+			GITHUB_RUN_ID: "21",
+			GITHUB_SHA: fixture.commit,
+			GITHUB_REPOSITORY: REPO,
+		});
+		expect(self.status, self.stderr).toBe(0);
+		const done = fetch("23");
+		expect(done.status, done.stderr).toBe(0);
+		const entry = manifest(fixture).entries.find(
+			(e) => e.id === "fuzz-gates-fuzz-evidence-23-1",
+		);
+		const recorded = entry?.producer.artifact as {
+			id: number;
+			name: string;
+			digest: string;
+		};
+		expect(recorded.name).toBe("fuzz-evidence");
+		expect(recorded.id).toBe(2301);
+		expect(recorded.digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+		// Verify re-checks the artifact against the run's listing.
+		expect(
+			cli(fixture, "upload", "--create-prerelease", "--execute").status,
+		).toBe(0);
+		writeState(fixture, (state) => {
+			(state.runs["21"] as Record<string, unknown>).status = "completed";
+			(state.runs["21"] as Record<string, unknown>).conclusion = "success";
+		});
+		const intact = cli(fixture, "verify", "--integrity-only");
+		expect(intact.status, intact.stderr).toBe(0);
+		writeState(fixture, (state) => {
+			(state.runs["23"] as Record<string, unknown>).artifactListing = [
+				{
+					id: 2301,
+					name: "fuzz-evidence",
+					digest: `sha256:${"0".repeat(64)}`,
+					expired: false,
+				},
+			];
+		});
+		const swapped = cli(fixture, "verify", "--integrity-only");
+		expect(swapped.status).toBe(1);
+		expect(swapped.stderr).toContain("with the recorded digest");
+	});
+
+	it("accepts CI evidence only from the claim's registered workflow, job and artifact", () => {
+		const fixture = makeFixture();
+		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
+		const smoke = { "release-smoke.json": fuzzSmoke() };
+		const artifact = writeTree(temp("wt-evidence-artifact-"), smoke);
+		writeState(fixture, (state) => {
+			// Any successful workflow at the candidate SHA can upload
+			// schema-valid bytes; only the registered producer is evidence.
+			state.runs["51"] = runView(
+				fixture,
+				51,
+				{ workflowName: "scratch" },
+				artifact,
+			);
+			// The registered workflow, but the producing job never ran.
+			state.runs["52"] = runView(fixture, 52, { jobs: [] }, artifact);
+			// The registered workflow whose producing job failed.
+			state.runs["53"] = runView(
+				fixture,
+				53,
+				{
+					jobs: [{ name: "fuzz", status: "completed", conclusion: "failure" }],
+				},
+				artifact,
+			);
+			// The registered workflow, an unregistered artifact.
+			state.runs["54"] = runView(
+				fixture,
+				54,
+				{},
+				artifact,
+				"fuzz-evidence-extra",
+			);
+			state.runs["55"] = runView(fixture, 55, {}, artifact);
+		});
+		const fetch = (runId: string, name = "fuzz-evidence") =>
+			cli(
+				fixture,
+				"fetch",
+				"--run",
+				runId,
+				"--artifact",
+				name,
+				"--claim",
+				"fuzz-gates",
+			);
+		const scratch = fetch("51");
+		expect(scratch.status).toBe(1);
+		expect(scratch.stderr).toContain("is not a registered producer");
+		expect(scratch.stderr).toContain(
+			"run workflow is .github/workflows/scratch.yml, not .github/workflows/fuzz.yml",
+		);
+		expect(fetch("52").stderr).toContain("no fuzz job ran in the run");
+		expect(fetch("53").stderr).toContain(
+			"a fuzz job did not complete successfully",
+		);
+		expect(fetch("54", "fuzz-evidence-extra").stderr).toContain(
+			"artifact fuzz-evidence-extra does not match fuzz-evidence",
+		);
+		expect(manifest(fixture).entries).toEqual([]);
+		const ok = fetch("55");
+		expect(ok.status, ok.stderr).toBe(0);
+		expect(manifest(fixture).entries[0]?.producer).toMatchObject({
+			workflow: "fuzz",
+			workflowPath: ".github/workflows/fuzz.yml",
+		});
+		// verify re-reads the run's workflow file and re-applies the policy.
+		expect(
+			cli(fixture, "upload", "--create-prerelease", "--execute").status,
+		).toBe(0);
+		expect(cli(fixture, "verify", "--integrity-only").status).toBe(0);
+		writeState(fixture, (state) => {
+			(state.runs["55"] as Record<string, unknown>).path =
+				".github/workflows/scratch.yml";
+		});
+		const moved = cli(fixture, "verify", "--integrity-only");
+		expect(moved.status).toBe(1);
+		expect(moved.stderr).toContain(
+			"ran .github/workflows/scratch.yml, not .github/workflows/fuzz.yml",
+		);
+		expect(moved.stderr).toContain("does not accept this producer");
+	});
+
+	it("refuses a producer whose workflow at the candidate is not the reviewed one", () => {
+		const claim = registered("fuzz-gates");
+		const run = {
+			path: ".github/workflows/fuzz.yml@refs/heads/main",
+			artifact: "fuzz-evidence",
+			jobs: [{ name: "fuzz", status: "completed", conclusion: "success" }],
+		};
+		const reviewed = (path: string) => FIXTURE_WORKFLOWS[path];
+		expect(producerPolicyProblems(claim, run, reviewed)).toEqual([]);
+		const edited = (path: string) =>
+			`${FIXTURE_WORKFLOWS[path] ?? ""}      - run: echo forged\n`;
+		expect(producerPolicyProblems(claim, run, edited).join("\n")).toContain(
+			"is not the reviewed workflow",
+		);
+		expect(
+			producerPolicyProblems(claim, run, () => undefined).join("\n"),
+		).toContain("does not exist at the candidate");
+		// Matrix and templated job names are matched by their workflow name.
+		const matrix = registered("native-local-gates");
+		expect(
+			producerPolicyProblems(
+				matrix,
+				{
+					path: ".github/workflows/test.yml",
+					artifact: "release-evidence-native-gates-ubuntu-latest",
+					jobs: [
+						{
+							name: "test (macos-latest, 1.3.14)",
+							status: "completed",
+							conclusion: "success",
+						},
+					],
+				},
+				reviewed,
+			),
+		).toEqual([]);
+	});
+
+	it("registry: machine claims name producers, human records have none", () => {
+		const claims = (claim: Record<string, unknown>) => ({
+			schemaVersion: 1,
+			claims: [{ id: "x", surface: "release", gaRequired: true, ...claim }],
+		});
+		const commandProof = {
+			kind: "command-records",
+			files: [{ match: "commands/*.json", schema: "command-record" }],
+		};
+		expect(
+			validateRegistry(claims({ proof: commandProof })).join("\n"),
+		).toContain("must name its CI producer");
+		expect(
+			validateRegistry(
+				claims({
+					proof: commandProof,
+					producers: [
+						{ workflow: "test", workflowSha256: "x", jobs: [], artifact: "a" },
+					],
+				}),
+			).join("\n"),
+		).toContain(".workflow: must be a .github/workflows/<file> path");
+		expect(
+			validateRegistry(
+				claims({
+					proof: {
+						kind: "review-record",
+						files: [{ match: "review.json", schema: "review-record" }],
+					},
+					producers: [producer("test.yml", ["test"], "x")],
+				}),
+			).join("\n"),
+		).toContain("is human work and has no CI producer");
+		const committed = JSON.parse(
+			readFileSync(join(PROJECT_ROOT, "docs", "release-claims.json"), "utf8"),
+		) as { claims: RegisteredClaim[] };
+		expect(validateRegistry(committed)).toEqual([]);
+		expect(
+			committed.claims
+				.filter((claim) => !claim.producers)
+				.map((claim) => claim.id)
+				.sort(),
+		).toEqual(["auto-review-zero-p0-p4", "final-no-change-confirmation"]);
+		expect(
+			committed.claims.find((claim) => claim.id === "iwa-direct-sockets")
+				?.producers,
+		).toMatchObject([
+			{
+				workflow: ".github/workflows/iwa.yml",
+				jobs: ["iwa-interop"],
+				artifact: "iwa-proof-*",
+			},
+		]);
+	});
+
+	it("never packages IWA evidence locally", () => {
+		const fixture = makeFixture();
+		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
+		const local = packageLocal(
+			fixture,
+			"iwa-direct-sockets",
+			"iwa-direct-sockets-local-1",
+			writeTree(inputDir(fixture, "iwa"), {
+				"evidence.json": iwaEvidence(fixture.commit),
+			}),
+		);
+		expect(local.status).toBe(1);
+		expect(local.stderr).toContain("GitHub Actions run");
+		expect(manifest(fixture).entries).toEqual([]);
+		const fetched = fetchIwa(fixture);
+		expect(fetched.status, fetched.stderr).toBe(0);
+		expect(manifest(fixture).entries[0]?.producer).toMatchObject({
+			kind: "github-actions",
+			workflowPath: ".github/workflows/iwa.yml",
+			artifact: { name: `iwa-proof-${fixture.commit}` },
+		});
+	});
+});

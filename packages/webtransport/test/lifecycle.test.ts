@@ -5,7 +5,7 @@
  * - metrics snapshot shape remains stable
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { connect, createServer } from "../src/index.js";
 import { nextPort } from "./helpers/network.js";
 

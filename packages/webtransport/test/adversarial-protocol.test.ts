@@ -15,7 +15,7 @@
  *   4. at least one defensive counter (rateLimited / limitExceeded) moved.
  */
 
-import { describe, it, expect, beforeAll } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";

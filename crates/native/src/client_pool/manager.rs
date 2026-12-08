@@ -1,0 +1,170 @@
+//! Pooled QUIC client endpoint manager and idle eviction.
+
+use super::*;
+
+/// Client pool manager. Global lazy singleton.
+pub struct ClientPoolManager {
+    pub(super) entries: Mutex<HashMap<PoolKey, Arc<PoolEntry>>>,
+}
+
+impl ClientPoolManager {
+    pub fn new() -> Self {
+        Self {
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Acquire a connection from the pool, or create a new endpoint and connect.
+    /// Returns (Connection, PoolReleaseGuard) when pooling; guard must be held until session closes.
+    pub async fn acquire_connect(
+        self: &Arc<Self>,
+        key: PoolKey,
+        connect_url: &str,
+        handshake_timeout_ms: u64,
+        create_endpoint: impl FnOnce() -> std::result::Result<
+            wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>,
+            Box<dyn std::error::Error + Send + Sync>,
+        >,
+    ) -> std::result::Result<
+        (
+            wtransport::Connection,
+            PoolReleaseGuard,
+            bool, /* was_pool_hit */
+        ),
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        let (entry, was_hit) = {
+            let mut guard = self.entries.lock().map_err(|_| "pool lock poisoned")?;
+            self.evict_idle_under_lock(&mut guard);
+            // Only a brand-new key needs headroom. If the pool is full and no
+            // idle entry can be evicted, reject rather than growing past the cap.
+            if !guard.contains_key(&key)
+                && guard.len() >= MAX_POOL_ENTRIES
+                && !self.evict_one_under_lock(&mut guard)
+            {
+                return Err("E_LIMIT_EXCEEDED: connection pool full".into());
+            }
+            match guard.get(&key) {
+                Some(ent) => {
+                    // Reserve a ref atomically under the pool lock: a plain
+                    // load-check then increment-after-unlock let N concurrent
+                    // acquirers each pass the cap and overshoot it by N-1.
+                    if ent
+                        .active_refs
+                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |r| {
+                            (r < MAX_SESSIONS_PER_KEY).then_some(r + 1)
+                        })
+                        .is_err()
+                    {
+                        return Err("E_LIMIT_EXCEEDED: max sessions per pool key".into());
+                    }
+                    (Arc::clone(ent), true)
+                }
+                None => {
+                    let endpoint = create_endpoint()?;
+                    let ent = Arc::new(PoolEntry {
+                        // Starts at 1: this caller's reserved ref (no external
+                        // increment below, so the cap is never overshot).
+                        endpoint,
+                        active_refs: AtomicU64::new(1),
+                        last_used_ms: AtomicU64::new(now_ms()),
+                    });
+                    guard.insert(key.clone(), Arc::clone(&ent));
+                    (ent, false)
+                }
+            }
+        };
+
+        if was_hit {
+            POOL_HITS.fetch_add(1, Ordering::Relaxed);
+        } else {
+            POOL_MISSES.fetch_add(1, Ordering::Relaxed);
+        }
+        let connect_result = tokio::time::timeout(
+            tokio::time::Duration::from_millis(handshake_timeout_ms),
+            entry.endpoint.connect(connect_url),
+        )
+        .await;
+
+        let conn = match connect_result {
+            Ok(Ok(conn)) => conn,
+            Ok(Err(err)) => {
+                self.release_failed_entry(&key, &entry);
+                return Err(map_connecting_error(err));
+            }
+            Err(_elapsed) => {
+                self.release_failed_entry(&key, &entry);
+                return Err("E_HANDSHAKE_TIMEOUT".into());
+            }
+        };
+
+        let release_guard = PoolReleaseGuard {
+            entry: Arc::clone(&entry),
+            _pool: Arc::clone(self),
+            _key: key.clone(),
+        };
+
+        Ok((conn, release_guard, was_hit))
+    }
+
+    pub(super) fn release_failed_entry(&self, key: &PoolKey, entry: &Arc<PoolEntry>) {
+        entry.active_refs.fetch_sub(1, Ordering::Relaxed);
+        entry.last_used_ms.store(now_ms(), Ordering::Relaxed);
+
+        let mut guard = match self.entries.lock() {
+            Ok(guard) => guard,
+            Err(_) => return,
+        };
+        let should_remove = guard
+            .get(key)
+            .map(|current| Arc::ptr_eq(current, entry))
+            .unwrap_or(false);
+        if should_remove {
+            guard.remove(key);
+            POOL_EVICT_BROKEN.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    pub(super) fn evict_idle_under_lock(&self, guard: &mut HashMap<PoolKey, Arc<PoolEntry>>) {
+        let now = now_ms();
+        let to_remove: Vec<PoolKey> = guard
+            .iter()
+            .filter(|(_, ent)| {
+                ent.active_refs.load(Ordering::Relaxed) == 0
+                    && now.saturating_sub(ent.last_used_ms.load(Ordering::Relaxed))
+                        > POOL_IDLE_TIMEOUT_MS
+            })
+            .map(|(k, _)| k.clone())
+            .collect();
+        for k in to_remove {
+            guard.remove(&k);
+            POOL_EVICT_IDLE.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Evict the least-recently-used idle entry. Returns whether an entry was
+    /// evicted (false means every entry is busy, so the pool cannot shrink).
+    pub(super) fn evict_one_under_lock(
+        &self,
+        guard: &mut HashMap<PoolKey, Arc<PoolEntry>>,
+    ) -> bool {
+        let victim = guard
+            .iter()
+            .filter(|(_, ent)| ent.active_refs.load(Ordering::Relaxed) == 0)
+            .min_by_key(|(_, ent)| ent.last_used_ms.load(Ordering::Relaxed))
+            .map(|(k, _)| k.clone());
+        if let Some(k) = victim {
+            guard.remove(&k);
+            POOL_EVICT_IDLE.fetch_add(1, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl Default for ClientPoolManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}

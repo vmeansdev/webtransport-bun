@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm, copyFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dir, "..");

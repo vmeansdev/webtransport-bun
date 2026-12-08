@@ -11,15 +11,6 @@
 //   renaming one is a breaking change needing a major bump, exactly as on the
 //   root entrypoint. Additive names still need the frozen list updated.
 //
-//   Engine internals — `@experimental`. The raw `WasmModule` ABI, the
-//   WasmSession/WasmStream constructors and handle fields, WasmTransportManager
-//   (beyond close()/metricsSnapshot()/setLog() of the manager serveOverUdp
-//   and connectWasm return),
-//   unwrap(), WasmSessionEvents, WasmCertModule, WasmCertRotator,
-//   selectBackend, isWasmRuntime, validateWasmWebTransportOptions and the W3C*
-//   helpers are tagged in their TSDoc and
-//   listed in docs/SPEC.md, "Experimental surfaces": they may change in a minor.
-//
 //   Stability label — still `candidate`. docs/release-status.json marks *both*
 //   `native` and `wasm` as `candidate`; `/wasm` becomes `stable` only once its
 //   required claims (chromium-wasm-interop, iwa-direct-sockets,
@@ -29,6 +20,8 @@
 // The cross-backend subset that is contract-tested on native *and* wasm is
 // `/portable`, not this module. See docs/WASM_1.0_PLAN.md.
 
+import type { WasmModule } from "./backend-wasm.js";
+
 export {
 	type BackendKind,
 	connectWasm,
@@ -37,15 +30,16 @@ export {
 	createWasmServer,
 	DEFAULT_WASM_LIMITS,
 	DEFAULT_WASM_RATE_LIMITS,
-	isWasmRuntime,
-	MemoryTicketStoreHost,
 	FileTicketStoreHost,
 	IndexedDBTicketStoreHost,
+	isWasmRuntime,
+	MemoryTicketStoreHost,
 	type NativeClientArgs,
 	normalizeWasmEndpointOptions,
 	selectBackend,
 	serveOverUdp,
 	type TicketStoreHost,
+	toWasmServerSession,
 	type WasmClientArgs,
 	type WasmConnectOptions,
 	type WasmEndpointOptions,
@@ -54,17 +48,30 @@ export {
 	type WasmNormalizedLimits,
 	type WasmNormalizedRateLimits,
 	type WasmRateLimitOptions,
+	WasmServerSession,
 	type WasmSession,
 	type WasmStream,
 	WasmTransportManager,
 	WasmWebTransport,
 	wasmClientPoolMetricsSnapshot,
-	toWasmServerSession,
-	WasmServerSession,
 } from "./backend.js";
+export type { WasmModule, WasmSessionEvents } from "./backend-wasm.js";
+export type {
+	WebTransportLike,
+	WtBidiStream,
+	WtCloseInfo,
+} from "./shared.js";
 export {
-	createServer,
+	createW3CMappedError,
+	normalizeW3CBrowserName,
+	validateW3CClientOptions,
+	type W3CClientOptionSurface,
+	type W3CCongestionControl,
+	type W3CDatagramsReadableType,
+} from "./w3c-client-options.js";
+export {
 	createIwaServer,
+	createServer,
 	loadWasmWebModule,
 	type WasmCreateServerOptions,
 	type WasmCreateServerTls,
@@ -76,23 +83,6 @@ export {
 	type WasmWebTransportOptions,
 	WasmWebTransportSendGroup,
 } from "./wasm-webtransport.js";
-export {
-	createW3CMappedError,
-	normalizeW3CBrowserName,
-	validateW3CClientOptions,
-	type W3CClientOptionSurface,
-	type W3CCongestionControl,
-	type W3CDatagramsReadableType,
-} from "./w3c-client-options.js";
-export type { WasmModule, WasmSessionEvents } from "./backend-wasm.js";
-export type {
-	WebTransportLike,
-	WtBidiStream,
-	WtCloseInfo,
-} from "./shared.js";
-export type { WebTransportCongestionControl } from "./types.js";
-
-import type { WasmModule } from "./backend-wasm.js";
 
 /**
  * Load the prebuilt Node/Bun wasm-bindgen module shipped with the npm package

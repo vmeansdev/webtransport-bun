@@ -90,9 +90,9 @@ async function bigWriteOnA(
 	});
 	// Count engine writes that made no progress (the blocked ones). The module
 	// object is frozen, so wrap it for this one endpoint only.
-	const endpoint = h.serverManager.endpoint as unknown as {
-		wasm: typeof wasm;
-	};
+	const endpoint = (
+		h.serverManager.endpoint as unknown as { ops: { wasm: typeof wasm } }
+	).ops;
 	const original = endpoint.wasm;
 	let blocked = 0;
 	endpoint.wasm = Object.create(original, {
@@ -203,7 +203,7 @@ describe.skipIf(!wasmAvailable)("wasm close reason", () => {
 			clientUdp.send = () => {};
 			// Leave stale text in the client endpoint's slot: an oversize
 			// datagram sets it through the raw engine call.
-			const raw = manager.endpoint as unknown as { eid: number };
+			const raw = (manager.endpoint as unknown as { ops: { eid: number } }).ops;
 			wasm.wt_send_datagram(
 				raw.eid,
 				session.conn,

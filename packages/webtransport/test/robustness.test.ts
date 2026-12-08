@@ -2,10 +2,10 @@
  * Phase 4: Robustness - lifecycle edge cases, cancel iterators, random action sequences.
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { connect, createServer } from "../src/index.js";
-import { connectWithRetry, nextPort } from "./helpers/network.js";
 import { forEachWithTimeout, nextWithTimeout } from "./helpers/harness.js";
+import { connectWithRetry, nextPort } from "./helpers/network.js";
 
 const BASE_PORT = 14500;
 
@@ -22,7 +22,9 @@ describe("robustness (Phase 4)", () => {
 				tls: { insecureSkipVerify: true },
 			});
 			try {
-				let stream;
+				let stream: Awaited<
+					ReturnType<typeof client.createBidirectionalStream>
+				>;
 				try {
 					stream = await client.createBidirectionalStream();
 				} catch {

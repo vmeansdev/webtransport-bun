@@ -1,0 +1,146 @@
+use super::{
+    parse_qpack_settings, wt_close_endpoint, wt_new_endpoint_with_options, wt_recv_packet,
+    wt_take_last_error, REGISTRY,
+};
+use crate::h3;
+
+/// The explicit capacity is the more specific request, so it wins over the
+/// boolean in both directions. Native resolves the same pair the same way;
+/// a divergence here would give one backend a dynamic table the other
+/// refuses on identical options.
+#[test]
+fn an_explicit_qpack_capacity_wins_over_the_boolean() {
+    assert_eq!(
+        parse_qpack_settings(&serde_json::json!({
+            "enableDynamicQpack": true,
+            "qpackMaxTableCapacity": 8192,
+        })),
+        h3::QpackLocalSettings {
+            max_table_capacity: 8192,
+            max_blocked_streams: h3::DEFAULT_QPACK_BLOCKED_STREAMS,
+        }
+    );
+
+    // Zero is a request, not an absent value: it asks for static-only even
+    // though the boolean asks for a table.
+    assert_eq!(
+        parse_qpack_settings(&serde_json::json!({
+            "enableDynamicQpack": true,
+            "qpackMaxTableCapacity": 0,
+        })),
+        h3::QpackLocalSettings::disabled()
+    );
+
+    assert_eq!(
+        parse_qpack_settings(&serde_json::json!({ "enableDynamicQpack": true })),
+        h3::QpackLocalSettings::default()
+    );
+
+    assert_eq!(
+        parse_qpack_settings(&serde_json::json!({})),
+        h3::QpackLocalSettings::disabled()
+    );
+}
+
+/// Both bounds hold whichever option asked for the capacity.
+#[test]
+fn qpack_settings_stay_within_the_hard_caps() {
+    assert_eq!(
+        parse_qpack_settings(&serde_json::json!({
+            "qpackMaxTableCapacity": u64::MAX,
+            "qpackBlockedStreams": u64::MAX,
+        })),
+        h3::QpackLocalSettings {
+            max_table_capacity: super::QPACK_MAX_TABLE_CAPACITY_HARD_CAP,
+            max_blocked_streams: super::QPACK_MAX_BLOCKED_STREAMS_HARD_CAP,
+        }
+    );
+}
+
+#[test]
+fn half_specified_server_cert_is_an_invalid_argument() {
+    for field in ["certPem", "keyPem"] {
+        let config = serde_json::json!({
+            "isServer": true,
+            "addr": "127.0.0.1:4433",
+            "peerAddr": "127.0.0.1:5544",
+            field: "pem",
+        })
+        .to_string();
+        let created: serde_json::Value =
+            serde_json::from_str(&wt_new_endpoint_with_options(&config)).expect("json");
+        let error = created["error"].as_str().expect("error string");
+        assert!(error.starts_with("E_INVALID_ARGUMENT:"), "{field}: {error}");
+    }
+}
+
+#[test]
+fn recv_packet_rejects_invalid_source_without_peer_fallback() {
+    let config = serde_json::json!({
+        "isServer": true,
+        "addr": "127.0.0.1:4433",
+        "peerAddr": "127.0.0.1:5544",
+        "limits": {
+            "maxSessions": 2000,
+            "maxHandshakesInFlight": 200,
+            "maxStreamsPerSessionBidi": 200,
+            "maxStreamsPerSessionUni": 200,
+            "maxStreamsGlobal": 50000,
+            "maxDatagramSize": 1200,
+            "maxQueuedBytesGlobal": 512 * 1024 * 1024,
+            "maxQueuedBytesPerSession": 2 * 1024 * 1024,
+            "maxQueuedBytesPerStream": 256 * 1024,
+            "backpressureTimeoutMs": 5000,
+            "handshakeTimeoutMs": 10000,
+            "idleTimeoutMs": 60000
+        },
+        "rateLimits": {
+            "handshakesPerSec": 20,
+            "handshakesBurst": 40,
+            "streamOpensPerSec": 200,
+            "streamOpensBurst": 400,
+            "datagramsIngressPerSec": 2000,
+            "datagramsIngressBurst": 5000
+        }
+    })
+    .to_string();
+    let created: serde_json::Value =
+        serde_json::from_str(&wt_new_endpoint_with_options(&config)).expect("endpoint json");
+    let eid = created
+        .get("eid")
+        .and_then(|value| value.as_u64())
+        .and_then(|value| u32::try_from(value).ok())
+        .expect("endpoint id");
+
+    wt_recv_packet(eid, b"ignored", "not-a-socket-address");
+
+    let error = wt_take_last_error(eid);
+    assert_eq!(error, "E_INTERNAL: invalid source address");
+    assert!(!error.contains("127.0.0.1"));
+    assert!(!error.contains("5544"));
+
+    REGISTRY.with(|registry| {
+        let registry = registry.borrow();
+        let endpoint = registry.get(&eid).expect("endpoint still registered");
+        let snapshot: serde_json::Value =
+            serde_json::from_str(&endpoint.governor_snapshot_json()).expect("snapshot json");
+        assert_eq!(
+            snapshot,
+            serde_json::json!({
+                "sessionsActive": 0,
+                "handshakesInFlight": 0,
+                "streamsActiveGlobal": 0,
+                "queuedBytesGlobal": 0,
+                "hostTokensActive": 0,
+                "rateLimitBucketCount": 0,
+                "rateLimitedHandshakeCount": 0,
+                "rateLimitedStreamOpenCount": 0,
+                "rateLimitedDatagramIngressCount": 0,
+                "handshakeTimeoutMs": 10000,
+                "idleTimeoutMs": 60000,
+            })
+        );
+    });
+
+    wt_close_endpoint(eid);
+}

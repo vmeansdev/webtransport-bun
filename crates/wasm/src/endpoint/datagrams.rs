@@ -1,0 +1,154 @@
+//! WebTransport H3 datagram framing, receive drain, and send path.
+
+use super::*;
+
+impl WtEndpoint {
+    pub(super) fn datagram_payload_for_session(
+        session: &Session,
+        dg: &[u8],
+    ) -> Option<(u64, Vec<u8>)> {
+        let (qsid, payload) = h3::unwrap_datagram(dg)?;
+        let sid = session.session_for_qsid(qsid)?;
+        Some((u64::from(sid), payload.to_vec()))
+    }
+
+    pub(super) fn drain_datagrams(&mut self, h: ConnectionHandle, now: Instant) {
+        let Some(&id) = self.handle_to_id.get(&h) else {
+            return;
+        };
+        loop {
+            if !self.has_event_slot_capacity(1) {
+                self.enqueue_capacity_waiter(h);
+                return;
+            }
+            if self.governor.available_event_bytes(id, None) == 0 {
+                self.enqueue_capacity_waiter(h);
+                return;
+            }
+            let dg = match self.conns.get_mut(&h) {
+                Some(c) => c.datagrams().recv(),
+                None => return,
+            };
+            let Some(dg) = dg else { break };
+            // Demux by quarter-session-id: only deliver datagrams that map to a
+            // live WT session on this connection (isolation between sessions).
+            let Some(session) = self.sessions.get(&h) else {
+                continue;
+            };
+            let Some((session_id, payload)) = Self::datagram_payload_for_session(session, &dg)
+            else {
+                continue;
+            };
+            // Over the per-IP ingress rate: drop this datagram and keep the
+            // connection, as native does. The limiter already counted it
+            // (`rateLimitedDatagramIngressCount`). Any other limiter error
+            // (missing ownership) still fails the connection closed.
+            if self.is_server {
+                if let Err(err) =
+                    self.rate_limiter
+                        .check_connection(now, id, RateLimitDimension::DatagramIngress)
+                {
+                    let rate_limited = err.starts_with("E_RATE_LIMITED");
+                    self.set_last_error(err);
+                    if rate_limited {
+                        continue;
+                    }
+                    self.close_conn_local(
+                        h,
+                        0,
+                        b"rate limiter unavailable",
+                        "E_INTERNAL: rate limiter unavailable".into(),
+                    );
+                    break;
+                }
+            }
+            if let Err(err) = self.try_push_event(WtEvent::Datagram {
+                conn: id,
+                session_id,
+                data: payload,
+            }) {
+                // Does not fit the queued-byte budget (the event-slot cap is
+                // checked at the top of the loop, so it cannot be the cause):
+                // drop and count it, like native; the connection and its
+                // sessions stay up.
+                self.set_last_error(err);
+                self.governor.count_datagram_dropped();
+            }
+        }
+    }
+
+    pub fn send_datagram(&mut self, conn_id: u32, session_id: u64, payload: &[u8]) -> bool {
+        if datagram_payload_exceeds_caps(
+            payload.len(),
+            self.governor.limits().max_datagram_size,
+            self.max_datagram_size(conn_id, session_id),
+        ) {
+            self.set_last_error("E_LIMIT_EXCEEDED: maxDatagramSize exceeded");
+            return false;
+        }
+        self.send_datagram_framed(conn_id, session_id, payload)
+    }
+
+    /// Frame + quinn send without the application-size pre-check (test-only).
+    /// Used to exercise `SendDatagramError::TooLarge` / queue-full arms that the
+    /// production pre-check otherwise makes unreachable.
+    #[cfg(test)]
+    pub(crate) fn send_datagram_unchecked_size(
+        &mut self,
+        conn_id: u32,
+        session_id: u64,
+        payload: &[u8],
+    ) -> bool {
+        self.send_datagram_framed(conn_id, session_id, payload)
+    }
+
+    pub(super) fn send_datagram_framed(
+        &mut self,
+        conn_id: u32,
+        session_id: u64,
+        payload: &[u8],
+    ) -> bool {
+        let Some(&h) = self.id_to_handle.get(&conn_id) else {
+            self.set_last_error("E_SESSION_CLOSED: unknown connection");
+            return false;
+        };
+        let Some(_connect_stream) = self
+            .sessions
+            .get(&h)
+            .and_then(|s| s.resolve_wt_session(session_id))
+        else {
+            self.set_last_error("E_SESSION_CLOSED: session not established");
+            return false;
+        };
+        let framed = h3::wrap_datagram(session_id, payload);
+        match self.conns.get_mut(&h) {
+            Some(c) => match c.datagrams().send(Bytes::from(framed), true) {
+                Ok(_) => true,
+                Err(SendDatagramError::TooLarge) => {
+                    self.set_last_error("E_LIMIT_EXCEEDED: maxDatagramSize exceeded");
+                    false
+                }
+                Err(_) => {
+                    self.set_last_error("E_QUEUE_FULL: datagram send queue blocked");
+                    false
+                }
+            },
+            None => {
+                self.set_last_error("E_SESSION_CLOSED: connection missing");
+                false
+            }
+        }
+    }
+
+    /// Effective WebTransport application payload cap for the given session.
+    /// Quinn reports the full QUIC DATAGRAM payload cap, so remove the encoded
+    /// quarter-session-id prefix before exposing it to callers.
+    pub fn max_datagram_size(&mut self, conn_id: u32, session_id: u64) -> Option<usize> {
+        let configured = self.governor.limits().max_datagram_size;
+        let &h = self.id_to_handle.get(&conn_id)?;
+        let _ = self.sessions.get(&h)?.resolve_wt_session(session_id)?;
+        let context_len = h3::datagram_prefix_len(session_id);
+        let transport = self.conns.get_mut(&h)?.datagrams().max_size()?;
+        Some(configured.min(transport.saturating_sub(context_len)))
+    }
+}

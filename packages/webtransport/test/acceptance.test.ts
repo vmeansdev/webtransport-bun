@@ -3,7 +3,7 @@
  * - P0-2: Sustained multi-stream traffic; streams opened/accepted repeatedly with limits enforced
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { connect, createServer } from "../src/index.js";
 import {
 	forEachWithTimeout,
@@ -224,7 +224,7 @@ describe("acceptance (Task gates)", () => {
 				),
 			);
 		} finally {
-			clients.forEach((c) => c.close());
+			for (const c of clients) c.close();
 			await server.close();
 		}
 	}, 40000);

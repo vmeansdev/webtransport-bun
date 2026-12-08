@@ -1,8 +1,8 @@
-import { describe, expect, test, beforeEach } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import {
 	chmodSync,
-	mkdtempSync,
 	lstatSync,
+	mkdtempSync,
 	rmSync,
 	symlinkSync,
 } from "node:fs";
@@ -18,9 +18,9 @@ import {
 	toWasmServerSession,
 	wasmClientPoolMetricsSnapshot,
 } from "../src/backend.js";
+import { wasmCaFingerprint, wasmPoolKey } from "../src/wasm-endpoint-pool.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
-import { wasmCaFingerprint, wasmPoolKey } from "../src/wasm-endpoint-pool.js";
 
 // Soft-skip when pkg is absent (local `bun test packages/`). With
 // WEBTRANSPORT_REQUIRE_WASM=1 the helper throws at import time instead.

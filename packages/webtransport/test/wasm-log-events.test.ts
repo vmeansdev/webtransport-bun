@@ -19,7 +19,7 @@ const wasm = wasmAvailable
 type LogEvent = { type: string; [k: string]: unknown };
 
 /** Managed server/client pair over an in-memory UDP switch, mirroring the
- * helper in wasm-limits.test.ts but wired up for {@link WasmTransportManager.setLog}. */
+ * helper in helpers/wasm-limits-setup.ts but wired up for {@link WasmTransportManager.setLog}. */
 async function realManagedPair() {
 	const relay = new InMemoryRelay();
 	const options = normalizeWasmEndpointOptions();

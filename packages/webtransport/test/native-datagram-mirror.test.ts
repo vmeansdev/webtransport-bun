@@ -10,23 +10,24 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	DATAGRAM_MIRROR_MAX,
 	MIRROR_FAILURE_CODES,
 } from "../src/datagram-mirror.js";
-import {
-	createServer,
-	E_QUEUE_FULL,
-	E_SESSION_CLOSED,
-	WebTransportError,
-} from "../src/index.js";
 import type {
 	ClientSession,
 	LimitsOptions,
 	ServerSession,
 	WebTransportServer,
+} from "../src/index.js";
+import {
+	createServer,
+	E_QUEUE_FULL,
+	E_SESSION_CLOSED,
+	WebTransportError,
 } from "../src/index.js";
 import { nextWithTimeout } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
@@ -412,19 +413,20 @@ describe("mirror send: the cap", () => {
 		expect(Number((declared[0]?.[1] as string).replaceAll("_", ""))).toBe(
 			DATAGRAM_MIRROR_MAX,
 		);
-		for (const file of [
-			"session.rs",
-			"server_napi.rs",
-			"session_registry.rs",
-		]) {
-			const source = readFileSync(
-				fileURLToPath(
-					new URL(`../../../crates/native/src/${file}`, import.meta.url),
-				),
-				"utf8",
+		const nativeSrc = fileURLToPath(
+			new URL("../../../crates/native/src/", import.meta.url),
+		);
+		const definitions = readdirSync(nativeSrc, { recursive: true })
+			.map(String)
+			.filter((name) => name.endsWith(".rs"))
+			.flatMap((name) =>
+				[
+					...readFileSync(join(nativeSrc, name), "utf8").matchAll(
+						/DATAGRAM_MIRROR_MAX:\s*u32\s*=/g,
+					),
+				].map(() => name),
 			);
-			expect(source).not.toMatch(/DATAGRAM_MIRROR_MAX:\s*u32\s*=/);
-		}
+		expect(definitions).toEqual(["datagram_mirror.rs"]);
 	});
 
 	it("an empty target list is a no-op that still returns the envelope", async () => {

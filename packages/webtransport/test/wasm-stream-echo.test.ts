@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
-	type WasmModule,
 	WasmEndpoint,
+	type WasmModule,
 	type WasmSessionEvents,
 } from "../src/backend-wasm.js";
 import { InMemoryRelay } from "../src/wasm-relay.js";

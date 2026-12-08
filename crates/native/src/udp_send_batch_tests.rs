@@ -1,0 +1,1316 @@
+struct WakeCounter(std::sync::atomic::AtomicUsize);
+impl std::task::Wake for WakeCounter {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn repoll_replaces_the_waker_and_ready_removes_registration() {
+    let backpressure = Arc::new(Backpressure::default());
+    backpressure.block(backpressure.generation());
+    let mut poller = Box::pin(RingPoller::new(Arc::clone(&backpressure)));
+    let old = Arc::new(WakeCounter(0.into()));
+    let replacement = Arc::new(WakeCounter(0.into()));
+    let old_waker = Waker::from(Arc::clone(&old));
+    let new_waker = Waker::from(Arc::clone(&replacement));
+    assert!(poller
+        .as_mut()
+        .poll_writable(&mut Context::from_waker(&old_waker))
+        .is_pending());
+    assert!(poller
+        .as_mut()
+        .poll_writable(&mut Context::from_waker(&new_waker))
+        .is_pending());
+    backpressure.drained();
+    assert_eq!(old.0.load(Ordering::SeqCst), 0);
+    assert_eq!(replacement.0.load(Ordering::SeqCst), 1);
+    assert!(poller
+        .as_mut()
+        .poll_writable(&mut Context::from_waker(&new_waker))
+        .is_ready());
+    assert!(backpressure.wakers.lock().unwrap().is_empty());
+}
+
+#[test]
+fn independent_waiters_cancel_and_rebind_without_retained_storage() {
+    let old_socket = Arc::new(Backpressure::default());
+    let new_socket = Arc::new(Backpressure::default());
+    old_socket.block(old_socket.generation());
+    new_socket.block(new_socket.generation());
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut pollers: Vec<_> = (0..512)
+        .map(|_| Box::pin(RingPoller::new(Arc::clone(&old_socket))))
+        .collect();
+    for poller in &mut pollers {
+        assert!(poller.as_mut().poll_writable(&mut cx).is_pending());
+    }
+    assert_eq!(old_socket.wakers.lock().unwrap().len(), 512);
+    pollers.truncate(256);
+    assert_eq!(old_socket.wakers.lock().unwrap().len(), 256);
+    // Quinn handles Rebind by replacing its socket and io_poller.
+    for poller in &mut pollers {
+        *poller = Box::pin(RingPoller::new(Arc::clone(&new_socket)));
+        assert!(poller.as_mut().poll_writable(&mut cx).is_pending());
+    }
+    assert!(old_socket.wakers.lock().unwrap().is_empty());
+    assert_eq!(new_socket.wakers.lock().unwrap().len(), 256);
+    drop(pollers);
+    assert!(new_socket.wakers.lock().unwrap().is_empty());
+}
+
+#[test]
+fn drain_refill_and_stale_full_mark_leave_current_waiters_armed() {
+    let backpressure = Arc::new(Backpressure::default());
+    let stale = backpressure.generation();
+    backpressure.block(stale);
+    let counter = Arc::new(WakeCounter(0.into()));
+    let waker = Waker::from(Arc::clone(&counter));
+    let mut cx = Context::from_waker(&waker);
+    let mut poller = Box::pin(RingPoller::new(Arc::clone(&backpressure)));
+    assert!(poller.as_mut().poll_writable(&mut cx).is_pending());
+    backpressure.drained();
+    backpressure.block(backpressure.generation());
+    // A wake for the earlier drain does not mean the refilled ring is ready.
+    assert!(poller.as_mut().poll_writable(&mut cx).is_pending());
+    backpressure.block(stale);
+    assert_eq!(backpressure.wakers.lock().unwrap().len(), 1);
+    backpressure.drained();
+    assert_eq!(counter.0.load(Ordering::SeqCst), 2);
+    backpressure.block(stale);
+    assert!(poller.as_mut().poll_writable(&mut cx).is_ready());
+    assert!(backpressure.wakers.lock().unwrap().is_empty());
+}
+
+#[test]
+fn drain_between_full_check_and_registration_is_rechecked_with_and_without_refill() {
+    struct DrainOnClone {
+        backpressure: Arc<Backpressure>,
+        refill: bool,
+        fired: AtomicBool,
+    }
+    unsafe fn clone_hook(data: *const ()) -> std::task::RawWaker {
+        let state = std::mem::ManuallyDrop::new(Arc::<DrainOnClone>::from_raw(data.cast()));
+        if !state.fired.swap(true, Ordering::SeqCst) {
+            state.backpressure.drained();
+            if state.refill {
+                state.backpressure.block(state.backpressure.generation());
+            }
+        }
+        std::task::RawWaker::new(Arc::into_raw(Arc::clone(&state)).cast(), &VTABLE)
+    }
+    unsafe fn wake(data: *const ()) {
+        drop(Arc::<DrainOnClone>::from_raw(data.cast()));
+    }
+    unsafe fn wake_by_ref(_data: *const ()) {}
+    unsafe fn drop_hook(data: *const ()) {
+        drop(Arc::<DrainOnClone>::from_raw(data.cast()));
+    }
+    const VTABLE: std::task::RawWakerVTable =
+        std::task::RawWakerVTable::new(clone_hook, wake, wake_by_ref, drop_hook);
+
+    for refill in [false, true] {
+        let (done_tx, done_rx) = sync_channel(1);
+        let worker = std::thread::spawn(move || {
+            let backpressure = Arc::new(Backpressure::default());
+            backpressure.block(backpressure.generation());
+            let state = Arc::new(DrainOnClone {
+                backpressure: Arc::clone(&backpressure),
+                refill,
+                fired: false.into(),
+            });
+            let waker = unsafe {
+                Waker::from_raw(std::task::RawWaker::new(
+                    Arc::into_raw(state).cast(),
+                    &VTABLE,
+                ))
+            };
+            let mut poller = Box::pin(RingPoller::new(Arc::clone(&backpressure)));
+            let result = poller
+                .as_mut()
+                .poll_writable(&mut Context::from_waker(&waker));
+            assert_eq!(result.is_pending(), refill);
+            assert_eq!(
+                backpressure.wakers.lock().unwrap().len(),
+                usize::from(refill)
+            );
+            backpressure.drained();
+            assert!(poller
+                .as_mut()
+                .poll_writable(&mut Context::from_waker(&waker))
+                .is_ready());
+            drop(poller);
+            assert!(backpressure.wakers.lock().unwrap().is_empty());
+            done_tx.send(()).unwrap();
+        });
+        done_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("registration race deadlocked");
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn drain_wakes_outside_the_registry_lock() {
+    struct LockCheckingWake(std::sync::Weak<Backpressure>);
+    impl std::task::Wake for LockCheckingWake {
+        fn wake(self: Arc<Self>) {
+            assert!(self.0.upgrade().unwrap().wakers.try_lock().is_ok());
+        }
+    }
+    let backpressure = Arc::new(Backpressure::default());
+    backpressure.block(backpressure.generation());
+    let waker = Waker::from(Arc::new(LockCheckingWake(Arc::downgrade(&backpressure))));
+    let mut poller = Box::pin(RingPoller::new(Arc::clone(&backpressure)));
+    assert!(poller
+        .as_mut()
+        .poll_writable(&mut Context::from_waker(&waker))
+        .is_pending());
+    backpressure.drained();
+}
+
+#[test]
+fn partial_batch_eagain_resume_never_resends_the_accepted_prefix() {
+    let mut accepted = Vec::new();
+    let mut calls = 0;
+    let mut waits = 0;
+    let outcome = drive_send_batch(
+        5,
+        SendEagainMode::Wait,
+        |offset, remaining| {
+            calls += 1;
+            match calls {
+                1 => {
+                    accepted.extend(offset..offset + 2);
+                    Ok(2)
+                }
+                2 | 3 => {
+                    assert_eq!((offset, remaining), (2, 3));
+                    Err(io::ErrorKind::WouldBlock.into())
+                }
+                4 => {
+                    accepted.extend(offset..offset + remaining);
+                    Ok(remaining)
+                }
+                _ => panic!("unbounded send retry"),
+            }
+        },
+        || {
+            waits += 1;
+            Ok(())
+        },
+    );
+    assert_eq!(outcome, SendBatchOutcome::Complete { sent: 5 });
+    assert_eq!(accepted, vec![0, 1, 2, 3, 4]);
+    assert_eq!(waits, 2);
+}
+
+#[test]
+fn batch_wait_failure_and_zero_progress_are_terminal() {
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |_, _| Err(io::ErrorKind::WouldBlock.into()),
+        || Err(io::ErrorKind::ConnectionAborted.into()),
+    );
+    assert!(
+        matches!(outcome, SendBatchOutcome::Error { sent: 0, remaining: 3, error }
+        if error.kind == io::ErrorKind::ConnectionAborted)
+    );
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |_, _| Ok(0),
+        || panic!("zero progress is terminal"),
+    );
+    assert!(matches!(outcome, SendBatchOutcome::Error { error, .. }
+        if error.kind == io::ErrorKind::WriteZero));
+}
+
+fn segmented_output() -> OwnedTransmit {
+    OwnedTransmit {
+        destination: "127.0.0.1:1234".parse().unwrap(),
+        ecn: Some(EcnCodepoint::Ect0),
+        contents: vec![0, 1, 2, 3, 4],
+        segment_size: Some(2),
+        src_ip: Some("127.0.0.1".parse().unwrap()),
+    }
+}
+
+#[test]
+fn gso_fallback_retains_each_segment_and_metadata_until_accepted() {
+    let owned = segmented_output();
+    let mut accepted = Vec::new();
+    let mut calls = 0;
+    let mut waits = 0;
+    drive_fallback(
+        &owned,
+        |segment| {
+            calls += 1;
+            assert_eq!(segment.destination, owned.destination);
+            assert_eq!(segment.ecn, owned.ecn);
+            assert_eq!(segment.src_ip, owned.src_ip);
+            assert_eq!(segment.segment_size, None);
+            if calls == 2 || calls == 3 {
+                assert_eq!(segment.contents, &[2, 3]);
+                return Err(io::ErrorKind::WouldBlock.into());
+            }
+            accepted.push(segment.contents.to_vec());
+            Ok(())
+        },
+        || {
+            waits += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(accepted, vec![vec![0, 1], vec![2, 3], vec![4]]);
+    assert_eq!(waits, 2);
+}
+
+#[test]
+fn fallback_hard_error_and_cancelled_wait_stop_without_accepting_suffix() {
+    let owned = segmented_output();
+    let mut calls = 0;
+    let error = drive_fallback(
+        &owned,
+        |_| {
+            calls += 1;
+            if calls == 1 {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        },
+        || panic!("hard error cannot wait"),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(calls, 2);
+    let error = drive_fallback(
+        &owned,
+        |_| Err(io::ErrorKind::WouldBlock.into()),
+        || Err(io::ErrorKind::ConnectionAborted.into()),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::ConnectionAborted);
+}
+
+#[test]
+fn count_and_byte_credits_cover_pending_storage_and_release_on_drop() {
+    let count_budget = OutputBudget::new(2);
+    let credits: Vec<_> = (0..4).map(|_| count_budget.reserve(1).unwrap()).collect();
+    assert!(
+        matches!(count_budget.reserve(1), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+    );
+    assert_eq!(*count_budget.usage.lock().unwrap(), (4, 4));
+    drop(credits);
+    assert_eq!(*count_budget.usage.lock().unwrap(), (0, 0));
+    let byte_budget = Arc::new(OutputBudget {
+        max_count: 4,
+        max_bytes: 5,
+        usage: Mutex::new((0, 0)),
+    });
+    let first = byte_budget.reserve(3).unwrap();
+    assert!(
+        matches!(byte_budget.reserve(3), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
+    );
+    let second = byte_budget.reserve(2).unwrap();
+    assert_eq!(*byte_budget.usage.lock().unwrap(), (2, 5));
+    drop((first, second));
+    assert_eq!(*byte_budget.usage.lock().unwrap(), (0, 0));
+}
+
+fn local_socket() -> (tokio::runtime::Runtime, Arc<BatchedUdpSocket>) {
+    use super::*;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let guard = runtime.enter();
+    let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    raw.set_nonblocking(true).unwrap();
+    let inner = wtransport::quinn::Runtime::wrap_udp_socket(
+        &wtransport::quinn::TokioRuntime,
+        raw.try_clone().unwrap(),
+    )
+    .unwrap();
+    let socket = Arc::new(BatchedUdpSocket::spawn(inner, raw, 2, Duration::ZERO));
+    drop(guard);
+    (runtime, socket)
+}
+
+fn controlled_socket<F>(flush: F) -> (tokio::runtime::Runtime, Arc<BatchedUdpSocket>)
+where
+    F: Fn(&Backpressure, &[QueuedTransmit]) -> io::Result<()> + Send + 'static,
+{
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let guard = runtime.enter();
+    let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    raw.set_nonblocking(true).unwrap();
+    let inner = wtransport::quinn::Runtime::wrap_udp_socket(
+        &wtransport::quinn::TokioRuntime,
+        raw.try_clone().unwrap(),
+    )
+    .unwrap();
+    let (tx, rx) = sync_channel(2);
+    let backpressure = Arc::new(Backpressure {
+        diagnostics: Some(Component::test_armed("udp-socket")),
+        ..Backpressure::default()
+    });
+    let worker = Arc::clone(&backpressure);
+    let flusher = std::thread::spawn(move || {
+        run_flusher(rx, 2, Duration::ZERO, &worker, |pending| {
+            flush(&worker, pending)
+        });
+    });
+    let socket = Arc::new(BatchedUdpSocket {
+        inner,
+        direct_socket: raw,
+        tx,
+        backpressure,
+        budget: OutputBudget::new(2),
+        flusher: Some(flusher),
+    });
+    drop(guard);
+    (runtime, socket)
+}
+
+#[test]
+fn quinn_poll_before_send_blocks_full_ring_before_any_peer_hint_is_inspected() {
+    let (entered_tx, entered_rx) = sync_channel(1);
+    let (_runtime, socket) = controlled_socket(move |control, pending| {
+        entered_tx.send(pending.len()).unwrap();
+        control.wait_control(Duration::from_secs(2))
+    });
+    let transmit = segmented_output();
+    socket.try_send(&transmit.as_transmit()).unwrap();
+    assert_eq!(entered_rx.recv_timeout(Duration::from_secs(1)).unwrap(), 1);
+    socket.try_send(&transmit.as_transmit()).unwrap();
+    socket.try_send(&transmit.as_transmit()).unwrap();
+    assert_eq!(
+        socket.try_send(&transmit.as_transmit()).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    let mut hinted_peer = Arc::clone(&socket).create_io_poller();
+    let mut unrelated_peer = Arc::clone(&socket).create_io_poller();
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut hint_inspections = 0;
+    for _ in 0..1000 {
+        for poller in [&mut hinted_peer, &mut unrelated_peer] {
+            // Quinn 0.11.11 connection.rs:1031 polls before socket.try_send.
+            if poller.as_mut().poll_writable(&mut cx).is_ready() {
+                hint_inspections += 1;
+                let _ = socket.try_send(&transmit.as_transmit());
+            }
+        }
+    }
+    assert_eq!(
+        hint_inspections, 0,
+        "no peer may release socket-wide ring pressure"
+    );
+    assert_eq!(socket.backpressure.wakers.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn shutdown_while_fallback_waits_joins_and_releases_only_after_terminal_error() {
+    let (entered_tx, entered_rx) = sync_channel(1);
+    let (_runtime, socket) = controlled_socket(move |control, pending| {
+        let entered = std::cell::Cell::new(false);
+        drive_fallback(
+            &pending[0],
+            |_| Err(io::ErrorKind::WouldBlock.into()),
+            || {
+                if !entered.replace(true) {
+                    entered_tx.send(()).unwrap();
+                }
+                control.wait_control(Duration::from_secs(2))
+            },
+        )
+    });
+    let transmit = segmented_output();
+    socket.try_send(&transmit.as_transmit()).unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    socket.try_send(&transmit.as_transmit()).unwrap();
+    let control = Arc::clone(&socket.backpressure);
+    let budget = Arc::clone(&socket.budget);
+    assert_eq!(*budget.usage.lock().unwrap(), (2, 10));
+    let mut poller = Arc::clone(&socket).create_io_poller();
+    control.block(control.generation());
+    let counter = Arc::new(WakeCounter(0.into()));
+    let waker = Waker::from(Arc::clone(&counter));
+    let mut cx = Context::from_waker(&waker);
+    assert!(poller.as_mut().poll_writable(&mut cx).is_pending());
+    let (closed_tx, closed_rx) = sync_channel(1);
+    let closer = std::thread::spawn(move || {
+        drop(socket);
+        closed_tx.send(()).unwrap();
+    });
+    closed_rx
+        .recv_timeout(Duration::from_secs(1))
+        .expect("owned flusher did not join within the shutdown bound");
+    closer.join().unwrap();
+    assert_eq!(
+        control.check().unwrap_err().kind(),
+        io::ErrorKind::ConnectionAborted
+    );
+    assert_eq!(*budget.usage.lock().unwrap(), (0, 0));
+    assert_eq!(counter.0.load(Ordering::SeqCst), 1);
+    assert!(
+        matches!(poller.as_mut().poll_writable(&mut cx), Poll::Ready(Err(error))
+        if error.kind() == io::ErrorKind::ConnectionAborted)
+    );
+    let snap = control.diagnostics.as_ref().unwrap().test_snapshot();
+    for index in 1..=3 {
+        assert_eq!(snap["gauges"][index]["gauge"]["current"], 0);
+    }
+}
+
+#[test]
+fn dropping_last_socket_from_a_flusher_wakeup_cannot_join_its_own_thread() {
+    struct DropSocketOnWake {
+        socket: Mutex<Option<Arc<BatchedUdpSocket>>>,
+        done: SyncSender<()>,
+    }
+    impl std::task::Wake for DropSocketOnWake {
+        fn wake(self: Arc<Self>) {
+            let socket = self.socket.lock().unwrap().take();
+            drop(socket);
+            self.done.send(()).unwrap();
+        }
+    }
+    let (release_tx, release_rx) = sync_channel(1);
+    let (_runtime, socket) = controlled_socket(move |_, _| {
+        release_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        Ok(())
+    });
+    let control = Arc::clone(&socket.backpressure);
+    let (done_tx, done_rx) = sync_channel(1);
+    let waker = Waker::from(Arc::new(DropSocketOnWake {
+        socket: Mutex::new(Some(Arc::clone(&socket))),
+        done: done_tx,
+    }));
+    socket.try_send(&segmented_output().as_transmit()).unwrap();
+    control.block(control.generation());
+    let mut poller = Arc::clone(&socket).create_io_poller();
+    assert!(poller
+        .as_mut()
+        .poll_writable(&mut Context::from_waker(&waker))
+        .is_pending());
+    drop(waker);
+    drop(socket);
+    release_tx.send(()).unwrap();
+    done_rx
+        .recv_timeout(Duration::from_secs(1))
+        .expect("wakeup could not finish socket close");
+    assert_eq!(
+        control.check().unwrap_err().kind(),
+        io::ErrorKind::ConnectionAborted
+    );
+}
+
+#[test]
+fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
+    struct Probe {
+        control: Arc<Backpressure>,
+        locked_drops: AtomicU64,
+    }
+    unsafe fn clone_probe(data: *const ()) -> std::task::RawWaker {
+        Arc::increment_strong_count(data.cast::<Probe>());
+        std::task::RawWaker::new(data, &VTABLE)
+    }
+    unsafe fn drop_probe(data: *const ()) {
+        let probe = Arc::from_raw(data.cast::<Probe>());
+        if probe.control.recv_waker.try_lock().is_err() {
+            probe.locked_drops.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    unsafe fn wake_probe(data: *const ()) {
+        drop_probe(data);
+    }
+    unsafe fn wake_by_ref_probe(_: *const ()) {}
+    const VTABLE: std::task::RawWakerVTable =
+        std::task::RawWakerVTable::new(clone_probe, wake_probe, wake_by_ref_probe, drop_probe);
+    #[derive(Debug)]
+    struct ReceiveFixture {
+        control: std::sync::Weak<Backpressure>,
+        terminal: bool,
+    }
+    impl AsyncUdpSocket for ReceiveFixture {
+        fn create_io_poller(self: Arc<Self>) -> std::pin::Pin<Box<dyn UdpPoller>> {
+            Box::pin(RingPoller::new(self.control.upgrade().unwrap()))
+        }
+        fn try_send(&self, _: &Transmit<'_>) -> io::Result<()> {
+            unreachable!()
+        }
+        fn poll_recv(
+            &self,
+            _: &mut Context<'_>,
+            _: &mut [io::IoSliceMut<'_>],
+            _: &mut [RecvMeta],
+        ) -> Poll<io::Result<usize>> {
+            if self.terminal {
+                // Deterministic publication window before fail() can wake
+                // the receive waiter: poll_recv's recheck owns removal.
+                let control = self.control.upgrade().unwrap();
+                *control.terminal.lock().unwrap() =
+                    Some(StoredError::capture(&io::ErrorKind::BrokenPipe.into()));
+                control.failed.store(true, Ordering::Release);
+                Poll::Pending
+            } else {
+                Poll::Ready(Ok(0))
+            }
+        }
+        fn local_addr(&self) -> io::Result<SocketAddr> {
+            Ok("127.0.0.1:0".parse().unwrap())
+        }
+    }
+    for terminal in [false, true] {
+        let (_runtime, mut socket) = local_socket();
+        let control = Arc::clone(&socket.backpressure);
+        Arc::get_mut(&mut socket).unwrap().inner = Arc::new(ReceiveFixture {
+            control: Arc::downgrade(&control),
+            terminal,
+        });
+        let probe = Arc::new(Probe {
+            control,
+            locked_drops: AtomicU64::new(0),
+        });
+        let waker = unsafe {
+            Waker::from_raw(std::task::RawWaker::new(
+                Arc::into_raw(Arc::clone(&probe)).cast(),
+                &VTABLE,
+            ))
+        };
+        let mut bytes = [0; 8];
+        let mut bufs = [io::IoSliceMut::new(&mut bytes)];
+        let mut meta = [RecvMeta::default()];
+        assert!(socket
+            .poll_recv(&mut Context::from_waker(&waker), &mut bufs, &mut meta)
+            .is_ready());
+        assert_eq!(
+            probe.locked_drops.load(Ordering::SeqCst),
+            0,
+            "receive removal executed a drop callback under its lock (terminal={terminal})"
+        );
+        assert!(probe.control.recv_waker.lock().unwrap().is_none());
+    }
+}
+
+#[test]
+fn terminal_error_wakes_receive_waiter_and_surfaces_on_all_io_paths() {
+    let (_runtime, socket) = local_socket();
+    let recv_count = Arc::new(WakeCounter(0.into()));
+    let recv_waker = Waker::from(Arc::clone(&recv_count));
+    let mut cx = Context::from_waker(&recv_waker);
+    let mut bytes = [0; 128];
+    let mut bufs = [io::IoSliceMut::new(&mut bytes)];
+    let mut meta = [RecvMeta::default()];
+    assert!(socket.poll_recv(&mut cx, &mut bufs, &mut meta).is_pending());
+    socket
+        .backpressure
+        .fail(io::ErrorKind::PermissionDenied.into());
+    assert_eq!(recv_count.0.load(Ordering::SeqCst), 1);
+    socket
+        .backpressure
+        .fail(io::ErrorKind::ConnectionAborted.into());
+    assert_eq!(
+        socket
+            .try_send(&segmented_output().as_transmit())
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    let mut poller = Arc::clone(&socket).create_io_poller();
+    assert!(
+        matches!(poller.as_mut().poll_writable(&mut cx), Poll::Ready(Err(error))
+        if error.kind() == io::ErrorKind::PermissionDenied)
+    );
+    assert!(
+        matches!(socket.poll_recv(&mut cx, &mut bufs, &mut meta), Poll::Ready(Err(error))
+        if error.kind() == io::ErrorKind::PermissionDenied)
+    );
+}
+
+#[test]
+fn batch_zero_runtime_returns_the_stock_quinn_socket_and_poller() {
+    // This test does not mutate process-wide knobs. The native test process
+    // starts with the documented default, and other tests pass batch sizes
+    // directly to spawn rather than changing the environment.
+    assert_eq!(configured_batch(), None);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let guard = runtime.enter();
+    let raw = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let socket = wtransport::quinn::Runtime::wrap_udp_socket(
+        &BatchedRuntime::new(wtransport::quinn::TokioRuntime),
+        raw,
+    )
+    .unwrap();
+    assert!(!format!("{socket:?}").contains("BatchedUdpSocket"));
+    let poller = socket.create_io_poller();
+    assert!(!format!("{poller:?}").contains("RingPoller"));
+    drop(guard);
+}
+
+#[test]
+fn accepted_hard_failure_is_sticky_on_the_socket() {
+    use super::*;
+    let (entered_tx, entered_rx) = sync_channel(1);
+    let (release_tx, release_rx) = sync_channel(1);
+    let (_runtime, socket) = controlled_socket(move |_, pending| {
+        assert_eq!(pending.len(), 1);
+        entered_tx.send(()).unwrap();
+        // Initial ownership transfer must complete before the injected
+        // failure; try_send legitimately reports a concurrent failure.
+        release_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        Err(io::ErrorKind::PermissionDenied.into())
+    });
+    let transmit = Transmit {
+        destination: "[::1]:1234".parse().unwrap(),
+        ecn: None,
+        contents: &[1],
+        segment_size: None,
+        src_ip: None,
+    };
+    assert!(socket.try_send(&transmit).is_ok());
+    entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert_eq!(*socket.budget.usage.lock().unwrap(), (1, 1));
+    release_tx.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !socket.backpressure.failed.load(Ordering::Acquire) {
+        assert!(
+            Instant::now() < deadline,
+            "flusher did not publish the injected failure"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        socket.try_send(&transmit).unwrap_err().kind(),
+        io::ErrorKind::PermissionDenied
+    );
+    while socket.budget.usage.lock().unwrap().0 != 0 {
+        assert!(
+            Instant::now() < deadline,
+            "failed output ownership was not released"
+        );
+        std::thread::yield_now();
+    }
+    assert_eq!(*socket.budget.usage.lock().unwrap(), (0, 0));
+}
+
+#[test]
+fn oversized_transmit_is_rejected_before_ownership_transfer() {
+    use super::*;
+    let (_runtime, socket) = local_socket();
+    // Quinn 0.11.11 limits a transmit to ten u16-sized UDP segments.
+    let contents = vec![0; 10 * u16::MAX as usize + 1];
+    let error = socket
+        .try_send(&Transmit {
+            destination: "127.0.0.1:1234".parse().unwrap(),
+            ecn: None,
+            contents: &contents,
+            segment_size: Some(1200),
+            src_ip: None,
+        })
+        .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+}
+
+#[test]
+fn repeated_pending_polls_keep_one_owned_registration_and_drop_cancels_it() {
+    use super::*;
+    let backpressure = Arc::new(Backpressure::default());
+    backpressure.block(backpressure.generation());
+    let mut poller = Box::pin(RingPoller::new(Arc::clone(&backpressure)));
+    let mut cx = Context::from_waker(Waker::noop());
+    for _ in 0..100_000 {
+        assert!(poller.as_mut().poll_writable(&mut cx).is_pending());
+    }
+    assert_eq!(backpressure.wakers.lock().unwrap().len(), 1);
+    drop(poller);
+    assert!(backpressure.wakers.lock().unwrap().is_empty());
+}
+
+#[test]
+fn disconnected_enqueue_is_a_terminal_error_not_success() {
+    use super::*;
+    let result = dispatch_priority_or_ring(
+        false,
+        || panic!("no hint"),
+        || RingEnqueue::Disconnected,
+        || {},
+        || {},
+        || {},
+    );
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+}
+
+#[test]
+fn queued_output_diagnostics_keep_residence_separate_from_socket_wait_and_storage() {
+    use super::*;
+    let diagnostics = Component::test_armed("udp-socket");
+    let transmit = Transmit {
+        destination: "127.0.0.1:1234".parse().unwrap(),
+        ecn: None,
+        contents: &[1, 2, 3],
+        segment_size: None,
+        src_ip: None,
+    };
+    let mut queued = QueuedTransmit::new(&transmit, Some(&diagnostics));
+    QueuedTransmit::new(&transmit, Some(&diagnostics)).rejected();
+    assert_eq!(
+        diagnostics.test_snapshot()["gauges"][1]["gauge"]["current"],
+        1
+    );
+    assert_eq!(
+        diagnostics.test_snapshot()["gauges"][2]["gauge"]["current"],
+        3
+    );
+    std::thread::sleep(Duration::from_millis(8));
+    diagnostics.test_advance(2);
+    queued.dequeued();
+    // The kernel wait starts only after dequeue; storage remains owned.
+    diagnostics
+        .start(IntervalKind::FlusherEagain)
+        .unwrap()
+        .finish();
+    let snap = diagnostics.test_snapshot();
+    let queue_hist = &snap["phases"][0]["intervals"][4]["histogram"];
+    assert_eq!(queue_hist["count"], 1);
+    assert_eq!(queue_hist["crossedPhase"], 1);
+    assert_eq!(queue_hist["rejected"], 1);
+    assert!(queue_hist["buckets"].as_array().unwrap()[..13]
+        .iter()
+        .all(|n| n == 0));
+    assert_eq!(snap["phases"][1]["intervals"][3]["histogram"]["count"], 1);
+    assert_eq!(snap["gauges"][1]["gauge"]["current"], 1);
+    assert_eq!(snap["gauges"][2]["gauge"]["phaseHighWater"][1], 6);
+    drop(queued);
+    let snap = diagnostics.test_snapshot();
+    assert_eq!(snap["gauges"][1]["gauge"]["current"], 0);
+    assert_eq!(snap["gauges"][2]["gauge"]["current"], 0);
+    assert_eq!(snap["errors"], 0);
+}
+
+#[test]
+fn ring_episode_and_waiter_gauges_follow_actual_block_drain_lifecycle() {
+    use super::*;
+    let diagnostics = Component::test_armed("udp-socket");
+    let backpressure = Backpressure {
+        diagnostics: Some(Arc::clone(&diagnostics)),
+        ..Backpressure::default()
+    };
+    let mut cx = Context::from_waker(Waker::noop());
+    let generation = backpressure.generation();
+    backpressure.block(generation);
+    backpressure.block(generation); // not a second independent full interval
+    assert!(backpressure.poll_writable(0, &mut cx).is_pending());
+    diagnostics.test_advance(2);
+    backpressure.drained();
+    let snap = diagnostics.test_snapshot();
+    assert_eq!(snap["phases"][0]["intervals"][2]["histogram"]["count"], 1);
+    assert_eq!(
+        snap["phases"][0]["intervals"][2]["histogram"]["crossedPhase"],
+        1
+    );
+    assert_eq!(
+        snap["phases"][0]["intervals"][2]["histogram"]["rejected"],
+        1
+    );
+    assert_eq!(snap["gauges"][3]["gauge"]["phaseHighWater"][1], 1);
+    assert_eq!(snap["gauges"][3]["gauge"]["phaseHighWater"][2], 1);
+    assert_eq!(snap["gauges"][3]["gauge"]["current"], 0);
+    assert_eq!(snap["errors"], 0);
+}
+use super::*;
+
+#[test]
+fn parses_off_and_the_bounded_range() {
+    assert_eq!(parse_batch(None), Ok(None));
+    assert_eq!(parse_batch(Some("")), Ok(None));
+    assert_eq!(parse_batch(Some("0")), Ok(None));
+    assert_eq!(parse_batch(Some("2")), Ok(Some(2)));
+    assert_eq!(parse_batch(Some(" 64 ")), Ok(Some(64)));
+    assert_eq!(parse_batch(Some("1024")), Ok(Some(1024)));
+    assert!(parse_batch(Some("1")).is_err());
+    assert!(parse_batch(Some("1025")).is_err());
+    assert!(parse_batch(Some("many")).is_err());
+}
+
+#[test]
+fn parses_the_gather_wait() {
+    assert_eq!(parse_wait(None), Ok(Duration::ZERO));
+    assert_eq!(parse_wait(Some("")), Ok(Duration::ZERO));
+    assert_eq!(parse_wait(Some("250")), Ok(Duration::from_micros(250)));
+    assert_eq!(parse_wait(Some("0")), Ok(Duration::ZERO));
+    assert_eq!(parse_wait(Some(" 5000 ")), Ok(Duration::from_micros(5000)));
+    assert!(parse_wait(Some("5001")).is_err());
+    assert!(parse_wait(Some("-1")).is_err());
+}
+
+#[test]
+fn parses_the_eagain_mode() {
+    assert_eq!(parse_eagain_mode(None), Ok(SendEagainMode::Wait));
+    assert_eq!(parse_eagain_mode(Some("")), Ok(SendEagainMode::Wait));
+    assert_eq!(parse_eagain_mode(Some("wait")), Ok(SendEagainMode::Wait));
+    assert_eq!(parse_eagain_mode(Some(" drop ")), Ok(SendEagainMode::Drop));
+    assert!(parse_eagain_mode(Some("retry")).is_err());
+    assert!(parse_eagain_mode(Some("DROP")).is_err());
+}
+
+#[test]
+fn batched_startup_rejects_legacy_drop_mode() {
+    for batch in [MIN_BATCH, 64, MAX_BATCH] {
+        assert_eq!(
+            validate_batch_eagain_mode(Some(batch), SendEagainMode::Drop),
+            Err("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE must be wait when WEBTRANSPORT_NATIVE_UDP_SEND_BATCH is enabled, got 'drop'".to_string())
+        );
+    }
+}
+
+#[test]
+fn startup_preserves_wait_defaults_and_unbatched_legacy_modes() {
+    for raw_mode in [None, Some(""), Some("wait"), Some(" wait ")] {
+        let mode = parse_eagain_mode(raw_mode).expect("wait mode");
+        for batch in [None, Some(MIN_BATCH), Some(64), Some(MAX_BATCH)] {
+            assert_eq!(validate_batch_eagain_mode(batch, mode), Ok(()));
+        }
+    }
+    assert_eq!(
+        validate_batch_eagain_mode(None, SendEagainMode::Drop),
+        Ok(())
+    );
+}
+
+#[test]
+fn priority_send_classifies_success_would_block_gso_and_hard_error() {
+    assert!(matches!(
+        classify_priority_send(None, 48, || Ok(48)),
+        PrioritySend::Sent
+    ));
+    assert!(matches!(
+        classify_priority_send(None, 48, || Err(io::ErrorKind::WouldBlock.into())),
+        PrioritySend::WouldBlock
+    ));
+    let mut called = false;
+    assert!(matches!(
+        classify_priority_send(Some(24), 48, || {
+            called = true;
+            Ok(48)
+        }),
+        PrioritySend::GsoFallback
+    ));
+    assert!(!called, "GSO must fall back without attempting direct send");
+    assert!(matches!(
+        classify_priority_send(None, 48, || Err(io::ErrorKind::PermissionDenied.into())),
+        PrioritySend::Error(error) if error.kind() == io::ErrorKind::PermissionDenied
+    ));
+    assert!(matches!(
+        classify_priority_send(None, 48, || Ok(12)),
+        PrioritySend::Error(error) if error.kind() == io::ErrorKind::WriteZero
+    ));
+}
+
+#[test]
+fn direct_would_block_restores_for_ring_full_but_clears_after_ring_accepts() {
+    use std::cell::Cell;
+
+    let restored = Cell::new(0);
+    let cleared = Cell::new(0);
+    let blocked = Cell::new(0);
+    let accepted = dispatch_priority_or_ring(
+        true,
+        || PrioritySend::WouldBlock,
+        || RingEnqueue::Accepted,
+        || restored.set(restored.get() + 1),
+        || cleared.set(cleared.get() + 1),
+        || blocked.set(blocked.get() + 1),
+    );
+    assert!(accepted.is_ok());
+    assert_eq!((restored.get(), cleared.get(), blocked.get()), (1, 1, 0));
+
+    restored.set(0);
+    cleared.set(0);
+    let full = dispatch_priority_or_ring(
+        true,
+        || PrioritySend::WouldBlock,
+        || RingEnqueue::Full,
+        || restored.set(restored.get() + 1),
+        || cleared.set(cleared.get() + 1),
+        || blocked.set(blocked.get() + 1),
+    );
+    assert_eq!(full.unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    assert_eq!((restored.get(), cleared.get(), blocked.get()), (1, 0, 1));
+}
+
+#[test]
+fn direct_success_and_error_never_enter_the_ring() {
+    let queued = std::cell::Cell::new(0);
+    assert!(dispatch_priority_or_ring(
+        true,
+        || PrioritySend::Sent,
+        || {
+            queued.set(queued.get() + 1);
+            RingEnqueue::Accepted
+        },
+        || {},
+        || {},
+        || {},
+    )
+    .is_ok());
+    assert_eq!(queued.get(), 0);
+    let error = dispatch_priority_or_ring(
+        true,
+        || PrioritySend::Error(io::ErrorKind::PermissionDenied.into()),
+        || {
+            queued.set(queued.get() + 1);
+            RingEnqueue::Accepted
+        },
+        || {},
+        || {},
+        || {},
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(queued.get(), 0);
+}
+
+#[test]
+fn drop_mode_counts_the_whole_unsent_batch_on_eagain() {
+    let mut waits = 0;
+    let outcome = drive_send_batch(
+        4,
+        SendEagainMode::Drop,
+        |_, _| Err(io::Error::from(io::ErrorKind::WouldBlock)),
+        || {
+            waits += 1;
+            Ok(())
+        },
+    );
+    assert_eq!(
+        outcome,
+        SendBatchOutcome::CongestionDropped {
+            sent: 0,
+            dropped: 4
+        }
+    );
+    assert_eq!(waits, 0);
+}
+
+#[test]
+fn drop_mode_counts_only_the_unsent_suffix_after_a_partial_send() {
+    let mut calls = 0;
+    let outcome = drive_send_batch(
+        5,
+        SendEagainMode::Drop,
+        |offset, remaining| {
+            calls += 1;
+            if calls == 1 {
+                assert_eq!((offset, remaining), (0, 5));
+                Ok(2)
+            } else {
+                assert_eq!((offset, remaining), (2, 3));
+                Err(io::Error::from(io::ErrorKind::WouldBlock))
+            }
+        },
+        || panic!("drop mode must not wait"),
+    );
+    assert_eq!(
+        outcome,
+        SendBatchOutcome::CongestionDropped {
+            sent: 2,
+            dropped: 3
+        }
+    );
+}
+
+#[test]
+fn wait_mode_retries_eagain_and_eintr_until_complete() {
+    let mut calls = 0;
+    let mut waits = 0;
+    let outcome = drive_send_batch(
+        3,
+        SendEagainMode::Wait,
+        |offset, remaining| {
+            calls += 1;
+            match calls {
+                1 => Err(io::Error::from(io::ErrorKind::Interrupted)),
+                2 => Err(io::Error::from(io::ErrorKind::WouldBlock)),
+                3 => {
+                    assert_eq!((offset, remaining), (0, 3));
+                    Ok(1)
+                }
+                4 => {
+                    assert_eq!((offset, remaining), (1, 2));
+                    Ok(2)
+                }
+                _ => panic!("unexpected send call"),
+            }
+        },
+        || {
+            waits += 1;
+            Ok(())
+        },
+    );
+    assert_eq!(outcome, SendBatchOutcome::Complete { sent: 3 });
+    assert_eq!(waits, 1);
+}
+
+/// A full ring parks the driver on the poller instead of dropping or
+/// spinning: Pending while full, woken and Ready once the flusher drains.
+#[test]
+fn full_ring_parks_the_driver_until_drained() {
+    use std::sync::atomic::AtomicUsize;
+    use std::task::{Wake, Waker};
+
+    struct Counter(AtomicUsize);
+    impl Wake for Counter {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let counter = Arc::new(Counter(AtomicUsize::new(0)));
+    let waker = Waker::from(Arc::clone(&counter));
+    let mut cx = Context::from_waker(&waker);
+    let backpressure = Backpressure::default();
+
+    assert!(backpressure.poll_writable(0, &mut cx).is_ready());
+    let seen = backpressure.generation();
+    backpressure.block(seen);
+    assert!(backpressure.poll_writable(0, &mut cx).is_pending());
+    assert_eq!(counter.0.load(Ordering::SeqCst), 0);
+    backpressure.drained();
+    assert_eq!(counter.0.load(Ordering::SeqCst), 1, "parked driver woken");
+    assert!(backpressure.poll_writable(0, &mut cx).is_ready());
+}
+
+/// A producer that saw a full ring, then lost the race to a drain, must
+/// not mark the now-empty ring full: no driver would ever be woken again.
+#[test]
+fn a_block_that_lost_the_race_to_a_drain_is_ignored() {
+    let waker = Waker::noop();
+    let mut cx = Context::from_waker(waker);
+    let backpressure = Backpressure::default();
+    let seen = backpressure.generation();
+    backpressure.drained();
+    backpressure.block(seen);
+    assert!(
+        backpressure.poll_writable(0, &mut cx).is_ready(),
+        "stale block on an empty ring must not park drivers"
+    );
+    let seen = backpressure.generation();
+    backpressure.block(seen);
+    assert!(backpressure.poll_writable(0, &mut cx).is_pending());
+}
+
+fn wait_for_test_output(socket: &BatchedUdpSocket, deadline: Instant) -> io::Result<()> {
+    loop {
+        socket.backpressure.check()?;
+        let drained = match socket.budget.usage.try_lock() {
+            Ok(usage) => *usage == (0, 0),
+            Err(std::sync::TryLockError::WouldBlock) => false,
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(io::Error::other("output credit mutex poisoned"));
+            }
+        };
+        // Successful flush metrics precede credit release. The mutex is the
+        // completion barrier; receiving UDP or observing global stats is not.
+        if drained {
+            return socket.backpressure.check();
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(1)));
+    }
+}
+
+#[test]
+fn output_completion_waits_for_its_socket_after_delivery() {
+    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let destination = receiver.local_addr().unwrap();
+    let wire = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let published = Arc::new(AtomicU64::new(0));
+    let callback_published = Arc::clone(&published);
+    let (release_tx, release_rx) = sync_channel(1);
+    let (_runtime, socket) = controlled_socket(move |_, pending| {
+        wire.send_to(&pending[0].transmit.contents, destination)?;
+        release_rx
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(io::Error::other)?;
+        callback_published.store(1, Ordering::Relaxed);
+        Ok(())
+    });
+    socket
+        .try_send(&Transmit {
+            destination,
+            ecn: None,
+            contents: b"delivered-before-publication",
+            segment_size: None,
+            src_ip: None,
+        })
+        .unwrap();
+    let mut payload = [0u8; 64];
+    let received = receiver.recv(&mut payload).unwrap();
+    assert_eq!(&payload[..received], b"delivered-before-publication");
+    assert_eq!(published.load(Ordering::Relaxed), 0);
+
+    // Another socket's completed send and global metrics cannot settle this one.
+    let (other_done_tx, other_done_rx) = sync_channel(1);
+    let (_other_runtime, other) = controlled_socket(move |_, _| {
+        MESSAGES.fetch_add(1, Ordering::Relaxed);
+        other_done_tx.send(()).map_err(io::Error::other)?;
+        Ok(())
+    });
+    other.try_send(&segmented_output().as_transmit()).unwrap();
+    other_done_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    wait_for_test_output(&other, Instant::now() + Duration::from_secs(1)).unwrap();
+    assert_eq!(
+        wait_for_test_output(&socket, Instant::now() + Duration::from_millis(20))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::TimedOut,
+    );
+    assert_eq!(published.load(Ordering::Relaxed), 0);
+    release_tx.send(()).unwrap();
+    wait_for_test_output(&socket, Instant::now() + Duration::from_secs(1)).unwrap();
+    assert_eq!(*socket.budget.usage.lock().unwrap(), (0, 0));
+    assert_eq!(published.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn output_completion_reports_failed_flush_and_releases_credits() {
+    let (entered_tx, entered_rx) = sync_channel(1);
+    let (release_tx, release_rx) = sync_channel(1);
+    let (_runtime, socket) = controlled_socket(move |control, _| {
+        entered_tx.send(()).map_err(io::Error::other)?;
+        // Failure must follow initial acceptance: try_send correctly reports
+        // a sticky failure if the callback publishes it before send returns.
+        release_rx
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(io::Error::other)?;
+        control.fail(io::ErrorKind::ConnectionReset.into());
+        Err(io::ErrorKind::ConnectionReset.into())
+    });
+    socket.try_send(&segmented_output().as_transmit()).unwrap();
+    entered_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(socket.backpressure.check().is_ok());
+    assert!(socket.budget.usage.lock().unwrap().0 > 0);
+    release_tx.send(()).unwrap();
+    assert_eq!(
+        wait_for_test_output(&socket, Instant::now() + Duration::from_secs(1))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::ConnectionReset,
+    );
+    // Join the failed flusher so this negative also checks zero-credit state.
+    let budget = Arc::clone(&socket.budget);
+    let control = Arc::clone(&socket.backpressure);
+    drop(socket);
+    assert_eq!(*budget.usage.lock().unwrap(), (0, 0));
+    assert_eq!(
+        control.check().unwrap_err().kind(),
+        io::ErrorKind::ConnectionReset
+    );
+}
+
+#[test]
+fn output_completion_rejects_terminal_error_even_with_zero_credits() {
+    let (_runtime, socket) = controlled_socket(|_, _| panic!("no output was queued"));
+    socket
+        .backpressure
+        .fail(io::ErrorKind::ConnectionReset.into());
+    assert_eq!(*socket.budget.usage.lock().unwrap(), (0, 0));
+    assert_eq!(
+        wait_for_test_output(&socket, Instant::now() + Duration::from_secs(1))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::ConnectionReset,
+    );
+}
+
+/// Everything the ring accepts reaches the wire, in order per source,
+/// batched or not: bind a receiver, push N datagrams through a wrapped
+/// sender (retrying on the WouldBlock a full ring hands back, as quinn
+/// does), and read them all back.
+#[test]
+fn batched_sends_arrive_in_order() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    let _guard = runtime.enter();
+    let receiver = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind receiver");
+    receiver
+        .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .expect("read timeout");
+    let destination = receiver.local_addr().expect("receiver addr");
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0").expect("bind sender");
+    sender.set_nonblocking(true).expect("nonblocking");
+    let flusher_socket = sender.try_clone().expect("clone");
+    let inner =
+        wtransport::quinn::Runtime::wrap_udp_socket(&wtransport::quinn::TokioRuntime, sender)
+            .expect("wrap");
+    let before = stats();
+    let socket = BatchedUdpSocket::spawn(inner, flusher_socket, 16, Duration::from_micros(250));
+    let count = 200usize;
+    let send_deadline = Instant::now() + Duration::from_secs(5);
+    for i in 0..count {
+        let payload = format!("datagram-{i:04}");
+        loop {
+            let result = socket.try_send(&Transmit {
+                destination,
+                ecn: None,
+                contents: payload.as_bytes(),
+                segment_size: None,
+                src_ip: None,
+            });
+            match result {
+                Ok(()) => break,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < send_deadline, "batch send deadline");
+                    std::thread::sleep(Duration::from_micros(50));
+                }
+                Err(e) => panic!("only WouldBlock may surface: {e}"),
+            }
+        }
+    }
+    let mut buf = [0u8; 64];
+    for i in 0..count {
+        let n = receiver.recv(&mut buf).expect("datagram arrives");
+        assert_eq!(&buf[..n], format!("datagram-{i:04}").as_bytes());
+    }
+    wait_for_test_output(&socket, Instant::now() + Duration::from_secs(5))
+        .expect("this socket's accepted output completed");
+    let after = stats();
+    assert!(socket.backpressure.check().is_ok());
+    assert!(
+        after.blocked > 0,
+        "a 16-slot ring fed 200 datagrams pushed back"
+    );
+    if cfg!(target_os = "linux") {
+        assert!(
+            after.messages >= count as u64,
+            "sendmmsg carried the datagrams: before={before:?}, after={after:?}, messages_delta={}, fallback_delta={}, errors_delta={}",
+            after.messages.saturating_sub(before.messages),
+            after.fallback.saturating_sub(before.fallback),
+            after.errors.saturating_sub(before.errors),
+        );
+        assert!(after.max_batch >= 2, "at least one real batch formed");
+    } else {
+        assert!(
+            after.fallback >= count as u64,
+            "non-Linux sends one at a time"
+        );
+    }
+}

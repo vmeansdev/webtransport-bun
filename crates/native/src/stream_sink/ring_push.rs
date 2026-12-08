@@ -1,0 +1,239 @@
+//! Shared-memory ring buffer record framing, push, drop, and terminal commit.
+
+use super::*;
+
+impl SinkRing {
+    /// Ring-space cost of writing `rec_len` with the tail at `tail`,
+    /// including the WRAP record or pad-to-end extension the position
+    /// forces. Exact, not an upper bound: admission decisions use it.
+    fn cost_at(&self, tail: u32, rec_len: u32) -> u32 {
+        let remainder = self.data_capacity - (tail & self.mask());
+        if remainder >= rec_len + RECORD_HEADER_BYTES as u32 {
+            rec_len
+        } else if remainder >= rec_len {
+            remainder
+        } else {
+            remainder + rec_len
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn write_header(
+        &self,
+        pos: u32,
+        rec_len: u32,
+        kind: RecordType,
+        timestamp_ns: u64,
+        stream_offset: u64,
+        payload_len: u32,
+        aux: u32,
+    ) {
+        // SAFETY: pos + 32 <= data_capacity by the geometry invariant; the
+        // cursor pair keeps the consumer out of these bytes.
+        unsafe {
+            let p = self.base.add(DATA_OFFSET + pos as usize);
+            (p as *mut u32).write_unaligned(rec_len.to_le());
+            p.add(4).write(kind as u8);
+            p.add(5).write(0);
+            (p.add(6) as *mut u16).write_unaligned(0);
+            (p.add(8) as *mut u64).write_unaligned(timestamp_ns.to_le());
+            (p.add(16) as *mut u64).write_unaligned(stream_offset.to_le());
+            (p.add(24) as *mut u32).write_unaligned((payload_len).to_le());
+            (p.add(28) as *mut u32).write_unaligned(aux.to_le());
+        }
+    }
+
+    /// Write one record at the tail, applying the WRAP / pad-to-end geometry
+    /// rules, and publish TAIL. `cost` must be `cost_at(tail, rec_len)` and
+    /// already admitted against the relevant budget.
+    #[allow(clippy::too_many_arguments)]
+    fn commit(
+        &mut self,
+        rec_len: u32,
+        cost: u32,
+        kind: RecordType,
+        timestamp_ns: u64,
+        stream_offset: u64,
+        payload: &[u8],
+        aux: u32,
+    ) {
+        let tail = self.tail();
+        let mut pos = tail & self.mask();
+        let remainder = self.data_capacity - pos;
+        let stored_len = if remainder >= rec_len + RECORD_HEADER_BYTES as u32 {
+            rec_len
+        } else if remainder >= rec_len {
+            // Pad-to-end: the record absorbs the short remainder.
+            remainder
+        } else {
+            self.write_header(pos, remainder, RecordType::Wrap, 0, 0, 0, 0);
+            pos = 0;
+            rec_len
+        };
+        self.write_header(
+            pos,
+            stored_len,
+            kind,
+            timestamp_ns,
+            stream_offset,
+            payload.len() as u32,
+            aux,
+        );
+        if !payload.is_empty() {
+            // SAFETY: header + payload fit below data_capacity by geometry.
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    payload.as_ptr(),
+                    self.base
+                        .add(DATA_OFFSET + pos as usize + RECORD_HEADER_BYTES),
+                    payload.len(),
+                );
+            }
+        }
+        let new_tail = tail.wrapping_add(cost);
+        let fill = new_tail.wrapping_sub(self.head());
+        if fill > self.high_water {
+            self.high_water = fill;
+            self.config_u32(OFF_HIGH_WATER)
+                .store(fill, Ordering::Relaxed);
+        }
+        self.config_u32(OFF_TAIL).store(new_tail, Ordering::Release);
+    }
+
+    /// Push one data-class record (DATA or MESSAGE). Terminal types go
+    /// through `push_terminal`, which is allowed to eat the reserve.
+    pub fn push(
+        &mut self,
+        kind: RecordType,
+        timestamp_ns: u64,
+        stream_offset: u64,
+        payload: &[u8],
+    ) -> Result<PushOutcome, String> {
+        debug_assert!(matches!(kind, RecordType::Data | RecordType::Message));
+        if payload.len() > max_payload_bytes(self.data_capacity) {
+            return Err(format!(
+                "E_SINK_OVERSIZED: {} byte payload exceeds the {} byte cap for this ring",
+                payload.len(),
+                max_payload_bytes(self.data_capacity)
+            ));
+        }
+        let rec_len = align8(RECORD_HEADER_BYTES + payload.len()) as u32;
+        let usable = self.data_capacity - RESERVED_TAIL_BYTES;
+
+        // A pending gap is disclosed before the record that follows it, so
+        // the consumer sees the loss at the position it happened. Admission
+        // is exact: gap cost at the current tail, record cost at the tail
+        // the gap leaves behind.
+        let tail = self.tail();
+        let gap_cost = if self.pending_gap_records > 0 {
+            self.cost_at(tail, RECORD_HEADER_BYTES as u32)
+        } else {
+            0
+        };
+        let record_cost = self.cost_at(tail.wrapping_add(gap_cost), rec_len);
+        if self.fill() + gap_cost + record_cost > usable {
+            return match self.mode {
+                OverflowMode::Block => Ok(PushOutcome::WouldBlock),
+                OverflowMode::DropNewest => {
+                    self.note_drop(stream_offset);
+                    self.config_u64(OFF_DROPPED_BYTES)
+                        .fetch_add(payload.len() as u64, Ordering::Relaxed);
+                    Ok(PushOutcome::Dropped)
+                }
+            };
+        }
+        self.flush_pending_gap();
+        self.commit(
+            rec_len,
+            record_cost,
+            kind,
+            timestamp_ns,
+            stream_offset,
+            payload,
+            0,
+        );
+        Ok(PushOutcome::Written)
+    }
+
+    /// Commit the terminal record (EOF / ERROR / RESET). Draws on the
+    /// 128-byte reserve, so it always fits; the state word makes it
+    /// exactly-once. Returns false if a terminal was already committed.
+    pub fn push_terminal(
+        &mut self,
+        kind: RecordType,
+        timestamp_ns: u64,
+        stream_offset: u64,
+        payload: &[u8],
+        aux: u32,
+    ) -> bool {
+        assert!(kind.is_terminal());
+        assert!(payload.len() <= MAX_TERMINAL_PAYLOAD_BYTES);
+        if self
+            .config_u32(OFF_STATE)
+            .compare_exchange(
+                STATE_ACTIVE,
+                STATE_TERMINAL_COMMITTED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            return false;
+        }
+        let rec_len = align8(RECORD_HEADER_BYTES + payload.len()) as u32;
+        // Disclose any still-pending gap first, but only when the terminal
+        // still fits after it — the reserve guarantees the terminal, not the
+        // gap. An undisclosed tail-end gap stays visible through the
+        // droppedRecords/droppedBytes atomics.
+        if self.pending_gap_records > 0 {
+            let tail = self.tail();
+            let gap_cost = self.cost_at(tail, RECORD_HEADER_BYTES as u32);
+            let terminal_after = self.cost_at(tail.wrapping_add(gap_cost), rec_len);
+            if self.fill() + gap_cost + terminal_after <= self.data_capacity {
+                self.flush_pending_gap();
+            }
+        }
+        let cost = self.cost_at(self.tail(), rec_len);
+        // The reserve makes this unconditional: ordinary admission keeps
+        // fill <= capacity - 128, and a terminal's worst-case cost (WRAP
+        // <= 56 plus a 64-byte record, or an <= 88-byte pad-to-end) is 120.
+        debug_assert!(self.fill() + cost <= self.data_capacity);
+        self.commit(
+            rec_len,
+            cost,
+            kind,
+            timestamp_ns,
+            stream_offset,
+            payload,
+            aux,
+        );
+        true
+    }
+
+    fn note_drop(&mut self, stream_offset: u64) {
+        if self.pending_gap_records == 0 {
+            self.pending_gap_start_offset = stream_offset;
+        }
+        self.pending_gap_records += 1;
+        self.config_u64(OFF_DROPPED_RECORDS)
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn flush_pending_gap(&mut self) {
+        if self.pending_gap_records == 0 {
+            return;
+        }
+        let count = u32::try_from(self.pending_gap_records).unwrap_or(u32::MAX);
+        let cost = self.cost_at(self.tail(), RECORD_HEADER_BYTES as u32);
+        self.commit(
+            RECORD_HEADER_BYTES as u32,
+            cost,
+            RecordType::DropGap,
+            0,
+            self.pending_gap_start_offset,
+            &[],
+            count,
+        );
+        self.pending_gap_records = 0;
+    }
+}

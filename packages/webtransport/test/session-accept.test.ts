@@ -2,7 +2,7 @@
  * P0-A: session accept callback is invoked and session.closed settles
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import { connect, createServer, WebTransport } from "../src/index.js";
 import { forEachWithTimeout, readWithTimeout } from "./helpers/harness.js";
 import { nextPort } from "./helpers/network.js";

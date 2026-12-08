@@ -1,0 +1,355 @@
+use super::*;
+
+fn name(host: &str) -> ServerName<'static> {
+    ServerName::try_from(host.to_string()).expect("valid server name")
+}
+
+// Building a real Tls13ClientSessionValue requires private rustls
+// constructors, so store-level unit tests exercise everything reachable
+// without one (kx hints, drain/absorb of empty state, identity cache,
+// vault token lifecycle). Ticket flow itself is covered by the loopback
+// resumption tests below, where rustls mints real tickets.
+
+#[test]
+fn kx_hints_are_stored_and_bounded() {
+    let store = ZeroRttTicketStore::default();
+    store.set_kx_hint(name("a.example"), rustls::NamedGroup::X25519);
+    assert_eq!(
+        store.kx_hint(&name("a.example")),
+        Some(rustls::NamedGroup::X25519)
+    );
+    assert_eq!(store.kx_hint(&name("b.example")), None);
+}
+
+#[test]
+fn early_take_count_defaults_to_zero_and_take_returns_none_when_empty() {
+    let store = ZeroRttTicketStore::default();
+    assert_eq!(store.early_take_count(&name("s.example")), 0);
+    assert!(store.take_tls13_ticket(&name("s.example")).is_none());
+}
+
+#[test]
+fn identity_cache_returns_same_store_for_equal_keys() {
+    let key = TlsIdentityKey::new(true, None, &[]);
+    let (cfg1, store1) = shared_tls_for_identity(&key, None, &[]).expect("build shared tls");
+    let (cfg2, store2) = shared_tls_for_identity(&key, None, &[]).expect("cached shared tls");
+    assert!(Arc::ptr_eq(&store1, &store2));
+    // The cloned configs must share the SAME verifier Arc — that pointer
+    // identity is what rustls' compatible_config checks.
+    assert!(!cfg1.alpn_protocols.is_empty());
+    assert!(!cfg2.alpn_protocols.is_empty());
+}
+
+#[test]
+fn identity_cache_distinguishes_different_keys() {
+    let key_a = TlsIdentityKey::new(true, None, &[]);
+    let key_b = TlsIdentityKey::new(true, None, &[[7u8; 32]]);
+    let (_, store_a) = shared_tls_for_identity(&key_a, None, &[]).expect("identity a");
+    let (_, store_b) = shared_tls_for_identity(&key_b, None, &[[7u8; 32]]).expect("identity b");
+    assert!(!Arc::ptr_eq(&store_a, &store_b));
+}
+
+#[test]
+fn identity_key_hashes_ca_pem() {
+    let a = TlsIdentityKey::new(false, Some("PEM-A"), &[]);
+    let b = TlsIdentityKey::new(false, Some("PEM-B"), &[]);
+    let a2 = TlsIdentityKey::new(false, Some("PEM-A"), &[]);
+    assert_ne!(a, b);
+    assert_eq!(a, a2);
+}
+
+#[test]
+fn export_returns_none_for_unknown_identity_or_empty_store() {
+    // Unknown identity: never built.
+    let opts = r#"{"tls":{"caPem":"unknown-identity-marker"}}"#;
+    // caPem must parse as a cert to build a config, but export must not
+    // build anything for a cache miss — it returns None first.
+    assert_eq!(export_vault_inner(opts, None).expect("export"), None);
+
+    // Known identity, empty store.
+    let key = TlsIdentityKey::new(true, None, &[]);
+    let _ = shared_tls_for_identity(&key, None, &[]).expect("build");
+    let opts = r#"{"tls":{"insecureSkipVerify":true}}"#;
+    assert_eq!(export_vault_inner(opts, None).expect("export"), None);
+}
+
+#[test]
+fn import_unknown_token_returns_false() {
+    let opts = r#"{"tls":{"insecureSkipVerify":true}}"#;
+    assert!(!import_vault_inner(opts, "wt0rtt-vault-doesnotexist").expect("import"));
+}
+
+#[test]
+fn vault_server_name_validation() {
+    assert!(parse_vault_server_name(Some("not a hostname !!".to_string())).is_err());
+    assert!(parse_vault_server_name(Some("localhost".to_string()))
+        .expect("valid")
+        .is_some());
+    assert!(parse_vault_server_name(None).expect("absent").is_none());
+    assert!(parse_vault_server_name(Some(String::new()))
+        .expect("empty treated as absent")
+        .is_none());
+}
+
+#[test]
+fn identity_from_opts_json_rejects_bad_json_and_bad_pins() {
+    assert!(identity_from_opts_json("{").is_err());
+    let bad_pin = r#"{"serverCertificateHashes":[{"algorithm":"sha-1","value":[]}]}"#;
+    assert!(identity_from_opts_json(bad_pin).is_err());
+    let ok = r#"{"tls":{"insecureSkipVerify":true}}"#;
+    let (key, ca, pins) = identity_from_opts_json(ok).expect("parse");
+    assert!(key.insecure_skip_verify);
+    assert!(ca.is_none());
+    assert!(pins.is_empty());
+}
+
+#[test]
+fn absorb_respects_caps_with_empty_queues() {
+    let store = ZeroRttTicketStore::default();
+    store.absorb(vec![(name("x.example"), TicketQueue::new())]);
+    assert_eq!(store.ticket_count(&name("x.example")), 0);
+}
+
+// -----------------------------------------------------------------------
+// Bounded caches and canonical identity keys.
+// -----------------------------------------------------------------------
+
+fn pin_key(pins: &[[u8; 32]]) -> TlsIdentityKey {
+    TlsIdentityKey::new(true, None, pins)
+}
+
+fn small_cache(cap: usize) -> SharedTlsCache {
+    Mutex::new(LruMap::new(cap))
+}
+
+fn cache_len(cache: &SharedTlsCache) -> usize {
+    cache.lock().expect("cache lock").len()
+}
+
+#[test]
+fn identity_key_canonicalises_pin_order_and_repeats() {
+    let (a, b) = ([1u8; 32], [2u8; 32]);
+    let ab = pin_key(&[a, b]);
+    assert_eq!(ab, pin_key(&[b, a]));
+    assert_eq!(ab, pin_key(&[a, b, a]));
+    assert_ne!(ab, pin_key(&[a]));
+
+    let cache = small_cache(8);
+    let (_, s1) = shared_tls_in(&cache, &ab, None, &[a, b]).expect("ab");
+    let (_, s2) = shared_tls_in(&cache, &pin_key(&[b, a]), None, &[b, a]).expect("ba");
+    let (_, s3) = shared_tls_in(&cache, &pin_key(&[a, b, a]), None, &[a, b, a]).expect("aba");
+    assert!(Arc::ptr_eq(&s1, &s2) && Arc::ptr_eq(&s1, &s3));
+    assert_eq!(cache_len(&cache), 1);
+}
+
+#[test]
+fn shared_tls_cache_stays_at_cap_and_evicts_least_recently_used() {
+    let cache = small_cache(3);
+    let keys: Vec<_> = (0u8..5).map(|i| pin_key(&[[i; 32]])).collect();
+    let build = |i: usize| {
+        shared_tls_in(&cache, &keys[i], None, &[[i as u8; 32]])
+            .expect("build")
+            .1
+    };
+
+    let store0 = build(0);
+    let _ = build(1);
+    let _ = build(2);
+    // Touch 0 so 1 becomes the least recently used.
+    assert!(Arc::ptr_eq(&store0, &build(0)));
+    let _ = build(3);
+    assert_eq!(cache_len(&cache), 3);
+    let _ = build(4);
+    assert_eq!(cache_len(&cache), 3);
+
+    // 0 was refreshed, so the victims were 1 (for 3) and 2 (for 4).
+    let held = cache.lock().expect("lock");
+    assert!(held.entries.contains_key(&keys[0]));
+    assert!(!held.entries.contains_key(&keys[1]));
+    assert!(!held.entries.contains_key(&keys[2]));
+    assert!(held.entries.contains_key(&keys[3]));
+    assert!(held.entries.contains_key(&keys[4]));
+}
+
+#[test]
+fn evicted_identity_gets_a_fresh_empty_entry_and_old_arc_still_works() {
+    let cache = small_cache(1);
+    let key_a = pin_key(&[[10u8; 32]]);
+    let key_b = pin_key(&[[11u8; 32]]);
+
+    let (cfg_a, store_a) = shared_tls_in(&cache, &key_a, None, &[[10u8; 32]]).expect("a");
+    store_a.set_kx_hint(name("a.example"), rustls::NamedGroup::X25519);
+    let _ = shared_tls_in(&cache, &key_b, None, &[[11u8; 32]]).expect("b evicts a");
+    assert_eq!(cache_len(&cache), 1);
+
+    // The evicted entry's holders keep a working store and config.
+    assert_eq!(
+        store_a.kx_hint(&name("a.example")),
+        Some(rustls::NamedGroup::X25519)
+    );
+    store_a.set_kx_hint(name("a2.example"), rustls::NamedGroup::X25519);
+    assert!(!cfg_a.alpn_protocols.is_empty());
+
+    // Next use of the evicted identity builds a new, empty entry.
+    let (_, store_a2) = shared_tls_in(&cache, &key_a, None, &[[10u8; 32]]).expect("a again");
+    assert!(!Arc::ptr_eq(&store_a, &store_a2));
+    assert_eq!(store_a2.kx_hint(&name("a.example")), None);
+}
+
+#[test]
+fn vault_cache_stays_at_cap_and_evicts_oldest_token() {
+    let cache: VaultCache = Mutex::new(LruMap::new(3));
+    let contents = || vec![(name("v.example"), TicketQueue::new())];
+    let tokens: Vec<String> = (0..5).map(|_| stash_vault(&cache, contents())).collect();
+    assert_eq!(cache.lock().expect("lock").len(), 3);
+    assert!(take_vault(&cache, &tokens[0]).is_none());
+    assert!(take_vault(&cache, &tokens[1]).is_none());
+    assert!(take_vault(&cache, &tokens[4]).is_some());
+    // Tokens keep their sequential shape.
+    assert!(tokens[0].starts_with("wt0rtt-vault-") && tokens[0].len() == 13 + 16);
+}
+
+#[test]
+fn drain_trims_early_takes_with_the_tickets() {
+    let store = ZeroRttTicketStore::default();
+    {
+        let mut inner = store.lock();
+        inner.early_takes.insert(name("a.example"), 2);
+        inner.early_takes.insert(name("b.example"), 1);
+        inner.tickets.insert(name("a.example"), TicketQueue::new());
+        inner.tickets.insert(name("b.example"), TicketQueue::new());
+    }
+    let _ = store.drain_tickets(Some(&name("a.example")));
+    assert_eq!(store.early_take_count(&name("a.example")), 0);
+    assert_eq!(store.early_take_count(&name("b.example")), 1);
+    let _ = store.drain_tickets(None);
+    assert_eq!(store.early_take_entries(), 0);
+}
+
+// -----------------------------------------------------------------------
+// Loopback regression for the binding correction: rustls resumes ONLY
+// under the same verifier Arc, so a shared cloned config must resume and
+// per-connect fresh configs must silently fall back to full handshakes.
+// -----------------------------------------------------------------------
+
+fn start_0rtt_server() -> (crate::server_spawn::ShutdownOnDrop, u16) {
+    let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
+    let (shutdown_tx, port) = crate::server_spawn::spawn_server_instance(
+        u64::MAX - 50,
+        metrics,
+        &crate::limits::Limits::default(),
+        &crate::rate_limit::RateLimits::default(),
+        "127.0.0.1",
+        0,
+        &None,
+        &None,
+        crate::server_tls::build_default_dev_resolver().expect("dev resolver"),
+        crate::client::CongestionControlMode::Default,
+        false,
+        true,  // enable_0rtt
+        false, // allow_early_session
+        0,     // qpack_max_table_capacity (static-only)
+        crate::server_spawn::BindOptions::default(),
+        3,
+    )
+    .expect("0-RTT server start");
+    (crate::server_spawn::ShutdownOnDrop(Some(shutdown_tx)), port)
+}
+
+fn client_config_with_tls(tls: rustls::ClientConfig) -> wtransport::ClientConfig {
+    // Every URL below is `https://127.0.0.1:<port>`; bind in that family for the
+    // same reason `client_bind_config` does (see `client.rs`).
+    wtransport::ClientConfig::builder()
+        .with_bind_config(wtransport::config::IpBindConfig::InAddrAnyV4)
+        .with_custom_tls_and_transport(tls, wtransport::config::QuicTransportConfig::default())
+        .enable_0rtt(true)
+        .build()
+}
+
+async fn wait_for_ticket(store: &ZeroRttTicketStore, server: &ServerName<'static>) -> bool {
+    for _ in 0..100 {
+        if store.ticket_count(server) > 0 {
+            return true;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    false
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shared_config_resumes_with_early_data() {
+    let (_shutdown, port) = start_0rtt_server();
+    let url = format!("https://127.0.0.1:{}/", port);
+    let server = name("127.0.0.1");
+
+    let key = TlsIdentityKey::new(true, None, &[]);
+    let (tls, store) = shared_tls_for_identity(&key, None, &[]).expect("shared tls");
+
+    // First connect: full handshake, mints resumption tickets.
+    let endpoint1 = wtransport::Endpoint::client(client_config_with_tls(tls.clone())).expect("ep1");
+    let conn1 = endpoint1.connect_0rtt(&url).await.expect("first connect");
+    assert!(
+        conn1.handshake_confirmed().await,
+        "first connect never offered early data, so it must confirm true"
+    );
+    assert!(
+        wait_for_ticket(&store, &server).await,
+        "server must mint a resumption ticket after the first handshake"
+    );
+    let takes_before = store.early_take_count(&server);
+    conn1.close(wtransport::VarInt::from_u32(0), b"done");
+    drop(endpoint1);
+
+    // Second connect with a CLONE of the same config: must consume an
+    // early-data ticket and have that early data accepted.
+    let endpoint2 = wtransport::Endpoint::client(client_config_with_tls(tls)).expect("ep2");
+    let conn2 = endpoint2.connect_0rtt(&url).await.expect("second connect");
+    assert!(
+        store.early_take_count(&server) > takes_before,
+        "shared config must offer a 0-RTT ticket on the second connect"
+    );
+    assert!(
+        conn2.handshake_confirmed().await,
+        "same-process server must accept the resumed early data"
+    );
+    conn2.close(wtransport::VarInt::from_u32(0), b"done");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fresh_config_per_connect_never_resumes() {
+    let (_shutdown, port) = start_0rtt_server();
+    let url = format!("https://127.0.0.1:{}/", port);
+    let server = name("127.0.0.1");
+
+    let fresh = |store: Arc<ZeroRttTicketStore>| {
+        let mut tls = crate::client::build_client_tls_parts(true, None, &[]).expect("fresh tls");
+        tls.resumption = rustls::client::Resumption::store(store as Arc<dyn ClientSessionStore>);
+        client_config_with_tls(tls)
+    };
+
+    let store1 = Arc::new(ZeroRttTicketStore::default());
+    let endpoint1 = wtransport::Endpoint::client(fresh(Arc::clone(&store1))).expect("fresh ep1");
+    let conn1 = endpoint1.connect_0rtt(&url).await.expect("first connect");
+    assert!(conn1.handshake_confirmed().await);
+    assert!(
+        wait_for_ticket(&store1, &server).await,
+        "first fresh config still receives tickets"
+    );
+    conn1.close(wtransport::VarInt::from_u32(0), b"done");
+    drop(endpoint1);
+
+    // Fresh config + fresh store: the earlier ticket belongs to a config
+    // with a different verifier Arc, so nothing can be offered. This is
+    // the silent-forever-full-handshake failure mode the shared cache
+    // exists to prevent.
+    let store2 = Arc::new(ZeroRttTicketStore::default());
+    let endpoint2 = wtransport::Endpoint::client(fresh(Arc::clone(&store2))).expect("fresh ep2");
+    let conn2 = endpoint2.connect_0rtt(&url).await.expect("second connect");
+    assert!(conn2.handshake_confirmed().await);
+    assert_eq!(
+        store2.early_take_count(&server),
+        0,
+        "a per-connect config must never offer early data"
+    );
+    conn2.close(wtransport::VarInt::from_u32(0), b"done");
+}

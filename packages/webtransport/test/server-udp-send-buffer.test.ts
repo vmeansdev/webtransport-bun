@@ -6,9 +6,9 @@
  */
 
 import { describe, expect, it } from "bun:test";
+import { fileURLToPath } from "node:url";
 import { __TESTING__, createServer } from "../src/index.js";
 import { nextPort } from "./helpers/network.js";
-import { fileURLToPath } from "node:url";
 
 const BASE_PORT = 26_900;
 const PORT_SPREAD = 60;

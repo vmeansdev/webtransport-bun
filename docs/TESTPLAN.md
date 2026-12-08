@@ -90,7 +90,7 @@ bun run build:native
 bun test packages/webtransport/test/datagram-batch-delivery.test.ts
 bun test packages/webtransport/test/datagram-batch-lifecycle.test.ts
 bun test packages/webtransport/test/internal-error-propagation.test.ts
-bun test packages/webtransport/test/internal-actions-policy.test.ts
+bun test packages/webtransport/test/internal-actions-policy.test.ts packages/webtransport/test/internal-actions-policy-release.test.ts packages/webtransport/test/internal-actions-policy-workflows.test.ts
 bun test tools/load/soak-addon.test.ts
 bun test tools/bench/datagram-delivery-floor.test.ts
 bun test tools/load/distributed-scale.test.ts

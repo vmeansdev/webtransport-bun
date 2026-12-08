@@ -1,0 +1,131 @@
+use super::latency_probe::AtomicHistogram;
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+/// Client-side half of the latency instrumentation: round-trip time against the
+/// client's own clock (no cross-process clock assumption at all), and the
+/// client's own send-schedule lag, which is how generator saturation gets
+/// separated from server latency instead of being blamed on the server.
+#[derive(Default)]
+pub(super) struct LatencyProbe {
+    pub(super) rtt: AtomicHistogram,
+    /// Server echo send instant → this datagram returning from
+    /// `receive_datagram`. The egress half of the registered ingest-vs-egress
+    /// cross-check, measured on the same datagram as the ingest half and against
+    /// the same `CLOCK_MONOTONIC` both processes read.
+    pub(super) egress: AtomicHistogram,
+    /// This client's send instant → the server's echo send instant: the server's
+    /// ingest and turnaround legs added together, computed here from two stamps
+    /// in one payload. Its whole job is to be compared against the server's own
+    /// two histograms — if the two processes disagree about the same datagrams,
+    /// the shared-clock assumption is broken and the cross-check is void.
+    pub(super) upstream_plus_turnaround: AtomicHistogram,
+    /// Echoes that came back stamped but with no echo instant in them — a
+    /// version-1 stamp, or a server that did not stamp. Counted, never inferred:
+    /// treating a missing instant as zero would report an egress latency of
+    /// "since the machine booted".
+    pub(super) echo_missing_echo_instant: AtomicU64,
+    /// Wake lateness only: the *first* datagram of each send event against its
+    /// deadline. Recording every datagram would fold the burst's own duration
+    /// into the tick arm's lag and make it grow with rate for a structural
+    /// reason that has nothing to do with saturation.
+    pub(super) schedule_lag: AtomicHistogram,
+    /// How long a whole send event took to push out, first datagram to last.
+    /// Always zero in the uniform arm, where a send event is one datagram.
+    pub(super) burst_spread: AtomicHistogram,
+    pub(super) echo_unstamped: AtomicU64,
+    pub(super) ticks_skipped: AtomicU64,
+    pub(super) send_events: AtomicU64,
+    /// Longest window any single session actually spent offering load, and the
+    /// sum across sessions that offered any. Requested volume is derived from
+    /// the measured window, never from the nominal `--duration`: a step that ran
+    /// short would otherwise be judged against load it was never given time to
+    /// send, and a session that died would be judged against nothing.
+    drive_ns_max: AtomicU64,
+    drive_ns_total: AtomicU64,
+    sessions_driving: AtomicU64,
+}
+
+impl LatencyProbe {
+    /// One session finished offering load, having done so for `drive_ns`.
+    pub(super) fn record_drive(&self, drive_ns: u64) {
+        self.drive_ns_max.fetch_max(drive_ns, Ordering::Relaxed);
+        self.drive_ns_total.fetch_add(drive_ns, Ordering::Relaxed);
+        self.sessions_driving.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn to_json(&self, arrival: ArrivalProfile, effective_rate: f64) -> String {
+        let driving = self.sessions_driving.load(Ordering::Relaxed);
+        let mean_drive_sec = if driving == 0 {
+            0.0
+        } else {
+            self.drive_ns_total.load(Ordering::Relaxed) as f64 / driving as f64 / 1e9
+        };
+        format!(
+            concat!(
+                "{{\"arrival\":\"{}\",\"effectiveDatagramsPerSecPerSession\":{:.3},",
+                "\"rtt\":{},\"scheduleLag\":{},\"burstSpread\":{},",
+                "\"egressOneWay\":{},\"upstreamPlusTurnaround\":{},",
+                "\"echoMissingEchoInstant\":{},",
+                "\"echoUnstamped\":{},\"ticksSkipped\":{},\"sendEvents\":{},",
+                "\"driveWindowSec\":{:.6},\"driveWindowMeanSec\":{:.6},\"sessionsDriving\":{}}}"
+            ),
+            arrival.as_str(),
+            effective_rate,
+            self.rtt.to_json(),
+            self.schedule_lag.to_json(),
+            self.burst_spread.to_json(),
+            self.egress.to_json(),
+            self.upstream_plus_turnaround.to_json(),
+            self.echo_missing_echo_instant.load(Ordering::Relaxed),
+            self.echo_unstamped.load(Ordering::Relaxed),
+            self.ticks_skipped.load(Ordering::Relaxed),
+            self.send_events.load(Ordering::Relaxed),
+            self.drive_ns_max.load(Ordering::Relaxed) as f64 / 1e9,
+            mean_drive_sec,
+            driving,
+        )
+    }
+}
+
+/// Deadline generator shared by both arrival profiles.
+///
+/// Both profiles are the same machine with different `(period, burst)`: uniform
+/// is `(1/rate, 1)`, tick is `(1/tick_hz, rate/tick_hz)`. Keeping one
+/// implementation means the two arms cannot drift apart in some detail nobody
+/// looked at.
+pub(super) struct DatagramSchedule {
+    pub(super) anchor: Instant,
+    pub(super) anchor_ns: u64,
+    pub(super) period_ns: u64,
+    pub(super) burst: u64,
+    /// Index of the *next* send event, 1-based against the anchor.
+    pub(super) index: u64,
+}
+
+impl DatagramSchedule {
+    pub(super) fn deadline(&self) -> Instant {
+        self.anchor + Duration::from_nanos(self.period_ns.saturating_mul(self.index))
+    }
+
+    pub(super) fn intended_ns(&self) -> u64 {
+        self.anchor_ns + self.period_ns.saturating_mul(self.index)
+    }
+
+    /// Skip past events whose deadline is already in the past, the way
+    /// `MissedTickBehavior::Skip` does — a backlogged generator must not run
+    /// away and reshape the offered load. The skipped count is reported so the
+    /// shortfall shows up as evidence rather than as a mystery.
+    pub(super) fn catch_up(&mut self, now: Instant) -> u64 {
+        let elapsed = now.saturating_duration_since(self.anchor).as_nanos() as u64;
+        let min_index = elapsed / self.period_ns + 1;
+        if min_index > self.index {
+            let skipped = min_index - self.index;
+            self.index = min_index;
+            skipped
+        } else {
+            0
+        }
+    }
+}

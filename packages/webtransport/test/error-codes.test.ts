@@ -3,14 +3,14 @@
  * and E_STOP_SENDING are emitted by runtime paths.
  */
 
-import { describe, it, expect } from "bun:test";
+import { describe, expect, it } from "bun:test";
 import {
 	connect,
 	createServer,
 	E_RATE_LIMITED,
 	E_SESSION_IDLE_TIMEOUT,
-	E_STREAM_RESET,
 	E_STOP_SENDING,
+	E_STREAM_RESET,
 	WebTransportError,
 	WT_RESET,
 	WT_STOP_SENDING,

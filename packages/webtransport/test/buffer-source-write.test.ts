@@ -123,7 +123,7 @@ describe("BufferSource writes against a live server", () => {
 	let server: ReturnType<typeof createServer>;
 	let port: number;
 	const sessions: ServerSession[] = [];
-	let waiters: ((s: ServerSession) => void)[] = [];
+	const waiters: ((s: ServerSession) => void)[] = [];
 	const nextSession = (): Promise<ServerSession> =>
 		withTimeout(
 			new Promise<ServerSession>((resolve) => {

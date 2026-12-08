@@ -8,22 +8,22 @@
  * under the wasm selector.
  */
 
-import { describe, expect, test, beforeAll, afterAll } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+	E_HANDSHAKE_TIMEOUT,
+	E_INVALID_ARGUMENT,
+	E_QUEUE_FULL,
+	E_UNSUPPORTED_ARGUMENT,
 	WebTransport,
 	WebTransportError,
-	E_INVALID_ARGUMENT,
-	E_UNSUPPORTED_ARGUMENT,
-	E_HANDSHAKE_TIMEOUT,
-	E_QUEUE_FULL,
 } from "../src/index.js";
 import { __TESTING__ } from "../src/internal.js";
 import {
 	createParityHarness,
 	isWasmParityBackend,
 	PARITY_BACKEND,
-	skipWasmParityIfUnavailable,
 	type ParityHarness,
+	skipWasmParityIfUnavailable,
 } from "./helpers/parity-backend.js";
 
 describe.skipIf(skipWasmParityIfUnavailable)(

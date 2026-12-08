@@ -3,7 +3,7 @@
  * Stress tests for backpressure + stream/datagram interplay.
  */
 
-import { describe, expect, test, beforeAll, afterAll } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { forEachWithTimeout, readWithTimeout } from "./helpers/harness.js";
 import {
 	createParityHarness,

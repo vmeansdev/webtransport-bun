@@ -67,7 +67,7 @@ mod tests {
 
     fn is_reserved(v: u64) -> bool {
         // Reserved HTTP/3 codepoints have the form 0x1f * N + 0x21.
-        v >= 0x21 && (v - 0x21) % 0x1f == 0
+        v >= 0x21 && (v - 0x21).is_multiple_of(0x1f)
     }
 
     #[test]

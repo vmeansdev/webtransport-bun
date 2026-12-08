@@ -1,0 +1,704 @@
+use super::*;
+
+fn cfg(pps: u64, clump: usize) -> PacerConfig {
+    PacerConfig {
+        pps,
+        clump,
+        queue_ms: QUEUE_MS_DEFAULT,
+    }
+}
+
+#[test]
+fn the_interval_is_one_clump_at_the_configured_rate() {
+    assert_eq!(cfg(75_000, 32).interval(), Duration::from_nanos(426_666));
+    assert_eq!(cfg(1_000, 1).interval(), Duration::from_millis(1));
+    // Never zero: a zero interval is a spin loop wearing a schedule's name.
+    assert!(cfg(u64::MAX, 1).interval() >= Duration::from_nanos(1));
+}
+
+#[test]
+fn clumps_depart_exactly_one_interval_apart() {
+    let cfg = cfg(75_000, 32);
+    let mut core = PacerCore::new(&cfg);
+    let start = Instant::now();
+    let first = core.next_txtime(start);
+    assert_eq!(first, start, "an idle schedule starts now");
+    for step in 1..=10u32 {
+        // The wall clock advancing does not move the schedule: departures
+        // are decided by the cursor, not by when the thread woke up.
+        let tx = core.next_txtime(start + Duration::from_micros(step as u64 * 500));
+        assert_eq!(tx, start + cfg.interval() * step);
+    }
+}
+
+#[test]
+fn a_schedule_carries_across_submissions_rather_than_restarting() {
+    let cfg = cfg(75_000, 32);
+    let mut core = PacerCore::new(&cfg);
+    let start = Instant::now();
+    let first = core.next_txtime(start);
+    let second = core.next_txtime(start);
+    assert_eq!(
+        second - first,
+        cfg.interval(),
+        "two clumps submitted at the same instant must not depart together"
+    );
+}
+
+#[test]
+fn a_slightly_late_cursor_keeps_the_cadence() {
+    let cfg = cfg(75_000, 32);
+    let mut core = PacerCore::new(&cfg);
+    let start = Instant::now();
+    core.next_txtime(start);
+    // One clump of lateness — inside the catch-up allowance, so the cadence
+    // survives instead of restarting on every descheduled tick. Asserted on
+    // this schedule's own count: the global `RESETS` moves under every
+    // parallel test that stalls a schedule of its own.
+    let tx = core.next_txtime(start + cfg.interval() * 2);
+    assert_eq!(tx, start + cfg.interval(), "one late tick is not a reset");
+    assert_eq!(core.resets, 0);
+}
+
+#[test]
+fn a_cursor_past_the_horizon_restarts_instead_of_bursting() {
+    let cfg = cfg(75_000, 32);
+    let mut core = PacerCore::new(&cfg);
+    let start = Instant::now();
+    core.next_txtime(start);
+    // A 13 ms stall — what the first microbench run on this branch actually
+    // hit — is ~30 clumps of debt. Paying it back at once is a 1 000-packet
+    // train, so the schedule drops the debt and restarts.
+    let resumed = start + Duration::from_millis(13);
+    let before = RESETS.load(Ordering::Relaxed);
+    assert_eq!(
+        core.next_txtime(resumed),
+        resumed,
+        "a long stall must not owe the schedule a catch-up burst"
+    );
+    assert_eq!(core.resets, 1);
+    // The process-wide counter the stats report moved too. Only a lower
+    // bound is sound: parallel tests may add their own resets.
+    assert!(RESETS.load(Ordering::Relaxed) > before);
+}
+
+/// The paced envelope is a set: every target carries its own decision, and a
+/// refusal is reported at its own index rather than implied by a boundary
+/// the caller has to reconstruct.
+#[test]
+fn admission_answers_per_index_and_agrees_with_the_count() {
+    let decisions = admit_per_index(0, 5, 3);
+    assert_eq!(decisions, vec![true, true, true, false, false]);
+    assert_eq!(
+        decisions.len(),
+        5,
+        "every offered target gets a decision, refused ones included"
+    );
+
+    // Refusal in the middle of a list is representable: the gather in
+    // `submit` reads this vector, not a range, so index 4 travelling while
+    // index 3 does not needs no new machinery.
+    let handmade = [true, true, true, false, true];
+    let admitted: Vec<usize> = handmade
+        .iter()
+        .enumerate()
+        .filter(|(_, admit)| **admit)
+        .map(|(index, _)| index)
+        .collect();
+    assert_eq!(admitted, vec![0, 1, 2, 4]);
+
+    for (pending, wanted, bound) in [(0u64, 10usize, 4u64), (15, 10, 18_750), (99_999, 10, 8)] {
+        let per_index = admit_per_index(pending, wanted, bound);
+        assert_eq!(
+            per_index.iter().filter(|admit| **admit).count(),
+            admit_count(pending, wanted, bound),
+            "one bound, two readings of it, which must never disagree"
+        );
+    }
+}
+
+/// The ring is the only thing standing between "a caller never polls" and
+/// unbounded growth, so its bound, its FIFO order, its owner scoping, its
+/// drop accounting and the identity that ties them together are pinned here
+/// rather than inferred from a live run.
+///
+/// One test rather than four: the ring, `DEFERRED_FAILURES` and
+/// `REPORTS_DROPPED` are process-wide, so a sibling test recording reports
+/// in parallel would break any delta the others read — the same reason the
+/// mark-map rules share one test.
+#[test]
+fn the_reports_ring_is_fifo_owner_scoped_bounded_and_accounts_for_every_failure() {
+    // The submit tests release an orphaned job through `record_report`,
+    // which moves `DEFERRED_FAILURES` under this test's delta; without
+    // this lock the closing identity failed whenever they overlapped.
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    let failures_before = DEFERRED_FAILURES.load(Ordering::Relaxed);
+    let dropped_at_start = reports_dropped();
+    // Owner ids unique to this test: the ring is process-wide and the test
+    // binary runs in parallel.
+    let owner = 0x5eed_0001;
+    let other = 0x5eed_0002;
+
+    record_report(owner, "a", "E_SESSION_CLOSED");
+    record_report(other, "not-mine", "E_SESSION_CLOSED");
+    record_report(owner, "b", WOULD_BLOCK);
+    record_report(owner, "c", "E_QUEUE_FULL");
+
+    // Every drain in this test adds to this, whichever owner it was for, so
+    // the closing identity counts what actually left the ring.
+    let mut drained = 0u64;
+    let mut take = |owner: u64, max: usize| {
+        let batch = drain_reports(owner, max);
+        drained += batch.len() as u64;
+        batch
+    };
+
+    let first = take(owner, 2);
+    assert_eq!(
+        first,
+        vec![
+            (
+                "a".to_string(),
+                crate::datagram_mirror::MirrorFailure::SessionClosed as u8
+            ),
+            (
+                "b".to_string(),
+                crate::datagram_mirror::MirrorFailure::WouldBlock as u8
+            ),
+        ],
+        "oldest first, another owner's entry stepped over rather than taken"
+    );
+    let rest = take(owner, 16);
+    assert_eq!(rest.len(), 1, "max is respected, the remainder stays");
+    assert_eq!(rest[0].0, "c");
+    assert!(
+        take(owner, 16).is_empty(),
+        "a drained ring is empty, and an empty drain is not an error"
+    );
+    assert_eq!(take(owner, 0).len(), 0, "max 0 takes nothing");
+
+    // The other owner's entry survived every drain above.
+    assert_eq!(take(other, 16).len(), 1);
+
+    // Overflow: one past capacity drops exactly one, oldest, and says so.
+    let dropped_before = reports_dropped();
+    for index in 0..MIRROR_REPORTS_CAP + 1 {
+        record_report(owner, &format!("t{index}"), "E_SESSION_CLOSED");
+    }
+    assert_eq!(
+        reports_dropped() - dropped_before,
+        1,
+        "the ring drops rather than grows, and counts what it dropped"
+    );
+    let survivors = take(owner, usize::MAX);
+    assert_eq!(survivors.len(), MIRROR_REPORTS_CAP);
+    assert_eq!(
+        survivors[0].0, "t1",
+        "the oldest entry is the one that goes"
+    );
+
+    // The identity every other number here rests on: a report is either
+    // drained or counted as dropped, never neither. The end-to-end version
+    // runs from TypeScript against a live pacer thread.
+    assert_eq!(
+        drained + (reports_dropped() - dropped_at_start),
+        DEFERRED_FAILURES.load(Ordering::Relaxed) - failures_before,
+        "a report that is neither drained nor counted as dropped is a reporting path that lies"
+    );
+}
+
+#[test]
+fn admission_refuses_only_the_tail_past_the_bound() {
+    assert_eq!(admit_count(0, 10_000, 18_750), 10_000);
+    assert_eq!(admit_count(15_000, 10_000, 18_750), 3_750);
+    assert_eq!(admit_count(18_750, 10_000, 18_750), 0);
+    assert_eq!(admit_count(99_999, 10, 18_750), 0);
+}
+
+/// Replay of the admission rule against a drain that achieves `achieved_pps`.
+///
+/// This is the submit side and the release side of the real code — the
+/// `admit_count` bound, and the clump-by-clump release the drain performs —
+/// with wall time replaced by a 1 ms step so a 60 s window is a test. It
+/// exists to answer one question with arithmetic instead of a cable run:
+/// what queue latencies are *reachable* at a given refusal count.
+///
+/// Returns `(refused targets, worst time a target spent queued)`.
+fn replay(
+    cfg: &PacerConfig,
+    achieved_pps: u64,
+    job: usize,
+    period_ms: u64,
+    seconds: u64,
+) -> (u64, Duration) {
+    let mut queued: VecDeque<(u64, u64)> = VecDeque::new(); // (admitted at ms, targets)
+    let mut pending = 0u64;
+    let mut refused = 0u64;
+    let mut worst_ms = 0u64;
+    for ms in 0..seconds * 1_000 {
+        if ms % period_ms == 0 {
+            let admitted = admit_count(pending, job, cfg.max_pending()) as u64;
+            refused += job as u64 - admitted;
+            if admitted > 0 {
+                pending += admitted;
+                queued.push_back((ms, admitted));
+            }
+        }
+        let mut budget = achieved_pps / 1_000;
+        while budget > 0 {
+            let Some((admitted_at, left)) = queued.front_mut() else {
+                break;
+            };
+            let sent = budget.min(*left);
+            *left -= sent;
+            budget -= sent;
+            pending -= sent;
+            worst_ms = worst_ms.max(ms - *admitted_at);
+            if *left == 0 {
+                queued.pop_front();
+            }
+        }
+    }
+    (refused, Duration::from_millis(worst_ms))
+}
+
+/// Ticket 18's contradiction, settled: the 250 ms bound is enforced, it is
+/// enforced as a *target count*, and at last night's shape that count is
+/// never approached — so zero refusals is what the bound predicts and the
+/// 2 s spread cannot have been spent in this queue.
+#[test]
+fn a_broadcast_that_is_never_refused_cannot_have_waited_the_bound_in_the_queue() {
+    let cfg = PacerConfig {
+        pps: 75_000,
+        clump: 32,
+        queue_ms: QUEUE_MS_DEFAULT,
+    };
+    assert_eq!(cfg.max_pending(), 18_750);
+
+    // Last night's shape: 10 000 targets per broadcast at 5 Hz — 50 k
+    // targets/s offered against a 75 k schedule.
+    let (refused, worst) = replay(&cfg, cfg.pps, 10_000, 200, 60);
+    assert_eq!(refused, 0, "a drain above the offered rate refuses nothing");
+    assert!(
+        worst < Duration::from_millis(cfg.queue_ms),
+        "queue latency {worst:?} at the configured rate must stay under the bound"
+    );
+
+    // The queue can only hold a target for ~2 s if the drain runs at about
+    // `max_pending / 2 s` ≈ 9.4 k pps — and that drain refuses most of what
+    // it is offered, which is precisely what the measured run did not do.
+    let (refused_slow, worst_slow) = replay(&cfg, 9_400, 10_000, 200, 60);
+    assert!(
+        worst_slow >= Duration::from_millis(1_800),
+        "a 9.4 k drain should park targets for ~2 s, saw {worst_slow:?}"
+    );
+    assert!(
+        refused_slow > 2_000_000,
+        "reaching a 2 s queue means refusing millions of targets, saw {refused_slow}"
+    );
+}
+
+/// The other half of the answer: `queue_ms` is milliseconds *at the
+/// configured rate*. Half the achieved rate is double the queue latency for
+/// the same bound, which is why the windowed stats have to travel with any
+/// paced number.
+#[test]
+fn the_queue_bound_is_a_target_count_and_only_nominally_a_duration() {
+    let cfg = PacerConfig {
+        pps: 75_000,
+        clump: 32,
+        queue_ms: QUEUE_MS_DEFAULT,
+    };
+    let bound = cfg.max_pending();
+    assert_eq!(
+        bound * 1_000 / cfg.pps,
+        cfg.queue_ms,
+        "nominal by construction"
+    );
+    assert_eq!(
+        bound * 1_000 / (cfg.pps / 2),
+        cfg.queue_ms * 2,
+        "the same bound is twice the wall time at half the achieved rate"
+    );
+}
+
+#[test]
+fn the_admission_bound_is_at_least_one_clump() {
+    let tiny = PacerConfig {
+        pps: 10,
+        clump: 32,
+        queue_ms: 1,
+    };
+    assert_eq!(tiny.max_pending(), 32);
+}
+
+/// Serializes the tests that drive the process-wide queue through
+/// [`submit`]; both keep the spawn seam failing, so no real pacer thread
+/// is ever started from the unit tests.
+static SUBMIT_TESTS: Mutex<()> = Mutex::new(());
+
+fn queue_totals() -> (usize, u64, u64) {
+    let q = pacer().queue.lock().unwrap();
+    (q.jobs.len(), q.pending_targets, q.pending_bytes)
+}
+
+#[test]
+fn a_failed_spawn_admits_nothing_and_leaves_nothing_queued() {
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
+    let owner = u64::MAX - 101;
+    // A job a dead worker left behind: it must be released and reported.
+    {
+        let mut q = pacer().queue.lock().unwrap();
+        q.jobs.push_back(Job {
+            owner_server_id: owner,
+            targets: vec!["orphan".to_string()],
+            payload: Arc::new(vec![1, 2, 3]),
+            bytes: 3 + 6 + TARGET_OVERHEAD_BYTES,
+        });
+        q.pending_targets += 1;
+        q.pending_bytes += 3 + 6 + TARGET_OVERHEAD_BYTES;
+    }
+    let failures_before = THREAD_START_FAILURES.load(Ordering::Relaxed);
+    let targets: Vec<String> = (0..5).map(|i| format!("t{i}")).collect();
+    let outcome = submit(&cfg(30_000, 32), owner, &targets, &[9; 16]);
+    FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
+
+    assert_eq!(outcome.sent, 0, "nothing is admitted without a worker");
+    assert_eq!(outcome.failed, vec![0u32, 1, 2, 3, 4]);
+    // WouldBlock is the refusal code the facade surfaces as E_QUEUE_FULL.
+    assert!(outcome
+        .codes
+        .iter()
+        .all(|c| *c == crate::datagram_mirror::MirrorFailure::WouldBlock as u8));
+    assert_eq!(queue_totals(), (0, 0, 0));
+    assert!(THREAD_START_FAILURES.load(Ordering::Relaxed) > failures_before);
+    let reported = drain_reports(owner, 16);
+    assert_eq!(reported.len(), 1);
+    assert_eq!(reported[0].0, "orphan");
+}
+
+#[test]
+fn a_raw_call_past_the_cap_reports_the_tail_instead_of_panicking() {
+    let _serial = SUBMIT_TESTS.lock().unwrap_or_else(|p| p.into_inner());
+    FAIL_SPAWN_FOR_TESTS.store(true, Ordering::SeqCst);
+    let cap = crate::datagram_mirror::DATAGRAM_MIRROR_MAX as usize;
+    let targets: Vec<String> = (0..cap + 3).map(|i| format!("t{i}")).collect();
+    let outcome = submit(&cfg(30_000, 32), u64::MAX - 102, &targets, &[0; 8]);
+    FAIL_SPAWN_FOR_TESTS.store(false, Ordering::SeqCst);
+
+    assert_eq!(outcome.sent + outcome.failed.len(), cap + 3);
+    let tail: Vec<u8> = outcome.codes[outcome.codes.len() - 3..].to_vec();
+    assert!(tail
+        .iter()
+        .all(|c| *c == crate::datagram_mirror::MirrorFailure::TooManyTargets as u8));
+    assert_eq!(queue_totals(), (0, 0, 0));
+}
+
+#[test]
+fn knobs_parse_in_range_and_name_the_bad_value() {
+    assert_eq!(parse_knob("K", None, 1, 9), Knob::Unset);
+    assert_eq!(parse_knob("K", Some(" "), 1, 9), Knob::Unset);
+    assert_eq!(parse_knob("K", Some(" 7 "), 1, 9), Knob::Value(7));
+    assert_eq!(
+        parse_knob("WEBTRANSPORT_PACER_PPS", Some("30000pps"), 0, PPS_MAX),
+        Knob::Invalid(
+            "WEBTRANSPORT_PACER_PPS must be an integer 0..=1000000, got '30000pps'".into()
+        )
+    );
+    assert!(matches!(
+        parse_knob("K", Some("10"), 1, 9),
+        Knob::Invalid(_)
+    ));
+    assert!(matches!(parse_knob("K", Some("0"), 1, 9), Knob::Invalid(_)));
+}
+
+#[test]
+fn the_option_is_bounded() {
+    assert!(option_config(Some(PPS_MAX), Some(64), Some(QUEUE_MS_MAX)).is_ok());
+    assert!(option_config(Some(PPS_MAX + 1), None, None).is_err());
+    assert!(option_config(Some(0), None, None).is_err());
+    assert!(option_config(None, None, None).is_err());
+    assert!(option_config(Some(1), Some(65), None).is_err());
+    assert!(option_config(Some(1), None, Some(QUEUE_MS_MAX + 1)).is_err());
+    // The largest admissible target-count bound is finite and small.
+    let max = option_config(Some(PPS_MAX), Some(64), Some(QUEUE_MS_MAX)).unwrap();
+    assert_eq!(max.max_pending(), 5_000_000);
+}
+
+#[test]
+fn the_byte_cap_charges_the_payload_once_and_each_target() {
+    let ids: Vec<String> = (0..10).map(|i| format!("id-{i}")).collect();
+    // Room for the payload and exactly three 4-byte ids.
+    let cap = 100 + 3 * (4 + TARGET_OVERHEAD_BYTES);
+    assert_eq!(admit_by_bytes(0, 100, &ids, cap), (3, cap));
+    // A payload that alone overflows admits nothing.
+    assert_eq!(admit_by_bytes(0, 200, &ids, 100), (0, 0));
+    // What is already queued counts.
+    assert_eq!(admit_by_bytes(cap - 100, 100, &ids, cap), (0, 0));
+    assert_eq!(admit_by_bytes(0, 0, &ids, QUEUED_BYTES_MAX).0, 10);
+}
+
+#[test]
+fn the_option_reconciles_against_the_one_process_configuration() {
+    let a = pacer_config(30_000, Some(32), None);
+    assert_eq!(a, cfg(30_000, 32));
+    assert_eq!(pacer_config(1, Some(999), Some(0)).clump, CLUMP_MAX);
+    assert_eq!(pacer_config(1, Some(0), Some(0)).queue_ms, 1);
+    assert!(reconcile(Some(&a), &a).is_ok());
+    let b = pacer_config(60_000, Some(32), None);
+    let conflict = reconcile(Some(&a), &b).unwrap_err();
+    assert!(conflict.contains("conflicts"), "{conflict}");
+    assert!(reconcile(None, &a)
+        .unwrap_err()
+        .contains("resolved the egress pacer as off"));
+}
+
+#[test]
+fn the_knob_defaults_to_off() {
+    // `config()` memoizes per process, so this asserts the rule the way it
+    // is actually reachable: no `WEBTRANSPORT_PACER_PPS` in the test
+    // environment means no pacer and no stats schema.
+    assert!(std::env::var("WEBTRANSPORT_PACER_PPS").is_err());
+    assert!(config().is_none());
+    assert_eq!(stats_json(None), "{}");
+    assert_eq!(stats_json(Some(1)), "{}");
+    // No token is handed out either: a caller that marks a window on a
+    // knob-off server must not be given something that looks like one.
+    assert_eq!(snapshot(), 0);
+}
+
+/// Both mark rules in one test: the global mark map is shared process-wide,
+/// and splitting these would let the eviction half evict the delta half's
+/// token under a parallel test runner.
+#[test]
+fn a_mark_reads_back_as_a_delta_and_the_oldest_marks_are_evicted() {
+    let open = Counters {
+        submits: 10,
+        clumps: 100,
+        late_clumps: 3,
+        ..Default::default()
+    };
+    let token = take_mark(open);
+    assert_ne!(token, 0, "a real mark never wears the no-window token");
+    assert_eq!(read_mark(token), Some(open));
+
+    let close = Counters {
+        submits: 14,
+        clumps: 400,
+        late_clumps: 3,
+        thread_starts: 2,
+        ..Default::default()
+    };
+    let window = close.since(open);
+    assert_eq!(window.submits, 4);
+    assert_eq!(window.clumps, 300);
+    assert_eq!(window.late_clumps, 0, "a counter that did not move is zero");
+    assert_eq!(window.thread_starts, 2);
+    // The unordered relaxed loads can show a counter going backwards by one
+    // increment; that must read as nothing happened, not as a wrap.
+    assert_eq!(open.since(close).submits, 0);
+
+    for _ in 0..MARKS_MAX {
+        take_mark(Counters::default());
+    }
+    assert_eq!(
+        read_mark(token),
+        None,
+        "a mark held past the cap is dropped rather than growing the map"
+    );
+}
+
+#[test]
+fn the_priority_knobs_parse_clamped_and_disclose_a_typo_instead_of_defaulting() {
+    assert_eq!(parse_priority(None, None), PriorityRequest::default());
+
+    let nice = parse_priority(Some(" -10 "), None);
+    assert_eq!(nice.nice, Some(-10));
+    assert!(!nice.malformed);
+    assert_eq!(parse_priority(Some("-99"), None).nice, Some(-20));
+    assert_eq!(parse_priority(Some("99"), None).nice, Some(19));
+
+    let rr = parse_priority(None, Some("RR:50"));
+    assert_eq!(rr.rr_priority, Some(50));
+    assert!(!rr.malformed);
+    assert_eq!(parse_priority(None, Some("rr:0")).rr_priority, Some(1));
+    assert_eq!(parse_priority(None, Some("rr:400")).rr_priority, Some(99));
+
+    // A typo must never read as "no priority requested": a sweep cell that
+    // silently ran unprioritised would be labelled as a priority cell.
+    for typo in ["fifo:50", "rr", "50", ""] {
+        let bad = parse_priority(None, Some(typo));
+        assert!(bad.malformed, "{typo:?} should be disclosed as malformed");
+        assert_eq!(bad.rr_priority, None);
+    }
+    assert!(parse_priority(Some("high"), None).malformed);
+}
+
+#[test]
+fn priority_is_disclosed_as_unrequested_and_unachieved_until_a_thread_runs() {
+    // Neither knob is set in the test environment, and no pacer thread can
+    // start with the pacer off — so this is the byte-identical default the
+    // lever must not disturb.
+    assert!(std::env::var("WEBTRANSPORT_PACER_NICE").is_err());
+    assert!(std::env::var("WEBTRANSPORT_PACER_SCHED").is_err());
+    let json = priority_json();
+    assert!(json["requestedNice"].is_null());
+    assert!(json["requestedSchedRrPriority"].is_null());
+    assert_eq!(json["knobMalformed"], serde_json::Value::Bool(false));
+    assert!(
+        json["achieved"].is_null(),
+        "achieved is read back from the kernel, so it stays null until there is a thread to read"
+    );
+}
+
+#[test]
+fn the_paced_drain_sends_every_target_once_in_order_one_clump_per_departure() {
+    let cfg = cfg(200_000, 8);
+    let mut core = PacerCore::new(&cfg);
+    let targets: Vec<String> = (0..21).map(|i| format!("s{i}")).collect();
+
+    // Both closures observe one run, so the recording state is shared
+    // rather than split between them.
+    let clumps = std::cell::RefCell::new(Vec::<Vec<String>>::new());
+    let departures = std::cell::RefCell::new(Vec::<Instant>::new());
+    let released = std::cell::RefCell::new(Vec::<usize>::new());
+    // The schedule starts no earlier than this: the first clump's
+    // departure time is `now` at the first `next_txtime` call.
+    let started = Instant::now();
+    drain_paced(
+        &cfg,
+        &mut core,
+        &targets,
+        |id| {
+            let mut clumps = clumps.borrow_mut();
+            if clumps.len() == released.borrow().len() {
+                clumps.push(Vec::new());
+                departures.borrow_mut().push(Instant::now());
+            }
+            clumps
+                .last_mut()
+                .expect("a clump is open")
+                .push(id.to_string());
+        },
+        |done| released.borrow_mut().push(done),
+    );
+
+    let clumps = clumps.into_inner();
+    assert_eq!(clumps.len(), 3, "21 targets at clump 8 is 8 + 8 + 5");
+    assert_eq!(
+        released.into_inner(),
+        vec![8, 8, 5],
+        "the admission bound is released clump by clump, not at job end"
+    );
+    assert_eq!(
+        clumps.concat(),
+        targets,
+        "every target is sent exactly once, in the caller's order"
+    );
+    // Paced means never ahead of the schedule: clump k departs no earlier
+    // than k intervals after the schedule began. Two clumps may still
+    // leave back to back -- a clump that left late (the thread was
+    // descheduled) is followed by one whose slot has already come, and
+    // `next_txtime` deliberately sends that at once instead of resetting
+    // the cadence (see CATCHUP_CLUMPS) -- so the gap between neighbours
+    // is not a bound; that assumption made this test fail on a loaded
+    // Windows runner with clumps 8.3us apart (test run 41085720203).
+    for (k, departed) in departures.into_inner().into_iter().enumerate() {
+        let earliest = cfg.interval() * k as u32;
+        let elapsed = departed - started;
+        assert!(
+            elapsed >= earliest,
+            "clump {k} departed {elapsed:?} after the start, ahead of its slot at {earliest:?}"
+        );
+    }
+}
+
+/// Microbench: schedule overhead and achieved smoothness, no socket.
+///
+/// Runs the real `PacerCore` and the real `wait_until` at the target shape
+/// and prints the inter-clump spacing distribution. Assertions are generous
+/// on purpose — this is a measurement that must not become a flaky gate;
+/// the numbers are read from `--nocapture`, not from the pass/fail.
+#[test]
+fn microbench_schedule_overhead_and_smoothness() {
+    let cfg = cfg(75_000, 32);
+    let interval = cfg.interval();
+    let clumps = 2_000usize; // ~0.85 s at 75 k pps
+    let mut core = PacerCore::new(&cfg);
+
+    let mut departures = Vec::with_capacity(clumps);
+    let mut schedule_cost = Duration::ZERO;
+    let start = Instant::now();
+    for _ in 0..clumps {
+        let t0 = Instant::now();
+        let txtime = core.next_txtime(t0);
+        schedule_cost += t0.elapsed();
+        wait_until(txtime);
+        departures.push(Instant::now());
+    }
+    let wall = start.elapsed();
+
+    let ordered: Vec<u64> = departures
+        .windows(2)
+        .map(|w| (w[1] - w[0]).as_nanos() as u64)
+        .collect();
+    // The property the catch-up bound buys: a stall may be paid back by at
+    // most `CATCHUP_CLUMPS` tight departures before the cadence restarts.
+    let tight = interval.as_nanos() as u64 / 2;
+    let (mut run, mut worst_run) = (0u32, 0u32);
+    for gap in &ordered {
+        run = if *gap < tight { run + 1 } else { 0 };
+        worst_run = worst_run.max(run);
+    }
+    // `CATCHUP_CLUMPS` of debt, plus the restart departure itself: after a
+    // stall the schedule has to begin somewhere and `now` is the honest
+    // answer, so the restart lands tight against the last debt clump. Three
+    // clumps — 96 packets — not the ~468 a wall-time horizon allowed.
+    let burst_bound = CATCHUP_CLUMPS + 1;
+    let mut spacing = ordered.clone();
+    spacing.sort_unstable();
+    let pct = |p: f64| spacing[((spacing.len() - 1) as f64 * p) as usize];
+    let mean = spacing.iter().sum::<u64>() / spacing.len() as u64;
+
+    let cost_per_clump = schedule_cost / clumps as u32;
+    println!(
+        "pacer microbench: {clumps} clumps of {} at {} pps\n  \
+         target interval {:?}, wall {:?} (achieved {:.0} pps)\n  \
+         spacing ns  p1 {} p50 {} p90 {} p99 {} max {} mean {}\n  \
+         longest run of tight departures {worst_run} (bound {burst_bound})\n  \
+         schedule cost {:?} total, {:?}/clump\n  stats {}",
+        cfg.clump,
+        cfg.pps,
+        interval,
+        wall,
+        (clumps * cfg.clump) as f64 / wall.as_secs_f64(),
+        pct(0.01),
+        pct(0.50),
+        pct(0.90),
+        pct(0.99),
+        spacing[spacing.len() - 1],
+        mean,
+        schedule_cost,
+        cost_per_clump,
+        stats_json(None),
+    );
+
+    // The schedule itself must be free relative to the cadence it drives.
+    assert!(
+        cost_per_clump < interval / 10,
+        "next_txtime cost {cost_per_clump:?} is not negligible against a {interval:?} cadence"
+    );
+    // Mean spacing is the property that matters: the cursor, not the sleep,
+    // decides the rate, so drift must not accumulate even on a loaded box.
+    // One-sided — a descheduled run is *slower* than the target and that is
+    // the pacer behaving, but it must never come out faster.
+    assert!(
+        mean >= interval.as_nanos() as u64 * 3 / 4,
+        "mean spacing {mean} ns ran ahead of the {interval:?} target"
+    );
+    assert!(
+        worst_run <= burst_bound,
+        "{worst_run} tight departures in a row is a catch-up burst, bound is {burst_bound}"
+    );
+}

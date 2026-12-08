@@ -12,7 +12,8 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { E_INTERNAL, WebTransportError, createServer } from "../src/index.js";
+import { fileURLToPath } from "node:url";
+import { createServer, E_INTERNAL, WebTransportError } from "../src/index.js";
 import { __TESTING__ } from "../src/internal.js";
 import {
 	forEachWithTimeout,
@@ -20,7 +21,6 @@ import {
 	withHarness,
 } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
-import { fileURLToPath } from "node:url";
 
 const BASE_PORT = 19600;
 const CHILD_TIMEOUT_MS = 60_000;

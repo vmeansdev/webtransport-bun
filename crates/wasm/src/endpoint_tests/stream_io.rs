@@ -1,0 +1,760 @@
+use super::*;
+
+#[test]
+fn wt_bidi_stream_echo() {
+    let (mut server, mut client, cid) = endpoints();
+    let mut server_est = false;
+    let mut client_est = false;
+    let mut client_stream: Option<u32> = None;
+    let mut sent = false;
+    let mut echo: Option<Vec<u8>> = None;
+    // server side: map of accepted bidi stream -> echo it
+    for _ in 0..600 {
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => server_est = true,
+                WtEvent::StreamData { stream, data, .. } if !data.is_empty() => {
+                    server.stream_write(stream, &data);
+                }
+                _ => {}
+            }
+        }
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => client_est = true,
+                WtEvent::StreamData { data, .. } if !data.is_empty() => {
+                    echo = Some(data);
+                }
+                _ => {}
+            }
+        }
+        if server_est && client_est && client_stream.is_none() {
+            let s = client.open_stream(cid, 0, true);
+            assert!(s >= 0);
+            client_stream = Some(s as u32);
+        }
+        if let Some(s) = client_stream {
+            if !sent {
+                client.stream_write(s, b"hello-bidi");
+                sent = true;
+            }
+        }
+        if echo.is_some() {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert_eq!(echo.as_deref(), Some(&b"hello-bidi"[..]));
+}
+
+#[test]
+fn wt_uni_stream_oneway() {
+    let (mut server, mut client, cid) = endpoints();
+    let mut server_est = false;
+    let mut client_est = false;
+    let mut opened = false;
+    let mut got: Vec<u8> = Vec::new();
+    let mut got_fin = false;
+    for _ in 0..600 {
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => server_est = true,
+                WtEvent::StreamData { data, fin, .. } => {
+                    got.extend_from_slice(&data);
+                    if fin {
+                        got_fin = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        while let Some(ev) = client.poll_event() {
+            if let WtEvent::SessionEstablished { .. } = ev {
+                client_est = true;
+            }
+        }
+        if server_est && client_est && !opened {
+            let s = client.open_stream(cid, 0, false);
+            assert!(s >= 0);
+            client.stream_write(s as u32, b"uni-msg");
+            client.stream_finish(s as u32);
+            opened = true;
+        }
+        if got_fin {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert_eq!(got, b"uni-msg");
+    assert!(got_fin, "uni stream should signal FIN");
+}
+
+/// Per-stream recv state must be dropped once a stream finishes — a
+/// long-lived connection cycling many streams must not grow endpoint maps.
+#[test]
+fn finished_streams_are_pruned() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let cid = client.connect("localhost") as u32;
+
+    let mut server_est = false;
+    let mut client_est = false;
+    let mut fins = 0usize;
+    let mut opened = 0usize;
+    const ROUNDS: usize = 5;
+
+    for _ in 0..4000 {
+        let a = relay_step_addr(&mut client, &mut server, caddr);
+        let b = relay_step_addr(&mut server, &mut client, saddr);
+        while let Some(ev) = server.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => server_est = true,
+                WtEvent::StreamData { fin: true, .. } => fins += 1,
+                _ => {}
+            }
+        }
+        while let Some(ev) = client.poll_event() {
+            if let WtEvent::SessionEstablished { .. } = ev {
+                client_est = true;
+            }
+        }
+        if server_est && client_est && opened < ROUNDS && fins == opened {
+            let s = client.open_stream(cid, 0, false);
+            assert!(s >= 0);
+            client.stream_write(s as u32, b"cycle");
+            client.stream_finish(s as u32);
+            opened += 1;
+        }
+        if fins == ROUNDS {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert_eq!(fins, ROUNDS, "all {ROUNDS} uni streams should FIN");
+
+    // Server side: every finished uni stream's recv state and index entry
+    // must be gone (control/qpack/CONNECT streams legitimately remain).
+    let s_session = server.sessions.values().next().expect("server session");
+    assert!(
+        s_session.in_streams.values().all(|st| st.handle.is_none()),
+        "no finished WT stream should retain recv state"
+    );
+    assert!(
+        server.stream_index.is_empty(),
+        "server stream_index should be empty after all streams finished"
+    );
+    // Client side: finishing a self-opened uni stream releases its index.
+    assert!(
+        client.stream_index.is_empty(),
+        "client stream_index should be empty after finishing its streams"
+    );
+}
+
+/// Bidi streams must release their index once BOTH halves finish — the
+/// uni-only pruning regression left completed bidi streams resident.
+#[test]
+fn finished_bidi_streams_are_pruned() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let cid = client.connect("localhost") as u32;
+
+    let mut server_est = false;
+    let mut client_est = false;
+    let mut echoes = 0usize;
+    let mut opened = 0usize;
+    let mut open_handle: Option<u32> = None;
+    const ROUNDS: usize = 3;
+
+    for _ in 0..6000 {
+        let a = relay_step_addr(&mut client, &mut server, caddr);
+        let b = relay_step_addr(&mut server, &mut client, saddr);
+        while let Some(ev) = server.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => server_est = true,
+                WtEvent::StreamData {
+                    stream,
+                    fin: true,
+                    data,
+                    ..
+                } => {
+                    // Echo the full request back and finish our half.
+                    server.stream_write(stream, &data);
+                    server.stream_finish(stream);
+                }
+                _ => {}
+            }
+        }
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => client_est = true,
+                WtEvent::StreamData { fin: true, .. } => {
+                    echoes += 1;
+                    open_handle = None;
+                }
+                _ => {}
+            }
+        }
+        if server_est && client_est && opened < ROUNDS && open_handle.is_none() && echoes == opened
+        {
+            let s = client.open_stream(cid, 0, true);
+            assert!(s >= 0);
+            let s = s as u32;
+            client.stream_write(s, b"bidi-cycle");
+            client.stream_finish(s);
+            open_handle = Some(s);
+            opened += 1;
+        }
+        if echoes == ROUNDS {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert_eq!(echoes, ROUNDS, "all {ROUNDS} bidi echoes should complete");
+    assert!(
+        client.stream_index.is_empty(),
+        "client bidi stream_index should be empty after both halves finish"
+    );
+    assert!(
+        server.stream_index.is_empty(),
+        "server bidi stream_index should be empty after both halves finish"
+    );
+    assert!(client.half_done.is_empty() && server.half_done.is_empty());
+}
+
+/// A peer-accepted uni stream whose first varint is 0x01 (H3 PUSH) must not
+/// accumulate its bytes without bound.
+#[test]
+fn uni_push_stream_bytes_do_not_accumulate() {
+    use quinn_proto::{Dir, Side};
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let h = ConnectionHandle(0);
+    client.handle_to_id.insert(h, 9);
+    client.id_to_handle.insert(9, h);
+    let sid = StreamId::new(Side::Server, Dir::Uni, 0);
+    let mut sess = Session::default();
+    sess.in_streams.insert(
+        sid,
+        InStream {
+            kind: None,
+            is_bidi: false,
+            sid_read: false,
+            wt_session_id: None,
+            handle: None,
+            connect_admitted: false,
+            buf: Vec::new(),
+        },
+    );
+    client.sessions.insert(h, sess);
+
+    // Stream type 0x01 (PUSH) then a lot of payload, across several reads.
+    client.process_in_stream(h, sid, &[0x01], false, Instant::now());
+    for _ in 0..100 {
+        client.process_in_stream(h, sid, &[0xAB; 64], false, Instant::now());
+    }
+    let buf_len = client
+        .sessions
+        .get(&h)
+        .unwrap()
+        .in_streams
+        .get(&sid)
+        .unwrap()
+        .buf
+        .len();
+    assert_eq!(buf_len, 0, "PUSH/unknown uni bytes must be discarded");
+}
+
+#[test]
+fn stream_pause_resume_reset_stop_and_close_all_on_live_session() {
+    let (mut server, mut client, cid) = endpoints();
+    let mut client_est = false;
+    let mut server_est = false;
+    let mut opened = false;
+    let mut stream: u32 = 0;
+    let mut saw_data = false;
+    let mut saw_reset = false;
+    let mut saw_stopped = false;
+
+    for _ in 0..800 {
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => server_est = true,
+                WtEvent::StreamData { .. } => saw_data = true,
+                WtEvent::StreamReset { .. } => saw_reset = true,
+                WtEvent::StreamStopped { .. } => saw_stopped = true,
+                _ => {}
+            }
+        }
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::SessionEstablished { .. } => client_est = true,
+                WtEvent::StreamReset { .. } => saw_reset = true,
+                WtEvent::StreamStopped { .. } => saw_stopped = true,
+                _ => {}
+            }
+        }
+        if server_est && client_est && !opened {
+            let s = client.open_stream(cid, 0, true);
+            assert!(s >= 0);
+            stream = s as u32;
+            client.stream_write(stream, b"pause-me");
+            opened = true;
+        }
+        if opened && saw_data {
+            server.stream_pause(stream);
+            // Pausing a stream that may not exist on this side is still safe.
+            server.stream_pause(9_999);
+            server.stream_resume(stream);
+            server.stream_resume(9_999);
+            client.stream_reset(stream, 0x11);
+            // Open a second stream so stop/reset both have a live handle.
+            let s2 = client.open_stream(cid, 0, true);
+            if s2 >= 0 {
+                let stream2 = s2 as u32;
+                client.stream_write(stream2, b"stop-me");
+                // Give the peer a chance to accept before STOP_SENDING.
+                for _ in 0..40 {
+                    relay_client_to_server(&mut client, &mut server);
+                    relay_server_to_client(&mut server, &mut client);
+                    while server.poll_event().is_some() {}
+                    while client.poll_event().is_some() {}
+                }
+                server.stream_stop(stream2, 0x22);
+                client.stream_stop(stream2, 0x22);
+            }
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+
+    assert!(opened, "bidi stream should open");
+    let _ = (saw_reset, saw_stopped);
+
+    let now = Instant::now();
+    client.close_all(0x5c, b"bye", now);
+    server.close_all(0x5c, b"bye", now);
+    assert!(client.id_to_handle.is_empty());
+    assert!(server.id_to_handle.is_empty());
+}
+
+#[test]
+fn emit_stream_reset_and_stopped_helpers_push_events() {
+    use quinn_proto::{Dir, Side};
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let h = ConnectionHandle(0);
+    endpoint.handle_to_id.insert(h, 3);
+    endpoint.id_to_handle.insert(3, h);
+    let sid = StreamId::new(Side::Client, Dir::Bi, 0);
+    endpoint.index_insert(42, h, sid, 0);
+
+    endpoint.emit_stream_reset(h, sid, 7);
+    endpoint.on_stream_stopped(h, sid, 9);
+    // Unknown stream id is a no-op.
+    endpoint.emit_stream_reset(h, StreamId::new(Side::Client, Dir::Bi, 9), 1);
+    endpoint.on_stream_stopped(h, StreamId::new(Side::Client, Dir::Bi, 9), 1);
+
+    let events: Vec<_> = endpoint.events.drain(..).collect();
+    assert!(events.iter().any(|e| matches!(
+        e,
+        WtEvent::StreamReset {
+            conn: 3,
+            stream: 42,
+            code: 7
+        }
+    )));
+    assert!(events.iter().any(|e| matches!(
+        e,
+        WtEvent::StreamStopped {
+            conn: 3,
+            stream: 42,
+            code: 9
+        }
+    )));
+    assert_eq!(endpoint.stream_handle_for(h, sid), Some(42));
+}
+
+#[test]
+fn stream_write_finish_on_unknown_and_next_timeout_without_conns() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut endpoint = WtEndpoint::new(true, saddr, caddr).unwrap();
+    assert_eq!(endpoint.stream_write(99, b"x"), -1);
+    endpoint.stream_finish(99);
+    endpoint.stream_reset(99, 1);
+    endpoint.stream_stop(99, 1);
+    assert_eq!(endpoint.next_timeout_ms(), -1.0);
+
+    let h = ConnectionHandle(0);
+    endpoint.handle_to_id.insert(h, 1);
+    endpoint.id_to_handle.insert(1, h);
+    endpoint.sessions.insert(
+        h,
+        Session {
+            connect_stream: None,
+            ..Session::default()
+        },
+    );
+    assert_eq!(endpoint.open_stream(1, 0, true), -1);
+    assert_eq!(
+        endpoint.take_last_error().as_deref(),
+        Some("E_SESSION_CLOSED: session not established")
+    );
+}
+
+#[test]
+fn stream_write_blocked_and_reset_error_arms() {
+    let (mut server, mut client, cid) = establish_pair(2);
+    let stream = client.open_stream(cid, 0, true);
+    assert!(stream >= 0);
+    let stream = stream as u32;
+    // Deliver STREAM frames so the stream exists, then stop pumping so the
+    // send window cannot grow — subsequent large writes block.
+    for _ in 0..40 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while server.poll_event().is_some() {}
+        while client.poll_event().is_some() {}
+    }
+    let chunk = vec![0u8; 64 * 1024];
+    let mut saw_blocked = false;
+    for _ in 0..4_000 {
+        let n = client.stream_write(stream, &chunk);
+        if n == 0 {
+            assert!(
+                client
+                    .take_last_error()
+                    .unwrap_or_default()
+                    .contains("E_BACKPRESSURE_TIMEOUT"),
+                "Blocked write must set backpressure diagnostic"
+            );
+            saw_blocked = true;
+            break;
+        }
+        assert!(n > 0, "unexpected write failure before block");
+    }
+    assert!(saw_blocked, "unpumped large writes must eventually Block");
+
+    let stream2 = client.open_stream(cid, 0, true);
+    assert!(stream2 >= 0);
+    let stream2 = stream2 as u32;
+    for _ in 0..40 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while server.poll_event().is_some() {}
+        while client.poll_event().is_some() {}
+    }
+    client.stream_reset(stream2, 7);
+    assert_eq!(client.stream_write(stream2, b"after-reset"), -1);
+    assert!(client
+        .take_last_error()
+        .unwrap_or_default()
+        .contains("E_STREAM_RESET"));
+}
+
+/// §6 teardown must not reach for a stream half that does not exist. A
+/// unidirectional stream has only one, owned by whichever side opened it, and
+/// quinn-proto asserts on the other — which in wasm is an unreachable trap, not
+/// a catchable error. Closing a session that owns a self-opened uni stream
+/// (and one the peer opened) has to survive.
+#[test]
+fn closing_a_session_with_unidirectional_streams_does_not_trap() {
+    let (mut server, mut client, cid) = endpoints();
+    let mut established = false;
+
+    for _ in 0..800 {
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            if matches!(ev, WtEvent::SessionEstablished { .. }) {
+                established = true;
+            }
+        }
+        while server.poll_event().is_some() {}
+        if established {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert!(established, "session must establish");
+
+    // Send-only half locally, and let the peer's uni stream arrive so the
+    // recv-only case is covered on the client too.
+    assert!(client.open_stream(cid, 0, false) >= 0);
+    assert!(server.open_stream(cid, 0, false) >= 0);
+    for _ in 0..200 {
+        let a = relay_client_to_server(&mut client, &mut server);
+        let b = relay_server_to_client(&mut server, &mut client);
+        while client.poll_event().is_some() {}
+        while server.poll_event().is_some() {}
+        if !a && !b {
+            break;
+        }
+    }
+
+    assert!(client.close_wt_session(cid, 0, 7, b"bye"));
+    assert!(server.close_wt_session(cid, 0, 7, b"bye"));
+}
+
+/// A secondary CONNECT stream past its 200 carries only session capsules: DATA
+/// frames are fed to the capsule assembler, every other frame type is dropped,
+/// and an unknown stream is a no-op rather than a spin.
+#[test]
+fn extra_connect_stream_feeds_only_data_frames_to_the_capsule_parser() {
+    use quinn_proto::{Dir, Side};
+
+    let (mut server, h, _primary) =
+        server_with_request(h3::encode_connect_request("localhost", "/"));
+    let extra = StreamId::new(Side::Client, Dir::Bi, 1);
+
+    // No buffer for this stream at all: return immediately, no events.
+    server.parse_extra_connect_capsules(h, extra);
+    assert!(server.events.is_empty());
+
+    let sess = server.sessions.get_mut(&h).expect("session");
+    sess.extra_sessions.insert(extra);
+    // A non-DATA frame on a secondary CONNECT is discarded, not buffered.
+    sess.extra_rx
+        .entry(extra)
+        .or_default()
+        .extend_from_slice(&h3::frame_wrap(h3::frame::HEADERS, b"ignored"));
+    server.parse_extra_connect_capsules(h, extra);
+    assert!(
+        server.events.is_empty(),
+        "a non-DATA frame must not reach the capsule assembler"
+    );
+    assert!(
+        server
+            .sessions
+            .get(&h)
+            .and_then(|s| s.extra_rx.get(&extra))
+            .expect("buffer retained")
+            .is_empty(),
+        "the discarded frame must still be consumed from the buffer"
+    );
+
+    // A DATA frame carrying CLOSE_WEBTRANSPORT_SESSION retires just this session.
+    let close = crate::capsule::encode_close(9, b"done");
+    server
+        .sessions
+        .get_mut(&h)
+        .expect("session")
+        .extra_rx
+        .entry(extra)
+        .or_default()
+        .extend_from_slice(&h3::frame_wrap(h3::frame::DATA, &close));
+    server.parse_extra_connect_capsules(h, extra);
+
+    let closed = server
+        .events
+        .iter()
+        .filter_map(|ev| match ev {
+            WtEvent::SessionClosed {
+                session_id,
+                code,
+                reason,
+                ..
+            } => Some((*session_id, *code, reason.clone())),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(closed, vec![(u64::from(extra), 9, "done".to_string())]);
+    assert!(
+        !server
+            .sessions
+            .get(&h)
+            .expect("session")
+            .extra_sessions
+            .contains(&extra),
+        "the closed secondary session must be retired"
+    );
+}
+
+/// Resuming a stream that was never paused must be a no-op, not a spurious
+/// read pass over an unrelated connection.
+#[test]
+fn stream_resume_on_an_unpaused_stream_is_a_no_op() {
+    let (mut server, _h, _sid) = server_with_request(h3::encode_connect_request("localhost", "/"));
+    server.stream_resume(4242);
+    assert!(server.events.is_empty());
+
+    server.stream_pause(4242);
+    server.stream_resume(4242);
+    assert!(
+        !server.paused.contains(&4242),
+        "resume must clear the pause"
+    );
+}
+
+/// A client's own secondary CONNECT bidi lives in `self_bidi`, but it is also a
+/// CONNECT stream — the generic reader must skip it so the capsule parser owns
+/// those bytes exclusively.
+#[test]
+fn read_streams_skips_self_opened_connect_streams() {
+    use quinn_proto::{Dir, Side};
+
+    let (mut server, h, _sid) = server_with_request(h3::encode_connect_request("localhost", "/"));
+    let extra = StreamId::new(Side::Client, Dir::Bi, 4);
+    let plain = StreamId::new(Side::Client, Dir::Bi, 8);
+    {
+        let s = server.sessions.get_mut(&h).expect("session");
+        s.connect_self_opened = true;
+        s.extra_sessions.insert(extra);
+        s.self_bidi.insert(extra, 77);
+        s.self_bidi.insert(plain, 78);
+    }
+
+    server.read_streams(h, Instant::now());
+
+    // The plain self-opened stream is read (and, with no connection attached,
+    // reported as finished); the CONNECT stream must never appear, because the
+    // capsule parser owns it.
+    let touched: Vec<u32> = server
+        .events
+        .iter()
+        .filter_map(|ev| match ev {
+            WtEvent::StreamData { stream, .. } | WtEvent::StreamReset { stream, .. } => {
+                Some(*stream)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !touched.contains(&77),
+        "a self-opened CONNECT stream must not be read as a WT stream: {touched:?}"
+    );
+    assert!(
+        server
+            .sessions
+            .get(&h)
+            .expect("session")
+            .extra_rx
+            .is_empty(),
+        "read_streams must not buffer capsule bytes"
+    );
+}
+
+#[test]
+fn stream_header_opened_under_backpressure_reaches_peer_before_payload() {
+    let (mut server, mut client, _cid) = establish_pair(2);
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let sid = server_primary_session(&server);
+    let bulk = exhaust_send_window(&mut server, sconn);
+
+    let victim = server.open_stream(sconn, sid, false);
+    assert!(
+        victim > 0,
+        "open must succeed or fail, never lose the header"
+    );
+    assert!(
+        has_pending_out(&server),
+        "the stream-type header must be queued, not dropped"
+    );
+    let victim = victim as u32;
+    // Payload must not overtake the queued header.
+    assert_eq!(server.stream_write(victim, b"IMPORTANT"), 0);
+
+    let mut accepted = false;
+    let mut opened = 0usize;
+    let mut per_stream: HashMap<u32, Vec<u8>> = HashMap::new();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut quiet = 0;
+    while std::time::Instant::now() < deadline {
+        let a = relay_server_to_client(&mut server, &mut client);
+        let b = relay_client_to_server(&mut client, &mut server);
+        if !accepted && server.stream_write(victim, b"IMPORTANT") > 0 {
+            accepted = true;
+            server.stream_finish(victim);
+        }
+        for s in &bulk {
+            let _ = server.stream_write(*s, &[]);
+        }
+        while let Some(ev) = client.poll_event() {
+            match ev {
+                WtEvent::StreamOpened { .. } => opened += 1,
+                WtEvent::StreamData { stream, data, .. } => {
+                    per_stream.entry(stream).or_default().extend(data);
+                }
+                _ => {}
+            }
+        }
+        while server.poll_event().is_some() {}
+        if !a && !b && accepted {
+            quiet += 1;
+            if quiet > 50 {
+                break;
+            }
+        } else {
+            quiet = 0;
+        }
+    }
+    assert!(
+        accepted,
+        "payload write must be accepted once the window opens"
+    );
+    assert_eq!(opened, bulk.len() + 1, "peer must see every opened stream");
+    assert_eq!(
+        per_stream
+            .values()
+            .filter(|d| d.as_slice() == b"IMPORTANT")
+            .count(),
+        1,
+        "exactly the payload, intact, on the late stream"
+    );
+    assert!(!has_pending_out(&server), "queued prefix fully flushed");
+}
+
+#[test]
+fn pending_protocol_prefix_is_discarded_on_reset() {
+    let (mut server, _client, _cid) = establish_pair(2);
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let sid = server_primary_session(&server);
+    let _bulk = exhaust_send_window(&mut server, sconn);
+    let pending_count = |ep: &WtEndpoint| {
+        ep.sessions
+            .values()
+            .map(|s| s.pending_out.len())
+            .sum::<usize>()
+    };
+    let before = pending_count(&server);
+    let victim = server.open_stream(sconn, sid, false) as u32;
+    assert_eq!(pending_count(&server), before + 1);
+    server.stream_reset(victim, 5);
+    assert_eq!(pending_count(&server), before);
+}

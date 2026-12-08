@@ -266,6 +266,12 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   or `allowPooling` (`NotSupportedError`, as in W3C), and checks each entry
   as native does (`sha-256`, 32 bytes).
 
+- **`WebTransportSendGroup` and `WasmWebTransportSendGroup` have no public
+  constructor (types only).** Their published declarations are now
+  `private constructor()`, as in the W3C API, so `new WebTransportSendGroup(...)`
+  and `new WasmWebTransportSendGroup(...)` are compile errors. TypeScript
+  consumers that called either constructor with `(transport, id)` must use
+  `transport.createSendGroup()`. Runtime behavior is unchanged.
 - **The `/wasm` server treats SNI names exactly as the native server does.**
   Up to 1.0.0-rc.5 it compared names ASCII-case-insensitively, kept the last of
   two duplicate entries and stored names as written. Now every name is

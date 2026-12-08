@@ -1,0 +1,113 @@
+use super::{
+    count_refused_after_accept, load_summary_json, parse_arrival_profile, parse_client_mode,
+    parse_or_default, ArrivalProfile, ClientMode, Counters, DatagramSchedule, LatencyProbe,
+};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+fn schedule(period_ns: u64, anchor: Instant) -> DatagramSchedule {
+    DatagramSchedule {
+        anchor,
+        anchor_ns: 1_000_000_000,
+        period_ns,
+        burst: 1,
+        index: 1,
+    }
+}
+
+#[test]
+fn parse_arrival_profile_accepts_tick_and_falls_back_otherwise() {
+    assert_eq!(parse_arrival_profile(Some("tick")), ArrivalProfile::Tick);
+    assert_eq!(parse_arrival_profile(None), ArrivalProfile::Uniform);
+    assert_eq!(
+        parse_arrival_profile(Some("burst")),
+        ArrivalProfile::Uniform
+    );
+}
+
+#[test]
+fn schedule_deadlines_advance_by_one_period() {
+    let anchor = Instant::now();
+    let mut sched = schedule(1_000_000, anchor);
+    assert_eq!(sched.deadline(), anchor + Duration::from_millis(1));
+    assert_eq!(sched.intended_ns(), 1_001_000_000);
+    sched.index += 1;
+    assert_eq!(sched.deadline(), anchor + Duration::from_millis(2));
+    assert_eq!(sched.intended_ns(), 1_002_000_000);
+}
+
+/// The bench derives requested volume from `driveWindowSec`, so it has to be
+/// the longest window a session actually offered load for — not the nominal
+/// duration, and not an average dragged down by a session that died early.
+#[test]
+fn drive_window_reports_the_longest_session_and_the_mean() {
+    let probe = LatencyProbe::default();
+    probe.record_drive(60_000_000_000);
+    probe.record_drive(30_000_000_000);
+    let json = probe.to_json(ArrivalProfile::Uniform, 100.0);
+    assert!(json.contains("\"driveWindowSec\":60.000000"), "{json}");
+    assert!(json.contains("\"driveWindowMeanSec\":45.000000"), "{json}");
+    assert!(json.contains("\"sessionsDriving\":2"), "{json}");
+
+    let idle = LatencyProbe::default();
+    let json = idle.to_json(ArrivalProfile::Uniform, 100.0);
+    assert!(json.contains("\"driveWindowSec\":0.000000"), "{json}");
+    assert!(json.contains("\"sessionsDriving\":0"), "{json}");
+}
+
+#[test]
+fn schedule_catches_up_past_missed_deadlines_instead_of_running_away() {
+    let anchor = Instant::now();
+    let mut sched = schedule(1_000_000, anchor);
+    // 10 ms of wall clock burned means ten 1 ms events are gone.
+    let skipped = sched.catch_up(anchor + Duration::from_millis(10));
+    assert_eq!(skipped, 10);
+    assert_eq!(sched.index, 11);
+    // A second catch-up at the same instant is a no-op.
+    assert_eq!(sched.catch_up(anchor + Duration::from_millis(10)), 0);
+}
+
+#[test]
+fn parse_or_default_parses_valid_integer() {
+    let parsed: usize = parse_or_default("--sessions", Some("42".to_string()), 100);
+    assert_eq!(parsed, 42);
+}
+
+#[test]
+fn parse_or_default_falls_back_on_invalid_integer() {
+    let parsed: usize = parse_or_default("--sessions", Some("not-a-number".to_string()), 100);
+    assert_eq!(parsed, 100);
+}
+
+#[test]
+fn parse_or_default_falls_back_on_missing_value() {
+    let parsed: u64 = parse_or_default("--duration", None, 30);
+    assert_eq!(parsed, 30);
+}
+
+#[test]
+fn parse_client_mode_parses_reconnect() {
+    assert_eq!(parse_client_mode(Some("reconnect")), ClientMode::Reconnect);
+}
+
+#[test]
+fn parse_client_mode_falls_back_on_unknown_values() {
+    assert_eq!(parse_client_mode(Some("unknown")), ClientMode::Load);
+}
+
+#[test]
+fn load_summary_json_reports_observed_reconnects() {
+    let counters = Counters::default();
+    counters.reconnects_ok.store(3, Ordering::Relaxed);
+    let summary = load_summary_json(ClientMode::Reconnect, &counters);
+    assert!(summary.contains("\"observedReconnects\":3"));
+}
+
+#[test]
+fn a_refusal_after_accept_moves_the_session_from_ok_to_refused() {
+    let counters = Counters::default();
+    counters.sessions_ok.store(2, Ordering::Relaxed);
+    count_refused_after_accept(&counters, &"E_LIMIT_EXCEEDED");
+    assert_eq!(counters.sessions_ok.load(Ordering::Relaxed), 1);
+    assert_eq!(counters.sessions_err.load(Ordering::Relaxed), 1);
+}

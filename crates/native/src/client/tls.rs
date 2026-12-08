@@ -1,0 +1,132 @@
+//! Client TLS root store, rustls ClientConfig construction, and insecure verifier.
+
+use super::tls_pinning::PinnedCertVerifier;
+
+pub(super) fn platform_root_certs() -> &'static [rustls::pki_types::CertificateDer<'static>] {
+    static PLATFORM_ROOTS: std::sync::OnceLock<Vec<rustls::pki_types::CertificateDer<'static>>> =
+        std::sync::OnceLock::new();
+    PLATFORM_ROOTS.get_or_init(|| rustls_native_certs::load_native_certs().certs)
+}
+
+/// Build a RootCertStore from native certs plus optional caPem.
+pub(super) fn build_root_cert_store(
+    ca_pem: Option<&str>,
+) -> std::result::Result<std::sync::Arc<rustls::RootCertStore>, String> {
+    use rustls::pki_types::pem::PemObject;
+
+    let mut root_store = rustls::RootCertStore::empty();
+
+    // Add platform native certs (best-effort)
+    for cert in platform_root_certs() {
+        let _ = root_store.add(cert.clone());
+    }
+
+    // Add custom CA(s) from caPem
+    if let Some(pem) = ca_pem {
+        let mut parsed = 0u32;
+        let mut added = 0u32;
+        for item in rustls::pki_types::CertificateDer::pem_slice_iter(pem.as_bytes()) {
+            match item {
+                Ok(der) => {
+                    parsed += 1;
+                    if root_store.add(der).is_ok() {
+                        added += 1;
+                    }
+                }
+                Err(e) => return Err(format!("E_TLS: invalid CA PEM: {}", e)),
+            }
+        }
+        if added == 0 {
+            if parsed == 0 {
+                return Err("E_TLS: no valid CA certificate found in caPem".to_string());
+            }
+            return Err("E_TLS: CA PEM parsed but no certificates were accepted".to_string());
+        }
+    }
+
+    Ok(std::sync::Arc::new(root_store))
+}
+
+/// Build a rustls ClientConfig for WebTransport with the given root store.
+pub(super) fn build_client_tls_config(
+    root_store: std::sync::Arc<rustls::RootCertStore>,
+    insecure_skip_verify: bool,
+    pinned_hashes: &[[u8; 32]],
+) -> std::result::Result<rustls::ClientConfig, String> {
+    use std::sync::Arc;
+
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|e| format!("E_TLS: failed to configure TLS versions: {}", e))?
+        .with_root_certificates(Arc::clone(&root_store))
+        .with_no_client_auth();
+
+    if insecure_skip_verify {
+        config
+            .dangerous()
+            .set_certificate_verifier(Arc::new(InsecureVerifier));
+    } else if !pinned_hashes.is_empty() {
+        config
+            .dangerous()
+            .set_certificate_verifier(Arc::new(PinnedCertVerifier {
+                pins: pinned_hashes.to_vec(),
+                provider,
+            }));
+    }
+
+    config.alpn_protocols = vec![wtransport::proto::WEBTRANSPORT_ALPN.to_vec()];
+    Ok(config)
+}
+
+/// Insecure verifier for dev-only insecureSkipVerify.
+#[derive(Debug)]
+pub(super) struct InsecureVerifier;
+
+impl rustls::client::danger::ServerCertVerifier for InsecureVerifier {
+    fn verify_server_cert(
+        &self,
+        _end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp_response: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        Ok(rustls::client::danger::ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}

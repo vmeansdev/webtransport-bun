@@ -1,0 +1,119 @@
+//! SessionHandle N-API helper methods running on the server runtime.
+
+use super::*;
+
+impl SessionHandle {
+    /// Spawn an N-API future that counts itself against this session's owner
+    /// for as long as it is unsettled. Every async method on this handle goes
+    /// through here: an operation invisible to the counters is an operation
+    /// that can pin the event loop past `server.close()` with no evidence.
+    pub(super) fn spawn_counted<T, F>(
+        &self,
+        env: Env,
+        kind: AsyncOpKind,
+        fut: F,
+    ) -> Result<JsObject>
+    where
+        T: 'static + Send + napi::bindgen_prelude::ToNapiValue,
+        F: 'static + Send + std::future::Future<Output = Result<T>>,
+    {
+        let guard = AsyncOpGuard::new(&self.ops, kind);
+        env.spawn_future(async move {
+            let _guard = guard;
+            fut.await
+        })
+    }
+
+    pub(super) fn spawn_on_runtime<T, F>(
+        &self,
+        env: Env,
+        kind: AsyncOpKind,
+        fut: F,
+    ) -> Result<JsObject>
+    where
+        T: 'static + Send + napi::bindgen_prelude::ToNapiValue,
+        F: 'static + Send + std::future::Future<Output = Result<T>>,
+    {
+        self.spawn_counted(env, kind, async move {
+            RUNTIME.spawn(fut).await.map_err(wt_from_upstream_error)?
+        })
+    }
+
+    pub(super) fn wait_draining_impl(&self, env: Env) -> Result<JsObject> {
+        let id = self.id.clone();
+        self.spawn_counted(env, AsyncOpKind::Lifecycle, async move {
+            let Some((conn, ..)) = session_registry::get(&id) else {
+                return Ok(());
+            };
+            RUNTIME
+                .spawn(async move {
+                    tokio::select! {
+                        _ = conn.draining() => {}
+                        _ = conn.closed() => {}
+                    }
+                })
+                .await
+                .map_err(wt_from_upstream_error)?;
+            Ok(())
+        })
+    }
+
+    pub(super) fn send_datagram_batch_impl(
+        &self,
+        env: Env,
+        data: Vec<Uint8Array>,
+        elapsed_ms: Option<u32>,
+    ) -> Result<JsObject> {
+        let id = self.id.clone();
+        let prepared = crate::datagram_batch::prepare_batch(&data);
+        let elapsed = u64::from(elapsed_ms.unwrap_or(0));
+        self.spawn_counted(env, AsyncOpKind::Datagram, async move {
+            Ok(send_datagram_batch_for_session(&id, prepared, elapsed).await)
+        })
+    }
+
+    pub(super) fn discard_count_impl<F, Fut>(
+        &self,
+        env: Env,
+        kind: AsyncOpKind,
+        timeout_ms: Option<u32>,
+        op: F,
+    ) -> Result<JsObject>
+    where
+        F: FnOnce(std::sync::Arc<str>, Option<std::time::Duration>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<Option<u64>>> + Send + 'static,
+    {
+        let id = self.id.clone();
+        let timeout = timeout_ms.map(|ms| std::time::Duration::from_millis(ms.into()));
+        self.spawn_on_runtime(env, kind, async move {
+            Ok(op(id, timeout)
+                .await?
+                .map(|value| value.min(u32::MAX as u64) as u32))
+        })
+    }
+
+    pub(super) fn connection_stats_impl(
+        &self,
+    ) -> WtResult<Option<crate::metrics::QuicConnectionStats>> {
+        let Some((conn, _, _, _, _, _, _)) = session_registry::get(&self.id) else {
+            return Ok(None);
+        };
+        Ok(Some(crate::metrics::quic_stats_from_conn(&conn)))
+    }
+
+    pub(super) fn close_impl(&self, code: Option<u32>, reason: Option<String>) -> WtResult<()> {
+        let c = code.unwrap_or(0);
+        let r = reason.unwrap_or_default();
+        session_registry::close_session(&self.id, c, &r);
+        Ok(())
+    }
+
+    pub(super) fn metrics_snapshot_impl(&self) -> WtResult<crate::metrics::SessionMetricsSnapshot> {
+        panic_guard::catch_panic(|| {
+            Ok(session_metrics_snapshot_from(
+                session_registry::get_session_metrics(&self.id).as_deref(),
+            ))
+        })
+        .map_err(wt_from_reason)
+    }
+}

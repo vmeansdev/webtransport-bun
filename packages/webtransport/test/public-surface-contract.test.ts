@@ -643,16 +643,24 @@ describe("experimental sink error codes", () => {
 			new URL("../../../crates/native/src/", import.meta.url),
 		];
 		const found = new Set<string>();
-		for (const root of roots) {
-			for (const name of readdirSync(root)) {
-				if (!/\.(ts|rs)$/.test(name)) continue;
-				const text = readFileSync(new URL(name, root), "utf8");
-				for (const m of text.matchAll(/\bE_SINK_[A-Z_]+\b/g)) {
-					// A fixed-width padding literal in stream_sink.rs, not a code.
-					if (!m[0].includes("_PAD")) found.add(m[0]);
+		const walk = (dir: URL) => {
+			for (const entry of readdirSync(dir, { withFileTypes: true })) {
+				const child = new URL(
+					entry.isDirectory() ? `${entry.name}/` : entry.name,
+					dir,
+				);
+				if (entry.isDirectory()) {
+					walk(child);
+				} else if (entry.isFile() && /\.(ts|rs)$/.test(entry.name)) {
+					const text = readFileSync(child, "utf8");
+					for (const m of text.matchAll(/\bE_SINK_[A-Z_]+\b/g)) {
+						// A fixed-width padding literal in stream_sink.rs, not a code.
+						if (!m[0].includes("_PAD")) found.add(m[0]);
+					}
 				}
 			}
-		}
+		};
+		for (const root of roots) walk(root);
 		expect([...found].sort()).toEqual([...EXPERIMENTAL_SINK_CODES]);
 	});
 
@@ -761,6 +769,9 @@ describe("/portable runtime contract", () => {
 				"portable native session",
 			);
 			assertSessionContract(session);
+			expect(wt.createSendGroup()).toBeInstanceOf(
+				rootSurface.WebTransportSendGroup,
+			);
 			const writer = wt.datagrams.writable.getWriter();
 			const datagrams = await assertIncomingDatagramFlow(session, (payload) =>
 				writer.write(payload),
@@ -839,3 +850,13 @@ describe("/portable runtime contract", () => {
 		}
 	});
 });
+
+// Compile-time only, never called: WebTransportSendGroup and
+// WasmWebTransportSendGroup have no public constructor (W3C); instances come
+// from createSendGroup().
+export function assertSendGroupNotConstructible(): void {
+	// @ts-expect-error private constructor
+	new rootSurface.WebTransportSendGroup();
+	// @ts-expect-error private constructor
+	new wasmSurface.WasmWebTransportSendGroup();
+}

@@ -1,0 +1,235 @@
+//! Zero-copy discard drains, write chunking, await probe, and deferred bridge permits.
+
+use super::*;
+use crate::error::from_reason as wt_from_reason;
+use crate::stream_fault::StreamFault;
+use napi::Result;
+use once_cell::sync::Lazy;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+
+pub(super) const BUDGET_POLL_INTERVAL: tokio::time::Duration =
+    tokio::time::Duration::from_millis(50);
+// Read streams in bounded chunks. A per-bridge scratch buffer is retained for
+// the lifetime of each accepted stream, so keep it below the app-level queue
+// budget while preserving arbitrary payload delivery through repeated reads.
+pub(crate) const STREAM_READ_BUFFER_BYTES: usize = 4 * 1024;
+
+/// Consume a QUIC receive stream without allocating a bridge or copying the
+/// payload into a JS-visible buffer. The caller owns the stream accounting
+/// guard and decides how to report the result.
+pub(crate) async fn discard_recv_stream(
+    mut recv_stream: wtransport::RecvStream,
+    scratch: &mut [u8],
+) -> std::result::Result<(), String> {
+    loop {
+        match recv_stream.read(scratch).await {
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(()),
+            Err(error) => return Err(StreamFault::from_read(&error).code().to_string()),
+        }
+    }
+}
+
+/// Consume a native black-hole stream to EOF without copying payload bytes
+/// into an application buffer. Quinn's chunk API hands out the received bytes
+/// for the duration of the loop iteration; dropping each chunk immediately
+/// preserves full delivery/error accounting while avoiding a temporary copy.
+pub(crate) async fn discard_recv_stream_zero_copy(
+    mut recv_stream: wtransport::RecvStream,
+) -> std::result::Result<(), String> {
+    loop {
+        match recv_stream
+            .quic_stream_mut()
+            .read_chunk(STREAM_READ_BUFFER_BYTES, true)
+            .await
+        {
+            Ok(Some(_)) => {}
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                return Err(StreamFault::from_quic_read(&error).code().to_string());
+            }
+        }
+    }
+}
+
+pub(super) const STREAM_CHANNEL_CAPACITY: usize = 256;
+
+// Accepted server streams are exposed lazily, but a probe or application can
+// still call `read()` on many of them at once. Keep the native receive bridge
+// fan-out bounded so that each concurrent stream cannot create an unbounded
+// burst of Tokio tasks, channels, and scratch buffers. Streams beyond this
+// limit remain in their deferred state and naturally apply QUIC backpressure
+// until an earlier bridge completes or is disposed.
+pub(super) const DEFERRED_READ_BRIDGE_CAPACITY: usize = 64;
+pub(super) static DEFERRED_READ_BRIDGES: Lazy<Arc<Semaphore>> =
+    Lazy::new(|| Arc::new(Semaphore::new(DEFERRED_READ_BRIDGE_CAPACITY)));
+
+// These counters intentionally track the NAPI stream-handle objects, not the
+// Tokio bridge tasks.  The server drain metrics already prove that bridge
+// owners and their task guards have gone away; these counters tell us whether
+// the JS-visible native handles are still retained after the facade closes.
+
+pub(super) fn should_abort_undelivered_send(
+    delivered: bool,
+    finished: bool,
+    has_lazy_send: bool,
+) -> bool {
+    !delivered && !finished && has_lazy_send
+}
+
+/// Abort the send half of a handle that is dropped without JS ever receiving it.
+///
+/// Dropping a quinn `SendStream` that was never finished sends a FIN while the
+/// connection is still up. A stream the application never accepted (it sat in
+/// the accept queue when the session ended) therefore looked, to the peer, like
+/// a stream the application had completed: the peer's pending read ended with a
+/// clean EOF. Reset it with `WT_SESSION_GONE` instead, which the peer reads as
+/// the session ending (see `StreamFault::from_quic_read`).
+pub(super) fn abort_undelivered_send(
+    lazy_send_stream: &Mutex<Option<wtransport::SendStream>>,
+    delivered: &AtomicBool,
+    finished: &AtomicBool,
+) {
+    let Ok(mut lazy) = lazy_send_stream.lock() else {
+        return;
+    };
+    if !should_abort_undelivered_send(
+        delivered.load(Ordering::Acquire),
+        finished.load(Ordering::Acquire),
+        lazy.is_some(),
+    ) {
+        return;
+    }
+    if let Some(mut send) = lazy.take() {
+        let _ = send
+            .quic_stream_mut()
+            .reset(crate::stream_fault::WT_SESSION_GONE.into());
+    }
+}
+
+/// Splits a write into pieces the budget can actually reserve. A write larger
+/// than `maxQueuedBytesPerStream` used to park on a reservation that could
+/// never succeed and fail with E_BACKPRESSURE_TIMEOUT; queued piece by piece,
+/// each piece waits for headroom like any other write.
+pub(super) fn write_pieces(bytes: Vec<u8>, budget: Option<&StreamBudget>) -> Vec<Vec<u8>> {
+    let max = budget.map_or(0, StreamBudget::max_reservation);
+    match usize::try_from(max) {
+        Ok(max) if max > 0 && bytes.len() > max => bytes.chunks(max).map(<[u8]>::to_vec).collect(),
+        _ => vec![bytes],
+    }
+}
+
+pub(super) fn should_reset_on_oversized_chunk(sz: u64, budget: &Option<StreamBudget>) -> bool {
+    budget.as_ref().is_some_and(|b| sz > b.max_stream)
+}
+
+/// Budget in force for a deferred stream, materializing the retained config on
+/// first use. Whichever half of the stream is touched first — a read or a write
+/// — installs the budget, and both then share the same per-stream counter.
+pub(super) fn installed_budget(
+    budget: &Mutex<Option<StreamBudget>>,
+    deferred: &Mutex<Option<DeferredStreamBudgetConfig>>,
+) -> Result<Option<StreamBudget>> {
+    let mut budget_guard = budget
+        .lock()
+        .map_err(|_| napi::Error::from_reason("E_INTERNAL: stream budget lock poisoned"))?;
+    if let Some(existing) = budget_guard.as_ref() {
+        return Ok(Some(existing.clone()));
+    }
+    let materialized = deferred
+        .lock()
+        .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred budget lock poisoned"))?
+        .take()
+        .map(DeferredStreamBudgetConfig::materialize);
+    if let Some(ref value) = materialized {
+        *budget_guard = Some(value.clone());
+    }
+    Ok(materialized)
+}
+
+/// Await-point accounting for leak forensics: each counter tracks how many
+/// futures are CURRENTLY inside a given await. A counter that still holds
+/// thousands after teardown names the stuck await pinning napi handles.
+/// Guards decrement on drop, so cancelled futures are accounted correctly.
+pub(crate) mod await_probe {
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    pub static READ_METHOD: AtomicI64 = AtomicI64::new(0);
+    pub static WRITE_METHOD: AtomicI64 = AtomicI64::new(0);
+    pub static FINISH_METHOD: AtomicI64 = AtomicI64::new(0);
+    pub static PERMIT_WAIT: AtomicI64 = AtomicI64::new(0);
+    pub static RX_MUTEX: AtomicI64 = AtomicI64::new(0);
+    pub static RX_RECV: AtomicI64 = AtomicI64::new(0);
+    pub static DIRECT_QUINN_READ: AtomicI64 = AtomicI64::new(0);
+    pub static DIRECT_BUDGET_WAIT: AtomicI64 = AtomicI64::new(0);
+    pub static BRIDGE_SELECT: AtomicI64 = AtomicI64::new(0);
+    pub static BRIDGE_BUDGET_WAIT: AtomicI64 = AtomicI64::new(0);
+    pub static BRIDGE_SEND: AtomicI64 = AtomicI64::new(0);
+
+    pub struct Guard(&'static AtomicI64);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
+    pub fn enter(counter: &'static AtomicI64) -> Guard {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Guard(counter)
+    }
+    pub fn snapshot() -> Vec<(&'static str, i64)> {
+        [
+            ("readMethod", &READ_METHOD),
+            ("writeMethod", &WRITE_METHOD),
+            ("finishMethod", &FINISH_METHOD),
+            ("permitWait", &PERMIT_WAIT),
+            ("rxMutex", &RX_MUTEX),
+            ("rxRecv", &RX_RECV),
+            ("directQuinnRead", &DIRECT_QUINN_READ),
+            ("directBudgetWait", &DIRECT_BUDGET_WAIT),
+            ("bridgeSelect", &BRIDGE_SELECT),
+            ("bridgeBudgetWait", &BRIDGE_BUDGET_WAIT),
+            ("bridgeSend", &BRIDGE_SEND),
+        ]
+        .iter()
+        .map(|(name, counter)| (*name, counter.load(Ordering::Relaxed)))
+        .collect()
+    }
+}
+
+pub(super) async fn acquire_deferred_read_bridge_permit(
+    read_abort: &Notify,
+    read_aborted: &AtomicBool,
+) -> Result<OwnedSemaphorePermit> {
+    if read_aborted.load(Ordering::Acquire) {
+        return Err(wt_from_reason("E_STREAM_RESET"));
+    }
+    let notified = read_abort.notified();
+    tokio::pin!(notified);
+    let _probe = await_probe::enter(&await_probe::PERMIT_WAIT);
+    tokio::select! {
+        permit = DEFERRED_READ_BRIDGES.clone().acquire_owned() => permit
+            .map_err(|_| wt_from_reason("E_SESSION_CLOSED")),
+        _ = &mut notified => Err(wt_from_reason("E_STREAM_RESET")),
+    }
+}
+
+pub(super) fn mark_abandoned_receive(
+    deferred_recv: &Mutex<Option<(wtransport::RecvStream, StreamGuard)>>,
+    slot_watch: &std::sync::OnceLock<Arc<AtomicBool>>,
+    handled: bool,
+) {
+    if handled {
+        return;
+    }
+    if let Ok(mut deferred) = deferred_recv.lock() {
+        if let Some((_, guard)) = deferred.as_mut() {
+            guard.mark_abandoned();
+            return;
+        }
+    }
+    if let Some(watch) = slot_watch.get() {
+        watch.store(true, Ordering::Release);
+    }
+}
