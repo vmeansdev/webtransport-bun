@@ -46,7 +46,7 @@ type Harness = {
 };
 
 async function startServer(
-	options: WasmEndpointOptions = {},
+	options: Omit<WasmEndpointOptions, "log" | "debug"> = {},
 	onSession?: (session: WasmSession) => void,
 ): Promise<Harness> {
 	const serverUdp = await BunUdpTransport.bind("127.0.0.1", 0);

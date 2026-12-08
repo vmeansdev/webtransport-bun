@@ -71,6 +71,7 @@ export type {
 	WtCloseInfo,
 } from "./shared.js";
 export type { WebTransportCongestionControl } from "./types.js";
+export type { LogEvent } from "./user-log.js";
 export {
 	createW3CMappedError,
 	normalizeW3CBrowserName,

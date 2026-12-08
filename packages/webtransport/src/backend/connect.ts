@@ -8,13 +8,14 @@ import {
 	wasmPoolTake,
 } from "../wasm-endpoint-pool.js";
 import type { UdpTransport } from "../wasm-relay.js";
+import { bindSessionLog, connectTarget, WasmClientLog } from "./client-log.js";
 import {
 	validateWasmConnectOptions,
 	type WasmConnectOptions,
 } from "./connect-options.js";
 import { WasmTransportManager } from "./manager.js";
 import type { WasmNormalizedEndpointOptions } from "./options-defaults.js";
-import { awaitClientReady } from "./reservations.js";
+import { awaitClientReady, sessionKey } from "./reservations.js";
 import type { WasmSession } from "./session.js";
 
 export type { WasmConnectOptions } from "./connect-options.js";
@@ -135,6 +136,48 @@ export async function connectWasm(
 	opts: WasmConnectOptions = {},
 ): Promise<{ session: WasmSession; manager: WasmTransportManager }> {
 	const { normalized, certHashBase64 } = validateWasmConnectOptions(opts);
+	const logger = opts.log
+		? new WasmClientLog(
+				opts.log,
+				opts.debug === true,
+				connectTarget(authority, peerAddr),
+			)
+		: null;
+	try {
+		const connected = await dial(
+			wasm,
+			udp,
+			authority,
+			addr,
+			peerAddr,
+			opts,
+			normalized,
+			certHashBase64,
+		);
+		if (logger) {
+			const { session } = connected;
+			bindSessionLog(
+				session,
+				logger.forSession(session, sessionKey(session.conn, session.sessionId)),
+			);
+		}
+		return connected;
+	} catch (error) {
+		logger?.connectFailed(error);
+		throw error;
+	}
+}
+
+async function dial(
+	wasm: WasmModule,
+	udp: UdpTransport,
+	authority: string,
+	addr: string,
+	peerAddr: string,
+	opts: WasmConnectOptions,
+	normalized: WasmNormalizedEndpointOptions,
+	certHashBase64: string | undefined,
+): Promise<{ session: WasmSession; manager: WasmTransportManager }> {
 	const allowPooling = opts.allowPooling === true;
 
 	const createManager = (): WasmTransportManager => {

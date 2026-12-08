@@ -834,6 +834,15 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- `log` and `debug` on the wasm client: `connectWasm()`,
+  `connectWasmUnified()` and `createUnifiedClient()` take the callback and the
+  flag native `connect()` takes and report the same `LogEvent`s with the same
+  text, once per session: a failed connect, a server refusal, an idle
+  timeout, a server shutdown, a local stream-cap refusal and a stream-write
+  backpressure timeout, code-only unless `debug`. Each connect's events reach
+  only its own session, also on a pooled endpoint. They refused both as
+  unknown keys before. `LogEvent` is exported from `/wasm` too.
+
 - **Named and documented types.** `WebTransportCongestionControl` (the W3C
   name) is the one congestion-control union every `congestionControl` option
   and getter uses, exported from the root and `/wasm` (`W3CCongestionControl`

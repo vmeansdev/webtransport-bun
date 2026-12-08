@@ -80,6 +80,7 @@ export { WasmWebTransport } from "./wasm-webtransport.js";
 // backend/connect-options.d.ts
 import type { TicketStoreHost } from "../backend-wasm.js";
 import type { WebTransportCongestionControl } from "../types.js";
+import type { LogEvent } from "../user-log.js";
 import { type W3CClientOptionSurface } from "../w3c-client-options.js";
 import type { WasmLimitsOptions } from "./options-defaults.js";
 export interface WasmConnectOptions {
@@ -97,10 +98,12 @@ export interface WasmConnectOptions {
     requireUnreliable?: boolean;
     congestionControl?: WebTransportCongestionControl;
     serverCertificateHashes?: W3CClientOptionSurface["serverCertificateHashes"];
+    log?: (event: LogEvent) => void;
+    debug?: boolean;
     strictW3CErrors?: boolean;
     datagramsReadableType?: "bytes" | "default";
 }
-export declare const WASM_CONNECT_OPTION_KEYS: readonly ["certHashBase64", "caPem", "limits", "wtMaxSessions", "enable0Rtt", "shareProcess0RttTicketStore", "qpackMaxTableCapacity", "qpackBlockedStreams", "enableDynamicQpack", "ticketStore", "allowPooling", "requireUnreliable", "congestionControl", "serverCertificateHashes", "strictW3CErrors", "datagramsReadableType"];
+export declare const WASM_CONNECT_OPTION_KEYS: readonly ["certHashBase64", "caPem", "limits", "wtMaxSessions", "enable0Rtt", "shareProcess0RttTicketStore", "qpackMaxTableCapacity", "qpackBlockedStreams", "enableDynamicQpack", "ticketStore", "allowPooling", "requireUnreliable", "congestionControl", "serverCertificateHashes", "strictW3CErrors", "datagramsReadableType", "log", "debug"];
 
 // backend/connect.d.ts
 import type { WasmModule } from "../backend-wasm.js";
@@ -796,6 +799,15 @@ export type WasmNormalizedRateLimits = {
     datagramsIngressBurst: number;
 };
 export type { HistogramSnapshot, MetricsSnapshot, SessionMetricsSnapshot, } from "./metrics-types.js";
+
+// user-log.d.ts
+export type LogEvent = {
+    level: "debug" | "info" | "warn" | "error";
+    msg: string;
+    sessionId?: string;
+    peerIp?: string;
+    peerPort?: number;
+};
 
 // w3c-client-options.d.ts
 import { WebTransportError } from "./errors.js";

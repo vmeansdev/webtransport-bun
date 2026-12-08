@@ -63,9 +63,8 @@ export class WasmStream {
 	}
 	/**
 	 * Write ALL bytes, waiting out closed flow-control windows. Unlike
-	 * {@link write} (which returns the count accepted and may take less than
-	 * the full chunk), this never silently drops a tail. Rejects if the stream
-	 * is closed or reset mid-write.
+	 * {@link write} (which may take less than the full chunk), this never
+	 * silently drops a tail. Rejects if the stream is closed or reset mid-write.
 	 */
 	async writeAll(source: Uint8Array): Promise<void> {
 		return writeAllToWasmStream(
@@ -75,6 +74,7 @@ export class WasmStream {
 			(chunk) => this.write(chunk),
 			() => this.stopCode,
 			() => this._isSessionEnded(),
+			this.session,
 		);
 	}
 

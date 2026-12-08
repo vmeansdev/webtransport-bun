@@ -67,9 +67,22 @@ type Rig = {
 		options: Record<string, unknown>,
 		limits?: Record<string, number>,
 	): Promise<ClientTransport>;
-	/** The engine's own client session: `connect()` / `connectWasm()`. */
-	openRoot(): Promise<StreamOpener>;
+	/**
+	 * The engine's own client session: `connect()` / `connectWasm()`, with
+	 * `log`, `debug` and `limits` passed through; `untrusted` connects
+	 * without trusting the server's certificate.
+	 */
+	openRoot(options?: RootClientOptions): Promise<StreamOpener>;
 	close(): Promise<void>;
+};
+
+type RootClientOptions = {
+	log?: (event: { level: string; msg: string }) => void;
+	debug?: boolean;
+	limits?: Record<string, number>;
+	untrusted?: boolean;
+	/** Connect through a path the function it is handed silences. */
+	onCut?: (cut: () => void) => void;
 };
 
 type ServerOptions = Partial<
@@ -199,10 +212,19 @@ async function startRig(
 				clients.push(session);
 				return new WebTransport(session, options as never);
 			},
-			async openRoot() {
+			async openRoot(options = {}) {
+				const { untrusted, onCut, ...rest } = options;
+				let port = server.address.port;
+				if (onCut) {
+					const proxy = await cutProxy(port);
+					clients.push(proxy);
+					onCut(proxy.cut);
+					port = proxy.port;
+				}
 				const session = await withTimeout(
-					connectNative(`https://127.0.0.1:${server.address.port}`, {
-						tls: { insecureSkipVerify: true },
+					connectNative(`https://127.0.0.1:${port}`, {
+						...(untrusted ? {} : { tls: { insecureSkipVerify: true } }),
+						...rest,
 					}),
 					WAIT_MS,
 					"native connect",
@@ -237,6 +259,7 @@ async function startRig(
 			session: Awaited<ReturnType<typeof connectWasm>>["session"],
 		) => WasmWebTransport = (session) => new WasmWebTransport(session),
 		congestionControl?: WasmConnectOptions["congestionControl"],
+		extra: WasmConnectOptions = {},
 	) => {
 		const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
 		if (!wasmModule) throw new Error("wasm pkg unavailable");
@@ -247,7 +270,12 @@ async function startRig(
 				"localhost",
 				`${addr.address}:${addr.port}`,
 				`${serverAddr.address}:${serverAddr.port}`,
-				{ certHashBase64: server.certHashBase64, limits, congestionControl },
+				{
+					certHashBase64: server.certHashBase64,
+					limits,
+					congestionControl,
+					...extra,
+				},
 			),
 			WAIT_MS,
 			"wasm client connect",
@@ -295,11 +323,31 @@ async function startRig(
 			);
 			return client;
 		},
-		async openRoot() {
+		async openRoot(options = {}) {
+			const { untrusted, limits, onCut, ...rest } = options;
+			let cut = false;
+			onCut?.(() => {
+				cut = true;
+			});
 			const { client } = await connect(
-				(transport) => transport,
-				undefined,
+				(inner) => ({
+					send(data, dest) {
+						if (!cut) inner.send(data, dest);
+					},
+					onPacket(cb) {
+						inner.onPacket((data, source) => {
+							if (!cut) cb(data, source);
+						});
+					},
+				}),
+				limits as WasmConnectOptions["limits"],
 				(session) => session as unknown as WasmWebTransport,
+				undefined,
+				{
+					...rest,
+					// A pin no certificate matches: the handshake fails with E_TLS.
+					...(untrusted ? { certHashBase64: btoa("x".repeat(32)) } : {}),
+				} as WasmConnectOptions,
 			);
 			return client as unknown as StreamOpener;
 		},
@@ -1414,6 +1462,224 @@ async function byobReads(engine: Engine, sender: Side) {
 			return "never refused";
 		})();
 		return { exact, short, across, afterCancel };
+	});
+}
+
+type LogScenario =
+	| "a local close"
+	| "a local stream-cap refusal"
+	| "an idle timeout"
+	| "a server shutdown"
+	| "a refusal at the server's maxSessions"
+	| "an untrusted certificate";
+
+const LOG_SCENARIOS: readonly LogScenario[] = [
+	"a local close",
+	"a local stream-cap refusal",
+	"an idle timeout",
+	"a server shutdown",
+	"a refusal at the server's maxSessions",
+	"an untrusted certificate",
+];
+
+const warn = (msg: string) => ({ level: "warn", msg });
+const LOG_EXPECTED: Record<LogScenario, unknown> = {
+	"a local close": { connect: null, events: [] },
+	"a local stream-cap refusal": {
+		connect: null,
+		events: [
+			warn("limit exceeded: maxStreamsPerSessionUni (E_LIMIT_EXCEEDED)"),
+		],
+	},
+	"an idle timeout": {
+		connect: null,
+		events: [
+			{
+				level: "info",
+				msg: "session closed: idle timeout (E_SESSION_IDLE_TIMEOUT)",
+			},
+		],
+	},
+	"a server shutdown": {
+		connect: null,
+		events: [
+			{
+				level: "info",
+				msg: "session closed: the server is shutting down (E_SERVER_CLOSING)",
+			},
+		],
+	},
+	"a refusal at the server's maxSessions": {
+		connect: "E_LIMIT_EXCEEDED",
+		events: [warn("connect failed: E_LIMIT_EXCEEDED")],
+	},
+	"an untrusted certificate": {
+		connect: "E_TLS",
+		events: [warn("connect failed: E_TLS")],
+	},
+};
+
+/**
+ * A root server of `engine` with `limits.maxSessions: 1` holding one session:
+ * a second root client with `log` is refused. The `/portable` server takes no
+ * session cap, so this builds the root servers directly.
+ */
+async function refusedAtMaxSessions(engine: Engine) {
+	const events: { level: string; msg: string }[] = [];
+	const log = (e: { level: string; msg: string }) => {
+		if (!e.msg.includes("insecureSkipVerify"))
+			events.push({ level: e.level, msg: e.msg });
+	};
+	const cleanup: (() => unknown)[] = [];
+	try {
+		let connectWith: (withLog: boolean) => Promise<{ close(): void }>;
+		const limits = { maxSessions: 1 };
+		if (engine === "native") {
+			const server = createNativeRootServer({
+				host: "127.0.0.1",
+				port: 0,
+				tls: nativeTls,
+				limits,
+				onSession: () => {},
+			});
+			cleanup.push(() => server.close());
+			connectWith = (withLog) =>
+				connectNative(`https://127.0.0.1:${server.address.port}`, {
+					tls: { insecureSkipVerify: true },
+					...(withLog ? { log } : {}),
+				});
+		} else {
+			if (!wasmModule) throw new Error("wasm pkg unavailable");
+			const wasm = wasmModule;
+			const relay = new InMemoryRelay();
+			const serverAddr = { address: "127.0.0.1", port: nextPort(37000, 2000) };
+			const server = await createWasmRootServer({
+				host: serverAddr.address,
+				port: serverAddr.port,
+				tls: { allowSelfSigned: true },
+				limits,
+				wasm,
+				bind: async () => relay.endpoint(serverAddr),
+				onSession: () => {},
+			});
+			cleanup.push(() => server.close());
+			connectWith = async (withLog) => {
+				const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
+				const { session, manager } = await connectWasm(
+					wasm,
+					relay.endpoint(addr),
+					"localhost",
+					`${addr.address}:${addr.port}`,
+					`${serverAddr.address}:${serverAddr.port}`,
+					{
+						certHashBase64: server.certHashBase64,
+						...(withLog ? { log } : {}),
+					},
+				);
+				cleanup.unshift(() => manager.close());
+				return session;
+			};
+		}
+		const first = await withTimeout(connectWith(false), WAIT_MS, "first");
+		cleanup.unshift(() => first.close());
+		const second = await outcome(() =>
+			withTimeout(connectWith(true), WAIT_MS, "second"),
+		);
+		await sleep(150);
+		return {
+			connect: "error" in second ? second.error.code : "connected",
+			events,
+		};
+	} finally {
+		for (const fn of cleanup) {
+			await withTimeout(Promise.resolve(fn()), WAIT_MS, "cleanup").catch(
+				() => {},
+			);
+		}
+	}
+}
+
+/**
+ * The `{ level, msg }` sequence a root client's `log` gets in `scenario`,
+ * with `debug` off, and how its connect ended when that is the point.
+ */
+async function clientLogSequence(engine: Engine, scenario: LogScenario) {
+	if (scenario === "a refusal at the server's maxSessions") {
+		return refusedAtMaxSessions(engine);
+	}
+	return withRig(engine, {}, async (rig) => {
+		const events: { level: string; msg: string }[] = [];
+		const log = (e: { level: string; msg: string }) => {
+			if (!e.msg.includes("insecureSkipVerify"))
+				events.push({ level: e.level, msg: e.msg });
+		};
+		let connected: Outcome | null = null;
+		const held: unknown[] = [];
+		switch (scenario) {
+			case "a local close": {
+				const session = await rig.openRoot({ log });
+				await session.createBidirectionalStream();
+				session.close();
+				break;
+			}
+			case "a local stream-cap refusal": {
+				const session = await rig.openRoot({
+					log,
+					limits: { maxStreamsPerSessionUni: 1 },
+				});
+				// Held to the end: native would log a dropped stream the
+				// garbage collector releases.
+				held.push(await session.createUnidirectionalStream());
+				for (let i = 0; i < 5; i++) {
+					await outcome(() => session.createUnidirectionalStream());
+				}
+				break;
+			}
+			case "an idle timeout": {
+				// Wasm has no keep-alive; native's must be off to idle out.
+				let cut = () => {};
+				const session = await rig.openRoot({
+					log,
+					onCut: (fn) => {
+						cut = fn;
+					},
+					limits:
+						engine === "native"
+							? { ...IDLE_LIMITS, keepAliveIntervalMs: 0 }
+							: IDLE_LIMITS,
+				});
+				cut();
+				await outcome(() =>
+					withTimeout(
+						(session as unknown as { closed: Promise<unknown> }).closed,
+						WAIT_MS,
+						"idle close",
+					),
+				);
+				break;
+			}
+			case "a server shutdown": {
+				await rig.openRoot({ log });
+				await rig.session();
+				await withTimeout(rig.server.close(), WAIT_MS, "server close");
+				break;
+			}
+			case "an untrusted certificate":
+				connected = await outcome(() => rig.openRoot({ log, untrusted: true }));
+				break;
+		}
+		// Past native's 10 ms batch window: a repeat would have arrived.
+		await sleep(150);
+		held.length = 0;
+		return {
+			connect:
+				connected === null
+					? null
+					: "error" in connected
+						? connected.error.code
+						: "connected",
+			events,
+		};
 	});
 }
 
@@ -3441,6 +3707,19 @@ const cases: ParityCase[] = [
 				},
 			},
 			run: (engine) => byobReads(engine, sender),
+		}),
+	),
+	...LOG_SCENARIOS.map(
+		(scenario): ParityCase => ({
+			name: `a root client's log gets the same events after ${scenario}`,
+			...(scenario === "a server shutdown"
+				? {
+						knownDivergence:
+							'wasm server.close() sends code 0 "endpoint closed", not 3993 E_SERVER_CLOSING (PARITY_MATRIX, Session shutdown on the wire); test/wasm-client-log.test.ts pins the wasm client against a native server',
+					}
+				: {}),
+			expected: LOG_EXPECTED[scenario],
+			run: (engine) => clientLogSequence(engine, scenario),
 		}),
 	),
 	...(

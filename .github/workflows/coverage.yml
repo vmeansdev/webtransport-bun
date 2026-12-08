@@ -155,6 +155,7 @@ jobs:
           bun_floors = {
               "packages/webtransport/src/backend.ts": (90.0, 90.0, None),
               "packages/webtransport/src/backend/connect.ts": (90.0, 90.0, None),
+              "packages/webtransport/src/backend/client-log.ts": (90.0, 90.0, None),
               "packages/webtransport/src/backend/connect-options.ts": (90.0, 90.0, None),
               "packages/webtransport/src/backend/manager.ts": (90.0, 90.0, None),
               "packages/webtransport/src/backend/manager-datagram-waiters.ts": (90.0, 90.0, None),

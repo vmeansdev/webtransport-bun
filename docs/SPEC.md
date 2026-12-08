@@ -620,8 +620,17 @@ connect failure carries its full error message and the URL's `host:port` (never
 its path or query), and session events carry `sessionId`, `peerIp` and
 `peerPort`. No event carries keys, tickets, certificate hashes or PEM material
 with or without `debug`. The W3C `new WebTransport(url, options)` constructor
-takes neither `log` nor `debug`. On `/wasm` see `docs/PARITY_MATRIX.md`
-("Client log events").
+takes neither `log` nor `debug`.
+
+On `/wasm`, `connectWasm()` (and so `connectWasmUnified()` and
+`createUnifiedClient()`) takes the same `log` and `debug` with the same
+events, text, latches and redaction, from TypeScript instead of a native
+channel, so events arrive synchronously and there is no batch window. Each
+connect's events go to its own session only, also on a pooled endpoint, and
+neither option is part of the pool key. Wasm has no datagram-send or
+stream-read backpressure timeout, no abandoned-stream event and no
+`tls.insecureSkipVerify` warning; `docs/PARITY_MATRIX.md` ("Client log
+events") lists the differences.
 
 ### Sessions (server + client)
 

@@ -1,5 +1,6 @@
 import type { WasmEndpoint } from "../backend-wasm.js";
 import { E_SESSION_CLOSED } from "../errors.js";
+import { sessionLog } from "./client-log.js";
 import { wasmOperationError } from "./options-defaults.js";
 import type { WasmSession } from "./session.js";
 import type { WasmStream } from "./stream.js";
@@ -29,6 +30,9 @@ export class ManagerStreamRegistry {
 		);
 		if (handle < 0) {
 			const detail = this.host.endpoint.takeLastError();
+			if (!retry && /^E_LIMIT_EXCEEDED: maxStreamsPerSession/.test(detail)) {
+				sessionLog(session)?.streamLimit(bidi);
+			}
 			throw wasmOperationError(
 				detail,
 				E_SESSION_CLOSED,

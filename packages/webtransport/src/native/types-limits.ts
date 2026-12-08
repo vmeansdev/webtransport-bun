@@ -106,14 +106,7 @@ export const DEFAULT_RATE_LIMITS: Readonly<RateLimitOptions> = Object.freeze({
 // Logging
 // ---------------------------------------------------------------------------
 
-/** Structured log event. Include sessionId, peerIp, peerPort, error code for incident diagnosis. */
-export type LogEvent = {
-	level: "debug" | "info" | "warn" | "error";
-	msg: string;
-	sessionId?: string;
-	peerIp?: string;
-	peerPort?: number;
-};
+export type { LogEvent } from "../user-log.js";
 
 // ---------------------------------------------------------------------------
 // Server options & interface

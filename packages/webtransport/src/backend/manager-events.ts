@@ -1,4 +1,5 @@
 import type { WasmSessionEvents } from "../backend-wasm.js";
+import { sessionLog } from "./client-log.js";
 import type { ManagerSessions } from "./manager-sessions.js";
 import type { ManagerStreamRegistry } from "./manager-streams.js";
 import {
@@ -107,6 +108,7 @@ export function buildManagerSessionEvents(
 				detail: detail || undefined,
 			});
 			for (const s of matching) {
+				if (!s.isClosingOrClosed) sessionLog(s)?.sessionEnded(detail);
 				s._markClosed({ code, reason: detail || undefined }, detail);
 				mgr.sessionBook.sessions.delete(sessionKey(s.conn, s.sessionId));
 			}
@@ -151,6 +153,9 @@ export function buildManagerSessionEvents(
 				detail: detail || undefined,
 			});
 			if (s) {
+				if (!s.isClosingOrClosed) {
+					sessionLog(s)?.sessionEnded(reason || detail || undefined);
+				}
 				s._markClosed({ code, reason: reason || detail || undefined }, detail);
 				mgr.sessionBook.sessions.delete(key);
 			} else {

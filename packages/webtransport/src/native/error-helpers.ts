@@ -44,9 +44,6 @@ const KNOWN_ERROR_CODE_SET = new Set<ErrorCode>(KNOWN_ERROR_CODES);
 /** Wrapper codes that may nest a more specific causal E_* in the same message. */
 const WRAPPER_ERROR_CODES = new Set<ErrorCode>([E_SESSION_CLOSED, E_INTERNAL]);
 /** @internal */
-export const SUPPRESS_LOG_CALLBACK_WARN =
-	process.env.WEBTRANSPORT_SUPPRESS_LOG_CALLBACK_WARN === "1";
-/** @internal */
 export const SUPPRESS_READY_REJECTION_WARN =
 	process.env.WEBTRANSPORT_SUPPRESS_READY_REJECTION_WARN === "1";
 

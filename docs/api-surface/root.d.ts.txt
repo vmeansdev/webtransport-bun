@@ -449,13 +449,7 @@ export type LimitsOptions = {
 };
 export declare const DEFAULT_LIMITS: Readonly<LimitsOptions>;
 export declare const DEFAULT_RATE_LIMITS: Readonly<RateLimitOptions>;
-export type LogEvent = {
-    level: "debug" | "info" | "warn" | "error";
-    msg: string;
-    sessionId?: string;
-    peerIp?: string;
-    peerPort?: number;
-};
+export type { LogEvent } from "../user-log.js";
 /** @experimental */
 export type EgressPacerOptions = {
     pps: number;
@@ -952,6 +946,15 @@ export type WasmNormalizedRateLimits = {
     datagramsIngressBurst: number;
 };
 export type { HistogramSnapshot, MetricsSnapshot, SessionMetricsSnapshot, } from "./metrics-types.js";
+
+// user-log.d.ts
+export type LogEvent = {
+    level: "debug" | "info" | "warn" | "error";
+    msg: string;
+    sessionId?: string;
+    peerIp?: string;
+    peerPort?: number;
+};
 
 // w3c-client-options.d.ts
 import { WebTransportError } from "./errors.js";

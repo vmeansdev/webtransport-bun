@@ -7,7 +7,9 @@ import {
 } from "../errors.js";
 import {
 	assertBooleanOption,
+	assertFunctionOption,
 	assertKnownEntryKeys,
+	assertOptionsContainer,
 	optionKeys,
 } from "../options.js";
 import {
@@ -15,6 +17,7 @@ import {
 	validateServerCertificateHashEntries,
 } from "../server-certificate-hashes.js";
 import type { ErrorCode, WebTransportCongestionControl } from "../types.js";
+import type { LogEvent } from "../user-log.js";
 import {
 	createW3CMappedError,
 	validateW3CClientOptions,
@@ -81,6 +84,15 @@ export interface WasmConnectOptions {
 	 * (`NotSupportedError`, as in W3C).
 	 */
 	serverCertificateHashes?: W3CClientOptionSurface["serverCertificateHashes"];
+	/**
+	 * This connect's log events, the same events and text as native
+	 * `connect()` reports (docs/SPEC.md, "Client log events"). Must be a
+	 * function. Routed to this connect's session only, also when the endpoint
+	 * is pooled, and never part of the pool key.
+	 */
+	log?: (event: LogEvent) => void;
+	/** Detailed client log events; off by default (see {@link log}). */
+	debug?: boolean;
 	/** Options of the facade that wraps the session (`connectWasmUnified`). */
 	strictW3CErrors?: boolean;
 	datagramsReadableType?: "bytes" | "default";
@@ -103,6 +115,8 @@ export const WASM_CONNECT_OPTION_KEYS = optionKeys<WasmConnectOptions>()([
 	"serverCertificateHashes",
 	"strictW3CErrors",
 	"datagramsReadableType",
+	"log",
+	"debug",
 ]);
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -123,9 +137,17 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 	normalized: WasmNormalizedEndpointOptions;
 	certHashBase64: string | undefined;
 } {
-	const normalized = normalizeEndpointOptions(opts, WASM_CONNECT_OPTION_KEYS);
+	assertOptionsContainer(opts);
+	// `log` and `debug` here are the client log, not the endpoint's ops log.
+	const { log, debug, ...endpointOptions } = opts;
+	const normalized = normalizeEndpointOptions(
+		endpointOptions,
+		WASM_CONNECT_OPTION_KEYS,
+	);
 	assertBooleanOption(opts.strictW3CErrors, "strictW3CErrors");
 	const strict = opts.strictW3CErrors;
+	assertFunctionOption(log, "log", false, strict);
+	assertBooleanOption(debug, "debug", strict);
 	validateW3CClientOptions(
 		{
 			allowPooling: opts.allowPooling,

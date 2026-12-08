@@ -5,9 +5,11 @@ import {
 	E_STOP_SENDING,
 	WebTransportError,
 } from "../errors.js";
+import { sessionLog } from "./client-log.js";
 import type { WasmTransportManager } from "./manager.js";
 import { mapStreamWriteError } from "./manager-ops.js";
 import { sessionEndedError } from "./options-defaults.js";
+import type { WasmSession } from "./session.js";
 
 export async function writeAllToWasmStream(
 	mgr: WasmTransportManager,
@@ -16,6 +18,8 @@ export async function writeAllToWasmStream(
 	writeChunk: (data: Uint8Array) => number,
 	getStopCode: () => number | null,
 	isSessionEnded: () => boolean,
+	/** Its write timeout is logged to this session's client log, if any. */
+	session: WasmSession | null = null,
 ): Promise<void> {
 	const data = toUint8Array(source);
 	let owned: Uint8Array | null = null;
@@ -47,6 +51,7 @@ export async function writeAllToWasmStream(
 		if (off < data.length) {
 			const remainingMs = deadline.remainingMs();
 			if (remainingMs <= 0) {
+				sessionLog(session)?.streamWriteTimeout();
 				throw new WebTransportError(
 					E_BACKPRESSURE_TIMEOUT,
 					`${E_BACKPRESSURE_TIMEOUT}: stream write remained blocked past backpressureTimeoutMs`,
