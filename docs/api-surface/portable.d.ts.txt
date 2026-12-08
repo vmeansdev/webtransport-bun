@@ -526,6 +526,7 @@ export declare class WasmTransportManager {
     private backpressureTimeoutCount;
     private datagramWaiters;
     private datagramBytesWaiting;
+    private datagramWaiterCount;
     private datagramRetryScheduled;
     private logFn;
     private debugLog;
