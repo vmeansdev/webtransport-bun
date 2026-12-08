@@ -5,12 +5,15 @@ use crate::read_ownership::ReadOwnership;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
+#[cfg(test)]
+use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Mutex as TokioMutex, Notify};
 
 impl ClientUniRecvHandle {
     // Read-only handle: the recv bridge owns the budget and each buffered
     // StreamChunk carries its own reservation, so the handle does not retain one.
-    pub fn new(read_rx: mpsc::Receiver<StreamChunk>, stop_tx: oneshot::Sender<u32>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(read_rx: mpsc::Receiver<StreamChunk>, stop_tx: oneshot::Sender<u32>) -> Self {
         LIVE_UNI_RECV_HANDLES.fetch_add(1, Ordering::Relaxed);
         Self {
             read_ownership: ReadOwnership::bridged(),
@@ -161,7 +164,7 @@ impl ClientUniRecvHandle {
         let _ = self.slot_watch.set(guard.abandoned_watch());
         // `installed_budget`, not a bare take: see the bidi twin above.
         let budget = installed_budget(&self.budget, &self.deferred_budget)?;
-        let (read_rx, stop_tx, read_error_slot) = spawn_uni_recv_bridge_on_with_permit(
+        let (read_rx, stop_tx, read_error_slot) = spawn_recv_bridge_on_with_permit(
             self.bridge_runtime.get(),
             recv_stream,
             Some(guard),

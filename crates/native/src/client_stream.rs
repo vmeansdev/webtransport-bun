@@ -13,6 +13,7 @@ mod discard;
 mod guard;
 mod read_batch;
 mod read_direct;
+mod read_single;
 mod sink_bridge;
 mod sink_ref;
 mod state;
@@ -46,7 +47,7 @@ pub use state::WriteState;
 pub use uni_recv_handle::ClientUniRecvHandle;
 pub use uni_send_handle::ClientUniSendHandle;
 
-use bridges_read::{spawn_recv_bridge_on_with_permit, spawn_uni_recv_bridge_on_with_permit};
+use bridges_read::spawn_recv_bridge_on_with_permit;
 use bridges_write::spawn_bidi_write_bridge_on;
 use budget::{reserve_for_recv, RecvReserveOutcome};
 use chunk::{poll_once, resolve_batch_budget};

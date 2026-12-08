@@ -56,6 +56,47 @@ async fn push_absorbing_fullness(
     }
 }
 
+type Terminal = (RecordType, &'static str, u32, u32);
+
+struct Record<'a> {
+    kind: RecordType,
+    timestamp: u64,
+    payload: &'a [u8],
+}
+
+/// Push one record and advance `offset` past it. `Some` is the terminal
+/// outcome when the task must stop; `None` means keep reading.
+async fn push_record(
+    ring: &mut SinkRing,
+    stop: &SinkStop,
+    backpressure_timeout: std::time::Duration,
+    counters: &SinkCounters,
+    offset: &mut u64,
+    record: Record<'_>,
+) -> Option<Terminal> {
+    let end = push_absorbing_fullness(
+        ring,
+        stop,
+        backpressure_timeout,
+        record.kind,
+        record.timestamp,
+        *offset,
+        record.payload,
+    )
+    .await;
+    *offset += record.payload.len() as u64;
+    match end {
+        Ok(PushLoopEnd::Wrote) => {
+            counters.records.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+        Ok(PushLoopEnd::DroppedRecord) => None,
+        Ok(PushLoopEnd::Stalled) => Some((RecordType::Error, "E_SINK_STALLED", 0, TASK_STALLED)),
+        Ok(PushLoopEnd::Stopped) => Some((RecordType::Error, "E_SINK_CLOSED", 0, TASK_CLOSED)),
+        Err(_) => Some((RecordType::Error, "E_SINK_INTERNAL", 0, TASK_ERROR)),
+    }
+}
+
 /// The sink task: the read loop that replaces JS consumption for one stream.
 /// Owns the transport stream and the ring writer; owns no napi values, which
 /// makes the Bun rejected-async self-ref leak class structurally impossible
@@ -157,61 +198,44 @@ async fn sink_task_body<R: Send + 'static>(
                         break 'run (RecordType::Error, "E_SINK_FRAME_FAULT", 0, TASK_ERROR);
                     }
                     for frame in frames.drain(..) {
-                        let end = push_absorbing_fullness(
+                        let record = Record {
+                            kind: RecordType::Message,
+                            timestamp,
+                            payload: &frame,
+                        };
+                        if let Some(done) = push_record(
                             &mut ring,
                             &stop,
                             config.backpressure_timeout,
-                            RecordType::Message,
-                            timestamp,
-                            offset,
-                            &frame,
+                            &counters,
+                            &mut offset,
+                            record,
                         )
-                        .await;
-                        offset += frame.len() as u64;
-                        match end {
-                            Ok(PushLoopEnd::Wrote) => {
-                                counters.records.fetch_add(1, Ordering::Relaxed);
-                            }
-                            Ok(PushLoopEnd::DroppedRecord) => {}
-                            Ok(PushLoopEnd::Stalled) => {
-                                break 'run (RecordType::Error, "E_SINK_STALLED", 0, TASK_STALLED)
-                            }
-                            Ok(PushLoopEnd::Stopped) => {
-                                break 'run (RecordType::Error, "E_SINK_CLOSED", 0, TASK_CLOSED)
-                            }
-                            Err(_) => {
-                                break 'run (RecordType::Error, "E_SINK_INTERNAL", 0, TASK_ERROR)
-                            }
+                        .await
+                        {
+                            break 'run done;
                         }
                     }
                     counters
                         .pending_partial_bytes
                         .store(deframer.pending_bytes() as u64, Ordering::Relaxed);
                 } else {
-                    let len = bytes.len() as u64;
-                    let end = push_absorbing_fullness(
+                    let record = Record {
+                        kind: RecordType::Data,
+                        timestamp,
+                        payload: &bytes,
+                    };
+                    if let Some(done) = push_record(
                         &mut ring,
                         &stop,
                         config.backpressure_timeout,
-                        RecordType::Data,
-                        timestamp,
-                        offset,
-                        &bytes,
+                        &counters,
+                        &mut offset,
+                        record,
                     )
-                    .await;
-                    offset += len;
-                    match end {
-                        Ok(PushLoopEnd::Wrote) => {
-                            counters.records.fetch_add(1, Ordering::Relaxed);
-                        }
-                        Ok(PushLoopEnd::DroppedRecord) => {}
-                        Ok(PushLoopEnd::Stalled) => {
-                            break 'run (RecordType::Error, "E_SINK_STALLED", 0, TASK_STALLED)
-                        }
-                        Ok(PushLoopEnd::Stopped) => {
-                            break 'run (RecordType::Error, "E_SINK_CLOSED", 0, TASK_CLOSED)
-                        }
-                        Err(_) => break 'run (RecordType::Error, "E_SINK_INTERNAL", 0, TASK_ERROR),
+                    .await
+                    {
+                        break 'run done;
                     }
                 }
                 // Drop-newest liveness (block mode has the fullness loop's

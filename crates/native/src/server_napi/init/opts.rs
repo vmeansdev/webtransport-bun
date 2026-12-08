@@ -1,0 +1,154 @@
+//! Server option parsing and validation for `ServerHandle::new_impl`.
+
+use super::*;
+
+pub(super) struct ServerOpts {
+    pub(super) congestion_control: crate::client::CongestionControlMode,
+    pub(super) enable_0rtt: bool,
+    pub(super) allow_early_session: bool,
+    pub(super) qpack_max_table_capacity: u64,
+    pub(super) reuse_port: bool,
+    pub(super) quic_lb: Option<crate::quic_lb::QuicLbConfig>,
+    pub(super) steering: Option<crate::reuseport_steering::ReusePortSteering>,
+    pub(super) pacer_config: Option<crate::egress_pacer::PacerConfig>,
+    pub(super) limits: crate::limits::Limits,
+    pub(super) rate_limits: crate::rate_limit::RateLimits,
+    pub(super) port_u16: u16,
+    pub(super) udp_send_buffer_bytes: Option<usize>,
+}
+pub(super) fn parse_server_opts(
+    server_opts_json: &str,
+    limits_json: &str,
+    rate_limits_json: &str,
+    debug: bool,
+    port: u32,
+) -> Result<ServerOpts> {
+    let server_opts: serde_json::Value =
+        serde_json::from_str(server_opts_json).unwrap_or(serde_json::Value::Null);
+    let congestion_control =
+        crate::client::parse_congestion_control(&server_opts).map_err(napi::Error::from_reason)?;
+    let enable_0rtt = server_opts
+        .get("enable0Rtt")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    // Replay-safety opt-out: surface 0-RTT sessions before the
+    // handshake is confirmed. Off by default (session establishment
+    // is the replayable unit).
+    let allow_early_session = server_opts
+        .get("allowEarlySession")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    // QPACK dynamic-table capacity to advertise (0 = static-only default).
+    let qpack_max_table_capacity = crate::client::parse_qpack_max_table_capacity(&server_opts)
+        .map_err(napi::Error::from_reason)?;
+    let (reuse_port, quic_lb, steering) = parse_bind_topology(&server_opts)?;
+    let pacer_config = parse_pacer_config(&server_opts)?;
+    let limits = crate::limits::Limits::from_json(limits_json).map_err(napi::Error::from_reason)?;
+    let rate_limits = crate::rate_limit::RateLimits::from_json(rate_limits_json)
+        .map_err(napi::Error::from_reason)?;
+    crate::panic_guard::set_panic_log_verbose(debug);
+    let port_u16 = port.min(65535) as u16;
+    if reuse_port && port_u16 == 0 {
+        return Err(napi::Error::from_reason(
+            "E_INVALID_ARGUMENT: reusePort requires an explicit port; \
+                     port 0 asks the OS for a fresh ephemeral port per instance, \
+                     so nothing shares a port"
+                .to_string(),
+        ));
+    }
+    let udp_send_buffer_bytes = crate::server_udp_send_buffer_bytes().map_err(|msg| {
+        napi::Error::from_reason(format!("E_INTERNAL: server startup failed: {}", msg))
+    })?;
+    Ok(ServerOpts {
+        congestion_control,
+        enable_0rtt,
+        allow_early_session,
+        qpack_max_table_capacity,
+        reuse_port,
+        quic_lb,
+        steering,
+        pacer_config,
+        limits,
+        rate_limits,
+        port_u16,
+        udp_send_buffer_bytes,
+    })
+}
+
+fn parse_bind_topology(
+    server_opts: &serde_json::Value,
+) -> Result<(
+    bool,
+    Option<crate::quic_lb::QuicLbConfig>,
+    Option<crate::reuseport_steering::ReusePortSteering>,
+)> {
+    // SO_REUSEPORT on the bind socket. Kernel steering is 4-tuple
+    // hashed, so this is for eBPF-steered and bench topologies, not a
+    // general balancing answer (docs/OPERATIONS.md).
+    let reuse_port = server_opts
+        .get("reusePort")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if reuse_port && !crate::server_spawn::reuse_port_supported() {
+        return Err(napi::Error::from_reason(format!(
+            "E_UNSUPPORTED_ARGUMENT: {}",
+            crate::server_spawn::REUSE_PORT_UNSUPPORTED
+        )));
+    }
+    // QUIC-LB connection IDs: this instance's server ID in the clear so
+    // an L4 balancer routes by CID rather than by 4-tuple. Absent leaves
+    // quinn's default CIDs (docs/OPERATIONS.md).
+    let quic_lb = crate::quic_lb::parse_quic_lb_options(server_opts)
+        .map_err(|msg| napi::Error::from_reason(format!("E_INVALID_ARGUMENT: {}", msg)))?;
+    // CID steering for the reuseport group. Steering without reusePort
+    // has no group to steer, and steering without quicLb is 100%
+    // hash-fallback while looking configured — both are refused rather
+    // than half-honored.
+    let steering = crate::reuseport_steering::parse_steering_options(server_opts)
+        .map_err(|msg| napi::Error::from_reason(format!("E_INVALID_ARGUMENT: {}", msg)))?;
+    if steering.is_some() {
+        if !crate::reuseport_steering::steering_supported() {
+            return Err(napi::Error::from_reason(format!(
+                "E_UNSUPPORTED_ARGUMENT: {}",
+                crate::reuseport_steering::STEERING_UNSUPPORTED
+            )));
+        }
+        if !reuse_port {
+            return Err(napi::Error::from_reason(
+                "E_INVALID_ARGUMENT: reusePortSteering requires reusePort: true".to_string(),
+            ));
+        }
+        if quic_lb.is_none() {
+            return Err(napi::Error::from_reason(
+                "E_INVALID_ARGUMENT: reusePortSteering requires quicLb — \
+                         without QUIC-LB CIDs every packet falls back to the \
+                         kernel hash and the steering program steers nothing"
+                    .to_string(),
+            ));
+        }
+    }
+    Ok((reuse_port, quic_lb, steering))
+}
+
+fn parse_pacer_config(
+    server_opts: &serde_json::Value,
+) -> Result<Option<crate::egress_pacer::PacerConfig>> {
+    // The experimental egress pacer (`egressPacer`): process-wide, so
+    // the first configuration wins and a conflicting one is refused.
+    // The JS facade has already validated the shape.
+    // Checked here, committed only after the server exists (below), so
+    // a createServer that fails cannot consume the one configuration.
+    match server_opts.get("egressPacer").filter(|v| v.is_object()) {
+        Some(pacer) => {
+            let field = |k: &str| pacer.get(k).and_then(|v| v.as_u64());
+            let wanted =
+                crate::egress_pacer::option_config(field("pps"), field("clump"), field("queueMs"))
+                    .and_then(|cfg| crate::egress_pacer::check_config(&cfg).map(|()| cfg))
+                    .map_err(|msg| {
+                        napi::Error::from_reason(format!("E_INVALID_ARGUMENT: {}", msg))
+                    })?;
+            Ok(Some(wanted))
+        }
+        None => Ok(None),
+    }
+}

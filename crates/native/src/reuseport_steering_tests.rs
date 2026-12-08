@@ -80,7 +80,6 @@ fn live_sockarray_insert_and_noexist_refusal() {
         eprintln!("skipping live BPF test (set WEBTRANSPORT_TEST_BPF=1 on a rig with CAP_BPF)");
         return;
     }
-    use std::os::fd::AsRawFd;
 
     #[repr(C)]
     struct BpfMapCreateAttr {

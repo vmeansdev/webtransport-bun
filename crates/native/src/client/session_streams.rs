@@ -17,16 +17,36 @@ pub(super) fn spawn_client_stream_tasks<F>(
     make_budget: F,
     max_streams_bidi: u64,
     max_streams_uni: u64,
-    mut open_bi_rx: mpsc::Receiver<OpenBiReq>,
-    mut open_uni_rx: mpsc::Receiver<OpenUniReq>,
-    mut accept_bi_rx: mpsc::Receiver<AcceptBiReq>,
-    mut accept_uni_rx: mpsc::Receiver<AcceptUniReq>,
+    open_bi_rx: mpsc::Receiver<OpenBiReq>,
+    open_uni_rx: mpsc::Receiver<OpenUniReq>,
+    accept_bi_rx: mpsc::Receiver<AcceptBiReq>,
+    accept_uni_rx: mpsc::Receiver<AcceptUniReq>,
 ) where
     F: Fn() -> StreamBudget + Clone + Send + 'static,
 {
+    spawn_open_bi_task(conn, cm, make_budget.clone(), max_streams_bidi, open_bi_rx);
+    spawn_open_uni_task(conn, cm, make_budget.clone(), max_streams_uni, open_uni_rx);
+    spawn_accept_bi_task(
+        conn,
+        cm,
+        make_budget.clone(),
+        max_streams_bidi,
+        accept_bi_rx,
+    );
+    spawn_accept_uni_task(conn, cm, make_budget, max_streams_uni, accept_uni_rx);
+}
+
+fn spawn_open_bi_task<F>(
+    conn: &wtransport::Connection,
+    cm: &Arc<ClientMetrics>,
+    make_budget: F,
+    max_streams_bidi: u64,
+    mut open_bi_rx: mpsc::Receiver<OpenBiReq>,
+) where
+    F: Fn() -> StreamBudget + Send + 'static,
+{
     let conn_bi = conn.clone();
     let cm_bi = Arc::clone(cm);
-    let make_budget_bi = make_budget.clone();
     crate::panic_guard::spawn_quic_task_scoped(
         crate::panic_guard::PanicScope::Conn(conn.clone()),
         async move {
@@ -44,7 +64,7 @@ pub(super) fn spawn_client_stream_tasks<F>(
                             recv,
                             send,
                             slot,
-                            make_budget_bi(),
+                            make_budget(),
                             crate::client_stream::BridgeRuntime::Client,
                         )
                         .pending_delivery()),
@@ -58,10 +78,19 @@ pub(super) fn spawn_client_stream_tasks<F>(
             }
         },
     );
+}
 
+fn spawn_open_uni_task<F>(
+    conn: &wtransport::Connection,
+    cm: &Arc<ClientMetrics>,
+    make_budget: F,
+    max_streams_uni: u64,
+    mut open_uni_rx: mpsc::Receiver<OpenUniReq>,
+) where
+    F: Fn() -> StreamBudget + Send + 'static,
+{
     let conn_uni = conn.clone();
     let cm_uni = Arc::clone(cm);
-    let make_budget_uni = make_budget.clone();
     crate::panic_guard::spawn_quic_task_scoped(
         crate::panic_guard::PanicScope::Conn(conn.clone()),
         async move {
@@ -78,7 +107,7 @@ pub(super) fn spawn_client_stream_tasks<F>(
                     Ok(opening) => match opening.await {
                         Ok(send) => {
                             let slot_watch = guard.abandoned_watch();
-                            let budget = make_budget_uni();
+                            let budget = make_budget();
                             let (write_tx, write_err_slot) = spawn_uni_send_bridge_on(
                                 &CLIENT_RUNTIME,
                                 send,
@@ -102,10 +131,19 @@ pub(super) fn spawn_client_stream_tasks<F>(
             }
         },
     );
+}
 
+fn spawn_accept_bi_task<F>(
+    conn: &wtransport::Connection,
+    cm: &Arc<ClientMetrics>,
+    make_budget: F,
+    max_streams_bidi: u64,
+    mut accept_bi_rx: mpsc::Receiver<AcceptBiReq>,
+) where
+    F: Fn() -> StreamBudget + Send + 'static,
+{
     let conn_accept_bi = conn.clone();
     let cm_accept_bi = Arc::clone(cm);
-    let make_budget_accept_bi = make_budget.clone();
     crate::panic_guard::spawn_quic_task_scoped(
         crate::panic_guard::PanicScope::Conn(conn.clone()),
         async move {
@@ -126,7 +164,7 @@ pub(super) fn spawn_client_stream_tasks<F>(
                             recv,
                             send,
                             guard,
-                            make_budget_accept_bi(),
+                            make_budget(),
                             crate::client_stream::BridgeRuntime::Client,
                         )
                         .pending_delivery())
@@ -139,7 +177,17 @@ pub(super) fn spawn_client_stream_tasks<F>(
             }
         },
     );
+}
 
+fn spawn_accept_uni_task<F>(
+    conn: &wtransport::Connection,
+    cm: &Arc<ClientMetrics>,
+    make_budget: F,
+    max_streams_uni: u64,
+    mut accept_uni_rx: mpsc::Receiver<AcceptUniReq>,
+) where
+    F: Fn() -> StreamBudget + Send + 'static,
+{
     let conn_accept_uni = conn.clone();
     let cm_accept_uni = Arc::clone(cm);
     crate::panic_guard::spawn_quic_task_scoped(
