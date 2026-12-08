@@ -1115,6 +1115,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native server refuses a session over `maxSessions` by closing the
+  connection with 3992 / `E_LIMIT_EXCEEDED` when its CONNECT arrives, as the
+  wasm server does, instead of answering it with `200` first. With concurrent
+  connects a refused client's `ready` could resolve before the close landed,
+  so `connect()` did not always reject with `E_LIMIT_EXCEEDED` (seen as a
+  rare "connected twice" in `cross-engine.test.ts`). Admission itself was
+  never wrong: the server never held two sessions under `maxSessions: 1`.
+
 - `InMemoryRelay` (`/wasm`) delivers each packet as a macrotask, as a real
   socket does, instead of a microtask. Two endpoints that kept answering each
   other starved every timer, so a timer-bounded wait could never fire and a

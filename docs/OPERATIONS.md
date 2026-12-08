@@ -206,9 +206,11 @@ At `maxHandshakesInFlight`, the server answers a new dial with QUIC
 At `maxSessions`, the server completes the handshake and then closes the
 session with code 3992 / reason `E_LIMIT_EXCEEDED`; `connect()` rejects with
 `E_LIMIT_EXCEEDED`. Both engines do this, and either client reports both
-refusals as `E_LIMIT_EXCEEDED` against either server. The native server sends
-the CONNECT `200` before it closes; the wasm server closes when the CONNECT
-arrives, without answering it. Until 1.0.0 the wasm server refused an
+refusals as `E_LIMIT_EXCEEDED` against either server. Both servers close when
+the CONNECT arrives, without answering it, so no client ever sees a refused
+session as established (until 1.0.0 the native server sent the CONNECT `200`
+first, and a client's `ready` could resolve before the 3992 close landed:
+about 6 rounds in 1000 with 6 concurrent connects). Until 1.0.0 the wasm server refused an
 over-cap connection at the QUIC level instead, and its clients saw
 `E_SESSION_CLOSED`. The cost of the native shape: a peer over `maxSessions`
 now completes a TLS handshake and holds one `maxHandshakesInFlight` slot (no

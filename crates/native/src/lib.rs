@@ -1366,44 +1366,13 @@ pub(crate) fn spawn_wtransport_server(
                                     metrics.sessions_active.fetch_sub(1, Ordering::SeqCst);
                                     metrics.limit_exceeded_count.fetch_add(1, Ordering::Relaxed);
                                     emit_log(&ltx, !debug_logs, "warn", format_args!("limit exceeded: maxSessions"), None, Some(&peer_ip), Some(peer_port));
-                                    let reject_result = handshake.bound(session_request.accept()).await;
+                                    // Refuse at the CONNECT, before any 200: a client must never
+                                    // see its session established and then closed with 3992.
+                                    session_request.close(
+                                        VarInt::from_u32(LIMIT_EXCEEDED_CLOSE_CODE),
+                                        b"E_LIMIT_EXCEEDED",
+                                    );
                                     rate_limit::release_per_ip_session(owner_server_id, peer_ip_addr);
-                                    match reject_result {
-                                        Ok(Ok(connection)) => {
-                                            connection.close(
-                                                VarInt::from_u32(LIMIT_EXCEEDED_CLOSE_CODE),
-                                                b"E_LIMIT_EXCEEDED",
-                                            );
-                                        }
-                                        Ok(Err(e)) => {
-                                            emit_log(
-                                                &ltx,
-                                                !debug_logs,
-                                                "debug",
-                                                format_args!(
-                                                    "maxSessions reject accept failed authority={:?} error={}",
-                                                    authority, e
-                                                ),
-                                                None,
-                                                Some(&peer_ip),
-                                                Some(peer_port),
-                                            );
-                                        }
-                                        Err(crate::server::HandshakeTimedOut) => {
-                                            emit_log(
-                                                &ltx,
-                                                !debug_logs,
-                                                "warn",
-                                                format_args!(
-                                                    "maxSessions reject handshake timed out authority={:?}",
-                                                    authority
-                                                ),
-                                                None,
-                                                Some(&peer_ip),
-                                                Some(peer_port),
-                                            );
-                                        }
-                                    }
                                     return;
                                 }
                                 let accept_result = match handshake.bound(session_request.accept()).await {
