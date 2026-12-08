@@ -1612,6 +1612,12 @@ async function rootPair(
 				throw new Error(`${engine}: no server session`);
 			await sleep(5);
 		}
+		// A wasm end grants its stream credit by capsule once its session is up
+		// and holds a capsule-speaking peer to it, so a wasm server opening past
+		// the client's cap in that first round trip has its session closed
+		// with WT_FLOW_CONTROL_ERROR (docs/PARITY_MATRIX.md, "WebTransport
+		// stream credit"). Let the capsule land first.
+		await sleep(50);
 	} catch (error) {
 		await close();
 		throw error;

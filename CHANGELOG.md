@@ -1115,6 +1115,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `InMemoryRelay` (`/wasm`) delivers each packet as a macrotask, as a real
+  socket does, instead of a microtask. Two endpoints that kept answering each
+  other starved every timer, so a timer-bounded wait could never fire and a
+  test hung instead of failing (seen in `wasm-limits.test.ts` with sub-16 KiB
+  QUIC windows, which the engine itself handles: that file passes with them
+  over the new relay).
+
 - A `/wasm` client with `enable0Rtt` and `shareProcess0RttTicketStore` and no
   certificate pin applies its own limits to QUIC: `idleTimeoutMs`, the stream
   limits and flow-control windows derived from `maxStreamsPerSession*` and the

@@ -1309,7 +1309,8 @@ list is frozen, and what this spec, the README's wasm section and
 `docs/WASM_PROTOCOL_SCOPE.md` document for those names changes only in a major
 release. The engine internals it also exports are experimental (see
 "Experimental surfaces"); `normalizeWasmEndpointOptions` and `InMemoryRelay`
-are documented APIs and stay stable. Separately, `docs/release-status.json`
+are documented APIs and stay stable. `InMemoryRelay` delivers each packet as a
+macrotask, like a socket, so endpoints exchanging packets never starve timers. Separately, `docs/release-status.json`
 labels `/wasm` `candidate` until its release claims pass: that records missing
 release evidence, not permission to break documented names.
 

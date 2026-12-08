@@ -24,6 +24,20 @@ export interface UdpTransport {
 	close?(): void;
 }
 
+/**
+ * Deliver a packet as a macrotask, as a real socket does. Microtask delivery
+ * let two endpoints that keep answering each other starve every timer, so a
+ * timer-bounded wait could never fire.
+ */
+const deliverLater: (fn: () => void) => void =
+	typeof setImmediate === "function"
+		? (fn) => {
+				setImmediate(fn);
+			}
+		: (fn) => {
+				setTimeout(fn, 0);
+			};
+
 function addrKey(a: UdpAddr): string {
 	return `${a.address}:${a.port}`;
 }
@@ -31,8 +45,8 @@ function addrKey(a: UdpAddr): string {
 /**
  * An in-memory UDP switch: endpoints register at an "ip:port" address and sends
  * are routed to the destination endpoint's onPacket, tagged with the sender's
- * address. Delivery stays async (queueMicrotask) and copies the buffer, matching
- * real socket semantics.
+ * address. Delivery is a macrotask and copies the buffer, matching real socket
+ * semantics.
  */
 export class InMemoryRelay {
 	private endpoints = new Map<
@@ -48,7 +62,7 @@ export class InMemoryRelay {
 				const cb = this.endpoints.get(addrKey(dest));
 				if (cb) {
 					const copy = data.slice();
-					queueMicrotask(() => cb(copy, { ...addr }));
+					deliverLater(() => cb(copy, { ...addr }));
 				}
 			},
 			onPacket: (cb) => {
@@ -74,7 +88,7 @@ export class InMemoryRelay {
 			send: (data) => {
 				if (bCb) {
 					const copy = data.slice();
-					queueMicrotask(() => bCb?.(copy, { ...aSource }));
+					deliverLater(() => bCb?.(copy, { ...aSource }));
 				}
 			},
 			onPacket: (cb) => {
@@ -85,7 +99,7 @@ export class InMemoryRelay {
 			send: (data) => {
 				if (aCb) {
 					const copy = data.slice();
-					queueMicrotask(() => aCb?.(copy, { ...bSource }));
+					deliverLater(() => aCb?.(copy, { ...bSource }));
 				}
 			},
 			onPacket: (cb) => {
