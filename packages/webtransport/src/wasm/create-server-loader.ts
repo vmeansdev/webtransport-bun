@@ -1,26 +1,10 @@
 // Plug-and-play wasm server for Chromium Isolated Web Apps + Direct Sockets.
 // Distinct from the root native `createServer` (sync, napi addon).
 
-import {
-	serveOverUdp,
-	type WasmEndpointOptions,
-	type WasmSession,
-	type WasmTransportManager,
-} from "../backend.js";
+import type { WasmEndpointOptions, WasmTransportManager } from "../backend.js";
 import type { WasmModule } from "../backend-wasm.js";
-import { DirectSocketsUdpTransport } from "../direct-sockets.js";
-import {
-	E_INVALID_ARGUMENT,
-	E_TLS,
-	E_UNSUPPORTED_ARGUMENT,
-	type ErrorCode,
-	WebTransportError,
-} from "../errors.js";
 import type { UdpTransport } from "../wasm-relay.js";
-import {
-	toWasmServerSession,
-	type WasmServerSession,
-} from "../wasm-server-session.js";
+import type { WasmServerSession } from "../wasm-server-session.js";
 
 /** One SNI mapping: a server name and the PEM pair to serve for it. */
 export type WasmSniEntry = {
@@ -181,7 +165,7 @@ let loadWebWasm = makeWebWasmLoader();
 
 function makeWebWasmLoader(): () => Promise<WasmModule> {
 	return memoizeSuccessfulLoad(async () => {
-		const spec = "../wasm-dist/web/webtransport_wasm.js";
+		const spec = "../../wasm-dist/web/webtransport_wasm.js";
 		try {
 			const mod = (await import(spec)) as {
 				default?: (input?: unknown) => Promise<unknown>;

@@ -1,17 +1,14 @@
 import { toUint8Array } from "../buffer-source.js";
-import { createMonotonicDeadline } from "../deadline.js";
 import {
-	E_BACKPRESSURE_TIMEOUT,
 	E_LIMIT_EXCEEDED,
 	E_SESSION_CLOSED,
 	WebTransportError,
 } from "../errors.js";
 import type { WtCloseInfo } from "../shared.js";
 import type { WasmTransportManager } from "./manager.js";
-import {
-	PENDING_SESSION_ID,
-	type RetainedPayload,
-	type WasmPayloadReservation,
+import type {
+	RetainedPayload,
+	WasmPayloadReservation,
 } from "./reservations.js";
 import type { WasmSession } from "./session.js";
 import type { WasmStream } from "./stream.js";

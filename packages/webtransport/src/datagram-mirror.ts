@@ -70,6 +70,7 @@ export type DatagramMirrorResult = {
 	readonly failures: readonly DatagramMirrorFailure[];
 };
 
+/** @internal */
 export const NO_FAILURES: readonly DatagramMirrorFailure[] = Object.freeze([]);
 
 /**

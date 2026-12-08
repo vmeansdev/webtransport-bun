@@ -1,18 +1,10 @@
 import type { TicketStoreHost, WasmModule } from "../backend-wasm.js";
 import {
-	E_HANDSHAKE_TIMEOUT,
-	E_INTERNAL,
 	E_INVALID_ARGUMENT,
-	E_SESSION_CLOSED,
-	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "../errors.js";
 import type { ErrorCode, WasmRateLimitOptions } from "../types.js";
-import {
-	createW3CMappedError,
-	withW3CBrowserName,
-} from "../w3c-client-options.js";
 import {
 	wasmCaFingerprint,
 	wasmPoolKey,

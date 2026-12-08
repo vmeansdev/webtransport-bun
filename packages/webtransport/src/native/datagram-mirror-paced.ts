@@ -5,7 +5,6 @@ import {
 	NO_FAILURES,
 } from "../datagram-mirror.js";
 import { E_INTERNAL, WebTransportError } from "../errors.js";
-import type { ErrorCode } from "../types.js";
 
 /** What native returns from the paced call: refusals only, as parallel arrays. */
 export type NativeDatagramMirrorAdmission = {

@@ -27,17 +27,11 @@
  * `next()` resolution.
  */
 
-import {
-	type ByteController,
-	closeByteStream,
-	createNativeByteReadable,
-	type NativeReadableOwner,
-	settleReleased,
+import type {
+	ByteController,
+	NativeReadableOwner,
 } from "../native-readable.js";
-import {
-	type StreamBatchDiagnostics,
-	streamBatchConfig,
-} from "../stream-chunk-batch.js";
+import type { StreamBatchDiagnostics } from "../stream-chunk-batch.js";
 
 const READ_GROUP_ENV = "WEBTRANSPORT_STREAM_READ_GROUP";
 

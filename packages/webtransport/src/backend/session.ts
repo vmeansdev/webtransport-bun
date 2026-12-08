@@ -1,4 +1,4 @@
-import { E_INTERNAL, E_SESSION_CLOSED, WebTransportError } from "../errors.js";
+import { E_SESSION_CLOSED } from "../errors.js";
 import type { WtCloseInfo } from "../shared.js";
 import type { SessionMetricsSnapshot } from "../types.js";
 import { wasmOperationError } from "./options-defaults.js";

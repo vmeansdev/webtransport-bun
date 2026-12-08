@@ -8,20 +8,8 @@
  * to avoid name collisions with Node stream methods.
  */
 
-import type {
-	DuplexOptions,
-	ReadableOptions,
-	WritableOptions,
-} from "node:stream";
-import { Duplex, Readable, Writable } from "node:stream";
 import { peerStreamErrorCode, WebTransportError } from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
-import {
-	openReadSinkOnNativeHandle,
-	type StreamSinkHandle,
-	type StreamSinkOptions,
-} from "../sink.js";
-import { readStreamChunk } from "../stream-chunk-batch.js";
 import type { ErrorCode } from "../types.js";
 
 /**

@@ -12,14 +12,9 @@ import {
 	E_STOP_SENDING,
 	E_STREAM_RESET,
 	E_TLS,
-	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "../errors.js";
-import type {
-	ErrorCode,
-	WasmNormalizedRateLimits,
-	WasmRateLimitOptions,
-} from "../types.js";
+import type { ErrorCode, WasmRateLimitOptions } from "../types.js";
 
 export type WasmLimitsOptions = {
 	maxSessions?: number;

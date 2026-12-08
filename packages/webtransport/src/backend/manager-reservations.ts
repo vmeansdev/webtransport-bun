@@ -1,11 +1,6 @@
 import type { WasmEndpoint } from "../backend-wasm.js";
-import { E_LIMIT_EXCEEDED, type WebTransportError } from "../errors.js";
-import { logIfLimitOrRateLimited } from "./manager-ops.js";
 import type { WasmNormalizedEndpointOptions } from "./options-defaults.js";
-import {
-	parseCounterSnapshot,
-	type WasmPayloadReservation,
-} from "./reservations.js";
+import type { WasmPayloadReservation } from "./reservations.js";
 
 export interface ReservationOwner {
 	_releaseHostReservation(reservation: ManagerHostReservation): boolean;

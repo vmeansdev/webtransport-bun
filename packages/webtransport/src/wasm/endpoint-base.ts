@@ -45,12 +45,6 @@ export class WasmEndpointBase {
 		});
 	}
 
-	/**
-	 * Create a new endpoint (allocates the wasm-side endpoint).
-	 *
-	 * SECURITY: a CLIENT endpoint created this way accepts ANY server
-	 * certificate — use {@link createPinnedClient} for production clients.
-	 */
 	releaseHostReservation(token: number): boolean {
 		if (this.closed || token <= 0) return false;
 		const released = this.wasm.wt_release_host_reservation(this.eid, token);

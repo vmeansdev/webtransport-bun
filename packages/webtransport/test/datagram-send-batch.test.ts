@@ -17,13 +17,13 @@ import {
 	DATAGRAM_BATCH_MAX,
 	sendDatagramBatchChunked,
 } from "../src/datagram-batch.js";
+import type { ClientSession, ServerSession } from "../src/index.js";
 import {
+	createServer,
 	E_QUEUE_FULL,
 	E_SESSION_CLOSED,
-	createServer,
 	WebTransportError,
 } from "../src/index.js";
-import type { ClientSession, ServerSession } from "../src/index.js";
 import { nextWithTimeout } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
 

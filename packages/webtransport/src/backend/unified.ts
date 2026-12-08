@@ -1,25 +1,13 @@
 import type { TicketStoreHost, WasmModule } from "../backend-wasm.js";
-import {
-	E_INVALID_ARGUMENT,
-	E_SESSION_CLOSED,
-	WebTransportError,
-} from "../errors.js";
 import type { WebTransportLike } from "../shared.js";
 import type { WasmRateLimitOptions } from "../types.js";
-import {
-	createW3CMappedError,
-	validateW3CClientOptions,
-	withW3CBrowserName,
-} from "../w3c-client-options.js";
+import { validateW3CClientOptions } from "../w3c-client-options.js";
 import type { UdpTransport } from "../wasm-relay.js";
 import { WasmWebTransport } from "../wasm-webtransport.js";
 import { wasmToWebTransportLike } from "../webtransport-like-wasm.js";
 import { connectWasm, type WasmConnectOptions } from "./connect.js";
 import type { WasmTransportManager } from "./manager.js";
-import type {
-	WasmEndpointOptions,
-	WasmLimitsOptions,
-} from "./options-defaults.js";
+import type { WasmLimitsOptions } from "./options-defaults.js";
 
 export function isWasmRuntime(): boolean {
 	return (

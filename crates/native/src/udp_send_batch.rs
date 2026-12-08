@@ -238,11 +238,15 @@ use backpressure::{Backpressure, RingPoller};
 use driver::StoredError;
 #[cfg(any(target_os = "linux", test))]
 use driver::{drive_send_batch, SendBatchOutcome};
+#[cfg(target_os = "linux")]
+use flusher::send_one_fallback;
 #[cfg(not(target_os = "linux"))]
 use flusher::try_send_priority;
-#[cfg(test)]
-use flusher::{classify_priority_send, drive_fallback, run_flusher, PrioritySend};
+#[cfg(any(target_os = "linux", test))]
+use flusher::{classify_priority_send, PrioritySend};
 use flusher::{dispatch_priority_or_ring, flusher_loop, RingEnqueue};
+#[cfg(test)]
+use flusher::{drive_fallback, run_flusher};
 #[cfg(target_os = "linux")]
 use linux::{flush, try_send_priority, wait_writable};
 pub(crate) use socket::BatchedUdpSocket;

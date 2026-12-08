@@ -8,7 +8,7 @@ import {
 	type ErrorCode,
 	WebTransportError,
 } from "../errors.js";
-import type { UdpAddr, UdpTransport } from "../wasm-relay.js";
+import type { UdpAddr } from "../wasm-relay.js";
 
 /**
  * How a wasm client decides to trust the server: pin by SHA-256(DER), or

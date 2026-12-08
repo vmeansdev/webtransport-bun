@@ -1,33 +1,20 @@
 import type {
 	TicketStoreHost,
 	WasmEndpoint,
-	WasmEndpointConstructorOptions,
-	WasmModule,
 	WasmSessionEvents,
 } from "../backend-wasm.js";
-import {
-	E_HANDSHAKE_TIMEOUT,
-	E_LIMIT_EXCEEDED,
-	E_QUEUE_FULL,
-	E_RATE_LIMITED,
-	E_SESSION_CLOSED,
-	E_STREAM_RESET,
-	type WebTransportError,
-} from "../errors.js";
+import { E_SESSION_CLOSED, type WebTransportError } from "../errors.js";
 import type { UdpTransport } from "../wasm-relay.js";
 import type { WasmTransportManager } from "./manager.js";
 import { buildManagerSessionEvents } from "./manager-events.js";
 import {
 	computeEffectiveMaxDatagramSize,
-	makeManagedEndpoint,
 	mapDatagramSendError,
 	mapStreamWriteError,
 	openAdditionalWasmSession,
 } from "./manager-ops.js";
 import { ManagerReservationBook } from "./manager-reservations.js";
-import { normalizeWasmEndpointOptions } from "./options.js";
 import {
-	type WasmEndpointOptions,
 	type WasmNormalizedEndpointOptions,
 	wasmOperationError,
 } from "./options-defaults.js";
@@ -53,7 +40,7 @@ export abstract class WasmTransportManagerBase {
 	protected readonly closeListeners = new Set<() => void>();
 	/** @internal */ readonly liveClientConns = new Set<number>();
 	/** @internal */ releaseWhenIdle = false;
-	protected readonly reservations: ManagerReservationBook;
+	/** @internal */ protected readonly reservations: ManagerReservationBook;
 	protected datagramsIn = 0;
 	protected datagramsOut = 0;
 	protected datagramsDropped = 0;
@@ -137,6 +124,7 @@ export abstract class WasmTransportManagerBase {
 	abstract emitLog(type: string, fields?: Record<string, unknown>): void;
 	abstract close(): Promise<void>;
 
+	/** @internal */
 	_datagramSendError(conn: number, sessionId: bigint): WebTransportError {
 		return mapDatagramSendError(
 			this.endpoint,
@@ -147,6 +135,7 @@ export abstract class WasmTransportManagerBase {
 		);
 	}
 
+	/** @internal */
 	_effectiveMaxDatagramSize(
 		conn: number,
 		sessionId: bigint,
@@ -160,6 +149,7 @@ export abstract class WasmTransportManagerBase {
 		);
 	}
 
+	/** @internal */
 	_streamWriteError(conn: number, sessionId?: bigint): WebTransportError {
 		return mapStreamWriteError(
 			this.endpoint,
@@ -197,6 +187,7 @@ export abstract class WasmTransportManagerBase {
 		});
 	}
 
+	/** @internal */
 	openStream(session: WasmSession, bidi: boolean): WasmStream {
 		const handle = this.endpoint.openStream(
 			session.conn,

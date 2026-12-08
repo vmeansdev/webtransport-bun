@@ -1,12 +1,6 @@
 import type { WasmPayloadReservation, WasmStream } from "../backend.js";
 import { toUint8Array } from "../buffer-source.js";
-import {
-	E_INVALID_ARGUMENT,
-	E_SESSION_CLOSED,
-	E_STREAM_RESET,
-	extractStreamErrorCode,
-	WebTransportError,
-} from "../errors.js";
+import { E_STREAM_RESET, extractStreamErrorCode } from "../errors.js";
 import type { SendPolicy, SendScheduler } from "../send-scheduler.js";
 import {
 	type StreamSinkHandle,

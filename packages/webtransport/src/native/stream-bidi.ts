@@ -1,6 +1,5 @@
 import { Duplex, type DuplexOptions } from "node:stream";
 import type { NativeReadableOwner } from "../native-readable.js";
-import { createIncomingReadable } from "../read-group.js";
 import {
 	openReadSinkOnNativeHandle,
 	type StreamSinkHandle,
@@ -9,7 +8,6 @@ import {
 import { readStreamChunk } from "../stream-chunk-batch.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
-	type DirectReadable,
 	type DirectReadMapping,
 	finishNativeSendHandle,
 	normalizeError,

@@ -1,10 +1,4 @@
-import { createMonotonicDeadline } from "../deadline.js";
-import {
-	E_BACKPRESSURE_TIMEOUT,
-	E_HANDSHAKE_TIMEOUT,
-	E_SESSION_CLOSED,
-	WebTransportError,
-} from "../errors.js";
+import { E_HANDSHAKE_TIMEOUT } from "../errors.js";
 import {
 	createW3CMappedError,
 	withW3CBrowserName,

@@ -1,600 +1,600 @@
 {
-  "schemaVersion": 1,
-  "claims": [
-    {
-      "id": "native-local-gates",
-      "surface": "native",
-      "gaRequired": true,
-      "proof": {
-        "kind": "command-records",
-        "commandPatterns": [
-          "cargo test",
-          "bun test"
-        ],
-        "files": [
-          {
-            "match": "commands/*.json",
-            "schema": "command-record"
-          },
-          {
-            "match": "summary.json",
-            "schema": "command-summary"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/test.yml",
-          "workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
-          "jobs": [
-            "test"
-          ],
-          "artifact": "release-evidence-native-gates-ubuntu-24.04"
-        }
-      ]
-    },
-    {
-      "id": "wasm-local-gates",
-      "surface": "wasm",
-      "gaRequired": true,
-      "proof": {
-        "kind": "command-records",
-        "commandPatterns": [
-          "test:wasm"
-        ],
-        "files": [
-          {
-            "match": "commands/*.json",
-            "schema": "command-record"
-          },
-          {
-            "match": "summary.json",
-            "schema": "command-summary"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/test.yml",
-          "workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
-          "jobs": [
-            "wasm"
-          ],
-          "artifact": "release-evidence-wasm-gates"
-        }
-      ]
-    },
-    {
-      "id": "cross-platform-matrix",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "command-records",
-        "minRecords": 3,
-        "platforms": [
-          "linux",
-          "darwin",
-          "win32"
-        ],
-        "files": [
-          {
-            "match": "commands/*.json",
-            "schema": "command-record"
-          },
-          {
-            "match": "summary.json",
-            "schema": "command-summary"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/test.yml",
-          "workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
-          "jobs": [
-            "release-evidence"
-          ],
-          "artifact": "release-evidence-cross-platform"
-        }
-      ]
-    },
-    {
-      "id": "runtime-consumers",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "command-records",
-        "commandPatterns": [
-          "test-package-artifact"
-        ],
-        "files": [
-          {
-            "match": "commands/*.json",
-            "schema": "command-record"
-          },
-          {
-            "match": "summary.json",
-            "schema": "command-summary"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/test.yml",
-          "workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
-          "jobs": [
-            "release-evidence"
-          ],
-          "artifact": "release-evidence-runtime-consumers"
-        }
-      ]
-    },
-    {
-      "id": "chromium-native-interop",
-      "surface": "native",
-      "gaRequired": true,
-      "proof": {
-        "kind": "playwright-report",
-        "minExpected": 1,
-        "files": [
-          {
-            "match": "*.json",
-            "schema": "playwright-report"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/release.yml",
-          "workflowSha256": "7255b99c4ef57965b5f925965c54828a999763b44e7918ed58c2696a576126a6",
-          "jobs": [
-            "interop"
-          ],
-          "artifact": "interop-evidence"
-        }
-      ]
-    },
-    {
-      "id": "chromium-wasm-interop",
-      "surface": "wasm",
-      "gaRequired": true,
-      "proof": {
-        "kind": "playwright-report",
-        "minExpected": 1,
-        "files": [
-          {
-            "match": "*.json",
-            "schema": "playwright-report"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/test.yml",
-          "workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
-          "jobs": [
-            "wasm"
-          ],
-          "artifact": "release-evidence-wasm-interop"
-        }
-      ]
-    },
-    {
-      "id": "iwa-direct-sockets",
-      "surface": "wasm",
-      "gaRequired": true,
-      "proof": {
-        "kind": "iwa-proof",
-        "files": [
-          {
-            "match": "evidence*.json",
-            "schema": "iwa-evidence"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/iwa.yml",
-          "workflowSha256": "0204552806ff435428007c293a739bf24d0a807bb56c7f36fd8b69da634510b0",
-          "jobs": [
-            "iwa-interop"
-          ],
-          "artifact": "iwa-proof-*"
-        }
-      ]
-    },
-    {
-      "id": "fault-matrix",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "fault-matrix",
-        "profiles": [
-          "seeded-loss",
-          "seeded-duplication",
-          "seeded-reordering",
-          "fixed-delay",
-          "seeded-jitter",
-          "burst-loss",
-          "black-hole-recovery"
-        ],
-        "files": [
-          {
-            "match": "fault-matrix.json",
-            "schema": "fault-matrix-evidence"
-          },
-          {
-            "match": "fault-matrix-report.json",
-            "schema": "playwright-report"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/test.yml",
-          "workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
-          "jobs": [
-            "fault-matrix"
-          ],
-          "artifact": "release-evidence-fault-matrix"
-        }
-      ]
-    },
-    {
-      "id": "coverage-gates",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "llvm-cov-floors",
-        "files": [
-          {
-            "match": "native-coverage.json",
-            "schema": "llvm-cov-export"
-          },
-          {
-            "match": "wasm-coverage.json",
-            "schema": "llvm-cov-export"
-          },
-          {
-            "match": "lcov.info",
-            "schema": "lcov"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/coverage.yml",
-          "workflowSha256": "844959cdd99fe2c475050e0c5fb06cd67fb4f1ae785885a11a8a35ebb569d796",
-          "jobs": [
-            "coverage"
-          ],
-          "artifact": "coverage-artifacts"
-        },
-        {
-          "workflow": ".github/workflows/release.yml",
-          "workflowSha256": "7255b99c4ef57965b5f925965c54828a999763b44e7918ed58c2696a576126a6",
-          "jobs": [
-            "coverage"
-          ],
-          "artifact": "coverage-artifacts"
-        }
-      ]
-    },
-    {
-      "id": "fuzz-gates",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "fuzz-release-smoke",
-        "files": [
-          {
-            "match": "release-smoke.json",
-            "schema": "fuzz-release-smoke"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/release.yml",
-          "workflowSha256": "7255b99c4ef57965b5f925965c54828a999763b44e7918ed58c2696a576126a6",
-          "jobs": [
-            "fuzz"
-          ],
-          "artifact": "fuzz-evidence"
-        },
-        {
-          "workflow": ".github/workflows/fuzz.yml",
-          "workflowSha256": "ad106abf2e67e3ee6df74750dcd98b414dcf7468c9f0645eb1f30585f561366d",
-          "jobs": [
-            "fuzz"
-          ],
-          "artifact": "fuzz-evidence"
-        }
-      ]
-    },
-    {
-      "id": "scale-10k-multisource",
-      "surface": "release",
-      "gaRequired": false,
-      "proof": {
-        "kind": "distributed-scale",
-        "minSessions": 10000,
-        "files": [
-          {
-            "match": "distributed-scale-artifact.json",
-            "schema": "distributed-scale-artifact"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/release.yml",
-          "workflowSha256": "7255b99c4ef57965b5f925965c54828a999763b44e7918ed58c2696a576126a6",
-          "jobs": [
-            "distributed-scale"
-          ],
-          "artifact": "distributed-scale-evidence"
-        }
-      ]
-    },
-    {
-      "id": "package-artifact",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "npm-publish-identity",
-        "files": [
-          {
-            "match": "candidate-identity.json",
-            "schema": "npm-publish-identity"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/release.yml",
-          "workflowSha256": "7255b99c4ef57965b5f925965c54828a999763b44e7918ed58c2696a576126a6",
-          "jobs": [
-            "release"
-          ],
-          "artifact": "npm-publish-input-*"
-        }
-      ]
-    },
-    {
-      "id": "supply-chain-provenance",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "command-records",
-        "commandPatterns": [
-          "npm install --ignore-scripts --save-exact @webtransport-bun/webtransport@",
-          "npm audit signatures"
-        ],
-        "files": [
-          {
-            "match": "commands/*.json",
-            "schema": "command-record"
-          },
-          {
-            "match": "summary.json",
-            "schema": "command-summary"
-          }
-        ],
-        "minRecords": 2
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/supply-chain.yml",
-          "workflowSha256": "13992bc882849f22d59bb2b4b74f6417e80e37d8abb0eacdd5511367d83c48a3",
-          "jobs": [
-            "audit-signatures"
-          ],
-          "artifact": "release-evidence-supply-chain"
-        }
-      ]
-    },
-    {
-      "id": "soak-24h",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "soak-aggregate",
-        "hours": 24,
-        "files": [
-          {
-            "match": "soak-aggregate-*.json",
-            "schema": "soak-aggregate"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/soak-long.yml",
-          "workflowSha256": "b7be2dbcb843d9682c51afa119a2d4aa7e109d9078f88f569960e293947490b0",
-          "jobs": [
-            "soak"
-          ],
-          "artifact": "soak-aggregate-24h-*"
-        }
-      ]
-    },
-    {
-      "id": "soak-72h",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "soak-aggregate",
-        "hours": 72,
-        "files": [
-          {
-            "match": "soak-aggregate-*.json",
-            "schema": "soak-aggregate"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/soak-long.yml",
-          "workflowSha256": "b7be2dbcb843d9682c51afa119a2d4aa7e109d9078f88f569960e293947490b0",
-          "jobs": [
-            "soak"
-          ],
-          "artifact": "soak-aggregate-72h-*"
-        }
-      ]
-    },
-    {
-      "id": "auto-review-zero-p0-p4",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "review-record",
-        "files": [
-          {
-            "match": "*.json",
-            "schema": "review-record"
-          }
-        ]
-      }
-    },
-    {
-      "id": "final-no-change-confirmation",
-      "surface": "release",
-      "gaRequired": true,
-      "proof": {
-        "kind": "no-change-confirmation",
-        "files": [
-          {
-            "match": "*.json",
-            "schema": "no-change-confirmation"
-          }
-        ]
-      }
-    },
-    {
-      "id": "wasm-dynamic-qpack",
-      "surface": "wasm",
-      "gaRequired": true,
-      "proof": {
-        "kind": "command-records",
-        "commandPatterns": [
-          "qpack"
-        ],
-        "files": [
-          {
-            "match": "commands/*.json",
-            "schema": "command-record"
-          },
-          {
-            "match": "summary.json",
-            "schema": "command-summary"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/test.yml",
-          "workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
-          "jobs": [
-            "wasm"
-          ],
-          "artifact": "release-evidence-wasm-gates"
-        }
-      ]
-    },
-    {
-      "id": "wasm-multi-session",
-      "surface": "wasm",
-      "gaRequired": true,
-      "proof": {
-        "kind": "command-records",
-        "commandPatterns": [
-          "multi-session"
-        ],
-        "files": [
-          {
-            "match": "commands/*.json",
-            "schema": "command-record"
-          },
-          {
-            "match": "summary.json",
-            "schema": "command-summary"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/test.yml",
-          "workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
-          "jobs": [
-            "wasm"
-          ],
-          "artifact": "release-evidence-wasm-gates"
-        }
-      ]
-    },
-    {
-      "id": "wasm-0rtt",
-      "surface": "wasm",
-      "gaRequired": true,
-      "proof": {
-        "kind": "command-records",
-        "commandPatterns": [
-          "0rtt"
-        ],
-        "files": [
-          {
-            "match": "commands/*.json",
-            "schema": "command-record"
-          },
-          {
-            "match": "summary.json",
-            "schema": "command-summary"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/test.yml",
-          "workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
-          "jobs": [
-            "wasm"
-          ],
-          "artifact": "release-evidence-wasm-gates"
-        }
-      ]
-    },
-    {
-      "id": "wasm-facade-parity",
-      "surface": "wasm",
-      "gaRequired": true,
-      "proof": {
-        "kind": "command-records",
-        "commandPatterns": [
-          "facade"
-        ],
-        "files": [
-          {
-            "match": "commands/*.json",
-            "schema": "command-record"
-          },
-          {
-            "match": "summary.json",
-            "schema": "command-summary"
-          }
-        ]
-      },
-      "producers": [
-        {
-          "workflow": ".github/workflows/test.yml",
-          "workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
-          "jobs": [
-            "wasm"
-          ],
-          "artifact": "release-evidence-wasm-gates"
-        }
-      ]
-    }
-  ]
+	"schemaVersion": 1,
+	"claims": [
+		{
+			"id": "native-local-gates",
+			"surface": "native",
+			"gaRequired": true,
+			"proof": {
+				"kind": "command-records",
+				"commandPatterns": [
+					"cargo test",
+					"bun test"
+				],
+				"files": [
+					{
+						"match": "commands/*.json",
+						"schema": "command-record"
+					},
+					{
+						"match": "summary.json",
+						"schema": "command-summary"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/test.yml",
+					"workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
+					"jobs": [
+						"test"
+					],
+					"artifact": "release-evidence-native-gates-ubuntu-24.04"
+				}
+			]
+		},
+		{
+			"id": "wasm-local-gates",
+			"surface": "wasm",
+			"gaRequired": true,
+			"proof": {
+				"kind": "command-records",
+				"commandPatterns": [
+					"test:wasm"
+				],
+				"files": [
+					{
+						"match": "commands/*.json",
+						"schema": "command-record"
+					},
+					{
+						"match": "summary.json",
+						"schema": "command-summary"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/test.yml",
+					"workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
+					"jobs": [
+						"wasm"
+					],
+					"artifact": "release-evidence-wasm-gates"
+				}
+			]
+		},
+		{
+			"id": "cross-platform-matrix",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "command-records",
+				"minRecords": 3,
+				"platforms": [
+					"linux",
+					"darwin",
+					"win32"
+				],
+				"files": [
+					{
+						"match": "commands/*.json",
+						"schema": "command-record"
+					},
+					{
+						"match": "summary.json",
+						"schema": "command-summary"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/test.yml",
+					"workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
+					"jobs": [
+						"release-evidence"
+					],
+					"artifact": "release-evidence-cross-platform"
+				}
+			]
+		},
+		{
+			"id": "runtime-consumers",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "command-records",
+				"commandPatterns": [
+					"test-package-artifact"
+				],
+				"files": [
+					{
+						"match": "commands/*.json",
+						"schema": "command-record"
+					},
+					{
+						"match": "summary.json",
+						"schema": "command-summary"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/test.yml",
+					"workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
+					"jobs": [
+						"release-evidence"
+					],
+					"artifact": "release-evidence-runtime-consumers"
+				}
+			]
+		},
+		{
+			"id": "chromium-native-interop",
+			"surface": "native",
+			"gaRequired": true,
+			"proof": {
+				"kind": "playwright-report",
+				"minExpected": 1,
+				"files": [
+					{
+						"match": "*.json",
+						"schema": "playwright-report"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/release.yml",
+					"workflowSha256": "7255b99c4ef57965b5f925965c54828a999763b44e7918ed58c2696a576126a6",
+					"jobs": [
+						"interop"
+					],
+					"artifact": "interop-evidence"
+				}
+			]
+		},
+		{
+			"id": "chromium-wasm-interop",
+			"surface": "wasm",
+			"gaRequired": true,
+			"proof": {
+				"kind": "playwright-report",
+				"minExpected": 1,
+				"files": [
+					{
+						"match": "*.json",
+						"schema": "playwright-report"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/test.yml",
+					"workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
+					"jobs": [
+						"wasm"
+					],
+					"artifact": "release-evidence-wasm-interop"
+				}
+			]
+		},
+		{
+			"id": "iwa-direct-sockets",
+			"surface": "wasm",
+			"gaRequired": true,
+			"proof": {
+				"kind": "iwa-proof",
+				"files": [
+					{
+						"match": "evidence*.json",
+						"schema": "iwa-evidence"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/iwa.yml",
+					"workflowSha256": "0204552806ff435428007c293a739bf24d0a807bb56c7f36fd8b69da634510b0",
+					"jobs": [
+						"iwa-interop"
+					],
+					"artifact": "iwa-proof-*"
+				}
+			]
+		},
+		{
+			"id": "fault-matrix",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "fault-matrix",
+				"profiles": [
+					"seeded-loss",
+					"seeded-duplication",
+					"seeded-reordering",
+					"fixed-delay",
+					"seeded-jitter",
+					"burst-loss",
+					"black-hole-recovery"
+				],
+				"files": [
+					{
+						"match": "fault-matrix.json",
+						"schema": "fault-matrix-evidence"
+					},
+					{
+						"match": "fault-matrix-report.json",
+						"schema": "playwright-report"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/test.yml",
+					"workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
+					"jobs": [
+						"fault-matrix"
+					],
+					"artifact": "release-evidence-fault-matrix"
+				}
+			]
+		},
+		{
+			"id": "coverage-gates",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "llvm-cov-floors",
+				"files": [
+					{
+						"match": "native-coverage.json",
+						"schema": "llvm-cov-export"
+					},
+					{
+						"match": "wasm-coverage.json",
+						"schema": "llvm-cov-export"
+					},
+					{
+						"match": "lcov.info",
+						"schema": "lcov"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/coverage.yml",
+					"workflowSha256": "844959cdd99fe2c475050e0c5fb06cd67fb4f1ae785885a11a8a35ebb569d796",
+					"jobs": [
+						"coverage"
+					],
+					"artifact": "coverage-artifacts"
+				},
+				{
+					"workflow": ".github/workflows/release.yml",
+					"workflowSha256": "7255b99c4ef57965b5f925965c54828a999763b44e7918ed58c2696a576126a6",
+					"jobs": [
+						"coverage"
+					],
+					"artifact": "coverage-artifacts"
+				}
+			]
+		},
+		{
+			"id": "fuzz-gates",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "fuzz-release-smoke",
+				"files": [
+					{
+						"match": "release-smoke.json",
+						"schema": "fuzz-release-smoke"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/release.yml",
+					"workflowSha256": "7255b99c4ef57965b5f925965c54828a999763b44e7918ed58c2696a576126a6",
+					"jobs": [
+						"fuzz"
+					],
+					"artifact": "fuzz-evidence"
+				},
+				{
+					"workflow": ".github/workflows/fuzz.yml",
+					"workflowSha256": "ad106abf2e67e3ee6df74750dcd98b414dcf7468c9f0645eb1f30585f561366d",
+					"jobs": [
+						"fuzz"
+					],
+					"artifact": "fuzz-evidence"
+				}
+			]
+		},
+		{
+			"id": "scale-10k-multisource",
+			"surface": "release",
+			"gaRequired": false,
+			"proof": {
+				"kind": "distributed-scale",
+				"minSessions": 10000,
+				"files": [
+					{
+						"match": "distributed-scale-artifact.json",
+						"schema": "distributed-scale-artifact"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/release.yml",
+					"workflowSha256": "7255b99c4ef57965b5f925965c54828a999763b44e7918ed58c2696a576126a6",
+					"jobs": [
+						"distributed-scale"
+					],
+					"artifact": "distributed-scale-evidence"
+				}
+			]
+		},
+		{
+			"id": "package-artifact",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "npm-publish-identity",
+				"files": [
+					{
+						"match": "candidate-identity.json",
+						"schema": "npm-publish-identity"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/release.yml",
+					"workflowSha256": "7255b99c4ef57965b5f925965c54828a999763b44e7918ed58c2696a576126a6",
+					"jobs": [
+						"release"
+					],
+					"artifact": "npm-publish-input-*"
+				}
+			]
+		},
+		{
+			"id": "supply-chain-provenance",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "command-records",
+				"commandPatterns": [
+					"npm install --ignore-scripts --save-exact @webtransport-bun/webtransport@",
+					"npm audit signatures"
+				],
+				"files": [
+					{
+						"match": "commands/*.json",
+						"schema": "command-record"
+					},
+					{
+						"match": "summary.json",
+						"schema": "command-summary"
+					}
+				],
+				"minRecords": 2
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/supply-chain.yml",
+					"workflowSha256": "13992bc882849f22d59bb2b4b74f6417e80e37d8abb0eacdd5511367d83c48a3",
+					"jobs": [
+						"audit-signatures"
+					],
+					"artifact": "release-evidence-supply-chain"
+				}
+			]
+		},
+		{
+			"id": "soak-24h",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "soak-aggregate",
+				"hours": 24,
+				"files": [
+					{
+						"match": "soak-aggregate-*.json",
+						"schema": "soak-aggregate"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/soak-long.yml",
+					"workflowSha256": "b7be2dbcb843d9682c51afa119a2d4aa7e109d9078f88f569960e293947490b0",
+					"jobs": [
+						"soak"
+					],
+					"artifact": "soak-aggregate-24h-*"
+				}
+			]
+		},
+		{
+			"id": "soak-72h",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "soak-aggregate",
+				"hours": 72,
+				"files": [
+					{
+						"match": "soak-aggregate-*.json",
+						"schema": "soak-aggregate"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/soak-long.yml",
+					"workflowSha256": "b7be2dbcb843d9682c51afa119a2d4aa7e109d9078f88f569960e293947490b0",
+					"jobs": [
+						"soak"
+					],
+					"artifact": "soak-aggregate-72h-*"
+				}
+			]
+		},
+		{
+			"id": "auto-review-zero-p0-p4",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "review-record",
+				"files": [
+					{
+						"match": "*.json",
+						"schema": "review-record"
+					}
+				]
+			}
+		},
+		{
+			"id": "final-no-change-confirmation",
+			"surface": "release",
+			"gaRequired": true,
+			"proof": {
+				"kind": "no-change-confirmation",
+				"files": [
+					{
+						"match": "*.json",
+						"schema": "no-change-confirmation"
+					}
+				]
+			}
+		},
+		{
+			"id": "wasm-dynamic-qpack",
+			"surface": "wasm",
+			"gaRequired": true,
+			"proof": {
+				"kind": "command-records",
+				"commandPatterns": [
+					"qpack"
+				],
+				"files": [
+					{
+						"match": "commands/*.json",
+						"schema": "command-record"
+					},
+					{
+						"match": "summary.json",
+						"schema": "command-summary"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/test.yml",
+					"workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
+					"jobs": [
+						"wasm"
+					],
+					"artifact": "release-evidence-wasm-gates"
+				}
+			]
+		},
+		{
+			"id": "wasm-multi-session",
+			"surface": "wasm",
+			"gaRequired": true,
+			"proof": {
+				"kind": "command-records",
+				"commandPatterns": [
+					"multi-session"
+				],
+				"files": [
+					{
+						"match": "commands/*.json",
+						"schema": "command-record"
+					},
+					{
+						"match": "summary.json",
+						"schema": "command-summary"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/test.yml",
+					"workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
+					"jobs": [
+						"wasm"
+					],
+					"artifact": "release-evidence-wasm-gates"
+				}
+			]
+		},
+		{
+			"id": "wasm-0rtt",
+			"surface": "wasm",
+			"gaRequired": true,
+			"proof": {
+				"kind": "command-records",
+				"commandPatterns": [
+					"0rtt"
+				],
+				"files": [
+					{
+						"match": "commands/*.json",
+						"schema": "command-record"
+					},
+					{
+						"match": "summary.json",
+						"schema": "command-summary"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/test.yml",
+					"workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
+					"jobs": [
+						"wasm"
+					],
+					"artifact": "release-evidence-wasm-gates"
+				}
+			]
+		},
+		{
+			"id": "wasm-facade-parity",
+			"surface": "wasm",
+			"gaRequired": true,
+			"proof": {
+				"kind": "command-records",
+				"commandPatterns": [
+					"facade"
+				],
+				"files": [
+					{
+						"match": "commands/*.json",
+						"schema": "command-record"
+					},
+					{
+						"match": "summary.json",
+						"schema": "command-summary"
+					}
+				]
+			},
+			"producers": [
+				{
+					"workflow": ".github/workflows/test.yml",
+					"workflowSha256": "f677f218dc74d4b25f077423f9b51d2f4713fbd7ce989d008cca578cd0f1bae3",
+					"jobs": [
+						"wasm"
+					],
+					"artifact": "release-evidence-wasm-gates"
+				}
+			]
+		}
+	]
 }

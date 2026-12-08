@@ -1,10 +1,5 @@
 import { type WasmModule, wasmTlsRefusalCode } from "../backend-wasm.js";
-import {
-	E_INVALID_ARGUMENT,
-	E_TLS,
-	E_UNSUPPORTED_ARGUMENT,
-	WebTransportError,
-} from "../errors.js";
+import { E_UNSUPPORTED_ARGUMENT, WebTransportError } from "../errors.js";
 import type { ErrorCode } from "../types.js";
 import type { UdpTransport } from "../wasm-relay.js";
 import { WasmTransportManager } from "./manager.js";

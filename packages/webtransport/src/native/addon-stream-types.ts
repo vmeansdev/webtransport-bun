@@ -12,8 +12,8 @@ export type NativeBidiStreamHandle = {
 	/** Cross-stream delivery feeder (read-group.ts); optional like readBatch. */
 	feedReadGroup?: GroupFeedableHandle["feedReadGroup"];
 	write(chunk: Buffer | Uint8Array): Promise<string | null>;
-	finish(): Promise<string | null> | void;
-	finishWait?: () => Promise<string | null> | void;
+	finish(): Promise<string | null> | undefined;
+	finishWait?: () => Promise<string | null> | undefined;
 	reset?: (code?: number) => void;
 	stopSending?: (code?: number) => void;
 	dispose?: () => void;
@@ -22,8 +22,8 @@ export type NativeBidiStreamHandle = {
 export type NativeSendStreamHandle = {
 	readonly id: number;
 	write(chunk: Buffer | Uint8Array): Promise<string | null>;
-	finish?: () => Promise<string | null> | void;
-	finishWait?: () => Promise<string | null> | void;
+	finish?: () => Promise<string | null> | undefined;
+	finishWait?: () => Promise<string | null> | undefined;
 	reset?: (code?: number) => void;
 	stopSending?: (code?: number) => void;
 	dispose?: () => void;

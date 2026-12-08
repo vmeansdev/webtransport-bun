@@ -4,7 +4,7 @@ import {
 	type WasmModule,
 	type WasmSessionEvents,
 } from "../backend-wasm.js";
-import { E_SESSION_CLOSED, WebTransportError } from "../errors.js";
+import { E_SESSION_CLOSED } from "../errors.js";
 import type { WtCloseInfo } from "../shared.js";
 import type { MetricsSnapshot } from "../types.js";
 import type { UdpTransport } from "../wasm-relay.js";
@@ -24,7 +24,7 @@ import {
 	type WasmNormalizedEndpointOptions,
 	wasmOperationError,
 } from "./options-defaults.js";
-import { PENDING_SESSION_ID, sessionKey } from "./reservations.js";
+import { PENDING_SESSION_ID } from "./reservations.js";
 import type { WasmSession } from "./session.js";
 
 export class WasmTransportManager extends WasmTransportManagerBase {
