@@ -1122,6 +1122,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server keeps a connection it closed in QUIC's closing period (three
+  PTOs) instead of forgetting it at once, so a packet the peer sent before it
+  saw the close is answered with the close again, not a stateless reset. A
+  native client refused over `maxSessions` by a wasm server got `E_INTERNAL`
+  "connection has been reset" in about one dial in five, because quinn keeps
+  only the last error when it reads the close and the reset together; it now
+  always gets `E_LIMIT_EXCEEDED`. Only the QUIC connection is kept; every
+  budget and session slot is still released at the close.
+
 - The stream options' `nativeHandle` (`BidiStreamOptions`, `SendStreamOptions`,
   `RecvStreamOptions`) is typed `unknown` instead of `any`, so no public
   declaration carries `any`. It is the addon's opaque handle, set only by this

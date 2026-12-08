@@ -6921,23 +6921,74 @@ mod reclaim {
         assert_engine_empty(&server);
     }
 
+    /// A closed connection stays in quinn's endpoint only for its closing or
+    /// draining period (three PTOs), held in `closing` and nowhere else.
+    fn assert_only_closing_until_drained(ep: &mut WtEndpoint, from: Instant) {
+        assert_eq!(ep.inner.open_connections(), ep.closing.len());
+        tick(ep, from, 2);
+        assert!(ep.closing.is_empty(), "closing retained past three PTOs");
+        assert_eq!(ep.inner.open_connections(), 0);
+    }
+
     #[test]
     fn deadline_close_leaves_quinn_endpoint_empty() {
-        let (server, _, _) = silent_client_past_deadline();
-        assert_eq!(server.inner.open_connections(), 0);
+        let (mut server, _, t0) = silent_client_past_deadline();
+        assert_only_closing_until_drained(&mut server, t0 + Duration::from_secs(1));
     }
 
     #[test]
     fn protocol_error_close_leaves_quinn_endpoint_empty() {
-        let (server, _client, _, _) = protocol_error_close();
-        assert_eq!(server.inner.open_connections(), 0);
+        let (mut server, _client, _, _) = protocol_error_close();
+        assert_only_closing_until_drained(&mut server, Instant::now());
     }
 
     #[test]
     fn peer_close_leaves_quinn_endpoints_empty() {
-        let (server, client) = peer_close();
+        let (mut server, mut client) = peer_close();
+        assert_only_closing_until_drained(&mut server, Instant::now());
+        assert_only_closing_until_drained(&mut client, Instant::now());
+    }
+
+    /// A peer that sends before our CONNECTION_CLOSE reaches it must get the
+    /// close again, not a stateless reset: a native (quinn) client that
+    /// processes both before reporting keeps only the last error, so the
+    /// reset used to replace a refusal's 3992 with "connection has been
+    /// reset" (`E_INTERNAL`).
+    #[test]
+    fn a_packet_after_a_local_close_is_answered_with_the_close_not_a_reset() {
+        let (mut server, mut client, cid) = establish_pair(1);
+        let sid = *server.id_to_handle.keys().next().unwrap();
+        server.close_conn(
+            sid,
+            LIMIT_EXCEEDED_CLOSE_CODE,
+            b"E_LIMIT_EXCEEDED",
+            Instant::now(),
+        );
+        // The close is lost on the way.
+        let mut lost = Vec::new();
+        server.poll_transmits(Instant::now(), &mut lost);
+        assert!(!lost.is_empty(), "the server sent its CONNECTION_CLOSE");
+        assert_eq!(server.closing.len(), 1, "the connection is closing");
+        while client.poll_event().is_some() {}
+        assert!(client.send_datagram(cid, 0, b"still here"));
+        pump(&mut client, &mut server, 10);
+        let closes: Vec<(u32, String)> = std::iter::from_fn(|| client.poll_event())
+            .filter_map(|ev| match ev {
+                WtEvent::ConnectionClosed { code, detail, .. } => Some((code, detail)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closes.len(), 1, "{closes:?}");
+        assert_eq!(closes[0].0, LIMIT_EXCEEDED_CLOSE_CODE, "{closes:?}");
+        assert!(!closes[0].1.contains("reset"), "{closes:?}");
+    }
+
+    #[test]
+    fn endpoint_shutdown_retires_closing_connections_at_once() {
+        let (mut server, _client, _) = establish_pair(1);
+        server.close_all(0, b"bye", Instant::now());
+        assert!(server.closing.is_empty());
         assert_eq!(server.inner.open_connections(), 0);
-        assert_eq!(client.inner.open_connections(), 0);
     }
 
     #[test]

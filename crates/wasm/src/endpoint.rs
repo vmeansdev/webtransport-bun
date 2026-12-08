@@ -303,6 +303,13 @@ pub struct WtEndpoint {
     is_server: bool,
     peer_addr: SocketAddr,
     conns: HashMap<ConnectionHandle, Connection>,
+    /// Connections already torn down that quinn still holds in its closing or
+    /// draining period (RFC 9000 §10.2). Nothing else of theirs is kept; they
+    /// stay only so a packet the peer sent before it saw our close is answered
+    /// with the close again rather than a stateless reset, which a peer that
+    /// processes both before reporting reads as "connection reset" instead of
+    /// the close code. Retired when quinn reports them drained (three PTOs).
+    closing: HashMap<ConnectionHandle, Connection>,
     sessions: HashMap<ConnectionHandle, Session>,
     handle_to_id: HashMap<ConnectionHandle, u32>,
     id_to_handle: HashMap<u32, ConnectionHandle>,
@@ -1480,6 +1487,7 @@ impl WtEndpoint {
             is_server,
             peer_addr,
             conns: HashMap::new(),
+            closing: HashMap::new(),
             sessions: HashMap::new(),
             handle_to_id: HashMap::new(),
             id_to_handle: HashMap::new(),
@@ -2128,6 +2136,9 @@ impl WtEndpoint {
                     if let Some(conn) = self.conns.get_mut(&handle) {
                         conn.handle_event(ce);
                         affected = Some(handle);
+                    } else if let Some(conn) = self.closing.get_mut(&handle) {
+                        conn.handle_event(ce);
+                        self.service_closing(handle, now);
                     }
                 }
                 DatagramEvent::Response(t) => {
@@ -2474,22 +2485,16 @@ impl WtEndpoint {
     /// Drop all per-connection state so a multi-client server does not leak.
     fn cleanup_connection(&mut self, h: ConnectionHandle, now: Instant) {
         self.locally_closed.remove(&h);
-        if let Some(mut conn) = self.conns.remove(&h) {
+        if let Some(conn) = self.conns.remove(&h) {
             // quinn's Endpoint only forgets a connection (CID index, slab slot)
-            // once it is told the connection drained. Forward whatever the
-            // connection queued, then make sure a Drained went through, exactly
-            // once: the `Some` guard stops a repeat from hitting a reused slot.
-            // The returned ConnectionEvent has no recipient any more.
-            let mut drained = false;
-            while let Some(ev) = conn.poll_endpoint_events() {
-                drained = ev.is_drained();
-                let _ = self.inner.handle_event(h, ev);
-                if drained {
-                    break;
-                }
-            }
-            if !drained {
-                let _ = self.inner.handle_event(h, EndpointEvent::drained());
+            // once it is told the connection drained.
+            if conn.is_closed() && !conn.is_drained() {
+                // Closing or draining: let quinn finish that period (see
+                // `closing`).
+                self.closing.insert(h, conn);
+                self.service_closing(h, now);
+            } else {
+                self.retire_quinn_connection(h, conn);
             }
         }
         self.sessions.remove(&h);
@@ -2528,6 +2533,48 @@ impl WtEndpoint {
     /// CONNECTION_CLOSE frame lands in the caller's output, then drops all
     /// per-connection state. Each public entry point that can run the engine
     /// calls this on its way out.
+    /// Forward a connection's endpoint events and make sure quinn's endpoint
+    /// forgets it (CID index, slab slot), exactly once: the `Some` guard stops a
+    /// repeat from hitting a reused slot. The returned ConnectionEvent has no
+    /// recipient any more.
+    fn retire_quinn_connection(&mut self, h: ConnectionHandle, mut conn: Connection) {
+        let mut drained = false;
+        while let Some(ev) = conn.poll_endpoint_events() {
+            drained = ev.is_drained();
+            let _ = self.inner.handle_event(h, ev);
+            if drained {
+                break;
+            }
+        }
+        if !drained {
+            let _ = self.inner.handle_event(h, EndpointEvent::drained());
+        }
+    }
+
+    /// Send what a closing connection queued (its CONNECTION_CLOSE, repeated
+    /// for each packet the peer still sends) and retire it once quinn reports
+    /// it drained.
+    fn service_closing(&mut self, h: ConnectionHandle, now: Instant) {
+        let Some(conn) = self.closing.get_mut(&h) else {
+            return;
+        };
+        drain_conn_transmits(conn, now, &mut self.endpoint_tx);
+        while conn.poll().is_some() {}
+        if conn.is_drained() {
+            if let Some(conn) = self.closing.remove(&h) {
+                self.retire_quinn_connection(h, conn);
+            }
+        }
+    }
+
+    /// Retire every closing connection at once (endpoint shutdown).
+    fn retire_all_closing(&mut self) {
+        let closing: Vec<(ConnectionHandle, Connection)> = self.closing.drain().collect();
+        for (h, conn) in closing {
+            self.retire_quinn_connection(h, conn);
+        }
+    }
+
     fn reap_locally_closed(&mut self, now: Instant) {
         if self.locally_closed.is_empty() {
             return;
@@ -2569,9 +2616,9 @@ impl WtEndpoint {
             code,
             detail,
         });
-        // Flush the CONNECTION_CLOSE frame, then drop state immediately: a
-        // sans-IO driver has no reason to sit in quinn's draining state — the
-        // peer has its close frame (and the idle timeout covers its loss).
+        // Flush the CONNECTION_CLOSE frame, then drop the engine's state; quinn
+        // keeps only the connection itself through its closing period (see
+        // `closing`), so a late packet from the peer gets the close again.
         self.flush_conn_transmits(h, now);
         self.cleanup_connection(h, now);
     }
@@ -2583,6 +2630,9 @@ impl WtEndpoint {
         for id in ids {
             self.close_conn(id, code, reason, now);
         }
+        // Each close frame is in `endpoint_tx` already; a shut-down endpoint
+        // answers nothing more.
+        self.retire_all_closing();
         self.rate_limiter.clear();
     }
 
@@ -5313,7 +5363,7 @@ impl WtEndpoint {
     pub fn next_timeout_ms(&mut self) -> f64 {
         let now = Instant::now();
         let mut soonest: Option<Instant> = None;
-        for conn in self.conns.values_mut() {
+        for conn in self.conns.values_mut().chain(self.closing.values_mut()) {
             if let Some(t) = conn.poll_timeout() {
                 soonest = sooner_deadline(soonest, t);
             }
@@ -5338,6 +5388,15 @@ impl WtEndpoint {
 
     pub fn handle_timeout(&mut self, now: Instant) {
         self.note_now(now);
+        let closing: Vec<ConnectionHandle> = self.closing.keys().copied().collect();
+        for h in closing {
+            if let Some(c) = self.closing.get_mut(&h) {
+                if c.poll_timeout().is_some_and(|t| t <= now) {
+                    c.handle_timeout(now);
+                }
+            }
+            self.service_closing(h, now);
+        }
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in &handles {
             let fire = self
