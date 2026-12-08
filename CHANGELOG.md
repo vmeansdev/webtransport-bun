@@ -124,7 +124,10 @@ changed, why, and how to migrate.
   (`WT_RESET`, `WT_STOP_SENDING`, a numeric `abort()`/`cancel()` reason) that
   is not such an integer throws `E_INVALID_ARGUMENT` instead of being wrapped,
   and a fractional `abort()`/`cancel()` reason no longer means 0. Pass
-  `code >>> 0` to keep the old wrapping.
+  `code >>> 0` to keep the old wrapping. A session's `close(info)` also
+  refuses any key other than `code` and `reason`, so `close({ closeCode: 7 })`
+  (the `WebTransport` facade's spelling), which 0.3.0 read as code 0, throws;
+  pass `{ code: 7 }`.
 - **Incoming datagrams are plain `Uint8Array`s, read in batches.** 0.3.0
   yielded Node `Buffer`s from `incomingDatagrams()`, one Node-API call per
   datagram. They are now `Uint8Array`s over an engine-owned `ArrayBuffer`
@@ -1114,6 +1117,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   (no `rlib`, no bins) and no longer depends on `ed25519-dalek` or `rand_core`.
 
 ### Fixed
+
+- `close(info)` on `ServerSession`, `ClientSession`, `WasmSession`,
+  `WasmServerSession`, the `/portable` session and `WebTransportLike` refuses a
+  key other than `code` and `reason` with `E_INVALID_ARGUMENT: unknown close
+  info key "<key>"`. The W3C spelling `close({ closeCode: 7 })` closed with
+  code 0. The W3C facades still ignore unknown keys, as a W3C dictionary does,
+  so `WebTransport.close({ code: 7 })` closes with 0; `docs/PARITY_MATRIX.md`
+  says so.
 
 - `/portable` `createServer` refuses a `backend` other than `"native"` or
   `"wasm"` with `E_INVALID_ARGUMENT`; `backend: "quic"` started a native server.

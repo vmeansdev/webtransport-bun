@@ -6,8 +6,9 @@
 // shapes and a wrapper of its `ReadableStream` accessors as async-iterables.
 // It completely mirrors `webtransport-like-native.ts`.
 
-import type { WasmWebTransport } from "./wasm-webtransport.js";
+import { validateCloseInfo } from "./close-info.js";
 import type { WebTransportLike, WtBidiStream, WtCloseInfo } from "./shared.js";
+import type { WasmWebTransport } from "./wasm-webtransport.js";
 
 /** Async-iterate a ReadableStream, releasing the reader when done. */
 async function* iterate<T>(stream: ReadableStream<T>): AsyncIterable<T> {
@@ -43,6 +44,7 @@ export function wasmToWebTransportLike(wt: WasmWebTransport): WebTransportLike {
 		closed,
 
 		close(info?: WtCloseInfo): void {
+			validateCloseInfo(info);
 			wt.close({ closeCode: info?.code, reason: info?.reason });
 		},
 

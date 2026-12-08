@@ -56,7 +56,9 @@ specific setups.
   each direction). Raise `maxStreamsPerSessionBidi`/`Uni` if a client opens
   more streams at once, or pass `waitUntilAvailable: true`.
 - [ ] **Validate `close()` and stream error codes.** Codes must be integers in
-  `0..2^32-1` and close reasons at most 1024 UTF-8 bytes.
+  `0..2^32-1` and close reasons at most 1024 UTF-8 bytes. A session's
+  `close(info)` takes only `code` and `reason`; pass `{ code }`, not the
+  `WebTransport` facade's `{ closeCode }`.
 - [ ] **Drop the server `tls.caPem` and `tls.serverName`.** The server refuses
   both with `E_UNSUPPORTED_ARGUMENT`, and `ServerOptions.tls` is now typed
   `ServerTlsOptions`, which has neither. Give every `certPem` its `keyPem`: a

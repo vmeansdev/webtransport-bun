@@ -6,6 +6,7 @@
 // shapes and a wrapper of its `ReadableStream` accessors as async-iterables. It
 // does NOT modify the `WebTransport` class or any native runtime behavior.
 
+import { validateCloseInfo } from "./close-info.js";
 import type { WebTransport } from "./index.js";
 import type { WebTransportLike, WtBidiStream, WtCloseInfo } from "./shared.js";
 
@@ -43,6 +44,7 @@ export function nativeToWebTransportLike(wt: WebTransport): WebTransportLike {
 		closed,
 
 		close(info?: WtCloseInfo): void {
+			validateCloseInfo(info);
 			wt.close({ closeCode: info?.code, reason: info?.reason });
 		},
 

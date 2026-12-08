@@ -11,7 +11,10 @@ const closeReasonEncoder = new TextEncoder();
  * both engines. The wire carries `code` as a u32 and `reason` up to 1024 UTF-8
  * bytes, so out-of-range values would otherwise wrap or be silently truncated
  * while the local `closed` reports the original. `closeCode` is the W3C
- * facade's name for `code`. Pure: loads no addon and no `node:` module.
+ * facade's name for `code`. Our own session APIs (`codeField` `"code"`) refuse
+ * any other key, so the W3C spelling `{ closeCode }` cannot pass as a close
+ * with no code; the W3C facades ignore unknown keys, as a W3C dictionary does.
+ * Pure: loads no addon and no `node:` module.
  */
 export function validateCloseInfo(
 	info: unknown,
@@ -28,6 +31,12 @@ export function validateCloseInfo(
 	};
 	if (typeof info !== "object") fail("close info must be an object");
 	const record = info as Record<string, unknown>;
+	if (codeField === "code") {
+		for (const key of Object.keys(record)) {
+			if (key !== "code" && key !== "reason")
+				fail(`unknown close info key "${key}"`);
+		}
+	}
 	const code = record[codeField];
 	if (code !== undefined) {
 		if (
