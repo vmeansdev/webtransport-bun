@@ -50,10 +50,12 @@ describe("wasm resource governor (Task 6 RED)", () => {
 						sessionId = sid;
 					},
 					onDatagram: (conn, sid, data, token) => {
-						server.sendDatagram(conn, sid, data);
+						// Release first: a send the byte budget cannot fit is
+						// refused, and this one 4-byte datagram fills it.
 						if (token) {
 							expect(server.releaseHostReservation(token)).toBe(true);
 						}
+						expect(server.sendDatagram(conn, sid, data)).toBe(true);
 					},
 				},
 			);
@@ -103,7 +105,12 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				hostTokensActive: 1,
 			});
 
-			client.sendDatagram(conn, sessionId, encoder.encode("pong"));
+			// The retained token fills the budget, so the endpoint refuses the
+			// send itself (the host then waits or fails, as on native).
+			expect(client.sendDatagram(conn, sessionId, encoder.encode("pong"))).toBe(
+				false,
+			);
+			expect(client.takeDatagramSendError()).toStartWith("E_WOULD_BLOCK");
 			await Bun.sleep(100);
 			expect(received).toEqual(["ping"]);
 			expect(JSON.parse(client.governorSnapshot())).toMatchObject({
@@ -144,8 +151,19 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				maxQueuedBytesPerSession: 4,
 				maxQueuedBytesPerStream: 4,
 			});
+			// The client cannot send while its one retained datagram fills its
+			// budget (a client send fails fast, as on native), so the server
+			// answers the second datagram with two: the echo and [9, 10, 11, 12].
+			// Its own sends wait for the inbound reservation the callback holds,
+			// one at a time: the waiting bytes of a session stay within its
+			// 4-byte budget.
 			pair.serverSession.onDatagram((data) => {
-				pair.serverSession.sendDatagram(data);
+				const echo = pair.serverSession.sendDatagram(data);
+				if (data[0] === 5) {
+					void echo.then(() =>
+						pair.serverSession.sendDatagram(new Uint8Array([9, 10, 11, 12])),
+					);
+				}
 			});
 			const facade = new WasmWebTransport(pair.clientSession);
 
@@ -166,7 +184,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				"primer datagram did not release its token",
 			);
 
-			pair.clientSession.sendDatagram(new Uint8Array([5, 6, 7, 8]));
+			void pair.clientSession.sendDatagram(new Uint8Array([5, 6, 7, 8]));
 			const held = await waitForSnapshot(
 				pair.clientManager,
 				(snapshot) =>
@@ -176,7 +194,6 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			);
 			expect(held.hostReservationsActive).toBe(1);
 
-			pair.clientSession.sendDatagram(new Uint8Array([9, 10, 11, 12]));
 			await Bun.sleep(100);
 			expect(pair.clientManager.resourceSnapshot().hostQueuedBytesGlobal).toBe(
 				4,
@@ -456,14 +473,14 @@ describe("wasm resource governor (Task 6 RED)", () => {
 					"localhost",
 					"127.0.0.1:5544",
 					"127.0.0.1:4433",
-					{ limits: { handshakeTimeoutMs: 20, idleTimeoutMs: 50 } },
+					{ limits: { handshakeTimeoutMs: 100, idleTimeoutMs: 1000 } },
 				),
 			).rejects.toThrow(/E_HANDSHAKE_TIMEOUT/);
 			expect(Date.now() - handshakeStarted).toBeLessThan(1_000);
 
 			const transport = droppableTransportPair();
 			const options = normalizeWasmEndpointOptions({
-				limits: { handshakeTimeoutMs: 20, idleTimeoutMs: 50 },
+				limits: { handshakeTimeoutMs: 100, idleTimeoutMs: 1000 },
 			});
 			let resolveServerSession!: (session: WasmSession) => void;
 			const serverSession = new Promise<WasmSession>((resolve) => {
@@ -494,14 +511,20 @@ describe("wasm resource governor (Task 6 RED)", () => {
 					throw new Error("timeout pair establishment failed");
 				}),
 			]);
+			const stream = clientSession.createBidirectionalStream();
+			const seen: string[] = [];
+			stream.onReset((code) => seen.push(`reset:${code}`));
+			stream.onSessionEnded(() => seen.push("session ended"));
 			transport.setDrop(true);
 			const closed = await Promise.race([
 				clientSession.closed,
-				Bun.sleep(1_000).then(() => {
+				Bun.sleep(3_000).then(() => {
 					throw new Error("idle timeout did not fire");
 				}),
 			]);
-			expect(closed.reason).toContain("E_SESSION_IDLE_TIMEOUT");
+			expect(closed).toEqual({ code: 3990, reason: "E_SESSION_IDLE_TIMEOUT" });
+			// 3990 closes the session; the stream ends with it, not with a reset.
+			expect(seen).toEqual(["session ended"]);
 			clientManager.close();
 			serverManager.close();
 		},

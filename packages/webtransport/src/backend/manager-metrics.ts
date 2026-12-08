@@ -31,6 +31,14 @@ export class ManagerMetrics {
 		this.datagramsDropped += 1;
 	}
 
+	recordBackpressureWait(): void {
+		this.backpressureWaitCount += 1;
+	}
+
+	recordBackpressureTimeout(): void {
+		this.backpressureTimeoutCount += 1;
+	}
+
 	snapshot(): MetricsSnapshot {
 		return buildManagerMetricsSnapshot({
 			endpoint: this.host.endpoint,

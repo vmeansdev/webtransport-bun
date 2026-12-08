@@ -1,36 +1,23 @@
 import type { ConnStatsSnapshot } from "../wasm/endpoint-helpers.js";
+import type { WasmConnectionStats } from "./unified.js";
 
-export type SessionConnectionStats = Pick<
-	ConnStatsSnapshot,
-	| "bytesSent"
-	| "bytesReceived"
-	| "packetsSent"
-	| "packetsReceived"
-	| "datagrams"
->;
-
+/**
+ * The W3C getStats() shape for one session: the connection counters, and
+ * the endpoint's datagram drops for the session plus `droppedAbove`, those
+ * dropped above the endpoint.
+ */
 export function sessionConnectionStats(
 	stats: ConnStatsSnapshot | null,
-): SessionConnectionStats {
-	if (!stats || stats.error) {
-		return {
-			bytesSent: 0,
-			bytesReceived: 0,
-			packetsSent: 0,
-			packetsReceived: 0,
-			datagrams: {
-				droppedIncoming: 0,
-				expiredIncoming: 0,
-				expiredOutgoing: 0,
-				lostOutgoing: 0,
-			},
-		};
-	}
+	droppedAbove: number,
+): WasmConnectionStats {
+	const live = stats && !stats.error ? stats : null;
 	return {
-		bytesSent: stats.bytesSent,
-		bytesReceived: stats.bytesReceived,
-		packetsSent: stats.packetsSent,
-		packetsReceived: stats.packetsReceived,
-		datagrams: stats.datagrams,
+		bytesSent: live?.bytesSent ?? 0,
+		bytesReceived: live?.bytesReceived ?? 0,
+		packetsSent: live?.packetsSent ?? 0,
+		packetsReceived: live?.packetsReceived ?? 0,
+		datagrams: {
+			droppedIncoming: (live?.datagrams.droppedIncoming ?? 0) + droppedAbove,
+		},
 	};
 }

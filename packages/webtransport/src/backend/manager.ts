@@ -4,20 +4,15 @@ import {
 	type WasmModule,
 	type WasmSessionEvents,
 } from "../backend-wasm.js";
-import type { WebTransportError } from "../errors.js";
 import type { WtCloseInfo } from "../shared.js";
 import type { MetricsSnapshot } from "../types.js";
 import type { UdpTransport } from "../wasm-relay.js";
+import { DatagramWaiters } from "./manager-datagram-waiters.js";
 import { buildManagerSessionEvents } from "./manager-events.js";
 import { ManagerLifecycle } from "./manager-lifecycle.js";
 import { type ManagerLogFn, ManagerLogger } from "./manager-logger.js";
 import { ManagerMetrics } from "./manager-metrics.js";
-import {
-	computeEffectiveMaxDatagramSize,
-	makeManagedEndpoint,
-	mapDatagramSendError,
-	mapStreamWriteError,
-} from "./manager-ops.js";
+import { makeManagedEndpoint } from "./manager-ops.js";
 import { ManagerReservationBook } from "./manager-reservations.js";
 import { ManagerSessions } from "./manager-sessions.js";
 import { ManagerStreamRegistry } from "./manager-streams.js";
@@ -35,6 +30,13 @@ import { WasmStream } from "./stream.js";
  * Owns one wasm endpoint and routes its events to per-connection sessions and
  * per-handle streams. Used for both the client (single session) and server
  * (one session per accepted connection) facades.
+ *
+ * The wasm engine's connection and session bookkeeping. `serveOverUdp()` and
+ * `connectWasm()` hand one back: its `close()`, `metricsSnapshot()` and
+ * `setLog()` are the stable part; the rest of the class is the engine's own
+ * plumbing.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
  */
 export class WasmTransportManager {
 	readonly endpoint: WasmEndpoint;
@@ -51,14 +53,17 @@ export class WasmTransportManager {
 	);
 	/** @internal */ readonly streamRegistry = new ManagerStreamRegistry(
 		this,
-		(conn, handle, bidi, incoming) =>
-			new WasmStream(this, conn, handle, bidi, incoming),
+		(conn, handle, bidi, incoming, session) =>
+			new WasmStream(this, conn, handle, bidi, incoming, session),
 	);
 	private readonly metrics = new ManagerMetrics(this);
 	private readonly logger = new ManagerLogger();
 	private readonly lifecycle = new ManagerLifecycle(this);
+	/** @internal Server datagram sends parked for byte budget. */
+	readonly datagramWaiters: DatagramWaiters;
 
 	private constructor(
+		readonly isServer: boolean,
 		onSession: ((session: WasmSession) => void) | null,
 		options: WasmNormalizedEndpointOptions,
 		makeEndpoint: (events: WasmSessionEvents) => WasmEndpoint,
@@ -68,6 +73,11 @@ export class WasmTransportManager {
 		this.options = options;
 		this.ticketStore = ticketStore;
 		this.reservations = new ManagerReservationBook(this);
+		this.datagramWaiters = new DatagramWaiters({
+			options,
+			recordBackpressureWait: () => this.metrics.recordBackpressureWait(),
+			recordBackpressureTimeout: () => this.metrics.recordBackpressureTimeout(),
+		});
 		const events = buildManagerSessionEvents(this);
 		this.endpoint = makeEndpoint(events);
 		this.endpoint.onError = (err) => {
@@ -89,6 +99,7 @@ export class WasmTransportManager {
 		caPem?: string,
 	): WasmTransportManager {
 		return new WasmTransportManager(
+			isServer,
 			onSession,
 			options,
 			(events) =>
@@ -114,7 +125,7 @@ export class WasmTransportManager {
 		onSession: (session: WasmSession) => void,
 		options: WasmNormalizedEndpointOptions,
 	): WasmTransportManager {
-		return new WasmTransportManager(onSession, options, (events) =>
+		return new WasmTransportManager(true, onSession, options, (events) =>
 			WasmEndpoint.adopt(wasm, udp, eid, events),
 		);
 	}
@@ -244,32 +255,13 @@ export class WasmTransportManager {
 		return this.reservations._sessionQueuedBytes(conn, sessionId);
 	}
 
-	/** @internal */
-	_datagramSendError(conn: number, sessionId: bigint): WebTransportError {
-		return mapDatagramSendError(this, conn, sessionId);
-	}
-
-	/** @internal */
-	_effectiveMaxDatagramSize(
-		conn: number,
-		sessionId: bigint,
-		configured: number,
-	): number {
-		return computeEffectiveMaxDatagramSize(this, conn, sessionId, configured);
-	}
-
-	/** @internal */
-	_streamWriteError(conn: number, sessionId?: bigint): WebTransportError {
-		return mapStreamWriteError(this, conn, sessionId);
-	}
-
 	async openSession(conn: number): Promise<WasmSession> {
 		return this.sessionBook.open(conn);
 	}
 
 	/** @internal */
-	openStream(session: WasmSession, bidi: boolean): WasmStream {
-		return this.streamRegistry.open(session, bidi);
+	openStream(session: WasmSession, bidi: boolean, retry = false): WasmStream {
+		return this.streamRegistry.open(session, bidi, retry);
 	}
 
 	/** @internal Remove a stream whose both halves are complete. */
@@ -280,6 +272,19 @@ export class WasmTransportManager {
 	/** @internal Aggregate one session's outbound datagram send for {@link metricsSnapshot}. */
 	_recordDatagramOut(): void {
 		this.metrics.recordDatagramOut();
+		// Native releases a send's transient reservation and wakes every
+		// waiter; the first of each session's waiters tries again.
+		this._wakeDatagramWaiters();
+	}
+
+	/** @internal Reject the parked sends of `session` (every session when omitted). */
+	_rejectDatagramWaiters(session?: WasmSession): void {
+		this.datagramWaiters.reject(session);
+	}
+
+	/** @internal Retry the parked sends: budget was released or a datagram left. */
+	_wakeDatagramWaiters(): void {
+		this.datagramWaiters.wake();
 	}
 	/** @internal Aggregate one session's inbound datagram delivery for {@link metricsSnapshot}. */
 	_recordDatagramIn(): void {

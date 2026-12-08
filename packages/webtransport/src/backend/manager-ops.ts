@@ -91,9 +91,10 @@ export function mapDatagramSendError(
 	host: SendErrorHost,
 	conn: number,
 	sessionId: bigint,
+	detail: string,
 ): WebTransportError {
 	const error = wasmOperationError(
-		host.endpoint.takeDatagramSendError(),
+		detail,
 		host.sessionBook.sessions.has(sessionKey(conn, sessionId))
 			? E_QUEUE_FULL
 			: E_SESSION_CLOSED,

@@ -1,15 +1,22 @@
 import type { TicketStoreHost, WasmModule } from "../backend-wasm.js";
+import {
+	assertKnownKeys,
+	assertOptionsContainer,
+	optionKeys,
+} from "../options.js";
 import type { WebTransportLike } from "../shared.js";
-import type { WasmRateLimitOptions } from "../types.js";
-import { validateW3CClientOptions } from "../w3c-client-options.js";
 import type { UdpTransport } from "../wasm-relay.js";
 import { WasmWebTransport } from "../wasm-webtransport.js";
 import { wasmToWebTransportLike } from "../webtransport-like-wasm.js";
 import { connectWasm, type WasmConnectOptions } from "./connect.js";
+import { WASM_CONNECT_OPTION_KEYS } from "./connect-options.js";
 import type { WasmTransportManager } from "./manager.js";
-import type { WasmLimitsOptions } from "./options-defaults.js";
 
-/** True when the wasm backend should be used (Direct Sockets available). */
+/**
+ * True when the wasm backend should be used (Direct Sockets available).
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export function isWasmRuntime(): boolean {
 	return (
 		typeof (globalThis as { UDPSocket?: unknown }).UDPSocket !== "undefined"
@@ -18,6 +25,32 @@ export function isWasmRuntime(): boolean {
 
 export type BackendKind = "native" | "wasm";
 
+/**
+ * W3C `WebTransportConnectionStats` as the wasm engine reports it. quinn-proto
+ * counts no expired or lost datagrams, so those members are never present;
+ * `droppedIncoming` counts every inbound datagram of the session that was
+ * dropped before the application read it (over the ingress rate, over the
+ * queued-byte budget, or pushed out of the facade's datagram queue).
+ */
+export type WasmConnectionStats = {
+	bytesSent: number;
+	bytesReceived: number;
+	packetsSent: number;
+	packetsReceived: number;
+	datagrams: {
+		droppedIncoming: number;
+		expiredIncoming?: number;
+		expiredOutgoing?: number;
+		lostOutgoing?: number;
+	};
+};
+
+/**
+ * The backend this runtime would use (`"wasm"` where {@link isWasmRuntime}
+ * is true, else `"native"`).
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
 export function selectBackend(): BackendKind {
 	return isWasmRuntime() ? "wasm" : "native";
 }
@@ -35,16 +68,13 @@ export async function connectWasmUnified(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ transport: WebTransportLike; manager: WasmTransportManager }> {
-	// The facade validates these in its constructor, which is too late: by then
-	// the session is established. Check them before anything is dialed.
-	const facadeOptions = {
-		allowPooling: opts.allowPooling,
-		requireUnreliable: opts.requireUnreliable,
-		congestionControl: opts.congestionControl,
+	assertOptionsContainer(opts);
+	// connectWasm checks every option before it dials and applies the
+	// connect-time ones; the facade takes only what applies to a wrapper.
+	const wrapOptions = {
 		strictW3CErrors: opts.strictW3CErrors,
 		datagramsReadableType: opts.datagramsReadableType,
 	};
-	validateW3CClientOptions(facadeOptions, opts.strictW3CErrors);
 	const { session, manager } = await connectWasm(
 		wasm,
 		udp,
@@ -56,7 +86,7 @@ export async function connectWasmUnified(
 	try {
 		return {
 			transport: wasmToWebTransportLike(
-				new WasmWebTransport(session, facadeOptions),
+				new WasmWebTransport(session, wrapOptions),
 			),
 			manager,
 		};
@@ -75,39 +105,18 @@ export async function connectWasmUnified(
 	}
 }
 
-/** Construction args for the wasm side of {@link createUnifiedClient}. */
-export interface WasmClientArgs {
+/**
+ * Construction args for the wasm side of {@link createUnifiedClient}: the
+ * positional arguments of {@link connectWasmUnified} plus every
+ * {@link WasmConnectOptions} field, so the two cannot drift apart.
+ */
+export interface WasmClientArgs extends WasmConnectOptions {
 	kind: "wasm";
 	wasm: WasmModule;
 	udp: UdpTransport;
 	authority: string;
 	addr?: string;
 	peerAddr?: string;
-	/** Pin the server cert by base64 SHA-256 hash(es). See {@link WasmConnectOptions}. */
-	certHashBase64?: string;
-	limits?: WasmLimitsOptions;
-	rateLimits?: WasmRateLimitOptions;
-	wtMaxSessions?: number;
-	/** Opt-in QUIC TLS 1.3 early data (default false). */
-	enable0Rtt?: boolean;
-	/**
-	 * Share the process-local 0-RTT ticket store across Wasm endpoints in this
-	 * process. Same semantics as {@link WasmConnectOptions.shareProcess0RttTicketStore}.
-	 */
-	shareProcess0RttTicketStore?: boolean;
-	qpackMaxTableCapacity?: number;
-	qpackBlockedStreams?: number;
-	enableDynamicQpack?: boolean;
-	/**
-	 * Optional JS host for 0-RTT ticket hydrate/dump. Auto-dumps on manager
-	 * close; `dumpTicketsToHost` remains available for explicit dump after NST.
-	 */
-	ticketStore?: TicketStoreHost;
-	allowPooling?: boolean;
-	requireUnreliable?: boolean;
-	congestionControl?: "default" | "throughput" | "low-latency";
-	strictW3CErrors?: boolean;
-	datagramsReadableType?: "bytes" | "default";
 }
 
 /** Construction args for the native side of {@link createUnifiedClient}. */
@@ -116,6 +125,20 @@ export interface NativeClientArgs {
 	/** Wraps an already-constructed native W3C `WebTransport` instance. */
 	create: () => WebTransportLike;
 }
+
+const WASM_CLIENT_ARGS_KEYS = optionKeys<WasmClientArgs>()([
+	"kind",
+	"wasm",
+	"udp",
+	"authority",
+	"addr",
+	"peerAddr",
+	...WASM_CONNECT_OPTION_KEYS,
+]);
+const NATIVE_CLIENT_ARGS_KEYS = optionKeys<NativeClientArgs>()([
+	"kind",
+	"create",
+]);
 
 /**
  * Selector factory: yield a backend-agnostic {@link WebTransportLike} for the
@@ -139,30 +162,18 @@ export async function createUnifiedClient(
 	| { transport: WebTransportLike; manager: WasmTransportManager }
 > {
 	if (args.kind === "wasm") {
-		return connectWasmUnified(
-			args.wasm,
-			args.udp,
-			args.authority,
-			args.addr,
-			args.peerAddr,
-			{
-				certHashBase64: args.certHashBase64,
-				limits: args.limits,
-				rateLimits: args.rateLimits,
-				wtMaxSessions: args.wtMaxSessions,
-				enable0Rtt: args.enable0Rtt,
-				shareProcess0RttTicketStore: args.shareProcess0RttTicketStore,
-				qpackMaxTableCapacity: args.qpackMaxTableCapacity,
-				qpackBlockedStreams: args.qpackBlockedStreams,
-				enableDynamicQpack: args.enableDynamicQpack,
-				ticketStore: args.ticketStore,
-				allowPooling: args.allowPooling,
-				requireUnreliable: args.requireUnreliable,
-				congestionControl: args.congestionControl,
-				strictW3CErrors: args.strictW3CErrors,
-				datagramsReadableType: args.datagramsReadableType,
-			},
-		);
+		assertKnownKeys(args, WASM_CLIENT_ARGS_KEYS);
+		const {
+			kind: _kind,
+			wasm,
+			udp,
+			authority,
+			addr,
+			peerAddr,
+			...options
+		} = args;
+		return connectWasmUnified(wasm, udp, authority, addr, peerAddr, options);
 	}
+	assertKnownKeys(args, NATIVE_CLIENT_ARGS_KEYS);
 	return args.create();
 }

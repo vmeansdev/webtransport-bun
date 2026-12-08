@@ -75,6 +75,7 @@ export function buildManagerMetricsSnapshot(params: {
 	return {
 		nowMs: Date.now(),
 		sessionsActive: params.sessionsActive,
+		// No tasks on wasm: aliases the shared type requires (docs/METRICS.md).
 		sessionTasksActive: params.sessionsActive,
 		streamTasksActive: params.streamsActive,
 		handshakesInFlight: rust.handshakesInFlight ?? 0,
@@ -85,6 +86,7 @@ export function buildManagerMetricsSnapshot(params: {
 			params.datagramsDropped +
 			(rust.rateLimitedDatagramIngressCount ?? 0) +
 			(rust.datagramsDroppedCount ?? 0),
+		datagramsDroppedTooLarge: rust.datagramsDroppedTooLargeCount ?? 0,
 		queuedBytesGlobal: params.queuedBytesGlobal,
 		backpressureWaitCount: params.backpressureWaitCount,
 		backpressureTimeoutCount: params.backpressureTimeoutCount,
@@ -204,6 +206,7 @@ export function closeManagerResources(params: {
 	streamSessionIds: Map<number, unknown>;
 	failedPendingOpens: Map<string, string>;
 	hostReservations: Set<{ release(): boolean }>;
+	rejectDatagramWaiters: () => void;
 	closeListeners: Set<() => void>;
 	takeOwnedTransport: () => { close?: () => void } | null;
 	captureSnapshot: () => void;
@@ -224,6 +227,7 @@ export function closeManagerResources(params: {
 	for (const session of params.sessions.values()) {
 		guard(() => session._markClosed({ code: 0, reason: "endpoint closed" }));
 	}
+	guard(() => params.rejectDatagramWaiters());
 	for (const stream of params.streams.values()) {
 		guard(() => stream._dropRetained());
 	}

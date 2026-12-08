@@ -1,6 +1,6 @@
 import type { WasmEndpoint } from "../backend-wasm.js";
 import type { WasmNormalizedEndpointOptions } from "./options-defaults.js";
-import type { WasmPayloadReservation } from "./reservations.js";
+import { sessionKey, type WasmPayloadReservation } from "./reservations.js";
 
 export interface ReservationOwner {
 	_releaseHostReservation(reservation: ManagerHostReservation): boolean;
@@ -15,8 +15,8 @@ export class ManagerHostReservation implements WasmPayloadReservation {
 		readonly stream: number | undefined,
 		readonly token: number,
 		readonly bytes: number,
-		/** Owning session for datagram payloads; streams resolve via their map. */
-		readonly sessionId: bigint | undefined = undefined,
+		/** The session the engine charged these bytes to. */
+		readonly sessionId: bigint,
 	) {}
 
 	get released(): boolean {
@@ -35,16 +35,15 @@ export interface ReservationBookHost {
 	readonly streamRegistry: {
 		readonly owners: Map<number, { conn: number; sessionId: bigint }>;
 	};
-	readonly sessionBook: {
-		readonly sessions: Map<string, { conn: number; sessionId: bigint }>;
-	};
 	readonly onCallbackError: ((err: unknown) => void) | null;
+	_wakeDatagramWaiters(): void;
 }
 
 export class ManagerReservationBook {
 	readonly hostReservations = new Set<ManagerHostReservation>();
 	hostQueuedBytesGlobal = 0;
-	readonly hostQueuedBytesPerSession = new Map<number, number>();
+	/** Keyed by {@link sessionKey}: each session has its own budget, as on native. */
+	readonly hostQueuedBytesPerSession = new Map<string, number>();
 	readonly hostQueuedBytesPerStream = new Map<number, number>();
 	hostResourceError = "";
 	closeResourceSnapshot: ReturnType<
@@ -63,9 +62,24 @@ export class ManagerReservationBook {
 		sessionId?: bigint,
 	): WasmPayloadReservation | undefined {
 		const accountedBytes = fin && bytes === 0 ? 0 : Math.max(1, bytes);
+		const owner =
+			sessionId ??
+			(stream === undefined
+				? undefined
+				: this.host.streamRegistry.owners.get(stream)?.sessionId);
+		if (owner === undefined) {
+			// The engine charged these bytes to a session; without knowing which,
+			// the mirror cannot account them, so fail closed.
+			this.host.endpoint.releaseHostReservation(token);
+			this._reportResourceError(
+				new Error("E_INTERNAL: payload reservation without a session"),
+			);
+			return undefined;
+		}
+		const ownerKey = sessionKey(conn, owner);
 		const nextGlobal = this.hostQueuedBytesGlobal + accountedBytes;
 		const nextSession =
-			(this.hostQueuedBytesPerSession.get(conn) ?? 0) + accountedBytes;
+			(this.hostQueuedBytesPerSession.get(ownerKey) ?? 0) + accountedBytes;
 		const nextStream =
 			stream === undefined
 				? 0
@@ -95,11 +109,11 @@ export class ManagerReservationBook {
 			stream,
 			token,
 			accountedBytes,
-			sessionId,
+			owner,
 		);
 		this.hostReservations.add(reservation);
 		this.hostQueuedBytesGlobal = nextGlobal;
-		this.hostQueuedBytesPerSession.set(conn, nextSession);
+		this.hostQueuedBytesPerSession.set(ownerKey, nextSession);
 		if (stream !== undefined)
 			this.hostQueuedBytesPerStream.set(stream, nextStream);
 		return reservation;
@@ -114,7 +128,7 @@ export class ManagerReservationBook {
 		);
 		this._decrementHostBytes(
 			this.hostQueuedBytesPerSession,
-			reservation.conn,
+			sessionKey(reservation.conn, reservation.sessionId),
 			reservation.bytes,
 		);
 		if (reservation.stream !== undefined) {
@@ -124,7 +138,11 @@ export class ManagerReservationBook {
 				reservation.bytes,
 			);
 		}
-		return this.host.endpoint.releaseHostReservation(reservation.token);
+		const released = this.host.endpoint.releaseHostReservation(
+			reservation.token,
+		);
+		this.host._wakeDatagramWaiters();
+		return released;
 	}
 
 	/** @internal Surface a stable host-side governor failure. */
@@ -167,9 +185,9 @@ export class ManagerReservationBook {
 		};
 	}
 
-	private _decrementHostBytes(
-		map: Map<number, number>,
-		key: number,
+	private _decrementHostBytes<K>(
+		map: Map<K, number>,
+		key: K,
 		bytes: number,
 	): void {
 		const next = (map.get(key) ?? 0) - bytes;
@@ -184,11 +202,8 @@ export class ManagerReservationBook {
 	}
 
 	/**
-	 * Release the retained inbound bytes owned by one closing session. Stream
-	 * reservations follow their stream's session; datagram reservations are only
-	 * connection-scoped, so they drop once the last session on that connection
-	 * is gone. Call after the session has left {@link sessions} but before its
-	 * stream ids are unmapped.
+	 * Release the retained inbound bytes charged to one closing session; its
+	 * siblings on the same connection keep theirs.
 	 */
 	_releaseSessionHostReservations(conn: number, sessionId: bigint): void {
 		for (const reservation of [...this.hostReservations]) {
@@ -198,31 +213,13 @@ export class ManagerReservationBook {
 		}
 	}
 
-	/**
-	 * Whether one retained payload is owned by the given session. A stream
-	 * reservation follows its stream's session; a datagram reservation carries
-	 * its owning session id from the delivery event, so per-session accounting
-	 * stays exact even when sibling sessions share the connection. The sibling
-	 * fallback only covers reservations adopted without a session id.
-	 */
+	/** Whether one retained payload is charged to the given session. */
 	private _reservationBelongsTo(
 		reservation: ManagerHostReservation,
 		conn: number,
 		sessionId: bigint,
 	): boolean {
-		if (reservation.conn !== conn) return false;
-		if (reservation.stream === undefined) {
-			if (reservation.sessionId !== undefined) {
-				return reservation.sessionId === sessionId;
-			}
-			return ![...this.host.sessionBook.sessions.values()].some(
-				(s) => s.conn === conn && s.sessionId !== sessionId,
-			);
-		}
-		return (
-			this.host.streamRegistry.owners.get(reservation.stream)?.sessionId ===
-			sessionId
-		);
+		return reservation.conn === conn && reservation.sessionId === sessionId;
 	}
 
 	/**

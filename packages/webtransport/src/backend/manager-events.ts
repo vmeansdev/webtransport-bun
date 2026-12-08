@@ -80,7 +80,11 @@ export function buildManagerSessionEvents(
 				// Over budget: adoption already released the token and reported
 				// the error. A datagram that does not fit is dropped and
 				// counted; it never closes the session.
-				mgr._recordDatagramDropped();
+				const dropping = mgr.sessionBook.sessions.get(
+					sessionKey(conn, sessionId),
+				);
+				if (dropping) dropping.recordDatagramDropped();
+				else mgr._recordDatagramDropped();
 				return;
 			}
 			const session = mgr.sessionBook.sessions.get(sessionKey(conn, sessionId));
@@ -110,7 +114,7 @@ export function buildManagerSessionEvents(
 			for (const [handle, ws] of mgr.streamRegistry.streams) {
 				if (ws.conn === conn) {
 					try {
-						ws._closeFromConnection(code);
+						ws._closeFromConnection();
 					} catch (err) {
 						mgr.onCallbackError?.(err);
 					}
@@ -159,7 +163,7 @@ export function buildManagerSessionEvents(
 				const ws = mgr.streamRegistry.streams.get(handle);
 				if (ws) {
 					try {
-						ws._closeFromConnection(code);
+						ws._closeFromConnection();
 					} catch (err) {
 						mgr.onCallbackError?.(err);
 					}
@@ -170,7 +174,7 @@ export function buildManagerSessionEvents(
 		},
 		onStreamOpened: (conn, sessionId, stream, bidi) => {
 			const s = mgr.sessionBook.ensure(conn, sessionId);
-			const ws = mgr.streamRegistry.accept(conn, sessionId, stream, bidi);
+			const ws = mgr.streamRegistry.accept(conn, sessionId, stream, bidi, s);
 			s._pushIncomingStream(ws);
 		},
 		onStreamData: (_conn, stream, data, fin, hostToken) => {

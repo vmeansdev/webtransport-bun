@@ -1,12 +1,24 @@
+import { limitRangeError } from "../limit-ranges.js";
+import {
+	assertBooleanOption,
+	assertFunctionOption,
+	assertKnownKeys,
+} from "../options.js";
 import {
 	DEFAULT_WASM_LIMITS,
 	DEFAULT_WASM_RATE_LIMITS,
-	HOST_TIMER_MAX_MS,
 	invalidOption,
-	MAX_STREAMS_PER_SESSION,
+	MAX_QPACK_BLOCKED_STREAMS,
+	MAX_QPACK_TABLE_CAPACITY,
+	NATIVE_RATE_LIMIT_NAMES,
+	WASM_ENDPOINT_OPTION_KEYS,
+	WASM_LIMITS_OPTION_KEYS,
+	WASM_RATE_LIMIT_OPTION_KEYS,
 	WASM_U32_MAX,
 	type WasmEndpointOptions,
 	type WasmNormalizedEndpointOptions,
+	type WasmNormalizedLimits,
+	type WasmRateLimitName,
 } from "./options-defaults.js";
 
 function normalizePositiveInteger(
@@ -21,37 +33,50 @@ function normalizePositiveInteger(
 		throw invalidOption(`${name} must be a positive integer`);
 	}
 	if (value > maximum) {
-		const range =
-			maximum === HOST_TIMER_MAX_MS
-				? "host timer"
-				: maximum === MAX_STREAMS_PER_SESSION
-					? `stream limit (<= ${MAX_STREAMS_PER_SESSION})`
-					: "WASM integer";
-		throw invalidOption(`${name} exceeds the supported ${range} range`);
-	}
-	return value;
-}
-
-function normalizeNonNegativeInteger(
-	name: string,
-	value: number,
-	maximum = WASM_U32_MAX,
-): number {
-	if (!Number.isFinite(value) || !Number.isInteger(value)) {
-		throw invalidOption(`${name} must be a finite integer`);
-	}
-	if (value < 0) {
-		throw invalidOption(`${name} must be a non-negative integer`);
-	}
-	if (value > maximum) {
 		throw invalidOption(`${name} exceeds the supported WASM integer range`);
 	}
 	return value;
 }
 
-function assertLimitRelations(
-	limits: WasmNormalizedEndpointOptions["limits"],
-): void {
+/**
+ * One `limits` field: the range both engines share (`limit-ranges.ts`), then
+ * the wasm engine's own u32 ceiling, which the wasm32 governor needs for the
+ * fields with no shared ceiling.
+ */
+function normalizeLimit(
+	key: keyof WasmNormalizedLimits,
+	value: number | undefined,
+): number {
+	if (value === undefined) return DEFAULT_WASM_LIMITS[key];
+	const error = limitRangeError(key, value);
+	if (error !== null) throw invalidOption(error);
+	if (value > WASM_U32_MAX) {
+		throw invalidOption(
+			`limits.${key} exceeds the supported WASM integer range`,
+		);
+	}
+	return value;
+}
+
+/**
+ * A QPACK setting over its cap is rejected, not clamped, as on the native
+ * backend: advertising something other than what was asked for is a worse
+ * answer than saying no.
+ */
+function normalizeQpackOption(
+	name: string,
+	value: number,
+	maximum: number,
+): number {
+	if (!Number.isInteger(value) || value < 0 || value > maximum) {
+		throw invalidOption(
+			`${name} must be an integer between 0 and ${maximum}, got ${value}`,
+		);
+	}
+	return value;
+}
+
+function assertLimitRelations(limits: WasmNormalizedLimits): void {
 	if (limits.maxQueuedBytesPerStream > limits.maxQueuedBytesPerSession) {
 		throw invalidOption(
 			"limits.maxQueuedBytesPerStream must be <= limits.maxQueuedBytesPerSession",
@@ -79,73 +104,13 @@ function assertLimitRelations(
 	}
 }
 
-function normalizeLimits(
-	options: WasmEndpointOptions,
-): WasmNormalizedEndpointOptions["limits"] {
-	const limits = {
-		maxSessions: normalizePositiveInteger(
-			"limits.maxSessions",
-			options.limits?.maxSessions ?? DEFAULT_WASM_LIMITS.maxSessions,
-		),
-		maxHandshakesInFlight: normalizePositiveInteger(
-			"limits.maxHandshakesInFlight",
-			options.limits?.maxHandshakesInFlight ??
-				DEFAULT_WASM_LIMITS.maxHandshakesInFlight,
-		),
-		maxStreamsPerSessionBidi: normalizePositiveInteger(
-			"limits.maxStreamsPerSessionBidi",
-			options.limits?.maxStreamsPerSessionBidi ??
-				DEFAULT_WASM_LIMITS.maxStreamsPerSessionBidi,
-			MAX_STREAMS_PER_SESSION,
-		),
-		maxStreamsPerSessionUni: normalizePositiveInteger(
-			"limits.maxStreamsPerSessionUni",
-			options.limits?.maxStreamsPerSessionUni ??
-				DEFAULT_WASM_LIMITS.maxStreamsPerSessionUni,
-			MAX_STREAMS_PER_SESSION,
-		),
-		maxStreamsGlobal: normalizePositiveInteger(
-			"limits.maxStreamsGlobal",
-			options.limits?.maxStreamsGlobal ?? DEFAULT_WASM_LIMITS.maxStreamsGlobal,
-		),
-		maxDatagramSize: normalizePositiveInteger(
-			"limits.maxDatagramSize",
-			options.limits?.maxDatagramSize ?? DEFAULT_WASM_LIMITS.maxDatagramSize,
-		),
-		maxQueuedBytesGlobal: normalizePositiveInteger(
-			"limits.maxQueuedBytesGlobal",
-			options.limits?.maxQueuedBytesGlobal ??
-				DEFAULT_WASM_LIMITS.maxQueuedBytesGlobal,
-		),
-		maxQueuedBytesPerSession: normalizePositiveInteger(
-			"limits.maxQueuedBytesPerSession",
-			options.limits?.maxQueuedBytesPerSession ??
-				DEFAULT_WASM_LIMITS.maxQueuedBytesPerSession,
-		),
-		maxQueuedBytesPerStream: normalizePositiveInteger(
-			"limits.maxQueuedBytesPerStream",
-			options.limits?.maxQueuedBytesPerStream ??
-				DEFAULT_WASM_LIMITS.maxQueuedBytesPerStream,
-		),
-		backpressureTimeoutMs: normalizePositiveInteger(
-			"limits.backpressureTimeoutMs",
-			options.limits?.backpressureTimeoutMs ??
-				DEFAULT_WASM_LIMITS.backpressureTimeoutMs,
-			HOST_TIMER_MAX_MS,
-		),
-		handshakeTimeoutMs: normalizePositiveInteger(
-			"limits.handshakeTimeoutMs",
-			options.limits?.handshakeTimeoutMs ??
-				DEFAULT_WASM_LIMITS.handshakeTimeoutMs,
-			HOST_TIMER_MAX_MS,
-		),
-		idleTimeoutMs: normalizePositiveInteger(
-			"limits.idleTimeoutMs",
-			options.limits?.idleTimeoutMs ?? DEFAULT_WASM_LIMITS.idleTimeoutMs,
-			HOST_TIMER_MAX_MS,
-		),
-	} as const;
-
+function normalizeLimits(options: WasmEndpointOptions): WasmNormalizedLimits {
+	const limits = Object.fromEntries(
+		WASM_LIMITS_OPTION_KEYS.map((key) => [
+			key,
+			normalizeLimit(key, options.limits?.[key]),
+		]),
+	) as WasmNormalizedLimits;
 	assertLimitRelations(limits);
 	return limits;
 }
@@ -153,96 +118,78 @@ function normalizeLimits(
 function normalizeRateLimits(
 	options: WasmEndpointOptions,
 ): WasmNormalizedEndpointOptions["rateLimits"] {
-	const rateLimits = {
-		handshakesPerSec: normalizePositiveInteger(
-			"rateLimits.handshakesPerSec",
-			options.rateLimits?.handshakesPerSec ??
-				DEFAULT_WASM_RATE_LIMITS.handshakesPerSec,
-		),
-		handshakesBurst: normalizePositiveInteger(
-			"rateLimits.handshakesBurst",
-			options.rateLimits?.handshakesBurst ??
-				DEFAULT_WASM_RATE_LIMITS.handshakesBurst,
-		),
-		streamOpensPerSec: normalizePositiveInteger(
-			"rateLimits.streamOpensPerSec",
-			options.rateLimits?.streamOpensPerSec ??
-				DEFAULT_WASM_RATE_LIMITS.streamOpensPerSec,
-		),
-		streamOpensBurst: normalizePositiveInteger(
-			"rateLimits.streamOpensBurst",
-			options.rateLimits?.streamOpensBurst ??
-				DEFAULT_WASM_RATE_LIMITS.streamOpensBurst,
-		),
-		datagramsIngressPerSec: normalizePositiveInteger(
-			"rateLimits.datagramsIngressPerSec",
-			options.rateLimits?.datagramsIngressPerSec ??
-				DEFAULT_WASM_RATE_LIMITS.datagramsIngressPerSec,
-		),
-		datagramsIngressBurst: normalizePositiveInteger(
-			"rateLimits.datagramsIngressBurst",
-			options.rateLimits?.datagramsIngressBurst ??
-				DEFAULT_WASM_RATE_LIMITS.datagramsIngressBurst,
-		),
-	} as const;
-
-	if (rateLimits.handshakesBurst < rateLimits.handshakesPerSec) {
-		throw invalidOption(
-			"rateLimits.handshakesBurst must be >= rateLimits.handshakesPerSec",
-		);
+	const rateLimit = (name: WasmRateLimitName) => {
+		const given = options.rateLimits;
+		const nativeName = NATIVE_RATE_LIMIT_NAMES[name];
+		const own = given?.[name];
+		const alias = nativeName === undefined ? undefined : given?.[nativeName];
+		if (own !== undefined && alias !== undefined) {
+			throw invalidOption(
+				`rateLimits.${name} and rateLimits.${nativeName} name the same limit; pass one`,
+			);
+		}
+		const label = `rateLimits.${alias === undefined ? name : nativeName}`;
+		return {
+			label,
+			value: normalizePositiveInteger(
+				label,
+				own ?? alias ?? DEFAULT_WASM_RATE_LIMITS[name],
+			),
+		};
+	};
+	const handshakesPerSec = rateLimit("handshakesPerSec");
+	const handshakesBurst = rateLimit("handshakesBurst");
+	const streamOpensPerSec = rateLimit("streamOpensPerSec");
+	const streamOpensBurst = rateLimit("streamOpensBurst");
+	const datagramsIngressPerSec = rateLimit("datagramsIngressPerSec");
+	const datagramsIngressBurst = rateLimit("datagramsIngressBurst");
+	for (const [rate, burst] of [
+		[handshakesPerSec, handshakesBurst],
+		[streamOpensPerSec, streamOpensBurst],
+		[datagramsIngressPerSec, datagramsIngressBurst],
+	] as const) {
+		if (burst.value < rate.value) {
+			throw invalidOption(`${burst.label} must be >= ${rate.label}`);
+		}
 	}
-	if (rateLimits.streamOpensBurst < rateLimits.streamOpensPerSec) {
-		throw invalidOption(
-			"rateLimits.streamOpensBurst must be >= rateLimits.streamOpensPerSec",
-		);
-	}
-	if (rateLimits.datagramsIngressBurst < rateLimits.datagramsIngressPerSec) {
-		throw invalidOption(
-			"rateLimits.datagramsIngressBurst must be >= rateLimits.datagramsIngressPerSec",
-		);
-	}
-
-	return rateLimits;
+	return {
+		handshakesPerSec: handshakesPerSec.value,
+		handshakesBurst: handshakesBurst.value,
+		streamOpensPerSec: streamOpensPerSec.value,
+		streamOpensBurst: streamOpensBurst.value,
+		datagramsIngressPerSec: datagramsIngressPerSec.value,
+		datagramsIngressBurst: datagramsIngressBurst.value,
+	};
 }
 
 function normalizeQpack(options: WasmEndpointOptions): {
-	enableDynamicQpack: boolean | undefined;
 	qpackMaxTableCapacity: number | undefined;
 	qpackBlockedStreams: number | undefined;
 } {
-	const enableDynamicQpack =
-		options.enableDynamicQpack === undefined
-			? undefined
-			: Boolean(options.enableDynamicQpack);
 	// An explicit capacity wins over the boolean, an explicit `0` included:
 	// naming a capacity is the more specific request, and naming zero asks for
 	// static-only. The native backend resolves the pair the same way.
 	let qpackMaxTableCapacity: number | undefined;
 	let qpackBlockedStreams: number | undefined;
 	if (options.qpackMaxTableCapacity !== undefined) {
-		qpackMaxTableCapacity = Math.min(
-			65536,
-			normalizeNonNegativeInteger(
-				"qpackMaxTableCapacity",
-				options.qpackMaxTableCapacity,
-			),
+		qpackMaxTableCapacity = normalizeQpackOption(
+			"qpackMaxTableCapacity",
+			options.qpackMaxTableCapacity,
+			MAX_QPACK_TABLE_CAPACITY,
 		);
-	} else if (enableDynamicQpack) {
+	} else if (options.enableDynamicQpack) {
 		qpackMaxTableCapacity = 4096;
 	}
 	if (options.qpackBlockedStreams !== undefined) {
-		qpackBlockedStreams = Math.min(
-			128,
-			normalizeNonNegativeInteger(
-				"qpackBlockedStreams",
-				options.qpackBlockedStreams,
-			),
+		qpackBlockedStreams = normalizeQpackOption(
+			"qpackBlockedStreams",
+			options.qpackBlockedStreams,
+			MAX_QPACK_BLOCKED_STREAMS,
 		);
 	} else if (qpackMaxTableCapacity !== undefined && qpackMaxTableCapacity > 0) {
 		qpackBlockedStreams = 16;
 	}
-
-	return { enableDynamicQpack, qpackMaxTableCapacity, qpackBlockedStreams };
+	return { qpackMaxTableCapacity, qpackBlockedStreams };
 }
 
 /**
@@ -254,6 +201,26 @@ function normalizeQpack(options: WasmEndpointOptions): {
 export function normalizeWasmEndpointOptions(
 	options: WasmEndpointOptions = {},
 ): WasmNormalizedEndpointOptions {
+	return normalizeEndpointOptions(options, WASM_ENDPOINT_OPTION_KEYS);
+}
+
+/**
+ * {@link normalizeWasmEndpointOptions} for an entry point whose options extend
+ * the endpoint options: `allowedKeys` is that entry point's whole top-level
+ * key list, so its own keys pass and unknown ones are refused here.
+ */
+export function normalizeEndpointOptions(
+	options: WasmEndpointOptions,
+	allowedKeys: readonly string[],
+): WasmNormalizedEndpointOptions {
+	assertKnownKeys(options, allowedKeys);
+	assertFunctionOption(options.log, "log", false);
+	assertKnownKeys(options.limits, WASM_LIMITS_OPTION_KEYS, "limits");
+	assertKnownKeys(
+		options.rateLimits,
+		WASM_RATE_LIMIT_OPTION_KEYS,
+		"rateLimits",
+	);
 	const limits = normalizeLimits(options);
 	const rateLimits = normalizeRateLimits(options);
 
@@ -266,16 +233,16 @@ export function normalizeWasmEndpointOptions(
 		);
 	}
 
-	let enable0Rtt: boolean | undefined;
-	if (options.enable0Rtt !== undefined) {
-		enable0Rtt = Boolean(options.enable0Rtt);
-	}
-	let shareProcess0RttTicketStore: boolean | undefined;
-	if (options.shareProcess0RttTicketStore !== undefined) {
-		shareProcess0RttTicketStore = Boolean(options.shareProcess0RttTicketStore);
-	}
-
-	const { enableDynamicQpack, qpackMaxTableCapacity, qpackBlockedStreams } =
+	assertBooleanOption(options.enable0Rtt, "enable0Rtt");
+	assertBooleanOption(
+		options.shareProcess0RttTicketStore,
+		"shareProcess0RttTicketStore",
+	);
+	assertBooleanOption(options.enableDynamicQpack, "enableDynamicQpack");
+	assertBooleanOption(options.debug, "debug");
+	const { enable0Rtt, shareProcess0RttTicketStore, enableDynamicQpack } =
+		options;
+	const { qpackMaxTableCapacity, qpackBlockedStreams } =
 		normalizeQpack(options);
 
 	return {

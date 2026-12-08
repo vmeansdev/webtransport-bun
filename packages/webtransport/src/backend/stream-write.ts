@@ -6,6 +6,8 @@ import {
 	WebTransportError,
 } from "../errors.js";
 import type { WasmTransportManager } from "./manager.js";
+import { mapStreamWriteError } from "./manager-ops.js";
+import { sessionEndedError } from "./options-defaults.js";
 
 export async function writeAllToWasmStream(
 	mgr: WasmTransportManager,
@@ -13,6 +15,7 @@ export async function writeAllToWasmStream(
 	source: Uint8Array,
 	writeChunk: (data: Uint8Array) => number,
 	getStopCode: () => number | null,
+	isSessionEnded: () => boolean,
 ): Promise<void> {
 	const data = toUint8Array(source);
 	let owned: Uint8Array | null = null;
@@ -21,6 +24,7 @@ export async function writeAllToWasmStream(
 		mgr.options.limits.backpressureTimeoutMs,
 	);
 	while (off < data.length) {
+		if (isSessionEnded()) throw sessionEndedError();
 		const stopCode = getStopCode();
 		if (stopCode !== null) {
 			throw new WebTransportError(
@@ -32,7 +36,7 @@ export async function writeAllToWasmStream(
 		const view = owned ? owned.subarray(off) : data.subarray(off);
 		const n = writeChunk(view);
 		if (n < 0) {
-			throw mgr._streamWriteError(conn);
+			throw mapStreamWriteError(mgr, conn);
 		}
 		if (n > 0) {
 			off += n;

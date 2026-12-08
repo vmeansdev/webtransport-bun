@@ -12,7 +12,6 @@ export interface SessionInboundHost {
 	readonly options: WasmNormalizedEndpointOptions;
 	emitLog(type: string, fields?: Record<string, unknown>): void;
 	_reportResourceError(error: unknown): void;
-	_recordDatagramDropped(): void;
 }
 
 /** Inbound datagram and incoming-stream queues of one session. */
@@ -26,7 +25,11 @@ export class SessionInboundQueues {
 	private incomingCb: ((stream: WasmStream) => void) | null = null;
 	private incomingQueue: WasmStream[] = [];
 
-	constructor(private readonly host: SessionInboundHost) {}
+	constructor(
+		private readonly host: SessionInboundHost,
+		/** Counts a datagram dropped here on the session and its manager. */
+		private readonly recordDatagramDropped: () => void,
+	) {}
 
 	onDatagram(
 		cb: (data: Uint8Array, reservation?: WasmPayloadReservation) => void,
@@ -68,7 +71,7 @@ export class SessionInboundQueues {
 			this.host._reportResourceError(
 				new Error("E_QUEUE_FULL: maxQueuedBytesPerSession reached"),
 			);
-			this.host._recordDatagramDropped();
+			this.recordDatagramDropped();
 			return false;
 		}
 		this.datagramQueue.push(retained);

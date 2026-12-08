@@ -1,23 +1,31 @@
 import { toUint8Array } from "../buffer-source.js";
+import { normalizeCloseInfo, validateCloseInfo } from "../close-info.js";
 import {
-	E_LIMIT_EXCEEDED,
+	E_QUEUE_FULL,
 	E_SESSION_CLOSED,
 	WebTransportError,
 } from "../errors.js";
+import { assertKnownKeys } from "../options.js";
 import type { WtCloseInfo } from "../shared.js";
-import type { SessionMetricsSnapshot } from "../types.js";
+import type {
+	SessionMetricsSnapshot,
+	WebTransportCongestionControl,
+} from "../types.js";
 import type { WasmTransportManager } from "./manager.js";
+import { DATAGRAM_BUDGET_FULL } from "./manager-datagram-waiters.js";
+import {
+	computeEffectiveMaxDatagramSize,
+	mapDatagramSendError,
+} from "./manager-ops.js";
 import { wasmOperationError } from "./options-defaults.js";
 import type {
 	ReservationDeliveryOptions,
 	WasmPayloadReservation,
 } from "./reservations.js";
 import { SessionInboundQueues } from "./session-inbound.js";
-import {
-	type SessionConnectionStats,
-	sessionConnectionStats,
-} from "./session-stats.js";
+import { sessionConnectionStats } from "./session-stats.js";
 import type { WasmStream } from "./stream.js";
+import type { WasmConnectionStats } from "./unified.js";
 
 /** A WebTransport session (one QUIC connection) through the wasm facade. */
 export class WasmSession {
@@ -42,9 +50,13 @@ export class WasmSession {
 	private readonly inbound: SessionInboundQueues;
 	private datagramsInCount = 0;
 	private datagramsOutCount = 0;
+	/** Inbound datagrams dropped above the endpoint, for getStats(). */
+	private datagramsDroppedCount = 0;
 
+	/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 	constructor(
 		private mgr: WasmTransportManager,
+		/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 		readonly conn: number,
 		private _sessionId: bigint,
 		private readonly configuredMaxDatagramSize: number,
@@ -64,7 +76,9 @@ export class WasmSession {
 		this.draining = new Promise((res) => {
 			this.resolveDraining = res;
 		});
-		this.inbound = new SessionInboundQueues(mgr);
+		this.inbound = new SessionInboundQueues(mgr, () =>
+			this.recordDatagramDropped(),
+		);
 	}
 
 	get sessionId(): bigint {
@@ -74,6 +88,11 @@ export class WasmSession {
 	/** Endpoint backpressure timeout used by waitUntilAvailable stream opens. */
 	get backpressureTimeoutMs(): number {
 		return this.mgr.options.limits.backpressureTimeoutMs;
+	}
+
+	/** @internal True once the session is fully closed. */
+	get _ended(): boolean {
+		return this.isClosed;
 	}
 
 	/** True once close was requested or the session is fully closed. */
@@ -90,9 +109,17 @@ export class WasmSession {
 		return this.mgr.endpoint.connPeer(this.conn) ?? { ip: "0.0.0.0", port: 0 };
 	}
 
+	/** The congestion control this session's endpoint was created with. */
+	get congestionControl(): WebTransportCongestionControl {
+		return this.mgr.options.congestionControl ?? "default";
+	}
+
 	/** Quinn connection stats for W3C getStats(). */
-	connectionStats(): SessionConnectionStats {
-		return sessionConnectionStats(this.mgr.endpoint.connStats(this.conn));
+	connectionStats(): WasmConnectionStats {
+		return sessionConnectionStats(
+			this.mgr.endpoint.connStats(this.conn, this.sessionId),
+			this.datagramsDroppedCount,
+		);
 	}
 
 	/** @internal Bind the real CONNECT stream id once SessionEstablished arrives. */
@@ -110,7 +137,8 @@ export class WasmSession {
 	}
 
 	get maxDatagramSize(): number {
-		return this.mgr._effectiveMaxDatagramSize(
+		return computeEffectiveMaxDatagramSize(
+			this.mgr,
 			this.conn,
 			this.sessionId,
 			this.configuredMaxDatagramSize,
@@ -135,16 +163,33 @@ export class WasmSession {
 				context: "sendDatagram",
 				detail: "maxDatagramSize exceeded",
 			});
-			throw new WebTransportError(
-				E_LIMIT_EXCEEDED,
-				`${E_LIMIT_EXCEEDED}: maxDatagramSize exceeded`,
-			);
+			// The code and bare message native reports for the same refusal.
+			throw new WebTransportError(E_QUEUE_FULL, E_QUEUE_FULL);
 		}
+		// A server send made while others wait goes behind them, as on native.
+		const behind = this.mgr.isServer && this.mgr.datagramWaiters.has(this);
+		if (!behind && this._trySendDatagram(data)) return;
+		// As on native: a server send waits for the byte budget, a client send
+		// fails at once.
+		if (!this.mgr.isServer)
+			throw new WebTransportError(E_QUEUE_FULL, E_QUEUE_FULL);
+		// The caller may reuse its buffer once this call yields.
+		return this.mgr.datagramWaiters.await(this, data.slice());
+	}
+
+	/**
+	 * @internal Send `data` now. False when the queued-byte budget cannot fit
+	 * it; any other refusal throws.
+	 */
+	_trySendDatagram(data: Uint8Array): boolean {
 		if (!this.mgr.endpoint.sendDatagram(this.conn, this.sessionId, data)) {
-			throw this.mgr._datagramSendError(this.conn, this.sessionId);
+			const detail = this.mgr.endpoint.takeDatagramSendError();
+			if (detail.startsWith(DATAGRAM_BUDGET_FULL)) return false;
+			throw mapDatagramSendError(this.mgr, this.conn, this.sessionId, detail);
 		}
 		this.datagramsOutCount += 1;
 		this.mgr._recordDatagramOut();
+		return true;
 	}
 
 	/**
@@ -163,6 +208,7 @@ export class WasmSession {
 	 * sessions on it.
 	 */
 	close(info?: WtCloseInfo): void {
+		validateCloseInfo(info);
 		if (this.isClosed || this.closeRequested) return;
 		this.closeRequested = true;
 		// A local close starts the closing phase, which is what `draining`
@@ -173,6 +219,7 @@ export class WasmSession {
 		// local close. Keep the caller's info so our own `closed` reports what
 		// was asked for, matching native.
 		this.localCloseInfo = info ?? {};
+		this.mgr._rejectDatagramWaiters(this);
 		this.mgr.closeSession(this, info);
 	}
 
@@ -197,6 +244,7 @@ export class WasmSession {
 	 * `datagramsDropped`. Internal-stability: not part of the public contract.
 	 */
 	recordDatagramDropped(): void {
+		this.datagramsDroppedCount += 1;
 		this.mgr._recordDatagramDropped();
 	}
 
@@ -211,13 +259,29 @@ export class WasmSession {
 		};
 	}
 
-	createBidirectionalStream(): WasmStream {
+	/** Takes no options: any key is `E_INVALID_ARGUMENT`. */
+	createBidirectionalStream(options?: Record<string, never>): WasmStream {
+		assertKnownKeys(options, []);
 		this.assertOpen("create a bidirectional stream");
 		return this.mgr.openStream(this, true);
 	}
-	createUnidirectionalStream(): WasmStream {
+	/** Takes no options: any key is `E_INVALID_ARGUMENT`. */
+	createUnidirectionalStream(options?: Record<string, never>): WasmStream {
+		assertKnownKeys(options, []);
 		this.assertOpen("create a unidirectional stream");
 		return this.mgr.openStream(this, false);
+	}
+
+	/**
+	 * @internal Open again after a refused open, for a caller waiting for a
+	 * slot (`waitUntilAvailable`): the first refusal counted in
+	 * `limitExceededCount`, a retry's does not.
+	 */
+	_retryStreamOpen(bidi: boolean): WasmStream {
+		this.assertOpen(
+			bidi ? "create a bidirectional stream" : "create a unidirectional stream",
+		);
+		return this.mgr.openStream(this, bidi, true);
 	}
 	onIncomingStream(cb: (stream: WasmStream) => void): void {
 		this.inbound.onIncomingStream(cb);
@@ -241,6 +305,7 @@ export class WasmSession {
 			// A session that closed without ever draining still leaves the
 			// closing phase behind it; never leave `draining` pending.
 			this.resolveDraining();
+			this.mgr._rejectDatagramWaiters(this);
 			this._dropRetained();
 			if (!this.established) {
 				const error = wasmOperationError(
@@ -253,14 +318,10 @@ export class WasmSession {
 				this.rejectClosed(error);
 				return;
 			}
-			const local = this.localCloseInfo;
+			// What was asked for locally wins; an absent code or reason reads
+			// 0 and "", as on native.
 			this.resolveClosed(
-				local
-					? {
-							code: local.code ?? info.code,
-							reason: local.reason ?? info.reason,
-						}
-					: info,
+				normalizeCloseInfo(this.localCloseInfo ?? undefined, info),
 			);
 		}
 	}

@@ -14,7 +14,13 @@ import {
 	E_TLS,
 	WebTransportError,
 } from "../errors.js";
-import type { ErrorCode, WasmRateLimitOptions } from "../types.js";
+import { optionKeys } from "../options.js";
+import type {
+	ErrorCode,
+	WasmNormalizedRateLimits,
+	WasmRateLimitOptions,
+	WebTransportCongestionControl,
+} from "../types.js";
 
 export type WasmLimitsOptions = {
 	maxSessions?: number;
@@ -31,33 +37,76 @@ export type WasmLimitsOptions = {
 	idleTimeoutMs?: number;
 };
 
-export const DEFAULT_WASM_LIMITS = {
-	maxSessions: 2000,
-	maxHandshakesInFlight: 200,
-	maxStreamsPerSessionBidi: 200,
-	maxStreamsPerSessionUni: 200,
-	maxStreamsGlobal: 50_000,
-	maxDatagramSize: 1200,
-	maxQueuedBytesGlobal: 512 * 1024 * 1024,
-	maxQueuedBytesPerSession: 2 * 1024 * 1024,
-	maxQueuedBytesPerStream: 256 * 1024,
-	backpressureTimeoutMs: 5_000,
-	handshakeTimeoutMs: 10_000,
-	idleTimeoutMs: 60_000,
-} as const;
-
-export const DEFAULT_WASM_RATE_LIMITS = {
-	handshakesPerSec: 20,
-	handshakesBurst: 40,
-	streamOpensPerSec: 200,
-	streamOpensBurst: 400,
-	datagramsIngressPerSec: 2000,
-	datagramsIngressBurst: 5000,
-} as const;
-
-export type WasmNormalizedLimits = {
-	[K in keyof typeof DEFAULT_WASM_LIMITS]: number;
+export const WASM_LIMITS_OPTION_KEYS = optionKeys<WasmLimitsOptions>()([
+	"maxSessions",
+	"maxHandshakesInFlight",
+	"maxStreamsPerSessionBidi",
+	"maxStreamsPerSessionUni",
+	"maxStreamsGlobal",
+	"maxDatagramSize",
+	"maxQueuedBytesGlobal",
+	"maxQueuedBytesPerSession",
+	"maxQueuedBytesPerStream",
+	"backpressureTimeoutMs",
+	"handshakeTimeoutMs",
+	"idleTimeoutMs",
+]);
+export const WASM_RATE_LIMIT_OPTION_KEYS = optionKeys<WasmRateLimitOptions>()([
+	"handshakesPerSec",
+	"handshakesBurst",
+	"streamsPerSec",
+	"streamsBurst",
+	"datagramsPerSec",
+	"datagramsBurst",
+	"streamOpensPerSec",
+	"streamOpensBurst",
+	"datagramsIngressPerSec",
+	"datagramsIngressBurst",
+]);
+export type WasmRateLimitName = keyof typeof DEFAULT_WASM_RATE_LIMITS;
+/** Each wasm rate-limit name with the native (canonical) name it aliases. */
+export const NATIVE_RATE_LIMIT_NAMES: Partial<
+	Record<WasmRateLimitName, keyof WasmRateLimitOptions>
+> = {
+	streamOpensPerSec: "streamsPerSec",
+	streamOpensBurst: "streamsBurst",
+	datagramsIngressPerSec: "datagramsPerSec",
+	datagramsIngressBurst: "datagramsBurst",
 };
+
+/**
+ * Default wasm limits. Frozen, as the root `DEFAULT_LIMITS` is: every wasm
+ * endpoint reads a missing limit from this object, so writing to it would
+ * silently change the defaults of every later server and client.
+ */
+export const DEFAULT_WASM_LIMITS: Readonly<Required<WasmLimitsOptions>> =
+	Object.freeze({
+		maxSessions: 2000,
+		maxHandshakesInFlight: 200,
+		maxStreamsPerSessionBidi: 200,
+		maxStreamsPerSessionUni: 200,
+		maxStreamsGlobal: 50_000,
+		maxDatagramSize: 1200,
+		maxQueuedBytesGlobal: 512 * 1024 * 1024,
+		maxQueuedBytesPerSession: 2 * 1024 * 1024,
+		maxQueuedBytesPerStream: 256 * 1024,
+		backpressureTimeoutMs: 5_000,
+		handshakeTimeoutMs: 10_000,
+		idleTimeoutMs: 60_000,
+	});
+
+/** Default wasm rate limits, under the wasm names. Frozen for the same reason. */
+export const DEFAULT_WASM_RATE_LIMITS: Readonly<WasmNormalizedRateLimits> =
+	Object.freeze({
+		handshakesPerSec: 20,
+		handshakesBurst: 40,
+		streamOpensPerSec: 200,
+		streamOpensBurst: 400,
+		datagramsIngressPerSec: 2000,
+		datagramsIngressBurst: 5000,
+	});
+
+export type WasmNormalizedLimits = Required<WasmLimitsOptions>;
 export type { WasmNormalizedRateLimits } from "../types.js";
 
 export type WasmEndpointOptions = {
@@ -91,16 +140,31 @@ export type WasmEndpointOptions = {
 	 */
 	ticketStore?: TicketStoreHost;
 	/** Quinn congestion preference wired into TransportConfig. */
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 	/** Optional structured ops logger. */
 	log?: (event: { type: string; [k: string]: unknown }) => void;
 	/** When true, log events may include sensitive PEM/key fields. */
 	debug?: boolean;
 };
 
+export const WASM_ENDPOINT_OPTION_KEYS = optionKeys<WasmEndpointOptions>()([
+	"limits",
+	"rateLimits",
+	"wtMaxSessions",
+	"enable0Rtt",
+	"shareProcess0RttTicketStore",
+	"qpackMaxTableCapacity",
+	"qpackBlockedStreams",
+	"enableDynamicQpack",
+	"ticketStore",
+	"congestionControl",
+	"log",
+	"debug",
+]);
+
 export type WasmNormalizedEndpointOptions = {
 	limits: Required<WasmLimitsOptions>;
-	rateLimits: Required<WasmRateLimitOptions>;
+	rateLimits: WasmNormalizedRateLimits;
 	/** Present only when the caller set {@link WasmEndpointOptions.wtMaxSessions}. */
 	wtMaxSessions?: number;
 	/** Present only when the caller set {@link WasmEndpointOptions.enable0Rtt}. */
@@ -109,15 +173,14 @@ export type WasmNormalizedEndpointOptions = {
 	qpackMaxTableCapacity?: number;
 	qpackBlockedStreams?: number;
 	enableDynamicQpack?: boolean;
-	congestionControl?: "default" | "throughput" | "low-latency";
+	congestionControl?: WebTransportCongestionControl;
 };
 
 export const WASM_U32_MAX = 0xffff_ffff;
-export const HOST_TIMER_MAX_MS = 0x7fff_ffff;
-// Same number as MAX_STREAMS_PER_SESSION in index.ts (not exported there): quinn
-// allocates per permitted remote stream, so an unbounded cap costs O(limit) per
-// connection.
-export const MAX_STREAMS_PER_SESSION = 65_536;
+// The engine's hard caps (crates/wasm/src/bridge.rs); the capacity cap is
+// native's too. Native has no blocked-streams option (it always advertises 0).
+export const MAX_QPACK_TABLE_CAPACITY = 65_536;
+export const MAX_QPACK_BLOCKED_STREAMS = 128;
 const WASM_STABLE_ERROR_CODES: readonly ErrorCode[] = [
 	E_TLS,
 	E_HANDSHAKE_TIMEOUT,
@@ -145,6 +208,14 @@ export function wasmOperationError(
 	return new WebTransportError(code, detail || `${code}: ${fallbackMessage}`, {
 		streamErrorCode,
 	});
+}
+
+/** A read or write on a stream whose session has ended. */
+export function sessionEndedError(): WebTransportError {
+	return new WebTransportError(
+		E_SESSION_CLOSED,
+		`${E_SESSION_CLOSED}: the stream's session has ended`,
+	);
 }
 
 /** Same code and `E_INVALID_ARGUMENT: <detail>` message shape the native engine uses. */

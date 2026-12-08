@@ -8,12 +8,7 @@ const ZERO_STATS = {
 	bytesReceived: 0,
 	packetsSent: 0,
 	packetsReceived: 0,
-	datagrams: {
-		droppedIncoming: 0,
-		expiredIncoming: 0,
-		expiredOutgoing: 0,
-		lostOutgoing: 0,
-	},
+	datagrams: { droppedIncoming: 0 },
 };
 
 function snapshot(
@@ -24,12 +19,7 @@ function snapshot(
 		bytesReceived: 20,
 		packetsSent: 3,
 		packetsReceived: 4,
-		datagrams: {
-			droppedIncoming: 1,
-			expiredIncoming: 2,
-			expiredOutgoing: 3,
-			lostOutgoing: 4,
-		},
+		datagrams: { droppedIncoming: 1 },
 		smoothedRttMs: 12,
 		...overrides,
 	};
@@ -37,24 +27,29 @@ function snapshot(
 
 describe("sessionConnectionStats", () => {
 	test("returns zeroed stats when no snapshot is available", () => {
-		expect(sessionConnectionStats(null)).toEqual(ZERO_STATS);
+		expect(sessionConnectionStats(null, 0)).toEqual(ZERO_STATS);
 	});
 
 	test("returns zeroed stats when the snapshot carries an error", () => {
-		expect(sessionConnectionStats(snapshot({ error: "gone" }))).toEqual(
+		expect(sessionConnectionStats(snapshot({ error: "gone" }), 0)).toEqual(
 			ZERO_STATS,
 		);
 	});
 
-	test("passes the counters and datagram stats through for a healthy snapshot", () => {
-		const snap = snapshot();
-		const out = sessionConnectionStats(snap);
+	test("still counts the drops above the endpoint without a snapshot", () => {
+		expect(sessionConnectionStats(null, 2).datagrams).toEqual({
+			droppedIncoming: 2,
+		});
+	});
+
+	test("passes the counters through and adds the drops above the endpoint", () => {
+		const out = sessionConnectionStats(snapshot(), 5);
 		expect(out).toEqual({
 			bytesSent: 10,
 			bytesReceived: 20,
 			packetsSent: 3,
 			packetsReceived: 4,
-			datagrams: snap.datagrams,
+			datagrams: { droppedIncoming: 6 },
 		});
 		expect("smoothedRttMs" in out).toBe(false);
 	});

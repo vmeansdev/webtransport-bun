@@ -1,11 +1,14 @@
 import { toUint8Array } from "../buffer-source.js";
+import { checkStreamErrorCode } from "../errors.js";
 import type { WasmTransportManager } from "./manager.js";
+import { sessionEndedError } from "./options-defaults.js";
 import {
 	accountedReservationBytes,
 	type ReservationDeliveryOptions,
 	type RetainedStreamPayload,
 	type WasmPayloadReservation,
 } from "./reservations.js";
+import type { WasmSession } from "./session.js";
 import { writeAllToWasmStream } from "./stream-write.js";
 
 export class WasmStream {
@@ -21,6 +24,11 @@ export class WasmStream {
 	/** Reset surfaced before a consumer subscribed; replayed by onReset. */
 	private pendingResetCode: number | null = null;
 	private stoppedCb: ((code: number) => void) | null = null;
+	private sessionEndedCb: (() => void) | null = null;
+	/** The session ended under a live recv half before anyone subscribed. */
+	private sessionEndPending = false;
+	/** Set once the session ended: reads and writes fail with E_SESSION_CLOSED. */
+	private sessionEnded = false;
 	private buffered: RetainedStreamPayload[] = [];
 	private bufferedBytes = 0;
 	/** Set when the peer STOP_SENDINGs our send half: writes will fail. */
@@ -31,13 +39,17 @@ export class WasmStream {
 	private recvDone: boolean;
 	private sendDone: boolean;
 
+	/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 	constructor(
 		private mgr: WasmTransportManager,
+		/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 		readonly conn: number,
+		/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 		readonly handle: number,
 		readonly bidi: boolean,
 		/** True for a peer-opened stream (via onStreamOpened). */
 		incoming = false,
+		private session: WasmSession | null = null,
 	) {
 		// Uni streams have only one half live: a peer-opened uni is recv-only
 		// (no send half), a self-opened uni is send-only (no recv half).
@@ -61,6 +73,7 @@ export class WasmStream {
 			source,
 			(chunk) => this.write(chunk),
 			() => this.stopCode,
+			() => this._isSessionEnded(),
 		);
 	}
 
@@ -71,19 +84,26 @@ export class WasmStream {
 	resume(): void {
 		this.mgr.endpoint.streamResume(this.handle);
 	}
+	/** Throws `E_SESSION_CLOSED`, sending nothing, once the stream's session ended. */
 	finish(): void {
+		if (this._isSessionEnded()) throw sessionEndedError();
 		this.mgr.endpoint.streamFinish(this.handle);
 		this.sendDone = true;
 		this._maybeRelease();
 	}
+	/** Throws `E_INVALID_ARGUMENT`, changing nothing, unless `code` is an integer in `0..2^32-1`. */
 	reset(code: number): void {
-		this.mgr.endpoint.streamReset(this.handle, code);
+		this.mgr.endpoint.streamReset(this.handle, checkStreamErrorCode(code));
 		this.sendDone = true;
 		this._maybeRelease();
 	}
-	/** STOP_SENDING on the recv half (cancel an incoming readable). */
+	/**
+	 * STOP_SENDING on the recv half (cancel an incoming readable). Throws
+	 * `E_INVALID_ARGUMENT`, changing nothing, unless `code` is an integer in
+	 * `0..2^32-1`.
+	 */
 	stop(code: number): void {
-		this.mgr.endpoint.streamStop(this.handle, code);
+		this.mgr.endpoint.streamStop(this.handle, checkStreamErrorCode(code));
 		this.recvDone = true;
 		this._dropRetained();
 		this._maybeRelease();
@@ -129,6 +149,17 @@ export class WasmStream {
 	onStopped(cb: (code: number) => void): void {
 		this.stoppedCb = cb;
 		if (this.stopCode !== null) cb(this.stopCode);
+	}
+	/**
+	 * @internal The session ended while the recv half was live: the read side
+	 * fails with E_SESSION_CLOSED. Replayed for a late subscriber, like onReset.
+	 */
+	onSessionEnded(cb: () => void): void {
+		this.sessionEndedCb = cb;
+		if (this.sessionEndPending) {
+			this.sessionEndPending = false;
+			cb();
+		}
 	}
 
 	/** @internal */
@@ -210,20 +241,32 @@ export class WasmStream {
 		this._maybeRelease();
 	}
 	/**
-	 * @internal Called when the underlying connection closes. Errors the
-	 * readable ONLY if its recv half was still live (a cleanly-FINed stream is
-	 * already settled and must not get a spurious reset), then releases.
+	 * @internal Called when the stream's session (or its connection) ends.
+	 * Ends a still-live recv half with E_SESSION_CLOSED, as native does (a
+	 * cleanly-FINed stream is already settled), makes later writes fail the
+	 * same way, then releases.
 	 */
-	_closeFromConnection(code: number): void {
+	_closeFromConnection(): void {
 		this._dropRetained();
+		this.sessionEnded = true;
 		if (!this.recvDone) {
 			this.recvDone = true;
 			// Same parking rule as _pushReset: a consumer subscribing after the
-			// connection died must still observe the failure.
-			this._surfaceReset(code);
+			// session ended must still observe the failure.
+			if (this.sessionEndedCb) this.sessionEndedCb();
+			else this.sessionEndPending = true;
 		}
 		this.sendDone = true;
 		this.mgr._releaseStream(this.handle);
+	}
+
+	/**
+	 * Whether the stream's session ended. A stream whose halves both ended
+	 * left the manager's map, so the session-end sweep never reaches it; its
+	 * session still says so.
+	 */
+	private _isSessionEnded(): boolean {
+		return this.sessionEnded || this.session?._ended === true;
 	}
 
 	/** @internal Release from the manager's map once both halves are done. */

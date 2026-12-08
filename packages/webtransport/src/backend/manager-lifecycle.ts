@@ -20,6 +20,7 @@ export interface ManagerLifecycleHost {
 	readonly reservations: ManagerReservationBook;
 	emitLog(type: string, fields?: Record<string, unknown>): void;
 	_reportResourceError(error: unknown): void;
+	_rejectDatagramWaiters(): void;
 }
 
 /** Ticket persistence, transport ownership and teardown of one endpoint. */
@@ -85,6 +86,7 @@ export class ManagerLifecycle {
 			streamSessionIds: this.host.streamRegistry.owners,
 			failedPendingOpens: this.host.sessionBook.failedPendingOpens,
 			hostReservations: reservations.hostReservations,
+			rejectDatagramWaiters: () => this.host._rejectDatagramWaiters(),
 			closeListeners: this.closeListeners,
 			takeOwnedTransport: () => {
 				const transport = this.ownedTransport;

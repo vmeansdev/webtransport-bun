@@ -97,7 +97,7 @@ describe("wasm backend modular edge cases", () => {
 			wt_tls_snapshot: undefined,
 		});
 		expect(readConnPeer(minimalWasm, 1, 1)).toBeNull();
-		expect(readConnStats(minimalWasm, 1, 1)).toBeNull();
+		expect(readConnStats(minimalWasm, 1, 1, 0n)).toBeNull();
 
 		const closedTls = JSON.parse(updateEndpointTls(minimalWasm, 1, true, "{}"));
 		expect(closedTls.error).toContain("E_SESSION_CLOSED");

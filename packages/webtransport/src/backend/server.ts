@@ -1,10 +1,32 @@
 import { type WasmModule, wasmTlsRefusalCode } from "../backend-wasm.js";
-import { E_UNSUPPORTED_ARGUMENT, WebTransportError } from "../errors.js";
+import { bindPortError, normalizeBindHost } from "../bind-host.js";
+import {
+	E_INVALID_ARGUMENT,
+	E_UNSUPPORTED_ARGUMENT,
+	WebTransportError,
+} from "../errors.js";
+import {
+	assertFunctionOption,
+	assertOptionsContainer,
+	optionKeys,
+} from "../options.js";
+import {
+	assertPemArgument,
+	assertPemPairComplete,
+	decodePem,
+} from "../server-tls-args.js";
 import type { ErrorCode } from "../types.js";
 import type { UdpTransport } from "../wasm-relay.js";
 import { WasmTransportManager } from "./manager.js";
-import { normalizeWasmEndpointOptions } from "./options.js";
+import {
+	normalizeEndpointOptions,
+	normalizeWasmEndpointOptions,
+} from "./options.js";
 import type { WasmEndpointOptions } from "./options-defaults.js";
+import {
+	invalidOption,
+	WASM_ENDPOINT_OPTION_KEYS,
+} from "./options-defaults.js";
 import type { WasmSession } from "./session.js";
 
 /**
@@ -31,6 +53,8 @@ export function createWasmServer(
 	peerAddr = "127.0.0.1:0",
 	opts: WasmEndpointOptions = {},
 ): WasmTransportManager {
+	assertFunctionOption(onSession, "onSession", true);
+	assertOptionsContainer(opts);
 	assertNoServerTicketStore(opts);
 	const normalized = normalizeWasmEndpointOptions(opts);
 	const mgr = WasmTransportManager.create(
@@ -46,6 +70,77 @@ export function createWasmServer(
 	return mgr;
 }
 
+type ServeOverUdpOptions = {
+	localAddress?: string;
+	localPort: number;
+	commonName?: string;
+	validityDays?: number;
+	/** Optional PEM pair — when both set, the endpoint is built atomically (no generate-then-rotate). */
+	certPem?: string;
+	keyPem?: string;
+	onSession: (session: WasmSession) => void;
+} & WasmEndpointOptions;
+
+/**
+ * The PEM pair to build the endpoint with, or none to generate a certificate.
+ * As `createServer`: both halves or neither (an empty string is omitted).
+ */
+function serveOverUdpPemPair(
+	certPem: unknown,
+	keyPem: unknown,
+): { certPem: string; keyPem: string } | Record<string, never> {
+	assertPemArgument(certPem, "certPem");
+	assertPemArgument(keyPem, "keyPem");
+	return assertPemPairComplete(certPem, keyPem)
+		? { certPem: decodePem(certPem), keyPem: decodePem(keyPem) }
+		: {};
+}
+
+const SERVE_OVER_UDP_OPTION_KEYS = optionKeys<ServeOverUdpOptions>()([
+	"localAddress",
+	"localPort",
+	"commonName",
+	"validityDays",
+	"certPem",
+	"keyPem",
+	"onSession",
+	...WASM_ENDPOINT_OPTION_KEYS,
+]);
+
+/**
+ * @internal Refuse a generated-certificate `commonName` that is not a
+ * non-empty string or a `validityDays` outside the integer range `1..14` the
+ * engine would otherwise clamp into (browsers accept a hash-pinned
+ * certificate for at most 14 days). `prefix` is the path the caller's options
+ * put them under, such as `"tls."`.
+ */
+export function assertCertGenerationOptions(
+	commonName: unknown,
+	validityDays: unknown,
+	prefix = "",
+): void {
+	if (
+		commonName !== undefined &&
+		(typeof commonName !== "string" || commonName.length === 0)
+	) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT,
+			`E_INVALID_ARGUMENT: ${prefix}commonName must be a non-empty string`,
+		);
+	}
+	if (
+		validityDays !== undefined &&
+		(!Number.isInteger(validityDays) ||
+			(validityDays as number) < 1 ||
+			(validityDays as number) > 14)
+	) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT,
+			`E_INVALID_ARGUMENT: ${prefix}validityDays must be an integer in 1..14, got ${JSON.stringify(validityDays)}`,
+		);
+	}
+}
+
 /**
  * Browser/IWA convenience: serve WebTransport over a Direct Sockets UDPSocket.
  * Returns the manager and the `serverCertificateHashes` value clients must pin.
@@ -56,23 +151,23 @@ export function createWasmServer(
 export async function serveOverUdp(
 	wasm: WasmModule,
 	bind: (localAddress: string, localPort: number) => Promise<UdpTransport>,
-	opts: {
-		localAddress?: string;
-		localPort: number;
-		commonName?: string;
-		validityDays?: number;
-		/** Optional PEM pair — when both set, the endpoint is built atomically (no generate-then-rotate). */
-		certPem?: string;
-		keyPem?: string;
-		onSession: (session: WasmSession) => void;
-	} & WasmEndpointOptions,
+	opts: ServeOverUdpOptions,
 ): Promise<{
 	manager: WasmTransportManager;
 	certHashBase64: string;
 	localPort: number;
 }> {
 	assertNoServerTicketStore(opts);
-	const normalized = normalizeWasmEndpointOptions(opts);
+	const normalized = normalizeEndpointOptions(opts, SERVE_OVER_UDP_OPTION_KEYS);
+	assertFunctionOption(opts.onSession, "onSession", true);
+	assertCertGenerationOptions(opts.commonName, opts.validityDays);
+	const pemFields = serveOverUdpPemPair(opts.certPem, opts.keyPem);
+	const portError = bindPortError(opts.localPort, "localPort");
+	if (portError !== undefined) throw invalidOption(portError);
+	if (opts.localAddress !== undefined) {
+		const host = normalizeBindHost(opts.localAddress, "localAddress");
+		if ("error" in host) throw invalidOption(host.error);
+	}
 	const udp = await bind(opts.localAddress ?? "0.0.0.0", opts.localPort);
 	// With the ephemeral port 0 the OS picks; the endpoint must be told the real
 	// port or it advertises :0 as its own address.
@@ -86,10 +181,6 @@ export async function serveOverUdp(
 			);
 		}
 		const notBefore = Math.floor(Date.now() / 1000) - 3600;
-		const pemFields =
-			opts.certPem != null && opts.keyPem != null
-				? { certPem: opts.certPem, keyPem: opts.keyPem }
-				: {};
 		const json = wasm.wt_new_server_with_options(
 			JSON.stringify({
 				addr: `${opts.localAddress ?? "0.0.0.0"}:${localPort}`,

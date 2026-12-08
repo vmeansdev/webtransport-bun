@@ -1,10 +1,4 @@
-import type { TicketStoreHost, WasmModule } from "../backend-wasm.js";
-import {
-	E_INVALID_ARGUMENT,
-	E_UNSUPPORTED_ARGUMENT,
-	WebTransportError,
-} from "../errors.js";
-import type { ErrorCode, WasmRateLimitOptions } from "../types.js";
+import type { WasmModule } from "../backend-wasm.js";
 import {
 	wasmCaFingerprint,
 	wasmPoolKey,
@@ -14,62 +8,19 @@ import {
 	wasmPoolTake,
 } from "../wasm-endpoint-pool.js";
 import type { UdpTransport } from "../wasm-relay.js";
+import {
+	validateWasmConnectOptions,
+	type WasmConnectOptions,
+} from "./connect-options.js";
 import { WasmTransportManager } from "./manager.js";
-import { normalizeWasmEndpointOptions } from "./options.js";
-import type {
-	WasmEndpointOptions,
-	WasmLimitsOptions,
-	WasmNormalizedEndpointOptions,
-} from "./options-defaults.js";
+import type { WasmNormalizedEndpointOptions } from "./options-defaults.js";
 import { awaitClientReady } from "./reservations.js";
 import type { WasmSession } from "./session.js";
 
-export interface WasmConnectOptions {
-	/**
-	 * Comma-separated base64 SHA-256 cert hashes to pin (the `hashBase64` from
-	 * `serveOverUdp`/`wt_generate_cert`) — the browser's
-	 * `serverCertificateHashes` trust model. STRONGLY recommended: without it
-	 * the client accepts ANY server certificate.
-	 */
-	certHashBase64?: string;
-	/**
-	 * PEM bundle of CA roots to verify the server's chain against, as an
-	 * alternative to `certHashBase64` pinning. Mutually exclusive with it, and
-	 * the only roots trusted — wasm has no system trust store.
-	 */
-	caPem?: string;
-	limits?: WasmLimitsOptions;
-	rateLimits?: WasmRateLimitOptions;
-	wtMaxSessions?: number;
-	/** Opt-in QUIC TLS 1.3 early data (default false). */
-	enable0Rtt?: boolean;
-	/**
-	 * Share the process-local 0-RTT ticket store across Wasm endpoints in this
-	 * process (default false / per-endpoint). Same semantics as
-	 * {@link WasmEndpointOptions.shareProcess0RttTicketStore}.
-	 */
-	shareProcess0RttTicketStore?: boolean;
-	/**
-	 * Opt-in dynamic QPACK table capacity (bytes). Default 0 (literal-only).
-	 * Prefer {@link enableDynamicQpack} for the 4096/16 preset.
-	 */
-	qpackMaxTableCapacity?: number;
-	/** SETTINGS_QPACK_BLOCKED_STREAMS; default 0, or 16 when capacity > 0 and omitted. */
-	qpackBlockedStreams?: number;
-	/** Alias for `{ qpackMaxTableCapacity: 4096, qpackBlockedStreams: 16 }`. */
-	enableDynamicQpack?: boolean;
-	/**
-	 * Optional JS host for 0-RTT ticket hydrate/dump across fresh endpoints.
-	 * Process-local opaque vault blobs only; durable IndexedDB is out of scope.
-	 */
-	ticketStore?: TicketStoreHost;
-	/** W3C facade options applied when wrapping the session as WasmWebTransport. */
-	allowPooling?: boolean;
-	requireUnreliable?: boolean;
-	congestionControl?: "default" | "throughput" | "low-latency";
-	strictW3CErrors?: boolean;
-	datagramsReadableType?: "bytes" | "default";
-}
+export {
+	validateWasmConnectOptions,
+	type WasmConnectOptions,
+} from "./connect-options.js";
 
 function acquirePooledManager(args: {
 	createManager: () => WasmTransportManager;
@@ -79,6 +30,7 @@ function acquirePooledManager(args: {
 	peerAddr: string;
 	opts: WasmConnectOptions;
 	normalized: WasmNormalizedEndpointOptions;
+	certHashBase64: string | undefined;
 	caFingerprint: string | undefined;
 }): { mgr: WasmTransportManager; lease: () => void } {
 	const {
@@ -89,6 +41,7 @@ function acquirePooledManager(args: {
 		peerAddr,
 		opts,
 		normalized,
+		certHashBase64,
 		caFingerprint,
 	} = args;
 	let mgr: WasmTransportManager;
@@ -114,15 +67,14 @@ function acquirePooledManager(args: {
 		serverName: host,
 		requireUnreliable: opts.requireUnreliable,
 		congestionControl: opts.congestionControl,
-		tlsFingerprint: opts.certHashBase64
-			? `cert:${opts.certHashBase64}`
+		tlsFingerprint: certHashBase64
+			? `cert:${certHashBase64}`
 			: caFingerprint
 				? `ca:${caFingerprint}`
 				: "accept-any",
 		peerAddr,
 		addr,
 		limits: normalized.limits,
-		rateLimits: normalized.rateLimits,
 		wtMaxSessions: normalized.wtMaxSessions,
 		qpackMaxTableCapacity: normalized.qpackMaxTableCapacity,
 		qpackBlockedStreams: normalized.qpackBlockedStreams,
@@ -185,26 +137,8 @@ export async function connectWasm(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ session: WasmSession; manager: WasmTransportManager }> {
-	const normalized = normalizeWasmEndpointOptions(opts);
+	const { normalized, certHashBase64 } = validateWasmConnectOptions(opts);
 	const allowPooling = opts.allowPooling === true;
-	if (allowPooling && opts.certHashBase64) {
-		throw new WebTransportError(
-			E_UNSUPPORTED_ARGUMENT as ErrorCode,
-			"E_UNSUPPORTED_ARGUMENT: serverCertificateHashes cannot be used with allowPooling=true",
-		);
-	}
-	if (allowPooling && normalized.enable0Rtt === true) {
-		throw new WebTransportError(
-			E_UNSUPPORTED_ARGUMENT as ErrorCode,
-			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
-		);
-	}
-	if (opts.certHashBase64 && opts.caPem) {
-		throw new WebTransportError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: certHashBase64 and caPem are mutually exclusive",
-		);
-	}
 
 	const createManager = (): WasmTransportManager => {
 		try {
@@ -216,7 +150,7 @@ export async function connectWasm(
 				peerAddr,
 				null,
 				normalized,
-				opts.certHashBase64,
+				certHashBase64,
 				opts.ticketStore ?? null,
 				opts.caPem,
 			);
@@ -244,6 +178,7 @@ export async function connectWasm(
 			peerAddr,
 			opts,
 			normalized,
+			certHashBase64,
 			caFingerprint,
 		}));
 	} else {

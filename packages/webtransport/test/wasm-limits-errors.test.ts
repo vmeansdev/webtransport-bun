@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { WasmSession, WasmStream, WasmWebTransport } from "../src/backend.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
-	E_LIMIT_EXCEEDED,
 	E_QUEUE_FULL,
 	E_SESSION_CLOSED,
 	E_STOP_SENDING,
@@ -262,7 +261,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				);
 				await expect(
 					pair.clientSession.sendDatagram(new Uint8Array(64 * 1024)),
-				).rejects.toMatchObject({ code: E_LIMIT_EXCEEDED });
+				).rejects.toMatchObject({ code: E_QUEUE_FULL });
 			} finally {
 				pair.clientManager.close();
 				pair.serverManager.close();
@@ -306,7 +305,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		});
 
 		const { manager: stalledManager } = fakeManager({
-			backpressureTimeoutMs: 5,
+			backpressureTimeoutMs: 100,
 		});
 		const stalled = new WasmStream(stalledManager, 1, 31, false, false);
 		await expect(stalled.writeAll(new Uint8Array([1]))).rejects.toMatchObject({

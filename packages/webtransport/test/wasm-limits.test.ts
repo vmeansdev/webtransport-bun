@@ -196,7 +196,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 					backpressureTimeoutMs: maxTimerMs + 1,
 				},
 			}),
-		).toThrow(/host timer range/);
+		).toThrow(/limits\.backpressureTimeoutMs must be <= 2147483647/);
 	});
 
 	test("connect validates client options before endpoint construction", async () => {

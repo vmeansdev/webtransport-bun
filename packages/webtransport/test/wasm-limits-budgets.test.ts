@@ -121,14 +121,15 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		expect(resets).toEqual([7]);
 	});
 
-	test("a connection close before onReset subscription is parked, not dropped", () => {
+	test("a session end before subscription is parked as a session end, not a reset", () => {
 		const { manager } = fakeManager({});
 		const stream = new WasmStream(manager, 1, 9, false, true);
-		stream._closeFromConnection(3);
+		stream._closeFromConnection();
 
-		const resets: number[] = [];
-		stream.onReset((code) => resets.push(code));
-		expect(resets).toEqual([3]);
+		const seen: string[] = [];
+		stream.onReset((code) => seen.push(`reset:${code}`));
+		stream.onSessionEnded(() => seen.push("session ended"));
+		expect(seen).toEqual(["session ended"]);
 	});
 
 	test("per-stream overflow resets an already-subscribed reset consumer synchronously", () => {
@@ -312,7 +313,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 	});
 
 	test("configured backpressure timeout rejects a stalled write with a stable code", async () => {
-		const { manager } = fakeManager({ backpressureTimeoutMs: 5 });
+		const { manager } = fakeManager({ backpressureTimeoutMs: 100 });
 		const stream = new WasmStream(manager, 1, 31, false, false);
 		await expect(stream.writeAll(new Uint8Array([1]))).rejects.toThrow(
 			/E_BACKPRESSURE_TIMEOUT/,

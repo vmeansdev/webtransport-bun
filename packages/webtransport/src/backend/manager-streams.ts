@@ -16,14 +16,16 @@ export class ManagerStreamRegistry {
 			handle: number,
 			bidi: boolean,
 			incoming: boolean,
+			session: WasmSession,
 		) => WasmStream,
 	) {}
 
-	open(session: WasmSession, bidi: boolean): WasmStream {
+	open(session: WasmSession, bidi: boolean, retry = false): WasmStream {
 		const handle = this.host.endpoint.openStream(
 			session.conn,
 			session.sessionId,
 			bidi,
+			retry,
 		);
 		if (handle < 0) {
 			const detail = this.host.endpoint.takeLastError();
@@ -34,7 +36,7 @@ export class ManagerStreamRegistry {
 			);
 		}
 		return this.track(
-			this.createStream(session.conn, handle, bidi, false),
+			this.createStream(session.conn, handle, bidi, false, session),
 			handle,
 			session.sessionId,
 		);
@@ -46,9 +48,10 @@ export class ManagerStreamRegistry {
 		sessionId: bigint,
 		handle: number,
 		bidi: boolean,
+		session: WasmSession,
 	): WasmStream {
 		return this.track(
-			this.createStream(conn, handle, bidi, true),
+			this.createStream(conn, handle, bidi, true, session),
 			handle,
 			sessionId,
 		);
