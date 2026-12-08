@@ -238,8 +238,18 @@ wasm server refused such a connection at the QUIC level and its clients saw
 `E_LIMIT_EXCEEDED`; a wasm client also read a 429 as `E_SESSION_CLOSED`). A
 connection carrying several wasm sessions (`wtMaxSessions` > 1) is charged one
 handshake. A native client reports any non-2xx CONNECT answer as
-`E_RATE_LIMITED`; a wasm client reports 429 so and any other status as
-`E_SESSION_CLOSED`.
+`E_RATE_LIMITED` (a known limitation: a 404 or 500 from a non-WebTransport
+server reads as a rate limit too); a wasm client reports 429 so and any other
+status as `E_SESSION_CLOSED`.
+
+A native server's endpoint keeps draining for a moment after `server.close()`
+resolves. A native client that dials the closed port in that window is
+refused at the QUIC level and rejects with `E_LIMIT_EXCEEDED` ("admission
+limit") at once; once the endpoint is gone the dial gets no answer and
+rejects with `E_HANDSHAKE_TIMEOUT`. On macOS the first window was under
+150 ms in a local probe, but its length is not bounded by the API. Treat
+either code from a server you just closed as "not listening", not as
+overload.
 
 A third limit looks like a rate but caps concurrency:
 `rateLimits.handshakesBurst` (default 40) is also the most sessions one client

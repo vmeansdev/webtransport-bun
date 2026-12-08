@@ -77,6 +77,9 @@ every server into one group. Snapshot fields not listed here are available from
 | sniCertSelections | number | Handshakes served by hostname-specific SNI certificates |
 | defaultCertSelections | number | Handshakes served by the default certificate |
 | unknownSniRejectedCount | number | Handshakes rejected because SNI did not match a configured hostname |
+| handshakeLatency | HistogramSnapshot? | Server handshake duration histogram; see "Latency histograms" below. Native only; omitted on WASM |
+| datagramEnqueueLatency | HistogramSnapshot? | Server `sendDatagram()` enqueue duration histogram; see "Latency histograms" below. Native only; omitted on WASM |
+| streamOpenLatency | HistogramSnapshot? | Server stream-open duration histogram; see "Latency histograms" below. Native only; omitted on WASM |
 
 ### Diagnostic fields
 
