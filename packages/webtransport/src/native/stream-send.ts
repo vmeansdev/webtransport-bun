@@ -7,16 +7,16 @@ import {
 	type StreamHandleId,
 	sendResetCode,
 	sessionClosedError,
-	streamError,
 	type WriteErrorSource,
 	WT_RESET,
 	WT_SESSION_END,
 	WT_WRITE_ERROR,
 } from "./stream-common.js";
 import {
-	finishNativeWriter,
+	finishNodeWriter,
+	type NodeSendState,
 	reportUnhandledStreamErrors,
-	writeNativeChunk,
+	writeNodeChunk,
 } from "./stream-io.js";
 
 export interface SendStreamOptions extends WritableOptions {
@@ -58,33 +58,24 @@ export class SendStream
 		_encoding: BufferEncoding,
 		callback: (error?: Error | null) => void,
 	): void {
-		if (this.#sessionEnded) {
-			callback(sessionClosedError());
-			return;
-		}
-		const h = this.#nativeHandle;
-		if (!h || this.#destroyed) {
-			callback(streamError("E_STREAM_RESET"));
-			return;
-		}
-		writeNativeChunk(h, chunk, callback, (err) => {
+		writeNodeChunk(this.#sendState(), chunk, callback, (err) => {
 			this.#sendError = err;
 		});
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
-		if (this.#sessionEnded) {
-			callback(sessionClosedError());
-			return;
-		}
-		const h = this.#nativeHandle;
-		if (!h || this.#destroyed) {
-			callback();
-			return;
-		}
-		finishNativeWriter(h, callback, (err) => {
+		finishNodeWriter(this.#sendState(), callback, (err) => {
 			this.#sendError = err;
 		});
+	}
+
+	/** No `sendError`: a failed write destroys this stream (autoDestroy). */
+	#sendState(): NodeSendState {
+		return {
+			sessionEnded: this.#sessionEnded,
+			sendError: null,
+			handle: this.#destroyed ? null : this.#nativeHandle,
+		};
 	}
 
 	override _destroy(

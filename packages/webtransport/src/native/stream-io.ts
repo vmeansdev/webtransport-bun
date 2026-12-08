@@ -80,6 +80,46 @@ export function readNativeIntoNode(
 		);
 }
 
+/** What a native Node stream's `_write` and `_final` check first. */
+export type NodeSendState = {
+	sessionEnded: boolean;
+	/** The failure that already ended the send half, if the stream keeps one. */
+	sendError: Error | null;
+	/** The live handle, or null once the stream released it. */
+	handle: unknown;
+};
+
+/**
+ * A Node `_write` on a native handle: E_SESSION_CLOSED once the session
+ * ended, the earlier send failure, E_STREAM_RESET once the handle is gone,
+ * else the native write.
+ */
+export function writeNodeChunk(
+	state: NodeSendState,
+	chunk: Buffer,
+	callback: Callback,
+	onFail: (err: Error) => void,
+): void {
+	if (state.sessionEnded) callback(sessionClosedError());
+	else if (state.sendError) callback(state.sendError);
+	else if (!state.handle) callback(streamError("E_STREAM_RESET"));
+	else writeNativeChunk(state.handle, chunk, callback, onFail);
+}
+
+/**
+ * A Node `_final` on a native handle: E_SESSION_CLOSED once the session
+ * ended, nothing once the handle is gone, else the native finish.
+ */
+export function finishNodeWriter(
+	state: NodeSendState,
+	callback: Callback,
+	onFail: (err: Error) => void,
+): void {
+	if (state.sessionEnded) callback(sessionClosedError());
+	else if (!state.handle) callback();
+	else finishNativeWriter(state.handle, callback, onFail);
+}
+
 /** Write `chunk` to a native send handle; a failure goes to `onFail` first. */
 export function writeNativeChunk(
 	h: any,

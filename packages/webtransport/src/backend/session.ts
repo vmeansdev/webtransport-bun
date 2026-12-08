@@ -1,5 +1,5 @@
 import { toUint8Array } from "../buffer-source.js";
-import { normalizeCloseInfo, validateCloseInfo } from "../close-info.js";
+import { validateCloseInfo } from "../close-info.js";
 import { E_SESSION_CLOSED, WebTransportError } from "../errors.js";
 import { assertKnownKeys } from "../options.js";
 import type { WtCloseInfo } from "../shared.js";
@@ -9,7 +9,6 @@ import type {
 } from "../types.js";
 import type { WasmTransportManager } from "./manager.js";
 import { computeEffectiveMaxDatagramSize } from "./manager-ops.js";
-import { wasmOperationError } from "./options-defaults.js";
 import type {
 	ReservationDeliveryOptions,
 	WasmPayloadReservation,
@@ -19,6 +18,7 @@ import { SessionInboundQueues } from "./session-inbound.js";
 import {
 	createSessionSignals,
 	type SessionSignals,
+	settleSessionClosed,
 } from "./session-signals.js";
 import { sessionConnectionStats } from "./session-stats.js";
 import type { WasmStream } from "./stream.js";
@@ -260,21 +260,12 @@ export class WasmSession {
 			this.signals.resolveDraining();
 			this.mgr._rejectDatagramWaiters(this);
 			this._dropRetained();
-			if (!this.established) {
-				const error = wasmOperationError(
-					errorDetail ||
-						`${E_SESSION_CLOSED}: connection closed before session established (code ${info.code ?? 0})`,
-					E_SESSION_CLOSED,
-					"connection closed before session established",
-				);
-				this.signals.rejectReady(error);
-				this.signals.rejectClosed(error);
-				return;
-			}
-			// What was asked for locally wins; an absent code or reason reads
-			// 0 and "", as on native.
-			this.signals.resolveClosed(
-				normalizeCloseInfo(this.localCloseInfo ?? undefined, info),
+			settleSessionClosed(
+				this.signals,
+				this.established,
+				info,
+				this.localCloseInfo,
+				errorDetail,
 			);
 		}
 	}

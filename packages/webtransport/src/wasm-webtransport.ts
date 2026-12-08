@@ -30,7 +30,8 @@ import {
 	type WebTransportBidirectionalStream,
 	type WebTransportDatagramDuplexStream,
 } from "./wasm/wt-open.js";
-import { streamWritable, toBidi } from "./wasm/wt-streams.js";
+import { toBidi } from "./wasm/wt-streams.js";
+import { streamWritable } from "./wasm/wt-writable.js";
 
 export { validateWasmWebTransportOptions } from "./wasm/wt-open.js";
 export {

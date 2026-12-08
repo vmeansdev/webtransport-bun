@@ -10,6 +10,7 @@ import {
 	type WasmPayloadReservation,
 } from "./reservations.js";
 import type { WasmSession } from "./session.js";
+import { StreamSignals } from "./stream-signals.js";
 import { writeAllToWasmStream } from "./stream-write.js";
 
 export class WasmStream {
@@ -21,19 +22,11 @@ export class WasmStream {
 		  ) => void)
 		| null = null;
 	private dataCbRetainsReservation = false;
-	private resetCb: ((code: number) => void) | null = null;
-	/** Reset surfaced before a consumer subscribed; replayed by onReset. */
-	private pendingResetCode: number | null = null;
-	private stoppedCb: ((code: number) => void) | null = null;
-	private sessionEndedCb: (() => void) | null = null;
-	/** The session ended under a live recv half before anyone subscribed. */
-	private sessionEndPending = false;
+	private readonly signals = new StreamSignals();
 	/** Set once the session ended: reads and writes fail with E_SESSION_CLOSED. */
 	private sessionEnded = false;
 	private buffered: RetainedStreamPayload[] = [];
 	private bufferedBytes = 0;
-	/** Set when the peer STOP_SENDINGs our send half: writes will fail. */
-	private stopCode: number | null = null;
 	// Per-half completion, mirroring the Rust core. The manager releases this
 	// handle only when BOTH halves are done, so a bidi stream that FINs its
 	// recv half can still deliver a later STOP_SENDING on its live send half.
@@ -72,7 +65,7 @@ export class WasmStream {
 			this.conn,
 			source,
 			(chunk) => this.write(chunk),
-			() => this.stopCode,
+			() => this.signals.stopCode,
 			() => this._isSessionEnded(),
 			this.session,
 		);
@@ -125,31 +118,20 @@ export class WasmStream {
 		this.bufferedBytes = 0;
 		deliverQueued(buffered, (item) => this._deliverData(item));
 	}
+	/** Peer RESET_STREAM; replayed for a consumer that subscribes late. */
 	onReset(cb: (code: number) => void): void {
-		this.resetCb = cb;
-		// A reset surfaced before subscription (e.g. a recv-budget overflow on a
-		// stream nobody was reading yet) must not strand a later consumer.
-		if (this.pendingResetCode !== null) {
-			const code = this.pendingResetCode;
-			this.pendingResetCode = null;
-			cb(code);
-		}
+		this.signals.onReset(cb);
 	}
 	/** Peer STOP_SENDING on our send half; reads continue, writes will fail. */
 	onStopped(cb: (code: number) => void): void {
-		this.stoppedCb = cb;
-		if (this.stopCode !== null) cb(this.stopCode);
+		this.signals.onStopped(cb);
 	}
 	/**
 	 * @internal The session ended while the recv half was live: the read side
 	 * fails with E_SESSION_CLOSED. Replayed for a late subscriber, like onReset.
 	 */
 	onSessionEnded(cb: () => void): void {
-		this.sessionEndedCb = cb;
-		if (this.sessionEndPending) {
-			this.sessionEndPending = false;
-			cb();
-		}
+		this.signals.onSessionEnded(cb);
 	}
 
 	/** @internal */
@@ -202,20 +184,15 @@ export class WasmStream {
 		if (this.recvDone) return;
 		this.mgr.endpoint.streamStop(this.handle, 0);
 		this.recvDone = true;
-		this._surfaceReset(0);
+		this.signals.reset(0);
 		this._maybeRelease();
-	}
-	/** Deliver a reset now, or park it for the eventual onReset subscriber. */
-	private _surfaceReset(code: number): void {
-		if (this.resetCb) this.resetCb(code);
-		else this.pendingResetCode = code;
 	}
 	/** @internal */
 	_pushReset(code: number): void {
 		this._dropRetained();
 		// Park for a late subscriber like every other reset path — a peer reset
 		// arriving before onReset must error the eventual consumer, not vanish.
-		this._surfaceReset(code);
+		this.signals.reset(code);
 		// A reset ends the recv half. On connection teardown the manager also
 		// force-releases, so mark the send half done too to guarantee release.
 		this.recvDone = true;
@@ -223,10 +200,7 @@ export class WasmStream {
 	}
 	/** @internal */
 	_pushStopped(code: number): void {
-		if (this.stopCode === null) {
-			this.stopCode = code;
-			this.stoppedCb?.(code);
-		}
+		this.signals.stopped(code);
 		this.sendDone = true;
 		this._maybeRelease();
 	}
@@ -243,8 +217,7 @@ export class WasmStream {
 			this.recvDone = true;
 			// Same parking rule as _pushReset: a consumer subscribing after the
 			// session ended must still observe the failure.
-			if (this.sessionEndedCb) this.sessionEndedCb();
-			else this.sessionEndPending = true;
+			this.signals.sessionEnded();
 		}
 		this.sendDone = true;
 		this.mgr._releaseStream(this.handle);

@@ -450,15 +450,10 @@ export declare class WasmStream {
     private session;
     private dataCb;
     private dataCbRetainsReservation;
-    private resetCb;
-    private pendingResetCode;
-    private stoppedCb;
-    private sessionEndedCb;
-    private sessionEndPending;
+    private readonly signals;
     private sessionEnded;
     private buffered;
     private bufferedBytes;
-    private stopCode;
     private recvDone;
     private sendDone;
     /** @experimental */
@@ -478,7 +473,6 @@ export declare class WasmStream {
     onData(cb: (data: Uint8Array, fin: boolean, reservation?: WasmPayloadReservation) => void, options?: ReservationDeliveryOptions): void;
     onReset(cb: (code: number) => void): void;
     onStopped(cb: (code: number) => void): void;
-    private _surfaceReset;
     private _isSessionEnded;
     private _deliverData;
 }

@@ -118,6 +118,7 @@ bun_floors = {
     "packages/webtransport/src/backend/session-signals.ts": (90.0, 90.0, None),
     "packages/webtransport/src/backend/session-stats.ts": (90.0, 90.0, None),
     "packages/webtransport/src/backend/stream.ts": (90.0, 90.0, None),
+    "packages/webtransport/src/backend/stream-signals.ts": (90.0, 90.0, None),
     "packages/webtransport/src/backend/stream-write.ts": (90.0, 90.0, None),
     "packages/webtransport/src/backend/unified.ts": (90.0, 90.0, None),
     "packages/webtransport/src/backend-wasm.ts": (90.0, 90.0, None),
@@ -133,6 +134,7 @@ bun_floors = {
     "packages/webtransport/src/wasm/wt-incoming.ts": (90.0, 90.0, None),
     "packages/webtransport/src/wasm/wt-open.ts": (90.0, 90.0, None),
     "packages/webtransport/src/wasm/wt-streams.ts": (90.0, 90.0, None),
+    "packages/webtransport/src/wasm/wt-writable.ts": (90.0, 90.0, None),
 }
 
 failures = []

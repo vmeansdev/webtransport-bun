@@ -9,6 +9,7 @@ import {
 	BidiStream,
 	RecvStream,
 	SendStream,
+	type SessionEndable,
 	SessionStreams,
 } from "../streams.js";
 import type { CloseInfo, ErrorCode } from "../types.js";
@@ -40,6 +41,19 @@ import type {
 	ClientSession,
 	StreamOpenOptions,
 } from "./types-session.js";
+
+type NodeStreamClass<T> = new (opts: {
+	handleId: number;
+	nativeHandle: unknown;
+}) => T;
+
+/** The Node stream `Stream` for an addon stream handle. */
+function wrapNative<T>(Stream: NodeStreamClass<T>, nativeStream: any): T {
+	return new Stream({
+		handleId: nativeStream?.id ?? 0,
+		nativeHandle: nativeStream,
+	});
+}
 
 /** @internal */
 export class NativeClientSession implements ClientSession {
@@ -169,30 +183,48 @@ export class NativeClientSession implements ClientSession {
 		return this.#incomingDatagramsCache;
 	}
 
-	async createBidirectionalStream(
-		options?: StreamOpenOptions,
-	): Promise<Duplex> {
+	createBidirectionalStream(options?: StreamOpenOptions): Promise<Duplex> {
+		return this.#open("bidi", options, BidiStream);
+	}
+
+	incomingBidirectionalStreams(): AsyncIterable<Duplex> {
+		return this.#accept("bidi", BidiStream);
+	}
+
+	createUnidirectionalStream(options?: StreamOpenOptions): Promise<Writable> {
+		return this.#open("uni", options, SendStream);
+	}
+
+	incomingUnidirectionalStreams(): AsyncIterable<Readable> {
+		return this.#accept("uni", RecvStream);
+	}
+
+	/** Open a native stream (waiting for a slot under `waitUntilAvailable`)
+	 * and hand it to the session as a `Stream`. */
+	async #open<T extends SessionEndable & (Duplex | Writable)>(
+		kind: "bidi" | "uni",
+		options: StreamOpenOptions | undefined,
+		Stream: NodeStreamClass<T>,
+	): Promise<T> {
 		if (this.#closed)
 			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		const h = this.#nativeHandle;
 		try {
-			const nativeStream = (await openStreamWithWait(
-				() => this.#nativeHandle.createBidiStream().then(unwrapNativeValue),
+			const nativeStream: any = await openStreamWithWait(
+				() =>
+					(kind === "bidi" ? h.createBidiStream() : h.createUniStream()).then(
+						unwrapNativeValue,
+					),
 				options,
 				this.#streamOpenWaitTimeoutMs,
 				() => this.#closed,
-				boundNativeCapacityWait(this.#nativeHandle, "bidi") ??
+				boundNativeCapacityWait(h, kind) ??
 					createPollingCapacityWaiter(() => this.#closed),
 				this.#strictW3CErrors,
-			)) as any;
+			);
 			return adoptOpenedStream(
 				() =>
-					this.#streams.track(
-						new BidiStream({
-							handleId: nativeStream?.id ?? 0,
-							nativeHandle: nativeStream,
-						}),
-						nativeStream,
-					),
+					this.#streams.track(wrapNative(Stream, nativeStream), nativeStream),
 				() => this.#closed,
 			);
 		} catch (err) {
@@ -200,66 +232,20 @@ export class NativeClientSession implements ClientSession {
 		}
 	}
 
-	async *incomingBidirectionalStreams(): AsyncIterable<Duplex> {
+	/** The peer's streams of `kind`, each handed to the session as a `Stream`. */
+	async *#accept<T extends SessionEndable & (Duplex | Readable)>(
+		kind: "bidi" | "uni",
+		Stream: NodeStreamClass<T>,
+	): AsyncIterable<T> {
 		while (!this.#closed) {
 			try {
-				const nativeStream = await this.#nativeHandle.acceptBidiStream();
+				const h = this.#nativeHandle;
+				const nativeStream: any = await (kind === "bidi"
+					? h.acceptBidiStream()
+					: h.acceptUniStream());
 				if (!nativeStream) break;
 				yield this.#streams.track(
-					new BidiStream({
-						handleId: nativeStream?.id ?? 0,
-						nativeHandle: nativeStream,
-					}),
-					nativeStream,
-				);
-			} catch (err) {
-				if (isSessionCloseError(err)) break;
-				throw toWebTransportError(err, this.#strictW3CErrors);
-			}
-		}
-	}
-
-	async createUnidirectionalStream(
-		options?: StreamOpenOptions,
-	): Promise<Writable> {
-		if (this.#closed)
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		try {
-			const nativeStream = (await openStreamWithWait(
-				() => this.#nativeHandle.createUniStream().then(unwrapNativeValue),
-				options,
-				this.#streamOpenWaitTimeoutMs,
-				() => this.#closed,
-				boundNativeCapacityWait(this.#nativeHandle, "uni") ??
-					createPollingCapacityWaiter(() => this.#closed),
-				this.#strictW3CErrors,
-			)) as any;
-			return adoptOpenedStream(
-				() =>
-					this.#streams.track(
-						new SendStream({
-							handleId: nativeStream?.id ?? 0,
-							nativeHandle: nativeStream,
-						}),
-						nativeStream,
-					),
-				() => this.#closed,
-			);
-		} catch (err) {
-			throw toWebTransportError(err, this.#strictW3CErrors);
-		}
-	}
-
-	async *incomingUnidirectionalStreams(): AsyncIterable<Readable> {
-		while (!this.#closed) {
-			try {
-				const nativeStream = await this.#nativeHandle.acceptUniStream();
-				if (!nativeStream) break;
-				yield this.#streams.track(
-					new RecvStream({
-						handleId: nativeStream?.id ?? 0,
-						nativeHandle: nativeStream,
-					}),
+					wrapNative(Stream, nativeStream),
 					nativeStream,
 				);
 			} catch (err) {
