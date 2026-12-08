@@ -1121,6 +1121,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- The stream options' `nativeHandle` (`BidiStreamOptions`, `SendStreamOptions`,
+  `RecvStreamOptions`) is typed `unknown` instead of `any`, so no public
+  declaration carries `any`. It is the addon's opaque handle, set only by this
+  package.
+
 - Native error messages no longer start with the host's N-API status
   (`GenericFailure, E_SESSION_CLOSED: …` is `E_SESSION_CLOSED: …`).
   `docs/SPEC.md` ("Semver rules") now says messages are not stable and only

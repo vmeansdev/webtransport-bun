@@ -188,7 +188,8 @@ function streamError(reason: unknown): Error {
 
 export interface BidiStreamOptions extends DuplexOptions {
 	handleId: StreamHandleId;
-	nativeHandle?: any;
+	/** The addon's stream handle; opaque, set only by this package. */
+	nativeHandle?: unknown;
 	strictStreamErrors?: boolean;
 }
 
@@ -580,7 +581,8 @@ export class BidiStream
 
 export interface SendStreamOptions extends WritableOptions {
 	handleId: StreamHandleId;
-	nativeHandle?: any;
+	/** The addon's stream handle; opaque, set only by this package. */
+	nativeHandle?: unknown;
 	strictStreamErrors?: boolean;
 }
 
@@ -735,7 +737,8 @@ export class SendStream
 
 export interface RecvStreamOptions extends ReadableOptions {
 	handleId: StreamHandleId;
-	nativeHandle?: any;
+	/** The addon's stream handle; opaque, set only by this package. */
+	nativeHandle?: unknown;
 	strictStreamErrors?: boolean;
 }
 

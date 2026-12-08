@@ -644,7 +644,7 @@ export type StopSendable = {
 type StreamHandleId = number;
 export interface BidiStreamOptions extends DuplexOptions {
     handleId: StreamHandleId;
-    nativeHandle?: any;
+    nativeHandle?: unknown;
     strictStreamErrors?: boolean;
 }
 export declare class BidiStream extends Duplex implements Resettable, StopSendable, SendAbortable, WriteErrorSource, SessionEndable {
@@ -666,7 +666,7 @@ export declare class BidiStream extends Duplex implements Resettable, StopSendab
 }
 export interface SendStreamOptions extends WritableOptions {
     handleId: StreamHandleId;
-    nativeHandle?: any;
+    nativeHandle?: unknown;
     strictStreamErrors?: boolean;
 }
 export declare class SendStream extends Writable implements Resettable, WriteErrorSource, SessionEndable {
@@ -682,7 +682,7 @@ export declare class SendStream extends Writable implements Resettable, WriteErr
 }
 export interface RecvStreamOptions extends ReadableOptions {
     handleId: StreamHandleId;
-    nativeHandle?: any;
+    nativeHandle?: unknown;
     strictStreamErrors?: boolean;
 }
 export declare class RecvStream extends Readable implements StopSendable, SessionEndable {
