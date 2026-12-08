@@ -82,51 +82,54 @@ export function logIfLimitOrRateLimited(
 	}
 }
 
+export interface SendErrorHost extends LogEmitter {
+	readonly endpoint: WasmEndpoint;
+	readonly sessionBook: { readonly sessions: Map<string, WasmSession> };
+}
+
 export function mapDatagramSendError(
-	endpoint: WasmEndpoint,
-	sessions: Map<string, WasmSession>,
-	logger: LogEmitter,
+	host: SendErrorHost,
 	conn: number,
 	sessionId: bigint,
 ): WebTransportError {
 	const error = wasmOperationError(
-		endpoint.takeDatagramSendError(),
-		sessions.has(sessionKey(conn, sessionId)) ? E_QUEUE_FULL : E_SESSION_CLOSED,
+		host.endpoint.takeDatagramSendError(),
+		host.sessionBook.sessions.has(sessionKey(conn, sessionId))
+			? E_QUEUE_FULL
+			: E_SESSION_CLOSED,
 		"datagram send failed because the queue or session is unavailable",
 	);
-	logIfLimitOrRateLimited(logger, "sendDatagram", error);
+	logIfLimitOrRateLimited(host, "sendDatagram", error);
 	return error;
 }
 
 export function computeEffectiveMaxDatagramSize(
-	endpoint: WasmEndpoint,
+	host: { readonly endpoint: WasmEndpoint },
 	conn: number,
 	sessionId: bigint,
 	configured: number,
 ): number {
-	const effective = endpoint.maxDatagramSize(conn, sessionId);
+	const effective = host.endpoint.maxDatagramSize(conn, sessionId);
 	return Number.isSafeInteger(effective) && effective >= 0
 		? Math.min(configured, effective)
 		: configured;
 }
 
 export function mapStreamWriteError(
-	endpoint: WasmEndpoint,
-	sessions: Map<string, WasmSession>,
-	logger: LogEmitter,
+	host: SendErrorHost,
 	conn: number,
 	sessionId?: bigint,
 ): WebTransportError {
 	const open =
 		sessionId === undefined
-			? [...sessions.values()].some((s) => s.conn === conn)
-			: sessions.has(sessionKey(conn, sessionId));
+			? [...host.sessionBook.sessions.values()].some((s) => s.conn === conn)
+			: host.sessionBook.sessions.has(sessionKey(conn, sessionId));
 	const error = wasmOperationError(
-		endpoint.takeStreamWriteError(),
+		host.endpoint.takeStreamWriteError(),
 		open ? E_STREAM_RESET : E_SESSION_CLOSED,
 		"stream write failed because the stream or session is closed",
 	);
-	logIfLimitOrRateLimited(logger, "streamWrite", error);
+	logIfLimitOrRateLimited(host, "streamWrite", error);
 	return error;
 }
 

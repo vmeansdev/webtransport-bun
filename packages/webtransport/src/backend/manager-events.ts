@@ -1,19 +1,48 @@
 import type { WasmSessionEvents } from "../backend-wasm.js";
-import type { WasmTransportManager } from "./manager.js";
-import { PENDING_SESSION_ID, sessionKey } from "./reservations.js";
-import { WasmStream } from "./stream.js";
+import type { ManagerSessions } from "./manager-sessions.js";
+import type { ManagerStreamRegistry } from "./manager-streams.js";
+import {
+	PENDING_SESSION_ID,
+	sessionKey,
+	type WasmPayloadReservation,
+} from "./reservations.js";
+import type { WasmSession } from "./session.js";
+
+export interface ManagerEventsHost {
+	readonly sessionBook: ManagerSessions;
+	readonly streamRegistry: ManagerStreamRegistry;
+	readonly onSession: ((session: WasmSession) => void) | null;
+	readonly onCallbackError: ((err: unknown) => void) | null;
+	readonly releaseWhenIdle: boolean;
+	readonly reservations: {
+		_adoptHostReservation(
+			conn: number,
+			stream: number | undefined,
+			token: number,
+			bytes: number,
+			fin?: boolean,
+			sessionId?: bigint,
+		): WasmPayloadReservation | undefined;
+		_releaseConnectionHostReservations(conn: number): void;
+		_releaseSessionHostReservations(conn: number, sessionId: bigint): void;
+	};
+	close(): Promise<void>;
+	emitLog(type: string, fields?: Record<string, unknown>): void;
+	_recordDatagramDropped(): void;
+	_reportResourceError(error: unknown): void;
+}
 
 export function buildManagerSessionEvents(
-	mgr: WasmTransportManager,
+	mgr: ManagerEventsHost,
 ): WasmSessionEvents {
 	const events: WasmSessionEvents = {
 		onEstablished: (conn, sessionId) => {
 			const pendingKey = sessionKey(conn, PENDING_SESSION_ID);
-			const pending = mgr.sessions.get(pendingKey);
+			const pending = mgr.sessionBook.sessions.get(pendingKey);
 			if (pending) {
-				mgr.sessions.delete(pendingKey);
+				mgr.sessionBook.sessions.delete(pendingKey);
 				pending._bindSessionId(sessionId);
-				mgr.sessions.set(sessionKey(conn, sessionId), pending);
+				mgr.sessionBook.sessions.set(sessionKey(conn, sessionId), pending);
 				pending._markEstablished();
 				mgr.emitLog("session_established", {
 					conn,
@@ -21,7 +50,7 @@ export function buildManagerSessionEvents(
 				});
 				return;
 			}
-			const s = mgr.ensureSession(conn, sessionId);
+			const s = mgr.sessionBook.ensure(conn, sessionId);
 			s._markEstablished();
 			mgr.emitLog("session_established", {
 				conn,
@@ -39,7 +68,7 @@ export function buildManagerSessionEvents(
 				);
 				return;
 			}
-			const reservation = mgr._adoptHostReservation(
+			const reservation = mgr.reservations._adoptHostReservation(
 				conn,
 				undefined,
 				hostToken,
@@ -54,7 +83,7 @@ export function buildManagerSessionEvents(
 				mgr._recordDatagramDropped();
 				return;
 			}
-			const session = mgr.sessions.get(sessionKey(conn, sessionId));
+			const session = mgr.sessionBook.sessions.get(sessionKey(conn, sessionId));
 			if (!session) {
 				reservation.release();
 				return;
@@ -64,7 +93,7 @@ export function buildManagerSessionEvents(
 			session._pushDatagram(data, reservation);
 		},
 		onClosed: (conn, code, detail) => {
-			const matching = [...mgr.sessions.values()].filter(
+			const matching = [...mgr.sessionBook.sessions.values()].filter(
 				(s) => s.conn === conn,
 			);
 			mgr.emitLog("session_closed", {
@@ -75,25 +104,26 @@ export function buildManagerSessionEvents(
 			});
 			for (const s of matching) {
 				s._markClosed({ code, reason: detail || undefined }, detail);
-				mgr.sessions.delete(sessionKey(s.conn, s.sessionId));
+				mgr.sessionBook.sessions.delete(sessionKey(s.conn, s.sessionId));
 			}
-			mgr._releaseConnectionHostReservations(conn);
-			for (const [handle, ws] of mgr.streams) {
+			mgr.reservations._releaseConnectionHostReservations(conn);
+			for (const [handle, ws] of mgr.streamRegistry.streams) {
 				if (ws.conn === conn) {
 					try {
 						ws._closeFromConnection(code);
 					} catch (err) {
 						mgr.onCallbackError?.(err);
 					}
-					mgr.streams.delete(handle);
-					mgr.streamSessionIds.delete(handle);
+					mgr.streamRegistry.streams.delete(handle);
+					mgr.streamRegistry.owners.delete(handle);
 				}
 			}
-			mgr.liveClientConns.delete(conn);
-			if (mgr.releaseWhenIdle && mgr.liveClientConns.size === 0) {
+			mgr.sessionBook.liveClientConns.delete(conn);
+			if (mgr.releaseWhenIdle && mgr.sessionBook.liveClientConns.size === 0) {
 				// Not inline: this runs inside the endpoint's event dispatch.
 				queueMicrotask(() => {
-					if (mgr.liveClientConns.size === 0) mgr.close().catch(() => {});
+					if (mgr.sessionBook.liveClientConns.size === 0)
+						mgr.close().catch(() => {});
 				});
 			}
 		},
@@ -102,11 +132,13 @@ export function buildManagerSessionEvents(
 				conn,
 				sessionId: sessionId.toString(),
 			});
-			mgr.sessions.get(sessionKey(conn, sessionId))?._markDraining();
+			mgr.sessionBook.sessions
+				.get(sessionKey(conn, sessionId))
+				?._markDraining();
 		},
 		onSessionClosed: (conn, sessionId, code, reason, detail) => {
 			const key = sessionKey(conn, sessionId);
-			const s = mgr.sessions.get(key);
+			const s = mgr.sessionBook.sessions.get(key);
 			mgr.emitLog("session_closed", {
 				conn,
 				sessionId: sessionId.toString(),
@@ -116,31 +148,29 @@ export function buildManagerSessionEvents(
 			});
 			if (s) {
 				s._markClosed({ code, reason: reason || detail || undefined }, detail);
-				mgr.sessions.delete(key);
+				mgr.sessionBook.sessions.delete(key);
 			} else {
 				// Secondary CONNECT failed/timed out before establish.
-				mgr.failedPendingOpens.set(key, detail);
+				mgr.sessionBook.failedPendingOpens.set(key, detail);
 			}
-			mgr._releaseSessionHostReservations(conn, sessionId);
-			for (const [handle, owner] of [...mgr.streamSessionIds]) {
+			mgr.reservations._releaseSessionHostReservations(conn, sessionId);
+			for (const [handle, owner] of [...mgr.streamRegistry.owners]) {
 				if (owner.conn !== conn || owner.sessionId !== sessionId) continue;
-				const ws = mgr.streams.get(handle);
+				const ws = mgr.streamRegistry.streams.get(handle);
 				if (ws) {
 					try {
 						ws._closeFromConnection(code);
 					} catch (err) {
 						mgr.onCallbackError?.(err);
 					}
-					mgr.streams.delete(handle);
+					mgr.streamRegistry.streams.delete(handle);
 				}
-				mgr.streamSessionIds.delete(handle);
+				mgr.streamRegistry.owners.delete(handle);
 			}
 		},
 		onStreamOpened: (conn, sessionId, stream, bidi) => {
-			const s = mgr.ensureSession(conn, sessionId);
-			const ws = new WasmStream(mgr, conn, stream, bidi, true);
-			mgr.streams.set(stream, ws);
-			mgr.streamSessionIds.set(stream, { conn, sessionId });
+			const s = mgr.sessionBook.ensure(conn, sessionId);
+			const ws = mgr.streamRegistry.accept(conn, sessionId, stream, bidi);
 			s._pushIncomingStream(ws);
 		},
 		onStreamData: (_conn, stream, data, fin, hostToken) => {
@@ -153,7 +183,7 @@ export function buildManagerSessionEvents(
 				);
 				return;
 			}
-			const reservation = mgr._adoptHostReservation(
+			const reservation = mgr.reservations._adoptHostReservation(
 				_conn,
 				stream,
 				hostToken,
@@ -166,19 +196,19 @@ export function buildManagerSessionEvents(
 				// datagram path: dropping these bytes while leaving the stream
 				// readable would be silent data corruption if JS/Rust accounting
 				// ever drift.
-				mgr.streams.get(stream)?._failInboundPressure();
+				mgr.streamRegistry.streams.get(stream)?._failInboundPressure();
 				return;
 			}
-			const target = mgr.streams.get(stream);
+			const target = mgr.streamRegistry.streams.get(stream);
 			if (target) target._pushData(data, fin, reservation);
 			else reservation?.release();
 		},
 		onStreamReset: (_conn, stream, code) => {
-			mgr.streams.get(stream)?._pushReset(code);
+			mgr.streamRegistry.streams.get(stream)?._pushReset(code);
 		},
 		onStreamStopped: (_conn, stream, code) => {
 			// Send half rejected by the peer; reads (if bidi) continue.
-			mgr.streams.get(stream)?._pushStopped(code);
+			mgr.streamRegistry.streams.get(stream)?._pushStopped(code);
 		},
 	};
 	return events;

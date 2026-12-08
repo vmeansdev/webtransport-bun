@@ -7,8 +7,6 @@ export {
 	type NativeDatagramMirrorResult,
 	sendDatagramMirrorChecked,
 } from "./native/datagram-mirror-core.js";
-/** @internal */
-export { NO_FAILURES } from "./native/datagram-mirror-core.js";
 export {
 	type DatagramMirrorAdmission,
 	decodeMirrorAdmission,

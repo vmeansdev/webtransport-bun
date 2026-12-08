@@ -32,12 +32,13 @@ export class ManagerHostReservation implements WasmPayloadReservation {
 export interface ReservationBookHost {
 	readonly endpoint: WasmEndpoint;
 	readonly options: WasmNormalizedEndpointOptions;
-	readonly streamSessionIds: Map<number, { conn: number; sessionId: bigint }>;
-	readonly closeStarted: boolean;
-	readonly sessions: Map<string, { conn: number; sessionId: bigint }>;
-	readonly streams: Map<number, unknown>;
+	readonly streamRegistry: {
+		readonly owners: Map<number, { conn: number; sessionId: bigint }>;
+	};
+	readonly sessionBook: {
+		readonly sessions: Map<string, { conn: number; sessionId: bigint }>;
+	};
 	readonly onCallbackError: ((err: unknown) => void) | null;
-	emitLog(type: string, fields?: Record<string, unknown>): void;
 }
 
 export class ManagerReservationBook {
@@ -214,12 +215,12 @@ export class ManagerReservationBook {
 			if (reservation.sessionId !== undefined) {
 				return reservation.sessionId === sessionId;
 			}
-			return ![...this.host.sessions.values()].some(
+			return ![...this.host.sessionBook.sessions.values()].some(
 				(s) => s.conn === conn && s.sessionId !== sessionId,
 			);
 		}
 		return (
-			this.host.streamSessionIds.get(reservation.stream)?.sessionId ===
+			this.host.streamRegistry.owners.get(reservation.stream)?.sessionId ===
 			sessionId
 		);
 	}

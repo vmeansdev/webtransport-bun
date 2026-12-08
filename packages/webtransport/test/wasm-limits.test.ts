@@ -65,16 +65,19 @@ function requireValue<T>(value: T | undefined, label: string): T {
 }
 
 function trackedStreamCount(manager: WasmTransportManager): number {
-	return (manager as unknown as { streams: Map<number, WasmStream> }).streams
-		.size;
+	return (
+		manager as unknown as {
+			streamRegistry: { streams: Map<number, WasmStream> };
+		}
+	).streamRegistry.streams.size;
 }
 
 function incomingQueueLength(session: WasmSession): number {
 	return (
 		session as unknown as {
-			incomingQueue: WasmStream[];
+			inbound: { incomingQueue: WasmStream[] };
 		}
-	).incomingQueue.length;
+	).inbound.incomingQueue.length;
 }
 
 function fakeManager(limits: WasmLimitsOptions = {}) {
@@ -705,9 +708,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		expect(
 			(
 				sentinelClosedManager as unknown as {
-					sessions: Map<number, WasmSession>;
+					sessionBook: { sessions: Map<number, WasmSession> };
 				}
-			).sessions.size,
+			).sessionBook.sessions.size,
 		).toBe(0);
 		sentinelClosedManager.close();
 	});
