@@ -230,6 +230,9 @@ export function validateW3CClientOptions(
 	}
 }
 
+/** The keys of one `serverCertificateHashes` entry. @internal */
+export const SERVER_CERTIFICATE_HASH_KEYS = ["algorithm", "value"] as const;
+
 /**
  * The entries of a `serverCertificateHashes` array {@link validateW3CClientOptions}
  * has already accepted as a non-empty array: each must be a 32-byte SHA-256

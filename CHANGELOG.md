@@ -1118,6 +1118,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `connect()`, `exportTicketVault()`, `importTicketVault()`, `connectWasm`,
+  `connectWasmUnified` and `createUnifiedClient` refuse an unknown key in a
+  `serverCertificateHashes` entry (`unknown option
+  "serverCertificateHashes[0].valueBase64"`), so the 0.3.0 pin shape no longer
+  reaches the value check with its old field silently ignored. Every server
+  entry point (root and wasm `createServer`, `serveOverUdp`, `/portable`
+  `createServer`) refuses an `onSession` that is not a function and a `log`
+  that is given and not a function with `E_INVALID_ARGUMENT: <path> must be a
+  function`; they failed on the first session or event.
+
 - `/portable` `createServer` refuses `tls.allowSelfSigned: true` beside
   `tls.certPem`/`tls.keyPem` with `E_INVALID_ARGUMENT` on both backends. Native
   accepted it and ignored the flag, though `docs/PARITY_MATRIX.md` said it was

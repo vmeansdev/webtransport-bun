@@ -225,6 +225,7 @@ import {
 import { LIMIT_FLOORS, limitRangeError } from "./limit-ranges.js";
 import {
 	assertBooleanOption,
+	assertFunctionOption,
 	assertKnownEntryKeys,
 	assertKnownKeys,
 	isPlainOptionsObject,
@@ -265,6 +266,7 @@ import type {
 import {
 	createW3CMappedError as createMappedError,
 	normalizeW3CBrowserName as normalizeToBrowserName,
+	SERVER_CERTIFICATE_HASH_KEYS,
 	validateServerCertificateHashEntries,
 	validateW3CClientOptions,
 	validateW3CWrapOptions,
@@ -4117,6 +4119,8 @@ function assertServerOptionKeys(opts: ServerOptions): void {
 }
 
 function assertServerBooleanOptions(opts: ServerOptions): void {
+	assertFunctionOption(opts.onSession, "onSession", true);
+	assertFunctionOption(opts.log, "log", false);
 	assertBooleanOption(opts.tls?.allowSelfSigned, "tls.allowSelfSigned");
 	assertBooleanOption(opts.enable0Rtt, "enable0Rtt");
 	assertBooleanOption(opts.allowEarlySession, "allowEarlySession");
@@ -4144,13 +4148,7 @@ function assertClientBooleanOptions(opts: ClientOptions | undefined): void {
 	assertBooleanOption(opts?.enable0Rtt, "enable0Rtt", strict);
 	assertBooleanOption(opts?.enableDynamicQpack, "enableDynamicQpack", strict);
 	assertBooleanOption(opts?.debug, "debug", strict);
-	if (opts?.log !== undefined && typeof opts.log !== "function") {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: log must be a function",
-			strict,
-		);
-	}
+	assertFunctionOption(opts?.log, "log", false, strict);
 }
 
 /**
@@ -4188,6 +4186,12 @@ function assertClientOptionKeys(opts: ClientOptions | undefined): void {
 	assertKnownKeys(opts, CLIENT_OPTION_KEYS, undefined, strict);
 	assertKnownKeys(opts?.tls, CLIENT_TLS_OPTION_KEYS, "tls", strict);
 	assertKnownKeys(opts?.limits, LIMITS_OPTION_KEYS, "limits", strict);
+	assertKnownEntryKeys(
+		opts?.serverCertificateHashes,
+		SERVER_CERTIFICATE_HASH_KEYS,
+		"serverCertificateHashes",
+		strict,
+	);
 }
 
 /**

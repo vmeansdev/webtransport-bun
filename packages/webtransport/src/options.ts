@@ -119,6 +119,24 @@ export function assertBooleanOption(
 	);
 }
 
+/**
+ * Throw `E_INVALID_ARGUMENT: <path> must be a function` unless `value` is a
+ * function, or `undefined` when the callback is optional.
+ */
+export function assertFunctionOption(
+	value: unknown,
+	path: string,
+	required: boolean,
+	strictW3CErrors?: boolean,
+): void {
+	if (typeof value === "function" || (value === undefined && !required)) return;
+	throw createW3CMappedError(
+		E_INVALID_ARGUMENT,
+		`E_INVALID_ARGUMENT: ${path} must be a function`,
+		strictW3CErrors,
+	);
+}
+
 /** {@link assertKnownKeys} for every entry of an array option such as `tls.sni`. */
 export function assertKnownEntryKeys(
 	entries: unknown,

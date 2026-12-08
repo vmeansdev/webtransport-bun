@@ -23,8 +23,8 @@ import {
 	importTicketVault,
 	type ServerOptions,
 	WebTransport,
-	type WebTransportServer,
 	WebTransportError,
+	type WebTransportServer,
 } from "../src/index.js";
 import { createServer as createPortableServer } from "../src/portable.js";
 import { validateStreamSinkOptions } from "../src/sink.js";
@@ -156,6 +156,14 @@ describe("native connect", () => {
 		["datagramsReadableType", { datagramsReadableType: "bytes" }],
 		["tls.bogus", { tls: { insecureSkipVerify: true, bogus: 1 } }],
 		["limits.idleTimeout", { limits: { idleTimeout: 1000 } }],
+		[
+			"serverCertificateHashes[0].valueBase64",
+			{
+				serverCertificateHashes: [
+					{ algorithm: "sha-256", value: new Uint8Array(32), valueBase64: "x" },
+				],
+			},
+		],
 	];
 	for (const [path, opts] of cases) {
 		test(`refuses ${path}`, async () => {
@@ -345,6 +353,29 @@ describe("wasm endpoint options", () => {
 			);
 		});
 	}
+
+	test("connectWasm refuses an unknown serverCertificateHashes entry key", async () => {
+		await expectUnknownKey(
+			() =>
+				connectWasm(
+					noWasm,
+					relay.a,
+					"localhost",
+					undefined,
+					undefined,
+					loose({
+						serverCertificateHashes: [
+							{
+								algorithm: "sha-256",
+								value: new Uint8Array(32),
+								valueBase64: "x",
+							},
+						],
+					}),
+				),
+			"serverCertificateHashes[0].valueBase64",
+		);
+	});
 
 	test("connectWasm keeps its client keys and refuses others", async () => {
 		await expectUnknownKey(

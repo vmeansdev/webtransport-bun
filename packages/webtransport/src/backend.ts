@@ -61,6 +61,8 @@ export type { WasmRateLimitOptions } from "./types.js";
 
 import {
 	assertBooleanOption,
+	assertFunctionOption,
+	assertKnownEntryKeys,
 	assertKnownKeys,
 	assertOptionsContainer,
 	optionKeys,
@@ -68,6 +70,7 @@ import {
 import type { WebTransportLike, WtCloseInfo } from "./shared.js";
 import {
 	createW3CMappedError,
+	SERVER_CERTIFICATE_HASH_KEYS,
 	validateServerCertificateHashEntries,
 	validateW3CClientOptions,
 	type W3CClientOptionSurface,
@@ -371,6 +374,7 @@ function normalizeEndpointOptions(
 	allowedKeys: readonly string[],
 ): WasmNormalizedEndpointOptions {
 	assertKnownKeys(options, allowedKeys);
+	assertFunctionOption(options.log, "log", false);
 	assertKnownKeys(options.limits, WASM_LIMITS_OPTION_KEYS, "limits");
 	assertKnownKeys(
 		options.rateLimits,
@@ -2653,6 +2657,12 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 	);
 	let certHashBase64 = opts.certHashBase64;
 	if (opts.serverCertificateHashes !== undefined) {
+		assertKnownEntryKeys(
+			opts.serverCertificateHashes,
+			SERVER_CERTIFICATE_HASH_KEYS,
+			"serverCertificateHashes",
+			strict,
+		);
 		validateServerCertificateHashEntries(opts.serverCertificateHashes, strict);
 		if (opts.certHashBase64 !== undefined || opts.caPem !== undefined) {
 			throw createW3CMappedError(
@@ -2998,6 +3008,7 @@ export async function serveOverUdp(
 }> {
 	assertNoServerTicketStore(opts);
 	const normalized = normalizeEndpointOptions(opts, SERVE_OVER_UDP_OPTION_KEYS);
+	assertFunctionOption(opts.onSession, "onSession", true);
 	assertCertGenerationOptions(opts.commonName, opts.validityDays);
 	const udp = await bind(opts.localAddress ?? "0.0.0.0", opts.localPort);
 	// With the ephemeral port 0 the OS picks; the endpoint must be told the real

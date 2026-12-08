@@ -291,6 +291,75 @@ describe("portable createServer booleans", () => {
 	}
 });
 
+describe("server callbacks must be functions", () => {
+	const NOT_FUNCTIONS: unknown[] = [5, "f", {}, null, true];
+	const servers: Array<[string, (extra: Record<string, unknown>) => unknown]> =
+		[
+			[
+				"root createServer",
+				(extra) =>
+					createServer(
+						loose({
+							port: 0,
+							host: "127.0.0.1",
+							tls,
+							onSession: () => {},
+							...extra,
+						}),
+					),
+			],
+			[
+				"wasm createServer",
+				(extra) =>
+					createWasmPlugServer(
+						loose({
+							port: 4433,
+							tls: { allowSelfSigned: true },
+							wasm: noWasm,
+							bind: async () => relay.a,
+							onSession: () => {},
+							...extra,
+						}),
+					),
+			],
+			...(["native", "wasm"] as const).map(
+				(backend): [string, (extra: Record<string, unknown>) => unknown] => [
+					`${backend} portable createServer`,
+					(extra) =>
+						createPortableServer(
+							loose({
+								backend,
+								port: 0,
+								tls,
+								onSession: () => {},
+								wasmModule: noWasm,
+								wasmBind: async () => relay.a,
+								...extra,
+							}),
+						),
+				],
+			),
+		];
+	for (const [name, create] of servers) {
+		for (const path of ["onSession", "log"]) {
+			test(`${name} refuses a ${path} that is not a function`, async () => {
+				for (const value of NOT_FUNCTIONS) {
+					const error = await invalid(() => create({ [path]: value }));
+					expect(error.message).toBe(
+						`E_INVALID_ARGUMENT: ${path} must be a function`,
+					);
+				}
+			});
+		}
+		test(`${name} refuses a missing onSession`, async () => {
+			const error = await invalid(() => create({ onSession: undefined }));
+			expect(error.message).toBe(
+				"E_INVALID_ARGUMENT: onSession must be a function",
+			);
+		});
+	}
+});
+
 describe("SinkReader options", () => {
 	test("refuse a non-boolean copy with the sink's own code", () => {
 		for (const copy of NOT_BOOLEANS) {

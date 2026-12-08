@@ -91,17 +91,27 @@ string keys are checked, and a key set to `undefined` is still refused. This
 covers, on the root (native) entrypoint, `createServer` options and their
 `tls`, `tls.sni[]`, `limits`, `rateLimits`, `egressPacer`, `quicLb` and
 `reusePortSteering` objects; `connect()`, `exportTicketVault()` and
-`importTicketVault()` options with their `tls` and `limits`; and the argument
+`importTicketVault()` options with their `tls`, `limits` and
+`serverCertificateHashes[]` entries; and the argument
 of `updateTls()` (and its `sni`/`sniUpsert` entries), `updateCert()`,
 `upsertSniCert()` and `replaceSniCerts()`. On `/wasm` it covers
 `normalizeWasmEndpointOptions`, `createWasmServer`, `serveOverUdp`,
-`connectWasm`, `connectWasmUnified`, `createUnifiedClient`, `createServer` /
+`connectWasm`, `connectWasmUnified`, `createUnifiedClient` (with their
+`serverCertificateHashes[]` entries), `createServer` /
 `createIwaServer` (including `tls` and `tls.sni[]`), their `limits` and
 `rateLimits`, and the wasm server's TLS update methods. The wasm `rateLimits`
 accept the native names and their wasm aliases (see "Rate limits on `/wasm`"
 below); the native-only `handshakesBurstPerPrefix` is unknown there. On
 `/portable` it covers
 `createServer` options, `tls`, `limits` and `wasmOptions`, on both backends.
+
+Server callbacks are checked the same way: `onSession` must be a function and
+`log`, when given, a function, or the server throws `E_INVALID_ARGUMENT:
+<path> must be a function` before it binds. This covers the root
+`createServer`, the wasm `createServer` / `createIwaServer` and
+`serveOverUdp` (`onSession`), every wasm entry point that takes the endpoint
+options (`log`), and `/portable` `createServer` on both backends. Until 1.0.0
+`onSession: 5` failed on the first session and `log: 5` on the first event.
 Stream-sink options (`openReadSink`) refuse unknown keys, `framing` included,
 with their own code: `E_SINK_BAD_OPTIONS: unknown option "<path>"`.
 

@@ -21,6 +21,7 @@ import {
 } from "./errors.js";
 import {
 	assertBooleanOption,
+	assertFunctionOption,
 	assertKnownEntryKeys,
 	assertKnownKeys,
 	optionKeys,
@@ -392,6 +393,8 @@ export async function createServer(
 	assertKnownEntryKeys(opts.tls?.sni, WASM_SNI_ENTRY_KEYS, "tls.sni");
 	assertBooleanOption(opts.tls?.allowSelfSigned, "tls.allowSelfSigned");
 	assertBooleanOption(opts.debug, "debug");
+	assertFunctionOption(opts.onSession, "onSession", true);
+	assertFunctionOption(opts.log, "log", false);
 	assertCertGenerationOptions(
 		opts.tls?.commonName,
 		opts.tls?.validityDays,
