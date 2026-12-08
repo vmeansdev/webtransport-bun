@@ -47,7 +47,7 @@ every server into one group. Snapshot fields not listed here are available from
 | streamsActive | number | Active streams (bidi + uni) |
 | sessionTasksActive | number | Native: internal session tasks. WASM has no tasks: an alias of `sessionsActive`, kept because the shared snapshot type and the Prometheus export carry it |
 | streamTasksActive | number | Native: internal stream tasks. WASM has no tasks: an alias of `streamsActive`, as above |
-| datagramsIn | number | Datagrams received |
+| datagramsIn | number | Datagrams received. Native counts dropped ones too (`datagramsDropped`); WASM counts only delivered ones |
 | datagramsOut | number | Datagrams sent |
 | datagramsDropped | number | Inbound datagrams dropped at ingest (oversize, datagram rate-limit, or queued-bytes budget). Native identity: this equals the four reason fields below when those fields are present. |
 | datagramsDroppedTooLarge | number? | Inbound datagram larger than the server's `maxDatagramSize`, dropped at ingest after the rate check and counted in `datagramsDropped` too. Native and WASM (WASM up to 1.0.0-rc.5 delivered such a datagram and omitted the field). A client delivers an inbound datagram over its own `maxDatagramSize` on both engines and counts nothing. |
@@ -96,7 +96,7 @@ that fail when one disappears.
 
 | Field | Type | Description |
 |-------|------|-------------|
-| datagramsIn | number | Datagrams this session received |
+| datagramsIn | number | Datagrams this session received (native: including dropped ones; WASM: delivered ones only) |
 | datagramsOut | number | Datagrams this session sent |
 | streamsActive | number | Open streams (bidi + uni) on this session |
 | queuedBytes | number | Server session: this session's queued receive bytes plus queued stream-send bytes, the per-session counterpart of `queuedBytesGlobal` (so it can exceed `maxQueuedBytesPerSession` the same way). Client session: the queued bytes charged to its datagram budget. |
