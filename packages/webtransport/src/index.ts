@@ -3921,6 +3921,15 @@ async function connectNativeClient(
 	}
 	validateConnectUrl(url, opts?.strictW3CErrors);
 	validateClientOptions(opts, opts?.strictW3CErrors);
+	if (opts?.enable0Rtt === true && opts.allowPooling === true) {
+		// Pooling reuses live connections, while 0-RTT and its
+		// has0Rtt/accepted0Rtt reporting are per handshake.
+		throw createMappedError(
+			E_UNSUPPORTED_ARGUMENT as ErrorCode,
+			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
+			opts.strictW3CErrors,
+		);
+	}
 	const serverCertificateHashes = mapServerCertificateHashes(
 		opts?.serverCertificateHashes,
 	);
@@ -4245,12 +4254,13 @@ function validateQpackOptions(
 /**
  * The one client-option validator behind both `connect()` and
  * `new WebTransport()`: the W3C surface shared with the wasm facade, then the
- * options only the native client reads.
+ * options only the native client reads. `enable0Rtt` is not here: only
+ * `connect()` takes it, and the W3C constructor ignores it like any key it
+ * does not declare.
  */
 function validateClientOptions(
 	opts:
 		| (W3CClientOptionSurface & {
-				enable0Rtt?: unknown;
 				tls?: { caPem?: string | Uint8Array; insecureSkipVerify?: boolean };
 		  })
 		| undefined,
@@ -4258,6 +4268,11 @@ function validateClientOptions(
 ): void {
 	if (!opts) return;
 	validateW3CClientOptions(opts, strictW3CErrors);
+	assertBooleanOption(
+		opts.tls?.insecureSkipVerify,
+		"tls.insecureSkipVerify",
+		strictW3CErrors,
+	);
 	if (opts.serverCertificateHashes !== undefined) {
 		validateServerCertificateHashEntries(
 			opts.serverCertificateHashes,
@@ -4284,22 +4299,6 @@ function validateClientOptions(
 				strictW3CErrors,
 			);
 		}
-	}
-	if (opts.enable0Rtt !== undefined && typeof opts.enable0Rtt !== "boolean") {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: enable0Rtt must be a boolean",
-			strictW3CErrors,
-		);
-	}
-	if (opts.enable0Rtt === true && opts.allowPooling === true) {
-		// Pooling reuses live connections, while 0-RTT and its
-		// has0Rtt/accepted0Rtt reporting are per handshake.
-		throw createMappedError(
-			E_UNSUPPORTED_ARGUMENT as ErrorCode,
-			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
-			strictW3CErrors,
-		);
 	}
 }
 

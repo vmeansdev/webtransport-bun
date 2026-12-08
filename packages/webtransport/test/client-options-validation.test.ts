@@ -80,6 +80,11 @@ const shared: Array<[string, WebTransportClientOptions, ErrorCode, string?]> = [
 		E_INVALID_ARGUMENT,
 	],
 	[
+		"a non-boolean tls.insecureSkipVerify",
+		{ tls: { insecureSkipVerify: 1 as unknown as boolean } },
+		E_INVALID_ARGUMENT,
+	],
+	[
 		"allowPooling with serverCertificateHashes",
 		{ allowPooling: true, serverCertificateHashes: [hash] },
 		E_UNSUPPORTED_ARGUMENT,
@@ -132,4 +137,20 @@ describe("client option validation is one contract on both APIs", () => {
 			E_INVALID_ARGUMENT,
 		);
 	});
+
+	// The W3C constructor takes no enable0Rtt (docs/SPEC.md, "Error Model"):
+	// like any key WebTransportClientOptions does not declare, it is ignored,
+	// not validated as if it applied.
+	for (const enable0Rtt of [true, "on"]) {
+		it(`new WebTransport() ignores enable0Rtt ${JSON.stringify(enable0Rtt)}, alone and with allowPooling`, () => {
+			for (const opts of [{ enable0Rtt }, { enable0Rtt, allowPooling: true }]) {
+				expect(facadeError(opts as WebTransportClientOptions)).toBeInstanceOf(
+					Error,
+				);
+				expect(
+					(facadeError(opts as WebTransportClientOptions) as Error).message,
+				).toBe("new WebTransport did not throw");
+			}
+		});
+	}
 });

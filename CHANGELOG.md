@@ -1118,6 +1118,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `new WebTransport(url, options)` refuses a non-boolean
+  `tls.insecureSkipVerify` with `E_INVALID_ARGUMENT`, as `connect()` does and
+  `docs/SPEC.md` promised; `1` was read as `false`. It no longer validates
+  `enable0Rtt`, which it never applied: the key is not part of
+  `WebTransportClientOptions`, so it is ignored like any unknown key
+  (`enable0Rtt` with `allowPooling` threw `E_UNSUPPORTED_ARGUMENT` for an option
+  that had no effect).
+
 - `close(info)` on `ServerSession`, `ClientSession`, `WasmSession`,
   `WasmServerSession`, the `/portable` session and `WebTransportLike` refuses a
   key other than `code` and `reason` with `E_INVALID_ARGUMENT: unknown close
