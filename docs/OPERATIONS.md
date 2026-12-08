@@ -206,7 +206,11 @@ At `maxHandshakesInFlight`, the server answers a new dial with QUIC
 `E_LIMIT_EXCEEDED` (in 1.0.0-rc.5 and earlier, a code-less `E_INTERNAL`).
 At `maxSessions`, the server completes the handshake and then closes the
 session with code 3992 / reason `E_LIMIT_EXCEEDED`; `connect()` rejects with
-`E_LIMIT_EXCEEDED`. Both engines do this, and either client reports both
+`E_LIMIT_EXCEEDED`. A session's `maxSessions` slot is free again as soon as the
+session closes, on both engines: a wasm connection left without sessions
+lingers up to `handshakeTimeoutMs` before it closes, but holds no slot (until
+1.0.0 it held its slot for that whole time, so a full server refused new
+dials for about 10 s after a session closed). Both engines do this, and either client reports both
 refusals as `E_LIMIT_EXCEEDED` against either server. Both servers close when
 the CONNECT arrives, without answering it, so no client ever sees a refused
 session as established (until 1.0.0 the native server sent the CONNECT `200`

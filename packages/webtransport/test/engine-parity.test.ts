@@ -394,6 +394,9 @@ async function overSessionCap(
 		limits?: Record<string, number>;
 		rateLimits?: Record<string, number>;
 	} = { limits: { maxSessions: 1 } },
+	scenario: (
+		open: () => Promise<ClientTransport>,
+	) => Promise<unknown> = secondIsRefused,
 ) {
 	const { limits, rateLimits } = refusal;
 	const clients: ClientTransport[] = [];
@@ -459,16 +462,41 @@ async function overSessionCap(
 		};
 	}
 	try {
-		const first = await open();
-		const second = await outcome(() => open());
-		return {
-			second: "error" in second ? second.error.code : "connected",
-			first: await settledWithin(first.closed, 200),
-		};
+		return await scenario(open);
 	} finally {
 		for (const c of clients) c.close();
 		await close();
 	}
+}
+
+/** How a second connect fails, and whether the first session stays open. */
+async function secondIsRefused(open: () => Promise<ClientTransport>) {
+	const first = await open();
+	const second = await outcome(() => open());
+	return {
+		second: "error" in second ? second.error.code : "connected",
+		first: await settledWithin(first.closed, 200),
+	};
+}
+
+/**
+ * Under `maxSessions: 2`, with two sessions open, the first closes its
+ * session (its client keeps the connection where the engine allows): a new
+ * connect is refused, retried every 100 ms, until it gets in. Whether it got
+ * in within 2 s.
+ */
+async function slotAfterSessionClose(open: () => Promise<ClientTransport>) {
+	const first = await open();
+	await open();
+	first.close({ closeCode: 0 });
+	await withTimeout(first.closed, WAIT_MS, "first closed");
+	const deadline = Date.now() + 2000;
+	while (Date.now() < deadline) {
+		const next = await outcome(() => open());
+		if ("ok" in next) return { readmittedWithin2s: true };
+		await sleep(100);
+	}
+	return { readmittedWithin2s: false };
 }
 
 type StreamErrorShape = {
@@ -2242,6 +2270,16 @@ const cases: ParityCase[] = [
 		name: "a connect beyond maxSessions fails with E_LIMIT_EXCEEDED and the first session stays open",
 		expected: { second: "E_LIMIT_EXCEEDED", first: "pending" },
 		run: overSessionCap,
+	},
+	{
+		name: "a closed session gives its maxSessions slot back at once",
+		expected: { readmittedWithin2s: true },
+		run: (engine) =>
+			overSessionCap(
+				engine,
+				{ limits: { maxSessions: 2 } },
+				slotAfterSessionClose,
+			),
 	},
 	{
 		name: "a connect over the handshake rate fails with E_RATE_LIMITED and the first session stays open",

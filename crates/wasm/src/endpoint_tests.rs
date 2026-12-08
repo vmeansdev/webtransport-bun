@@ -10730,3 +10730,45 @@ fn server_drops_and_counts_an_inbound_datagram_over_max_datagram_size() {
         serde_json::from_str(&server.connection_stats_json(server_conn, 0)).expect("stats json");
     assert_eq!(stats["datagrams"]["droppedIncoming"], 2, "{stats}");
 }
+
+// A closed session gives its maxSessions slot back at once, as on native, even
+// while its connection lingers session-less; a connection with a live session
+// keeps its slot.
+#[test]
+fn a_closed_session_frees_its_max_sessions_slot_while_its_connection_lingers() {
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new_with_limits(
+        true,
+        saddr,
+        "127.0.0.1:1".parse().unwrap(),
+        WasmLimits {
+            max_sessions: 2,
+            ..WasmLimits::default()
+        },
+    )
+    .unwrap();
+    server.set_wt_max_sessions(2);
+    let a: SocketAddr = "10.2.0.1:5000".parse().unwrap();
+    let b: SocketAddr = "10.2.0.2:5000".parse().unwrap();
+    let (mut ca, cid_a, sid_a) = establish_client_at(&mut server, a, saddr);
+    let (_cb, _, _) = establish_client_at(&mut server, b, saddr);
+    let sessions_active = |s: &WtEndpoint| s.governor.snapshot(0, None).sessions_active;
+    assert_eq!(sessions_active(&server), 2);
+
+    assert!(ca.close_wt_session(cid_a, sid_a, 0, b""));
+    for _ in 0..40 {
+        let x = relay_step_addr(&mut ca, &mut server, a);
+        let y = relay_step_addr(&mut server, &mut ca, saddr);
+        while server.poll_event().is_some() {}
+        while ca.poll_event().is_some() {}
+        if !x && !y {
+            break;
+        }
+    }
+    assert_eq!(server.conns.len(), 2, "a's connection lingers session-less");
+    assert_eq!(sessions_active(&server), 1);
+
+    let c: SocketAddr = "10.2.0.3:5000".parse().unwrap();
+    let _cc = establish_client_at(&mut server, c, saddr);
+    assert_eq!(sessions_active(&server), 2);
+}

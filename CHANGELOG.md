@@ -1115,6 +1115,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server gives a session's `maxSessions` slot back when the session
+  closes, as native does. A connection left without sessions lingers up to
+  `handshakeTimeoutMs` before it closes, and it kept the slot all that time,
+  so a full server refused new dials with `E_LIMIT_EXCEEDED` for about 10 s
+  after a session closed. A connection carrying several sessions keeps its
+  slot while any of them is open.
+
 - A wasm server over its handshake rate answers the CONNECT with 429 after the
   QUIC handshake, as native does, and a wasm client reports a 429 as
   `E_RATE_LIMITED`, so a rate-limited connect rejects with `E_RATE_LIMITED`

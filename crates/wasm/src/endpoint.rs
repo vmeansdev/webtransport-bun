@@ -2393,7 +2393,9 @@ impl WtEndpoint {
     /// armed one handshake timeout after the last session ended, disarmed the
     /// moment a session (or a CONNECT awaiting its answer) exists again. Only
     /// connections that already completed a handshake take part; before that
-    /// the original CONNECT deadline applies.
+    /// the original CONNECT deadline applies. A session-less connection holds
+    /// no `maxSessions` slot while it lingers, as native frees the slot when
+    /// the session closes; a later CONNECT on it takes one again.
     fn refresh_idle_deadline(&mut self, h: ConnectionHandle) {
         let grace = std::time::Duration::from_millis(self.handshake_timeout_ms);
         let now = self.last_now;
@@ -2405,6 +2407,7 @@ impl WtEndpoint {
         }
         if session_less_after_handshake(s.established, s.active_wt_count()) {
             s.connect_deadline.get_or_insert(now + grace);
+            self.session_reservations.remove(&h);
         } else {
             s.connect_deadline = None;
         }
