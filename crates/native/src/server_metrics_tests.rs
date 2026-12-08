@@ -1,0 +1,410 @@
+use super::ServerMetrics;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::thread;
+
+#[test]
+fn handshake_admission_allows_exact_limit_and_release_reopens_capacity() {
+    let metrics = ServerMetrics::default();
+
+    assert!(metrics.try_acquire_handshake(2));
+    assert!(metrics.try_acquire_handshake(2));
+    assert!(!metrics.try_acquire_handshake(2));
+    assert_eq!(metrics.handshakes_in_flight.load(Ordering::Acquire), 2);
+
+    metrics.release_handshake();
+    assert!(metrics.try_acquire_handshake(2));
+    metrics.release_handshake();
+    metrics.release_handshake();
+    assert_eq!(metrics.handshakes_in_flight.load(Ordering::Acquire), 0);
+}
+
+#[test]
+fn concurrent_handshake_admission_never_exceeds_cap() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let mut threads = Vec::new();
+    for _ in 0..32 {
+        let metrics = Arc::clone(&metrics);
+        threads.push(thread::spawn(move || metrics.try_acquire_handshake(4)));
+    }
+    let admitted = threads
+        .into_iter()
+        .filter_map(|thread| thread.join().ok())
+        .filter(|admitted| *admitted)
+        .count();
+
+    assert_eq!(admitted, 4);
+    assert_eq!(metrics.handshakes_in_flight.load(Ordering::Acquire), 4);
+}
+
+type Admit = fn(&ServerMetrics, &AtomicU64, u64, u64) -> bool;
+
+fn admit_via_helper(m: &ServerMetrics, session: &AtomicU64, g: u64, s: u64) -> bool {
+    m.try_admit_stream_with_session(session, g, s)
+}
+
+/// Hammers `admit` from 16 threads over `sessions` sessions; returns
+/// (admitted, peak global value, peak session value).
+fn hammer(admit: Admit, sessions: usize, g: u64, s: u64) -> (usize, u64, u64) {
+    let metrics = Arc::new(ServerMetrics::default());
+    let counters: Arc<Vec<AtomicU64>> =
+        Arc::new((0..sessions).map(|_| AtomicU64::new(0)).collect());
+    let peak_g = Arc::new(AtomicU64::new(0));
+    let peak_s = Arc::new(AtomicU64::new(0));
+    let barrier = Arc::new(std::sync::Barrier::new(16));
+    let handles: Vec<_> = (0..16)
+        .map(|t| {
+            let barrier = Arc::clone(&barrier);
+            let (metrics, counters) = (Arc::clone(&metrics), Arc::clone(&counters));
+            let (peak_g, peak_s) = (Arc::clone(&peak_g), Arc::clone(&peak_s));
+            thread::spawn(move || {
+                let mut n = 0usize;
+                barrier.wait();
+                for _ in 0..1_000 {
+                    let c = &counters[t % counters.len()];
+                    if admit(&metrics, c, g, s) {
+                        n += 1;
+                    }
+                    peak_g.fetch_max(
+                        metrics.streams_active.load(Ordering::Relaxed),
+                        Ordering::Relaxed,
+                    );
+                    peak_s.fetch_max(c.load(Ordering::Relaxed), Ordering::Relaxed);
+                }
+                n
+            })
+        })
+        .collect();
+    let admitted: usize = handles.into_iter().map(|h| h.join().unwrap()).sum();
+    assert_eq!(
+        metrics.streams_active.load(Ordering::Relaxed),
+        admitted as u64
+    );
+    (
+        admitted,
+        peak_g.load(Ordering::Relaxed),
+        peak_s.load(Ordering::Relaxed),
+    )
+}
+
+#[test]
+fn stream_admission_global_cap_binds_exactly() {
+    let (admitted, pg, ps) = hammer(admit_via_helper, 16, 40, 1_000);
+    assert_eq!(admitted, 40);
+    assert!(pg <= 40 && ps <= 1_000);
+}
+
+#[test]
+fn stream_admission_session_cap_binds_exactly() {
+    // One session shared by all threads: the session cap binds first.
+    let (admitted, pg, ps) = hammer(admit_via_helper, 1, 10_000, 25);
+    assert_eq!(admitted, 25);
+    assert!(pg <= 10_000 && ps <= 25);
+}
+
+#[test]
+fn stream_admission_two_sessions_share_global_cap() {
+    let (admitted, pg, ps) = hammer(admit_via_helper, 2, 30, 20);
+    // 2 sessions x 20 would be 40; the global cap of 30 binds.
+    assert_eq!(admitted, 30);
+    assert!(pg <= 30 && ps <= 20);
+}
+
+#[test]
+fn stream_admission_rolls_back_global_when_session_cap_binds() {
+    let m = ServerMetrics::default();
+    let session = AtomicU64::new(2);
+    m.streams_active.store(5, Ordering::Relaxed);
+    assert!(!m.try_admit_stream_with_session(&session, 100, 2));
+    assert_eq!(m.streams_active.load(Ordering::Relaxed), 5);
+    assert_eq!(session.load(Ordering::Relaxed), 2);
+    assert!(!m.try_admit_stream_with_session(&session, 5, 100));
+    assert_eq!(m.streams_active.load(Ordering::Relaxed), 5);
+    assert_eq!(session.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn stream_admission_release_returns_capacity() {
+    let m = ServerMetrics::default();
+    let session = AtomicU64::new(0);
+    assert!(m.try_admit_stream_with_session(&session, 1, 1));
+    assert!(!m.try_admit_stream_with_session(&session, 1, 1));
+    m.streams_active.fetch_sub(1, Ordering::Relaxed);
+    session.fetch_sub(1, Ordering::Relaxed);
+    assert!(m.try_admit_stream_with_session(&session, 1, 1));
+}
+
+#[test]
+fn only_the_first_abandoned_stream_is_logged_and_all_are_counted() {
+    let metrics = ServerMetrics::default();
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    metrics.set_abandoned_stream_log(&tx);
+
+    metrics.record_stream_abandoned();
+    metrics.record_stream_abandoned();
+
+    let event = rx.try_recv().expect("the first one is logged");
+    assert_eq!(event.level, "warn");
+    assert_eq!(event.msg, super::ABANDONED_STREAM_WARNING);
+    assert!(rx.try_recv().is_err(), "logged once");
+    assert_eq!(metrics.snapshot(None).streams_abandoned, Some(2.0));
+
+    // The metrics outlive the server; they must not hold its log open.
+    drop(tx);
+    assert!(matches!(
+        rx.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+    ));
+    metrics.record_stream_abandoned();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn stream_admission_guard_released_when_create_future_is_cancelled() {
+    use crate::client_stream::StreamGuard;
+    use crate::session_registry::SessionMetrics;
+
+    let metrics = Arc::new(ServerMetrics::default());
+    let session = Arc::new(SessionMetrics::default());
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let task = {
+        let (metrics, session) = (Arc::clone(&metrics), Arc::clone(&session));
+        tokio::spawn(async move {
+            assert!(metrics.try_admit_stream_with_session(&session.streams_bidi_active, 1, 1));
+            let _guard =
+                StreamGuard::server(Arc::clone(&metrics), Arc::clone(&session), true, None);
+            let _ = started_tx.send(());
+            std::future::pending::<()>().await;
+        })
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), started_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(metrics.streams_active.load(Ordering::Relaxed), 1);
+    assert_eq!(session.streams_bidi_active.load(Ordering::Relaxed), 1);
+    assert!(!metrics.try_admit_stream_with_session(&session.streams_bidi_active, 1, 1));
+    task.abort();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+    assert_eq!(metrics.streams_active.load(Ordering::Relaxed), 0);
+    assert_eq!(session.streams_bidi_active.load(Ordering::Relaxed), 0);
+    assert!(metrics.try_admit_stream_with_session(&session.streams_bidi_active, 1, 1));
+}
+
+fn assert_drop_identity(metrics: &ServerMetrics) {
+    let total = metrics.datagrams_dropped.load(Ordering::Relaxed);
+    let sum = metrics
+        .datagrams_dropped_rate_limited
+        .load(Ordering::Relaxed)
+        + metrics.datagrams_dropped_too_large.load(Ordering::Relaxed)
+        + metrics
+            .datagrams_dropped_queue_global
+            .load(Ordering::Relaxed)
+        + metrics
+            .datagrams_dropped_queue_session
+            .load(Ordering::Relaxed);
+    assert_eq!(total, sum);
+    let snap = metrics.snapshot(None);
+    assert_eq!(snap.datagrams_dropped, total as f64);
+    assert_eq!(
+        snap.datagrams_dropped,
+        snap.datagrams_dropped_rate_limited.unwrap()
+            + snap.datagrams_dropped_too_large.unwrap()
+            + snap.datagrams_dropped_queue_global.unwrap()
+            + snap.datagrams_dropped_queue_session.unwrap()
+    );
+}
+
+#[test]
+fn datagram_drop_reasons_cover_all_four_ingest_paths() {
+    use super::{DatagramDropReason, ReserveQueuedBytes};
+
+    let metrics = ServerMetrics::default();
+    let session = std::sync::atomic::AtomicU64::new(0);
+
+    assert_eq!(
+        metrics.try_reserve_queued_bytes_with_session(&session, 10, 100, 100),
+        ReserveQueuedBytes::Ok
+    );
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 10);
+    ServerMetrics::release_session_queued_bytes(&session, &metrics, 10);
+
+    metrics.record_datagram_drop(DatagramDropReason::RateLimited);
+    metrics.record_datagram_drop(DatagramDropReason::TooLarge);
+    assert_eq!(
+        metrics.try_reserve_queued_bytes_with_session(&session, 10, 5, 100),
+        ReserveQueuedBytes::Global
+    );
+    metrics.record_datagram_drop(DatagramDropReason::QueueGlobal);
+    assert_eq!(
+        metrics.try_reserve_queued_bytes_with_session(&session, 10, 100, 5),
+        ReserveQueuedBytes::Session
+    );
+    metrics.record_datagram_drop(DatagramDropReason::QueueSession);
+
+    assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 4);
+    assert_eq!(
+        metrics
+            .datagrams_dropped_rate_limited
+            .load(Ordering::Relaxed),
+        1
+    );
+    assert_eq!(
+        metrics.datagrams_dropped_too_large.load(Ordering::Relaxed),
+        1
+    );
+    assert_eq!(
+        metrics
+            .datagrams_dropped_queue_global
+            .load(Ordering::Relaxed),
+        1
+    );
+    assert_eq!(
+        metrics
+            .datagrams_dropped_queue_session
+            .load(Ordering::Relaxed),
+        1
+    );
+    assert_eq!(metrics.rate_limited_count.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(session.load(Ordering::Relaxed), 0);
+    assert_drop_identity(&metrics);
+}
+
+#[test]
+fn session_queue_cannot_fit_matches_legal_datagram_reserve() {
+    let queued = std::sync::atomic::AtomicU64::new(0);
+    assert!(!ServerMetrics::session_queue_cannot_fit(&queued, 100, 10));
+    queued.store(90, Ordering::Relaxed);
+    assert!(!ServerMetrics::session_queue_cannot_fit(&queued, 100, 10));
+    queued.store(91, Ordering::Relaxed);
+    assert!(ServerMetrics::session_queue_cannot_fit(&queued, 100, 10));
+    queued.store(100, Ordering::Relaxed);
+    assert!(ServerMetrics::session_queue_cannot_fit(&queued, 100, 1));
+
+    // 1150 B into 2 MiB: 1823 packets leave 702 B slack, which cannot fit 1200.
+    const PACKED: u64 = 1823 * 1150;
+    const SESSION_MAX: u64 = 2 * 1024 * 1024;
+    const MAX_DATAGRAM: u64 = 1200;
+    assert_eq!(PACKED, 2_096_450);
+    assert_eq!(SESSION_MAX, 2_097_152);
+    queued.store(PACKED, Ordering::Relaxed);
+    assert!(ServerMetrics::session_queue_cannot_fit(
+        &queued,
+        SESSION_MAX,
+        MAX_DATAGRAM
+    ));
+    assert!(!ServerMetrics::session_queue_cannot_fit(
+        &queued,
+        SESSION_MAX,
+        702
+    ));
+}
+
+/// A session budget smaller than max_datagram_size can never satisfy the
+/// park condition — parking there stalls ingest forever (zero datagrams
+/// ever delivered, the backpressure-suite regression). Degenerate budgets
+/// must fall through to receive + actual-size reservation instead.
+#[test]
+fn a_budget_below_the_min_datagram_never_parks() {
+    let queued = std::sync::atomic::AtomicU64::new(0);
+    // Empty queue, budget 4 bytes, max datagram 1200: park would wait on a
+    // release that can never come.
+    assert!(!ServerMetrics::session_queue_cannot_fit(&queued, 4, 1200));
+    // Even a partially filled degenerate budget must not park.
+    queued.store(2, Ordering::Relaxed);
+    assert!(!ServerMetrics::session_queue_cannot_fit(&queued, 4, 1200));
+    // Boundary: a budget of exactly one max-size datagram parks normally.
+    queued.store(1, Ordering::Relaxed);
+    assert!(ServerMetrics::session_queue_cannot_fit(&queued, 1200, 1200));
+    queued.store(0, Ordering::Relaxed);
+    assert!(!ServerMetrics::session_queue_cannot_fit(
+        &queued, 1200, 1200
+    ));
+}
+
+#[test]
+fn skip_queue_full_does_not_count_as_datagram_drop() {
+    let metrics = ServerMetrics::default();
+    metrics.record_datagram_skip_queue_full();
+    assert_eq!(
+        metrics.datagrams_skipped_queue_full.load(Ordering::Relaxed),
+        1
+    );
+    assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        metrics
+            .datagrams_dropped_queue_session
+            .load(Ordering::Relaxed),
+        0
+    );
+    let snap = metrics.snapshot(None);
+    assert_eq!(snap.datagrams_skipped_queue_full, Some(1.0));
+    assert_drop_identity(&metrics);
+}
+
+#[test]
+fn handshake_rate_limit_does_not_count_as_datagram_drop() {
+    let metrics = ServerMetrics::default();
+    metrics.rate_limited_count.fetch_add(1, Ordering::Relaxed);
+    assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        metrics
+            .datagrams_dropped_rate_limited
+            .load(Ordering::Relaxed),
+        0
+    );
+    metrics.record_datagram_drop(super::DatagramDropReason::RateLimited);
+    assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 1);
+    assert_eq!(metrics.rate_limited_count.load(Ordering::Relaxed), 2);
+    assert_drop_identity(&metrics);
+}
+
+#[test]
+fn reflector_counters_export_zero_and_no_histogram_until_observed() {
+    use super::ReflectSendErrorReason;
+
+    let metrics = ServerMetrics::default();
+    let snapshot = metrics.snapshot(None);
+    assert_eq!(snapshot.datagram_reflect_hits, Some(0.0));
+    assert_eq!(snapshot.datagram_reflect_sent, Some(0.0));
+    assert_eq!(snapshot.datagram_reflect_send_errors, Some(0.0));
+    assert_eq!(snapshot.datagram_reflect_queue_full, Some(0.0));
+    let by_reason = snapshot
+        .datagram_reflect_send_errors_by_reason
+        .expect("by-reason block");
+    assert_eq!(
+        (
+            by_reason.not_connected,
+            by_reason.unsupported_by_peer,
+            by_reason.too_large
+        ),
+        (0.0, 0.0, 0.0)
+    );
+    assert!(snapshot.datagram_reflect_hold.is_none());
+
+    metrics
+        .datagram_reflect_hits
+        .fetch_add(3, Ordering::Relaxed);
+    metrics
+        .datagram_reflect_sent
+        .fetch_add(2, Ordering::Relaxed);
+    metrics.record_reflect_send_error(ReflectSendErrorReason::TooLarge);
+    metrics
+        .datagram_reflect_hold
+        .observe(std::time::Duration::from_micros(40));
+    let snapshot = metrics.snapshot(None);
+    assert_eq!(snapshot.datagram_reflect_hits, Some(3.0));
+    assert_eq!(snapshot.datagram_reflect_sent, Some(2.0));
+    assert_eq!(snapshot.datagram_reflect_send_errors, Some(1.0));
+    assert_eq!(
+        snapshot
+            .datagram_reflect_send_errors_by_reason
+            .expect("by-reason")
+            .too_large,
+        1.0
+    );
+    let hold = snapshot
+        .datagram_reflect_hold
+        .expect("histogram after one observation");
+    assert_eq!(hold.count, 1.0);
+}

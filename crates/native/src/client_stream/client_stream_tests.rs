@@ -11,11 +11,10 @@ fn only_an_undelivered_untouched_send_half_is_aborted_on_drop() {
 }
 
 use super::*;
-use crate::read_ownership::ReadOwnership;
 use crate::stream_fault::StreamFault;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot};
 
 fn budget(stream_queued: &Arc<AtomicU64>) -> StreamBudget {
     StreamBudget {
