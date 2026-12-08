@@ -1312,6 +1312,12 @@ stable.
 | Wasm engine internals on `/wasm`: the `WasmModule` interface (the raw wasm-bindgen ABI), the `WasmSession` and `WasmStream` constructors and their `conn` and `handle` fields, `WasmTransportManager`, `WasmWebTransportServer.unwrap()`, the engine's callback set `WasmSessionEvents`, the cert plumbing `WasmCertModule` and `WasmCertRotator`, and the helpers `selectBackend`, `isWasmRuntime`, `createW3CMappedError`, `normalizeW3CBrowserName`, `validateW3CClientOptions` and `validateWasmWebTransportOptions` | anything: they expose the engine's plumbing. The loaders that return a `WasmModule` (`loadWasmModule()`, `loadWasmWebModule()`) are stable, and so are `close()`, `metricsSnapshot()` and `setLog()` on the manager that `serveOverUdp()` and `connectWasm()` return | `packages/webtransport/src/wasm.ts` |
 | Native stream sink: `openReadSink()` (and the stream methods of the same name), `SinkReader`, `StreamSink*`, `SinkRecord*`, `SinkTaskStateName`, the `./sink-reader` subpath, the `E_SINK_*` error codes (`ExperimentalSinkErrorCode`), and the metrics `sinksActive` and `sinkDroppedRecords` | options, ring layout version, record types, and the set of `E_SINK_*` codes | `docs/RFC_STREAM_SINK.md` |
 
+A raw `WasmStream` op on a half the stream does not have changes nothing:
+`stop()` on a stream this side opened unidirectionally, and `finish()` or
+`reset()` on a peer-opened unidirectional stream, are no-ops, and `write()` on
+a peer-opened unidirectional stream returns `-1` with
+`E_INVALID_ARGUMENT: stream has no send half`. The endpoint stays usable.
+
 An experimental surface becomes stable when this table stops listing it.
 Removing one outright still takes a major release.
 

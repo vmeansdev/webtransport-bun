@@ -183,19 +183,14 @@ impl WtEndpoint {
         let gone = VarInt::from_u32(crate::wt_error::WT_SESSION_GONE);
         for (handle, quic_sid) in session_streams {
             if let Some(conn) = self.conns.get_mut(&h) {
-                // A unidirectional stream has one half, owned by whichever side
-                // opened it. Reaching for the half that does not exist is an
-                // assertion failure inside quinn-proto, not a recoverable error,
-                // so ask only for the halves this stream actually has.
-                let opened_locally = quic_sid.initiator() == conn.side();
-                let bidi = quic_sid.dir() == Dir::Bi;
-                if bidi || opened_locally {
+                let (has_send, has_recv) = stream_halves(self.is_server, quic_sid);
+                if has_send {
                     let _ = conn.send_stream(quic_sid).reset(gone);
                     if let Some(s) = self.sessions.get_mut(&h) {
                         s.pending_out.remove(&quic_sid);
                     }
                 }
-                if bidi || !opened_locally {
+                if has_recv {
                     let _ = conn.recv_stream(quic_sid).stop(gone);
                 }
             }

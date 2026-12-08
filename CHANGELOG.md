@@ -1127,6 +1127,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A raw `WasmStream` op on the half a unidirectional stream does not have no
+  longer kills the wasm engine. `stop()` on an outgoing uni stream, and
+  `finish()`, `reset()` or `write()` on an incoming one, reached an assertion
+  inside quinn-proto: the module trapped and every later call on that endpoint
+  failed with `E_INTERNAL: endpoint registry unavailable`. The Rust core now
+  asks only for the halves a stream has: `stop()`, `finish()` and `reset()` on
+  a missing half are no-ops, and `write()` returns `-1` with
+  `E_INVALID_ARGUMENT: stream has no send half`. Pausing an unknown stream
+  handle no longer records it. The facade streams never made these calls.
+
 - A native stream open that completes just as its session is closed rejects
   with `E_SESSION_CLOSED` instead of resolving with a stream that is already
   ended, whose first write then failed. A `waitUntilAvailable` open woken by a

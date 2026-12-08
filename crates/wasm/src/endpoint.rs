@@ -39,8 +39,8 @@ use std::sync::{Arc, OnceLock};
 use bytes::{Bytes, BytesMut};
 use quinn_proto::{
     ClientConfig, Connection, ConnectionHandle, DatagramEvent, Dir, Endpoint, EndpointConfig,
-    EndpointEvent, Event as QuicEvent, IdleTimeout, SendDatagramError, ServerConfig, StreamEvent,
-    StreamId, VarInt,
+    EndpointEvent, Event as QuicEvent, IdleTimeout, SendDatagramError, ServerConfig, Side,
+    StreamEvent, StreamId, VarInt,
 };
 use web_time::Instant;
 

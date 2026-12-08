@@ -127,6 +127,10 @@ impl WtEndpoint {
             self.set_last_error("E_STREAM_RESET: unknown stream");
             return -1;
         };
+        if !self.has_send_half(sid) {
+            self.set_last_error("E_INVALID_ARGUMENT: stream has no send half");
+            return -1;
+        }
         // Queued protocol bytes (stream-type header) must reach the wire
         // before any payload byte; until they do the stream is blocked.
         self.flush_pending(h, sid);
@@ -180,16 +184,29 @@ impl WtEndpoint {
         }
     }
 
+    fn has_send_half(&self, sid: StreamId) -> bool {
+        stream_halves(self.is_server, sid).0
+    }
+
+    fn has_recv_half(&self, sid: StreamId) -> bool {
+        stream_halves(self.is_server, sid).1
+    }
+
+    /// FIN the send half. A no-op for a stream with no send half (a peer-opened
+    /// uni), like every op here on a half the stream does not have.
     pub fn stream_finish(&mut self, stream: u32) {
         if let Some(&(h, sid)) = self.stream_index.get(&stream) {
-            self.finish_protocol(h, sid);
+            if self.has_send_half(sid) {
+                self.finish_protocol(h, sid);
+            }
             self.mark_stream_half_done(stream, HALF_SEND);
         }
     }
 
     pub fn stream_reset(&mut self, stream: u32, code: u32) {
         if let Some(&(h, sid)) = self.stream_index.get(&stream) {
-            if let Some(c) = self.conns.get_mut(&h) {
+            let has_send = self.has_send_half(sid);
+            if let Some(c) = self.conns.get_mut(&h).filter(|_| has_send) {
                 let _ = c.send_stream(sid).reset(remap_wt_app_error(code));
             }
             if let Some(s) = self.sessions.get_mut(&h) {
@@ -203,7 +220,8 @@ impl WtEndpoint {
     /// stream (the WebTransport equivalent of cancelling a ReadableStream).
     pub fn stream_stop(&mut self, stream: u32, code: u32) {
         if let Some(&(h, sid)) = self.stream_index.get(&stream) {
-            if let Some(c) = self.conns.get_mut(&h) {
+            let has_recv = self.has_recv_half(sid);
+            if let Some(c) = self.conns.get_mut(&h).filter(|_| has_recv) {
                 let _ = c.recv_stream(sid).stop(remap_wt_app_error(code));
             }
             // The receive half is over: drop its read-side entry so the stream

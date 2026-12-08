@@ -1,6 +1,6 @@
 use super::*;
 
-fn pump(client: &mut WtEndpoint, server: &mut WtEndpoint, rounds: usize) {
+pub(super) fn pump(client: &mut WtEndpoint, server: &mut WtEndpoint, rounds: usize) {
     for _ in 0..rounds {
         let x = relay_client_to_server(client, server);
         let y = relay_server_to_client(server, client);
@@ -10,7 +10,7 @@ fn pump(client: &mut WtEndpoint, server: &mut WtEndpoint, rounds: usize) {
     }
 }
 
-fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
+pub(super) fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
     let mut out = Vec::new();
     while let Some(ev) = ep.poll_event() {
         out.push(ev);
@@ -18,15 +18,15 @@ fn drain(ep: &mut WtEndpoint) -> Vec<WtEvent> {
     out
 }
 
-fn session(ep: &WtEndpoint) -> u64 {
+pub(super) fn session(ep: &WtEndpoint) -> u64 {
     u64::from(ep.sessions.values().next().unwrap().connect_stream.unwrap())
 }
 
-fn conn(ep: &WtEndpoint) -> u32 {
+pub(super) fn conn(ep: &WtEndpoint) -> u32 {
     *ep.id_to_handle.keys().next().unwrap()
 }
 
-fn opened_handle(events: &[WtEvent]) -> u32 {
+pub(super) fn opened_handle(events: &[WtEvent]) -> u32 {
     events
         .iter()
         .find_map(|ev| match ev {
@@ -48,7 +48,7 @@ fn events_for(events: &[WtEvent], handle: u32) -> Vec<&WtEvent> {
         .collect()
 }
 
-fn assert_released(ep: &WtEndpoint, handle: u32) {
+pub(super) fn assert_released(ep: &WtEndpoint, handle: u32) {
     assert!(
         !ep.half_done.contains_key(&handle),
         "stale half_done entry for {handle}: {:?}",
@@ -67,7 +67,7 @@ fn assert_released(ep: &WtEndpoint, handle: u32) {
 }
 
 /// Everything that settles after a stop: more rounds plus timers.
-fn settle(client: &mut WtEndpoint, server: &mut WtEndpoint) {
+pub(super) fn settle(client: &mut WtEndpoint, server: &mut WtEndpoint) {
     for _ in 0..6 {
         pump(client, server, 20);
         let now = Instant::now();

@@ -69,3 +69,8 @@ mod session_cap_refusal;
 
 #[path = "endpoint_tests/session_end_streams.rs"]
 mod session_end_streams;
+
+/// Application stream ops on a half the stream does not have are no-ops, never
+/// a quinn-proto assertion that kills the wasm module.
+#[path = "endpoint_tests/stream_missing_half.rs"]
+mod stream_missing_half;

@@ -177,6 +177,20 @@ pub(super) fn should_wait_for_event_slots(required_slots: usize, has_capacity: b
     required_slots != 0 && !has_capacity
 }
 
+/// The halves `sid` has on our side, as `(send, recv)`: a uni stream has only
+/// the half of whichever side opened it. quinn-proto asserts when asked for
+/// the other one, so every caller holding a JS-supplied handle must check.
+pub(super) fn stream_halves(is_server: bool, sid: StreamId) -> (bool, bool) {
+    let local = if is_server {
+        Side::Server
+    } else {
+        Side::Client
+    };
+    let bidi = sid.dir() == Dir::Bi;
+    let opened_locally = sid.initiator() == local;
+    (bidi || opened_locally, bidi || !opened_locally)
+}
+
 /// Rejected WT bidi streams need their local send half reset as well.
 pub(super) fn should_reset_send_on_wt_reject(bidi: bool) -> bool {
     bidi

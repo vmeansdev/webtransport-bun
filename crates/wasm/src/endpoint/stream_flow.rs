@@ -230,7 +230,9 @@ impl WtEndpoint {
     /// Pause reading a WT stream: inbound data stays in quinn's recv buffer,
     /// letting QUIC flow control throttle the sender.
     pub fn stream_pause(&mut self, stream: u32) {
-        self.paused.insert(stream);
+        if self.stream_index.contains_key(&stream) {
+            self.paused.insert(stream);
+        }
     }
 
     /// Resume a paused WT stream and immediately drain what buffered.
