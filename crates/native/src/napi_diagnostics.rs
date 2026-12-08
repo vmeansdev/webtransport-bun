@@ -53,6 +53,14 @@ pub fn native_stream_handles_snapshot() -> metrics::NativeStreamHandlesSnapshot 
     }
 }
 
+/// Event batcher tasks still running, server and client alike: each server
+/// holds two, and each connect with a log callback one until its session
+/// ends. Diagnostic only.
+#[napi]
+pub fn native_event_batchers_live() -> u32 {
+    crate::live_event_batchers() as u32
+}
+
 /// Which delivery path payloads actually took this process: `"arraybuffer"`
 /// (default) or `"buffer-copy"` (the `WEBTRANSPORT_PAYLOAD_DELIVERY` escape
 /// hatch). Read-only — it reports the already-resolved decision and neither

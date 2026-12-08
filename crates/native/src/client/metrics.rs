@@ -2,6 +2,7 @@
 
 use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use tokio::sync::oneshot;
 
 /// Per-client-session atomic metrics.
@@ -20,9 +21,25 @@ pub struct ClientMetrics {
     /// Streams whose slot came back only when the garbage collector finalised
     /// a stream the application never read to the end, stopped or destroyed.
     pub streams_abandoned: AtomicU64,
+    /// Where this session's log events go; `None` without a log callback.
+    pub(crate) log: Option<Arc<crate::client_log::ClientLog>>,
 }
 
 impl ClientMetrics {
+    pub(crate) fn log(&self, event: crate::client_log::ClientLogEvent<'_>) {
+        if let Some(log) = &self.log {
+            log.emit(event);
+        }
+    }
+
+    /// Count a stream slot released by garbage collection, and warn on the
+    /// first one of the session, as the server does for its own.
+    pub(crate) fn record_stream_abandoned(&self) {
+        if self.streams_abandoned.fetch_add(1, Ordering::Relaxed) == 0 {
+            self.log(crate::client_log::ClientLogEvent::StreamAbandoned);
+        }
+    }
+
     /// Counts a new stream against the session caps, or refuses it. Opens and
     /// accepts run on separate tasks, so the check and the increment are one
     /// compare-and-swap: two racing streams can never both take the last slot.

@@ -39,10 +39,22 @@ impl ServerHandle {
     ) -> Result<Self> {
         panic_guard::catch_panic(|| {
             let session_tsfn = create_session_tsfn(on_session)?;
-            let log_tsfn = create_log_tsfn(log_fn)?;
+            let log_tsfn = crate::log_callback_bridge(&log_fn)?;
 
-            let session_tx = Some(crate::spawn_event_batcher(session_tsfn, 64, 5));
-            let log_tx = Some(crate::spawn_event_batcher(log_tsfn, 128, 10));
+            let session_tx = Some(crate::spawn_event_batcher(
+                crate::RUNTIME.handle(),
+                512,
+                64,
+                5,
+                crate::deliver_to_tsfn(session_tsfn),
+            ));
+            let log_tx = Some(crate::spawn_event_batcher(
+                crate::RUNTIME.handle(),
+                512,
+                128,
+                10,
+                crate::deliver_to_tsfn(log_tsfn),
+            ));
 
             let metrics = Arc::new(ServerMetrics::default());
             let ServerOpts {
@@ -173,40 +185,6 @@ fn create_session_tsfn(
         .map_err(|e| {
             napi::Error::from_reason(format!(
                 "E_INTERNAL: failed to create onSession callback bridge: {}",
-                e
-            ))
-        })
-}
-
-fn create_log_tsfn(
-    log_fn: JsFunction,
-) -> Result<ThreadsafeFunction<Vec<LogEvent>, ErrorStrategy::Fatal>> {
-    log_fn
-        .create_threadsafe_function(
-            0,
-            |ctx: napi::threadsafe_function::ThreadSafeCallContext<Vec<LogEvent>>| {
-                let mut arr = ctx.env.create_array_with_length(ctx.value.len())?;
-                for (i, le) in ctx.value.iter().enumerate() {
-                    let mut evt = ctx.env.create_object()?;
-                    evt.set("level", le.level.as_str())?;
-                    evt.set("msg", le.msg.as_str())?;
-                    if let Some(ref sid) = le.session_id {
-                        evt.set("sessionId", sid.as_str())?;
-                    }
-                    if let Some(ref ip) = le.peer_ip {
-                        evt.set("peerIp", ip.as_str())?;
-                    }
-                    if let Some(p) = le.peer_port {
-                        evt.set("peerPort", p)?;
-                    }
-                    arr.set_element(i as u32, evt)?;
-                }
-                Ok(vec![arr])
-            },
-        )
-        .map_err(|e| {
-            napi::Error::from_reason(format!(
-                "E_INTERNAL: failed to create log callback bridge: {}",
                 e
             ))
         })

@@ -1,7 +1,7 @@
 //! Runtime logging, TSFN event batching, startup reporting, and UDP buffer knob.
 
 use crate::close_info::LogEvent;
-use crate::{warn_invalid_knob, RUNTIME};
+use crate::warn_invalid_knob;
 use once_cell::sync::Lazy;
 use std::sync::atomic::AtomicU64;
 
@@ -194,67 +194,4 @@ pub(crate) fn send_startup_result(
             report_channel_failure("startup result");
         }
     }
-}
-
-/// Spawn a background task that batches events from a channel and delivers
-/// them to a ThreadsafeFunction in groups (max_batch items or every flush_ms).
-pub(crate) fn spawn_event_batcher<T: Send + 'static>(
-    tsfn: napi::threadsafe_function::ThreadsafeFunction<
-        Vec<T>,
-        napi::threadsafe_function::ErrorStrategy::Fatal,
-    >,
-    max_batch: usize,
-    flush_ms: u64,
-) -> tokio::sync::mpsc::Sender<T> {
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<T>(512);
-    RUNTIME.spawn(async move {
-        let mut batch = Vec::with_capacity(max_batch);
-        loop {
-            if batch.is_empty() {
-                match rx.recv().await {
-                    Some(e) => batch.push(e),
-                    None => break,
-                }
-            }
-            let deadline =
-                tokio::time::Instant::now() + tokio::time::Duration::from_millis(flush_ms);
-            loop {
-                if batch.len() >= max_batch {
-                    break;
-                }
-                tokio::select! {
-                    event = rx.recv() => {
-                        match event {
-                            Some(e) => batch.push(e),
-                            None => {
-                                let status = tsfn.call(
-                                    std::mem::take(&mut batch),
-                                    napi::threadsafe_function::ThreadsafeFunctionCallMode::NonBlocking,
-                                );
-                                report_tsfn_status("event batch", status);
-                                return;
-                            }
-                        }
-                    }
-                    _ = tokio::time::sleep_until(deadline) => break,
-                }
-            }
-            if !batch.is_empty() {
-                let status = tsfn.call(
-                    std::mem::take(&mut batch),
-                    napi::threadsafe_function::ThreadsafeFunctionCallMode::NonBlocking,
-                );
-                report_tsfn_status("event batch", status);
-                batch = Vec::with_capacity(max_batch);
-            }
-        }
-        if !batch.is_empty() {
-            let status = tsfn.call(
-                batch,
-                napi::threadsafe_function::ThreadsafeFunctionCallMode::NonBlocking,
-            );
-            report_tsfn_status("event batch", status);
-        }
-    });
-    tx
 }

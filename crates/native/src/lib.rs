@@ -78,6 +78,7 @@ use tokio::runtime::Runtime;
 pub mod ack_cadence;
 pub mod async_ops;
 pub mod client;
+pub(crate) mod client_log;
 pub mod client_pool;
 pub mod client_stream;
 mod close_info;
@@ -87,6 +88,7 @@ pub mod datagram_mirror;
 pub mod datagram_reflector;
 pub mod egress_pacer;
 pub mod error;
+mod event_batcher;
 pub mod histogram;
 pub mod limits;
 pub mod metrics;
@@ -125,10 +127,13 @@ pub(crate) use close_info::{resolve_close_info, IDLE_TIMEOUT_CLOSE_CODE};
 pub use close_info::{
     LogEvent, SessionAccepted, SessionEvent, SERVER_CLOSING_CLOSE_CODE, SERVER_CLOSING_CLOSE_REASON,
 };
+pub(crate) use event_batcher::{
+    deliver_to_tsfn, live_event_batchers, log_callback_bridge, spawn_event_batcher,
+};
 pub use napi_diagnostics::*;
 pub(crate) use runtime_events::{
     emit_log, report_channel_closed, report_channel_failure, report_tsfn_status,
-    server_udp_send_buffer_bytes, spawn_event_batcher,
+    server_udp_send_buffer_bytes,
 };
 pub(crate) use server_accept::spawn_wtransport_server;
 
