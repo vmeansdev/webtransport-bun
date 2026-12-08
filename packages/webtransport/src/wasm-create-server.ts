@@ -10,7 +10,7 @@ import {
 	type WasmTransportManager,
 } from "./backend.js";
 import type { WasmModule } from "./backend-wasm.js";
-import { normalizeBindHost } from "./bind-host.js";
+import { bindPortError, normalizeBindHost } from "./bind-host.js";
 import { DirectSocketsUdpTransport } from "./direct-sockets.js";
 import {
 	E_INVALID_ARGUMENT,
@@ -436,10 +436,11 @@ export async function createServer(
 		opts.tls?.validityDays,
 		"tls.",
 	);
-	if (!Number.isInteger(opts.port) || opts.port < 0 || opts.port > 65535) {
+	const portError = bindPortError(opts.port);
+	if (portError !== undefined) {
 		throw new WebTransportError(
 			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: port must be an integer in 0..65535 (0 selects an ephemeral port)",
+			`E_INVALID_ARGUMENT: ${portError}`,
 		);
 	}
 

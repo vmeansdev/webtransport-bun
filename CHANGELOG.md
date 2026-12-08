@@ -1122,6 +1122,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `serveOverUdp` applies `createServer`'s port and host rule to `localPort` and
+  `localAddress`: an integer in `0..65535` and an IP literal, anything else
+  `E_INVALID_ARGUMENT` before it binds. It accepted `localPort: "0"` and
+  `localAddress: "localhost"`, and `localPort: -1` failed with Bun's raw
+  `TypeError`. One helper (`bind-host.ts`) now holds the port rule for every
+  server entry point.
+
 - `serveOverUdp` refuses a `certPem` without `keyPem` (or the reverse) with
   `E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted`,
   as `createServer` does, before it binds. It used to generate a certificate

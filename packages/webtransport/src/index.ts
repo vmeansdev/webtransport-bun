@@ -177,7 +177,7 @@ export {
 } from "./errors.js";
 export type { ErrorCode, ExperimentalSinkErrorCode } from "./types.js";
 
-import { normalizeBindHost } from "./bind-host.js";
+import { bindPortError, normalizeBindHost } from "./bind-host.js";
 import { toUint8Array } from "./buffer-source.js";
 import { normalizeCloseInfo, validateCloseInfo } from "./close-info.js";
 import {
@@ -2835,15 +2835,11 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 	assertServerOptionKeys(opts);
 	assertServerBooleanOptions(opts);
 
-	if (
-		typeof opts.port !== "number" ||
-		!Number.isInteger(opts.port) ||
-		opts.port < 0 ||
-		opts.port > 65535
-	) {
+	const portError = bindPortError(opts.port);
+	if (portError !== undefined) {
 		throw createMappedError(
 			E_INVALID_ARGUMENT as ErrorCode,
-			`E_INVALID_ARGUMENT: port must be an integer in 0..65535 (0 selects an ephemeral port), got ${String(opts.port)}`,
+			`E_INVALID_ARGUMENT: ${portError}`,
 		);
 	}
 	validateUnknownSniPolicy(opts.tls.unknownSniPolicy);

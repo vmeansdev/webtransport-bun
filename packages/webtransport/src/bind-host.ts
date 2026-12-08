@@ -29,16 +29,33 @@ function isIpLiteral(host: string): boolean {
  */
 export function normalizeBindHost(
 	host: unknown,
+	key = "host",
 ): { host: string } | { error: string } {
 	if (typeof host !== "string") {
-		return { error: "host must be a string IP address" };
+		return { error: `${key} must be a string IP address` };
 	}
 	const bare =
 		host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
 	if (!isIpLiteral(bare)) {
 		return {
-			error: `host must be an IPv4 or IPv6 address, got "${host}"; use "127.0.0.1" or "::1" for loopback, "0.0.0.0" for all IPv4 interfaces, or "::" for all interfaces (IPv4 and IPv6)`,
+			error: `${key} must be an IPv4 or IPv6 address, got "${host}"; use "127.0.0.1" or "::1" for loopback, "0.0.0.0" for all IPv4 interfaces, or "::" for all interfaces (IPv4 and IPv6)`,
 		};
 	}
 	return { host: bare };
+}
+
+/**
+ * Why `port` is not a UDP port a server can bind, or `undefined` when it is:
+ * an integer in `0..65535`, 0 asking the OS for an ephemeral one. The one rule
+ * every server entry point applies.
+ */
+export function bindPortError(port: unknown, key = "port"): string | undefined {
+	if (
+		typeof port === "number" &&
+		Number.isInteger(port) &&
+		port >= 0 &&
+		port <= 65535
+	)
+		return undefined;
+	return `${key} must be an integer in 0..65535 (0 selects an ephemeral port), got ${String(port)}`;
 }

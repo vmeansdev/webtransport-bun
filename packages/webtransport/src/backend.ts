@@ -13,6 +13,7 @@ import {
 	type WasmSessionEvents,
 	wasmTlsRefusalCode,
 } from "./backend-wasm.js";
+import { bindPortError, normalizeBindHost } from "./bind-host.js";
 import { toUint8Array } from "./buffer-source.js";
 import { normalizeCloseInfo, validateCloseInfo } from "./close-info.js";
 import { limitRangeError } from "./limit-ranges.js";
@@ -3058,6 +3059,12 @@ export async function serveOverUdp(
 	assertFunctionOption(opts.onSession, "onSession", true);
 	assertCertGenerationOptions(opts.commonName, opts.validityDays);
 	const pemFields = serveOverUdpPemPair(opts.certPem, opts.keyPem);
+	const portError = bindPortError(opts.localPort, "localPort");
+	if (portError !== undefined) throw invalidOption(portError);
+	if (opts.localAddress !== undefined) {
+		const host = normalizeBindHost(opts.localAddress, "localAddress");
+		if ("error" in host) throw invalidOption(host.error);
+	}
 	const udp = await bind(opts.localAddress ?? "0.0.0.0", opts.localPort);
 	// With the ephemeral port 0 the OS picks; the endpoint must be told the real
 	// port or it advertises :0 as its own address.
