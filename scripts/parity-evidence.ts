@@ -34,6 +34,7 @@ export {
 	parityEvidence,
 } from "./packaging/parity-evidence/evidence.ts";
 export { parseJunit } from "./packaging/parity-evidence/junit.ts";
+export { runBackend } from "./packaging/parity-evidence/runner.ts";
 export {
 	MIN_PARITY_SUITES,
 	PARITY_TEST_DIR,

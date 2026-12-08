@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { Backend, BackendRun } from "./types.ts";
 
 export const REPORT_DIR = ".release-evidence/parity";
@@ -29,11 +30,21 @@ export function currentRef(): string {
 	return ref || "HEAD";
 }
 
+/**
+ * Run the parity suites against one backend exactly as the release job does.
+ * `reportDir` and `cwd` let the full test suite run it without touching the
+ * release evidence directory; `timeoutMs` kills a run that outlives it.
+ */
 export async function runBackend(
 	backend: Backend,
 	files: readonly string[],
+	{
+		reportDir = REPORT_DIR,
+		cwd,
+		timeoutMs,
+	}: { reportDir?: string; cwd?: string; timeoutMs?: number } = {},
 ): Promise<BackendRun> {
-	const reportPath = `${REPORT_DIR}/parity-${backend}.junit.xml`;
+	const reportPath = join(reportDir, `parity-${backend}.junit.xml`);
 	const command = [
 		"bun",
 		"test",
@@ -48,12 +59,14 @@ export async function runBackend(
 	};
 	// Without this the wasm suites soft-skip when the pkg is missing.
 	if (backend === "wasm") env.WEBTRANSPORT_REQUIRE_WASM = "1";
-	writeFileSync(reportPath, "");
+	writeFileSync(resolve(cwd ?? ".", reportPath), "");
 	console.error(`parity-evidence: ${backend}: ${command.join(" ")}`);
 	const startedAt = new Date().toISOString();
 	// Inherited stdio: the suites are timing-sensitive and their output belongs
 	// in the job log, not in this process's pipes.
 	const proc = Bun.spawn(command, {
+		cwd,
+		timeout: timeoutMs,
 		stdin: "ignore",
 		stdout: "inherit",
 		stderr: "inherit",
@@ -68,6 +81,6 @@ export async function runBackend(
 		exitCode,
 		startedAt,
 		finishedAt,
-		report: readFileSync(reportPath, "utf8"),
+		report: readFileSync(resolve(cwd ?? ".", reportPath), "utf8"),
 	};
 }
