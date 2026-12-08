@@ -1,8 +1,6 @@
 import { callUserLog, type LogEvent } from "../user-log.js";
 import type { NativeLogEvent } from "./addon-types.js";
 
-export { callUserLog };
-
 /** @internal Native log batches to {@link LogEvent}s, each through {@link callUserLog}. */
 export function nativeLogForwarder(
 	log: (event: LogEvent) => void,

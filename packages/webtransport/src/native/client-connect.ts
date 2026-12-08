@@ -8,6 +8,7 @@ import type {
 	ErrorCode,
 	WebTransportCongestionControl,
 } from "../types.js";
+import { callUserLog } from "../user-log.js";
 import {
 	createW3CMappedError as createMappedError,
 	normalizeW3CBrowserName as normalizeToBrowserName,
@@ -34,7 +35,7 @@ import {
 import type { ClientOptions } from "./types-client-options.js";
 import { DEFAULT_LIMITS, type LogEvent } from "./types-limits.js";
 import type { ClientSession } from "./types-session.js";
-import { callUserLog, nativeLogForwarder } from "./user-log.js";
+import { nativeLogForwarder } from "./user-log.js";
 import {
 	mapServerCertificateHashes,
 	validateClientOptions,

@@ -8,6 +8,7 @@ import {
 	registerServerInternals,
 	type ServerInternals,
 } from "../server-internals.js";
+import { callUserLog } from "../user-log.js";
 import type {
 	NativeLogEvent,
 	NativeServerHandle,
@@ -15,7 +16,7 @@ import type {
 } from "./addon-types.js";
 import type { LogEvent } from "./types-limits.js";
 import type { WebTransportServer } from "./types-server.js";
-import { callUserLog, nativeLogForwarder } from "./user-log.js";
+import { nativeLogForwarder } from "./user-log.js";
 
 /**
  * Forward the pacer's diagnostic accessors, or forward nothing.
