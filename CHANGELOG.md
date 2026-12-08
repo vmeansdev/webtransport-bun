@@ -16,6 +16,11 @@ what was on the release-candidate branch and is deliberately not public in
 
 ### Changed (breaking from 1.0.0-rc.1)
 
+- **`WebTransportSendGroup` has no public constructor (types only).** Its
+  published declaration is now `private constructor()`, as in the W3C API, so
+  `new WebTransportSendGroup(...)` is a compile error. TypeScript consumers that
+  called `new WebTransportSendGroup(transport, id)` must use
+  `transport.createSendGroup()`. Runtime behavior is unchanged.
 - **The `/wasm` server treats SNI names exactly as the native server does.**
   Up to 1.0.0-rc.5 it compared names ASCII-case-insensitively, kept the last of
   two duplicate entries and stored names as written. Now every name is

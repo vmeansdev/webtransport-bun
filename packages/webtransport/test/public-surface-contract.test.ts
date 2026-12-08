@@ -752,6 +752,9 @@ describe("/portable runtime contract", () => {
 				"portable native session",
 			);
 			assertSessionContract(session);
+			expect(wt.createSendGroup()).toBeInstanceOf(
+				rootSurface.WebTransportSendGroup,
+			);
 			const writer = wt.datagrams.writable.getWriter();
 			const datagrams = await assertIncomingDatagramFlow(session, (payload) =>
 				writer.write(payload),
@@ -830,3 +833,10 @@ describe("/portable runtime contract", () => {
 		}
 	});
 });
+
+// Compile-time only, never called: WebTransportSendGroup has no public
+// constructor (W3C); instances come from createSendGroup().
+export function assertSendGroupNotConstructible(): void {
+	// @ts-expect-error private constructor
+	new rootSurface.WebTransportSendGroup();
+}

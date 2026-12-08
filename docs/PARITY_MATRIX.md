@@ -79,7 +79,9 @@ unknown key.
 | `anticipatedConcurrentIncomingUnidirectionalStreams`, `anticipatedConcurrentIncomingBidirectionalStreams` | attributes / constructor options | `missing` | Incoming stream concurrency is governed by `limits` instead |
 
 `createSendGroup()` / `WebTransportSendGroup` and `sendOrder` are implemented
-(Datagrams and Streams rows above). `sendOrder` follows the draft's direction:
+(Datagrams and Streams rows above). Like the W3C interface,
+`WebTransportSendGroup` is not constructible directly (private constructor);
+obtain instances from `createSendGroup()`. `sendOrder` follows the draft's direction:
 among writes of one send group, the HIGHER `sendOrder` is dispatched first and
 ties keep enqueue order. Its real scope is narrow: one shared `SendScheduler`
 (`packages/webtransport/src/send-scheduler.ts`, used by both facades) orders

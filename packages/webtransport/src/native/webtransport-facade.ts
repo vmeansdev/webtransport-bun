@@ -131,7 +131,7 @@ export class WebTransport {
 	}
 
 	createSendGroup(): WebTransportSendGroup {
-		return new WebTransportSendGroup(this, this.#nextSendGroupId++);
+		return WebTransportSendGroup._create(this, this.#nextSendGroupId++);
 	}
 
 	get datagrams(): WebTransportDatagramDuplexStream {

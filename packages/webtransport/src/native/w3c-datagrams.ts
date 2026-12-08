@@ -45,10 +45,16 @@ export type WebTransportDatagramDuplexStream = {
 export class WebTransportSendGroup {
 	readonly #transport: WebTransportDatagramHost;
 	readonly #id: number;
-	/** @internal */
-	constructor(transport: WebTransportDatagramHost, id: number) {
+	private constructor(transport: WebTransportDatagramHost, id: number) {
 		this.#transport = transport;
 		this.#id = id;
+	}
+	/** @internal */
+	static _create(
+		transport: WebTransportDatagramHost,
+		id: number,
+	): WebTransportSendGroup {
+		return new WebTransportSendGroup(transport, id);
 	}
 	/** @internal */
 	_getTransport(): WebTransportDatagramHost {
