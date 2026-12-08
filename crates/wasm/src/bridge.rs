@@ -224,9 +224,13 @@ mod constructors_peer;
 mod session_io;
 mod stream_tls_ops;
 
+#[allow(unused_imports)]
 pub use constructors_endpoint::*;
+#[allow(unused_imports)]
 pub use constructors_peer::*;
+#[allow(unused_imports)]
 pub use session_io::*;
+#[allow(unused_imports)]
 pub use stream_tls_ops::*;
 
 #[cfg(test)]

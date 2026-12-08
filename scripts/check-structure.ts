@@ -37,11 +37,7 @@ export const DEFAULT_MAX_LINES = 300;
  *  - When a file is refactored down to <= DEFAULT_MAX_LINES (or deleted), remove
  *    its entry here so the ratchet only tightens over time.
  */
-export const FILE_LINE_RATCHETS: Record<string, number> = {
-	"packages/webtransport/src/backend.ts": 2866,
-	"packages/webtransport/src/backend-wasm.ts": 1291,
-	"packages/webtransport/src/wasm-webtransport.ts": 917,
-};
+export const FILE_LINE_RATCHETS: Record<string, number> = {};
 
 const SOURCE_ROOTS = [
 	{ dir: "packages/webtransport/src", ext: ".ts" },
