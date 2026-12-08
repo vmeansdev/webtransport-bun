@@ -45,7 +45,11 @@ impl WtEndpoint {
                     // Peer STOP_SENDING on OUR send half: writes will fail from
                     // now on. The recv half (if any) is untouched — this is NOT
                     // an inbound reset.
-                    self.on_stream_stopped(h, id, unmap_wt_app_error(error_code.into_inner()));
+                    self.on_stream_stopped(
+                        h,
+                        id,
+                        classify_peer_stream_code(error_code.into_inner()),
+                    );
                 }
                 QuicEvent::Stream(StreamEvent::Finished { id }) => {
                     // The peer acknowledged our FIN, so it has the close
@@ -86,7 +90,9 @@ impl WtEndpoint {
     /// armed one handshake timeout after the last session ended, disarmed the
     /// moment a session (or a CONNECT awaiting its answer) exists again. Only
     /// connections that already completed a handshake take part; before that
-    /// the original CONNECT deadline applies.
+    /// the original CONNECT deadline applies. A session-less connection holds
+    /// no `maxSessions` slot while it lingers, as native frees the slot when
+    /// the session closes; a later CONNECT on it takes one again.
     pub(super) fn refresh_idle_deadline(&mut self, h: ConnectionHandle) {
         let grace = std::time::Duration::from_millis(self.handshake_timeout_ms);
         let now = self.last_now;
@@ -98,6 +104,7 @@ impl WtEndpoint {
         }
         if session_less_after_handshake(s.established, s.active_wt_count()) {
             s.connect_deadline.get_or_insert(now + grace);
+            self.session_reservations.remove(&h);
         } else {
             s.connect_deadline = None;
         }
@@ -127,12 +134,11 @@ impl WtEndpoint {
             self.paused.remove(&handle);
         }
         self.read_streams(h, now);
-        // Surface the peer's application close code; transport-level losses
-        // (idle timeout, protocol error) report 0. A locally initiated close
+        // Surface the peer's application close code; an idle timeout reports
+        // 3990 and other transport-level losses 0. A locally initiated close
         // already emitted its Closed event in `close_conn`, so don't emit a
         // second one.
-        if let Some((error, code)) = connection_lost_signal(&reason) {
-            let detail = error.clone().unwrap_or_default();
+        if let Some((error, code, detail)) = connection_lost_signal(&reason) {
             if let Some(error) = error {
                 self.set_last_error(error);
             }
@@ -150,22 +156,19 @@ impl WtEndpoint {
 
     pub(super) fn cleanup_connection(&mut self, h: ConnectionHandle, now: Instant) {
         self.locally_closed.remove(&h);
-        if let Some(mut conn) = self.conns.remove(&h) {
+        if let Some(conn) = self.conns.remove(&h) {
             // quinn's Endpoint only forgets a connection (CID index, slab slot)
-            // once it is told the connection drained. Forward whatever the
-            // connection queued, then make sure a Drained went through, exactly
-            // once: the `Some` guard stops a repeat from hitting a reused slot.
-            // The returned ConnectionEvent has no recipient any more.
-            let mut drained = false;
-            while let Some(ev) = conn.poll_endpoint_events() {
-                drained = ev.is_drained();
-                let _ = self.inner.handle_event(h, ev);
-                if drained {
-                    break;
-                }
-            }
-            if !drained {
-                let _ = self.inner.handle_event(h, EndpointEvent::drained());
+            // once it is told the connection drained.
+            if conn.is_closed() && !conn.is_drained() {
+                // Closing or draining: let quinn finish that period (see
+                // `closing`).
+                self.closing.insert(h, conn);
+                self.closing_seq.insert(h, self.next_closing_seq);
+                self.next_closing_seq += 1;
+                self.service_closing(h, now);
+                self.bound_closing();
+            } else {
+                self.retire_quinn_connection(h, conn);
             }
         }
         self.sessions.remove(&h);

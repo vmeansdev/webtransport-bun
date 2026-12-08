@@ -381,10 +381,10 @@ fn emit_stream_reset_and_stopped_helpers_push_events() {
     endpoint.index_insert(42, h, sid, 0);
 
     endpoint.emit_stream_reset(h, sid, 7);
-    endpoint.on_stream_stopped(h, sid, 9);
+    endpoint.on_stream_stopped(h, sid, Some(9));
     // Unknown stream id is a no-op.
     endpoint.emit_stream_reset(h, StreamId::new(Side::Client, Dir::Bi, 9), 1);
-    endpoint.on_stream_stopped(h, StreamId::new(Side::Client, Dir::Bi, 9), 1);
+    endpoint.on_stream_stopped(h, StreamId::new(Side::Client, Dir::Bi, 9), Some(1));
 
     let events: Vec<_> = endpoint.events.drain(..).collect();
     assert!(events.iter().any(|e| matches!(

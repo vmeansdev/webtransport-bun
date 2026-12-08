@@ -23,9 +23,19 @@ impl WtEndpoint {
             let Some(&conn) = self.handle_to_id.get(&h) else {
                 return 0;
             };
-            return self.governor.available_event_bytes(conn, Some(handle));
+            return self.stream_bytes_available(conn, handle);
         }
         PROTOCOL_READ_CHUNK
+    }
+
+    /// What stream `handle` may queue for the host right now: the least of
+    /// its own, its session's and the global budget. A stream always has a
+    /// session by the time it has a handle; one without reads nothing.
+    pub(super) fn stream_bytes_available(&self, conn: u32, handle: u32) -> usize {
+        self.stream_sessions.get(&handle).map_or(0, |&session_id| {
+            self.governor
+                .available_event_bytes(conn, session_id, Some(handle))
+        })
     }
 
     /// A peer stream that ended before its session id was read cannot be
@@ -182,15 +192,26 @@ impl WtEndpoint {
             .or_else(|| self.rev_index.get(&(h, id)).copied())
     }
 
-    pub(super) fn on_stream_stopped(&mut self, h: ConnectionHandle, id: StreamId, code: u32) {
+    /// Peer STOP_SENDING on our send half: surface the code (none for
+    /// `WT_SESSION_GONE`, see `classify_peer_stream_code`) and retire the send
+    /// half. The recv half keeps flowing.
+    pub(super) fn on_stream_stopped(
+        &mut self,
+        h: ConnectionHandle,
+        id: StreamId,
+        code: Option<u32>,
+    ) {
         if let Some(stream) = self.stream_handle_for(h, id) {
             let Some(&conn) = self.handle_to_id.get(&h) else {
                 return;
             };
-            self.push_event(WtEvent::StreamStopped { conn, stream, code });
+            if let Some(code) = code {
+                self.push_event(WtEvent::StreamStopped { conn, stream, code });
+            }
             self.mark_stream_half_done(stream, HALF_SEND);
             return;
         }
+        let code = code.unwrap_or(crate::wt_error::WT_SESSION_GONE);
         // No WT stream handle: a bidi request/CONNECT stream whose peer no
         // longer wants our send half (it stopped it when it ended the session).
         // quinn leaves a stopped send half open until the application resets

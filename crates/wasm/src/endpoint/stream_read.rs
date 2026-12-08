@@ -82,11 +82,13 @@ impl WtEndpoint {
                 self.mark_stream_half_done(handle, HALF_RECV);
             }
             ReadOutcome::Reset(code) => {
-                self.push_event(WtEvent::StreamReset {
-                    conn,
-                    stream: handle,
-                    code: unmap_wt_app_error(code),
-                });
+                if let Some(code) = classify_peer_stream_code(code) {
+                    self.push_event(WtEvent::StreamReset {
+                        conn,
+                        stream: handle,
+                        code,
+                    });
+                }
                 if let Some(s) = self.sessions.get_mut(&h) {
                     s.self_bidi.remove(&id);
                 }

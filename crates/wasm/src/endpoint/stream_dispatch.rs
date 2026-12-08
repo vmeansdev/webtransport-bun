@@ -61,7 +61,7 @@ impl WtEndpoint {
                                     error: "E_LIMIT_EXCEEDED: unlatched CONNECT admission cap"
                                         .into(),
                                     bidi: true,
-                                    code: 0,
+                                    code: VarInt::from_u32(0),
                                 };
                             }
                             st.connect_admitted = true;
@@ -71,7 +71,7 @@ impl WtEndpoint {
                             break 'route InStreamRoute::RejectWt {
                                 error: "E_LIMIT_EXCEEDED: CONNECT request buffer exceeded".into(),
                                 bidi: true,
-                                code: 0,
+                                code: VarInt::from_u32(0),
                             };
                         }
                         InStreamRoute::ServerConnect { id }
@@ -150,7 +150,12 @@ impl WtEndpoint {
                 self.reject_in_stream(h, id, bidi, code);
             }
             InStreamRoute::FlowViolation { session, bidi } => {
-                self.reject_in_stream(h, id, bidi, crate::wt_error::WT_BUFFERED_STREAM_REJECTED);
+                self.reject_in_stream(
+                    h,
+                    id,
+                    bidi,
+                    VarInt::from_u32(crate::wt_error::WT_BUFFERED_STREAM_REJECTED),
+                );
                 self.abort_wt_session(
                     h,
                     session,
@@ -169,12 +174,12 @@ impl WtEndpoint {
         h: ConnectionHandle,
         id: StreamId,
         bidi: bool,
-        code: u32,
+        code: VarInt,
     ) {
         if let Some(conn) = self.conns.get_mut(&h) {
-            let _ = conn.recv_stream(id).stop(VarInt::from_u32(code));
+            let _ = conn.recv_stream(id).stop(code);
             if should_reset_send_on_wt_reject(bidi) {
-                let _ = conn.send_stream(id).reset(VarInt::from_u32(code));
+                let _ = conn.send_stream(id).reset(code);
             }
         }
         self.retire_in_stream(h, id);

@@ -8,19 +8,31 @@ impl WtEndpoint {
             return Err("E_QUEUE_FULL: event queue item cap reached".into());
         }
         let reservation = match &ev {
-            WtEvent::Datagram { conn, data, .. } => self
+            WtEvent::Datagram {
+                conn,
+                session_id,
+                data,
+            } => self
                 .governor
-                .reserve_event_bytes(*conn, None, Self::datagram_event_charge(data))
+                .reserve_event_bytes(*conn, *session_id, None, Self::datagram_event_charge(data))
                 .map(Some),
             WtEvent::StreamData {
                 conn,
                 stream,
                 fin,
                 data,
-            } => self
-                .governor
-                .reserve_event_bytes(*conn, Some(*stream), Self::stream_event_charge(data, *fin))
-                .map(Some),
+            } => match self.stream_sessions.get(stream) {
+                Some(&session_id) => self
+                    .governor
+                    .reserve_event_bytes(
+                        *conn,
+                        session_id,
+                        Some(*stream),
+                        Self::stream_event_charge(data, *fin),
+                    )
+                    .map(Some),
+                None => Err("E_INTERNAL: stream data for a stream without a session".into()),
+            },
             _ => Ok(None),
         };
         match reservation {
@@ -79,7 +91,7 @@ impl WtEndpoint {
     pub fn next_timeout_ms(&mut self) -> f64 {
         let now = Instant::now();
         let mut soonest: Option<Instant> = None;
-        for conn in self.conns.values_mut() {
+        for conn in self.conns.values_mut().chain(self.closing.values_mut()) {
             if let Some(t) = conn.poll_timeout() {
                 soonest = sooner_deadline(soonest, t);
             }
@@ -104,6 +116,7 @@ impl WtEndpoint {
 
     pub fn handle_timeout(&mut self, now: Instant) {
         self.note_now(now);
+        self.handle_closing_timeouts(now);
         let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
         for h in &handles {
             if let Some(c) = self.conns.get_mut(h) {

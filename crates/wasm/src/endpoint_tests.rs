@@ -57,3 +57,15 @@ mod stream_release;
 
 #[path = "endpoint_tests/endpoint_submodule_coverage.rs"]
 mod endpoint_submodule_coverage;
+
+#[path = "endpoint_tests/session_budgets.rs"]
+mod session_budgets;
+
+#[path = "endpoint_tests/quic_transport.rs"]
+mod quic_transport;
+
+#[path = "endpoint_tests/session_cap_refusal.rs"]
+mod session_cap_refusal;
+
+#[path = "endpoint_tests/session_end_streams.rs"]
+mod session_end_streams;

@@ -128,6 +128,10 @@ pub(super) struct Session {
     pub(super) extra_rx: HashMap<StreamId, Vec<u8>>,
     /// Self-opened bidi WT streams: id -> handle (inbound is raw WT data).
     pub(super) self_bidi: HashMap<StreamId, u32>,
+    /// Inbound datagrams the endpoint dropped per live session (over the
+    /// ingress rate or the queued-byte budget), keyed by session id, for
+    /// `getStats().datagrams.droppedIncoming`.
+    pub(super) datagrams_dropped: HashMap<u64, u64>,
 }
 
 impl Session {

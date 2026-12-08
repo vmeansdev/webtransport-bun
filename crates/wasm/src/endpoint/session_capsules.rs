@@ -192,6 +192,7 @@ impl WtEndpoint {
                 s.flow.remove(&sid);
                 s.recv_flow.remove(&sid);
                 s.extra_rx.remove(&sid);
+                s.datagrams_dropped.remove(&u64::from(sid));
                 removed
             }
             None => return,
@@ -200,7 +201,7 @@ impl WtEndpoint {
             return;
         }
         self.release_connect_stream(h, sid);
-        self.reset_session_streams(h, conn, u64::from(sid));
+        self.reset_session_streams(h, u64::from(sid));
         self.push_session_closed(conn, u64::from(sid), code, reason, detail);
     }
 

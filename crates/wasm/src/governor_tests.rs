@@ -328,18 +328,18 @@ fn exact_limit_and_limit_plus_one_reservations_are_enforced_and_released() {
     );
 
     let stream = governor
-        .reserve_stream(1, 1, StreamKind::Bidi)
+        .reserve_stream(1, 0, StreamKind::Bidi)
         .expect("stream");
     assert!(
-        governor.reserve_stream(1, 2, StreamKind::Bidi).is_err(),
+        governor.reserve_stream(1, 0, StreamKind::Bidi).is_err(),
         "limit+1 stream must fail"
     );
 
     let bytes = governor
-        .reserve_event_bytes(1, Some(1), 8)
+        .reserve_event_bytes(1, 0, Some(1), 8)
         .expect("queued bytes at limit");
     assert!(
-        governor.reserve_event_bytes(1, Some(1), 1).is_err(),
+        governor.reserve_event_bytes(1, 0, Some(1), 1).is_err(),
         "limit+1 queued bytes must fail"
     );
 
@@ -366,7 +366,7 @@ fn host_transfer_keeps_bytes_reserved_until_released_once() {
     .expect("governor");
 
     let reservation = governor
-        .reserve_event_bytes(9, Some(4), 32)
+        .reserve_event_bytes(9, 0, Some(4), 32)
         .expect("queued");
     let token = governor.transfer_to_host(reservation).expect("token");
     assert!(token > 0, "host transfer must mint an opaque token");
@@ -405,22 +405,22 @@ fn bidi_uni_and_global_stream_limits_are_counted_independently() {
     .expect("governor");
 
     let bidi = governor
-        .reserve_stream(7, 10, StreamKind::Bidi)
+        .reserve_stream(7, 0, StreamKind::Bidi)
         .expect("first bidi within limit");
     assert!(
-        governor.reserve_stream(7, 11, StreamKind::Bidi).is_err(),
+        governor.reserve_stream(7, 0, StreamKind::Bidi).is_err(),
         "second bidi on same session must trip maxStreamsPerSessionBidi"
     );
 
     let uni = governor
-        .reserve_stream(7, 12, StreamKind::Uni)
+        .reserve_stream(7, 0, StreamKind::Uni)
         .expect("first uni within limit");
     assert!(
-        governor.reserve_stream(7, 13, StreamKind::Uni).is_err(),
+        governor.reserve_stream(7, 0, StreamKind::Uni).is_err(),
         "second uni on same session must trip maxStreamsPerSessionUni"
     );
     assert!(
-        governor.reserve_stream(8, 14, StreamKind::Bidi).is_err(),
+        governor.reserve_stream(8, 0, StreamKind::Bidi).is_err(),
         "third concurrent stream must trip maxStreamsGlobal"
     );
 
@@ -450,26 +450,26 @@ fn queued_byte_limits_enforce_stream_then_session_then_global_boundaries() {
     .expect("governor");
 
     let stream_full = governor
-        .reserve_event_bytes(1, Some(1), 4)
+        .reserve_event_bytes(1, 0, Some(1), 4)
         .expect("stream bytes at exact limit");
     assert!(
-        governor.reserve_event_bytes(1, Some(1), 1).is_err(),
+        governor.reserve_event_bytes(1, 0, Some(1), 1).is_err(),
         "limit+1 on one stream must trip maxQueuedBytesPerStream"
     );
 
     let session_full = governor
-        .reserve_event_bytes(1, Some(2), 2)
+        .reserve_event_bytes(1, 0, Some(2), 2)
         .expect("session bytes at exact limit");
     assert!(
-        governor.reserve_event_bytes(1, Some(3), 1).is_err(),
+        governor.reserve_event_bytes(1, 0, Some(3), 1).is_err(),
         "limit+1 on one session must trip maxQueuedBytesPerSession"
     );
 
     let global_full = governor
-        .reserve_event_bytes(2, Some(1), 4)
+        .reserve_event_bytes(2, 0, Some(1), 4)
         .expect("global bytes at exact limit");
     assert!(
-        governor.reserve_event_bytes(3, Some(1), 1).is_err(),
+        governor.reserve_event_bytes(3, 0, Some(1), 1).is_err(),
         "limit+1 across sessions must trip maxQueuedBytesGlobal"
     );
 
@@ -480,10 +480,10 @@ fn queued_byte_limits_enforce_stream_then_session_then_global_boundaries() {
     let snapshot_a = governor.snapshot(1, Some(1));
     let snapshot_b = governor.snapshot(2, Some(1));
     assert_eq!(snapshot_a.queued_bytes_global, 0);
-    assert_eq!(snapshot_a.queued_bytes_for_session, 0);
+    assert_eq!(governor.session_queued_bytes(1, 0), 0);
     assert_eq!(snapshot_a.queued_bytes_for_stream, 0);
     assert_eq!(snapshot_b.queued_bytes_global, 0);
-    assert_eq!(snapshot_b.queued_bytes_for_session, 0);
+    assert_eq!(governor.session_queued_bytes(2, 0), 0);
     assert_eq!(snapshot_b.queued_bytes_for_stream, 0);
 }
 
@@ -498,14 +498,14 @@ fn accounted_zero_byte_event_reservations_charge_one_logical_byte_and_recover() 
     .expect("governor");
 
     let first = governor
-        .reserve_event_bytes(1, None, 1)
+        .reserve_event_bytes(1, 0, None, 1)
         .expect("first zero-byte datagram");
     let second = governor
-        .reserve_event_bytes(1, Some(7), 1)
+        .reserve_event_bytes(1, 0, Some(7), 1)
         .expect("second zero-byte stream item");
     assert_eq!(
         governor
-            .reserve_event_bytes(1, Some(8), 1)
+            .reserve_event_bytes(1, 0, Some(8), 1)
             .err()
             .expect("limit+1 zero-byte reservation"),
         "E_QUEUE_FULL: maxQueuedBytesGlobal reached"
@@ -513,7 +513,7 @@ fn accounted_zero_byte_event_reservations_charge_one_logical_byte_and_recover() 
 
     let snapshot = governor.snapshot(1, Some(7));
     assert_eq!(snapshot.queued_bytes_global, 2);
-    assert_eq!(snapshot.queued_bytes_for_session, 2);
+    assert_eq!(governor.session_queued_bytes(1, 0), 2);
     assert_eq!(snapshot.queued_bytes_for_stream, 1);
 
     drop(second);
@@ -559,21 +559,21 @@ fn every_count_limit_accepts_exact_boundary_rejects_limit_plus_one_and_recovers(
 
         let streams = [
             governor
-                .reserve_stream(1, 1, StreamKind::Bidi)
+                .reserve_stream(1, 0, StreamKind::Bidi)
                 .expect("bidi 1"),
             governor
-                .reserve_stream(1, 2, StreamKind::Bidi)
+                .reserve_stream(1, 0, StreamKind::Bidi)
                 .expect("bidi 2 exact session limit"),
             governor
-                .reserve_stream(2, 3, StreamKind::Uni)
+                .reserve_stream(2, 0, StreamKind::Uni)
                 .expect("uni 1"),
             governor
-                .reserve_stream(2, 4, StreamKind::Uni)
+                .reserve_stream(2, 0, StreamKind::Uni)
                 .expect("uni 2 exact global limit"),
         ];
         assert_eq!(
             governor
-                .reserve_stream(1, 5, StreamKind::Bidi)
+                .reserve_stream(1, 0, StreamKind::Bidi)
                 .err()
                 .expect("limit+1 error"),
             "E_LIMIT_EXCEEDED: maxStreamsGlobal reached"
@@ -582,15 +582,15 @@ fn every_count_limit_accepts_exact_boundary_rejects_limit_plus_one_and_recovers(
         drop(streams);
         let bidi = [
             governor
-                .reserve_stream(1, 6, StreamKind::Bidi)
+                .reserve_stream(1, 0, StreamKind::Bidi)
                 .expect("bidi 1 after recovery"),
             governor
-                .reserve_stream(1, 7, StreamKind::Bidi)
+                .reserve_stream(1, 0, StreamKind::Bidi)
                 .expect("bidi 2 exact per-session limit"),
         ];
         assert_eq!(
             governor
-                .reserve_stream(1, 8, StreamKind::Bidi)
+                .reserve_stream(1, 0, StreamKind::Bidi)
                 .err()
                 .expect("limit+1 error"),
             "E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached"
@@ -599,15 +599,15 @@ fn every_count_limit_accepts_exact_boundary_rejects_limit_plus_one_and_recovers(
 
         let uni = [
             governor
-                .reserve_stream(1, 9, StreamKind::Uni)
+                .reserve_stream(1, 0, StreamKind::Uni)
                 .expect("uni 1 after recovery"),
             governor
-                .reserve_stream(1, 10, StreamKind::Uni)
+                .reserve_stream(1, 0, StreamKind::Uni)
                 .expect("uni 2 exact per-session limit"),
         ];
         assert_eq!(
             governor
-                .reserve_stream(1, 11, StreamKind::Uni)
+                .reserve_stream(1, 0, StreamKind::Uni)
                 .err()
                 .expect("limit+1 error"),
             "E_LIMIT_EXCEEDED: maxStreamsPerSessionUni reached"
@@ -629,6 +629,145 @@ fn every_count_limit_accepts_exact_boundary_rejects_limit_plus_one_and_recovers(
 }
 
 #[test]
+fn sessions_on_one_connection_have_their_own_stream_caps_under_the_global_one() {
+    let governor = Governor::new(WasmLimits {
+        max_streams_per_session_bidi: 2,
+        max_streams_per_session_uni: 1,
+        max_streams_global: 4,
+        ..WasmLimits::default()
+    })
+    .expect("governor");
+    let (conn, a, b) = (1, 0, 4);
+
+    let a_bidi = [
+        governor.reserve_stream(conn, a, StreamKind::Bidi).unwrap(),
+        governor.reserve_stream(conn, a, StreamKind::Bidi).unwrap(),
+    ];
+    assert_eq!(
+        governor
+            .reserve_stream(conn, a, StreamKind::Bidi)
+            .err()
+            .as_deref(),
+        Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
+    );
+    // Session B on the same connection is not held back by A's cap.
+    let b_uni = governor.reserve_stream(conn, b, StreamKind::Uni).unwrap();
+    assert_eq!(
+        governor
+            .reserve_stream(conn, b, StreamKind::Uni)
+            .err()
+            .as_deref(),
+        Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionUni reached")
+    );
+    let b_bidi = governor.reserve_stream(conn, b, StreamKind::Bidi).unwrap();
+    // Four streams are open: the global cap refuses even a session under
+    // its own caps.
+    assert_eq!(
+        governor
+            .reserve_stream(conn, b, StreamKind::Bidi)
+            .err()
+            .as_deref(),
+        Some("E_LIMIT_EXCEEDED: maxStreamsGlobal reached")
+    );
+
+    // A released stream gives its session the slot back.
+    let [a_first, a_second] = a_bidi;
+    drop(a_first);
+    let a_again = governor.reserve_stream(conn, a, StreamKind::Bidi).unwrap();
+    drop([a_again, a_second, b_bidi, b_uni]);
+    assert_eq!(governor.snapshot(conn, None).streams_active_global, 0);
+    assert_eq!(governor.snapshot(conn, None).limit_exceeded_count, 3);
+    assert!(governor.inner.borrow().streams_bidi_per_session.is_empty());
+    assert!(governor.inner.borrow().streams_uni_per_session.is_empty());
+}
+
+/// A local open waiting for a slot (`waitUntilAvailable`) counts one
+/// refusal, as native does, not one per retry while it waits.
+#[test]
+fn a_retried_stream_reservation_does_not_count_its_refusal_again() {
+    let governor = Governor::new(WasmLimits {
+        max_streams_per_session_bidi: 1,
+        ..WasmLimits::default()
+    })
+    .unwrap();
+    let (conn, session) = (7, 0);
+    let held = governor
+        .reserve_stream(conn, session, StreamKind::Bidi)
+        .unwrap();
+    assert!(governor
+        .reserve_stream(conn, session, StreamKind::Bidi)
+        .is_err());
+    for _ in 0..30 {
+        assert_eq!(
+            governor
+                .retry_reserve_stream(conn, session, StreamKind::Bidi)
+                .err()
+                .as_deref(),
+            Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
+        );
+    }
+    assert_eq!(governor.snapshot(conn, None).limit_exceeded_count, 1);
+    drop(held);
+    let retried = governor
+        .retry_reserve_stream(conn, session, StreamKind::Bidi)
+        .expect("a freed slot is taken by the retry");
+    drop(retried);
+}
+
+#[test]
+fn sessions_on_one_connection_have_their_own_byte_budget_under_the_global_one() {
+    let governor = Governor::new(WasmLimits {
+        max_queued_bytes_global: 12,
+        max_queued_bytes_per_session: 8,
+        max_queued_bytes_per_stream: 8,
+        ..WasmLimits::default()
+    })
+    .expect("governor");
+    let (conn, a, b) = (1, 0, 4);
+
+    let a_full = governor
+        .reserve_event_bytes(conn, a, None, 8)
+        .expect("session A at its limit");
+    assert_eq!(
+        governor.reserve_event_bytes(conn, a, Some(1), 1).err(),
+        Some("E_QUEUE_FULL: maxQueuedBytesPerSession reached".into())
+    );
+    assert_eq!(governor.available_event_bytes(conn, a, None), 0);
+    assert_eq!(governor.available_event_bytes(conn, b, None), 4);
+
+    // Session B on the same connection is limited only by what is left
+    // globally, never by A.
+    let b_part = governor
+        .reserve_event_bytes(conn, b, Some(5), 4)
+        .expect("session B beside a full session A");
+    assert_eq!(
+        governor.reserve_event_bytes(conn, b, None, 1).err(),
+        Some("E_QUEUE_FULL: maxQueuedBytesGlobal reached".into())
+    );
+    assert_eq!(governor.snapshot(conn, None).queued_bytes_global, 12);
+    assert_eq!(governor.session_queued_bytes(conn, a), 8);
+    assert_eq!(governor.session_queued_bytes(conn, b), 4);
+
+    // Releasing A leaves B's charge alone and frees A's share for B.
+    let token = governor.transfer_to_host(a_full).expect("host token");
+    assert!(governor.release_host_token(token));
+    assert_eq!(governor.session_queued_bytes(conn, a), 0);
+    assert_eq!(governor.session_queued_bytes(conn, b), 4);
+    assert_eq!(governor.available_event_bytes(conn, b, None), 4);
+    let b_rest = governor
+        .reserve_event_bytes(conn, b, None, 4)
+        .expect("session B up to its own limit");
+    assert_eq!(governor.session_queued_bytes(conn, b), 8);
+    drop(b_rest);
+    drop(b_part);
+    assert_eq!(
+        governor.snapshot(conn, Some(5)),
+        super::GovernorSnapshot::default()
+    );
+    assert_eq!(governor.available_global_event_bytes(), 12);
+}
+
+#[test]
 fn every_byte_limit_has_stable_boundary_error_and_multi_session_isolation() {
     let governor = Governor::new(WasmLimits {
         max_queued_bytes_global: 12,
@@ -640,33 +779,33 @@ fn every_byte_limit_has_stable_boundary_error_and_multi_session_isolation() {
 
     for _ in 0..32 {
         let stream_exact = governor
-            .reserve_event_bytes(1, Some(10), 4)
+            .reserve_event_bytes(1, 0, Some(10), 4)
             .expect("stream exact limit");
         assert_eq!(
             governor
-                .reserve_event_bytes(1, Some(10), 1)
+                .reserve_event_bytes(1, 0, Some(10), 1)
                 .err()
                 .expect("limit+1 error"),
             "E_QUEUE_FULL: maxQueuedBytesPerStream reached"
         );
 
         let session_exact = governor
-            .reserve_event_bytes(1, Some(11), 4)
+            .reserve_event_bytes(1, 0, Some(11), 4)
             .expect("session exact limit");
         assert_eq!(
             governor
-                .reserve_event_bytes(1, Some(12), 1)
+                .reserve_event_bytes(1, 0, Some(12), 1)
                 .err()
                 .expect("limit+1 error"),
             "E_QUEUE_FULL: maxQueuedBytesPerSession reached"
         );
 
         let other_session = governor
-            .reserve_event_bytes(2, Some(20), 4)
+            .reserve_event_bytes(2, 0, Some(20), 4)
             .expect("other session remains isolated until global limit");
         assert_eq!(
             governor
-                .reserve_event_bytes(3, Some(30), 1)
+                .reserve_event_bytes(3, 0, Some(30), 1)
                 .err()
                 .expect("limit+1 error"),
             "E_QUEUE_FULL: maxQueuedBytesGlobal reached"
@@ -698,7 +837,7 @@ fn transferred_host_tokens_can_be_dropped_as_one_teardown_operation() {
 
     for stream in 1..=8 {
         let reservation = governor
-            .reserve_event_bytes(7, Some(stream), 1)
+            .reserve_event_bytes(7, 0, Some(stream), 1)
             .expect("event byte");
         governor
             .transfer_to_host(reservation)
@@ -770,7 +909,7 @@ fn host_token_allocation_wraps_without_overwriting_live_reservations() {
         governor
             .transfer_to_host(
                 governor
-                    .reserve_event_bytes(1, Some(stream), 1)
+                    .reserve_event_bytes(1, 0, Some(stream), 1)
                     .expect("reservation"),
             )
             .expect("collision-free token")
@@ -814,14 +953,14 @@ fn exhausted_host_token_namespace_fails_stably_and_releases_failed_transfer() {
     let first = governor
         .transfer_to_host(
             governor
-                .reserve_event_bytes(1, Some(1), 1)
+                .reserve_event_bytes(1, 0, Some(1), 1)
                 .expect("first reservation"),
         )
         .expect("only token");
     let error = governor
         .transfer_to_host(
             governor
-                .reserve_event_bytes(1, Some(2), 1)
+                .reserve_event_bytes(1, 0, Some(2), 1)
                 .expect("second reservation"),
         )
         .expect_err("namespace exhaustion must not overwrite token 1");
@@ -905,6 +1044,54 @@ fn limits_validation_rejects_zeros_and_inconsistent_relationships() {
     .validate()
     .unwrap_err()
     .contains("handshakeTimeoutMs"));
+}
+
+#[test]
+fn zero_stream_and_queued_byte_caps_are_accepted_and_refuse_everything() {
+    let governor = Governor::new(WasmLimits {
+        max_streams_per_session_bidi: 0,
+        max_streams_per_session_uni: 0,
+        max_streams_global: 0,
+        max_queued_bytes_global: 0,
+        max_queued_bytes_per_session: 0,
+        max_queued_bytes_per_stream: 0,
+        ..WasmLimits::default()
+    })
+    .expect("zero caps are valid, as on native");
+
+    assert_eq!(
+        governor
+            .reserve_stream(1, 0, StreamKind::Bidi)
+            .err()
+            .as_deref(),
+        Some("E_LIMIT_EXCEEDED: maxStreamsGlobal reached")
+    );
+    assert!(governor.reserve_event_bytes(1, 0, None, 1).is_err());
+    assert!(governor.reserve_event_bytes(1, 0, Some(1), 1).is_err());
+    assert_eq!(governor.available_event_bytes(1, 0, Some(1)), 0);
+    // A zero-length event (a FIN) still fits.
+    assert!(governor.reserve_event_bytes(1, 0, Some(1), 0).is_ok());
+
+    let per_session_only = Governor::new(WasmLimits {
+        max_streams_per_session_bidi: 0,
+        max_queued_bytes_per_stream: 0,
+        ..WasmLimits::default()
+    })
+    .expect("zero per-session caps are valid");
+    assert_eq!(
+        per_session_only
+            .reserve_stream(1, 0, StreamKind::Bidi)
+            .err()
+            .as_deref(),
+        Some("E_LIMIT_EXCEEDED: maxStreamsPerSessionBidi reached")
+    );
+    assert!(per_session_only
+        .reserve_stream(1, 0, StreamKind::Uni)
+        .is_ok());
+    assert!(per_session_only
+        .reserve_event_bytes(1, 0, Some(2), 1)
+        .is_err());
+    assert!(per_session_only.reserve_event_bytes(1, 0, None, 1).is_ok());
 }
 
 #[test]
@@ -1287,14 +1474,18 @@ fn transfer_to_host_rejects_non_queued_and_already_consumed_reservations() {
         Some("E_INTERNAL: only queued-byte reservations can transfer to host")
     );
 
-    let mut consumed = governor.reserve_event_bytes(1, Some(1), 1).expect("queued");
+    let mut consumed = governor
+        .reserve_event_bytes(1, 0, Some(1), 1)
+        .expect("queued");
     consumed.clear_kind_for_test();
     assert_eq!(
         governor.transfer_to_host(consumed).err().as_deref(),
         Some("E_INTERNAL: reservation already consumed")
     );
 
-    let mut missing_inner = governor.reserve_event_bytes(1, Some(2), 1).expect("queued");
+    let mut missing_inner = governor
+        .reserve_event_bytes(1, 0, Some(2), 1)
+        .expect("queued");
     missing_inner.clear_inner_for_test();
     assert_eq!(
         governor.transfer_to_host(missing_inner).err().as_deref(),
@@ -1315,18 +1506,18 @@ fn available_event_bytes_and_partial_stream_release_cover_remaining_branches() {
     })
     .expect("governor");
 
-    assert_eq!(governor.available_event_bytes(1, Some(1)), 4);
+    assert_eq!(governor.available_event_bytes(1, 0, Some(1)), 4);
     let keep = governor
-        .reserve_event_bytes(1, Some(1), 2)
+        .reserve_event_bytes(1, 0, Some(1), 2)
         .expect("partial stream fill");
-    assert_eq!(governor.available_event_bytes(1, Some(1)), 2);
-    assert_eq!(governor.available_event_bytes(1, None), 6);
+    assert_eq!(governor.available_event_bytes(1, 0, Some(1)), 2);
+    assert_eq!(governor.available_event_bytes(1, 0, None), 6);
 
     let s1 = governor
-        .reserve_stream(1, 1, StreamKind::Bidi)
+        .reserve_stream(1, 0, StreamKind::Bidi)
         .expect("stream 1");
     let s2 = governor
-        .reserve_stream(1, 2, StreamKind::Bidi)
+        .reserve_stream(1, 0, StreamKind::Bidi)
         .expect("stream 2");
     drop(s1);
     // Dropping one of two streams exercises the >1 decrement path.

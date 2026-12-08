@@ -187,22 +187,27 @@ fn connection_lost_signal_covers_local_app_timeout_and_other() {
         error_code: VarInt::from_u32(0x5c),
         reason: Bytes::from_static(b"bye"),
     });
-    assert_eq!(connection_lost_signal(&app), Some((None, 0x5c)));
+    // The peer's reason is the close reason, as on native.
+    assert_eq!(
+        connection_lost_signal(&app),
+        Some((None, 0x5c, "bye".to_string()))
+    );
 
     assert_eq!(
         connection_lost_signal(&quinn_proto::ConnectionError::TimedOut),
         Some((
-            Some("E_SESSION_IDLE_TIMEOUT: connection idle timeout".to_string()),
-            0
+            Some("E_SESSION_IDLE_TIMEOUT".to_string()),
+            3990,
+            "E_SESSION_IDLE_TIMEOUT".to_string()
         ))
     );
     assert_eq!(
         connection_lost_signal(&quinn_proto::ConnectionError::Reset),
-        Some((None, 0))
+        Some((None, 0, String::new()))
     );
     assert_eq!(
         connection_lost_signal(&quinn_proto::ConnectionError::VersionMismatch),
-        Some((None, 0))
+        Some((None, 0, String::new()))
     );
 }
 
@@ -227,6 +232,10 @@ fn read_stream_none_conn_and_retry_blocked_connects() {
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
     server.id_to_handle.insert(1, h);
+    server
+        .rate_limiter
+        .attach_connection(1, caddr, Instant::now())
+        .unwrap();
     let sid = StreamId::new(Side::Client, Dir::Bi, 0);
     server.sessions.insert(
         h,
@@ -328,11 +337,11 @@ fn connection_lost_signal_covers_transport_error_variants() {
                 reason: "".into(),
             }
         )),
-        Some((None, 0))
+        Some((None, 0, String::new()))
     );
     assert_eq!(
         connection_lost_signal(&quinn_proto::ConnectionError::CidsExhausted),
-        Some((None, 0))
+        Some((None, 0, String::new()))
     );
 
     // A CRYPTO_ERROR (0x100 + TLS alert) must name itself: alert 42 is
@@ -347,7 +356,8 @@ fn connection_lost_signal_covers_transport_error_variants() {
         )),
         Some((
             Some("E_TLS: handshake failed with TLS alert 42".to_string()),
-            0
+            0,
+            "E_TLS: handshake failed with TLS alert 42".to_string()
         ))
     );
 }
@@ -369,15 +379,15 @@ fn on_connection_lost_emits_closed_for_timeout_and_skips_local() {
     endpoint.on_connection_lost(h, quinn_proto::ConnectionError::TimedOut, Instant::now());
     assert_eq!(
         endpoint.take_last_error().as_deref(),
-        Some("E_SESSION_IDLE_TIMEOUT: connection idle timeout")
+        Some("E_SESSION_IDLE_TIMEOUT")
     );
     assert!(endpoint.events.iter().any(|e| matches!(
         e,
         WtEvent::ConnectionClosed {
             conn: 3,
-            code: 0,
-            ..
-        }
+            code: 3990,
+            detail,
+        } if detail == "E_SESSION_IDLE_TIMEOUT"
     )));
     assert!(endpoint.handle_to_id.is_empty());
 

@@ -90,15 +90,7 @@ impl WtEndpoint {
                         let _ = conn.send_stream(stream_id).reset(VarInt::from_u32(0));
                         let _ = conn.recv_stream(stream_id).stop(VarInt::from_u32(0));
                     }
-                    let detail = match status {
-                        Some(status) => format!(
-                            "E_SESSION_CLOSED: WebTransport CONNECT rejected with status {status}"
-                        ),
-                        None => {
-                            "E_SESSION_CLOSED: WebTransport CONNECT response had no valid status"
-                                .to_string()
-                        }
-                    };
+                    let detail = connect_rejected_detail(status);
                     self.push_session_closed(
                         conn_id,
                         u64::from(stream_id),

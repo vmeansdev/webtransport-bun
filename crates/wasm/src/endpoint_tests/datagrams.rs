@@ -392,6 +392,58 @@ fn send_datagram_connection_missing_arm() {
     );
 }
 
+// Native's server send reserves its payload against the session and global
+// queued-byte budgets before handing it to quinn; one that does not fit parks
+// until capacity frees. The engine reports that case apart from every other
+// refusal so the host can wait (server) or fail fast (client) the same way.
+#[test]
+fn send_datagram_reports_would_block_while_the_session_byte_budget_is_full() {
+    let (_server, mut client, cid) = establish_pair(1);
+    let per_session = client.governor.limits().max_queued_bytes_per_session;
+    let held = client
+        .governor
+        .reserve_event_bytes(cid, 0, None, per_session - 10)
+        .unwrap();
+    assert!(client.send_datagram(cid, 0, &[0u8; 10]));
+    assert!(!client.send_datagram(cid, 0, &[0u8; 11]));
+    assert_eq!(
+        client.take_last_error().as_deref(),
+        Some("E_WOULD_BLOCK: datagram byte budget full")
+    );
+    // A send reserves nothing that outlives it: the budget is unchanged.
+    assert_eq!(
+        client.governor.session_queued_bytes(cid, 0),
+        per_session - 10
+    );
+    drop(held);
+    assert!(client.send_datagram(cid, 0, &[0u8; 11]));
+}
+
+#[test]
+fn send_datagram_reports_would_block_while_the_global_byte_budget_is_full() {
+    let (_server, mut client, cid) = establish_pair_with(1, |_, client| {
+        client.governor = Governor::new(WasmLimits {
+            max_queued_bytes_global: 100,
+            max_queued_bytes_per_session: 100,
+            max_queued_bytes_per_stream: 100,
+            ..WasmLimits::default()
+        })
+        .unwrap();
+    });
+    let held = client
+        .governor
+        .reserve_event_bytes(cid + 1, 0, None, 95)
+        .unwrap();
+    assert!(client.send_datagram(cid, 0, &[0u8; 5]));
+    assert!(!client.send_datagram(cid, 0, &[0u8; 6]));
+    assert_eq!(
+        client.take_last_error().as_deref(),
+        Some("E_WOULD_BLOCK: datagram byte budget full")
+    );
+    drop(held);
+    assert!(client.send_datagram(cid, 0, &[0u8; 6]));
+}
+
 #[test]
 fn send_datagram_toolarge_arm() {
     let (_server, mut client, cid) = establish_pair(2);
@@ -475,6 +527,9 @@ fn server_datagram_ingress_rate_limit_and_event_budget_drop_keeps_the_connection
         err.contains("E_RATE_LIMITED") || err.contains("budget") || err.contains("E_QUEUE_FULL"),
         "ingress datagram must hit rate-limit or budget arm, got {err}"
     );
+    let stats: serde_json::Value =
+        serde_json::from_str(&server.connection_stats_json(server_conn, 0)).expect("stats json");
+    assert_eq!(stats["datagrams"]["droppedIncoming"], 1);
     // Was: the budget arm closed the connection. M2: drop, keep the connection.
     assert!(
         !closed,
@@ -667,6 +722,22 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
     assert!(server
         .governor_snapshot_json()
         .contains("\"datagramsDroppedCount\":1"));
+    // getStats() reports the drop on the session it was for, and only there.
+    let server_conn = *server.handle_to_id.values().next().expect("server conn");
+    let dropped = |server: &WtEndpoint, session_id: u64| {
+        let stats: serde_json::Value =
+            serde_json::from_str(&server.connection_stats_json(server_conn, session_id))
+                .expect("stats json");
+        stats["datagrams"].clone()
+    };
+    assert_eq!(
+        dropped(&server, 0),
+        serde_json::json!({ "droppedIncoming": 1 })
+    );
+    assert_eq!(
+        dropped(&server, secondary),
+        serde_json::json!({ "droppedIncoming": 0 })
+    );
 
     // The app releases the first datagram; a later one on the primary session
     // and one on the sibling session both arrive.
@@ -758,4 +829,47 @@ fn unattributed_datagram_does_not_drive_any_connection() {
     let late: SocketAddr = "10.1.9.9:5000".parse().unwrap();
     let _late = establish_client_at(&mut server, late, saddr);
     assert_eq!(server.conns.len(), 51);
+}
+
+// Native drops an inbound datagram larger than the server's maxDatagramSize
+// and counts it in datagramsDropped and datagramsDroppedTooLarge; the session
+// lives on. wasm used to deliver it.
+#[test]
+fn server_drops_and_counts_an_inbound_datagram_over_max_datagram_size() {
+    let server_limits = WasmLimits {
+        max_datagram_size: 500,
+        ..WasmLimits::default()
+    };
+    let (mut server, mut client, cid) =
+        establish_pair_with_limits(server_limits, WasmLimits::default(), 1);
+    for size in [500usize, 501, 900] {
+        assert!(client.send_datagram(cid, 0, &vec![7u8; size]));
+    }
+    let mut delivered = Vec::new();
+    let mut client_closed = false;
+    for _ in 0..80 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            if let WtEvent::Datagram { data, .. } = ev {
+                delivered.push(data.len());
+            }
+        }
+        while let Some(ev) = client.poll_event() {
+            client_closed |= matches!(ev, WtEvent::ConnectionClosed { .. });
+        }
+    }
+    assert_eq!(delivered, vec![500]);
+    assert!(
+        !client_closed,
+        "an oversize datagram must not close the connection"
+    );
+    let snapshot: serde_json::Value =
+        serde_json::from_str(&server.governor_snapshot_json()).expect("snapshot json");
+    assert_eq!(snapshot["datagramsDroppedCount"], 2, "{snapshot}");
+    assert_eq!(snapshot["datagramsDroppedTooLargeCount"], 2, "{snapshot}");
+    let server_conn = *server.handle_to_id.values().next().expect("server conn");
+    let stats: serde_json::Value =
+        serde_json::from_str(&server.connection_stats_json(server_conn, 0)).expect("stats json");
+    assert_eq!(stats["datagrams"]["droppedIncoming"], 2, "{stats}");
 }

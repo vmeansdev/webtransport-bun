@@ -60,26 +60,70 @@ pub(super) fn required_slots_for_in_stream(
     }
 }
 
-/// Map a quinn connection-loss reason to an optional last-error + close code.
-/// `None` means the Closed event was already emitted by a local close.
+/// Close code reported for a QUIC idle timeout, with the bare reason
+/// `E_SESSION_IDLE_TIMEOUT`: the same pair the native engine reports.
+pub(super) const IDLE_TIMEOUT_CLOSE_CODE: u32 = 3990;
+
+/// Close code for a session refused over `maxSessions`, with reason
+/// `E_LIMIT_EXCEEDED`: the pair the native server sends.
+pub(super) const LIMIT_EXCEEDED_CLOSE_CODE: u32 = 3992;
+
+/// What a lost connection reports: an optional last error, the close code,
+/// and the close reason its sessions see.
+pub(super) type ConnectionLost = (Option<String>, u32, String);
+
+/// Map a quinn connection-loss reason to what the Closed event reports. The
+/// reason is the peer's own for an application close, as on native, and the
+/// error otherwise. `None` means the Closed event was already emitted by a
+/// local close.
 pub(super) fn connection_lost_signal(
     reason: &quinn_proto::ConnectionError,
-) -> Option<(Option<String>, u32)> {
+) -> Option<ConnectionLost> {
+    let with_detail = |(error, code): (Option<String>, u32)| {
+        let detail = error.clone().unwrap_or_default();
+        (error, code, detail)
+    };
     match reason {
         quinn_proto::ConnectionError::LocallyClosed => None,
         quinn_proto::ConnectionError::ApplicationClosed(app) => {
             let code = u64::from(app.error_code).try_into().unwrap_or(u32::MAX);
-            Some((None, code))
+            if code == LIMIT_EXCEEDED_CLOSE_CODE {
+                return Some(with_detail((
+                    Some(format!(
+                        "E_LIMIT_EXCEEDED: server refused the session (code {code})"
+                    )),
+                    code,
+                )));
+            }
+            Some((
+                None,
+                code,
+                String::from_utf8_lossy(&app.reason).into_owned(),
+            ))
         }
-        quinn_proto::ConnectionError::TimedOut => Some((
-            Some("E_SESSION_IDLE_TIMEOUT: connection idle timeout".to_string()),
-            0,
-        )),
+        // A server at an admission cap (native: maxHandshakesInFlight; wasm:
+        // handshake rate or maxHandshakesInFlight) refuses the connection.
+        // Covered end-to-end only, like the TLS arm below.
+        quinn_proto::ConnectionError::ConnectionClosed(close)
+            if close.error_code == quinn_proto::TransportErrorCode::CONNECTION_REFUSED =>
+        {
+            Some(with_detail((
+                Some(
+                    "E_LIMIT_EXCEEDED: server refused the connection (admission limit; retry with backoff)"
+                        .to_string(),
+                ),
+                0,
+            )))
+        }
+        quinn_proto::ConnectionError::TimedOut => Some(with_detail((
+            Some("E_SESSION_IDLE_TIMEOUT".to_string()),
+            IDLE_TIMEOUT_CLOSE_CODE,
+        ))),
         // A rejected certificate arrives as a QUIC CRYPTO_ERROR carrying the
         // TLS alert. Without this it is indistinguishable from any other
         // transport loss: close code 0 and no diagnostic, which is exactly how
         // a bad `caPem`/pin set fails.
-        _ => Some((tls_alert_error(reason), 0)),
+        _ => Some(with_detail((tls_alert_error(reason), 0))),
     }
 }
 
@@ -137,6 +181,21 @@ pub(super) fn classify_connect_status(status: Option<u16>) -> ConnectStatusKind 
     }
 }
 
+/// Why a CONNECT that was answered with a failure status failed. A 429 is a
+/// server's handshake rate limit (native and wasm servers both send it), which
+/// a native client reports as `E_RATE_LIMITED` too.
+pub(super) fn connect_rejected_detail(status: Option<u16>) -> String {
+    match status {
+        Some(429) => {
+            "E_RATE_LIMITED: server rejected WebTransport session request (status 429)".to_string()
+        }
+        Some(status) => {
+            format!("E_SESSION_CLOSED: WebTransport CONNECT rejected with status {status}")
+        }
+        None => "E_SESSION_CLOSED: WebTransport CONNECT response had no valid status".to_string(),
+    }
+}
+
 pub(super) fn headers_are_webtransport_connect(headers: &[h3::HeaderField]) -> bool {
     headers
         .iter()
@@ -151,8 +210,8 @@ pub(super) const HALF_SEND: u8 = 2;
 /// Set on a peer stream that was counted against its session's stream credit;
 /// its credit is given back when both halves are done.
 pub(super) const STREAM_COUNTED: u8 = 4;
-/// Keep-alive ping cadence — well under the idle timeout so healthy sessions
-/// never idle out.
+/// Client keep-alive ping cadence — well under the idle timeout so a healthy
+/// client session never idles out on its own timer.
 pub(super) const KEEP_ALIVE_INTERVAL_MS: u64 = 3_000;
 
 /// Maximum size of a single buffered H3 control/CONNECT/HEADERS frame. A peer

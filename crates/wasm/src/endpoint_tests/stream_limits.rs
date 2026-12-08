@@ -94,7 +94,7 @@ fn incoming_stream_limit_drops_parser_state_instead_of_buffering_untracked_bytes
         .attach_connection(1, caddr, Instant::now());
     let held = endpoint
         .governor
-        .reserve_stream(1, 99, StreamKind::Bidi)
+        .reserve_stream(1, u64::from(session_sid), StreamKind::Bidi)
         .expect("fill exact stream limit");
     endpoint.stream_reservations.insert(99, held);
 
@@ -442,6 +442,10 @@ fn in_stream_read_limit_covers_classification_branches() {
         .get_mut(&sid)
         .unwrap()
         .handle = Some(3);
+    // The budget a stream reads against is its session's; a handle without a
+    // session reads nothing.
+    assert_eq!(endpoint.in_stream_read_limit(h, sid), 0);
+    endpoint.stream_sessions.insert(3, 0);
     assert!(endpoint.in_stream_read_limit(h, sid) > 0);
 }
 

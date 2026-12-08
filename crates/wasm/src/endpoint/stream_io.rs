@@ -12,7 +12,25 @@ impl WtEndpoint {
         }
     }
 
+    /// Open a WebTransport stream on `session_id`. `bidi` selects bidirectional
+    /// vs unidirectional. Returns the stream handle, or -1 on failure.
     pub fn open_stream(&mut self, conn_id: u32, session_id: u64, bidi: bool) -> i32 {
+        self.open_stream_counting(conn_id, session_id, bidi, true)
+    }
+
+    /// [`open_stream`](Self::open_stream) retried by an open that waits for a
+    /// slot (`waitUntilAvailable`); its refusal was counted on the first try.
+    pub fn retry_open_stream(&mut self, conn_id: u32, session_id: u64, bidi: bool) -> i32 {
+        self.open_stream_counting(conn_id, session_id, bidi, false)
+    }
+
+    fn open_stream_counting(
+        &mut self,
+        conn_id: u32,
+        session_id: u64,
+        bidi: bool,
+        count_refusal: bool,
+    ) -> i32 {
         let Some(&h) = self.id_to_handle.get(&conn_id) else {
             self.set_last_error("E_SESSION_CLOSED: unknown connection");
             return -1;
@@ -48,7 +66,14 @@ impl WtEndpoint {
         // Reserve the application-visible capacity before opening the QUIC
         // stream. A rejected limit+1 open must not leave an untracked QUIC
         // stream (and its already-written WT header) alive behind the facade.
-        let reservation = match self.governor.reserve_stream(conn_id, handle, stream_kind) {
+        let reserved = if count_refusal {
+            self.governor
+                .reserve_stream(conn_id, session_id, stream_kind)
+        } else {
+            self.governor
+                .retry_reserve_stream(conn_id, session_id, stream_kind)
+        };
+        let reservation = match reserved {
             Ok(reservation) => reservation,
             Err(err) => {
                 self.set_last_error(err);

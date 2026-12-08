@@ -101,11 +101,6 @@ impl Governor {
             handshakes_in_flight: inner.handshakes_in_flight,
             streams_active_global: inner.streams_active_global,
             queued_bytes_global: inner.queued_bytes_global,
-            queued_bytes_for_session: inner
-                .queued_bytes_per_session
-                .get(&conn)
-                .copied()
-                .unwrap_or(0),
             queued_bytes_for_stream: stream
                 .and_then(|stream_id| {
                     inner
@@ -117,6 +112,7 @@ impl Governor {
             host_tokens_active: inner.host_tokens.len(),
             limit_exceeded_count: inner.limit_exceeded_count,
             datagrams_dropped_count: inner.datagrams_dropped_count,
+            datagrams_dropped_too_large_count: inner.datagrams_dropped_too_large_count,
         }
     }
 
@@ -124,6 +120,15 @@ impl Governor {
     pub fn count_datagram_dropped(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.datagrams_dropped_count = inner.datagrams_dropped_count.saturating_add(1);
+    }
+
+    /// Count one inbound datagram dropped for being larger than
+    /// `maxDatagramSize`; it is one of the dropped datagrams too.
+    pub fn count_datagram_dropped_too_large(&self) {
+        let mut inner = self.inner.borrow_mut();
+        inner.datagrams_dropped_count = inner.datagrams_dropped_count.saturating_add(1);
+        inner.datagrams_dropped_too_large_count =
+            inner.datagrams_dropped_too_large_count.saturating_add(1);
     }
 }
 
@@ -141,21 +146,30 @@ impl GovernorInner {
                 let _ = conn;
                 self.sessions_active = self.sessions_active.saturating_sub(1);
             }
-            ReservationKind::Stream { conn, kind, .. } => {
+            ReservationKind::Stream {
+                conn,
+                session_id,
+                kind,
+            } => {
                 self.streams_active_global = self.streams_active_global.saturating_sub(1);
                 let map = match kind {
                     StreamKind::Bidi => &mut self.streams_bidi_per_session,
                     StreamKind::Uni => &mut self.streams_uni_per_session,
                 };
-                Self::decrement_map(map, *conn);
+                Self::decrement_map(map, (*conn, *session_id));
             }
             ReservationKind::QueuedBytes {
                 conn,
+                session_id,
                 stream,
                 bytes,
             } => {
                 self.queued_bytes_global = self.queued_bytes_global.saturating_sub(*bytes);
-                Self::decrement_bytes_map(&mut self.queued_bytes_per_session, *conn, *bytes);
+                Self::decrement_bytes_map(
+                    &mut self.queued_bytes_per_session,
+                    (*conn, *session_id),
+                    *bytes,
+                );
                 if let Some(stream_id) = stream {
                     Self::decrement_bytes_map(
                         &mut self.queued_bytes_per_stream,
@@ -167,7 +181,7 @@ impl GovernorInner {
         }
     }
 
-    pub(super) fn decrement_map(map: &mut HashMap<u32, usize>, key: u32) {
+    pub(super) fn decrement_map(map: &mut HashMap<(u32, u64), usize>, key: (u32, u64)) {
         if let Some(value) = map.get_mut(&key) {
             if *value <= 1 {
                 map.remove(&key);

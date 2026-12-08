@@ -2,8 +2,10 @@
 //! layer. JS owns UDP, timers, and event pumping; this type is pure protocol.
 
 mod build;
+mod build_transport;
 mod classify;
 mod close;
+mod closing;
 mod connect_client;
 mod connect_pending;
 mod connect_server;
@@ -58,18 +60,37 @@ use crate::ticket_store::{
 pub(crate) use ticket_0rtt::shared_0rtt_client_ticket_count;
 pub(crate) use ticket_0rtt::tls_server_name_from_authority;
 
+use build_transport::*;
 use classify::*;
 use events::drain_conn_transmits;
 use predicates::*;
 use state::*;
 use stream_read::read_stream;
-use ticket_0rtt::{parse_sni_entries, shared_0rtt_accept_any_client_config, ticket_store_for_0rtt};
+use ticket_0rtt::{parse_sni_entries, shared_0rtt_accept_any_client_crypto, ticket_store_for_0rtt};
+
+/// `send_datagram` refused a payload because the queued-byte budget cannot fit
+/// it right now. The host parks a server send on it and fails a client send.
+pub(crate) const DATAGRAM_BUDGET_FULL: &str = "E_WOULD_BLOCK: datagram byte budget full";
 
 pub struct WtEndpoint {
     pub(super) inner: Endpoint,
     pub(super) is_server: bool,
     pub(super) peer_addr: SocketAddr,
     pub(super) conns: HashMap<ConnectionHandle, Connection>,
+    /// Connections already torn down that quinn still holds in its closing or
+    /// draining period (RFC 9000 §10.2). Nothing else of theirs is kept; they
+    /// stay only so a packet the peer sent before it saw our close is answered
+    /// with the close again rather than a stateless reset, which a peer that
+    /// processes both before reporting reads as "connection reset" instead of
+    /// the close code. Retired when quinn reports them drained (three PTOs),
+    /// or at once, oldest first, past `maxSessions + maxHandshakesInFlight`
+    /// of them (every connection the endpoint could hold open at once), so a
+    /// burst of closes cannot keep more than that for three PTOs.
+    pub(super) closing: HashMap<ConnectionHandle, Connection>,
+    /// When each `closing` entry started closing, as a sequence number: the
+    /// lowest is the one retired early.
+    pub(super) closing_seq: HashMap<ConnectionHandle, u64>,
+    pub(super) next_closing_seq: u64,
     sessions: HashMap<ConnectionHandle, Session>,
     pub(super) handle_to_id: HashMap<ConnectionHandle, u32>,
     pub(super) id_to_handle: HashMap<u32, ConnectionHandle>,
@@ -105,7 +126,13 @@ pub struct WtEndpoint {
     pub(super) next_stream: u32,
     pub(super) events: VecDeque<WtEvent>,
     pub(super) event_reservations: VecDeque<Option<Reservation>>,
+    /// The server's QUIC config, kept so its transport can be rebuilt when
+    /// `wt_max_sessions` changes.
+    pub(super) server_config: Option<ServerConfig>,
     pub(super) client_config: Option<ClientConfig>,
+    /// What the QUIC transport is built from; `None` when it is not ours to
+    /// rebuild (the shared accept-any 0-RTT client config).
+    transport_settings: Option<TransportSettings>,
     pub(super) endpoint_tx: Vec<(Vec<u8>, SocketAddr)>,
     /// Scratch for quinn's stateless responses (retry / version negotiation).
     /// Reused across `recv` calls; cleared on entry, never read before use.
@@ -170,6 +197,17 @@ impl WtEndpoint {
     /// completes so the control preamble advertises the intended value.
     pub fn set_wt_max_sessions(&mut self, max_sessions: u64) {
         self.wt_max_sessions = clamp_wt_max_sessions(max_sessions);
+        let Some(settings) = &self.transport_settings else {
+            return;
+        };
+        let transport = settings.build(self.wt_max_sessions);
+        if let Some(server_config) = &mut self.server_config {
+            server_config.transport = transport;
+            self.inner
+                .set_server_config(Some(Arc::new(server_config.clone())));
+        } else if let Some(client_config) = &mut self.client_config {
+            client_config.transport_config(transport);
+        }
     }
 
     pub fn wt_max_sessions(&self) -> u64 {

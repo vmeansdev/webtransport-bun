@@ -14,15 +14,18 @@ pub struct GovernorSnapshot {
     pub handshakes_in_flight: usize,
     pub streams_active_global: usize,
     pub queued_bytes_global: usize,
-    pub queued_bytes_for_session: usize,
     pub queued_bytes_for_stream: usize,
     pub host_tokens_active: usize,
     /// Admissions refused at a handshake, session or stream cap (native's
     /// `limitExceededCount`).
     pub limit_exceeded_count: u64,
     /// Inbound datagrams dropped because they did not fit the queued-byte
-    /// budget or the event queue (the connection stays up).
+    /// budget or the event queue, or were larger than `maxDatagramSize` (the
+    /// connection stays up).
     pub datagrams_dropped_count: u64,
+    /// The share of `datagrams_dropped_count` larger than `maxDatagramSize`
+    /// (native's `datagramsDroppedTooLarge`).
+    pub datagrams_dropped_too_large_count: u64,
 }
 
 #[derive(Clone)]
@@ -48,10 +51,12 @@ pub(super) enum ReservationKind {
     },
     Stream {
         conn: u32,
+        session_id: u64,
         kind: StreamKind,
     },
     QueuedBytes {
         conn: u32,
+        session_id: u64,
         stream: Option<u32>,
         bytes: usize,
     },
@@ -63,16 +68,22 @@ pub(super) struct GovernorInner {
     pub(super) sessions_active: usize,
     pub(super) handshakes_in_flight: usize,
     pub(super) streams_active_global: usize,
-    pub(super) streams_bidi_per_session: HashMap<u32, usize>,
-    pub(super) streams_uni_per_session: HashMap<u32, usize>,
+    /// Keyed by (connection, WebTransport session id), like the byte budget:
+    /// each session has its own stream caps, as on native.
+    pub(super) streams_bidi_per_session: HashMap<(u32, u64), usize>,
+    pub(super) streams_uni_per_session: HashMap<(u32, u64), usize>,
     pub(super) queued_bytes_global: usize,
-    pub(super) queued_bytes_per_session: HashMap<u32, usize>,
+    /// Keyed by (connection, WebTransport session id): like native, each
+    /// session has its own `maxQueuedBytesPerSession`, so sibling sessions on
+    /// one connection never share a budget.
+    pub(super) queued_bytes_per_session: HashMap<(u32, u64), usize>,
     pub(super) queued_bytes_per_stream: HashMap<(u32, u32), usize>,
     pub(super) next_host_token: u32,
     pub(super) host_token_ceiling: u32,
     pub(super) host_tokens: HashMap<u32, HostToken>,
     pub(super) limit_exceeded_count: u64,
     pub(super) datagrams_dropped_count: u64,
+    pub(super) datagrams_dropped_too_large_count: u64,
 }
 
 impl Governor {
@@ -94,6 +105,7 @@ impl Governor {
                 host_tokens: HashMap::new(),
                 limit_exceeded_count: 0,
                 datagrams_dropped_count: 0,
+                datagrams_dropped_too_large_count: 0,
             })),
         })
     }
@@ -128,45 +140,13 @@ impl Governor {
         ))
     }
 
-    pub fn reserve_stream(
-        &self,
-        conn: u32,
-        _stream: u32,
-        kind: StreamKind,
-    ) -> Result<Reservation, Cow<'static, str>> {
-        let mut inner = self.inner.borrow_mut();
-        if inner.streams_active_global >= inner.limits.max_streams_global {
-            inner.count_limit_exceeded();
-            return Err("E_LIMIT_EXCEEDED: maxStreamsGlobal reached".into());
-        }
-        let per_session_limit = match kind {
-            StreamKind::Bidi => inner.limits.max_streams_per_session_bidi,
-            StreamKind::Uni => inner.limits.max_streams_per_session_uni,
-        };
-        let map = match kind {
-            StreamKind::Bidi => &mut inner.streams_bidi_per_session,
-            StreamKind::Uni => &mut inner.streams_uni_per_session,
-        };
-        let per_session = map.get(&conn).copied().unwrap_or(0);
-        if per_session >= per_session_limit {
-            let name = match kind {
-                StreamKind::Bidi => "maxStreamsPerSessionBidi",
-                StreamKind::Uni => "maxStreamsPerSessionUni",
-            };
-            inner.count_limit_exceeded();
-            return Err(format!("E_LIMIT_EXCEEDED: {name} reached").into());
-        }
-        map.insert(conn, per_session + 1);
-        inner.streams_active_global += 1;
-        Ok(Reservation::new(
-            self.inner.clone(),
-            ReservationKind::Stream { conn, kind },
-        ))
-    }
-
+    /// Charge `bytes` of one inbound event of WebTransport session
+    /// `session_id` on `conn` (and of `stream`, for stream data) against the
+    /// stream, session and global budgets.
     pub fn reserve_event_bytes(
         &self,
         conn: u32,
+        session_id: u64,
         stream: Option<u32>,
         bytes: usize,
     ) -> Result<Reservation, Cow<'static, str>> {
@@ -180,7 +160,7 @@ impl Governor {
         }
         let session_current = inner
             .queued_bytes_per_session
-            .get(&conn)
+            .get(&(conn, session_id))
             .copied()
             .unwrap_or(0);
         let next_session = session_current.checked_add(bytes).ok_or(Cow::Borrowed(
@@ -205,21 +185,24 @@ impl Governor {
             inner.queued_bytes_per_stream.insert(key, next_stream);
         }
         inner.queued_bytes_global = next_global;
-        inner.queued_bytes_per_session.insert(conn, next_session);
+        inner
+            .queued_bytes_per_session
+            .insert((conn, session_id), next_session);
         Ok(Reservation::new(
             self.inner.clone(),
             ReservationKind::QueuedBytes {
                 conn,
+                session_id,
                 stream,
                 bytes,
             },
         ))
     }
 
-    /// Remaining reliable-event capacity for one connection/stream. Callers
+    /// Remaining reliable-event capacity for one session/stream. Callers
     /// use this before consuming QUIC stream bytes so a full host queue applies
     /// backpressure instead of forcing `reserve_event_bytes` to drop data.
-    pub fn available_event_bytes(&self, conn: u32, stream: Option<u32>) -> usize {
+    pub fn available_event_bytes(&self, conn: u32, session_id: u64, stream: Option<u32>) -> usize {
         let inner = self.inner.borrow();
         let global = inner
             .limits
@@ -228,7 +211,7 @@ impl Governor {
         let session = inner.limits.max_queued_bytes_per_session.saturating_sub(
             inner
                 .queued_bytes_per_session
-                .get(&conn)
+                .get(&(conn, session_id))
                 .copied()
                 .unwrap_or(0),
         );
@@ -242,5 +225,25 @@ impl Governor {
             )
         });
         global.min(session).min(stream)
+    }
+
+    /// Remaining global capacity: what is left for an event whose session is
+    /// not known until it has been read (an inbound QUIC datagram).
+    pub fn available_global_event_bytes(&self) -> usize {
+        let inner = self.inner.borrow();
+        inner
+            .limits
+            .max_queued_bytes_global
+            .saturating_sub(inner.queued_bytes_global)
+    }
+
+    /// Bytes currently charged to one WebTransport session.
+    pub fn session_queued_bytes(&self, conn: u32, session_id: u64) -> usize {
+        self.inner
+            .borrow()
+            .queued_bytes_per_session
+            .get(&(conn, session_id))
+            .copied()
+            .unwrap_or(0)
     }
 }

@@ -56,10 +56,13 @@ pub fn wt_conn_accepted_0rtt(eid: u32, conn: u32) -> bool {
         .unwrap_or(false)
 }
 
-/// Quinn connection stats JSON for W3C getStats().
+/// Quinn connection stats JSON for W3C getStats(), with the endpoint's
+/// datagram drops for one session.
 #[wasm_bindgen]
-pub fn wt_conn_stats(eid: u32, conn: u32) -> String {
-    match with_endpoint(eid, |endpoint| endpoint.connection_stats_json(conn)) {
+pub fn wt_conn_stats(eid: u32, conn: u32, session_id: u64) -> String {
+    match with_endpoint(eid, |endpoint| {
+        endpoint.connection_stats_json(conn, session_id)
+    }) {
         Ok(Some(json)) => json,
         Ok(None) => {
             serde_json::json!({ "error": "E_SESSION_CLOSED: unknown endpoint" }).to_string()

@@ -79,17 +79,17 @@ impl WtEndpoint {
             match ev {
                 DatagramEvent::NewConnection(incoming) => {
                     let mut accept_buf = Vec::new();
-                    let source_for_admit = self.is_server.then_some(source);
-                    let (handshake, session) =
-                        match self.admit_new_connection(now, source_for_admit) {
-                            Ok(pair) => pair,
-                            Err(err) => {
-                                self.set_last_error(err);
-                                let transmit = self.inner.refuse(incoming, &mut accept_buf);
-                                self.endpoint_tx.push((accept_buf, transmit.destination));
-                                return;
-                            }
-                        };
+                    let handshake = match self.admit_handshake() {
+                        Ok(handshake) => handshake,
+                        Err(err) => {
+                            self.set_last_error(err);
+                            let transmit = self.inner.refuse(incoming, &mut accept_buf);
+                            self.endpoint_tx.push((accept_buf, transmit.destination));
+                            return;
+                        }
+                    };
+                    // The session slot is taken at the CONNECT, as native
+                    // counts it (parse_server_connect).
                     match self.inner.accept(incoming, now, &mut accept_buf, None) {
                         Ok((handle, conn)) => {
                             let id = match self.register(handle) {
@@ -125,7 +125,6 @@ impl WtEndpoint {
                                 }
                             }
                             self.handshake_reservations.insert(handle, handshake);
-                            self.session_reservations.insert(handle, session);
                             affected = Some(handle);
                         }
                         Err(err) => {
@@ -143,6 +142,9 @@ impl WtEndpoint {
                     if let Some(conn) = self.conns.get_mut(&handle) {
                         conn.handle_event(ce);
                         affected = Some(handle);
+                    } else if let Some(conn) = self.closing.get_mut(&handle) {
+                        conn.handle_event(ce);
+                        self.service_closing(handle, now);
                     }
                 }
                 DatagramEvent::Response(t) => {
@@ -164,17 +166,17 @@ impl WtEndpoint {
         }
     }
 
-    pub(super) fn admit_new_connection(
-        &mut self,
-        now: Instant,
-        source: Option<SocketAddr>,
-    ) -> Result<(Reservation, Reservation), String> {
-        if let Some(source) = source {
-            self.rate_limiter
-                .check(now, source, RateLimitDimension::Handshake)?;
-        }
-        let handshake = self.governor.reserve_handshake()?;
+    /// The local connect path's mirrored budgets.
+    pub(super) fn admit_new_connection(&mut self) -> Result<(Reservation, Reservation), String> {
+        let handshake = self.admit_handshake()?;
         let session = self.governor.reserve_session(0)?;
         Ok((handshake, session))
+    }
+
+    /// `maxHandshakesInFlight`: a refusal here is a QUIC CONNECTION_REFUSED,
+    /// before any TLS work, as on native. The handshake rate is checked at the
+    /// CONNECT instead (see `parse_server_connect`).
+    pub(super) fn admit_handshake(&mut self) -> Result<Reservation, String> {
+        Ok(self.governor.reserve_handshake()?)
     }
 }

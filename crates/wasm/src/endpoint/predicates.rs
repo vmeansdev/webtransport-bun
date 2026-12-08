@@ -13,11 +13,20 @@ pub(super) fn remap_wt_app_error(code: u32) -> VarInt {
     VarInt::from_u64(crate::wt_error::remap_application_error(code)).unwrap_or(VarInt::MAX)
 }
 
-/// Recover the 32-bit application error code from an inbound WT-stream QUIC
-/// error code (§4.4 inverse). Codes outside the WT application range — e.g. H3
-/// control/CONNECT protocol codes — are passed through clamped to u32.
-pub(super) fn unmap_wt_app_error(value: u64) -> u32 {
-    crate::wt_error::unmap_application_error(value).unwrap_or_else(|| clamp_varint_to_u32(value))
+/// The application code behind a peer's RESET_STREAM / STOP_SENDING on a WT
+/// stream (§4.4 inverse), or `None` for `WT_SESSION_GONE`: the peer's session
+/// ended under the stream, which is not a stream error. The session-close
+/// sweep reports such a stream as `E_SESSION_CLOSED`, as native does. Any
+/// other code outside the WT application range passes through clamped to
+/// u32, matching native's `stream_fault::peer_app_code`.
+pub(super) fn classify_peer_stream_code(value: u64) -> Option<u32> {
+    if value == u64::from(crate::wt_error::WT_SESSION_GONE) {
+        return None;
+    }
+    Some(
+        crate::wt_error::unmap_application_error(value)
+            .unwrap_or_else(|| clamp_varint_to_u32(value)),
+    )
 }
 
 /// Default SETTINGS_WT_MAX_SESSIONS (≥ 2 for multi-session proof). JS bridge

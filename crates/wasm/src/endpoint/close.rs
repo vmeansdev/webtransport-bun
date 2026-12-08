@@ -47,9 +47,9 @@ impl WtEndpoint {
             code,
             detail,
         });
-        // Flush the CONNECTION_CLOSE frame, then drop state immediately: a
-        // sans-IO driver has no reason to sit in quinn's draining state — the
-        // peer has its close frame (and the idle timeout covers its loss).
+        // Flush the CONNECTION_CLOSE frame, then drop the engine's state; quinn
+        // keeps only the connection itself through its closing period (see
+        // `closing`), so a late packet from the peer gets the close again.
         self.flush_conn_transmits(h, now);
         self.cleanup_connection(h, now);
     }
@@ -61,6 +61,9 @@ impl WtEndpoint {
         for id in ids {
             self.close_conn(id, code, reason, now);
         }
+        // Each close frame is in `endpoint_tx` already; a shut-down endpoint
+        // answers nothing more.
+        self.retire_all_closing();
         self.rate_limiter.clear();
     }
 

@@ -130,8 +130,9 @@ impl WtEndpoint {
             s.pending_client_connects.remove(&sid);
             s.capsules.remove(&sid);
             s.extra_rx.remove(&sid);
+            s.datagrams_dropped.remove(&u64::from(sid));
         }
-        self.reset_session_streams(h, conn_id, session_id);
+        self.reset_session_streams(h, session_id);
         self.push_session_closed(conn_id, session_id, code, String::new(), String::new());
         self.refresh_idle_deadline(h);
         true
@@ -175,12 +176,9 @@ impl WtEndpoint {
     /// Reset every WT stream demuxed to a terminated session with
     /// `WT_SESSION_GONE` (§6). The code is written raw: §4.4's application-code
     /// remap covers application-chosen codes, not this fixed protocol one.
-    pub(super) fn reset_session_streams(
-        &mut self,
-        h: ConnectionHandle,
-        conn_id: u32,
-        session_id: u64,
-    ) {
+    /// No stream event is emitted: the `SessionClosed` that follows tells the
+    /// host the streams ended with their session.
+    pub(super) fn reset_session_streams(&mut self, h: ConnectionHandle, session_id: u64) {
         let session_streams: Vec<(u32, StreamId)> = self
             .stream_index
             .iter()
@@ -216,11 +214,6 @@ impl WtEndpoint {
             self.half_done.remove(&handle);
             self.stream_reservations.remove(&handle);
             self.index_remove(handle);
-            self.push_event(WtEvent::StreamReset {
-                conn: conn_id,
-                stream: handle,
-                code: crate::wt_error::WT_SESSION_GONE,
-            });
         }
     }
 }

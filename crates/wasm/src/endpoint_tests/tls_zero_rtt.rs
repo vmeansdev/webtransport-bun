@@ -450,12 +450,16 @@ fn shared_0rtt_ticket_store_second_connect_has_0rtt() {
     }
     drop(client);
 
-    // Fresh endpoint + shared ClientConfig must still offer 0-RTT.
+    // A fresh endpoint sharing the client crypto must still offer 0-RTT, with
+    // its own limits' transport.
     let mut client2 = WtEndpoint::new_with_limits_rate_limits_0rtt_and_ticket_share(
         false,
         caddr,
         saddr,
-        WasmLimits::default(),
+        WasmLimits {
+            max_streams_per_session_bidi: 3,
+            ..WasmLimits::default()
+        },
         WasmRateLimits::default(),
         true,
         true,

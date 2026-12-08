@@ -441,7 +441,7 @@ fn connection_stats_json_reports_live_counters_and_fails_closed_when_unknown() {
     let (mut server, mut client, cid) = endpoints();
 
     let unknown: serde_json::Value =
-        serde_json::from_str(&client.connection_stats_json(4242)).expect("unknown stats json");
+        serde_json::from_str(&client.connection_stats_json(4242, 0)).expect("unknown stats json");
     assert_eq!(unknown["error"], "E_SESSION_CLOSED: unknown connection");
     assert!(unknown.get("bytesSent").is_none());
 
@@ -467,17 +467,19 @@ fn connection_stats_json_reports_live_counters_and_fails_closed_when_unknown() {
     assert!(established, "session must establish");
 
     let stats: serde_json::Value =
-        serde_json::from_str(&client.connection_stats_json(cid)).expect("live stats json");
+        serde_json::from_str(&client.connection_stats_json(cid, 0)).expect("live stats json");
     assert!(stats.get("error").is_none());
     assert!(stats["bytesSent"].as_u64().expect("bytesSent") > 0);
     assert!(stats["bytesReceived"].as_u64().expect("bytesReceived") > 0);
     assert!(stats["packetsSent"].as_u64().expect("packetsSent") > 0);
     assert!(stats["packetsReceived"].as_u64().expect("packetsReceived") > 0);
     assert!(stats["smoothedRttMs"].as_f64().expect("smoothedRttMs") >= 0.0);
-    // W3C requires the datagram counters to exist even though quinn-proto
-    // does not track them; they must read as zero, not be absent.
-    assert_eq!(stats["datagrams"]["droppedIncoming"], 0);
-    assert_eq!(stats["datagrams"]["lostOutgoing"], 0);
+    // W3C requires the datagrams member; quinn-proto counts no lost or
+    // expired datagrams, so only the endpoint's own drops are reported.
+    assert_eq!(
+        stats["datagrams"],
+        serde_json::json!({ "droppedIncoming": 0 })
+    );
 }
 
 /// An authority with no host cannot key a TLS server name, so `connect()` must

@@ -634,9 +634,13 @@ fn parse_pending_qpack_blocked_waits_when_max_blocked_nonzero() {
 
 #[test]
 fn open_wt_session_stream_capacity_unavailable_arm() {
-    let (_server, mut client, cid) = establish_pair(8);
-    // Exhaust client-initiated bidi stream credit, then open_wt_session must
-    // fail on streams().open(Dir::Bi) == None.
+    // The server's QUIC stream limit is below the stream credit it grants, so
+    // the client runs out of QUIC credit first; open_wt_session must then fail
+    // on streams().open(Dir::Bi) == None.
+    let (_server, mut client, cid) = establish_pair_with(8, |server, _| {
+        server.transport_settings.as_mut().unwrap().streams_bidi = 0;
+        server.set_wt_max_sessions(8);
+    });
     let mut opened = 0usize;
     for _ in 0..10_000 {
         let s = client.open_stream(cid, 0, true);

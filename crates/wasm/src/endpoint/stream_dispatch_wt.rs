@@ -18,7 +18,12 @@ pub(super) enum InStreamRoute {
     RejectWt {
         error: Cow<'static, str>,
         bidi: bool,
-        code: u32,
+        /// Wire code for the RESET_STREAM / STOP_SENDING: raw 0 for a
+        /// refused CONNECT request, raw WT_BUFFERED_STREAM_REJECTED for
+        /// a WT stream naming no live session (§4.6), WT application
+        /// code 0 for one refused over a limit, as the native server
+        /// refuses it.
+        code: VarInt,
     },
     FlowViolation {
         session: StreamId,
@@ -50,7 +55,7 @@ impl WtEndpoint {
                     return InStreamRoute::RejectWt {
                         error: "E_SESSION_CLOSED: unknown WebTransport session id".into(),
                         bidi: st.is_bidi,
-                        code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                        code: VarInt::from_u32(crate::wt_error::WT_BUFFERED_STREAM_REJECTED),
                     };
                 }
                 st.sid_read = true;
@@ -84,7 +89,7 @@ impl WtEndpoint {
                 return InStreamRoute::RejectWt {
                     error: "E_LIMIT_EXCEEDED: stream handle space exhausted".into(),
                     bidi: st.is_bidi,
-                    code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                    code: remap_wt_app_error(0),
                 };
             };
             let Some(&conn_id) = self.handle_to_id.get(&h) else {
@@ -105,11 +110,14 @@ impl WtEndpoint {
                     return InStreamRoute::RejectWt {
                         error: err.into(),
                         bidi: st.is_bidi,
-                        code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                        code: remap_wt_app_error(0),
                     };
                 }
             }
-            let reservation = match self.governor.reserve_stream(conn_id, handle, stream_kind) {
+            let reservation = match self
+                .governor
+                .reserve_stream(conn_id, session_id, stream_kind)
+            {
                 Ok(reservation) => reservation,
                 Err(err) => {
                     release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
@@ -117,7 +125,7 @@ impl WtEndpoint {
                     return InStreamRoute::RejectWt {
                         error: err,
                         bidi: st.is_bidi,
-                        code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                        code: remap_wt_app_error(0),
                     };
                 }
             };

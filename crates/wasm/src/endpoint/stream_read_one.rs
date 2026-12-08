@@ -204,7 +204,9 @@ impl WtEndpoint {
                 self.retire_in_stream(h, id);
             }
             ReadOutcome::Reset(code) => {
-                self.emit_stream_reset(h, id, unmap_wt_app_error(code));
+                if let Some(code) = classify_peer_stream_code(code) {
+                    self.emit_stream_reset(h, id, code);
+                }
                 self.release_unattributed_stream(h, id);
                 self.retire_in_stream(h, id);
             }
@@ -230,7 +232,7 @@ impl WtEndpoint {
                 self.enqueue_capacity_waiter(h);
                 return;
             }
-            let read_limit = self.governor.available_event_bytes(conn, Some(handle));
+            let read_limit = self.stream_bytes_available(conn, handle);
             let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));
             let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, read_limit);
             let made_progress = !data.is_empty();

@@ -77,6 +77,53 @@ impl WtEndpoint {
             if already_this {
                 continue;
             }
+
+            // Over the per-IP handshake rate: answer 429, as native does after
+            // the QUIC handshake; clients report E_RATE_LIMITED. The client
+            // closes the connection. One handshake per connection: a further
+            // session on it (wtMaxSessions > 1) costs no handshake.
+            let first_connect = self.sessions.get(&h).is_some_and(|s| !s.established);
+            let admitted = if first_connect {
+                self.rate_limiter
+                    .check_connection(self.last_now, id, RateLimitDimension::Handshake)
+            } else {
+                Ok(())
+            };
+            match admitted {
+                Ok(()) => {}
+                Err(err) if err.starts_with("E_RATE_LIMITED") => {
+                    self.set_last_error(err);
+                    let resp = self.encode_status_for_session(h, "429");
+                    self.write_encoded_headers(h, stream_id, resp);
+                    self.finish_protocol(h, stream_id);
+                    continue;
+                }
+                Err(err) => {
+                    self.close_conn_local(h, 0, b"rate limiter unavailable", err);
+                    return;
+                }
+            }
+
+            // Over maxSessions: close with 3992 at the CONNECT, without
+            // answering it, as native refuses an over-cap session. The
+            // connection's sessions share one slot.
+            if !self.session_reservations.contains_key(&h) {
+                match self.governor.reserve_session(id) {
+                    Ok(session) => {
+                        self.session_reservations.insert(h, session);
+                    }
+                    Err(err) => {
+                        self.set_last_error(err.to_string());
+                        self.close_conn_local(
+                            h,
+                            LIMIT_EXCEEDED_CLOSE_CODE,
+                            b"E_LIMIT_EXCEEDED",
+                            "E_LIMIT_EXCEEDED: maxSessions reached".into(),
+                        );
+                        return;
+                    }
+                }
+            }
             if active >= self.wt_max_sessions as usize {
                 self.set_last_error("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded");
                 let resp = self.encode_status_for_session(h, "429");

@@ -59,13 +59,15 @@ pub(super) fn ticket_store_for_0rtt(share_process: bool) -> Arc<InMemoryTicketSt
     }
 }
 
-/// Process-shared quinn [`ClientConfig`] for `shareProcess0RttTicketStore`.
-/// Reusing the same config (not only the ticket store) is required for a fresh
-/// endpoint to offer 0-RTT from tickets minted by a prior endpoint.
-pub(super) fn shared_0rtt_accept_any_client_config() -> Result<ClientConfig, String> {
-    static CFG: OnceLock<ClientConfig> = OnceLock::new();
-    if let Some(cfg) = CFG.get() {
-        return Ok(cfg.clone());
+/// Process-shared client crypto for `shareProcess0RttTicketStore`. A fresh
+/// endpoint offers 0-RTT from tickets a prior endpoint minted only with the
+/// same crypto config (rustls resumes only into a compatible config), so it is
+/// shared; the transport is each endpoint's own, built from its limits.
+pub(super) fn shared_0rtt_accept_any_client_crypto(
+) -> Result<Arc<quinn_proto::crypto::rustls::QuicClientConfig>, String> {
+    static CRYPTO: OnceLock<Arc<quinn_proto::crypto::rustls::QuicClientConfig>> = OnceLock::new();
+    if let Some(crypto) = CRYPTO.get() {
+        return Ok(Arc::clone(crypto));
     }
     let mut crypto = match spike::client_crypto() {
         Ok(crypto) => crypto,
@@ -76,20 +78,7 @@ pub(super) fn shared_0rtt_accept_any_client_config() -> Result<ClientConfig, Str
         Ok(qcc) => qcc,
         Err(error) => return Err(format!("E_INTERNAL: invalid QUIC client config: {error}")),
     };
-    let mut client_config = ClientConfig::new(Arc::new(qcc));
-    let mut tc = quinn_proto::TransportConfig::default();
-    let idle = match IdleTimeout::try_from(std::time::Duration::from_millis(30_000)) {
-        Ok(idle) => idle,
-        Err(_) => return Err("E_INTERNAL: shared 0-RTT idle timeout".into()),
-    };
-    tc.max_idle_timeout(Some(idle));
-    tc.keep_alive_interval(Some(std::time::Duration::from_millis(
-        KEEP_ALIVE_INTERVAL_MS,
-    )));
-    CongestionControlMode::Default.apply(&mut tc);
-    client_config.transport_config(Arc::new(tc));
-    let _ = CFG.set(client_config.clone());
-    Ok(client_config)
+    Ok(Arc::clone(CRYPTO.get_or_init(|| Arc::new(qcc))))
 }
 
 pub(super) fn parse_sni_entries(

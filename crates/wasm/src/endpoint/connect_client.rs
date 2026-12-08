@@ -96,15 +96,7 @@ impl WtEndpoint {
                 // session will never establish. Route through the graceful-close
                 // helper (exactly one Closed, QUIC torn down, FIN then a no-op).
                 ConnectStatusKind::Failure if !established => {
-                    let detail = match status {
-                        Some(status) => format!(
-                            "E_SESSION_CLOSED: WebTransport CONNECT rejected with status {status}"
-                        ),
-                        None => {
-                            "E_SESSION_CLOSED: WebTransport CONNECT response had no valid status"
-                                .to_string()
-                        }
-                    };
+                    let detail = connect_rejected_detail(status);
                     self.fail_session_before_establish(h, detail);
                     return;
                 }

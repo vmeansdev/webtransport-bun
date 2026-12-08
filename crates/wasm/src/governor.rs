@@ -61,22 +61,12 @@ impl Default for WasmLimits {
 
 impl WasmLimits {
     pub fn validate(&self) -> Result<(), String> {
+        // The stream and queued-byte caps may be 0 (refuse everything), as on
+        // native; see LIMIT_FLOORS in packages/webtransport/src/limit-ranges.ts.
         let positive_usize = [
             ("maxSessions", self.max_sessions),
             ("maxHandshakesInFlight", self.max_handshakes_in_flight),
-            (
-                "maxStreamsPerSessionBidi",
-                self.max_streams_per_session_bidi,
-            ),
-            ("maxStreamsPerSessionUni", self.max_streams_per_session_uni),
-            ("maxStreamsGlobal", self.max_streams_global),
             ("maxDatagramSize", self.max_datagram_size),
-            ("maxQueuedBytesGlobal", self.max_queued_bytes_global),
-            (
-                "maxQueuedBytesPerSession",
-                self.max_queued_bytes_per_session,
-            ),
-            ("maxQueuedBytesPerStream", self.max_queued_bytes_per_stream),
         ];
         for (name, value) in positive_usize {
             if value == 0 {
@@ -252,6 +242,7 @@ pub struct RateLimitSnapshot {
 }
 
 mod budget;
+mod budget_streams;
 mod budget_tokens;
 mod rate_bucket;
 mod rate_limiter;

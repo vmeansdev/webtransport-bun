@@ -68,6 +68,10 @@ pub(super) fn server_with_request(frame: Vec<u8>) -> (WtEndpoint, ConnectionHand
     let h = ConnectionHandle(0);
     server.handle_to_id.insert(h, 1);
     server.id_to_handle.insert(1, h);
+    server
+        .rate_limiter
+        .attach_connection(1, caddr, Instant::now())
+        .unwrap();
     let stream_id = StreamId::new(Side::Client, Dir::Bi, 0);
     let mut sess = Session::default();
     sess.in_streams.insert(
@@ -199,22 +203,29 @@ pub(super) fn establish_client_at(
 }
 
 /// Fill the server's send window with bulk uni streams nobody relays yet.
+/// Fill streams until the connection's send window is closed: the last
+/// stream opened could write nothing.
 pub(super) fn exhaust_send_window(server: &mut WtEndpoint, sconn: u32) -> Vec<u32> {
     let chunk = vec![0xabu8; 64 * 1024];
     let mut bulk = Vec::new();
-    for _ in 0..12 {
+    for _ in 0..64 {
         let s = server.open_stream(sconn, server_primary_session(server), false);
         assert!(s > 0);
+        let mut wrote = 0;
         loop {
             let n = server.stream_write(s as u32, &chunk);
             assert!(n >= 0);
             if n == 0 {
                 break;
             }
+            wrote += n;
         }
         bulk.push(s as u32);
+        if wrote == 0 {
+            return bulk;
+        }
     }
-    bulk
+    panic!("the send window never closed");
 }
 
 pub(super) fn server_primary_session(server: &WtEndpoint) -> u64 {
@@ -256,4 +267,39 @@ impl WtEndpoint {
         self.write_protocol(h, sid, &frame, false);
         true
     }
+}
+
+/// A client/server pair built with these limits and `max_sessions` on both
+/// ends, with the primary session established.
+pub(super) fn establish_pair_with_limits(
+    server_limits: WasmLimits,
+    client_limits: WasmLimits,
+    max_sessions: u64,
+) -> (WtEndpoint, WtEndpoint, u32) {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, server_limits).unwrap();
+    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, client_limits).unwrap();
+    server.set_wt_max_sessions(max_sessions);
+    client.set_wt_max_sessions(max_sessions);
+    let cid = client.connect("localhost") as u32;
+    let mut established = false;
+    for _ in 0..600 {
+        let moved = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            established |= matches!(ev, WtEvent::SessionEstablished { .. });
+        }
+        while server.poll_event().is_some() {}
+        if established {
+            break;
+        }
+        if !moved {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert!(established, "session must establish");
+    (server, client, cid)
 }

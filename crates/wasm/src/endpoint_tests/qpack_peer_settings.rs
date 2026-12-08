@@ -176,6 +176,10 @@ fn an_oversized_field_section_closes_only_its_connection() {
     let h2 = ConnectionHandle(1);
     server.handle_to_id.insert(h2, 2);
     server.id_to_handle.insert(2, h2);
+    server
+        .rate_limiter
+        .attach_connection(2, CADDR.parse().unwrap(), Instant::now())
+        .unwrap();
     let sid2 = StreamId::new(Side::Client, Dir::Bi, 0);
     let mut sess = Session::default();
     sess.in_streams.insert(

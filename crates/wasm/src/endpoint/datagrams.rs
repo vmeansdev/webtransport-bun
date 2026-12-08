@@ -21,7 +21,10 @@ impl WtEndpoint {
                 self.enqueue_capacity_waiter(h);
                 return;
             }
-            if self.governor.available_event_bytes(id, None) == 0 {
+            // The session a datagram belongs to is only known once it has been
+            // read, so only the global budget can hold datagrams back in quinn;
+            // one that does not fit its session's budget is dropped below.
+            if self.governor.available_global_event_bytes() == 0 {
                 self.enqueue_capacity_waiter(h);
                 return;
             }
@@ -51,6 +54,7 @@ impl WtEndpoint {
                     let rate_limited = err.starts_with("E_RATE_LIMITED");
                     self.set_last_error(err);
                     if rate_limited {
+                        self.count_session_datagram_dropped(h, session_id);
                         continue;
                     }
                     self.close_conn_local(
@@ -60,6 +64,13 @@ impl WtEndpoint {
                         "E_INTERNAL: rate limiter unavailable".into(),
                     );
                     break;
+                }
+                // Larger than this server's `maxDatagramSize`: drop and count
+                // it, after the rate check, as native does.
+                if payload.len() > self.governor.limits().max_datagram_size {
+                    self.governor.count_datagram_dropped_too_large();
+                    self.count_session_datagram_dropped(h, session_id);
+                    continue;
                 }
             }
             if let Err(err) = self.try_push_event(WtEvent::Datagram {
@@ -73,10 +84,23 @@ impl WtEndpoint {
                 // sessions stay up.
                 self.set_last_error(err);
                 self.governor.count_datagram_dropped();
+                self.count_session_datagram_dropped(h, session_id);
             }
         }
     }
 
+    fn count_session_datagram_dropped(&mut self, h: ConnectionHandle, session_id: u64) {
+        if let Some(s) = self.sessions.get_mut(&h) {
+            *s.datagrams_dropped.entry(session_id).or_default() += 1;
+        }
+    }
+
+    /// Send a WebTransport datagram on the given session's CONNECT context.
+    ///
+    /// Like native, the payload must fit the session's and the endpoint's
+    /// queued-byte budgets at the moment of sending; it holds no reservation
+    /// past this call. When it does not fit the call fails with
+    /// [`DATAGRAM_BUDGET_FULL`] so the host can wait for capacity.
     pub fn send_datagram(&mut self, conn_id: u32, session_id: u64, payload: &[u8]) -> bool {
         if datagram_payload_exceeds_caps(
             payload.len(),
@@ -120,6 +144,14 @@ impl WtEndpoint {
             self.set_last_error("E_SESSION_CLOSED: session not established");
             return false;
         };
+        if self
+            .governor
+            .available_event_bytes(conn_id, session_id, None)
+            < payload.len()
+        {
+            self.set_last_error(DATAGRAM_BUDGET_FULL);
+            return false;
+        }
         let framed = h3::wrap_datagram(session_id, payload);
         match self.conns.get_mut(&h) {
             Some(c) => match c.datagrams().send(Bytes::from(framed), true) {
