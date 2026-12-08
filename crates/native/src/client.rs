@@ -564,48 +564,89 @@ impl ClientDatagramReadState {
     }
 }
 
-/// Connections of client sessions this process closed, kept until their
-/// CONNECTION_CLOSE has been sent. The close goes out on the client runtime's
-/// thread, so a process that exits straight after `close()` would kill it with
-/// the close still queued and leave the session open on the server until its
-/// idle timeout. [`flush_client_closes`] lets the JavaScript layer wait for it.
-/// Entries are recorded synchronously inside `close()`, so a flush that runs
-/// right after it always sees them.
-static CLOSING_CONNECTIONS: Lazy<Mutex<Vec<(std::time::Instant, wtransport::Connection)>>> =
+/// Client sessions this process closed, kept until their close has reached
+/// the wire. The close goes out on the client runtime's thread, so a process
+/// that exits straight after `close()` would kill it with the close still
+/// queued and leave the session open on the server until its idle timeout.
+/// [`flush_client_closes`] lets the JavaScript layer wait for it. Entries are
+/// recorded synchronously inside `close()`, so a flush that runs right after it
+/// always sees them; each one is retired by its own watcher, so the list never
+/// keeps a connection (and its UDP socket) past [`CLOSE_IN_FLIGHT_LIMIT`].
+static CLOSING_CONNECTIONS: Lazy<Mutex<Vec<ClosingConnection>>> =
     Lazy::new(|| Mutex::new(Vec::new()));
 
 /// How long a closing connection is waited for at most. A pooled session's
 /// close leaves its shared connection open, so its entry simply ages out.
 const CLOSE_IN_FLIGHT_LIMIT: Duration = Duration::from_millis(3_500);
 
-/// Whether a closing connection has told the peer: it sent CONNECTION_CLOSE,
-/// or the connection already ended for another reason (peer close, timeout),
-/// so there is nothing left to send.
-fn close_reached_peer(conn: &wtransport::Connection) -> bool {
-    let quic = conn.quic_connection();
-    if quic.stats().frame_tx.connection_close > 0 {
-        return true;
-    }
-    matches!(
-        quic.close_reason(),
-        Some(reason) if !matches!(reason, wtransport::quinn::ConnectionError::LocallyClosed)
-    )
+pub(crate) type ClientEndpoint = wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>;
+
+/// What tells a closing session's close has been sent.
+enum CloseWitness {
+    /// The connect's own endpoint. It counts a connection until the
+    /// connection has sent CONNECTION_CLOSE and drained (quinn's documented
+    /// signal for "peers were told"), so none open means the close is out.
+    Endpoint(Arc<ClientEndpoint>),
+    /// A pooled connection other sessions share. Closing one session leaves
+    /// it open, so only its end for another reason settles the entry early.
+    Shared(wtransport::Connection),
 }
 
-fn pending_closes(
-    entries: &mut Vec<(std::time::Instant, wtransport::Connection)>,
-    done: impl Fn(&wtransport::Connection) -> bool,
-) -> usize {
-    entries.retain(|(since, conn)| since.elapsed() < CLOSE_IN_FLIGHT_LIMIT && !done(conn));
+struct ClosingConnection {
+    since: std::time::Instant,
+    witness: CloseWitness,
+}
+
+impl ClosingConnection {
+    fn close_sent(&self) -> bool {
+        match &self.witness {
+            CloseWitness::Endpoint(endpoint) => endpoint.open_connections() == 0,
+            CloseWitness::Shared(conn) => matches!(
+                conn.quic_connection().close_reason(),
+                Some(reason) if !matches!(reason, wtransport::quinn::ConnectionError::LocallyClosed)
+            ),
+        }
+    }
+}
+
+fn pending_closes(entries: &mut Vec<ClosingConnection>) -> usize {
+    entries.retain(|entry| entry.since.elapsed() < CLOSE_IN_FLIGHT_LIMIT && !entry.close_sent());
     entries.len()
 }
 
-fn note_closing_connection(conn: &wtransport::Connection) {
+fn prune_closing_connections() -> usize {
     let mut entries = CLOSING_CONNECTIONS
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    pending_closes(&mut entries, close_reached_peer);
-    entries.push((std::time::Instant::now(), conn.clone()));
+    pending_closes(&mut entries)
+}
+
+/// Records a closing session and starts the watcher that retires it once the
+/// close is out or [`CLOSE_IN_FLIGHT_LIMIT`] passes, whichever is first.
+fn note_closing_connection(conn: &wtransport::Connection, endpoint: Option<&Arc<ClientEndpoint>>) {
+    let since = std::time::Instant::now();
+    let witness = match endpoint {
+        Some(endpoint) => CloseWitness::Endpoint(Arc::clone(endpoint)),
+        None => CloseWitness::Shared(conn.clone()),
+    };
+    let idle = match &witness {
+        CloseWitness::Endpoint(endpoint) => Some(Arc::clone(endpoint)),
+        CloseWitness::Shared(_) => None,
+    };
+    CLOSING_CONNECTIONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(ClosingConnection { since, witness });
+    let deadline = tokio::time::Instant::from_std(since + CLOSE_IN_FLIGHT_LIMIT);
+    CLIENT_RUNTIME.spawn(async move {
+        match idle {
+            Some(endpoint) => {
+                let _ = tokio::time::timeout_at(deadline, endpoint.wait_idle()).await;
+            }
+            None => tokio::time::sleep_until(deadline).await,
+        }
+        prune_closing_connections();
+    });
 }
 
 /// Polls `pending` until it reports zero or `timeout` passes; returns the
@@ -627,12 +668,7 @@ fn wait_until_drained(pending: impl Fn() -> usize, timeout: Duration) -> usize {
 #[napi]
 pub fn flush_client_closes(timeout_ms: u32) -> u32 {
     let left = wait_until_drained(
-        || {
-            let mut entries = CLOSING_CONNECTIONS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            pending_closes(&mut entries, close_reached_peer)
-        },
+        prune_closing_connections,
         Duration::from_millis(u64::from(timeout_ms)),
     );
     u32::try_from(left).unwrap_or(u32::MAX)
@@ -1048,6 +1084,45 @@ fn effective_max_datagram_size(configured: usize, path: Option<usize>) -> u32 {
     u32::try_from(effective).unwrap_or(u32::MAX)
 }
 
+/// A session's connection and the endpoint it was dialled from (none for a
+/// pooled connection). Released when the session ends rather than when
+/// JavaScript drops the handle, so a closed session hands its UDP socket back
+/// without waiting for a garbage collection.
+#[derive(Default)]
+struct SessionTransport(
+    std::sync::Mutex<Option<(wtransport::Connection, Option<Arc<ClientEndpoint>>)>>,
+);
+
+impl SessionTransport {
+    fn new(conn: wtransport::Connection, endpoint: Option<Arc<ClientEndpoint>>) -> Self {
+        Self(std::sync::Mutex::new(Some((conn, endpoint))))
+    }
+
+    fn get(&self) -> Option<(wtransport::Connection, Option<Arc<ClientEndpoint>>)> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn conn(&self) -> Option<wtransport::Connection> {
+        self.get().map(|(conn, _)| conn)
+    }
+
+    fn release(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+    }
+}
+
+/// `next`, or `None` once `ended` turns true (or its sender is gone).
+async fn until_ended<T>(
+    ended: &mut watch::Receiver<bool>,
+    next: impl std::future::Future<Output = Option<T>>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = ended.wait_for(|ended| *ended) => None,
+        item = next => item,
+    }
+}
+
 #[napi]
 #[derive(Clone)]
 pub struct ClientSessionHandle {
@@ -1071,8 +1146,9 @@ pub struct ClientSessionHandle {
     /// wake parked readers proportionally to send rate on the exact hot path
     /// batching exists to relieve.
     datagram_lifecycle_notify: Arc<Notify>,
-    /// Connection handle for wire-level stats (None for detached/test handles).
-    conn: Option<wtransport::Connection>,
+    /// The connection, for wire-level stats, drain and close; empty for
+    /// detached/test handles and once the session has ended.
+    transport: Arc<SessionTransport>,
     /// 0-RTT status for this connect (None when enable0Rtt was off).
     zero_rtt: Option<crate::zero_rtt::ZeroRttHandleState>,
 }
@@ -1129,7 +1205,11 @@ impl ClientSessionHandle {
         if self.closed.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        Ok(self.conn.as_ref().map(crate::metrics::quic_stats_from_conn))
+        Ok(self
+            .transport
+            .conn()
+            .as_ref()
+            .map(crate::metrics::quic_stats_from_conn))
     }
 
     /// The largest datagram payload this session will send: the configured
@@ -1137,7 +1217,7 @@ impl ClientSessionHandle {
     /// QUIC knows it. What the W3C facade reports as `maxDatagramSize`.
     #[napi]
     pub fn max_datagram_size(&self) -> u32 {
-        let path = self.conn.as_ref().and_then(|c| c.max_datagram_size());
+        let path = self.transport.conn().and_then(|c| c.max_datagram_size());
         effective_max_datagram_size(self.max_datagram_size, path)
     }
 
@@ -1145,8 +1225,8 @@ impl ClientSessionHandle {
     #[napi]
     pub fn path_max_datagram_size(&self) -> WtResult<Option<u32>> {
         Ok(self
-            .conn
-            .as_ref()
+            .transport
+            .conn()
             .and_then(|c| c.max_datagram_size())
             .map(|n| n as u32))
     }
@@ -1323,7 +1403,7 @@ impl ClientSessionHandle {
     /// Sends a `WT_DRAIN_SESSION` capsule; the session stays fully usable.
     #[napi]
     pub fn drain(&self) -> WtResult<()> {
-        if let Some(ref conn) = self.conn {
+        if let Some(conn) = self.transport.conn() {
             conn.drain_session();
         }
         Ok(())
@@ -1338,7 +1418,7 @@ impl ClientSessionHandle {
     /// block every other call on it.
     #[napi(ts_return_type = "Promise<void>")]
     pub fn wait_draining(&self, env: Env) -> Result<JsObject> {
-        let conn = self.conn.clone();
+        let conn = self.transport.conn();
         env.spawn_future(async move {
             let Some(conn) = conn else { return Ok(()) };
             CLIENT_RUNTIME
@@ -1496,8 +1576,8 @@ impl ClientSessionHandle {
                 crate::report_channel_closed("client close signal");
             }
         }
-        if let Some(ref conn) = self.conn {
-            note_closing_connection(conn);
+        if let Some((conn, endpoint)) = self.transport.get() {
+            note_closing_connection(&conn, endpoint.as_ref());
             conn.close_session(code, &reason);
         }
     }
@@ -1508,6 +1588,7 @@ impl ClientSessionHandle {
         peer_ip: String,
         peer_port: u32,
         conn: wtransport::Connection,
+        endpoint: Option<Arc<ClientEndpoint>>,
         _release_guard: Option<PoolReleaseGuard>,
         on_closed: Option<ThreadsafeFunction<ClientSessionClosed, ErrorStrategy::Fatal>>,
         backpressure_timeout_ms: u64,
@@ -1542,6 +1623,11 @@ impl ClientSessionHandle {
         let max_streams_bidi = limits.max_streams_per_session_bidi;
         let max_streams_uni = limits.max_streams_per_session_uni;
         let datagram_budget_bytes = std::cmp::min(max_global, max_session);
+        let transport = Arc::new(SessionTransport::new(conn.clone(), endpoint));
+        // Ends the request loops below with the session. They otherwise wait
+        // on senders the JavaScript handle owns, keeping their connection
+        // clones (and so the UDP socket) until it is garbage collected.
+        let (ended_tx, ended_rx) = watch::channel(false);
 
         let handle = Self {
             id: id.clone(),
@@ -1560,7 +1646,7 @@ impl ClientSessionHandle {
             client_metrics: Arc::clone(&cm),
             closed: Arc::clone(&closed_flag),
             datagram_lifecycle_notify: Arc::clone(&lifecycle_notify),
-            conn: Some(conn.clone()),
+            transport: Arc::clone(&transport),
             zero_rtt,
         };
 
@@ -1595,10 +1681,11 @@ impl ClientSessionHandle {
             let conn_closed = conn.clone();
 
             let cm_send = Arc::clone(&cm);
+            let mut ended = ended_rx.clone();
             crate::panic_guard::spawn_quic_task_scoped(
                 crate::panic_guard::PanicScope::Conn(conn.clone()),
                 async move {
-                    while let Some(bytes) = dgram_send_rx.recv().await {
+                    while let Some(bytes) = until_ended(&mut ended, dgram_send_rx.recv()).await {
                         let sz = bytes.len() as u64;
                         cm_send.queued_bytes.fetch_sub(sz, Ordering::Relaxed);
                         match conn_dgram_send.send_datagram(bytes.as_slice()) {
@@ -1655,10 +1742,11 @@ impl ClientSessionHandle {
 
             let cm_bi = Arc::clone(&cm);
             let make_budget_bi = make_budget.clone();
+            let mut ended_bi = ended_rx.clone();
             crate::panic_guard::spawn_quic_task_scoped(
                 crate::panic_guard::PanicScope::Conn(conn.clone()),
                 async move {
-                    while let Some(resp_tx) = open_bi_rx.recv().await {
+                    while let Some(resp_tx) = until_ended(&mut ended_bi, open_bi_rx.recv()).await {
                         if !cm_bi.try_admit_stream(true, max_streams_bidi) {
                             cm_bi
                                 .log(crate::client_log::ClientLogEvent::StreamLimit { bidi: true });
@@ -1700,10 +1788,12 @@ impl ClientSessionHandle {
 
             let cm_uni = Arc::clone(&cm);
             let make_budget_uni = make_budget.clone();
+            let mut ended_uni = ended_rx.clone();
             crate::panic_guard::spawn_quic_task_scoped(
                 crate::panic_guard::PanicScope::Conn(conn.clone()),
                 async move {
-                    while let Some(resp_tx) = open_uni_rx.recv().await {
+                    while let Some(resp_tx) = until_ended(&mut ended_uni, open_uni_rx.recv()).await
+                    {
                         if !cm_uni.try_admit_stream(false, max_streams_uni) {
                             cm_uni.log(crate::client_log::ClientLogEvent::StreamLimit {
                                 bidi: false,
@@ -1749,10 +1839,13 @@ impl ClientSessionHandle {
             let mut accept_bi_rx = accept_bi_rx;
             let cm_accept_bi = Arc::clone(&cm);
             let make_budget_accept_bi = make_budget.clone();
+            let mut ended_accept_bi = ended_rx.clone();
             crate::panic_guard::spawn_quic_task_scoped(
                 crate::panic_guard::PanicScope::Conn(conn.clone()),
                 async move {
-                    while let Some(resp_tx) = accept_bi_rx.recv().await {
+                    while let Some(resp_tx) =
+                        until_ended(&mut ended_accept_bi, accept_bi_rx.recv()).await
+                    {
                         let r = match accept_admitted(
                             || conn_accept_bi.accept_bi(),
                             crate::client_stream::refuse_peer_bidi,
@@ -1786,10 +1879,13 @@ impl ClientSessionHandle {
             let mut accept_uni_rx_local = accept_uni_rx;
             let cm_accept_uni = Arc::clone(&cm);
             let make_budget_accept_uni = make_budget.clone();
+            let mut ended_accept_uni = ended_rx.clone();
             crate::panic_guard::spawn_quic_task_scoped(
                 crate::panic_guard::PanicScope::Conn(conn.clone()),
                 async move {
-                    while let Some(resp_tx) = accept_uni_rx_local.recv().await {
+                    while let Some(resp_tx) =
+                        until_ended(&mut ended_accept_uni, accept_uni_rx_local.recv()).await
+                    {
                         let r = match accept_admitted(
                             || conn_accept_uni.accept_uni(),
                             |recv: wtransport::RecvStream| recv.stop(0),
@@ -1851,6 +1947,8 @@ impl ClientSessionHandle {
                 },
             )
             .await;
+            ended_tx.send_replace(true);
+            transport.release();
         });
 
         handle
@@ -1948,25 +2046,28 @@ fn connect_inner(
                 }
                 error
             })
-            .map(|(id, peer_ip, peer_port, conn, release_guard, zero_rtt)| {
-                let handle = ClientSessionHandle::spawn_session_task(
-                    id.clone(),
-                    peer_ip,
-                    peer_port,
-                    conn,
-                    release_guard,
-                    Some(on_closed_tsfn),
-                    bp_timeout_ms,
-                    client_limits,
-                    zero_rtt,
-                    log_channel,
-                );
-                let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
-                if insertion.poison_recovered {
-                    report_client_registry_recovery("connect registry insert", &id);
-                }
-                id
-            }) {
+            .map(
+                |(id, peer_ip, peer_port, conn, endpoint, release_guard, zero_rtt)| {
+                    let handle = ClientSessionHandle::spawn_session_task(
+                        id.clone(),
+                        peer_ip,
+                        peer_port,
+                        conn,
+                        endpoint,
+                        release_guard,
+                        Some(on_closed_tsfn),
+                        bp_timeout_ms,
+                        client_limits,
+                        zero_rtt,
+                        log_channel,
+                    );
+                    let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
+                    if insertion.poison_recovered {
+                        report_client_registry_recovery("connect registry insert", &id);
+                    }
+                    id
+                },
+            ) {
             std::result::Result::Ok(id) => ConnectResult::Ok(id),
             std::result::Result::Err(msg) => ConnectResult::Err(msg.to_string()),
         };
@@ -2436,6 +2537,7 @@ pub type RunConnectResult = (
     String,
     u32,
     wtransport::Connection,
+    Option<Arc<ClientEndpoint>>,
     Option<PoolReleaseGuard>,
     Option<crate::zero_rtt::ZeroRttHandleState>,
 );
@@ -2588,7 +2690,15 @@ async fn run_connect(
         let addr = conn.remote_address();
         let peer_ip = addr.ip().to_string();
         let peer_port = addr.port() as u32;
-        return Ok((id, peer_ip, peer_port, conn, Some(release_guard), None));
+        return Ok((
+            id,
+            peer_ip,
+            peer_port,
+            conn,
+            None,
+            Some(release_guard),
+            None,
+        ));
     }
 
     if enable_0rtt {
@@ -2639,7 +2749,15 @@ async fn run_connect(
     let peer_ip = addr.ip().to_string();
     let peer_port = addr.port() as u32;
 
-    Ok((id, peer_ip, peer_port, conn, None, None))
+    Ok((
+        id,
+        peer_ip,
+        peer_port,
+        conn,
+        Some(Arc::new(endpoint)),
+        None,
+        None,
+    ))
 }
 
 /// 0-RTT connect path. Differs from the plain path in exactly two ways bound
@@ -2754,6 +2872,7 @@ async fn run_connect_0rtt(
         peer_ip,
         peer_port,
         conn,
+        Some(Arc::new(endpoint)),
         None,
         Some(crate::zero_rtt::ZeroRttHandleState { has_0rtt, accepted }),
     ))
@@ -2899,7 +3018,7 @@ mod tests {
     const PAYLOAD: usize = 8;
 
     /// A detached handle plus the plumbing a datagram test needs. Handles built
-    /// here have `conn: None`, so `initiate_close` exercises exactly the local
+    /// here have no transport, so `initiate_close` exercises exactly the local
     /// close origin: sticky flag, lifecycle notify, close watch.
     struct DatagramTestHarness {
         handle: ClientSessionHandle,
@@ -2944,7 +3063,7 @@ mod tests {
                 client_metrics: Arc::clone(&metrics),
                 closed: Arc::clone(&closed),
                 datagram_lifecycle_notify: Arc::clone(&lifecycle_notify),
-                conn: None,
+                transport: Arc::default(),
                 zero_rtt: None,
             };
             Self {
@@ -3432,7 +3551,7 @@ mod tests {
             client_metrics: Arc::new(ClientMetrics::default()),
             closed: Arc::clone(&closed_flag),
             datagram_lifecycle_notify: Arc::new(Notify::new()),
-            conn: None,
+            transport: Arc::default(),
             zero_rtt: None,
         };
         let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
@@ -3483,7 +3602,7 @@ mod tests {
                 client_metrics: Arc::new(ClientMetrics::default()),
                 closed: Arc::new(AtomicBool::new(false)),
                 datagram_lifecycle_notify: Arc::new(Notify::new()),
-                conn: None,
+                transport: Arc::default(),
                 zero_rtt: None,
             },
         );
@@ -4322,6 +4441,103 @@ mod tests {
             h.queued_bytes(),
             PAYLOAD as u64,
             "the single lane takes exactly one item's bytes"
+        );
+    }
+
+    /// Binds a loopback client endpoint, connects it to a fresh server, and
+    /// returns the connection with the client's local port and the server side.
+    async fn loopback_client_connection() -> (
+        wtransport::Connection,
+        super::ClientEndpoint,
+        u16,
+        tokio::task::JoinHandle<(
+            wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>,
+            wtransport::Connection,
+        )>,
+    ) {
+        use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
+        let identity = Identity::self_signed(["localhost", "127.0.0.1"]).expect("identity");
+        let server = Endpoint::server(
+            ServerConfig::builder()
+                .with_bind_address(([127, 0, 0, 1], 0).into())
+                .with_identity(identity)
+                .build(),
+        )
+        .expect("server endpoint");
+        let server_port = server.local_addr().expect("server addr").port();
+        let accepted = tokio::spawn(async move {
+            let request = server.accept().await.await.expect("incoming");
+            let session = request.accept().await.expect("session");
+            (server, session)
+        });
+        let client = Endpoint::client(
+            ClientConfig::builder()
+                .with_bind_address(([127, 0, 0, 1], 0).into())
+                .with_no_cert_validation()
+                .build(),
+        )
+        .expect("client endpoint");
+        let client_port = client.local_addr().expect("client addr").port();
+        let conn = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            client.connect(format!("https://127.0.0.1:{server_port}")),
+        )
+        .await
+        .expect("connect in time")
+        .expect("connect");
+        (conn, client, client_port, accepted)
+    }
+
+    /// Whether the UDP port is free again, polled until `deadline`.
+    async fn udp_port_released(port: u16, deadline: std::time::Duration) -> bool {
+        let until = tokio::time::Instant::now() + deadline;
+        loop {
+            if std::net::UdpSocket::bind(("127.0.0.1", port)).is_ok() {
+                return true;
+            }
+            if tokio::time::Instant::now() >= until {
+                return false;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    }
+
+    /// The session close path, minus the napi handle: the connection is
+    /// recorded as closing, the session is closed, and every other holder lets
+    /// go. Nothing else touches the closing registry afterwards.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_recorded_close_lets_go_of_the_client_socket_without_a_later_close_or_flush() {
+        let (conn, endpoint, port, accepted) = loopback_client_connection().await;
+        let _server = accepted.await.expect("accept task");
+        super::note_closing_connection(&conn, Some(&Arc::new(endpoint)));
+        conn.close_session(0, "");
+        drop(conn);
+        assert!(
+            udp_port_released(port, std::time::Duration::from_secs(5)).await,
+            "the closing registry still holds the client socket on port {port}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_flush_returns_once_the_close_is_out_rather_than_at_the_age_limit() {
+        let (conn, endpoint, _port, accepted) = loopback_client_connection().await;
+        let _server = accepted.await.expect("accept task");
+        super::note_closing_connection(&conn, Some(&Arc::new(endpoint)));
+        conn.close_session(0, "");
+        let started = std::time::Instant::now();
+        let left = tokio::task::spawn_blocking(|| {
+            super::wait_until_drained(
+                super::prune_closing_connections,
+                super::CLOSE_IN_FLIGHT_LIMIT,
+            )
+        })
+        .await
+        .expect("flush");
+        assert_eq!(left, 0);
+        assert!(
+            started.elapsed() < super::CLOSE_IN_FLIGHT_LIMIT / 2,
+            "the flush waited {:?}, as if the close were never seen to go out",
+            started.elapsed()
         );
     }
 }

@@ -1122,6 +1122,19 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A closed native client session gives its UDP socket back when it ends. Each
+  `connect()` (and `new WebTransport()`) binds its own socket, and two holders
+  kept it: the closing-connection list behind the 250 ms exit flush only
+  dropped an entry on a later `close()` or flush, and never saw its close go
+  out (quinn does not count a sent CONNECTION_CLOSE, so the check it used was
+  always false), so 20 connect/close cycles left 20 sockets bound for the life
+  of the process, through GC and server close; and the session's handle and
+  request loops kept the connection until JavaScript garbage-collected the
+  session. The list now retires each entry once the connect's endpoint has no
+  open connection (or after 3.5 s), and the handle and loops let go of the
+  connection when the session ends. The exit flush also returns as soon as the
+  closes are out instead of always waiting its full 250 ms.
+
 - A wasm server keeps a connection it closed in QUIC's closing period (three
   PTOs) instead of forgetting it at once, so a packet the peer sent before it
   saw the close is answered with the close again, not a stateless reset. A
