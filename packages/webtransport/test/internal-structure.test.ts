@@ -68,6 +68,34 @@ describe("structural and modularity policy", () => {
 		expect(res.stderr).toContain("max 300");
 	});
 
+	it("exempts files under a *_tests/ directory that has a sibling coordinator", () => {
+		const big = Array.from({ length: 400 }, () => "// test line").join("\n");
+		const res = runStructure({
+			"crates/wasm/src/foo_tests.rs": "mod topic;\n",
+			"crates/wasm/src/foo_tests/topic.rs": big,
+		});
+		expect(res.status, res.stderr).toBe(0);
+	});
+
+	it("does not exempt a *_tests/ directory without a sibling coordinator", () => {
+		const big = Array.from({ length: 400 }, () => "// test line").join("\n");
+		const res = runStructure({ "crates/wasm/src/foo_tests/topic.rs": big });
+		expect(res.status).toBe(1);
+		expect(res.stderr).toContain("foo_tests/topic.rs");
+		expect(res.stderr).toContain("max 300");
+	});
+
+	it("does not exempt a directory whose name does not end in _tests", () => {
+		const big = Array.from({ length: 400 }, () => "// test line").join("\n");
+		const res = runStructure({
+			"crates/wasm/src/foo_testsuite.rs": "mod topic;\n",
+			"crates/wasm/src/foo_testsuite/topic.rs": big,
+		});
+		expect(res.status).toBe(1);
+		expect(res.stderr).toContain("foo_testsuite/topic.rs");
+		expect(res.stderr).toContain("max 300");
+	});
+
 	it("exempts *_tests.rs test-only Rust files from the production line cap", () => {
 		const bigTests = Array.from({ length: 2000 }, () => "// test line").join(
 			"\n",

@@ -1,0 +1,658 @@
+use super::*;
+
+/// A client non-200 CONNECT response emits exactly one Closed, marks the
+/// session closed, and a later 200 on the same connection must NOT
+/// resurrect it (no SessionEstablished).
+#[test]
+fn client_non_200_closes_once_and_blocks_resurrection() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let h = ConnectionHandle(0);
+    client.handle_to_id.insert(h, 3);
+    client.id_to_handle.insert(3, h);
+    // A 404 rejection followed (later) by a stray 200.
+    let sess = Session {
+        connect_self_opened: true,
+        connect_rx: h3::encode_status_response("404"),
+        ..Session::default()
+    };
+    client.sessions.insert(h, sess);
+
+    client.parse_client_connect(h);
+    let closes = client
+        .events
+        .iter()
+        .filter(|e| matches!(e, WtEvent::ConnectionClosed { conn: 3, .. }))
+        .count();
+    assert_eq!(closes, 1, "non-200 emits exactly one Closed");
+    assert!(client.sessions.get(&h).unwrap().connect_closed);
+    assert!(!client.sessions.get(&h).unwrap().established);
+
+    // A stray 200 arriving afterwards must be ignored (no resurrection).
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .connect_rx
+        .extend_from_slice(&h3::encode_status_response("200"));
+    client.parse_client_connect(h);
+    assert!(!client.sessions.get(&h).unwrap().established);
+    assert!(
+        !client
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::SessionEstablished { .. })),
+        "a late 200 must not establish a discarded session"
+    );
+}
+
+/// A client whose CONNECT is never answered (e.g. interim-only or silent
+/// server, where keep-alives defeat the idle timeout) fails at the connect
+/// deadline instead of hanging forever.
+#[test]
+fn client_connect_deadline_fails_unanswered_handshake() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let h = ConnectionHandle(0);
+    client.handle_to_id.insert(h, 4);
+    client.id_to_handle.insert(4, h);
+    let t0 = Instant::now();
+    let sess = Session {
+        connect_self_opened: true,
+        connect_deadline: Some(t0),
+        ..Session::default()
+    };
+    client.sessions.insert(h, sess);
+
+    // A tick past the deadline must fail the session.
+    client.handle_timeout(t0 + std::time::Duration::from_millis(1));
+    // The failed connection is reaped by the same call.
+    assert!(!client.sessions.contains_key(&h));
+    assert!(client
+        .events
+        .iter()
+        .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 4, .. })));
+}
+
+/// A malformed :status (non-numeric, e.g. "1") is a bad response, not an
+/// interim one: the session is closed rather than waited on.
+#[test]
+fn client_malformed_status_closes() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let h = ConnectionHandle(0);
+    client.handle_to_id.insert(h, 6);
+    client.id_to_handle.insert(6, h);
+    let sess = Session {
+        connect_self_opened: true,
+        connect_rx: h3::encode_status_response("1"), // not a valid 1xx
+        ..Session::default()
+    };
+    client.sessions.insert(h, sess);
+
+    client.parse_client_connect(h);
+    assert!(client.sessions.get(&h).unwrap().connect_closed);
+    assert!(!client.sessions.get(&h).unwrap().established);
+}
+
+/// An interim 1xx CONNECT response is not fatal: a following 200 still
+/// establishes.
+#[test]
+fn client_interim_1xx_then_200_establishes() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let h = ConnectionHandle(0);
+    client.handle_to_id.insert(h, 5);
+    client.id_to_handle.insert(5, h);
+    let mut sess = Session {
+        connect_self_opened: true,
+        connect_rx: h3::encode_status_response("103"),
+        ..Session::default()
+    };
+    sess.connect_rx
+        .extend_from_slice(&h3::encode_status_response("200"));
+    client.sessions.insert(h, sess);
+
+    client.parse_client_connect(h);
+    assert!(
+        client.sessions.get(&h).unwrap().established,
+        "1xx is interim; the following 200 must establish"
+    );
+    assert!(!client.sessions.get(&h).unwrap().connect_closed);
+}
+
+/// A pinned client connects when the server's cert matches the hash, and
+/// fails the handshake (Closed, never Connected) against a wrong hash.
+#[test]
+fn pinned_cert_client_accepts_matching_and_rejects_wrong_hash() {
+    use base64::Engine as _;
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
+
+    // Matching hash: session must establish.
+    let (mut server, hash) =
+        WtEndpoint::new_with_generated_cert(caddr, "localhost", 14, now_unix).unwrap();
+    let pinned = crate::verify::PinnedCertVerifier::parse_hashes(&hash).unwrap();
+    let mut client = WtEndpoint::new_client_pinned(saddr, pinned).unwrap();
+    client.connect("localhost");
+    let mut established = false;
+    for _ in 0..2000 {
+        let a = relay_step_addr(&mut client, &mut server, caddr);
+        let b = relay_step_addr(&mut server, &mut client, saddr);
+        while server.poll_event().is_some() {}
+        while let Some(ev) = client.poll_event() {
+            if let WtEvent::SessionEstablished { .. } = ev {
+                established = true;
+            }
+        }
+        if established {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server.handle_timeout(now);
+            client.handle_timeout(now);
+        }
+    }
+    assert!(established, "pinned client with matching hash must connect");
+
+    // Wrong hash: handshake must fail with a Closed event, never Connected.
+    let (mut server2, _hash2) =
+        WtEndpoint::new_with_generated_cert(caddr, "localhost", 14, now_unix).unwrap();
+    let wrong = base64::engine::general_purpose::STANDARD.encode([0u8; 32]);
+    let pinned = crate::verify::PinnedCertVerifier::parse_hashes(&wrong).unwrap();
+    let mut client2 = WtEndpoint::new_client_pinned(saddr, pinned).unwrap();
+    client2.connect("localhost");
+    let mut connected = false;
+    let mut closed = false;
+    for _ in 0..2000 {
+        let a = relay_step_addr(&mut client2, &mut server2, caddr);
+        let b = relay_step_addr(&mut server2, &mut client2, saddr);
+        while server2.poll_event().is_some() {}
+        while let Some(ev) = client2.poll_event() {
+            match ev {
+                WtEvent::Connected { .. } => connected = true,
+                WtEvent::ConnectionClosed { .. } => closed = true,
+                _ => {}
+            }
+        }
+        if closed {
+            break;
+        }
+        if !a && !b {
+            let now = Instant::now();
+            server2.handle_timeout(now);
+            client2.handle_timeout(now);
+        }
+    }
+    assert!(!connected, "wrong pin must never complete the handshake");
+    assert!(closed, "wrong pin must surface a Closed event");
+}
+
+#[test]
+fn connect_fails_closed_on_session_limit_and_id_space() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut client = WtEndpoint::new_with_limits(
+        false,
+        caddr,
+        saddr,
+        WasmLimits {
+            max_handshakes_in_flight: 2,
+            max_sessions: 1,
+            ..WasmLimits::default()
+        },
+    )
+    .unwrap();
+    assert!(client.connect("localhost") >= 0);
+    assert_eq!(client.connect("localhost"), -1);
+    assert!(client
+        .take_last_error()
+        .unwrap_or_default()
+        .contains("maxSessions"));
+
+    let mut client2 = WtEndpoint::new(false, caddr, saddr).unwrap();
+    client2.next_id = u32::MAX;
+    assert_eq!(client2.connect("localhost"), -1);
+    assert!(client2
+        .take_last_error()
+        .unwrap_or_default()
+        .contains("connection id space exhausted"));
+}
+
+#[test]
+fn open_wt_session_error_arms_without_quic() {
+    let (mut client, _h, _conn_id) = client_with_established_peer(2);
+    assert_eq!(client.open_wt_session(999), -1);
+    assert!(client
+        .take_last_error()
+        .unwrap()
+        .contains("E_SESSION_CLOSED"));
+
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    server.handle_to_id.insert(ConnectionHandle(0), 1);
+    server.id_to_handle.insert(1, ConnectionHandle(0));
+    server
+        .sessions
+        .insert(ConnectionHandle(0), Session::default());
+    assert_eq!(server.open_wt_session(1), -1);
+    assert!(server
+        .take_last_error()
+        .unwrap()
+        .contains("E_UNSUPPORTED_ARGUMENT"));
+
+    let (mut client, h, conn_id) = client_with_established_peer(2);
+    client.sessions.get_mut(&h).unwrap().established = false;
+    assert_eq!(client.open_wt_session(conn_id), -1);
+    assert!(client
+        .take_last_error()
+        .unwrap()
+        .contains("primary session not established"));
+
+    let (mut client, h, conn_id) = client_with_established_peer(2);
+    client.sessions.get_mut(&h).unwrap().peer_settings = None;
+    assert_eq!(client.open_wt_session(conn_id), -1);
+    assert!(client
+        .take_last_error()
+        .unwrap()
+        .contains("E_HANDSHAKE_TIMEOUT"));
+
+    let (mut client, _h, conn_id) = client_with_established_peer(1);
+    assert_eq!(client.open_wt_session(conn_id), -1);
+    assert!(client
+        .take_last_error()
+        .unwrap()
+        .contains("E_LIMIT_EXCEEDED"));
+}
+
+#[test]
+fn parse_pending_client_connect_non_200_and_200() {
+    use quinn_proto::{Dir, Side};
+    let (mut client, h, conn_id) = client_with_established_peer(2);
+    let pending_sid = StreamId::new(Side::Client, Dir::Bi, 4);
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .insert(
+            pending_sid,
+            PendingClientConnect {
+                rx: h3::encode_status_response("404"),
+                deadline: None,
+            },
+        );
+    client.parse_pending_client_connect(h, pending_sid);
+    assert!(!client
+        .sessions
+        .get(&h)
+        .unwrap()
+        .pending_client_connects
+        .contains_key(&pending_sid));
+    assert!(client.events.iter().any(|e| matches!(
+        e,
+        WtEvent::SessionClosed {
+            conn,
+            session_id,
+            ..
+        } if *conn == conn_id && *session_id == u64::from(pending_sid)
+    )));
+
+    let (mut client, h, conn_id) = client_with_established_peer(2);
+    let pending_sid = StreamId::new(Side::Client, Dir::Bi, 8);
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .insert(
+            pending_sid,
+            PendingClientConnect {
+                rx: h3::encode_status_response("200"),
+                deadline: None,
+            },
+        );
+    client.parse_pending_client_connect(h, pending_sid);
+    let s = client.sessions.get(&h).unwrap();
+    assert!(s.extra_sessions.contains(&pending_sid));
+    assert!(!s.pending_client_connects.contains_key(&pending_sid));
+    assert!(client.events.iter().any(|e| matches!(
+        e,
+        WtEvent::SessionEstablished {
+            conn,
+            session_id,
+            ..
+        } if *conn == conn_id && *session_id == u64::from(pending_sid)
+    )));
+}
+
+#[test]
+fn pending_client_connect_deadline_expires_in_handle_timeout() {
+    use quinn_proto::{Dir, Side};
+    let (mut client, h, conn_id) = client_with_established_peer(2);
+    let pending_sid = StreamId::new(Side::Client, Dir::Bi, 4);
+    let t0 = Instant::now();
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .insert(
+            pending_sid,
+            PendingClientConnect {
+                rx: Vec::new(),
+                deadline: Some(t0),
+            },
+        );
+    client.handle_timeout(t0 + std::time::Duration::from_millis(1));
+    assert!(!client
+        .sessions
+        .get(&h)
+        .unwrap()
+        .pending_client_connects
+        .contains_key(&pending_sid));
+    assert!(client.events.iter().any(|e| matches!(
+        e,
+        WtEvent::SessionClosed {
+            conn,
+            session_id,
+            ..
+        } if *conn == conn_id && *session_id == u64::from(pending_sid)
+    )));
+}
+
+#[test]
+fn parse_pending_client_connect_qpack_blocked_invalid_and_data_skip() {
+    use quinn_proto::{Dir, Side};
+    // Blocked RIC against empty decoder with capacity>0 and max_blocked=0 → protocol close.
+    let (mut client, h, _conn_id) = client_with_established_peer(2);
+    let pending_sid = StreamId::new(Side::Client, Dir::Bi, 4);
+    {
+        let s = client.sessions.get_mut(&h).unwrap();
+        s.qpack_decoder = h3::QpackDecoder::new(&h3::QpackLocalSettings {
+            max_table_capacity: 4096,
+            max_blocked_streams: 0,
+        });
+    }
+    let mut section = Vec::new();
+    h3::encode_field_section_prefix(1, 0, 4096, &mut section).unwrap();
+    let blocked = h3::frame_wrap(h3::frame::HEADERS, &section);
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .insert(
+            pending_sid,
+            PendingClientConnect {
+                rx: blocked,
+                deadline: None,
+            },
+        );
+    client.parse_pending_client_connect(h, pending_sid);
+    assert!(
+        client
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })),
+        "blocked QPACK with max_blocked=0 must fail closed"
+    );
+
+    // Invalid dynamic index → protocol close.
+    let (mut client, h, _conn_id) = client_with_established_peer(2);
+    let pending_sid = StreamId::new(Side::Client, Dir::Bi, 8);
+    let invalid = h3::frame_wrap(h3::frame::HEADERS, &[0x00, 0x00, 0x80]);
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .insert(
+            pending_sid,
+            PendingClientConnect {
+                rx: invalid,
+                deadline: None,
+            },
+        );
+    client.parse_pending_client_connect(h, pending_sid);
+    assert!(client
+        .events
+        .iter()
+        .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })));
+
+    // Non-HEADERS DATA drained, then 200 establishes.
+    let (mut client, h, conn_id) = client_with_established_peer(2);
+    let pending_sid = StreamId::new(Side::Client, Dir::Bi, 12);
+    let mut rx = h3::frame_wrap(h3::frame::DATA, b"xx");
+    rx.extend_from_slice(&h3::encode_status_response("200"));
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .insert(pending_sid, PendingClientConnect { rx, deadline: None });
+    client.parse_pending_client_connect(h, pending_sid);
+    assert!(client
+        .sessions
+        .get(&h)
+        .unwrap()
+        .extra_sessions
+        .contains(&pending_sid));
+    assert!(client.events.iter().any(|e| matches!(
+        e,
+        WtEvent::SessionEstablished { conn, session_id, .. }
+        if *conn == conn_id && *session_id == u64::from(pending_sid)
+    )));
+}
+
+#[test]
+fn parse_client_connect_blocked_fail_closed() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let h = ConnectionHandle(0);
+    client.handle_to_id.insert(h, 11);
+    client.id_to_handle.insert(11, h);
+    let mut section = Vec::new();
+    h3::encode_field_section_prefix(1, 0, 4096, &mut section).unwrap();
+    let sess = Session {
+        connect_self_opened: true,
+        connect_rx: h3::frame_wrap(h3::frame::HEADERS, &section),
+        qpack_decoder: h3::QpackDecoder::new(&h3::QpackLocalSettings {
+            max_table_capacity: 4096,
+            max_blocked_streams: 0,
+        }),
+        ..Session::default()
+    };
+    client.sessions.insert(h, sess);
+    client.parse_client_connect(h);
+    assert!(client
+        .events
+        .iter()
+        .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })));
+}
+
+#[test]
+fn pending_connect_peer_fin_before_200_emits_session_closed() {
+    let (mut server, mut client, cid) = establish_pair(2);
+    let secondary = client.open_wt_session(cid);
+    assert!(
+        secondary >= 0,
+        "open secondary: {:?}",
+        client.take_last_error()
+    );
+    let secondary = secondary as u64;
+
+    // Deliver the client's CONNECT bidi to the server, then FIN the server
+    // send half with no HEADERS so the client sees Finished while still pending.
+    let mut finished_peer = false;
+    for _ in 0..400 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while server.poll_event().is_some() {}
+        while client.poll_event().is_some() {}
+
+        if !finished_peer {
+            for (&h, sess) in server.sessions.iter() {
+                let primary = sess.connect_stream;
+                let targets: Vec<_> = sess
+                    .in_streams
+                    .iter()
+                    .filter(|(sid, st)| st.is_bidi && Some(**sid) != primary)
+                    .map(|(sid, _)| *sid)
+                    .collect();
+                if let Some(conn) = server.conns.get_mut(&h) {
+                    for sid in targets {
+                        let _ = conn.send_stream(sid).finish();
+                        finished_peer = true;
+                    }
+                }
+            }
+        }
+        if finished_peer {
+            break;
+        }
+    }
+    assert!(
+        finished_peer,
+        "server must observe and FIN the secondary CONNECT"
+    );
+
+    let mut closed = false;
+    for _ in 0..400 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = client.poll_event() {
+            if let WtEvent::SessionClosed { session_id, .. } = ev {
+                if session_id == secondary {
+                    closed = true;
+                }
+            }
+        }
+        while server.poll_event().is_some() {}
+        if closed {
+            break;
+        }
+        let now = Instant::now();
+        server.handle_timeout(now);
+        client.handle_timeout(now);
+    }
+    assert!(
+        closed,
+        "Finished pending CONNECT must emit SessionClosed (read_one 1656 path)"
+    );
+}
+
+#[test]
+fn parse_pending_failure_resets_live_quic_stream() {
+    let (_server, mut client, cid) = establish_pair(2);
+    let secondary = client.open_wt_session(cid);
+    assert!(secondary >= 0, "{:?}", client.take_last_error());
+    // Do not relay — keep the CONNECT pending and inject a final non-200.
+    let h = *client.id_to_handle.get(&cid).expect("client handle");
+    let pending_sid = *client
+        .sessions
+        .get(&h)
+        .unwrap()
+        .pending_client_connects
+        .keys()
+        .next()
+        .expect("secondary still pending");
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .get_mut(&pending_sid)
+        .unwrap()
+        .rx = h3::encode_status_response("404");
+    client.parse_pending_client_connect(h, pending_sid);
+    assert!(client.events.iter().any(|e| matches!(
+        e,
+        WtEvent::SessionClosed { session_id, .. } if *session_id == u64::from(pending_sid)
+    )));
+    assert!(!client
+        .sessions
+        .get(&h)
+        .unwrap()
+        .pending_client_connects
+        .contains_key(&pending_sid));
+}
+
+#[test]
+fn parse_pending_qpack_blocked_waits_when_max_blocked_nonzero() {
+    use quinn_proto::{Dir, Side};
+    let (mut client, h, _conn_id) = client_with_established_peer(2);
+    let pending_sid = StreamId::new(Side::Client, Dir::Bi, 4);
+    {
+        let s = client.sessions.get_mut(&h).unwrap();
+        s.qpack_decoder = h3::QpackDecoder::new(&h3::QpackLocalSettings {
+            max_table_capacity: 4096,
+            max_blocked_streams: 8,
+        });
+    }
+    let mut section = Vec::new();
+    h3::encode_field_section_prefix(1, 0, 4096, &mut section).unwrap();
+    let blocked = h3::frame_wrap(h3::frame::HEADERS, &section);
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .insert(
+            pending_sid,
+            PendingClientConnect {
+                rx: blocked,
+                deadline: None,
+            },
+        );
+    client.parse_pending_client_connect(h, pending_sid);
+    assert!(
+        client
+            .sessions
+            .get(&h)
+            .unwrap()
+            .pending_client_connects
+            .contains_key(&pending_sid),
+        "Blocked with max_blocked>0 must wait (not fail closed)"
+    );
+    assert!(
+        !client
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::ConnectionClosed { .. })),
+        "must not protocol-close when blocking is permitted"
+    );
+}
+
+#[test]
+fn open_wt_session_stream_capacity_unavailable_arm() {
+    let (_server, mut client, cid) = establish_pair(8);
+    // Exhaust client-initiated bidi stream credit, then open_wt_session must
+    // fail on streams().open(Dir::Bi) == None.
+    let mut opened = 0usize;
+    for _ in 0..10_000 {
+        let s = client.open_stream(cid, 0, true);
+        if s < 0 {
+            break;
+        }
+        opened += 1;
+    }
+    assert!(opened > 0, "should open at least one WT data stream");
+    let sid = client.open_wt_session(cid);
+    assert_eq!(sid, -1);
+    assert!(
+        client
+            .take_last_error()
+            .unwrap_or_default()
+            .contains("stream capacity unavailable"),
+        "expected stream capacity arm"
+    );
+}

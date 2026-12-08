@@ -36,13 +36,13 @@ These are **1.0 requirements**, not permanent product omissions. Treat
     carrying the application code and reason, instead of a QUIC
     `CONNECTION_CLOSE` that told a browser only that the connection vanished.
     The QUIC connection is left up for sibling sessions
-    (`endpoint_tests.rs::primary_session_close_conveys_code_and_reason_over_capsule`).
+    (`endpoint_tests/session_close.rs::primary_session_close_conveys_code_and_reason_over_capsule`).
     A capsule write is gated on the session being established, so nothing is
     written before the 2xx (§3.2).
   - `WT_DRAIN_SESSION` — received drains resolve `draining` without ending the
-    session (`endpoint_tests.rs::drain_capsule_notifies_the_peer_without_closing_the_session`).
+    session (`endpoint_tests/session_close.rs::drain_capsule_notifies_the_peer_without_closing_the_session`).
   - `WT_BUFFERED_STREAM_REJECTED` for streams that never associate with a
-    session (`endpoint_tests.rs::unassociated_wt_stream_is_rejected_with_buffered_stream_rejected`).
+    session (`endpoint_tests/stream_limits.rs::unassociated_wt_stream_is_rejected_with_buffered_stream_rejected`).
 - WebTransport application error codes are mapped onto the reserved QUIC range
   and back per draft §4.4 (`wt_error.rs`), for QUIC **stream** codes only — the
   close capsule carries the raw 32-bit code. Proven against real Chromium in

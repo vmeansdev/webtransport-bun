@@ -106,8 +106,22 @@ function isTestOnlySource(relPosix: string): boolean {
 	return (
 		name.endsWith("_tests.rs") ||
 		name.endsWith(".test.ts") ||
-		relPosix.includes("/tests/")
+		relPosix.includes("/tests/") ||
+		isInRustTestModuleDir(relPosix)
 	);
+}
+
+// foo_tests/topic.rs counts as test-only only when the coordinator foo_tests.rs
+// sits next to the directory, so a stray x_tests/ cannot exempt production code.
+function isInRustTestModuleDir(relPosix: string): boolean {
+	if (!relPosix.endsWith(".rs")) return false;
+	const parts = relPosix.split("/");
+	for (let i = 1; i < parts.length - 1; i++) {
+		if (!parts[i]?.endsWith("_tests")) continue;
+		const coordinator = `${parts.slice(0, i + 1).join("/")}.rs`;
+		if (existsSync(resolve(ROOT, coordinator))) return true;
+	}
+	return false;
 }
 
 function isWasmTsModule(relFromSrc: string): boolean {
