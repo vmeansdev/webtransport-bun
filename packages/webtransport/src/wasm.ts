@@ -28,15 +28,16 @@ export {
 	createWasmServer,
 	DEFAULT_WASM_LIMITS,
 	DEFAULT_WASM_RATE_LIMITS,
-	isWasmRuntime,
-	MemoryTicketStoreHost,
 	FileTicketStoreHost,
 	IndexedDBTicketStoreHost,
+	isWasmRuntime,
+	MemoryTicketStoreHost,
 	type NativeClientArgs,
 	normalizeWasmEndpointOptions,
 	selectBackend,
 	serveOverUdp,
 	type TicketStoreHost,
+	toWasmServerSession,
 	type WasmClientArgs,
 	type WasmConnectOptions,
 	type WasmEndpointOptions,
@@ -45,17 +46,30 @@ export {
 	type WasmNormalizedLimits,
 	type WasmNormalizedRateLimits,
 	type WasmRateLimitOptions,
+	WasmServerSession,
 	type WasmSession,
 	type WasmStream,
 	WasmTransportManager,
 	WasmWebTransport,
 	wasmClientPoolMetricsSnapshot,
-	toWasmServerSession,
-	WasmServerSession,
 } from "./backend.js";
+export type { WasmModule, WasmSessionEvents } from "./backend-wasm.js";
+export type {
+	WebTransportLike,
+	WtBidiStream,
+	WtCloseInfo,
+} from "./shared.js";
 export {
-	createServer,
+	createW3CMappedError,
+	normalizeW3CBrowserName,
+	validateW3CClientOptions,
+	type W3CClientOptionSurface,
+	type W3CCongestionControl,
+	type W3CDatagramsReadableType,
+} from "./w3c-client-options.js";
+export {
 	createIwaServer,
+	createServer,
 	loadWasmWebModule,
 	type WasmCreateServerOptions,
 	type WasmCreateServerTls,
@@ -67,20 +81,6 @@ export {
 	type WasmWebTransportOptions,
 	WasmWebTransportSendGroup,
 } from "./wasm-webtransport.js";
-export {
-	createW3CMappedError,
-	normalizeW3CBrowserName,
-	validateW3CClientOptions,
-	type W3CClientOptionSurface,
-	type W3CCongestionControl,
-	type W3CDatagramsReadableType,
-} from "./w3c-client-options.js";
-export type { WasmModule, WasmSessionEvents } from "./backend-wasm.js";
-export type {
-	WebTransportLike,
-	WtBidiStream,
-	WtCloseInfo,
-} from "./shared.js";
 
 import type { WasmModule } from "./backend-wasm.js";
 

@@ -41,12 +41,6 @@ export const FILE_LINE_RATCHETS: Record<string, number> = {
 	"packages/webtransport/src/backend.ts": 2866,
 	"packages/webtransport/src/backend-wasm.ts": 1291,
 	"packages/webtransport/src/wasm-webtransport.ts": 917,
-	"packages/webtransport/src/streams.ts": 704,
-	"packages/webtransport/src/read-group.ts": 648,
-	"packages/webtransport/src/wasm-create-server.ts": 453,
-	"packages/webtransport/src/sink-ring-writer.ts": 419,
-	"packages/webtransport/src/datagram-mirror.ts": 335,
-	"packages/webtransport/src/ticket-store-hosts.ts": 333,
 };
 
 const SOURCE_ROOTS = [
@@ -132,7 +126,12 @@ function isTestOnlySource(relPosix: string): boolean {
 
 function isWasmTsModule(relFromSrc: string): boolean {
 	const name = basename(relFromSrc);
-	return WASM_TS_EXACT.has(name) || name.startsWith("wasm-");
+	return (
+		WASM_TS_EXACT.has(name) ||
+		relFromSrc.startsWith("wasm/") ||
+		relFromSrc.startsWith("backend/") ||
+		name.startsWith("wasm-")
+	);
 }
 
 function isNativeTsModule(relFromSrc: string): boolean {
