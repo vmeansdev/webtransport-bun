@@ -245,4 +245,32 @@ describe("structural and modularity policy", () => {
 		expect(res.status).toBe(1);
 		expect(res.stderr).toContain("WASM sans-IO crate references");
 	});
+
+	const lines301 = Array.from({ length: 301 }, () => "// line").join("\n");
+	const cappedRoots: [string, string, string][] = [
+		["scripts", "scripts/x.ts", "scripts/x.test.ts"],
+		[
+			"crates/reference/src",
+			"crates/reference/src/foo.rs",
+			"crates/reference/src/foo_tests.rs",
+		],
+		[
+			"crates/adversary/src",
+			"crates/adversary/src/foo.rs",
+			"crates/adversary/src/foo_tests.rs",
+		],
+	];
+	for (const [root, production, testOnly] of cappedRoots) {
+		it(`holds production files under ${root} to the 300-line cap`, () => {
+			const res = runStructure({ [production]: lines301 });
+			expect(res.status).toBe(1);
+			expect(res.stderr).toContain(production);
+			expect(res.stderr).toContain("max 300");
+		});
+
+		it(`exempts test-only files under ${root} from the cap`, () => {
+			const res = runStructure({ [testOnly]: lines301 });
+			expect(res.status, res.stderr).toBe(0);
+		});
+	}
 });
