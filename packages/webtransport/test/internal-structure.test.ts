@@ -59,12 +59,12 @@ describe("structural and modularity policy", () => {
 	});
 
 	it("rejects a ratcheted legacy file that grows past its pinned ceiling", () => {
-		const grown = Array.from({ length: 5700 }, () => "// line").join("\n");
+		const grown = Array.from({ length: 2900 }, () => "// line").join("\n");
 		const res = runStructure({
-			"packages/webtransport/src/index.ts": grown,
+			"packages/webtransport/src/backend.ts": grown,
 		});
 		expect(res.status).toBe(1);
-		expect(res.stderr).toContain("packages/webtransport/src/index.ts");
+		expect(res.stderr).toContain("packages/webtransport/src/backend.ts");
 		expect(res.stderr).toContain("ratcheted ceiling");
 	});
 

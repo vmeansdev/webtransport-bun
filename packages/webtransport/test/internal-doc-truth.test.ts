@@ -1127,7 +1127,14 @@ describe("operational alert examples", () => {
 		}
 		expect(metrics.includes("serverId")).toBe(false);
 		const jsdoc = readFileSync(
-			join(PROJECT_ROOT, "packages", "webtransport", "src", "index.ts"),
+			join(
+				PROJECT_ROOT,
+				"packages",
+				"webtransport",
+				"src",
+				"native",
+				"prometheus.ts",
+			),
 			"utf8",
 		);
 		expect(jsdoc).toContain(
