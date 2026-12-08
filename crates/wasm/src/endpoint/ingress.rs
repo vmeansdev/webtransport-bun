@@ -1,0 +1,180 @@
+//! UDP datagram ingress, connection admission, and capacity-waiter queueing.
+
+use super::*;
+
+impl WtEndpoint {
+    pub fn release_host_token(&mut self, token: u32) -> bool {
+        let Some((_conn, _stream)) = self.governor.release_host_token_with_context(token) else {
+            return false;
+        };
+        self.resume_waiting_after_capacity_change();
+        self.reap_locally_closed(self.last_now);
+        true
+    }
+
+    pub(super) fn enqueue_capacity_waiter(&mut self, h: ConnectionHandle) {
+        if let Some(&conn) = self.handle_to_id.get(&h) {
+            self.capacity_waiters.enqueue(conn);
+        }
+    }
+
+    pub(super) fn resume_waiting_after_capacity_change(&mut self) {
+        if self.capacity_waiters.len() == 0 {
+            return;
+        }
+        let now = Instant::now();
+        for _ in 0..MAX_WAITERS_WOKEN_PER_CAPACITY_CHANGE {
+            let Some(conn) = self.capacity_waiters.pop_front() else {
+                break;
+            };
+            let Some(&handle) = self.id_to_handle.get(&conn) else {
+                continue;
+            };
+            self.drain_datagrams(handle, now);
+            self.read_streams(handle, now);
+            if self.events.len() >= MAX_PENDING_EVENTS {
+                break;
+            }
+        }
+    }
+
+    pub(super) fn has_event_slot_capacity(&self, slots: usize) -> bool {
+        self.events.len().saturating_add(slots) <= MAX_PENDING_EVENTS
+    }
+
+    pub(super) fn required_event_slots_for_read(&self, h: ConnectionHandle, id: StreamId) -> usize {
+        if self
+            .sessions
+            .get(&h)
+            .and_then(|s| s.self_bidi.get(&id))
+            .is_some()
+        {
+            return 1;
+        }
+        let Some(session) = self.sessions.get(&h) else {
+            return 0;
+        };
+        let Some(stream) = session.in_streams.get(&id) else {
+            return 0;
+        };
+        required_slots_for_in_stream(stream.kind, stream.is_bidi, stream.handle.is_some())
+    }
+
+    pub fn recv(&mut self, now: Instant, source: SocketAddr, data: &[u8]) {
+        self.note_now(now);
+        self.recv_datagram(now, source, data);
+        self.reap_locally_closed(now);
+    }
+
+    pub(super) fn recv_datagram(&mut self, now: Instant, source: SocketAddr, data: &[u8]) {
+        self.stateless_resp.clear();
+        let buf = BytesMut::from(data);
+        // Drive only the connection this packet belongs to — quinn names it —
+        // rather than every connection on a multi-client endpoint.
+        let mut affected: Option<ConnectionHandle> = None;
+        if let Some(ev) = self
+            .inner
+            .handle(now, source, None, None, buf, &mut self.stateless_resp)
+        {
+            match ev {
+                DatagramEvent::NewConnection(incoming) => {
+                    let mut accept_buf = Vec::new();
+                    let source_for_admit = self.is_server.then_some(source);
+                    let (handshake, session) =
+                        match self.admit_new_connection(now, source_for_admit) {
+                            Ok(pair) => pair,
+                            Err(err) => {
+                                self.set_last_error(err);
+                                let transmit = self.inner.refuse(incoming, &mut accept_buf);
+                                self.endpoint_tx.push((accept_buf, transmit.destination));
+                                return;
+                            }
+                        };
+                    match self.inner.accept(incoming, now, &mut accept_buf, None) {
+                        Ok((handle, conn)) => {
+                            let id = match self.register(handle) {
+                                Ok(id) => id,
+                                Err(err) => {
+                                    self.set_last_error(err);
+                                    return;
+                                }
+                            };
+                            self.conns.insert(handle, conn);
+                            let enc_cap = usize::try_from(self.qpack_settings.max_table_capacity)
+                                .unwrap_or(0);
+                            let mut wt_session = Session {
+                                qpack_decoder: h3::QpackDecoder::new(&self.qpack_settings),
+                                qpack_encoder: h3::QpackEncoder::awaiting_peer(enc_cap),
+                                ..Session::default()
+                            };
+                            // Bound QUIC-accept → first WT CONNECT: keep-alives
+                            // defeat idle timeout, so without this deadline a
+                            // CONNECT-less peer can pin handshake/session
+                            // reservations until maxHandshakesInFlight exhausts.
+                            wt_session.connect_deadline = Some(
+                                now + std::time::Duration::from_millis(self.handshake_timeout_ms),
+                            );
+                            self.sessions.insert(handle, wt_session);
+                            if self.is_server {
+                                if let Err(err) =
+                                    self.rate_limiter.attach_connection(id, source, now)
+                                {
+                                    self.set_last_error(err.clone());
+                                    self.close_conn_with_detail(id, 0, b"rate limited", err, now);
+                                    return;
+                                }
+                            }
+                            self.handshake_reservations.insert(handle, handshake);
+                            self.session_reservations.insert(handle, session);
+                            affected = Some(handle);
+                        }
+                        Err(err) => {
+                            // Deliver the rejection (CONNECTION_CLOSE / retry) so
+                            // the client fails fast instead of timing out.
+                            push_transmit_if_ready(
+                                &mut self.endpoint_tx,
+                                accept_buf,
+                                err.response.map(|t| t.destination),
+                            );
+                        }
+                    }
+                }
+                DatagramEvent::ConnectionEvent(handle, ce) => {
+                    if let Some(conn) = self.conns.get_mut(&handle) {
+                        conn.handle_event(ce);
+                        affected = Some(handle);
+                    }
+                }
+                DatagramEvent::Response(t) => {
+                    push_transmit_if_ready(
+                        &mut self.endpoint_tx,
+                        self.stateless_resp.clone(),
+                        Some(t.destination),
+                    );
+                }
+            }
+        }
+        // Everything quinn did not attribute to a connection (stateless
+        // reset, version negotiation, refused Initial, unknown CID, dropped
+        // packet) is fully handled above: any response is already queued in
+        // `endpoint_tx`, and no other connection's state changed. Driving the
+        // rest would make each junk datagram cost O(live connections).
+        if let Some(h) = affected {
+            self.drive(h, now);
+        }
+    }
+
+    pub(super) fn admit_new_connection(
+        &mut self,
+        now: Instant,
+        source: Option<SocketAddr>,
+    ) -> Result<(Reservation, Reservation), String> {
+        if let Some(source) = source {
+            self.rate_limiter
+                .check(now, source, RateLimitDimension::Handshake)?;
+        }
+        let handshake = self.governor.reserve_handshake()?;
+        let session = self.governor.reserve_session(0)?;
+        Ok((handshake, session))
+    }
+}

@@ -1,0 +1,148 @@
+//! WebTransport peer-stream session resolution, admission, and handle allocation.
+
+use super::*;
+
+pub(super) enum InStreamRoute {
+    Control,
+    QpackEncoder,
+    QpackDecoder,
+    ServerConnect {
+        id: StreamId,
+    },
+    Ignore,
+    WtData {
+        handle: u32,
+        payload: Vec<u8>,
+        opened: Option<(u32, u64, u32, bool)>,
+    },
+    RejectWt {
+        error: Cow<'static, str>,
+        bidi: bool,
+        code: u32,
+    },
+    FlowViolation {
+        session: StreamId,
+        bidi: bool,
+    },
+    None,
+}
+
+impl WtEndpoint {
+    pub(super) fn route_wt_in_stream(
+        &mut self,
+        h: ConnectionHandle,
+        id: StreamId,
+        known_session_ids: &HashSet<u64>,
+        multi_session_peer: bool,
+        finished: bool,
+        now: Instant,
+    ) -> InStreamRoute {
+        let Some(s) = self.sessions.get_mut(&h) else {
+            return InStreamRoute::None;
+        };
+        let Some(st) = s.in_streams.get_mut(&id) else {
+            return InStreamRoute::None;
+        };
+        if !st.sid_read {
+            if let Some((sid, n)) = crate::varint::decode(&st.buf) {
+                if !known_session_ids.contains(&sid) {
+                    st.buf.clear();
+                    return InStreamRoute::RejectWt {
+                        error: "E_SESSION_CLOSED: unknown WebTransport session id".into(),
+                        bidi: st.is_bidi,
+                        code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                    };
+                }
+                st.sid_read = true;
+                st.wt_session_id = Some(sid);
+                st.buf.drain(..n);
+                let record = s.recv_flow.iter_mut().find(|(k, _)| u64::from(**k) == sid);
+                if let Some((&session, rec)) = record {
+                    let within = rec.flow.note_peer_opened(st.is_bidi);
+                    if !within && (multi_session_peer || rec.peer_sent_capsule) {
+                        st.buf.clear();
+                        return InStreamRoute::FlowViolation {
+                            session,
+                            bidi: st.is_bidi,
+                        };
+                    }
+                }
+            } else if !finished {
+                return InStreamRoute::None;
+            }
+        }
+        if !st.sid_read {
+            return InStreamRoute::None;
+        }
+        let mut opened: Option<(u32, u64, u32, bool)> = None;
+        if st.handle.is_none() {
+            let handle = self.next_stream;
+            let session_id = st.wt_session_id.unwrap_or(0);
+            let Some(next_stream) = self.next_stream.checked_add(1) else {
+                release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
+                st.buf.clear();
+                return InStreamRoute::RejectWt {
+                    error: "E_LIMIT_EXCEEDED: stream handle space exhausted".into(),
+                    bidi: st.is_bidi,
+                    code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                };
+            };
+            let Some(&conn_id) = self.handle_to_id.get(&h) else {
+                return InStreamRoute::None;
+            };
+            let stream_kind = if st.is_bidi {
+                StreamKind::Bidi
+            } else {
+                StreamKind::Uni
+            };
+            if self.is_server {
+                if let Err(err) =
+                    self.rate_limiter
+                        .check_connection(now, conn_id, RateLimitDimension::StreamOpen)
+                {
+                    release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
+                    st.buf.clear();
+                    return InStreamRoute::RejectWt {
+                        error: err.into(),
+                        bidi: st.is_bidi,
+                        code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                    };
+                }
+            }
+            let reservation = match self.governor.reserve_stream(conn_id, handle, stream_kind) {
+                Ok(reservation) => reservation,
+                Err(err) => {
+                    release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
+                    st.buf.clear();
+                    return InStreamRoute::RejectWt {
+                        error: err,
+                        bidi: st.is_bidi,
+                        code: crate::wt_error::WT_BUFFERED_STREAM_REJECTED,
+                    };
+                }
+            };
+            self.next_stream = next_stream;
+            st.handle = Some(handle);
+            self.stream_index.insert(handle, (h, id));
+            self.rev_index.insert((h, id), handle);
+            self.stream_sessions.insert(handle, session_id);
+            self.stream_reservations.insert(handle, reservation);
+            let counted = s.recv_flow.keys().any(|k| u64::from(*k) == session_id);
+            let halves = if st.is_bidi { 0 } else { HALF_SEND };
+            self.half_done
+                .insert(handle, halves | if counted { STREAM_COUNTED } else { 0 });
+            opened = Some((conn_id, session_id, handle, st.is_bidi));
+        }
+        match st.handle {
+            Some(handle) => {
+                let payload = std::mem::take(&mut st.buf);
+                InStreamRoute::WtData {
+                    handle,
+                    payload,
+                    opened,
+                }
+            }
+            None => InStreamRoute::None,
+        }
+    }
+}

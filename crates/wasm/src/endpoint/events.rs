@@ -1,0 +1,265 @@
+//! Outbound transmit polling, timers/timeouts, and JS event queue encoding.
+
+use super::*;
+
+impl WtEndpoint {
+    pub(super) fn try_push_event(&mut self, ev: WtEvent) -> Result<(), Cow<'static, str>> {
+        if self.events.len() >= MAX_PENDING_EVENTS {
+            return Err("E_QUEUE_FULL: event queue item cap reached".into());
+        }
+        let reservation = match &ev {
+            WtEvent::Datagram { conn, data, .. } => self
+                .governor
+                .reserve_event_bytes(*conn, None, Self::datagram_event_charge(data))
+                .map(Some),
+            WtEvent::StreamData {
+                conn,
+                stream,
+                fin,
+                data,
+            } => self
+                .governor
+                .reserve_event_bytes(*conn, Some(*stream), Self::stream_event_charge(data, *fin))
+                .map(Some),
+            _ => Ok(None),
+        };
+        match reservation {
+            Ok(host_reservation) => {
+                self.events.push_back(ev);
+                self.event_reservations.push_back(host_reservation);
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    pub(super) fn push_event(&mut self, ev: WtEvent) {
+        if let Err(err) = self.try_push_event(ev) {
+            self.set_last_error(err);
+        }
+    }
+
+    pub fn poll_transmits(&mut self, now: Instant, out: &mut Vec<(Vec<u8>, SocketAddr)>) {
+        self.note_now(now);
+        // While NST flush is pending, drive connections so crypto tickets are
+        // emitted even when the UDP loop is quiet after SessionEstablished.
+        if self.enable_0rtt && !self.nst_flush_remaining.is_empty() {
+            let flush_handles: Vec<ConnectionHandle> =
+                self.nst_flush_remaining.keys().copied().collect();
+            for h in flush_handles {
+                if !self.conns.contains_key(&h) {
+                    self.nst_flush_remaining.remove(&h);
+                    continue;
+                }
+                self.drive(h, now);
+                if let Some(left) = self.nst_flush_remaining.get_mut(&h) {
+                    *left = left.saturating_sub(1);
+                    if *left == 0 {
+                        self.nst_flush_remaining.remove(&h);
+                    }
+                }
+            }
+        }
+        // Reap before collecting `endpoint_tx`: the reaper flushes each closed
+        // connection's CONNECTION_CLOSE into it.
+        self.reap_locally_closed(now);
+        out.append(&mut self.endpoint_tx);
+        let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
+        for h in handles {
+            // A stream finished or stopped by a public call returned its credit
+            // since the last `drive`; send the grant with this flight.
+            self.emit_flow_grants(h);
+            if let Some(conn) = self.conns.get_mut(&h) {
+                drain_conn_transmits(conn, now, out);
+            }
+        }
+    }
+
+    /// Milliseconds until the soonest connection timer, or -1 if none.
+    pub fn next_timeout_ms(&mut self) -> f64 {
+        let now = Instant::now();
+        let mut soonest: Option<Instant> = None;
+        for conn in self.conns.values_mut() {
+            if let Some(t) = conn.poll_timeout() {
+                soonest = sooner_deadline(soonest, t);
+            }
+        }
+        // Pending CONNECT / post-accept handshake deadlines (unestablished).
+        for s in self.sessions.values() {
+            if should_track_connect_deadline(s.established, s.connect_closed)
+                || session_less_after_handshake(s.established, s.active_wt_count())
+            {
+                if let Some(t) = s.connect_deadline {
+                    soonest = sooner_deadline(soonest, t);
+                }
+            }
+            for pending in s.pending_client_connects.values() {
+                if let Some(t) = pending.deadline {
+                    soonest = sooner_deadline(soonest, t);
+                }
+            }
+        }
+        next_timeout_value(now, soonest)
+    }
+
+    pub fn handle_timeout(&mut self, now: Instant) {
+        self.note_now(now);
+        let handles: Vec<ConnectionHandle> = self.conns.keys().copied().collect();
+        for h in &handles {
+            if let Some(c) = self.conns.get_mut(h) {
+                if c.poll_timeout().is_some_and(|t| t <= now) {
+                    c.handle_timeout(now);
+                }
+            }
+        }
+        // Fail any session whose post-accept / client CONNECT deadline passed
+        // unanswered (releases handshake+session reservations).
+        let expired: Vec<ConnectionHandle> = self
+            .sessions
+            .iter()
+            .filter(|(_, s)| {
+                connect_deadline_expired(s.established, s.connect_closed, s.connect_deadline, now)
+            })
+            .map(|(h, _)| *h)
+            .collect();
+        for h in expired {
+            self.set_last_error("E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out");
+            self.fail_session_before_establish(
+                h,
+                "E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out".into(),
+            );
+        }
+        // A connection whose last session ended a grace period ago has no
+        // reason left to exist. Close it quietly (code 0, no error): going idle
+        // is not a failure, unlike the handshake deadline above.
+        let idle: Vec<ConnectionHandle> = self
+            .sessions
+            .iter()
+            .filter(|(h, s)| {
+                !self.locally_closed.contains(h)
+                    && idle_deadline_expired(
+                        s.established,
+                        s.active_wt_count(),
+                        s.connect_deadline,
+                        now,
+                    )
+            })
+            .map(|(h, _)| *h)
+            .collect();
+        for h in idle {
+            self.close_conn_local(h, 0, b"no active WebTransport session", String::new());
+        }
+        // Fail secondary client CONNECTs whose deadlines elapsed (session-only).
+        let mut expired_pending: Vec<(ConnectionHandle, u32, u64)> = Vec::new();
+        for (&h, s) in &self.sessions {
+            let Some(&conn_id) = self.handle_to_id.get(&h) else {
+                continue;
+            };
+            for (sid, pending) in &s.pending_client_connects {
+                if pending.deadline.is_some_and(|d| d <= now) {
+                    expired_pending.push((h, conn_id, u64::from(*sid)));
+                }
+            }
+        }
+        for (h, conn_id, session_id) in expired_pending {
+            self.set_last_error("E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out");
+            let Some(sid) = self
+                .sessions
+                .get(&h)
+                .and_then(|s| s.resolve_closable_session(session_id))
+            else {
+                continue;
+            };
+            if let Some(conn) = self.conns.get_mut(&h) {
+                let _ = conn.send_stream(sid).reset(VarInt::from_u32(0));
+                let _ = conn.recv_stream(sid).stop(VarInt::from_u32(0));
+            }
+            if let Some(s) = self.sessions.get_mut(&h) {
+                s.pending_client_connects.remove(&sid);
+                s.extra_sessions.remove(&sid);
+            }
+            self.push_session_closed(
+                conn_id,
+                session_id,
+                0,
+                String::new(),
+                "E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out".into(),
+            );
+        }
+        self.drive_all(now);
+        self.reap_locally_closed(now);
+    }
+
+    pub fn poll_event(&mut self) -> Option<WtEvent> {
+        let event = self.events.pop_front()?;
+        let reservation = self.event_reservations.pop_front().flatten();
+        drop(reservation);
+        self.resume_waiting_after_capacity_change();
+        self.reap_locally_closed(self.last_now);
+        Some(event)
+    }
+
+    pub fn poll_event_encoded(&mut self) -> Option<Vec<u8>> {
+        loop {
+            let event = self.events.pop_front()?;
+            let token = match self.event_reservations.pop_front().flatten() {
+                Some(reservation) => match self.governor.transfer_to_host(reservation) {
+                    Ok(token) => Some(token),
+                    Err(error) => {
+                        // The payload can no longer reach the host (host-token
+                        // space exhausted), so silently dropping it would
+                        // desync the stream/datagram flow. Fail closed: tear
+                        // down the affected connection so the loss surfaces as
+                        // a Closed event instead of quiet data corruption.
+                        self.set_last_error(error.clone());
+                        let conn = event.conn();
+                        if self.id_to_handle.contains_key(&conn) {
+                            self.close_conn_with_detail(
+                                conn,
+                                H3_INTERNAL_ERROR,
+                                b"host reservation token space exhausted",
+                                error,
+                                Instant::now(),
+                            );
+                        } else {
+                            // Connection state is already gone; still surface
+                            // the dropped payload rather than staying silent.
+                            self.push_event(WtEvent::ConnectionClosed {
+                                conn,
+                                code: H3_INTERNAL_ERROR,
+                                detail: error,
+                            });
+                        }
+                        self.resume_waiting_after_capacity_change();
+                        self.reap_locally_closed(self.last_now);
+                        continue;
+                    }
+                },
+                None => None,
+            };
+            self.resume_waiting_after_capacity_change();
+            self.reap_locally_closed(self.last_now);
+            return Some(event.encode_with_host_token(token));
+        }
+    }
+}
+
+pub(super) fn drain_conn_transmits(
+    conn: &mut Connection,
+    now: Instant,
+    out: &mut Vec<(Vec<u8>, SocketAddr)>,
+) {
+    let mtu = conn.current_mtu() as usize;
+    // One scratch buffer for the whole drain. quinn-proto writes each packet
+    // from offset 0, so it must be empty at every poll_transmit call.
+    let mut scratch = Vec::with_capacity(mtu);
+    loop {
+        scratch.clear();
+        match conn.poll_transmit(now, 1, &mut scratch) {
+            // Sized to the packet rather than the MTU: most transmits (ACKs,
+            // probes) are a fraction of it.
+            Some(t) => out.push((scratch.as_slice().to_vec(), t.destination)),
+            None => break,
+        }
+    }
+}
