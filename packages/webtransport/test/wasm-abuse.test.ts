@@ -215,6 +215,7 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 		const serverEstablished: number[] = [];
 		const serverOpened: Array<{ conn: number; stream: number }> = [];
 		const clientConns: number[] = [];
+		const clientEstablished = { a: false, b: false };
 		const server = WasmEndpoint.create(
 			wasm,
 			relay.endpoint(serverAddr),
@@ -235,7 +236,10 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			"127.0.0.1:5544",
 			"127.0.0.1:4433",
 			options,
-			{ onConnected: (conn) => (clientConns[0] = conn) },
+			{
+				onConnected: (conn) => (clientConns[0] = conn),
+				onEstablished: () => (clientEstablished.a = true),
+			},
 		);
 		const clientB = WasmEndpoint.create(
 			wasm,
@@ -244,7 +248,10 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			"127.0.0.2:5544",
 			"127.0.0.1:4433",
 			options,
-			{ onConnected: (conn) => (clientConns[1] = conn) },
+			{
+				onConnected: (conn) => (clientConns[1] = conn),
+				onEstablished: () => (clientEstablished.b = true),
+			},
 		);
 
 		try {
@@ -252,9 +259,15 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			const connB = clientB.connect("localhost");
 			expect(connA).toBeGreaterThan(0);
 			expect(connB).toBeGreaterThan(0);
+			// The server establishes when it sends its 200, the client only once
+			// it reads it, and a client opens nothing before that (-1).
 			await waitFor(
-				() => serverEstablished.length,
-				(established) => established === 2,
+				() => ({
+					server: serverEstablished.length,
+					a: clientEstablished.a,
+					b: clientEstablished.b,
+				}),
+				(state) => state.server === 2 && state.a && state.b,
 				3_000,
 				5,
 				"both peers establish",
@@ -325,6 +338,7 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 		const serverEstablished: number[] = [];
 		const serverDatagrams: Array<{ conn: number; payload: Uint8Array }> = [];
 		const clientClosed = { a: false, b: false };
+		const clientEstablished = { a: false, b: false };
 		const server = WasmEndpoint.create(
 			wasm,
 			relay.endpoint(serverAddr),
@@ -345,7 +359,10 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			"127.0.0.1:5544",
 			"127.0.0.1:4433",
 			options,
-			{ onClosed: () => (clientClosed.a = true) },
+			{
+				onClosed: () => (clientClosed.a = true),
+				onEstablished: () => (clientEstablished.a = true),
+			},
 		);
 		const clientB = WasmEndpoint.create(
 			wasm,
@@ -354,7 +371,10 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			"127.0.0.2:5544",
 			"127.0.0.1:4433",
 			options,
-			{ onClosed: () => (clientClosed.b = true) },
+			{
+				onClosed: () => (clientClosed.b = true),
+				onEstablished: () => (clientEstablished.b = true),
+			},
 		);
 
 		try {
@@ -363,8 +383,12 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			expect(connA).toBeGreaterThan(0);
 			expect(connB).toBeGreaterThan(0);
 			await waitFor(
-				() => serverEstablished.length,
-				(established) => established === 2,
+				() => ({
+					server: serverEstablished.length,
+					a: clientEstablished.a,
+					b: clientEstablished.b,
+				}),
+				(state) => state.server === 2 && state.a && state.b,
 				3_000,
 				5,
 				"both peers establish for datagram abuse",
