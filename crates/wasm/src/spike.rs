@@ -5,7 +5,7 @@
 //! Kept as a regression test of the QUIC core; the crypto helpers are reused by
 //! the real endpoint state machine.
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(any(feature = "dev-insecure", all(test, not(target_arch = "wasm32"))))]
 use std::sync::Arc;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
