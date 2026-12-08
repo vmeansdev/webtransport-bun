@@ -166,6 +166,3 @@ pub(super) async fn read_deferred_direct_batch(
     }
     Ok(Some(Some(batch)))
 }
-
-// ---------------------------------------------------------------------------
-// Native stream sink surface (RFC_STREAM_SINK phase 3)

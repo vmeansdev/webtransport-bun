@@ -124,13 +124,6 @@ impl ClientDatagramReadState {
     }
 }
 
-/// Connections of client sessions this process closed, kept until their
-/// CONNECTION_CLOSE has been sent. The close goes out on the client runtime's
-/// thread, so a process that exits straight after `close()` would kill it with
-/// the close still queued and leave the session open on the server until its
-/// idle timeout. [`flush_client_closes`] lets the JavaScript layer wait for it.
-/// Entries are recorded synchronously inside `close()`, so a flush that runs
-/// right after it always sees them.
 // Signals that the receive forwarder's body has finished.
 pub(super) struct ForwarderDoneGuard(Option<oneshot::Sender<()>>);
 

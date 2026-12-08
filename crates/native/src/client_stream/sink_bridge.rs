@@ -240,6 +240,3 @@ pub(super) fn sink_stats_common(
         exited: sink.exited.fired(),
     })
 }
-
-// ---------------------------------------------------------------------------
-// Bidi stream handle

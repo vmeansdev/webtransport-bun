@@ -150,27 +150,6 @@ export function connectWithNative(
 	});
 }
 
-/**
- * Connect to a WebTransport server (Node API).
- *
- * @param url - WebTransport URL (e.g. `https://host:port/path`).
- * @param opts - Optional TLS, limits, and logging. Limits default per {@link DEFAULT_LIMITS}.
- *   Use `tls.insecureSkipVerify: true` only for dev; emits a warning.
- * @returns Promise that resolves to ClientSession when handshake completes.
- * @throws WebTransportError with code `E_HANDSHAKE_TIMEOUT` if handshake exceeds `limits.handshakeTimeoutMs` (default 10s).
- * @throws WebTransportError with code `E_TLS` on TLS failure.
- *
- * @example
- * ```ts
- * const session = await connect("https://127.0.0.1:4433", {
- *   tls: { insecureSkipVerify: true },
- *   limits: { handshakeTimeoutMs: 5000 },
- * });
- * await session.ready;
- * await session.sendDatagram(new Uint8Array([1, 2, 3]));
- * session.close({ code: 1000, reason: "done" });
- * ```
- */
 function mapClientTlsOptions(tls: ClientOptions["tls"]):
 	| {
 			insecureSkipVerify: boolean;
@@ -233,6 +212,27 @@ export function importTicketVault(
 	return native.importZeroRttVault(clientIdentityOptsJson(opts), token);
 }
 
+/**
+ * Connect to a WebTransport server (Node API).
+ *
+ * @param url - WebTransport URL (e.g. `https://host:port/path`).
+ * @param opts - Optional TLS, limits, and logging. Limits default per {@link DEFAULT_LIMITS}.
+ *   Use `tls.insecureSkipVerify: true` only for dev; emits a warning.
+ * @returns Promise that resolves to ClientSession when handshake completes.
+ * @throws WebTransportError with code `E_HANDSHAKE_TIMEOUT` if handshake exceeds `limits.handshakeTimeoutMs` (default 10s).
+ * @throws WebTransportError with code `E_TLS` on TLS failure.
+ *
+ * @example
+ * ```ts
+ * const session = await connect("https://127.0.0.1:4433", {
+ *   tls: { insecureSkipVerify: true },
+ *   limits: { handshakeTimeoutMs: 5000 },
+ * });
+ * await session.ready;
+ * await session.sendDatagram(new Uint8Array([1, 2, 3]));
+ * session.close({ code: 1000, reason: "done" });
+ * ```
+ */
 export async function connect(
 	url: string,
 	opts?: ClientOptions,

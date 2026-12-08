@@ -257,7 +257,3 @@ export const createIncomingDatagramIterator: DatagramIterator =
 	datagramBatchDiagnosticsEnabled
 		? iterateIncomingDatagramsInstrumented
 		: iterateIncomingDatagrams;
-
-// ---------------------------------------------------------------------------
-// Server session implementation
-// ---------------------------------------------------------------------------

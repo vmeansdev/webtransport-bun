@@ -14,11 +14,6 @@ import type {
 	WebTransportClientOptions,
 } from "./types-client-options.js";
 import type { BufferSource } from "./types-session.js";
-import {
-	VALID_CONGESTION,
-	validateLimitsShape,
-	validateQpackOptions,
-} from "./validate-limits.js";
 
 /** @internal */
 export function validateConnectUrl(

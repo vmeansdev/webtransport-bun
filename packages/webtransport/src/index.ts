@@ -61,7 +61,6 @@ export { DEFAULT_LIMITS, DEFAULT_RATE_LIMITS } from "./native/types-limits.js";
 export type {
 	HistogramSnapshot,
 	MetricsSnapshot,
-	QuicConnectionStats,
 	SessionMetricsSnapshot,
 	WebTransportConnectionStats,
 } from "./native/types-metrics.js";
@@ -189,6 +188,9 @@ function createNativeServerSessionForTests(nativeHandle: any): ServerSession {
 		DEFAULT_LIMITS.backpressureTimeoutMs,
 	);
 }
+
+/** @internal */
+export type { QuicConnectionStats } from "./native/types-metrics.js";
 
 /** @internal */
 export const __TESTING__ = {

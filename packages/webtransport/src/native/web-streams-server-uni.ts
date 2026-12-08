@@ -1,16 +1,11 @@
 import type { Readable } from "node:stream";
 import {
 	E_SESSION_CLOSED,
-	E_STREAM_RESET,
 	extractStreamErrorCode,
-	peerStreamErrorCode,
 	WebTransportError,
 } from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
-import {
-	createIncomingReadable,
-	type GroupFeedableHandle,
-} from "../read-group.js";
+import { createIncomingReadable } from "../read-group.js";
 import {
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
@@ -18,22 +13,15 @@ import {
 	type StreamSinkOptions as StreamSinkOptionsType,
 } from "../sink.js";
 import { type StopSendable, WT_STOP_SENDING } from "../streams.js";
-import type { CloseInfo, ErrorCode } from "../types.js";
-import type {
-	NativeBidiStreamHandle,
-	NativeRecvStreamHandle,
-	NativeSessionHandle,
-} from "./addon-types.js";
+import type { ErrorCode } from "../types.js";
+import type { NativeRecvStreamHandle } from "./addon-types.js";
 import { isSessionCloseError, toWebTransportError } from "./error-helpers.js";
 import type {
 	WebTransportBidirectionalStream,
 	WebTransportReceiveStream,
 } from "./types-session.js";
-import { endIncomingStreams } from "./web-streams-node.js";
 import {
-	attachServerBidiResourceControls,
 	createServerIncomingBidiWebStreams,
-	ServerIncomingBidiResource,
 	type ServerIncomingStreamResource,
 } from "./web-streams-server-bidi.js";
 

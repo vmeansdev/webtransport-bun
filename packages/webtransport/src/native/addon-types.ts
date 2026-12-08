@@ -54,6 +54,7 @@ export type NativeClientSessionEvent = {
 	code: number;
 	reason: string;
 };
+/** @internal */
 export type {
 	NativeBidiStreamHandle,
 	NativeRecvStreamHandle,

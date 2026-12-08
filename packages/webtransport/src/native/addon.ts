@@ -210,6 +210,3 @@ export function releaseNativeMemory(): boolean {
 	const native = getNativeOrThrow();
 	return native.releaseNativeMemory?.() ?? false;
 }
-
-// ---------------------------------------------------------------------------
-// Browser-style WebTransport facade (Phase P1)

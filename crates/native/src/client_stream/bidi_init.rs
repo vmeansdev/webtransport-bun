@@ -3,8 +3,12 @@
 use super::*;
 use crate::read_ownership::ReadOwnership;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
-use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
+#[cfg(test)]
+use std::sync::Arc;
+use std::sync::Mutex;
+use tokio::sync::Notify;
+#[cfg(test)]
+use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex};
 
 impl ClientBidiStreamHandle {
     #[cfg(test)]

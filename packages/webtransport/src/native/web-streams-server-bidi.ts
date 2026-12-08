@@ -2,17 +2,12 @@ import type { Duplex } from "node:stream";
 import { toUint8Array } from "../buffer-source.js";
 import {
 	E_SESSION_CLOSED,
-	E_STREAM_RESET,
 	extractStreamErrorCode,
-	peerStreamErrorCode,
 	unwrapNativeVoid,
 	WebTransportError,
 } from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
-import {
-	createIncomingReadable,
-	type GroupFeedableHandle,
-} from "../read-group.js";
+import { createIncomingReadable } from "../read-group.js";
 import {
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,

@@ -4,13 +4,8 @@ import {
 	E_SESSION_IDLE_TIMEOUT,
 	extractStreamErrorCode,
 	isIdleTimeoutReason,
-	peerStreamErrorCode,
-	WebTransportError,
 } from "../errors.js";
-import {
-	createNativeByteReadable,
-	type NativeReadableOwner,
-} from "../native-readable.js";
+import { createNativeByteReadable } from "../native-readable.js";
 import type { SendPolicy, SendScheduler } from "../send-scheduler.js";
 import {
 	type DirectReadable,
@@ -21,10 +16,7 @@ import {
 	WT_STOP_SENDING,
 } from "../streams.js";
 import type { ErrorCode } from "../types.js";
-import {
-	createW3CMappedError as createMappedError,
-	normalizeW3CBrowserName as normalizeToBrowserName,
-} from "../w3c-client-options.js";
+import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
 import { toWebTransportError } from "./error-helpers.js";
 import type { ClientSession } from "./types-session.js";
 

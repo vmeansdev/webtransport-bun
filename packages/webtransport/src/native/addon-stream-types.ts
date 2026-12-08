@@ -1,5 +1,4 @@
 import type { GroupFeedableHandle } from "../read-group.js";
-import type { SinkCapableNativeHandle } from "../sink.js";
 
 /** @internal */
 export type NativeBidiStreamHandle = {

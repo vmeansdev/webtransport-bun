@@ -157,7 +157,9 @@ export class WebTransport {
 		return this.#incomingUniCache;
 	}
 
-	createBidirectionalStream(options?: FacadeStreamCreateOptions): Promise<{
+	async createBidirectionalStream(
+		options?: FacadeStreamCreateOptions,
+	): Promise<{
 		readable: ReadableStream<Uint8Array>;
 		writable: WritableStream<Uint8Array>;
 	}> {
@@ -168,18 +170,13 @@ export class WebTransport {
 			scheduler: this.#sendScheduler,
 			policy,
 			options,
-			onSent: (bytes) => {
-				this.#connStats.bytesSent += bytes;
-				this._recordSendGroupBytes(policy.groupId, bytes);
-			},
-			onReceived: (bytes) => {
-				this.#connStats.bytesReceived += bytes;
-			},
+			onSent: (bytes) => this.#recordSent(policy.groupId, bytes),
+			onReceived: (bytes) => this._recordIncomingStreamBytes(bytes),
 			strictW3CErrors: this.#strictW3CErrors,
 		});
 	}
 
-	createUnidirectionalStream(
+	async createUnidirectionalStream(
 		options?: FacadeStreamCreateOptions,
 	): Promise<WritableStream<Uint8Array>> {
 		const policy = this._resolveSendPolicy(options);
@@ -189,15 +186,17 @@ export class WebTransport {
 			scheduler: this.#sendScheduler,
 			policy,
 			options,
-			onSent: (bytes) => {
-				this.#connStats.bytesSent += bytes;
-				this._recordSendGroupBytes(policy.groupId, bytes);
-			},
+			onSent: (bytes) => this.#recordSent(policy.groupId, bytes),
 			strictW3CErrors: this.#strictW3CErrors,
 		});
 	}
 
-	getStats(): Promise<WebTransportConnectionStats> {
+	#recordSent(groupId: number, bytes: number): void {
+		this.#connStats.bytesSent += bytes;
+		this._recordSendGroupBytes(groupId, bytes);
+	}
+
+	async getStats(): Promise<WebTransportConnectionStats> {
 		return buildTransportConnectionStats(
 			this.#state,
 			this.#sessionPromise,

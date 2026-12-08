@@ -6,7 +6,6 @@ import type { SessionMetricsSnapshot } from "./types-metrics.js";
 
 /** Web IDL BufferSource (ArrayBuffer | ArrayBufferView) for spec alignment */
 export type BufferSource = ArrayBuffer | ArrayBufferView;
-/** @internal */
 export type StreamOpenOptions = { waitUntilAvailable?: boolean };
 
 export type WebTransportBidirectionalStream = {
@@ -119,7 +118,3 @@ export interface ClientSession extends CommonSession {
 	// Metrics (per session)
 	metricsSnapshot(): SessionMetricsSnapshot;
 }
-
-// ---------------------------------------------------------------------------
-// Metrics
-// ---------------------------------------------------------------------------

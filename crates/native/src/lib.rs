@@ -90,7 +90,7 @@ pub mod error;
 pub mod histogram;
 pub mod limits;
 pub mod metrics;
-pub mod napi_diagnostics;
+mod napi_diagnostics;
 pub mod native_memory;
 pub mod panic_guard;
 pub mod payload_buffer;
