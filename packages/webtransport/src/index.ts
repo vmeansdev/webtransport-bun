@@ -35,10 +35,8 @@ import { pacerStatsForwards } from "./native/server-internals-binding.js";
 import { NativeServerSession } from "./native/server-session.js";
 import { DEFAULT_LIMITS, type LimitsOptions } from "./native/types-limits.js";
 import type { ClientSession, ServerSession } from "./native/types-session.js";
-import {
-	createServerIncomingBidiStreams,
-	createServerIncomingUniStreams,
-} from "./native/web-streams-server-uni.js";
+import { createServerIncomingBidiStreams } from "./native/web-streams-server-bidi.js";
+import { createServerIncomingUniStreams } from "./native/web-streams-server-uni.js";
 import { WebTransport } from "./native/webtransport-facade.js";
 import { createNativeByteReadable } from "./native-readable.js";
 import {

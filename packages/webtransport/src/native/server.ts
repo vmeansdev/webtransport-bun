@@ -3,15 +3,9 @@ import {
 	normalizeMirrorReportsMax,
 	sendDatagramMirrorChecked,
 } from "../datagram-mirror.js";
-import {
-	createServerCloseContract,
-	SERVER_CLOSING_CLOSE_CODE,
-	SERVER_CLOSING_CLOSE_REASON,
-} from "../server-close.js";
+import { createServerCloseContract } from "../server-close.js";
 import { withoutInternalMetrics } from "../server-internals.js";
-import type { CloseInfo } from "../types.js";
 import { getNativeOrThrow } from "./addon.js";
-import type { NativeServerSessionEvent } from "./addon-types.js";
 import { toWebTransportError, warnIfLeakyBunRuntime } from "./error-helpers.js";
 import {
 	buildServerConfig,
@@ -20,11 +14,14 @@ import {
 	tlsUpdateToJson,
 } from "./server-config.js";
 import {
+	createServerDispatchState,
+	createServerSessionDispatcher,
+} from "./server-dispatcher.js";
+import {
 	bindServerInternals,
 	createServerLogHelpers,
 	sendServerMirrorPaced,
 } from "./server-internals-binding.js";
-import { NativeServerSession } from "./server-session.js";
 import type { WebTransportServer } from "./types-server.js";
 import type { ServerOptions } from "./types-server-options.js";
 import { validateUnknownSniPolicy } from "./validate-limits.js";
@@ -67,109 +64,17 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 	warnIfLeakyBunRuntime();
 	const native = getNativeOrThrow();
 	const cfg = buildServerConfig(opts);
-	const closedResolvers = new Map<string, (info: CloseInfo) => void>();
-	let activeOnSessionCallbacks = 0;
-	let onSessionDrainResolve: (() => void) | null = null;
+	const state = createServerDispatchState();
 
 	const { emitUserLog, logCallback } = createServerLogHelpers(opts.log);
 
-	// Set the moment close() starts (before the native close), so a session
-	// event that is already queued in the TSFN batcher cannot reach user code.
-	let closing = false;
-	const closeLateAcceptedSession = (
-		id: string,
-		peerIp: string,
-		peerPort: number,
-	): void => {
-		try {
-			new native.SessionHandle(id, peerIp, peerPort).close(
-				SERVER_CLOSING_CLOSE_CODE,
-				SERVER_CLOSING_CLOSE_REASON,
-			);
-		} catch {
-			// The native close already tore this session down; nothing is
-			// owed to anyone.
-		}
-	};
-	const onSessionEvents = (events: NativeServerSessionEvent[]): void => {
-		for (const evt of events) {
-			if (
-				evt.name === "session" &&
-				evt.id != null &&
-				evt.peerIp != null &&
-				evt.peerPort != null
-			) {
-				if (closing) {
-					// Accepted natively but delivered after close() began: the
-					// TSFN batcher can flush an accept queued before the close.
-					// It must not reach onSession (no callback after close) and
-					// must not register a `closed` resolver the close sweep has
-					// already run past. Close it on the wire with the same pair
-					// every other session of a closing server gets.
-					closeLateAcceptedSession(evt.id, evt.peerIp, evt.peerPort);
-					continue;
-				}
-				let closedResolve!: (info: CloseInfo) => void;
-				const closedPromise = new Promise<CloseInfo>((resolve) => {
-					closedResolve = resolve;
-				});
-				closedResolvers.set(evt.id, closedResolve);
-				const nativeSession = new native.SessionHandle(
-					evt.id,
-					evt.peerIp,
-					evt.peerPort,
-				);
-				const session = new NativeServerSession(
-					nativeSession,
-					closedPromise,
-					cfg.mergedLimits.backpressureTimeoutMs,
-				);
-				activeOnSessionCallbacks++;
-				let maybePromise: void | Promise<void>;
-				try {
-					maybePromise = opts.onSession(session);
-				} catch (err) {
-					const msg = err instanceof Error ? err.message : String(err);
-					session.close({
-						code: 0,
-						reason: `onSession callback threw: ${msg}`,
-					});
-					emitUserLog({
-						level: "error",
-						msg: `E_INVALID_ARGUMENT: onSession callback threw: ${msg}`,
-						sessionId: evt.id,
-						peerIp: evt.peerIp,
-						peerPort: evt.peerPort,
-					});
-					onSessionCallbackDone();
-					continue;
-				}
-				if (maybePromise && typeof maybePromise.then === "function") {
-					maybePromise.then(onSessionCallbackDone, (err) => {
-						const msg = err instanceof Error ? err.message : String(err);
-						session.close({
-							code: 0,
-							reason: `onSession callback rejected: ${msg}`,
-						});
-						emitUserLog({
-							level: "error",
-							msg: `E_INVALID_ARGUMENT: onSession callback rejected: ${msg}`,
-							sessionId: evt.id,
-							peerIp: evt.peerIp,
-							peerPort: evt.peerPort,
-						});
-						onSessionCallbackDone();
-					});
-				} else {
-					onSessionCallbackDone();
-				}
-			} else if (evt.name === "session_closed" && evt.id != null) {
-				const resolve = closedResolvers.get(evt.id);
-				closedResolvers.delete(evt.id);
-				if (resolve) resolve({ code: evt.code, reason: evt.reason });
-			}
-		}
-	};
+	const onSessionEvents = createServerSessionDispatcher({
+		native,
+		opts,
+		backpressureTimeoutMs: cfg.mergedLimits.backpressureTimeoutMs,
+		emitUserLog,
+		state,
+	});
 
 	let handle: InstanceType<typeof native.ServerHandle>;
 	try {
@@ -196,14 +101,6 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 			throw toWebTransportError(err);
 		}
 	};
-
-	function onSessionCallbackDone() {
-		activeOnSessionCallbacks--;
-		if (activeOnSessionCallbacks <= 0 && onSessionDrainResolve) {
-			onSessionDrainResolve();
-			onSessionDrainResolve = null;
-		}
-	}
 
 	const server: WebTransportServer = {
 		address: { host: cfg.bindHost, port: handle.port },
@@ -258,19 +155,19 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		},
 		close: createServerCloseContract({
 			closeNative: () => {
-				closing = true;
+				state.closing = true;
 				return handle.close();
 			},
 			resolveOwnedSessions: (info) => {
-				for (const [id, resolve] of closedResolvers) {
-					closedResolvers.delete(id);
+				for (const [id, resolve] of state.closedResolvers) {
+					state.closedResolvers.delete(id);
 					resolve(info);
 				}
 			},
-			pendingOnSessionCallbacks: () => activeOnSessionCallbacks,
+			pendingOnSessionCallbacks: () => state.activeOnSessionCallbacks,
 			awaitOnSessionDrain: () =>
 				new Promise<void>((resolve) => {
-					onSessionDrainResolve = resolve;
+					state.onSessionDrainResolve = resolve;
 				}),
 		}),
 		metricsSnapshot: () => withoutInternalMetrics(handle.metricsSnapshot()),
@@ -279,7 +176,7 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		server,
 		handle,
 		onSessionEvents,
-		() => closedResolvers.size,
+		() => state.closedResolvers.size,
 	);
 	return server;
 }

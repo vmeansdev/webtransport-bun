@@ -49,15 +49,39 @@ function normalizeNonNegativeInteger(
 	return value;
 }
 
-/**
- * Validate and default the endpoint options. Every failure (non-integer,
- * non-positive, over a ceiling, a cross-field or `rateLimits` burst < rate
- * violation, `wtMaxSessions`) throws `WebTransportError` with
- * `E_INVALID_ARGUMENT`, the code native uses for the same mistakes.
- */
-export function normalizeWasmEndpointOptions(
-	options: WasmEndpointOptions = {},
-): WasmNormalizedEndpointOptions {
+function assertLimitRelations(
+	limits: WasmNormalizedEndpointOptions["limits"],
+): void {
+	if (limits.maxQueuedBytesPerStream > limits.maxQueuedBytesPerSession) {
+		throw invalidOption(
+			"limits.maxQueuedBytesPerStream must be <= limits.maxQueuedBytesPerSession",
+		);
+	}
+	if (limits.maxQueuedBytesPerSession > limits.maxQueuedBytesGlobal) {
+		throw invalidOption(
+			"limits.maxQueuedBytesPerSession must be <= limits.maxQueuedBytesGlobal",
+		);
+	}
+	if (limits.maxStreamsPerSessionBidi > limits.maxStreamsGlobal) {
+		throw invalidOption(
+			"limits.maxStreamsPerSessionBidi must be <= limits.maxStreamsGlobal",
+		);
+	}
+	if (limits.maxStreamsPerSessionUni > limits.maxStreamsGlobal) {
+		throw invalidOption(
+			"limits.maxStreamsPerSessionUni must be <= limits.maxStreamsGlobal",
+		);
+	}
+	if (limits.handshakeTimeoutMs > limits.idleTimeoutMs) {
+		throw invalidOption(
+			"limits.handshakeTimeoutMs must be <= limits.idleTimeoutMs",
+		);
+	}
+}
+
+function normalizeLimits(
+	options: WasmEndpointOptions,
+): WasmNormalizedEndpointOptions["limits"] {
 	const limits = {
 		maxSessions: normalizePositiveInteger(
 			"limits.maxSessions",
@@ -122,32 +146,13 @@ export function normalizeWasmEndpointOptions(
 		),
 	} as const;
 
-	if (limits.maxQueuedBytesPerStream > limits.maxQueuedBytesPerSession) {
-		throw invalidOption(
-			"limits.maxQueuedBytesPerStream must be <= limits.maxQueuedBytesPerSession",
-		);
-	}
-	if (limits.maxQueuedBytesPerSession > limits.maxQueuedBytesGlobal) {
-		throw invalidOption(
-			"limits.maxQueuedBytesPerSession must be <= limits.maxQueuedBytesGlobal",
-		);
-	}
-	if (limits.maxStreamsPerSessionBidi > limits.maxStreamsGlobal) {
-		throw invalidOption(
-			"limits.maxStreamsPerSessionBidi must be <= limits.maxStreamsGlobal",
-		);
-	}
-	if (limits.maxStreamsPerSessionUni > limits.maxStreamsGlobal) {
-		throw invalidOption(
-			"limits.maxStreamsPerSessionUni must be <= limits.maxStreamsGlobal",
-		);
-	}
-	if (limits.handshakeTimeoutMs > limits.idleTimeoutMs) {
-		throw invalidOption(
-			"limits.handshakeTimeoutMs must be <= limits.idleTimeoutMs",
-		);
-	}
+	assertLimitRelations(limits);
+	return limits;
+}
 
+function normalizeRateLimits(
+	options: WasmEndpointOptions,
+): WasmNormalizedEndpointOptions["rateLimits"] {
 	const rateLimits = {
 		handshakesPerSec: normalizePositiveInteger(
 			"rateLimits.handshakesPerSec",
@@ -197,24 +202,14 @@ export function normalizeWasmEndpointOptions(
 		);
 	}
 
-	let wtMaxSessions: number | undefined;
-	if (options.wtMaxSessions !== undefined) {
-		wtMaxSessions = normalizePositiveInteger(
-			"wtMaxSessions",
-			options.wtMaxSessions,
-			256,
-		);
-	}
+	return rateLimits;
+}
 
-	let enable0Rtt: boolean | undefined;
-	if (options.enable0Rtt !== undefined) {
-		enable0Rtt = Boolean(options.enable0Rtt);
-	}
-	let shareProcess0RttTicketStore: boolean | undefined;
-	if (options.shareProcess0RttTicketStore !== undefined) {
-		shareProcess0RttTicketStore = Boolean(options.shareProcess0RttTicketStore);
-	}
-
+function normalizeQpack(options: WasmEndpointOptions): {
+	enableDynamicQpack: boolean | undefined;
+	qpackMaxTableCapacity: number | undefined;
+	qpackBlockedStreams: number | undefined;
+} {
 	const enableDynamicQpack =
 		options.enableDynamicQpack === undefined
 			? undefined
@@ -246,6 +241,42 @@ export function normalizeWasmEndpointOptions(
 	} else if (qpackMaxTableCapacity !== undefined && qpackMaxTableCapacity > 0) {
 		qpackBlockedStreams = 16;
 	}
+
+	return { enableDynamicQpack, qpackMaxTableCapacity, qpackBlockedStreams };
+}
+
+/**
+ * Validate and default the endpoint options. Every failure (non-integer,
+ * non-positive, over a ceiling, a cross-field or `rateLimits` burst < rate
+ * violation, `wtMaxSessions`) throws `WebTransportError` with
+ * `E_INVALID_ARGUMENT`, the code native uses for the same mistakes.
+ */
+export function normalizeWasmEndpointOptions(
+	options: WasmEndpointOptions = {},
+): WasmNormalizedEndpointOptions {
+	const limits = normalizeLimits(options);
+	const rateLimits = normalizeRateLimits(options);
+
+	let wtMaxSessions: number | undefined;
+	if (options.wtMaxSessions !== undefined) {
+		wtMaxSessions = normalizePositiveInteger(
+			"wtMaxSessions",
+			options.wtMaxSessions,
+			256,
+		);
+	}
+
+	let enable0Rtt: boolean | undefined;
+	if (options.enable0Rtt !== undefined) {
+		enable0Rtt = Boolean(options.enable0Rtt);
+	}
+	let shareProcess0RttTicketStore: boolean | undefined;
+	if (options.shareProcess0RttTicketStore !== undefined) {
+		shareProcess0RttTicketStore = Boolean(options.shareProcess0RttTicketStore);
+	}
+
+	const { enableDynamicQpack, qpackMaxTableCapacity, qpackBlockedStreams } =
+		normalizeQpack(options);
 
 	return {
 		limits,

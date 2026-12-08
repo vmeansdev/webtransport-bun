@@ -1,4 +1,3 @@
-import type { Readable } from "node:stream";
 import {
 	E_SESSION_CLOSED,
 	extractStreamErrorCode,
@@ -12,34 +11,13 @@ import {
 	type StreamSinkHandle as StreamSinkHandleType,
 	type StreamSinkOptions as StreamSinkOptionsType,
 } from "../sink.js";
-import { type StopSendable, WT_STOP_SENDING } from "../streams.js";
+import { WT_STOP_SENDING } from "../streams.js";
 import type { ErrorCode } from "../types.js";
 import type { NativeRecvStreamHandle } from "./addon-types.js";
-import { isSessionCloseError, toWebTransportError } from "./error-helpers.js";
-import type {
-	WebTransportBidirectionalStream,
-	WebTransportReceiveStream,
-} from "./types-session.js";
-import {
-	createServerIncomingBidiWebStreams,
-	type ServerIncomingStreamResource,
-} from "./web-streams-server-bidi.js";
-
-/** @internal */
-export function attachServerRecvControls(
-	readable: Readable,
-	stream: ReadableStream<Uint8Array>,
-): WebTransportReceiveStream {
-	const withControls = stream as WebTransportReceiveStream;
-	const stopSending = (readable as unknown as Partial<StopSendable>)[
-		WT_STOP_SENDING
-	];
-	if (typeof stopSending === "function") {
-		withControls[WT_STOP_SENDING] = (code?: number) =>
-			stopSending.call(readable, code);
-	}
-	return withControls;
-}
+import { toWebTransportError } from "./error-helpers.js";
+import type { WebTransportReceiveStream } from "./types-session.js";
+import { createServerIncomingStreamLoop } from "./web-streams-server-accept.js";
+import type { ServerIncomingStreamResource } from "./web-streams-server-bidi.js";
 
 /** @internal */
 export class ServerIncomingUniResource implements ServerIncomingStreamResource {
@@ -162,119 +140,23 @@ export function createServerIncomingUniWebReadable(
 }
 
 /** @internal */
-export function createServerIncomingBidiStreams(
-	nativeHandle: any,
-	isClosed: () => boolean,
-	closedPromise?: Promise<unknown>,
-): ReadableStream<WebTransportBidirectionalStream> {
-	// Pull-based: streams are accepted from native only as fast as the
-	// consumer reads them, so a slow/stalled consumer cannot pile up
-	// unbounded native handles in the queue.
-	let cancelled = false;
-	const activeStreams = new Set<ServerIncomingStreamResource>();
-	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
-		activeStreams.delete(resource);
-	const endActiveStreams = () => {
-		for (const stream of activeStreams) stream.endWithSession();
-		activeStreams.clear();
-	};
-	void closedPromise?.then(endActiveStreams, endActiveStreams);
-	return new ReadableStream({
-		async pull(controller) {
-			if (cancelled) return;
-			if (isClosed()) {
-				endActiveStreams();
-				controller.close();
-				return;
-			}
-			try {
-				const nativeStream = await nativeHandle.acceptBidiStream();
-				if (cancelled) {
-					nativeStream?.reset?.(0);
-					return;
-				}
-				if (!nativeStream) {
-					controller.close();
-					return;
-				}
-				const direct = createServerIncomingBidiWebStreams(
-					nativeStream,
-					removeActiveStream,
-				);
-				activeStreams.add(direct.resource);
-				controller.enqueue(direct.stream);
-			} catch (err) {
-				if (isClosed() || isSessionCloseError(err)) {
-					endActiveStreams();
-					controller.close();
-					return;
-				}
-				controller.error(toWebTransportError(err));
-			}
-		},
-		cancel() {
-			// Only stop accepting new streams. Streams already handed to the
-			// application stay owned by it and are released by their own
-			// lifecycle or by session close.
-			cancelled = true;
-		},
-	});
-}
-
-/** @internal */
 export function createServerIncomingUniStreams(
 	nativeHandle: any,
 	isClosed: () => boolean,
 	closedPromise?: Promise<unknown>,
 ): ReadableStream<WebTransportReceiveStream> {
 	// Pull-based for the same backpressure reasons as the bidi variant.
-	let cancelled = false;
-	const activeStreams = new Set<ServerIncomingStreamResource>();
-	const removeActiveStream = (resource: ServerIncomingStreamResource) =>
-		activeStreams.delete(resource);
-	const endActiveStreams = () => {
-		for (const stream of activeStreams) stream.endWithSession();
-		activeStreams.clear();
-	};
-	void closedPromise?.then(endActiveStreams, endActiveStreams);
-	return new ReadableStream({
-		async pull(controller) {
-			if (cancelled) return;
-			if (isClosed()) {
-				endActiveStreams();
-				controller.close();
-				return;
-			}
-			try {
-				const nativeStream = await nativeHandle.acceptUniStream();
-				if (cancelled) {
-					nativeStream?.stopSending?.(0);
-					return;
-				}
-				if (!nativeStream) {
-					controller.close();
-					return;
-				}
-				const direct = createServerIncomingUniWebReadable(
-					nativeStream,
-					removeActiveStream,
-				);
-				activeStreams.add(direct.resource);
-				controller.enqueue(direct.readable);
-			} catch (err) {
-				if (isClosed() || isSessionCloseError(err)) {
-					endActiveStreams();
-					controller.close();
-					return;
-				}
-				controller.error(toWebTransportError(err));
-			}
+	return createServerIncomingStreamLoop({
+		accept: () => nativeHandle.acceptUniStream(),
+		discardAccepted: (nativeStream) => nativeStream?.stopSending?.(0),
+		wrap: (nativeStream, onDisposed) => {
+			const direct = createServerIncomingUniWebReadable(
+				nativeStream,
+				onDisposed,
+			);
+			return { resource: direct.resource, stream: direct.readable };
 		},
-		cancel() {
-			// Only stop accepting new streams. Streams already handed to the
-			// application stay owned by it and are released by their own
-			// lifecycle or by session close.
-			cancelled = true;
-		},
+		isClosed,
+		closedPromise,
 	});
 }

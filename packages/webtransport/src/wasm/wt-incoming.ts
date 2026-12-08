@@ -9,6 +9,63 @@ import { createW3CMappedError } from "../w3c-client-options.js";
 import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamReadable, toBidi } from "./wt-streams.js";
 
+function createIncomingStreamQueue<T>(
+	convert: (stream: WasmStream) => T,
+	reject: (stream: WasmStream) => void,
+	startIncoming: () => void,
+) {
+	let controller!: ReadableStreamDefaultController<T>;
+	let pullPending = false;
+	const pending: WasmStream[] = [];
+	const deliver = () => {
+		if (!pullPending || pending.length === 0) return;
+		const stream = pending.shift();
+		if (!stream) return;
+		pullPending = false;
+		try {
+			controller.enqueue(convert(stream));
+		} catch {
+			reject(stream);
+		}
+	};
+	const drain = () => {
+		for (const stream of pending) reject(stream);
+		pending.length = 0;
+	};
+	const readable = new ReadableStream<T>(
+		{
+			start(c) {
+				controller = c;
+			},
+			pull() {
+				pullPending = true;
+				startIncoming();
+				deliver();
+			},
+			cancel: drain,
+		},
+		new CountQueuingStrategy({ highWaterMark: 0 }),
+	);
+	return {
+		readable,
+		push(stream: WasmStream) {
+			pending.push(stream);
+			deliver();
+		},
+		drain,
+		error(err: Error) {
+			try {
+				controller.error(err);
+			} catch {}
+		},
+		close() {
+			try {
+				controller.close();
+			} catch {}
+		},
+	};
+}
+
 export function wireWasmIncomingStreams(
 	session: WasmSession,
 	closed: Promise<WebTransportCloseInfo>,
@@ -19,105 +76,33 @@ export function wireWasmIncomingStreams(
 	incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
 	incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
 } {
-	let bidiController!: ReadableStreamDefaultController<WebTransportBidirectionalStream>;
-	let uniController!: ReadableStreamDefaultController<
-		ReadableStream<Uint8Array>
-	>;
-	let bidiPullPending = false;
-	let uniPullPending = false;
-	const pendingBidi: WasmStream[] = [];
-	const pendingUni: WasmStream[] = [];
-	const deliverBidi = () => {
-		if (!bidiPullPending || pendingBidi.length === 0) return;
-		const stream = pendingBidi.shift();
-		if (!stream) return;
-		bidiPullPending = false;
-		try {
-			bidiController.enqueue(toBidi(stream, strictW3CErrors));
-		} catch {
-			stream.stop(0);
-			stream.reset(0);
-		}
-	};
-	const deliverUni = () => {
-		if (!uniPullPending || pendingUni.length === 0) return;
-		const stream = pendingUni.shift();
-		if (!stream) return;
-		uniPullPending = false;
-		try {
-			uniController.enqueue(streamReadable(stream, strictW3CErrors));
-		} catch {
-			stream.stop(0);
-		}
-	};
-
 	let incomingStarted = false;
 	const startIncoming = () => {
 		if (incomingStarted) return;
 		incomingStarted = true;
 		session.onIncomingStream((stream) => {
-			if (stream.bidi) {
-				pendingBidi.push(stream);
-				deliverBidi();
-			} else {
-				pendingUni.push(stream);
-				deliverUni();
-			}
+			(stream.bidi ? bidi : uni).push(stream);
 		});
 	};
-
-	const incomingBidirectionalStreams =
-		new ReadableStream<WebTransportBidirectionalStream>(
-			{
-				start(c) {
-					bidiController = c;
-				},
-				pull() {
-					bidiPullPending = true;
-					startIncoming();
-					deliverBidi();
-				},
-				cancel() {
-					for (const stream of pendingBidi) {
-						stream.stop(0);
-						stream.reset(0);
-					}
-					pendingBidi.length = 0;
-				},
-			},
-			new CountQueuingStrategy({ highWaterMark: 0 }),
-		);
-
-	const incomingUnidirectionalStreams = new ReadableStream<
-		ReadableStream<Uint8Array>
-	>(
-		{
-			start(c) {
-				uniController = c;
-			},
-			pull() {
-				uniPullPending = true;
-				startIncoming();
-				deliverUni();
-			},
-			cancel() {
-				for (const stream of pendingUni) stream.stop(0);
-				pendingUni.length = 0;
-			},
+	const bidi = createIncomingStreamQueue(
+		(stream) => toBidi(stream, strictW3CErrors),
+		(stream) => {
+			stream.stop(0);
+			stream.reset(0);
 		},
-		new CountQueuingStrategy({ highWaterMark: 0 }),
+		startIncoming,
+	);
+	const uni = createIncomingStreamQueue(
+		(stream) => streamReadable(stream, strictW3CErrors),
+		(stream) => stream.stop(0),
+		startIncoming,
 	);
 
 	closed
 		.then((info) => {
 			datagrams.close();
-			for (const stream of pendingBidi) {
-				stream.stop(0);
-				stream.reset(0);
-			}
-			pendingBidi.length = 0;
-			for (const stream of pendingUni) stream.stop(0);
-			pendingUni.length = 0;
+			bidi.drain();
+			uni.drain();
 			// W3C cleanup algorithm: a clean close closes the incoming readables,
 			// an abrupt end (idle timeout) errors them. The datagram readable
 			// keeps closing cleanly either way.
@@ -127,30 +112,21 @@ export function wireWasmIncomingStreams(
 					info.reason ?? E_SESSION_IDLE_TIMEOUT,
 					strictW3CErrors,
 				);
-				try {
-					bidiController.error(idle);
-				} catch {}
-				try {
-					uniController.error(idle);
-				} catch {}
+				bidi.error(idle);
+				uni.error(idle);
 				return;
 			}
-			try {
-				bidiController.close();
-			} catch {}
-			try {
-				uniController.close();
-			} catch {}
+			bidi.close();
+			uni.close();
 		})
 		.catch((error: unknown) => {
 			const err = mapError(error);
 			datagrams.fail(err);
-			try {
-				bidiController.error(err);
-			} catch {}
-			try {
-				uniController.error(err);
-			} catch {}
+			bidi.error(err);
+			uni.error(err);
 		});
-	return { incomingBidirectionalStreams, incomingUnidirectionalStreams };
+	return {
+		incomingBidirectionalStreams: bidi.readable,
+		incomingUnidirectionalStreams: uni.readable,
+	};
 }

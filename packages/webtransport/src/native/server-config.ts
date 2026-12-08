@@ -83,19 +83,7 @@ export type BuiltServerConfig = {
 	tlsJson: string;
 };
 
-/** @internal */
-export function buildServerConfig(opts: ServerOptions): BuiltServerConfig {
-	if (
-		typeof opts.port !== "number" ||
-		!Number.isInteger(opts.port) ||
-		opts.port < 0 ||
-		opts.port > 65535
-	) {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			`E_INVALID_ARGUMENT: port must be an integer in 0..65535 (0 selects an ephemeral port), got ${String(opts.port)}`,
-		);
-	}
+function validateServerTlsOptions(opts: ServerOptions): void {
 	validateUnknownSniPolicy(opts.tls.unknownSniPolicy);
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
@@ -115,44 +103,9 @@ export function buildServerConfig(opts: ServerOptions): BuiltServerConfig {
 			"E_TLS: empty certPem/keyPem is not allowed in production (set tls.allowSelfSigned=true to override)",
 		);
 	}
-	if (
-		opts.congestionControl !== undefined &&
-		!VALID_CONGESTION.has(opts.congestionControl)
-	) {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			`E_INVALID_ARGUMENT: congestionControl must be "default", "throughput", or "low-latency", got "${opts.congestionControl}"`,
-		);
-	}
-	validateQpackOptions(opts);
-	const bindHost = normalizeBindHost(opts.host ?? "0.0.0.0");
-	if ("error" in bindHost) {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			`E_INVALID_ARGUMENT: ${bindHost.error}`,
-		);
-	}
-	if (opts.reusePort !== undefined && typeof opts.reusePort !== "boolean") {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: reusePort must be a boolean",
-		);
-	}
-	if (opts.reusePort === true && opts.port === 0) {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: reusePort requires an explicit port; port 0 asks the OS for a fresh ephemeral port per instance, so nothing shares a port",
-		);
-	}
-	if (opts.quicLb !== undefined) {
-		const quicLbError = quicLbOptionsError(opts.quicLb);
-		if (quicLbError !== null) {
-			throw createMappedError(
-				E_INVALID_ARGUMENT as ErrorCode,
-				`E_INVALID_ARGUMENT: ${quicLbError}`,
-			);
-		}
-	}
+}
+
+function validateReusePortSteering(opts: ServerOptions): void {
 	if (opts.reusePortSteering !== undefined) {
 		const steering = opts.reusePortSteering;
 		const steeringError = (() => {
@@ -198,6 +151,61 @@ export function buildServerConfig(opts: ServerOptions): BuiltServerConfig {
 			);
 		}
 	}
+}
+
+/** @internal */
+export function buildServerConfig(opts: ServerOptions): BuiltServerConfig {
+	if (
+		typeof opts.port !== "number" ||
+		!Number.isInteger(opts.port) ||
+		opts.port < 0 ||
+		opts.port > 65535
+	) {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			`E_INVALID_ARGUMENT: port must be an integer in 0..65535 (0 selects an ephemeral port), got ${String(opts.port)}`,
+		);
+	}
+	validateServerTlsOptions(opts);
+	if (
+		opts.congestionControl !== undefined &&
+		!VALID_CONGESTION.has(opts.congestionControl)
+	) {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			`E_INVALID_ARGUMENT: congestionControl must be "default", "throughput", or "low-latency", got "${opts.congestionControl}"`,
+		);
+	}
+	validateQpackOptions(opts);
+	const bindHost = normalizeBindHost(opts.host ?? "0.0.0.0");
+	if ("error" in bindHost) {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			`E_INVALID_ARGUMENT: ${bindHost.error}`,
+		);
+	}
+	if (opts.reusePort !== undefined && typeof opts.reusePort !== "boolean") {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: reusePort must be a boolean",
+		);
+	}
+	if (opts.reusePort === true && opts.port === 0) {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: reusePort requires an explicit port; port 0 asks the OS for a fresh ephemeral port per instance, so nothing shares a port",
+		);
+	}
+	if (opts.quicLb !== undefined) {
+		const quicLbError = quicLbOptionsError(opts.quicLb);
+		if (quicLbError !== null) {
+			throw createMappedError(
+				E_INVALID_ARGUMENT as ErrorCode,
+				`E_INVALID_ARGUMENT: ${quicLbError}`,
+			);
+		}
+	}
+	validateReusePortSteering(opts);
 	if (opts.egressPacer !== undefined) {
 		const pacerError = egressPacerOptionsError(opts.egressPacer);
 		if (pacerError !== null) {

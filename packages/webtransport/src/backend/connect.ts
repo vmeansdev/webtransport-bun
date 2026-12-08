@@ -19,6 +19,7 @@ import { normalizeWasmEndpointOptions } from "./options.js";
 import type {
 	WasmEndpointOptions,
 	WasmLimitsOptions,
+	WasmNormalizedEndpointOptions,
 } from "./options-defaults.js";
 import { awaitClientReady } from "./reservations.js";
 import type { WasmSession } from "./session.js";
@@ -68,6 +69,94 @@ export interface WasmConnectOptions {
 	congestionControl?: "default" | "throughput" | "low-latency";
 	strictW3CErrors?: boolean;
 	datagramsReadableType?: "bytes" | "default";
+}
+
+function acquirePooledManager(args: {
+	createManager: () => WasmTransportManager;
+	udp: UdpTransport;
+	authority: string;
+	addr: string;
+	peerAddr: string;
+	opts: WasmConnectOptions;
+	normalized: WasmNormalizedEndpointOptions;
+	caFingerprint: string | undefined;
+}): { mgr: WasmTransportManager; lease: () => void } {
+	const {
+		createManager,
+		udp,
+		authority,
+		addr,
+		peerAddr,
+		opts,
+		normalized,
+		caFingerprint,
+	} = args;
+	let mgr: WasmTransportManager;
+	const url = (() => {
+		try {
+			return new URL(
+				authority.includes("://") ? authority : `https://${authority}`,
+			);
+		} catch {
+			return null;
+		}
+	})();
+	const host = url?.hostname ?? authority;
+	const port = url?.port
+		? Number(url.port)
+		: peerAddr.includes(":")
+			? Number(peerAddr.slice(peerAddr.lastIndexOf(":") + 1))
+			: 443;
+	const key = wasmPoolKey({
+		scheme: url?.protocol?.replace(":", "") || "https",
+		host,
+		port,
+		serverName: host,
+		requireUnreliable: opts.requireUnreliable,
+		congestionControl: opts.congestionControl,
+		tlsFingerprint: opts.certHashBase64
+			? `cert:${opts.certHashBase64}`
+			: caFingerprint
+				? `ca:${caFingerprint}`
+				: "accept-any",
+		peerAddr,
+		addr,
+		limits: normalized.limits,
+		rateLimits: normalized.rateLimits,
+		wtMaxSessions: normalized.wtMaxSessions,
+		qpackMaxTableCapacity: normalized.qpackMaxTableCapacity,
+		qpackBlockedStreams: normalized.qpackBlockedStreams,
+		enable0Rtt: normalized.enable0Rtt,
+		shareProcess0RttTicketStore: normalized.shareProcess0RttTicketStore,
+		ticketStore: opts.ticketStore,
+	});
+	const hit = wasmPoolTake(key);
+	if (hit) {
+		mgr = hit;
+		// The pooled endpoint keeps its own socket; this one will never be used.
+		try {
+			udp.close?.();
+		} catch {}
+	} else {
+		try {
+			wasmPoolMakeRoom();
+		} catch (error) {
+			try {
+				udp.close?.();
+			} catch {}
+			throw error;
+		}
+		mgr = createManager();
+		wasmPoolPut(key, mgr);
+	}
+	const pooledMgr = mgr;
+	let leased = true;
+	const lease = () => {
+		if (!leased) return;
+		leased = false;
+		wasmPoolRelease(pooledMgr);
+	};
+	return { mgr, lease };
 }
 
 /**
@@ -144,73 +233,19 @@ export async function connectWasm(
 	let mgr: WasmTransportManager;
 	let lease: (() => void) | null = null;
 	if (allowPooling) {
-		const url = (() => {
-			try {
-				return new URL(
-					authority.includes("://") ? authority : `https://${authority}`,
-				);
-			} catch {
-				return null;
-			}
-		})();
-		const host = url?.hostname ?? authority;
-		const port = url?.port
-			? Number(url.port)
-			: peerAddr.includes(":")
-				? Number(peerAddr.slice(peerAddr.lastIndexOf(":") + 1))
-				: 443;
 		const caFingerprint = opts.caPem
 			? await wasmCaFingerprint(opts.caPem)
 			: undefined;
-		const key = wasmPoolKey({
-			scheme: url?.protocol?.replace(":", "") || "https",
-			host,
-			port,
-			serverName: host,
-			requireUnreliable: opts.requireUnreliable,
-			congestionControl: opts.congestionControl,
-			tlsFingerprint: opts.certHashBase64
-				? `cert:${opts.certHashBase64}`
-				: caFingerprint
-					? `ca:${caFingerprint}`
-					: "accept-any",
-			peerAddr,
+		({ mgr, lease } = acquirePooledManager({
+			createManager,
+			udp,
+			authority,
 			addr,
-			limits: normalized.limits,
-			rateLimits: normalized.rateLimits,
-			wtMaxSessions: normalized.wtMaxSessions,
-			qpackMaxTableCapacity: normalized.qpackMaxTableCapacity,
-			qpackBlockedStreams: normalized.qpackBlockedStreams,
-			enable0Rtt: normalized.enable0Rtt,
-			shareProcess0RttTicketStore: normalized.shareProcess0RttTicketStore,
-			ticketStore: opts.ticketStore,
-		});
-		const hit = wasmPoolTake(key);
-		if (hit) {
-			mgr = hit;
-			// The pooled endpoint keeps its own socket; this one will never be used.
-			try {
-				udp.close?.();
-			} catch {}
-		} else {
-			try {
-				wasmPoolMakeRoom();
-			} catch (error) {
-				try {
-					udp.close?.();
-				} catch {}
-				throw error;
-			}
-			mgr = createManager();
-			wasmPoolPut(key, mgr);
-		}
-		const pooledMgr = mgr;
-		let leased = true;
-		lease = () => {
-			if (!leased) return;
-			leased = false;
-			wasmPoolRelease(pooledMgr);
-		};
+			peerAddr,
+			opts,
+			normalized,
+			caFingerprint,
+		}));
 	} else {
 		mgr = createManager();
 		mgr._releaseWhenIdle();

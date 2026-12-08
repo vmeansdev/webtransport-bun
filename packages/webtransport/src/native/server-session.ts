@@ -35,10 +35,8 @@ import type {
 	WebTransportBidirectionalStream,
 	WebTransportReceiveStream,
 } from "./types-session.js";
-import {
-	createServerIncomingBidiStreams,
-	createServerIncomingUniStreams,
-} from "./web-streams-server-uni.js";
+import { createServerIncomingBidiStreams } from "./web-streams-server-bidi.js";
+import { createServerIncomingUniStreams } from "./web-streams-server-uni.js";
 
 /** @internal */
 export class NativeServerSession implements ServerSession {

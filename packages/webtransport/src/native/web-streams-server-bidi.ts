@@ -1,4 +1,3 @@
-import type { Duplex } from "node:stream";
 import { toUint8Array } from "../buffer-source.js";
 import {
 	E_SESSION_CLOSED,
@@ -14,39 +13,12 @@ import {
 	type StreamSinkHandle as StreamSinkHandleType,
 	type StreamSinkOptions as StreamSinkOptionsType,
 } from "../sink.js";
-import {
-	type Resettable,
-	type StopSendable,
-	WT_RESET,
-	WT_STOP_SENDING,
-} from "../streams.js";
+import { WT_RESET, WT_STOP_SENDING } from "../streams.js";
 import type { ErrorCode } from "../types.js";
 import type { NativeBidiStreamHandle } from "./addon-types.js";
 import { toWebTransportError } from "./error-helpers.js";
 import type { WebTransportBidirectionalStream } from "./types-session.js";
-
-/** @internal */
-export function attachServerBidiControls(
-	duplex: Duplex,
-	stream: {
-		readable: ReadableStream<Uint8Array>;
-		writable: WritableStream<Uint8Array>;
-	},
-): WebTransportBidirectionalStream {
-	const withControls = stream as WebTransportBidirectionalStream;
-	const reset = (duplex as unknown as Partial<Resettable>)[WT_RESET];
-	if (typeof reset === "function") {
-		withControls[WT_RESET] = (code?: number) => reset.call(duplex, code);
-	}
-	const stopSending = (duplex as unknown as Partial<StopSendable>)[
-		WT_STOP_SENDING
-	];
-	if (typeof stopSending === "function") {
-		withControls[WT_STOP_SENDING] = (code?: number) =>
-			stopSending.call(duplex, code);
-	}
-	return withControls;
-}
+import { createServerIncomingStreamLoop } from "./web-streams-server-accept.js";
 
 /** @internal */
 export type ServerIncomingStreamResource = {
@@ -284,4 +256,22 @@ export function attachServerBidiResourceControls(
 	).openReadSink = (opts?: StreamSinkOptionsType) =>
 		(resource as ServerIncomingBidiResource).openReadSink(opts);
 	return withControls;
+}
+
+/** @internal */
+export function createServerIncomingBidiStreams(
+	nativeHandle: any,
+	isClosed: () => boolean,
+	closedPromise?: Promise<unknown>,
+): ReadableStream<WebTransportBidirectionalStream> {
+	// Pull-based: streams are accepted from native only as fast as the
+	// consumer reads them, so a slow/stalled consumer cannot pile up
+	// unbounded native handles in the queue.
+	return createServerIncomingStreamLoop({
+		accept: () => nativeHandle.acceptBidiStream(),
+		discardAccepted: (nativeStream) => nativeStream?.reset?.(0),
+		wrap: createServerIncomingBidiWebStreams,
+		isClosed,
+		closedPromise,
+	});
 }
