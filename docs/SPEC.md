@@ -253,7 +253,7 @@ export type LimitsOptions = {
   /** Max streams across all sessions. At limit, new streams (accept or create) are rejected. */
   maxStreamsGlobal: number;
 
-  maxDatagramSize: number; // hard cap in bytes (also must respect negotiated max); a server drops a larger inbound datagram and counts it in datagramsDroppedTooLarge, on both engines
+  maxDatagramSize: number; // hard cap in bytes (also must respect negotiated max); a server drops a larger inbound datagram and counts it in datagramsDroppedTooLarge, on both engines. A client applies it to what it sends only: a larger inbound datagram is delivered, on both engines (bounded by QUIC's path maximum and the receive byte budget)
   // Byte governors for queued data. Stream bytes are accounted per direction:
   // queued sends and queued receives each get half of maxQueuedBytesGlobal and
   // of maxQueuedBytesPerSession, and each direction of a stream gets the whole
@@ -292,7 +292,8 @@ export type LimitsOptions = {
 // Server-only fields: maxSessions, maxHandshakesInFlight and maxStreamsGlobal
 // govern the server's admission; a client accepts them but has nothing to
 // apply them to. Both sides enforce the per-session stream caps, the queued-
-// byte budgets, maxDatagramSize and the timeouts.
+// byte budgets and the timeouts; maxDatagramSize caps what either side sends,
+// and only a server also drops larger inbound datagrams.
 
 export type ServerOptions = {
   host?: string;          // IP literal only; "::" binds dual-stack; default: 0.0.0.0

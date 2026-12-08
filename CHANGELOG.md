@@ -1127,6 +1127,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- SPEC states that a client's `limits.maxDatagramSize` caps what it sends
+  only: a larger inbound datagram is delivered on both engines, while a server
+  drops one. The old wording ("both sides enforce maxDatagramSize") read as if
+  clients dropped them too.
+
 - The W3C facades (`WebTransport`, `WasmWebTransport`) convert `sendOrder` as
   WebIDL `long long` without `[EnforceRange]`, as the draft declares it: `"x"`
   is `0`, `1.5` is `1` and `2 ** 70` wraps to `0`, where both facades threw
