@@ -40,7 +40,7 @@ mod tests {
         let identity = Identity::self_signed(["localhost", "127.0.0.1"]).expect("identity");
         let server = Endpoint::server(
             ServerConfig::builder()
-                .with_bind_default(0)
+                .with_bind_address(([127, 0, 0, 1], 0).into())
                 .with_identity(identity)
                 .build(),
         )

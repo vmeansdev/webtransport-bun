@@ -4663,7 +4663,7 @@ mod tests {
     ) -> Loopback {
         use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
         let identity = Identity::self_signed(["localhost", "127.0.0.1"]).expect("identity");
-        let builder = ServerConfig::builder().with_bind_default(0);
+        let builder = ServerConfig::builder().with_bind_address(([127, 0, 0, 1], 0).into());
         let config = match server_transport {
             Some(transport) => builder.with_custom_transport(identity, transport).build(),
             None => builder.with_identity(identity).build(),
