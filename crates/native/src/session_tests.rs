@@ -415,6 +415,19 @@ fn session_metrics_snapshot_from_reads_atomics() {
 }
 
 #[test]
+fn handle_metrics_keep_the_retained_block_once_the_registry_entry_is_gone() {
+    let retained = Arc::new(SessionMetrics::default());
+    retained.datagrams_out.store(3, Ordering::Relaxed);
+    retained.datagrams_in.store(2, Ordering::Relaxed);
+    let snap = session_metrics_for_handle(Some(&retained), "closed-and-removed");
+    assert_eq!(snap.datagrams_out, 3.0);
+    assert_eq!(snap.datagrams_in, 2.0);
+
+    let unresolved = session_metrics_for_handle(None, "closed-and-removed");
+    assert_eq!(unresolved.datagrams_out, 0.0);
+}
+
+#[test]
 fn stream_kind_has_capacity_respects_global_and_per_kind_caps() {
     let sm = SessionMetrics::default();
     assert!(stream_kind_has_capacity("bidi", 0, 10, &sm, 2, 2));
@@ -532,8 +545,14 @@ struct LoopbackSession {
 /// Start a loopback server, connect a real client, and return the accepted
 /// server-side session. Callers drive real QUIC streams through it.
 async fn start_loopback_session(server_id: u64) -> LoopbackSession {
+    start_loopback_session_with(server_id, &crate::limits::Limits::default()).await
+}
+
+async fn start_loopback_session_with(
+    server_id: u64,
+    limits: &crate::limits::Limits,
+) -> LoopbackSession {
     use crate::client::insecure_loopback_client_config;
-    use crate::limits::Limits;
     use crate::rate_limit::RateLimits;
     use crate::server_metrics::ServerMetrics;
     use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
@@ -545,7 +564,7 @@ async fn start_loopback_session(server_id: u64) -> LoopbackSession {
     let (shutdown_tx, port) = spawn_server_instance(
         server_id,
         Arc::clone(&metrics),
-        &Limits::default(),
+        limits,
         &RateLimits::default(),
         "127.0.0.1",
         0,
@@ -583,6 +602,45 @@ async fn start_loopback_session(server_id: u64) -> LoopbackSession {
         _endpoint: endpoint,
         _shutdown: shutdown,
     }
+}
+
+/// The peer must see WebTransport application code 0 on both halves of a
+/// refused bidi stream. Read through quinn so the raw wire code is visible:
+/// wtransport's `stopped()` reports raw 0 and mapped 0 alike.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn loopback_over_cap_bidi_refusal_puts_mapped_code_0_on_both_halves() {
+    let limits = crate::limits::Limits {
+        max_streams_per_session_bidi: 0,
+        ..crate::limits::Limits::default()
+    };
+    let session = start_loopback_session_with(u64::MAX - 34, &limits).await;
+    // WT_APPLICATION_ERROR_FIRST: application code 0 mapped for the wire.
+    let mapped_zero = wtransport::quinn::VarInt::from_u64(0x52e4_a40f_a8db).unwrap();
+    let (mut tx, mut rx) = session
+        .conn
+        .open_bi()
+        .await
+        .expect("open bi")
+        .await
+        .expect("bi");
+    tx.write_all(b"x").await.expect("write");
+    let stopped = tokio::time::timeout(Duration::from_secs(5), tx.quic_stream_mut().stopped())
+        .await
+        .expect("stop timeout");
+    assert_eq!(stopped.ok().flatten(), Some(mapped_zero));
+    let mut buf = [0u8; 8];
+    let read = tokio::time::timeout(Duration::from_secs(5), rx.quic_stream_mut().read(&mut buf))
+        .await
+        .expect("reset timeout");
+    assert!(
+        matches!(read, Err(wtransport::quinn::ReadError::Reset(code)) if code == mapped_zero),
+        "{read:?}"
+    );
+    assert_eq!(
+        session.metrics.limit_exceeded_count.load(Ordering::Relaxed),
+        1
+    );
+    session_registry::close_session(&session.id, 0, "done");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -797,6 +855,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
             truncated: None,
         },
         0,
+        None,
     )
     .await;
     assert_eq!(
@@ -819,16 +878,16 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         "every element released its own reservation"
     );
 
-    // A budget no element can ever fit makes every reservation time out.
-    // The whole call must cost one `backpressure_timeout_ms`, not one per
-    // element, and it reports the index it stopped at.
+    // A budget that stays full makes every reservation time out. The whole
+    // call must cost one `backpressure_timeout_ms`, not one per element,
+    // and it reports the index it stopped at.
     let starved_id = format!("{id}-starved");
     let starved = Limits {
-        max_queued_bytes_per_session: 1,
+        max_queued_bytes_per_session: 100,
         backpressure_timeout_ms: 150,
         ..Default::default()
     };
-    session_registry::insert(
+    let (_, _, _, _, _, starved_sm, _) = session_registry::insert(
         starved_id.clone(),
         server_id,
         session.conn.clone(),
@@ -836,6 +895,14 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         starved,
         false,
     );
+    assert!(metrics
+        .try_reserve_queued_bytes_with_session(
+            &starved_sm.queued_bytes,
+            100,
+            Limits::default().max_queued_bytes_global,
+            100,
+        )
+        .is_ok());
     let started = std::time::Instant::now();
     let result = send_datagram_batch_for_session(
         &starved_id,
@@ -844,6 +911,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
             truncated: None,
         },
         0,
+        None,
     )
     .await;
     let elapsed = started.elapsed();
@@ -872,6 +940,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
             truncated: None,
         },
         150,
+        None,
     )
     .await;
     let elapsed = started.elapsed();
@@ -908,6 +977,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
             truncated: None,
         },
         0,
+        None,
     )
     .await;
     assert_eq!(
@@ -932,6 +1002,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
             truncated: None,
         },
         0,
+        None,
     )
     .await;
     assert_eq!(
@@ -1127,16 +1198,20 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
 
     // No budget: the synchronous send declines instead of waiting, and only
     // the fallback pays for a promise — which is exactly what the counter
-    // is there to report.
+    // is there to report. The one byte the budget holds is taken, so the
+    // one-byte send waits rather than failing as larger than the budget.
+    assert!(metrics
+        .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 1, 1, 1)
+        .is_ok());
     assert_eq!(
-        try_send_datagram_for_session(&client_id, b"ab"),
+        try_send_datagram_for_session(&client_id, b"a"),
         Some(WOULD_BLOCK),
         "a send with no budget must decline rather than block the JS thread"
     );
     let async_sends_before_fallback = metrics
         .datagram_sends_async
         .load(std::sync::atomic::Ordering::Relaxed);
-    let timeout_err = send_datagram_for_session(&client_id, b"ab")
+    let timeout_err = send_datagram_for_session(&client_id, b"a")
         .await
         .unwrap_err();
     assert!(timeout_err.reason.contains("E_BACKPRESSURE_TIMEOUT"));
@@ -1146,6 +1221,18 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
             .load(std::sync::atomic::Ordering::Relaxed),
         async_sends_before_fallback + 1,
         "the parking send must count itself"
+    );
+    let too_large_err = send_datagram_for_session(&client_id, b"ab")
+        .await
+        .unwrap_err();
+    assert!(
+        too_large_err.reason.contains("E_QUEUE_FULL"),
+        "a send larger than the session budget can never wait its way in"
+    );
+    crate::server_metrics::ServerMetrics::release_session_queued_bytes(
+        &sm.queued_bytes,
+        &metrics,
+        1,
     );
 
     let slot = session_registry::DatagramSlot::new(

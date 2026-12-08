@@ -13,8 +13,7 @@ use crate::session::{
     create_uni_stream_for_session, discard_bidi_streams_for_session, discard_datagram_for_session,
     discard_datagrams_for_session, discard_uni_streams_for_session, handle_bidi_probe_for_session,
     handle_uni_probe_for_session, read_datagram_batch_for_session, read_datagram_for_session,
-    send_datagram_batch_for_session, send_datagram_for_session, session_metrics_snapshot_from,
-    wait_session_stream_capacity,
+    send_datagram_batch_for_session, session_metrics_for_handle, wait_session_stream_capacity,
 };
 use crate::session_registry;
 use crate::RUNTIME;
@@ -26,6 +25,9 @@ pub struct SessionHandle {
     peer_port: u32,
     /// This session's owner counter block, resolved once at construction.
     pub(super) ops: std::sync::Arc<crate::async_ops::OwnerAsyncOps>,
+    /// This session's metrics block, resolved once at construction so the
+    /// counters outlive the registry entry. It holds the atomics only.
+    pub(super) metrics: Option<std::sync::Arc<session_registry::SessionMetrics>>,
 }
 
 #[napi]
@@ -36,11 +38,13 @@ impl SessionHandle {
             Some(owner) => crate::async_ops::owner_ops(owner),
             None => crate::async_ops::orphan_ops(),
         };
+        let metrics = session_registry::get_session_metrics(&id);
         Self {
             id: id.into(),
             peer_ip,
             peer_port,
             ops,
+            metrics,
         }
     }
 
@@ -110,10 +114,12 @@ impl SessionHandle {
 
     #[napi(ts_return_type = "Promise<void>")]
     pub fn send_datagram(&self, env: Env, data: Buffer) -> Result<JsObject> {
-        let id = self.id.clone();
         let bytes = data.as_ref().to_vec();
+        // Takes the send's place in line now, on the JS thread, so parked
+        // sends keep the order they were made in.
+        let send = crate::session::begin_datagram_send(&self.id, &bytes);
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
-            send_datagram_for_session(&id, &bytes).await
+            send.finish(&bytes).await
         })
     }
 

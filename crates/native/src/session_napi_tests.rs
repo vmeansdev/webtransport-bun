@@ -17,7 +17,7 @@ fn every_async_session_method_goes_through_spawn_counted() {
          operation stays visible to the close contract"
     );
     assert!(
-        source.contains("Ok(send_datagram_batch_for_session(&id, prepared, elapsed).await)"),
+        source.contains("Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)"),
         "the batched datagram send must be spawned counted, like its peers"
     );
 }

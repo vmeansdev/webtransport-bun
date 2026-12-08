@@ -67,8 +67,9 @@ impl SessionHandle {
         let id = self.id.clone();
         let prepared = crate::datagram_batch::prepare_batch(&data);
         let elapsed = u64::from(elapsed_ms.unwrap_or(0));
+        let place = crate::session::begin_datagram_batch(&id);
         self.spawn_counted(env, AsyncOpKind::Datagram, async move {
-            Ok(send_datagram_batch_for_session(&id, prepared, elapsed).await)
+            Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)
         })
     }
 
@@ -109,11 +110,7 @@ impl SessionHandle {
     }
 
     pub(super) fn metrics_snapshot_impl(&self) -> WtResult<crate::metrics::SessionMetricsSnapshot> {
-        panic_guard::catch_panic(|| {
-            Ok(session_metrics_snapshot_from(
-                session_registry::get_session_metrics(&self.id).as_deref(),
-            ))
-        })
-        .map_err(wt_from_reason)
+        panic_guard::catch_panic(|| Ok(session_metrics_for_handle(self.metrics.as_ref(), &self.id)))
+            .map_err(wt_from_reason)
     }
 }

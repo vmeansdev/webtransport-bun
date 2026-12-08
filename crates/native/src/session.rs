@@ -156,11 +156,33 @@ pub(crate) fn session_metrics_snapshot_from(
     }
 }
 
+/// What a session handle's `metricsSnapshot()` reports: the metrics block it
+/// retained when it was built, so a closed session keeps its last counters
+/// after its registry entry is gone; the registry's block when none was
+/// retained (a handle built for an unknown or already-removed session).
+pub(crate) fn session_metrics_for_handle(
+    retained: Option<&Arc<SessionMetrics>>,
+    session_id: &str,
+) -> crate::metrics::SessionMetricsSnapshot {
+    match retained {
+        Some(sm) => session_metrics_snapshot_from(Some(sm)),
+        None => session_metrics_snapshot_from(
+            session_registry::get_session_metrics(session_id).as_deref(),
+        ),
+    }
+}
+
+mod datagrams_park;
 mod datagrams_recv;
 mod datagrams_send;
 mod stream_discard;
 mod streams;
 
+#[cfg(test)]
+pub(crate) use datagrams_park::send_datagram_for_session;
+pub(crate) use datagrams_park::{
+    begin_datagram_batch, begin_datagram_send, send_datagram_batch_for_session,
+};
 #[cfg(test)]
 use datagrams_recv::{clamp_batch_max, read_datagram_batch_from_state};
 pub(crate) use datagrams_recv::{
@@ -168,9 +190,8 @@ pub(crate) use datagrams_recv::{
     read_datagram_for_session,
 };
 pub(crate) use datagrams_send::{
-    send_datagram_batch_for_session, send_datagram_for_session, send_datagram_mirror_for_owner,
-    send_datagram_mirror_paced_for_owner, try_send_datagram_for_session,
-    try_send_datagram_on_state, WOULD_BLOCK,
+    send_datagram_mirror_for_owner, send_datagram_mirror_paced_for_owner,
+    try_send_datagram_for_session, try_send_datagram_on_state, WOULD_BLOCK,
 };
 pub(crate) use stream_discard::{
     discard_bidi_streams_for_session, discard_uni_streams_for_session,

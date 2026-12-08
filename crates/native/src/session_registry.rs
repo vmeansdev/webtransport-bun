@@ -27,6 +27,11 @@ pub struct SessionMetrics {
     pub queued_bytes_send: AtomicU64,
     /// This session's share of `ServerMetrics::streams_abandoned`.
     pub streams_abandoned: AtomicU64,
+    /// Payload bytes of datagram sends parked on backpressure, capped at
+    /// `max_queued_bytes_per_session` so parked sends cannot grow without bound.
+    pub datagram_bytes_waiting: AtomicU64,
+    /// Datagram sends that may wait, in the order they were made.
+    pub datagram_send_line: DatagramSendLine,
 }
 
 impl SessionMetrics {
@@ -40,9 +45,20 @@ impl SessionMetrics {
 pub enum DatagramCapacityError {
     Closed,
     Timeout,
+    /// Parking this send would take the session's waiting payload bytes past
+    /// `max_queued_bytes_per_session`.
+    QueueFull,
 }
 
 /// Reserve datagram queue credit without losing capacity or lifecycle wakes.
+///
+/// A send that cannot reserve at once parks, but only while the payload bytes
+/// of every parked send on the session stay within
+/// `max_queued_bytes_per_session`; past that it fails with `QueueFull` and
+/// never counts a wait. Sends take budget in [`DatagramSendLine`] order: a send
+/// with a `place` waits for the front, one without goes ahead only while no
+/// send is waiting and otherwise joins the back on its first wait.
+#[allow(clippy::too_many_arguments)]
 pub async fn reserve_datagram_capacity(
     metrics: &Arc<ServerMetrics>,
     session_metrics: &Arc<SessionMetrics>,
@@ -51,7 +67,10 @@ pub async fn reserve_datagram_capacity(
     limits: &crate::limits::Limits,
     reserved: u64,
     deadline: Instant,
+    place: Option<&SendLinePlace>,
 ) -> std::result::Result<(), DatagramCapacityError> {
+    let mut joined = None;
+    let mut first = true;
     loop {
         let session_notified = session_notify.notified();
         tokio::pin!(session_notified);
@@ -64,14 +83,19 @@ pub async fn reserve_datagram_capacity(
             return Err(DatagramCapacityError::Closed);
         }
 
-        if metrics
-            .try_reserve_queued_bytes_with_session(
-                &session_metrics.queued_bytes,
-                reserved,
-                limits.max_queued_bytes_global,
-                limits.max_queued_bytes_per_session,
-            )
-            .is_ok()
+        let at_front = match place.or(joined.as_ref()) {
+            Some(place) => place.is_front(),
+            None => session_metrics.datagram_send_line.is_empty(),
+        };
+        if at_front
+            && metrics
+                .try_reserve_queued_bytes_with_session(
+                    &session_metrics.queued_bytes,
+                    reserved,
+                    limits.max_queued_bytes_global,
+                    limits.max_queued_bytes_per_session,
+                )
+                .is_ok()
         {
             if lifecycle_closed.load(Ordering::Acquire) {
                 metrics.release_datagram_capacity(
@@ -81,12 +105,27 @@ pub async fn reserve_datagram_capacity(
                 );
                 return Err(DatagramCapacityError::Closed);
             }
+            if let Some(place) = place {
+                place.uncharge();
+            }
             return Ok(());
         }
 
-        metrics
-            .backpressure_wait_count
-            .fetch_add(1, Ordering::Relaxed);
+        let waiting = match place {
+            Some(place) => place,
+            None => {
+                joined.get_or_insert_with(|| SendLinePlace::join(session_metrics, session_notify))
+            }
+        };
+        waiting.charge(reserved, limits.max_queued_bytes_per_session)?;
+
+        // Each send that has to wait counts once, however often it is woken.
+        if first {
+            metrics
+                .backpressure_wait_count
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        first = false;
 
         let now = Instant::now();
         if now >= deadline {
@@ -183,6 +222,7 @@ mod datagram_slot;
 mod discard;
 mod lifecycle;
 mod ops;
+mod send_line;
 
 pub(crate) use datagram_slot::TRANSPORT_ZERO_COPY_MIN_PAYLOAD;
 #[cfg(test)]
@@ -199,6 +239,7 @@ pub use ops::{
     get_stream_accept_state, get_stream_capacity_notify, insert, owner_entry_count, owner_of,
     owner_quic_aggregate, uni_discard_state, zero_rtt_state, DatagramSendState,
 };
+pub use send_line::{DatagramSendLine, SendLinePlace};
 
 #[cfg(test)]
 #[path = "session_registry_tests.rs"]

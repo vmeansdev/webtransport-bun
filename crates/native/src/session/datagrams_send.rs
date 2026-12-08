@@ -1,4 +1,4 @@
-//! Server session datagram send, batch send, and mirror operations.
+//! Server session non-parking datagram send and mirror operations.
 
 use super::*;
 
@@ -49,14 +49,16 @@ pub(crate) fn try_send_datagram_on_state(
         return Some("E_SESSION_CLOSED");
     }
     let sz_u64 = sz as u64;
-    if !metrics
-        .try_reserve_queued_bytes_with_session(
-            &sm.queued_bytes,
-            sz_u64,
-            limits.max_queued_bytes_global,
-            limits.max_queued_bytes_per_session,
-        )
-        .is_ok()
+    // Behind a waiting send this one waits too, so it cannot overtake it.
+    if !sm.datagram_send_line.is_empty()
+        || !metrics
+            .try_reserve_queued_bytes_with_session(
+                &sm.queued_bytes,
+                sz_u64,
+                limits.max_queued_bytes_global,
+                limits.max_queued_bytes_per_session,
+            )
+            .is_ok()
     {
         return Some(WOULD_BLOCK);
     }
@@ -161,111 +163,4 @@ pub(crate) fn send_datagram_mirror_paced_for_owner(
         targets,
         payload,
     ))
-}
-
-pub(crate) async fn send_datagram_for_session(id: &str, bytes: &[u8]) -> Result<()> {
-    let Some(state) = session_registry::get_datagram_send_state(id) else {
-        return Err(napi::Error::from_reason("E_SESSION_CLOSED"));
-    };
-    // Counted here rather than at the binding: this function *is* the parking
-    // path, so the counter reads as "datagrams that needed an N-API promise",
-    // which is the exposure this server has to the host-loop reference class.
-    state.1.datagram_sends_async.fetch_add(1, Ordering::Relaxed);
-    let deadline = Instant::now() + Duration::from_millis(state.3.backpressure_timeout_ms);
-    send_datagram_on_state(&state, bytes, deadline).await
-}
-
-/// Send up to `DATAGRAM_BATCH_MAX` datagrams across one N-API crossing.
-///
-/// The session's send state and the backpressure deadline are both resolved
-/// once, at entry, and shared by every element: a caller who asked for one call
-/// gets one call's worth of patience, where per-element deadlines would let a
-/// 256-element batch park for 256 × `backpressure_timeout_ms`.
-///
-/// `elapsed_ms` extends that guarantee past the 256-element crossing cap. An
-/// array longer than the cap becomes several of these calls, and each one would
-/// otherwise start a fresh deadline — buying a 1024-element caller four
-/// deadlines for the one call it made. The chunker reports how long the call has
-/// already run and the deadline is what remains of the budget, so the patience
-/// belongs to the call rather than to the crossing. A budget already spent still
-/// sends everything that does not have to wait: `reserve_datagram_capacity`
-/// tries the reservation before it ever looks at the deadline.
-///
-/// Reservation
-/// stays strictly per element — reserving `sum(len)` against
-/// `max_queued_bytes_per_session` would be the park-forever class fixed by
-/// `5ad0245`, waiting on a release that can never come whenever a configured
-/// budget is smaller than the batch. At N=1 this is the same state lookup, the
-/// same deadline expression and the same reservation call as
-/// `send_datagram_for_session`, so batch-of-1 is that function.
-pub(crate) async fn send_datagram_batch_for_session(
-    id: &str,
-    prepared: crate::datagram_batch::PreparedBatch,
-    elapsed_ms: u64,
-) -> crate::datagram_batch::DatagramBatchResult {
-    let Some(state) = session_registry::get_datagram_send_state(id) else {
-        return crate::datagram_batch::DatagramBatchResult::new(
-            0,
-            Some("E_SESSION_CLOSED".to_string()),
-        );
-    };
-    // Every element of a batched send rides one N-API promise, so each one is
-    // exposed to the host-loop reference class the single-send path counts.
-    state
-        .1
-        .datagram_sends_async
-        .fetch_add(prepared.items.len() as u64, Ordering::Relaxed);
-    let deadline = Instant::now()
-        + Duration::from_millis(state.3.backpressure_timeout_ms.saturating_sub(elapsed_ms));
-    crate::datagram_batch::send_prepared(prepared, |bytes| {
-        let state = &state;
-        async move {
-            send_datagram_on_state(state, &bytes, deadline)
-                .await
-                .map_err(|err| err.reason.clone())
-        }
-    })
-    .await
-}
-
-/// One datagram against an already-resolved session state and deadline.
-async fn send_datagram_on_state(
-    state: &session_registry::DatagramSendState,
-    bytes: &[u8],
-    deadline: Instant,
-) -> Result<()> {
-    let (conn, metrics, sm, limits, datagram_capacity_notify, lifecycle_closed) = state;
-    let sz = bytes.len();
-    if sz > limits.max_datagram_size {
-        return Err(napi::Error::from_reason("E_QUEUE_FULL"));
-    }
-    let sz_u64 = sz as u64;
-    session_registry::reserve_datagram_capacity(
-        metrics,
-        sm,
-        datagram_capacity_notify,
-        lifecycle_closed,
-        limits,
-        sz_u64,
-        deadline,
-    )
-    .await
-    .map_err(|err| match err {
-        session_registry::DatagramCapacityError::Closed => {
-            napi::Error::from_reason("E_SESSION_CLOSED")
-        }
-        session_registry::DatagramCapacityError::Timeout => {
-            napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT")
-        }
-    })?;
-    let start = std::time::Instant::now();
-    let result = conn
-        .send_datagram(bytes)
-        .map_err(|_| napi::Error::from_reason("E_SESSION_CLOSED"));
-    metrics.release_datagram_capacity(&sm.queued_bytes, datagram_capacity_notify, sz_u64);
-    result?;
-    metrics.datagram_enqueue_histogram.observe(start.elapsed());
-    metrics.datagrams_out.fetch_add(1, Ordering::Relaxed);
-    sm.datagrams_out.fetch_add(1, Ordering::Relaxed);
-    Ok(())
 }
