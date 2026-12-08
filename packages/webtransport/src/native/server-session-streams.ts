@@ -24,6 +24,8 @@ import type { ServerStreamResource } from "./web-streams-server-resource.js";
  * The streams a server session opens itself, held until they finish or the
  * session ends: as Node streams (the root `ServerSession` surface) and as W3C
  * pairs (`/portable`), like the accepted ones.
+ *
+ * @internal
  */
 export class ServerSessionStreams {
 	readonly #webStreams = new Set<ServerStreamResource>();

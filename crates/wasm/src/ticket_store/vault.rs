@@ -105,7 +105,7 @@ pub(super) fn client_ticket_vault_take(
     Some(exported)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(super) fn client_ticket_vault_clear_for_test() {
     let mut vault = client_ticket_vault()
         .lock()
@@ -114,7 +114,7 @@ pub(super) fn client_ticket_vault_clear_for_test() {
     vault.order.clear();
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(super) fn client_ticket_vault_len_for_test() -> usize {
     client_ticket_vault()
         .lock()

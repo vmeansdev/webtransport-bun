@@ -4,11 +4,9 @@
 // App (where `UDPSocket` exists) the wasm backend is used instead, fed by a
 // `UdpTransport` (Direct Sockets in production, InMemoryRelay in tests).
 
-export {
-	connectWasm,
-	validateWasmConnectOptions,
-	type WasmConnectOptions,
-} from "./backend/connect.js";
+export { connectWasm, type WasmConnectOptions } from "./backend/connect.js";
+/** @internal */
+export { validateWasmConnectOptions } from "./backend/connect-options.js";
 export { WasmTransportManager } from "./backend/manager.js";
 export { normalizeWasmEndpointOptions } from "./backend/options.js";
 export {
@@ -21,11 +19,9 @@ export {
 	type WasmNormalizedLimits,
 } from "./backend/options-defaults.js";
 export type { WasmPayloadReservation } from "./backend/reservations.js";
-export {
-	assertCertGenerationOptions,
-	createWasmServer,
-	serveOverUdp,
-} from "./backend/server.js";
+/** @internal */
+export { assertCertGenerationOptions } from "./backend/server.js";
+export { createWasmServer, serveOverUdp } from "./backend/server.js";
 export { WasmSession } from "./backend/session.js";
 export { WasmStream } from "./backend/stream.js";
 export {

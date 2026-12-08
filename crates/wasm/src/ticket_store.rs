@@ -229,7 +229,7 @@ mod early_data;
 pub use early_data::{configure_client_early_data, configure_server_early_data};
 mod vault;
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 use vault::{client_ticket_vault_clear_for_test, client_ticket_vault_len_for_test};
 use vault::{
     client_ticket_vault_put, client_ticket_vault_restore, client_ticket_vault_take,

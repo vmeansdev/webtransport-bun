@@ -1,6 +1,6 @@
 import type { FacadeConnStats } from "./webtransport-facade-helpers.js";
 
-/** The byte and datagram counts a `WebTransport` facade reports in getStats(). */
+/** @internal The byte and datagram counts a `WebTransport` facade reports in getStats(). */
 export class FacadeTraffic {
 	readonly connStats: FacadeConnStats = {
 		bytesSent: 0,

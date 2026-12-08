@@ -17,10 +17,7 @@ import type { WasmNormalizedEndpointOptions } from "./options-defaults.js";
 import { awaitClientReady } from "./reservations.js";
 import type { WasmSession } from "./session.js";
 
-export {
-	validateWasmConnectOptions,
-	type WasmConnectOptions,
-} from "./connect-options.js";
+export type { WasmConnectOptions } from "./connect-options.js";
 
 function acquirePooledManager(args: {
 	createManager: () => WasmTransportManager;

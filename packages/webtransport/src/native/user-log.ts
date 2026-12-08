@@ -21,7 +21,7 @@ export function callUserLog(
 	}
 }
 
-/** Native log batches to {@link LogEvent}s, each through {@link callUserLog}. */
+/** @internal Native log batches to {@link LogEvent}s, each through {@link callUserLog}. */
 export function nativeLogForwarder(
 	log: (event: LogEvent) => void,
 ): (events: NativeLogEvent[]) => void {
