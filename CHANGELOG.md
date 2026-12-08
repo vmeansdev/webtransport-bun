@@ -1122,6 +1122,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `serveOverUdp` refuses a `certPem` without `keyPem` (or the reverse) with
+  `E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted`,
+  as `createServer` does, before it binds. It used to generate a certificate
+  and ignore the half it was given.
+
 - Server `sendDatagram()` calls that wait for byte budget go out in the order
   they were called on native, as on wasm. Every native waiter woke on each
   release and raced for the budget, so five 500-byte sends parked behind a

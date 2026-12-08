@@ -67,6 +67,11 @@ import {
 	assertOptionsContainer,
 	optionKeys,
 } from "./options.js";
+import {
+	assertPemArgument,
+	assertPemPairComplete,
+	decodePem,
+} from "./server-tls-args.js";
 import type { WebTransportLike, WtCloseInfo } from "./shared.js";
 import {
 	createW3CMappedError,
@@ -2972,6 +2977,21 @@ type ServeOverUdpOptions = {
 	onSession: (session: WasmSession) => void;
 } & WasmEndpointOptions;
 
+/**
+ * The PEM pair to build the endpoint with, or none to generate a certificate.
+ * As `createServer`: both halves or neither (an empty string is omitted).
+ */
+function serveOverUdpPemPair(
+	certPem: unknown,
+	keyPem: unknown,
+): { certPem: string; keyPem: string } | Record<string, never> {
+	assertPemArgument(certPem, "certPem");
+	assertPemArgument(keyPem, "keyPem");
+	return assertPemPairComplete(certPem, keyPem)
+		? { certPem: decodePem(certPem), keyPem: decodePem(keyPem) }
+		: {};
+}
+
 const SERVE_OVER_UDP_OPTION_KEYS = optionKeys<ServeOverUdpOptions>()([
 	"localAddress",
 	"localPort",
@@ -3037,6 +3057,7 @@ export async function serveOverUdp(
 	const normalized = normalizeEndpointOptions(opts, SERVE_OVER_UDP_OPTION_KEYS);
 	assertFunctionOption(opts.onSession, "onSession", true);
 	assertCertGenerationOptions(opts.commonName, opts.validityDays);
+	const pemFields = serveOverUdpPemPair(opts.certPem, opts.keyPem);
 	const udp = await bind(opts.localAddress ?? "0.0.0.0", opts.localPort);
 	// With the ephemeral port 0 the OS picks; the endpoint must be told the real
 	// port or it advertises :0 as its own address.
@@ -3050,10 +3071,6 @@ export async function serveOverUdp(
 			);
 		}
 		const notBefore = Math.floor(Date.now() / 1000) - 3600;
-		const pemFields =
-			opts.certPem != null && opts.keyPem != null
-				? { certPem: opts.certPem, keyPem: opts.keyPem }
-				: {};
 		const json = wasm.wt_new_server_with_options(
 			JSON.stringify({
 				addr: `${opts.localAddress ?? "0.0.0.0"}:${localPort}`,

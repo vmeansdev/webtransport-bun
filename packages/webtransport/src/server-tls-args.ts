@@ -86,6 +86,31 @@ function hasPemText(value: unknown): boolean {
 	return value instanceof Uint8Array && value.byteLength > 0;
 }
 
+/** PEM text of a `string | Uint8Array` option; `""` when absent. */
+export function decodePem(value: unknown): string {
+	if (value == null) return "";
+	return typeof value === "string"
+		? value
+		: new TextDecoder().decode(value as Uint8Array);
+}
+
+/**
+ * A server PEM pair given whole or not at all (an empty or blank half counts
+ * as omitted). Returns whether it was given.
+ */
+export function assertPemPairComplete(
+	certPem: unknown,
+	keyPem: unknown,
+): boolean {
+	const hasCert = decodePem(certPem).trim().length > 0;
+	if (hasCert !== decodePem(keyPem).trim().length > 0)
+		refuse(
+			E_INVALID_ARGUMENT,
+			"certPem and keyPem must both be set or both omitted",
+		);
+	return hasCert;
+}
+
 /** `updateCert()` replaces the default pair, so it needs both halves. */
 export function assertCertPairArgument(tls: unknown): void {
 	assertTlsArgumentObject(tls, "tls");

@@ -255,6 +255,7 @@ import {
 	assertSniEntryArgument,
 	assertTlsArgumentObject,
 	assertTlsUpdateArgument,
+	decodePem,
 	validateUnknownSniPolicy,
 } from "./server-tls-args.js";
 import {
@@ -2851,12 +2852,6 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 	assertPemArgument((opts.tls as TlsOptions).caPem, "tls.caPem");
 	assertSniEntriesArgument(opts.tls.sni, "tls.sni");
 
-	const decodePem = (value: string | Uint8Array | undefined): string =>
-		typeof value === "string"
-			? value
-			: value != null
-				? new TextDecoder().decode(value)
-				: "";
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
 	if ((certPem.trim().length === 0) !== (keyPem.trim().length === 0)) {

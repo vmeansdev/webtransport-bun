@@ -20,6 +20,7 @@ import type {
 	PortableServerSession,
 } from "./portable.js";
 import { sessionWebStreams } from "./server-internals.js";
+import { decodePem } from "./server-tls-args.js";
 
 /**
  * Adapt a native `ServerSession` to {@link PortableServerSession}.
@@ -120,9 +121,4 @@ export async function createNativePortableServer(
 		address: server.address,
 		close: () => server.close(),
 	};
-}
-
-function decodePem(value: string | Uint8Array | undefined): string {
-	if (value == null) return "";
-	return typeof value === "string" ? value : new TextDecoder().decode(value);
 }

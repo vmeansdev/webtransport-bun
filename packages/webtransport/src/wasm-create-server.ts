@@ -31,11 +31,13 @@ import {
 	assertNoServerCaPem,
 	assertNoServerName,
 	assertPemArgument,
+	assertPemPairComplete,
 	assertServerNameArgument,
 	assertSniEntriesArgument,
 	assertSniEntryArgument,
 	assertTlsArgumentObject,
 	assertTlsUpdateArgument,
+	decodePem,
 	validateUnknownSniPolicy,
 } from "./server-tls-args.js";
 import type { UdpTransport } from "./wasm-relay.js";
@@ -173,11 +175,6 @@ export interface WasmWebTransportServer {
 	 * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
 	 */
 	unwrap(): WasmTransportManager;
-}
-
-function decodePem(value: string | Uint8Array | undefined): string {
-	if (value == null) return "";
-	return typeof value === "string" ? value : new TextDecoder().decode(value);
 }
 
 function decodeSniEntry(entry: WasmSniEntry): {
@@ -448,13 +445,7 @@ export async function createServer(
 
 	const certPem = decodePem(opts.tls.certPem);
 	const keyPem = decodePem(opts.tls.keyPem);
-	const hasPem = certPem.trim().length > 0 && keyPem.trim().length > 0;
-	if (certPem.trim().length > 0 !== keyPem.trim().length > 0) {
-		throw new WebTransportError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			"E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted",
-		);
-	}
+	const hasPem = assertPemPairComplete(certPem, keyPem);
 	if (!hasPem && opts.tls.allowSelfSigned !== true) {
 		throw new WebTransportError(
 			E_TLS as ErrorCode,
