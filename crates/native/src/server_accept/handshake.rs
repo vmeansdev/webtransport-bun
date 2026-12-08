@@ -94,35 +94,6 @@ fn format_error_chain(err: &dyn std::error::Error) -> String {
     chain
 }
 
-async fn reject_over_max_sessions(
-    session_request: wtransport::endpoint::SessionRequest,
-    handshake: &server::HandshakeDeadline,
-    ctx: &AcceptCtx,
-    peer_ip_addr: std::net::IpAddr,
-    peer_ip: &str,
-    peer_port: u32,
-    authority: &str,
-) {
-    let reject_result = handshake.bound(session_request.accept()).await;
-    rate_limit::release_per_ip_session(ctx.owner_server_id, peer_ip_addr);
-    match reject_result {
-        Ok(Ok(conn)) => conn.close(
-            VarInt::from_u32(LIMIT_EXCEEDED_CLOSE_CODE),
-            b"E_LIMIT_EXCEEDED",
-        ),
-        Ok(Err(e)) => ctx.log(
-            "debug",
-            format_args!("maxSessions reject accept failed authority={authority:?} error={e}"),
-            Some((peer_ip, peer_port)),
-        ),
-        Err(server::HandshakeTimedOut) => ctx.log(
-            "warn",
-            format_args!("maxSessions reject handshake timed out authority={authority:?}"),
-            Some((peer_ip, peer_port)),
-        ),
-    }
-}
-
 async fn handle_incoming_session(
     incoming_session: wtransport::endpoint::IncomingSession,
     handshake: server::HandshakeDeadline,
@@ -222,16 +193,13 @@ async fn handle_incoming_session(
             format_args!("limit exceeded: maxSessions"),
             Some((&peer_ip, peer_port)),
         );
-        reject_over_max_sessions(
-            session_request,
-            &handshake,
-            &ctx,
-            peer_ip_addr,
-            &peer_ip,
-            peer_port,
-            &authority,
-        )
-        .await;
+        // Refuse at the CONNECT, before any 200: a client must never
+        // see its session established and then closed with 3992.
+        session_request.close(
+            VarInt::from_u32(LIMIT_EXCEEDED_CLOSE_CODE),
+            b"E_LIMIT_EXCEEDED",
+        );
+        rate_limit::release_per_ip_session(ctx.owner_server_id, peer_ip_addr);
         return;
     }
     let accept_result = match handshake.bound(session_request.accept()).await {
