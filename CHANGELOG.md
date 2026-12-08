@@ -1064,9 +1064,11 @@ branch, relative to `v1.0.0-rc.5`.
 - **Cross-stream read group, on by default (native server).** Server-accepted
   incoming streams are read through one process-level native read group, so
   every stream whose read completed while the event loop was busy crosses
-  Node-API in a single `next()`. Consumer-visible semantics are unchanged: no
-  read-ahead (one native read per outstanding consumer read), terminal events
-  never merged, and memory bounded by the existing QUIC windows and
+  Node-API in a single `next()`. Consumer-visible semantics are the direct
+  pull's: one native read per outstanding consumer read plus at most one
+  chunk read ahead, still charged to the budgets (see the concurrent-reads
+  entry under Fixed), terminal events never merged, and memory bounded by the
+  existing QUIC windows and
   `maxQueuedBytes*` budgets plus one in-flight crossing (at most 4096 entries
   and 1 MiB). `WEBTRANSPORT_STREAM_READ_GROUP=0` opts out (read once at module
   load). Native client streams and the wasm backend keep the direct pull. See
@@ -1161,9 +1163,26 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   readable enqueued only on a pull, so the second concurrent `read()` waited
   forever. After serving a read the readable keeps serving while the queue
   shows a read took the chunk; a chunk nobody waited for waits in the queue
-  and keeps its receive reservation until the next pull. Native has the same
-  Bun limit (it serves two concurrent default reads, one BYOB read) and is
-  listed as a known divergence in `docs/PARITY_MATRIX.md`.
+  and keeps its receive reservation until the next pull. Native had the same
+  Bun limit; see the next entry.
+
+- A native stream readable (server or client, direct or fed by the read
+  group), and a native `datagrams.readable` with `datagramsReadableType:
+  "bytes"`, serve every read waiting at once, default and BYOB, as wasm does.
+  They read the addon only from `pull`, and Bun pulls a byte stream once for
+  several waiting reads and never again after serving one, so the third
+  concurrent default read, and the second BYOB or bytes-datagram read, waited
+  until another read arrived. After each chunk a waiting read took they now
+  read once more: at most one chunk per stream is read ahead of the reader.
+  That chunk stays charged to `maxQueuedBytesGlobal` / `PerSession` /
+  `PerStream` while it waits in the readable's queue (the addon keeps the
+  reservation of a stream's last read until its next read, a STOP_SENDING or
+  its release), so it shows in `queuedBytes` and counts toward the caps; a
+  cancel or the session's end discards it and releases the charge. A FIN
+  that arrives after the reader took the last byte now closes the readable
+  before the session ends, as on wasm, so the next read ends cleanly instead
+  of failing with `E_SESSION_CLOSED`. `docs/SPEC.md` ("Read-ahead") has the
+  bound.
 
 - A raw `WasmStream` op on the half a unidirectional stream does not have no
   longer kills the wasm engine. `stop()` on an outgoing uni stream, and

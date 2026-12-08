@@ -1,4 +1,5 @@
 import { toUint8Array } from "../buffer-source.js";
+import { type ByteController, readMayBeWaiting } from "../byte-stream.js";
 import { E_SESSION_CLOSED } from "../errors.js";
 import type { SendPolicy } from "../send-scheduler.js";
 import type { ErrorCode } from "../types.js";
@@ -113,16 +114,12 @@ export function createDatagramStreams(
 		return iter.next();
 	};
 
-	const pull = async (
+	const serve = (
 		controller:
 			| ReadableStreamDefaultController<Uint8Array>
 			| ReadableByteStreamController,
+		value: Uint8Array,
 	) => {
-		const { done, value } = await getNext();
-		if (done) {
-			controller.close();
-			return;
-		}
 		const chunk = new Uint8Array(value);
 		wt._recordIncomingDatagram(chunk);
 		const byteController = controller as ReadableByteStreamController;
@@ -140,6 +137,28 @@ export function createDatagramStreams(
 			return;
 		}
 		controller.enqueue(chunk);
+	};
+
+	const pull = async (
+		controller:
+			| ReadableStreamDefaultController<Uint8Array>
+			| ReadableByteStreamController,
+	) => {
+		// Bun pulls a byte stream once for several waiting reads and not again
+		// after serving one: keep serving while one may still wait, so at most
+		// one datagram waits in the readable's queue. A default stream is
+		// pulled per read.
+		do {
+			const { done, value } = await getNext();
+			if (done) {
+				controller.close();
+				return;
+			}
+			serve(controller, value);
+		} while (
+			readableType === "bytes" &&
+			readMayBeWaiting(controller as unknown as ByteController)
+		);
 	};
 
 	const readable =

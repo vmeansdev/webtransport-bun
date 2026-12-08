@@ -13,6 +13,7 @@ impl ReadHandle for ClientBidiStreamHandle {
             deferred_budget: &self.deferred_budget,
             read_abort: &self.read_abort,
             read_aborted: &self.read_aborted,
+            stop_code: &self.read_stop_code,
             deferred_terminal: &self.deferred_terminal,
             direct_bytes_consumed: &self.direct_bytes_consumed,
         }
@@ -30,6 +31,10 @@ impl ReadHandle for ClientBidiStreamHandle {
 
     fn ensure_bridge(&self) -> impl std::future::Future<Output = Result<()>> + Send {
         self.ensure_deferred_read_bridge()
+    }
+
+    fn read_hold(&self) -> &ReadHold {
+        &self.read_hold
     }
 }
 

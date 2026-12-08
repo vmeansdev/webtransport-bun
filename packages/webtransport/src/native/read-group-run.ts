@@ -1,4 +1,4 @@
-import { closeByteStream } from "../native-readable.js";
+import { closeByteStream, readMayBeWaiting } from "../byte-stream.js";
 import {
 	diag,
 	type NativeReadGroup,
@@ -14,6 +14,8 @@ export type ReadGroupPumpHooks = {
 	onReleased: (key: number) => void;
 	onDetach: (key: number) => Sink | undefined;
 	onFail: (key: number, err: unknown, stopFeeder?: boolean) => void;
+	/** A read was served and another may still wait: grant it a read. */
+	onDemand: (key: number, sink: Sink) => void;
 	onDone: () => void;
 };
 
@@ -83,4 +85,7 @@ function dispatchEntry(
 	sink.owner.onBytes?.(value.byteLength);
 	sink.controller.enqueue(value);
 	settlePull(sink);
+	// Bun pulls a byte stream once for several waiting reads and not again
+	// after serving one, so a read may wait without a pull to ask for it.
+	if (readMayBeWaiting(sink.controller)) hooks.onDemand(key, sink);
 }

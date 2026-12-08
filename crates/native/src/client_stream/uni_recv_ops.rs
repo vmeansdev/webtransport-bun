@@ -48,10 +48,13 @@ impl ClientUniRecvHandle {
     }
 
     pub(super) fn stop_sending_inner(&self, code: u32) -> WtResult<()> {
+        // Before the abort: a direct read in flight stops its stream with it.
+        self.read_stop_code.store(code, Ordering::Release);
         self.read_ownership.mark_consumed();
         fire_sink_stop(&self.sink);
         self.read_aborted.store(true, Ordering::Release);
         self.read_abort.notify_waiters();
+        self.read_hold.release();
         if let Ok(mut guard) = self.stop_tx.lock() {
             if let Some(tx) = guard.take() {
                 if tx.send(code).is_err() {

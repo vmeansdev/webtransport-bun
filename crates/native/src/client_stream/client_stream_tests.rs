@@ -1397,3 +1397,123 @@ async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
         "E_STOP_SENDING: stream stopped by peer (code 41)"
     );
 }
+
+// The chunk a JavaScript readable reads ahead of its reader waits in the
+// readable's queue: the reservation of a handle's last read stays charged to
+// all three tiers until its next read begins, and the next read keeps its own.
+#[tokio::test(flavor = "current_thread")]
+async fn a_read_keeps_its_reservation_until_the_next_read() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    for len in [300usize, 200] {
+        assert!(b.try_reserve(len as u64));
+        tx.send(StreamChunk::new(
+            vec![1u8; len],
+            Some(b.clone()),
+            len as u64,
+        ))
+        .await
+        .unwrap();
+    }
+    drop(tx);
+    let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel::<u32>().0);
+    let session = || b.session_metrics.queued_bytes.load(Ordering::Relaxed);
+    let global = || b.server_metrics.queued_bytes_global.load(Ordering::Relaxed);
+
+    let first = handle.read_inner().await.expect("read").expect("data");
+    assert_eq!(first.as_ref().len(), 300);
+    assert_eq!(handle.read_hold.held_bytes(), 300);
+    assert_eq!(
+        (stream_queued.load(Ordering::Relaxed), session(), global()),
+        (500, 500, 500)
+    );
+
+    let second = handle.read_inner().await.expect("read").expect("data");
+    assert_eq!(second.as_ref().len(), 200);
+    assert_eq!(handle.read_hold.held_bytes(), 200);
+    assert_eq!(
+        (stream_queued.load(Ordering::Relaxed), session(), global()),
+        (200, 200, 200)
+    );
+
+    assert!(handle.read_inner().await.expect("eof").is_none());
+    assert_eq!(handle.read_hold.held_bytes(), 0);
+    assert_eq!(
+        (stream_queued.load(Ordering::Relaxed), session(), global()),
+        (0, 0, 0)
+    );
+}
+
+// A batch keeps the reservations of all its chunks, as one, past the crossing.
+#[tokio::test(flavor = "current_thread")]
+async fn a_batch_read_keeps_every_chunk_reservation_until_the_next_read() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    for _ in 0..3 {
+        assert!(b.try_reserve(100));
+        tx.send(StreamChunk::new(vec![2u8; 100], Some(b.clone()), 100))
+            .await
+            .unwrap();
+    }
+    let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel::<u32>().0);
+
+    let batch = handle
+        .read_batch_inner(250)
+        .await
+        .expect("batch")
+        .expect("data");
+    assert_eq!(batch.len, 300);
+    drop(batch);
+    assert_eq!(handle.read_hold.held_bytes(), 300);
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 300);
+    drop(tx);
+    assert!(handle.read_batch_inner(250).await.expect("eof").is_none());
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+    assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+// STOP_SENDING and dispose end the readable: what its last read kept goes.
+#[tokio::test(flavor = "current_thread")]
+async fn stop_sending_and_dispose_release_the_kept_reservation() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    let read_once = |n: usize| {
+        let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+        assert!(b.try_reserve(n as u64));
+        tx.try_send(StreamChunk::new(vec![3u8; n], Some(b.clone()), n as u64))
+            .unwrap();
+        (tx, read_rx)
+    };
+
+    let (_tx, rx) = read_once(40);
+    let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+    let uni = ClientUniRecvHandle::new(rx, stop_tx);
+    uni.read_inner().await.expect("read").expect("data");
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 40);
+    uni.stop_sending_inner(7).expect("stop");
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+
+    let (_tx, rx) = read_once(50);
+    let uni = ClientUniRecvHandle::new(rx, oneshot::channel::<u32>().0);
+    uni.read_inner().await.expect("read").expect("data");
+    uni.dispose_resources();
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+
+    for stop in [true, false] {
+        let (_tx, rx) = read_once(60);
+        let (write_tx, _write_rx) = mpsc::channel::<StreamCmd>(1);
+        let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+        let bidi = ClientBidiStreamHandle::new(rx, write_tx, stop_tx);
+        bidi.read_inner().await.expect("read").expect("data");
+        assert_eq!(bidi.read_hold.held_bytes(), 60);
+        if stop {
+            bidi.stop_sending_inner(7).expect("stop");
+        } else {
+            bidi.dispose_resources();
+        }
+        assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+    }
+    assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
+}

@@ -1348,6 +1348,43 @@ async function unreadBytesAtSessionEnd(
 }
 
 /**
+ * `sender` writes 100 bytes on a uni stream; the peer reads them, and only
+ * then does the sender close the stream (FIN) and, once that had time to
+ * arrive, the session. What the peer's next read sees: the readable reads one
+ * chunk ahead of a reader that took everything, so the FIN reached it before
+ * the session ended.
+ */
+async function finAfterLastReadAtSessionEnd(engine: Engine, sender: Side) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const [from, to] =
+			sender === "server" ? [session, client] : [client, session];
+		const writer = (await from.createUnidirectionalStream()).getWriter();
+		await writer.write(new Uint8Array(100).fill(4));
+		const accepted = await readWithTimeout(
+			(to.incomingUnidirectionalStreams as ReadableStream<unknown>).getReader(),
+			WAIT_MS,
+			"accept",
+		);
+		if (accepted.done) throw new Error("no incoming stream");
+		const reader = (accepted.value as ReadableStream<Uint8Array>).getReader();
+		const first = await readWithTimeout(reader, WAIT_MS, "first read");
+		await withTimeout(writer.close(), WAIT_MS, "sender close");
+		await sleep(200);
+		if (sender === "server") session.close({ code: 3 });
+		else client.close({ closeCode: 3 });
+		await withTimeout(session.closed, WAIT_MS, "server closed");
+		await withTimeout(client.closed, WAIT_MS, "client closed");
+		const end = await streamOutcome(async () => {
+			const { done } = await readWithTimeout(reader, WAIT_MS, "read");
+			return done ? "FIN" : "data";
+		});
+		return { first: first.value?.byteLength, end };
+	});
+}
+
+/**
  * A server with `maxDatagramSize: 500` and a client that allows 1200: the
  * client sends 500-, 501- and 900-byte datagrams. What the server delivers
  * and counts as dropped.
@@ -1784,18 +1821,6 @@ async function writeCodesAfterClose(opener: StreamOpener, accepted?: unknown) {
 	}
 	return { before, after };
 }
-
-/**
- * Bun pulls a byte stream once for several waiting reads and pulls again only
- * if a read arrived while a pull was pending, so a native readable that reads
- * the addon only from pull serves the second of several concurrent default
- * reads and parks the rest (BYOB and bytes-datagram readables park the
- * second). Wasm keeps serving because its chunks are already in JavaScript;
- * native would have to read one chunk ahead of the reader, which its
- * backpressure contract rules out (native-readable.ts). Maintainer decision.
- */
-const NATIVE_CONCURRENT_READS =
-	"native: Bun does not pull a byte stream again for every waiting read";
 
 /**
  * `count` reads issued at once on a uni stream `reader` accepted, then one
@@ -4296,8 +4321,6 @@ const cases: ParityCase[] = [
 			(count): ParityCase => ({
 				name: `${count} concurrent ${mode} reads on a client's bytes datagram readable each get their own datagram, in order`,
 				expected: Array.from({ length: count }, (_, i) => ({ ok: [i + 1] })),
-				knownDivergence: NATIVE_CONCURRENT_READS,
-				wasmMatchesExpected: true,
 				run: (engine) => concurrentDatagramReads(engine, mode, count),
 			}),
 		),
@@ -4311,12 +4334,6 @@ const cases: ParityCase[] = [
 						[0],
 						...Array.from({ length: count }, (_, i) => ({ ok: [i + 1] })),
 					],
-					...(mode === "byob" || count > 2
-						? {
-								knownDivergence: NATIVE_CONCURRENT_READS,
-								wasmMatchesExpected: true,
-							}
-						: {}),
 					run: (engine) => concurrentReads(engine, reader, mode, count),
 				}),
 			),
@@ -4411,6 +4428,13 @@ const cases: ParityCase[] = [
 				}),
 			),
 		),
+	),
+	...(["server", "client"] as const).map(
+		(sender): ParityCase => ({
+			name: `a FIN the ${sender} sent after the peer read every byte, before closing the session, ends the peer's readable cleanly`,
+			expected: { first: 100, end: { ok: "FIN" } },
+			run: (engine) => finAfterLastReadAtSessionEnd(engine, sender),
+		}),
 	),
 	{
 		name: "a peer stream over the server's stream cap is refused with STOP_SENDING code 0",

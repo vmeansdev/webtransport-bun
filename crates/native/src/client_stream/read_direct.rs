@@ -35,7 +35,7 @@ pub(super) async fn read_deferred_direct_batch(
         return Ok(None);
     };
     if ctx.read_aborted.load(Ordering::Acquire) {
-        recv_stream.stop(0);
+        recv_stream.stop(ctx.stop_code.load(Ordering::Acquire));
         drop(guard);
         ctx.ownership.end_direct_read_consumed();
         return Err(wt_from_reason("E_STREAM_RESET"));
@@ -51,7 +51,7 @@ pub(super) async fn read_deferred_direct_batch(
     let result = tokio::select! {
         value = recv_stream.quic_stream_mut().read_chunk(first_len, true) => value,
         _ = &mut notified => {
-            recv_stream.stop(0);
+            recv_stream.stop(ctx.stop_code.load(Ordering::Acquire));
             drop(guard);
             ctx.ownership.end_direct_read_consumed();
             return Err(wt_from_reason("E_STREAM_RESET"));
@@ -92,7 +92,7 @@ pub(super) async fn read_deferred_direct_batch(
         if let Some(ref b) = budget {
             b.release(n as u64);
         }
-        recv_stream.stop(0);
+        recv_stream.stop(ctx.stop_code.load(Ordering::Acquire));
         drop(guard);
         ctx.ownership.end_direct_read_consumed();
         return Err(wt_from_reason("E_STREAM_RESET"));
@@ -157,7 +157,7 @@ pub(super) async fn read_deferred_direct_batch(
         .lock()
         .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?;
     if ctx.read_aborted.load(Ordering::Acquire) {
-        recv_stream.stop(0);
+        recv_stream.stop(ctx.stop_code.load(Ordering::Acquire));
         drop(guard);
         ctx.ownership.end_direct_read_consumed();
     } else {

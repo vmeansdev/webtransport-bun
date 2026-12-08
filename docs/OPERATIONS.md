@@ -676,11 +676,16 @@ read group").
   load, and only the exact value `0` turns the group off. Every readable then
   pulls the addon directly, one crossing per read. Use it to rule the group in
   or out of a regression. It is supported and keeps its meaning across 1.x.
-- **Memory is bounded by the same budgets as the direct path.** The group
-  reads nothing ahead: a stream's feeder makes one native read per read its
-  consumer has outstanding. Bytes a stalled reader has not asked for stay in
-  the transport, under QUIC flow control and
-  `maxQueuedBytesGlobal` / `PerSession` / `PerStream`. On top of that, the
+- **Memory is bounded by the same budgets as the direct path.** The group,
+  like the direct pull, reads at most one chunk ahead: a stream's feeder makes
+  one native read per read its consumer has outstanding, plus one after each
+  chunk a waiting read took (Bun pulls a byte stream once for several waiting
+  reads; `docs/SPEC.md`, "Read-ahead"). That chunk waits in the readable's
+  queue still charged to `maxQueuedBytesGlobal` / `PerSession` / `PerStream`
+  and shows in `queuedBytes`, so a session whose consumers all stall holds up
+  to one chunk per stream there. Everything else a stalled reader has not
+  asked for stays in the transport, under QUIC flow control and the same
+  budgets. On top of that, the
   group holds at most one crossing in flight: up to 4096 entries and 1 MiB of
   payload. Each entry's native buffer and reservation are released as soon as
   its JavaScript copy exists. Per-stream state (a key and a feeder) leaves the

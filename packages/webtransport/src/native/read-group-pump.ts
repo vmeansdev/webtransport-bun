@@ -48,8 +48,9 @@ export class ReadGroupPump {
 
 	/** Bytes crossed into attached readables that no reader has taken yet
 	 * (each byte stream's queue). With demand credit this stays at most one
-	 * partially consumed chunk per stream (a BYOB read smaller than the
-	 * chunk), the same bound as the direct pull. */
+	 * chunk per stream: the one read ahead after a waiting reader took the
+	 * last, or the rest of one a BYOB read smaller than it left — the same
+	 * bound as the direct pull, and still charged to the receive budgets. */
 	heldBytes(): number {
 		let held = 0;
 		for (const sink of this.#sinks.values()) {
@@ -98,7 +99,8 @@ export class ReadGroupPump {
 	 * claim the handle; starting the feeder marks the stream as read (the
 	 * owner's `onRead`), after which a sink is refused with
 	 * E_SINK_READ_ACTIVE. Once started, the feeder makes one read per pull
-	 * the consumer has outstanding and nothing more (see the module docs).
+	 * the consumer has outstanding, plus one after each chunk a waiting read
+	 * took (see the module docs).
 	 *
 	 * The pump sets the owner's `released` hook: an owner that releases the
 	 * handle (dispose, reset, session close) detaches the stream here, stops
@@ -185,12 +187,7 @@ export class ReadGroupPump {
 						startFeeder();
 						return answered;
 					}
-					const allowed = sink.granted - sink.delivered;
-					if (allowed <= 0) {
-						const add = DEMAND_CREDIT - allowed;
-						sink.granted += add;
-						this.#group.grant(key, add);
-					}
+					this.#demand(key, sink);
 					return pullAnswered(sink);
 				},
 				cancel: (reason: unknown) => {
@@ -205,6 +202,16 @@ export class ReadGroupPump {
 			} as unknown as object,
 			{ highWaterMark: 0 },
 		);
+	}
+
+	/** One more read for `key`, unless the last one is still outstanding. */
+	#demand(key: number, sink: Sink): void {
+		const allowed = sink.granted - sink.delivered;
+		if (allowed <= 0) {
+			const add = DEMAND_CREDIT - allowed;
+			sink.granted += add;
+			this.#group.grant(key, add);
+		}
 	}
 
 	/** Stop a feeder that may still be running. Only keys whose feed has not
@@ -268,6 +275,7 @@ export class ReadGroupPump {
 			onReleased: (key) => this.#released(key),
 			onDetach: (key) => this.#detach(key),
 			onFail: (key, err, stopFeeder) => this.#fail(key, err, stopFeeder),
+			onDemand: (key, sink) => this.#demand(key, sink),
 			onDone: () => {
 				this.#running = false;
 				if (this.#active > 0 || this.#queued() > 0) this.#start();

@@ -83,6 +83,7 @@ impl ClientBidiStreamHandle {
     pub(super) fn abort_read(&self) {
         self.read_aborted.store(true, Ordering::Release);
         self.read_abort.notify_waiters();
+        self.read_hold.release();
     }
 
     pub(crate) async fn write_inner(&self, chunk: napi::bindgen_prelude::Buffer) -> Result<()> {

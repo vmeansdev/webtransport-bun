@@ -25,17 +25,19 @@
 //!    and the delivery stamp is taken there, as it always was.
 //!
 //! **Backpressure is demand.** A feeder reads only while its byte credit is
-//! positive and each read spends its length. JavaScript grants credit only
-//! for a read the stream's consumer is actually waiting on (one byte of
-//! credit per outstanding pull, `grant`), so a feeder makes exactly the reads
-//! the direct readable would have made, never more: nothing is read ahead
-//! of the consumer. That keeps the receive budgets
-//! (`maxQueuedBytesGlobal` / `PerSession` / `PerStream`) authoritative — the
-//! bytes a stalled consumer has not asked for stay in the transport under
-//! QUIC flow control and the native reservations, exactly as with a parked
-//! `read`, instead of sitting in a JavaScript queue no budget sees. What the
-//! group saves is unchanged: every stream whose read completed while the
-//! event loop was busy crosses in one `next()` resolution.
+//! positive and each read spends its length. JavaScript grants credit for a
+//! read the stream's consumer is waiting on (one byte of credit per
+//! outstanding pull, `grant`) and for one more after each chunk a waiting
+//! read took (Bun pulls a byte stream once for several waiting reads), so a
+//! feeder makes exactly the reads the direct readable makes: at most one
+//! chunk ahead of the consumer. That chunk keeps its reservation in the
+//! handle's `ReadHold` while it waits in the readable's queue, so the receive
+//! budgets (`maxQueuedBytesGlobal` / `PerSession` / `PerStream`) stay
+//! authoritative — everything else a stalled consumer has not asked for stays
+//! in the transport under QUIC flow control and the native reservations,
+//! exactly as with a parked `read`. What the group saves is unchanged: every
+//! stream whose read completed while the event loop was busy crosses in one
+//! `next()` resolution.
 //!
 //! **Lifecycle.** JavaScript `prepare`s a key synchronously before it calls
 //! `feedReadGroup`, so a key's native state exists from the moment JavaScript

@@ -2,6 +2,7 @@
 
 use super::*;
 use napi::Result;
+use std::sync::Mutex;
 
 pub struct StreamChunk {
     data: StreamData,
@@ -58,6 +59,75 @@ impl StreamChunk {
             StreamData::Owned(v) => v,
             StreamData::Shared(b) => b,
         }
+    }
+}
+
+impl StreamChunk {
+    /// Move this chunk's reservation out, so dropping the chunk no longer
+    /// releases it: the receive half's [`ReadHold`] keeps it instead.
+    pub(super) fn detach_reservation(&mut self) -> Option<HeldReservation> {
+        self.take_reservation()
+            .map(|(budget, bytes)| HeldReservation { budget, bytes })
+    }
+
+    fn take_reservation(&mut self) -> Option<(StreamBudget, u64)> {
+        let bytes = std::mem::take(&mut self.reserved);
+        let budget = self.budget.take()?;
+        (bytes > 0).then_some((budget, bytes))
+    }
+}
+
+/// Bytes still charged to a stream's receive budgets after they crossed to
+/// JavaScript. Released on drop.
+pub(crate) struct HeldReservation {
+    budget: StreamBudget,
+    bytes: u64,
+}
+
+impl Drop for HeldReservation {
+    fn drop(&mut self) {
+        self.budget.release(self.bytes);
+    }
+}
+
+/// The reservation of a receive half's most recent read, kept until its next
+/// read begins, a STOP_SENDING, or the handle's release.
+///
+/// JavaScript reads one chunk ahead of its reader: Bun pulls a byte stream
+/// once for several waiting reads and never again after serving one, so the
+/// readable reads again after each chunk a waiting reader took, and a chunk
+/// nobody waited for sits in the readable's queue. Keeping the reservation of
+/// the last read covers that chunk, so the receive budgets
+/// (`maxQueuedBytesGlobal` / `PerSession` / `PerStream`) still count every
+/// byte the stream holds. A chunk a waiting reader took is read past at once,
+/// so its reservation goes with that next read; one a reader later takes from
+/// the queue stays charged until the reader reads again (at most one chunk,
+/// conservatively).
+#[derive(Default)]
+pub(crate) struct ReadHold(Mutex<Option<HeldReservation>>);
+
+impl ReadHold {
+    /// Keep `held` in place of whatever was kept, which is released.
+    pub(super) fn keep(&self, held: Option<HeldReservation>) {
+        let previous = match self.0.lock() {
+            Ok(mut slot) => std::mem::replace(&mut *slot, held),
+            Err(_) => held,
+        };
+        drop(previous);
+    }
+
+    pub(super) fn release(&self) {
+        self.keep(None);
+    }
+
+    /// Bytes currently kept (tests).
+    #[cfg(test)]
+    pub(crate) fn held_bytes(&self) -> u64 {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|slot| slot.as_ref().map(|held| held.bytes))
+            .unwrap_or(0)
     }
 }
 
@@ -146,6 +216,23 @@ impl CoalescedChunks {
     pub(super) fn new(chunks: Vec<StreamChunk>) -> Self {
         let len = chunks.iter().map(|chunk| chunk.as_bytes().len()).sum();
         Self { chunks, len }
+    }
+
+    /// Move every chunk's reservation out as one (see
+    /// [`StreamChunk::detach_reservation`]). The chunks of one read all draw on
+    /// the same stream's budget.
+    pub(super) fn detach_reservations(&mut self) -> Option<HeldReservation> {
+        let mut merged: Option<HeldReservation> = None;
+        for chunk in &mut self.chunks {
+            let Some((budget, bytes)) = chunk.take_reservation() else {
+                continue;
+            };
+            match merged.as_mut() {
+                Some(total) => total.bytes += bytes,
+                None => merged = Some(HeldReservation { budget, bytes }),
+            }
+        }
+        merged
     }
 
     pub(super) fn copy_to(&self, dst: &mut [u8]) {

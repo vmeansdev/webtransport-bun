@@ -162,6 +162,8 @@ impl ClientBidiStreamHandle {
     }
 
     pub(super) fn stop_sending_inner(&self, code: u32) -> WtResult<()> {
+        // Before the abort: a direct read in flight stops its stream with it.
+        self.read_stop_code.store(code, Ordering::Release);
         self.read_ownership.mark_consumed();
         fire_sink_stop(&self.sink);
         self.abort_read();

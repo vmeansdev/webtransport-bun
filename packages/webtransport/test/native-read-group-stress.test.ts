@@ -256,11 +256,12 @@ describe("client bidi readable cancel (fix B, B4)", () => {
 	}, 60_000);
 });
 
-// A-B1 / C-B2: group delivery must not read ahead of a stalled consumer.
-// Many streams each answer one read and then stall while the peer keeps
-// sending far more than the configured session and global caps. Bytes the
-// consumers have not asked for must stay in the transport, under the native
-// budgets — never in JavaScript queues no budget sees. C-B1: streams that
+// A-B1 / C-B2: group delivery reads at most one chunk ahead of a stalled
+// consumer. Many streams each answer one read and then stall while the peer
+// keeps sending far more than the configured session and global caps. Beyond
+// that one chunk per stream, which waits in the readable's queue still
+// charged to the native budgets, bytes the consumers have not asked for stay
+// in the transport, under the same budgets. C-B1: streams that
 // were attached and never read are released from the pump when the session
 // closes, and every native feeder ends.
 const stalledBody = `${guardSrc}
@@ -345,14 +346,15 @@ const stalledBody = `${guardSrc}
 		await Bun.sleep(20);
 		after = __TESTING__.readGroupStateSnapshotForTests();
 	}
-	report({ stalled, after, caps: { PER_SESSION_CAP, GLOBAL_CAP }, sent: (STREAMS + UNREAD) * PER_STREAM });
+	const queuedGlobalAfter = server.metricsSnapshot().queuedBytesGlobal;
+	report({ stalled, after, queuedGlobalAfter, caps: { PER_SESSION_CAP, GLOBAL_CAP }, sent: (STREAMS + UNREAD) * PER_STREAM });
 	wt.close();
 	server.close();
 	process.exit(0);
 `;
 
 describe("read group under stalled consumers (A-B1, C-B1)", () => {
-	it("holds nothing beyond what each consumer asked for, within the caps, and releases every stream at session close", async () => {
+	it("holds at most one charged chunk per stream beyond what each consumer asked for, within the caps, and releases every stream at session close", async () => {
 		const res = childResult(
 			await runChild(stalledBody, {
 				WEBTRANSPORT_STREAM_READ_GROUP: undefined,
@@ -369,18 +371,32 @@ describe("read group under stalled consumers (A-B1, C-B1)", () => {
 				queuedSession: number;
 			};
 			after: Record<string, number>;
+			queuedGlobalAfter: number;
 			caps: { PER_SESSION_CAP: number; GLOBAL_CAP: number };
 		};
 		const { stalled, after, caps } = res;
 		// Every stream is attached (read or not); the read ones are feeding.
 		expect(stalled.state.attached).toBe(20);
-		// Exactly the bytes the consumers took crossed into JavaScript: no
-		// read-ahead, nothing parked in a byte-stream queue.
-		expect(stalled.groupBytes).toBe(stalled.consumedBytes);
-		expect(stalled.state.heldBytes).toBe(0);
-		// The native budgets stay authoritative for everything else.
+		// What crossed into JavaScript is what the consumers took plus what
+		// waits in the byte-stream queues: at most one direct-read chunk
+		// (4 KiB) per stalled stream.
+		expect(stalled.groupBytes).toBe(
+			stalled.consumedBytes + stalled.state.heldBytes,
+		);
+		expect(stalled.state.heldBytes).toBeGreaterThan(0);
+		expect(stalled.state.heldBytes).toBeLessThanOrEqual(16 * 4096);
+		// Those queued chunks are still charged to the session and global
+		// receive budgets, and the budgets stay within their caps.
+		expect(stalled.queuedSession).toBeGreaterThanOrEqual(
+			stalled.state.heldBytes,
+		);
+		expect(stalled.queuedGlobal).toBeGreaterThanOrEqual(
+			stalled.state.heldBytes,
+		);
 		expect(stalled.queuedSession).toBeLessThanOrEqual(caps.PER_SESSION_CAP);
 		expect(stalled.queuedGlobal).toBeLessThanOrEqual(caps.GLOBAL_CAP);
+		// Session close discards them and releases their charge.
+		expect(res.queuedGlobalAfter).toBe(0);
 		// Session close releases every attached stream, read or never read,
 		// and every native feeder ends.
 		expect(after).toEqual({
@@ -596,5 +612,76 @@ describe("one crossing for many streams (r4 N-1)", () => {
 		};
 		expect(res.lengths).toEqual(new Array(6).fill(1000));
 		expect(res.group.maxEntriesPerCrossing).toBe(6);
+	}, 60_000);
+});
+
+// The direct pull (read group off) reads one chunk ahead of a stalled reader
+// too: that chunk waits in the readable's queue still charged to the session
+// and global receive budgets, and a cancel, or the session ending, releases
+// the charge.
+const directHoldBody = `${guardSrc}
+	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
+	const port = Number(process.env.WT_TEST_PORT);
+	const sessions = [];
+	const accepted = [];
+	const server = createServer({
+		port,
+		host: "127.0.0.1",
+		tls: { certPem: "", keyPem: "" },
+		onSession: async (s) => {
+			sessions.push(s);
+			const uni = s.incomingUnidirectionalStreams.getReader();
+			for (;;) {
+				const next = await guard(uni.read(), 10_000, "server accept").catch(() => ({ done: true }));
+				if (next.done) return;
+				accepted.push(next.value);
+			}
+		},
+	});
+	const settle = async (label, cond) => {
+		for (let i = 0; i < 100 && !cond(); i++) await Bun.sleep(10);
+		return cond();
+	};
+	const queued = () => server.metricsSnapshot().queuedBytesGlobal;
+	const out = {};
+	for (const end of ["cancel", "session close"]) {
+		const wt = new WebTransport("https://127.0.0.1:" + port, { tls: { insecureSkipVerify: true } });
+		await guard(wt.ready, 10_000, "client ready");
+		const w = (await guard(wt.createUnidirectionalStream(), 10_000, "client open")).getWriter();
+		await guard(w.write(new Uint8Array(100).fill(1)), 10_000, "first write");
+		await settle("accepted", () => accepted.length > 0);
+		const r = accepted.shift().getReader();
+		const first = await guard(r.read(), 10_000, "first read");
+		// The read ahead parks for the next chunk; this one lands in the queue.
+		await guard(w.write(new Uint8Array(300).fill(2)), 10_000, "second write");
+		await settle("charged", () => queued() > 0);
+		const held = queued();
+		const session = sessions.at(-1);
+		const sessionHeld = session.metricsSnapshot?.().queuedBytes ?? -1;
+		if (end === "cancel") await guard(r.cancel("stop"), 10_000, "cancel");
+		else {
+			session.close();
+			await guard(session.closed.catch(() => undefined), 10_000, "session closed");
+		}
+		await settle("released", () => queued() === 0);
+		out[end] = { first: first.value.byteLength, held, sessionHeld, after: queued() };
+		wt.close();
+	}
+	report(out);
+	server.close();
+	process.exit(0);
+`;
+
+describe("direct readable read-ahead accounting", () => {
+	it("keeps the chunk read ahead charged to the budgets until a cancel or the session end releases it", async () => {
+		const res = childResult(
+			await runChild(directHoldBody, {
+				WEBTRANSPORT_STREAM_READ_GROUP: "0",
+				WEBTRANSPORT_STREAM_BATCH_BYTES: undefined,
+				WT_TEST_PORT: String(nextPort(29100, 100)),
+			}),
+		);
+		const charged = { first: 100, held: 300, sessionHeld: 300, after: 0 };
+		expect(res).toEqual({ cancel: charged, "session close": charged });
 	}, 60_000);
 });

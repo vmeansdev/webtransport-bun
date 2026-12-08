@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::read_ownership::ReadOwnership;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 #[cfg(test)]
@@ -28,6 +28,8 @@ impl ClientBidiStreamHandle {
             send_slot: Arc::new(Mutex::new(None)),
             deferred_recv: Mutex::new(None),
             deferred_terminal: TerminalLatch::default(),
+            read_hold: ReadHold::default(),
+            read_stop_code: AtomicU32::new(0),
             stop_tx: std::sync::Mutex::new(Some(stop_tx)),
             budget: Mutex::new(None),
             send_budget: Mutex::new(None),
@@ -67,6 +69,8 @@ impl ClientBidiStreamHandle {
             send_slot: Arc::new(Mutex::new(Some(guard.share()))),
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
+            read_hold: ReadHold::default(),
+            read_stop_code: AtomicU32::new(0),
             stop_tx: std::sync::Mutex::new(None),
             budget: Mutex::new(None),
             send_budget: Mutex::new(None),
@@ -108,6 +112,8 @@ impl ClientBidiStreamHandle {
             send_slot: Arc::new(Mutex::new(Some(guard.share()))),
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
+            read_hold: ReadHold::default(),
+            read_stop_code: AtomicU32::new(0),
             stop_tx: std::sync::Mutex::new(None),
             budget: Mutex::new(Some(budget)),
             send_budget: Mutex::new(None),

@@ -44,7 +44,7 @@ describe("direct native readable (fix B)", () => {
 		expect(h.reads).toBe(3);
 	});
 
-	it("reads the addon only while a reader waits (backpressure)", async () => {
+	it("reads the addon while a reader waits and at most one chunk ahead (backpressure)", async () => {
 		const h = scriptedHandle();
 		const o = ownerFor(h.handle);
 		const reader = __TESTING__
@@ -60,11 +60,67 @@ describe("direct native readable (fix B)", () => {
 		h.settle(new Uint8Array(8));
 		await pending;
 		await tick();
+		// Another read may wait without a pull to say so (Bun pulls once for
+		// several waiting reads): the readable reads once more.
+		expect(h.reads).toBe(2);
+		expect(h.inFlight).toBe(1);
+		// Nobody waited for that chunk: it stays queued and nothing further is
+		// read, however long the reader stalls.
+		h.settle(new Uint8Array(4));
 		await tick();
-		// The chunk satisfied the only waiting read; nothing is read ahead.
-		expect(h.reads).toBe(1);
+		await tick();
+		expect(h.reads).toBe(2);
 		expect(h.inFlight).toBe(0);
+		// The queued chunk answers the next read without crossing the addon.
+		expect(
+			(await readWithTimeout(reader, READ_MS, "queued")).value?.byteLength,
+		).toBe(4);
+		await tick();
+		expect(h.reads).toBe(2);
 		reader.releaseLock();
+	});
+
+	it("serves every one of several concurrent reads, default and BYOB", async () => {
+		for (const mode of ["default", "byob"] as const) {
+			const h = scriptedHandle();
+			const o = ownerFor(h.handle);
+			const readable = __TESTING__.createNativeByteReadableForTests(o.owner);
+			const read =
+				mode === "byob"
+					? (() => {
+							const r = (
+								readable as unknown as {
+									getReader(o: { mode: "byob" }): {
+										read(
+											v: Uint8Array,
+										): Promise<{ done: boolean; value?: Uint8Array }>;
+										releaseLock(): void;
+									};
+								}
+							).getReader({ mode: "byob" });
+							return () =>
+								readWithTimeout(
+									r as unknown as Parameters<
+										typeof readWithTimeout<Uint8Array, [Uint8Array]>
+									>[0],
+									READ_MS,
+									`${mode} read`,
+									new Uint8Array(4),
+								);
+						})()
+					: (() => {
+							const r = readable.getReader();
+							return () => readWithTimeout(r, READ_MS, `${mode} read`);
+						})();
+			const reads = Array.from({ length: 5 }, () => read());
+			const got: number[] = [];
+			for (let i = 0; i < reads.length; i++) {
+				await tick();
+				h.settle(Uint8Array.of(i + 1));
+				got.push((await reads[i])?.value?.[0] ?? -1);
+			}
+			expect(got).toEqual([1, 2, 3, 4, 5]);
+		}
 	});
 
 	it("re-reads past an empty crossing instead of stalling the reader", async () => {

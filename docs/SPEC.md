@@ -919,7 +919,7 @@ event, and `streamsIdle` is still reported.
 - Incoming datagrams are delivered via AsyncIterable on both server/client sessions. See "Incoming datagram delivery" below for the delivery contract and the native batching knob.
 - Incoming streams are delivered as ReadableStream properties on `ServerSession` and as AsyncIterable methods on `ClientSession`.
 - On session close, iterators/streams must terminate promptly.
-- At session end (peer close, idle timeout or local `close()`) every receive stream, on the server and on the client and on both engines, that has not delivered its end to the application errors with `E_SESSION_CLOSED` (or `E_STREAM_RESET` if the peer reset it first); bytes received but not yet read are discarded, and so is a FIN the transport received but the application has not read yet: data the peer sent, even with its FIN, before closing the session is lost unless the application read it to the end first. This is the W3C cleanup algorithm, which errors every receive stream of the session (erroring a `ReadableStream` drops its queue). Only a delivered FIN closes a readable normally, and a local `cancel()` still resolves. Holds with the read group on or off. On both engines a read, a write or a writable `close()` on a stream whose session has ended (closed locally or by the peer) fails with `E_SESSION_CLOSED` (`source: "session"`, `streamErrorCode: null`), on the server and on the client, whether or not a read was pending when the session ended and however long after; no write resolves once the session has ended. The peer's `WT_SESSION_GONE` stream resets and its stop-sending of streams it never accepted, which go with the close, are not surfaced as `E_STREAM_RESET` / `E_STOP_SENDING`. A later write fails with the same error again. The native root Node streams (`ClientSession` / `ServerSession` `Duplex`, `Writable` and `Readable`) follow the same rule: a write, `end()` or read after the session ended fails with `E_SESSION_CLOSED`. A local `close()` ends the session for its streams when it returns, on every role and both engines: a write made right after `close()`, before `closed` settles, fails with `E_SESSION_CLOSED` (until 1.0.0 the native sessions ended their streams only when `closed` settled, so such a write resolved). Ending a stream with its session sends nothing on the wire (no FIN, STOP_SENDING or RESET_STREAM), so the peer sees the session end, never a stream reset racing ahead of it. On the native client, every stream the session handed out lets go of its native handle, and so of the QUIC connection and the UDP socket the `connect()` bound, once that connection has closed (at most 5 s after the session ended), even while the application still holds the stream objects; until 1.0.0 a held stream kept the socket bound until it was garbage-collected. Known limit on wasm: a peer that resets a stream with `WT_SESSION_GONE` and never closes the session leaves a read on that stream pending until the session ends, at the latest at the idle timeout.
+- At session end (peer close, idle timeout or local `close()`) every receive stream, on the server and on the client and on both engines, that has not delivered its end to the application errors with `E_SESSION_CLOSED` (or `E_STREAM_RESET` if the peer reset it first); bytes received but not yet read are discarded, and so is a FIN the transport received but the application has not read yet: data the peer sent, even with its FIN, before closing the session is lost unless the application read it to the end first. This is the W3C cleanup algorithm, which errors every receive stream of the session (erroring a `ReadableStream` drops its queue). Only a delivered FIN closes a readable normally, and a local `cancel()` still resolves. A FIN that arrives after the reader took every byte before it counts as delivered on both engines: the readable reads one chunk ahead of its reader ("Read-ahead", below), so it reaches the FIN and closes before the session ends (until 1.0.0 native left such a FIN unread and the next read failed with `E_SESSION_CLOSED`). Holds with the read group on or off. On both engines a read, a write or a writable `close()` on a stream whose session has ended (closed locally or by the peer) fails with `E_SESSION_CLOSED` (`source: "session"`, `streamErrorCode: null`), on the server and on the client, whether or not a read was pending when the session ended and however long after; no write resolves once the session has ended. The peer's `WT_SESSION_GONE` stream resets and its stop-sending of streams it never accepted, which go with the close, are not surfaced as `E_STREAM_RESET` / `E_STOP_SENDING`. A later write fails with the same error again. The native root Node streams (`ClientSession` / `ServerSession` `Duplex`, `Writable` and `Readable`) follow the same rule: a write, `end()` or read after the session ended fails with `E_SESSION_CLOSED`. A local `close()` ends the session for its streams when it returns, on every role and both engines: a write made right after `close()`, before `closed` settles, fails with `E_SESSION_CLOSED` (until 1.0.0 the native sessions ended their streams only when `closed` settled, so such a write resolved). Ending a stream with its session sends nothing on the wire (no FIN, STOP_SENDING or RESET_STREAM), so the peer sees the session end, never a stream reset racing ahead of it. On the native client, every stream the session handed out lets go of its native handle, and so of the QUIC connection and the UDP socket the `connect()` bound, once that connection has closed (at most 5 s after the session ended), even while the application still holds the stream objects; until 1.0.0 a held stream kept the socket bound until it was garbage-collected. Known limit on wasm: a peer that resets a stream with `WT_SESSION_GONE` and never closes the session leaves a read on that stream pending until the session ends, at the latest at the idle timeout.
 - Node stream backpressure:
 * writing beyond buffer returns `false`, then `'drain'` fires when writable resumes.
 - `close(info)` on a server session, a client session and the `WebTransport` facade, on both engines (`WasmSession`, `WasmServerSession` and `WasmWebTransport` included), validates its argument before changing any state: `code` (facade: `closeCode`) must be an integer in `0..4294967295` and `reason` a string of at most 1024 UTF-8 bytes. Anything else throws `E_INVALID_ARGUMENT` synchronously and leaves the session open. The session APIs (everything but the `WebTransport`/`WasmWebTransport` facades, `WebTransportLike` included) also refuse any key other than `code` and `reason` (`E_INVALID_ARGUMENT: unknown close info key "<key>"`), so the facade spelling `{ closeCode }` cannot pass as a close with no code; the facades ignore unknown keys as a W3C dictionary does, so `{ code }` there is code `0`. A missing, `undefined` or empty `info` means code `0` and an empty reason; a repeated valid `close()` stays a no-op. `closed` always resolves with a number `code` and a string `reason`, `""` when no reason was given or the peer sent none, on both engines. The session is marked closed only once the native close has been issued, so a native failure cannot leave it closed in JS but alive on the wire.
@@ -1329,6 +1329,42 @@ Batching changes chunk sizes and nothing else:
   `push()`, so `push() === false` stops the reader where it did before, and
   BYOB readers see a larger view and nothing else.
 
+### Read-ahead
+
+A native incoming stream readable, direct or group-fed, and a native
+`datagrams.readable` with `datagramsReadableType: "bytes"`, serve every read
+waiting at once, default and BYOB, in order. Bun pulls a readable byte stream
+once for several waiting reads and never again after serving one, so after
+each chunk a waiting read took, the readable reads the addon once more
+whether or not another read waits. That bounds read-ahead to **one chunk**
+(one crossing: a quinn chunk, or one batch with
+`WEBTRANSPORT_STREAM_BATCH_BYTES`) per stream:
+
+- The chunk nobody waited for waits in the readable's queue and stops the
+  reading; the next read takes it without crossing the addon, and the read
+  after that pulls again.
+- It stays charged to `maxQueuedBytesGlobal` / `maxQueuedBytesPerSession` /
+  `maxQueuedBytesPerStream`, and shows in `queuedBytes`: the addon keeps the
+  reservation of a stream's most recent read until the stream's next read
+  begins, a `STOP_SENDING` (the readable's `cancel()`), or the stream's
+  release (a reset, dispose or the session's end). A chunk a reader takes
+  from the queue therefore stays charged until that reader reads again.
+- Like any byte budget, it counts toward the session's and the endpoint's
+  caps: when held chunks and queued bytes fill them, further reads on that
+  session wait for room, and fail with `E_BACKPRESSURE_TIMEOUT` after
+  `backpressureTimeoutMs`, as before.
+- When the session ends, a chunk still in the queue is discarded with the
+  rest of the stream's unread bytes (the readable errors with
+  `E_SESSION_CLOSED`); a cancel discards and releases it too. A FIN read
+  ahead, after the reader took the last byte, has closed the readable
+  already, so the next read ends cleanly.
+- A datagram read ahead comes out of the batch the incoming-datagram
+  iterator already holds (see "Incoming datagram delivery"), so it adds one
+  datagram to that bound and is not charged to a stream budget.
+
+Until 1.0.0 native read only from `pull`, served two concurrent default reads
+and one BYOB or bytes-datagram read, and parked the rest.
+
 `WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS=1` accumulates per-process crossing
 counters — crossings/s, mean bytes per crossing, largest batch — over both the
 batched and the unbatched path, so a comparison between them is measured by one
@@ -1348,15 +1384,16 @@ before; only the number of Node-API crossings changes.
 - `WEBTRANSPORT_STREAM_READ_GROUP=0` turns it off: every readable then pulls
   the addon directly, one crossing per read. Unset or any other value leaves
   it on. Read **once at module initialization**.
-- **No read-ahead.** A feeder makes one read per read the consumer has
-  outstanding, exactly the reads the direct pull would make, and nothing
-  more. Bytes a stalled consumer has not asked for stay in the transport,
-  under QUIC flow control and `maxQueuedBytesGlobal` /
-  `maxQueuedBytesPerSession` / `maxQueuedBytesPerStream`; a crossed chunk goes
-  straight to the read that asked for it. (An earlier read-ahead window,
-  `WEBTRANSPORT_STREAM_READ_GROUP_WINDOW`, let up to 256 KiB per stream sit in
-  JavaScript queues outside those budgets and was removed; the variable is
-  ignored.)
+- **At most one chunk of read-ahead.** A feeder makes one read per read the
+  consumer has outstanding, plus one after each chunk a waiting read took,
+  exactly the reads the direct pull makes (see "Read-ahead" above). The
+  chunk read ahead stays charged to the receive budgets while it waits in
+  the readable's queue; everything else a stalled consumer has not asked for
+  stays in the transport, under QUIC flow control and `maxQueuedBytesGlobal`
+  / `maxQueuedBytesPerSession` / `maxQueuedBytesPerStream`. (An earlier
+  read-ahead window, `WEBTRANSPORT_STREAM_READ_GROUP_WINDOW`, let up to
+  256 KiB per stream sit in JavaScript queues outside those budgets and was
+  removed; the variable is ignored.)
 - A stream's state leaves the group when its owner releases it (dispose,
   reset, session close), whether or not it was ever read.
 - Feeders start lazily, on a readable's first pull: a stream that is never

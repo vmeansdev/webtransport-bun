@@ -5,7 +5,7 @@ use crate::error::from_reason as wt_from_reason;
 use crate::read_ownership::ReadOwnership;
 use crate::stream_fault::StreamFault;
 use napi::Result;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, Mutex as TokioMutex, Notify};
 
@@ -83,6 +83,9 @@ pub(super) struct DirectReadCtx<'a> {
     pub(super) deferred_budget: &'a Mutex<Option<DeferredStreamBudgetConfig>>,
     pub(super) read_abort: &'a Notify,
     pub(super) read_aborted: &'a AtomicBool,
+    /// The code a STOP_SENDING asked for: a direct read it aborts stops the
+    /// stream it holds with this, not 0.
+    pub(super) stop_code: &'a AtomicU32,
     pub(super) deferred_terminal: &'a TerminalLatch,
     /// Bytes handed to JS by deferred-direct reads; the base a later native
     /// sink resumes its `streamByteOffset` from (RFC_STREAM_SINK §6).

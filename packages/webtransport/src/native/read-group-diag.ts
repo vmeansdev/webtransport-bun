@@ -17,14 +17,18 @@
  *
  * Backpressure is demand, exactly as on the direct pull: a feeder may make
  * one read per pull the consumer has outstanding (one byte of credit per
- * pull, re-granted by the next pull), so nothing is read ahead of the
- * consumer. Bytes a stalled reader has not asked for stay in the transport,
- * under QUIC flow control and the native receive budgets
- * (`maxQueuedBytesGlobal` / `PerSession` / `PerStream`); a crossed chunk
- * goes straight to the read that asked for it rather than into a JavaScript
- * queue no budget sees. What the group saves is unchanged: every stream
- * whose read completed while the event loop was busy crosses in one
- * `next()` resolution.
+ * pull, re-granted by the next pull), and one more after each chunk a
+ * waiting read took, because Bun pulls a byte stream once for several
+ * waiting reads and never again after serving one (read-group-run.ts
+ * `onDemand`). So at most one chunk is read ahead of the consumer; it waits
+ * in the readable's queue still charged to the native receive budgets
+ * (`maxQueuedBytesGlobal` / `PerSession` / `PerStream`), which keep the
+ * reservation of a handle's last read until its next read begins or the
+ * handle is released. Everything a stalled reader has not asked for beyond
+ * that chunk stays in the transport, under QUIC flow control and the same
+ * budgets. What the group saves is unchanged: every stream whose read
+ * completed while the event loop was busy crosses in one `next()`
+ * resolution.
  */
 
 import type {

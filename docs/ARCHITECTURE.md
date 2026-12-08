@@ -138,7 +138,7 @@ Rule: before enqueueing a buffer, atomically reserve bytes from budgets. If rese
 - for streams: apply backpressure; if writer exceeds timeout, reset stream / error
 - for datagrams: apply backpressure; if exceeds timeout, reject Promise
 
-Release reservation when bytes are dequeued and handed off to wtransport (outgoing) or handed to JS consumer (incoming).
+Release reservation when bytes are dequeued and handed off to wtransport (outgoing) or handed to JS consumer (incoming). Incoming, a stream keeps the reservation of its most recent read until its next read begins, a STOP_SENDING or its release, because the JS readable reads one chunk ahead of its reader and that chunk may still wait in the readable's queue (`ReadHold`; `docs/SPEC.md`, "Read-ahead").
 
 ## Event delivery batching (mandatory)
 Do not call into JS per packet/frame. The native side never calls into JS to

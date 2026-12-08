@@ -3,7 +3,7 @@
 use super::*;
 use crate::read_ownership::ReadOwnership;
 use napi::Result;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use tokio::sync::{mpsc, oneshot};
@@ -25,6 +25,8 @@ impl ClientUniRecvHandle {
             read_error_slot: None,
             deferred_recv: Mutex::new(None),
             deferred_terminal: TerminalLatch::default(),
+            read_hold: ReadHold::default(),
+            read_stop_code: AtomicU32::new(0),
             budget: Mutex::new(None),
             deferred_budget: Mutex::new(None),
             deferred_read_error_slot: Mutex::new(None),
@@ -54,6 +56,8 @@ impl ClientUniRecvHandle {
             read_error_slot: None,
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
+            read_hold: ReadHold::default(),
+            read_stop_code: AtomicU32::new(0),
             budget: Mutex::new(None),
             deferred_budget: Mutex::new(budget),
             deferred_read_error_slot: Mutex::new(None),
@@ -85,6 +89,8 @@ impl ClientUniRecvHandle {
             read_error_slot: None,
             deferred_recv: Mutex::new(Some((recv_stream, guard))),
             deferred_terminal: TerminalLatch::default(),
+            read_hold: ReadHold::default(),
+            read_stop_code: AtomicU32::new(0),
             budget: Mutex::new(Some(budget)),
             deferred_budget: Mutex::new(None),
             deferred_read_error_slot: Mutex::new(None),
@@ -121,6 +127,7 @@ impl ClientUniRecvHandle {
         fire_sink_stop(&self.sink);
         self.read_aborted.store(true, Ordering::Release);
         self.read_abort.notify_waiters();
+        self.read_hold.release();
         if let Ok(mut stop) = self.stop_tx.lock() {
             if let Some(tx) = stop.take() {
                 let _ = tx.send(0);

@@ -7,7 +7,7 @@ use crate::stream_sink::{NativeStreamSinkOptions, StreamSinkOpenInfo, StreamSink
 use napi::bindgen_prelude::Either;
 use napi::{Env, JsTypedArray};
 use napi_derive::napi;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, oneshot, Mutex as TokioMutex, Notify};
 
@@ -28,6 +28,11 @@ pub struct ClientUniRecvHandle {
     /// Terminal event a batch consumed while still holding bytes; see
     /// [`TerminalLatch`].
     pub(super) deferred_terminal: TerminalLatch,
+    /// Reservation of the last read, kept while its chunk may still wait in
+    /// the readable's queue; see [`ReadHold`].
+    pub(super) read_hold: ReadHold,
+    /// The STOP_SENDING code, for a direct read that STOP_SENDING aborts.
+    pub(super) read_stop_code: AtomicU32,
     pub(super) budget: Mutex<Option<StreamBudget>>,
     pub(super) deferred_budget: Mutex<Option<DeferredStreamBudgetConfig>>,
     pub(super) deferred_read_error_slot: Mutex<Option<ReadErrorSlot>>,

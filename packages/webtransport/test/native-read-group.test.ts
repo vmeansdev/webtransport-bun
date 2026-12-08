@@ -115,7 +115,7 @@ describe("read group pump (fix A)", () => {
 		});
 	});
 
-	it("grants one read per outstanding pull and nothing ahead (backpressure)", async () => {
+	it("grants one read per outstanding pull and at most one read ahead (backpressure)", async () => {
 		const g = fakeGroup();
 		const pump = new __TESTING__.ReadGroupPumpForTests(g.group);
 		const f = feedable();
@@ -125,21 +125,28 @@ describe("read group pump (fix A)", () => {
 		await tick();
 		const key = f.feeds[0]?.[1] as number;
 		expect(g.prepares).toEqual([[key, 1]]);
-		// The read is answered; with no further read outstanding the consumer
-		// is stalled and the feeder gets no more credit, however long it waits.
+		// The read is answered, and another may wait without a pull to say so
+		// (Bun pulls once for several waiting reads): one more read's credit
+		// (1 - 400 + 400).
 		g.push(key, new Uint8Array(400));
 		expect((await first).value?.byteLength).toBe(400);
 		await tick();
-		await tick();
-		expect(g.grants).toEqual([]);
+		expect(g.grants).toEqual([[key, 400]]);
 		expect(pump.heldBytes()).toBe(0);
-		// The next read is the next grant: back up to one read's credit
-		// (1 - 400 + 400).
-		const second = readWithTimeout(r, READ_MS, "second");
+		// Nobody waited for that read's chunk: it stays in the readable's
+		// queue and no further credit follows, however long the consumer stalls.
+		g.push(key, new Uint8Array(100));
+		await tick();
+		await tick();
+		expect(pump.heldBytes()).toBe(100);
+		expect(g.grants).toEqual([[key, 400]]);
+		// The next read takes the queued chunk without a grant; the one after
+		// it is the next grant.
+		expect(
+			(await readWithTimeout(r, READ_MS, "second")).value?.byteLength,
+		).toBe(100);
 		await tick();
 		expect(g.grants).toEqual([[key, 400]]);
-		g.push(key, new Uint8Array(100));
-		await second;
 		const third = readWithTimeout(r, READ_MS, "third");
 		await tick();
 		expect(g.grants).toEqual([
@@ -148,6 +155,60 @@ describe("read group pump (fix A)", () => {
 		]);
 		g.push(key, null);
 		expect((await third).done).toBe(true);
+	});
+
+	it("serves every one of several concurrent reads, default and BYOB", async () => {
+		for (const mode of ["default", "byob"] as const) {
+			const g = fakeGroup();
+			const pump = new __TESTING__.ReadGroupPumpForTests(g.group);
+			const f = feedable();
+			const o = ownerFor({ read: async () => null });
+			const readable = pump.attach(f.handle, o.owner);
+			const read =
+				mode === "byob"
+					? (() => {
+							const r = (
+								readable as unknown as {
+									getReader(o: { mode: "byob" }): {
+										read(
+											v: Uint8Array,
+										): Promise<{ done: boolean; value?: Uint8Array }>;
+										releaseLock(): void;
+									};
+								}
+							).getReader({ mode: "byob" });
+							return () =>
+								readWithTimeout(
+									r as unknown as Parameters<
+										typeof readWithTimeout<Uint8Array, [Uint8Array]>
+									>[0],
+									READ_MS,
+									`${mode} read`,
+									new Uint8Array(4),
+								);
+						})()
+					: (() => {
+							const r = readable.getReader();
+							return () => readWithTimeout(r, READ_MS, `${mode} read`);
+						})();
+			const reads = Array.from({ length: 5 }, () => read());
+			await tick();
+			const key = f.feeds[0]?.[1] as number;
+			const got: number[] = [];
+			// The native feeder reads only on credit: every waiting read must
+			// have been granted one before its chunk can exist.
+			const credit = (delivered: number) =>
+				g.prepares.reduce((sum, [, c]) => sum + c, 0) +
+				g.grants.reduce((sum, [, c]) => sum + c, 0) -
+				delivered;
+			for (let i = 0; i < reads.length; i++) {
+				expect(credit(i)).toBeGreaterThan(0);
+				g.push(key, Uint8Array.of(i + 1));
+				got.push((await reads[i])?.value?.[0] ?? -1);
+				await tick();
+			}
+			expect(got).toEqual([1, 2, 3, 4, 5]);
+		}
 	});
 
 	it("detaches an attached-but-never-read stream when its owner releases it (C-B1)", async () => {

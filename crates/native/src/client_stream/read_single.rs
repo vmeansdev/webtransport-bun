@@ -13,10 +13,33 @@ pub(super) trait ReadHandle: Sync {
     fn direct_ctx(&self) -> DirectReadCtx<'_>;
     fn bridge_ctx(&self) -> BridgeReadCtx<'_>;
     fn ensure_bridge(&self) -> impl Future<Output = Result<()>> + Send;
+    fn read_hold(&self) -> &ReadHold;
+}
+
+/// A JavaScript read of the receive half: the previous read's reservation is
+/// released as this one begins, and this one's is kept (see [`ReadHold`]). A
+/// STOP_SENDING or release that raced the read releases what it kept.
+async fn held_read<H: ReadHandle, T>(
+    handle: &H,
+    read: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    handle.read_hold().release();
+    let result = read.await;
+    if handle.direct_ctx().read_aborted.load(Ordering::Acquire) {
+        handle.read_hold().release();
+    }
+    result
 }
 
 pub(super) async fn read_deferred_direct<H: ReadHandle>(
     handle: &H,
+) -> Result<Option<Option<PayloadBuffer>>> {
+    read_deferred_direct_kept(handle, None).await
+}
+
+async fn read_deferred_direct_kept<H: ReadHandle>(
+    handle: &H,
+    hold: Option<&ReadHold>,
 ) -> Result<Option<Option<PayloadBuffer>>> {
     // A reset a batch already consumed is reported here too: mixing
     // `read()` and `readBatch()` on one stream must not lose it.
@@ -39,7 +62,7 @@ pub(super) async fn read_deferred_direct<H: ReadHandle>(
         return Ok(None);
     };
     if handle.direct_ctx().read_aborted.load(Ordering::Acquire) {
-        recv_stream.stop(0);
+        recv_stream.stop(handle.direct_ctx().stop_code.load(Ordering::Acquire));
         drop(guard);
         handle.direct_ctx().ownership.end_direct_read_consumed();
         return Err(wt_from_reason("E_STREAM_RESET"));
@@ -55,7 +78,7 @@ pub(super) async fn read_deferred_direct<H: ReadHandle>(
     let result = tokio::select! {
         value = recv_stream.quic_stream_mut().read_chunk(STREAM_READ_BUFFER_BYTES, true) => value,
         _ = &mut notified => {
-            recv_stream.stop(0);
+            recv_stream.stop(handle.direct_ctx().stop_code.load(Ordering::Acquire));
             drop(guard);
             handle.direct_ctx().ownership.end_direct_read_consumed();
             return Err(wt_from_reason("E_STREAM_RESET"));
@@ -100,12 +123,15 @@ pub(super) async fn read_deferred_direct<H: ReadHandle>(
         if let Some(ref b) = budget {
             b.release(n as u64);
         }
-        recv_stream.stop(0);
+        recv_stream.stop(handle.direct_ctx().stop_code.load(Ordering::Acquire));
         drop(guard);
         handle.direct_ctx().ownership.end_direct_read_consumed();
         return Err(wt_from_reason("E_STREAM_RESET"));
     }
-    let chunk = StreamChunk::new_shared(chunk_bytes, budget, n as u64);
+    let mut chunk = StreamChunk::new_shared(chunk_bytes, budget, n as u64);
+    if let Some(hold) = hold {
+        hold.keep(chunk.detach_reservation());
+    }
     let value = chunk.take_bytes().into();
     handle
         .direct_ctx()
@@ -117,7 +143,7 @@ pub(super) async fn read_deferred_direct<H: ReadHandle>(
         .lock()
         .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred stream lock poisoned"))?;
     if handle.direct_ctx().read_aborted.load(Ordering::Acquire) {
-        recv_stream.stop(0);
+        recv_stream.stop(handle.direct_ctx().stop_code.load(Ordering::Acquire));
         drop(guard);
         handle.direct_ctx().ownership.end_direct_read_consumed();
     } else {
@@ -159,6 +185,20 @@ pub(super) async fn read_batch<H: ReadHandle>(
     handle: &H,
     max_bytes: u32,
 ) -> Result<Option<CoalescedChunks>> {
+    held_read(handle, async {
+        let mut batch = read_batch_unheld(handle, max_bytes).await?;
+        if let Some(batch) = batch.as_mut() {
+            handle.read_hold().keep(batch.detach_reservations());
+        }
+        Ok(batch)
+    })
+    .await
+}
+
+async fn read_batch_unheld<H: ReadHandle>(
+    handle: &H,
+    max_bytes: u32,
+) -> Result<Option<CoalescedChunks>> {
     let _probe_method = await_probe::enter(&await_probe::READ_METHOD);
     if let Some(result) = read_deferred_direct_batch(handle.direct_ctx(), max_bytes).await? {
         return Ok(result);
@@ -181,8 +221,12 @@ pub(super) async fn read_batch<H: ReadHandle>(
 }
 
 pub(super) async fn read_single<H: ReadHandle>(handle: &H) -> Result<Option<PayloadBuffer>> {
+    held_read(handle, read_single_kept(handle)).await
+}
+
+async fn read_single_kept<H: ReadHandle>(handle: &H) -> Result<Option<PayloadBuffer>> {
     let _probe_method = await_probe::enter(&await_probe::READ_METHOD);
-    if let Some(result) = read_deferred_direct(handle).await? {
+    if let Some(result) = read_deferred_direct_kept(handle, Some(handle.read_hold())).await? {
         return Ok(result);
     }
     // A sink owns the readable half permanently; surface that as its
@@ -217,9 +261,11 @@ pub(super) async fn read_single<H: ReadHandle>(handle: &H) -> Result<Option<Payl
             return Err(wt_from_reason("E_STREAM_RESET"));
         }
     } {
-        // `chunk.take()` moves the payload out; the reservation is released
-        // when the chunk drops at the end of this scope (see StreamChunk).
-        Some(chunk) => Some(chunk.take().into()),
+        // The reservation moves to the read hold; `take()` moves the payload.
+        Some(mut chunk) => {
+            handle.read_hold().keep(chunk.detach_reservation());
+            Some(chunk.take().into())
+        }
         None => {
             let bridge = handle.bridge_ctx();
             let deferred_slot = bridge

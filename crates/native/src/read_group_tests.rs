@@ -65,7 +65,7 @@ async fn feeder_forwards_the_error_code_and_stops() {
 #[tokio::test]
 async fn one_byte_of_credit_admits_exactly_one_read() {
     // The JS pump grants one byte per outstanding pull: each grant must
-    // buy one read and no read-ahead, whatever the chunk size.
+    // buy one read and nothing beyond it, whatever the chunk size.
     let shared = prepared(9, 1);
     let reads = Arc::new(AtomicU32::new(0));
     let r = reads.clone();

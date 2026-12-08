@@ -52,7 +52,7 @@ pub use uni_send_handle::ClientUniSendHandle;
 use bridges_read::spawn_recv_bridge_on_with_permit;
 use bridges_write::spawn_bidi_write_bridge_on;
 use budget::{reserve_for_recv, RecvReserveOutcome};
-use chunk::{poll_once, resolve_batch_budget};
+use chunk::{poll_once, resolve_batch_budget, ReadHold};
 use discard::{
     abort_undelivered_send, acquire_deferred_read_bridge_permit, installed_budget,
     mark_abandoned_receive, should_reset_on_oversized_chunk, write_pieces, BUDGET_POLL_INTERVAL,

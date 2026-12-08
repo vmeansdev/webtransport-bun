@@ -12,12 +12,23 @@
  * releases anything itself; it reports EOF, errors and cancellation to the
  * owner's hooks and puts on the stream what the owner says to.
  *
- * Backpressure is the pull itself: `highWaterMark: 0`, so the addon is read
- * only while a reader is waiting, and an idle consumer leaves the bytes in the
- * native queue where QUIC flow control pushes back on the peer.
+ * Backpressure is the pull plus at most one chunk. With `highWaterMark: 0`
+ * the addon is read while a reader waits and, after each chunk a waiting
+ * reader took, once more: Bun pulls a byte stream once for several waiting
+ * reads and never again after serving one, so whether another read waits is
+ * learned only by reading. A chunk nobody waited for ends the loop in the
+ * readable's queue and stays charged to the stream's receive budgets: the
+ * addon keeps the reservation of a handle's last read until the handle's
+ * next read begins, a STOP_SENDING, or its release (`ReadHold`,
+ * crates/native/src/client_stream/chunk.rs). Everything after that chunk
+ * stays in the transport, where QUIC flow control pushes back on the peer.
  */
 
-import { type ByteController, closeByteStream } from "./byte-stream.js";
+import {
+	type ByteController,
+	closeByteStream,
+	readMayBeWaiting,
+} from "./byte-stream.js";
 import {
 	type BatchableRecvHandle,
 	readStreamChunk,
@@ -127,6 +138,13 @@ function pullOnce(
 			if (value.byteLength === 0) return pullOnce(owner, controller, state);
 			owner.onBytes?.(value.byteLength);
 			controller.enqueue(value);
+			// Bun pulls a byte stream once for several waiting reads and not
+			// again after serving one: keep reading while one may still wait.
+			// A chunk nobody waited for stops the loop in the queue, so at most
+			// one chunk is read ahead of the reader.
+			if (readMayBeWaiting(controller)) {
+				return pullOnce(owner, controller, state);
+			}
 			return undefined;
 		},
 		(err: unknown) => {
