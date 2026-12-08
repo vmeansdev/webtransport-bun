@@ -487,7 +487,9 @@ fn quic_stream_window(limits: &WasmLimits) -> u64 {
 #[derive(Clone, Copy)]
 struct TransportSettings {
     idle_timeout: IdleTimeout,
-    keep_alive_ms: u64,
+    /// `None` on a server, as native: a server that pinged would keep every
+    /// quiet client open and its `idleTimeoutMs` would never fire.
+    keep_alive_ms: Option<u64>,
     congestion_control: CongestionControlMode,
     streams_bidi: usize,
     streams_uni: usize,
@@ -501,13 +503,14 @@ struct TransportSettings {
 
 impl TransportSettings {
     // Without an idle timeout a dead peer is NEVER detected and readers hang
-    // forever; keep-alives stop healthy-but-quiet sessions from idling out.
-    // Timeouts surface through `next_timeout_ms`, which the JS driver already
-    // schedules.
+    // forever. A client's keep-alives stop its own healthy-but-quiet session
+    // from idling out; a server sends none, so its idle timeout ends a quiet
+    // session the client pings more slowly than that. Timeouts surface through
+    // `next_timeout_ms`, which the JS driver already schedules.
     fn build(&self, max_sessions: u64) -> Arc<quinn_proto::TransportConfig> {
         let mut tc = quinn_proto::TransportConfig::default();
         tc.max_idle_timeout(Some(self.idle_timeout));
-        tc.keep_alive_interval(Some(std::time::Duration::from_millis(self.keep_alive_ms)));
+        tc.keep_alive_interval(self.keep_alive_ms.map(std::time::Duration::from_millis));
         tc.max_concurrent_bidi_streams(quic_stream_concurrency(self.streams_bidi, max_sessions));
         tc.max_concurrent_uni_streams(quic_stream_concurrency(self.streams_uni, max_sessions));
         // Bytes the peer may send before we read them, and bytes we may have
@@ -894,8 +897,8 @@ const HALF_SEND: u8 = 2;
 /// Set on a peer stream that was counted against its session's stream credit;
 /// its credit is given back when both halves are done.
 const STREAM_COUNTED: u8 = 4;
-/// Keep-alive ping cadence — well under the idle timeout so healthy sessions
-/// never idle out.
+/// Client keep-alive ping cadence — well under the idle timeout so a healthy
+/// client session never idles out on its own timer.
 const KEEP_ALIVE_INTERVAL_MS: u64 = 3_000;
 
 /// Maximum size of a single buffered H3 control/CONNECT/HEADERS frame. A peer
@@ -1418,7 +1421,8 @@ impl WtEndpoint {
         let transport_settings = TransportSettings {
             idle_timeout: IdleTimeout::try_from(std::time::Duration::from_millis(idle_timeout_ms))
                 .map_err(|_| "E_INTERNAL: idleTimeoutMs exceeds QUIC varint range".to_string())?,
-            keep_alive_ms: KEEP_ALIVE_INTERVAL_MS.min((idle_timeout_ms / 3).max(1)),
+            keep_alive_ms: (!is_server)
+                .then(|| KEEP_ALIVE_INTERVAL_MS.min((idle_timeout_ms / 3).max(1))),
             congestion_control,
             streams_bidi: limits.max_streams_per_session_bidi,
             streams_uni: limits.max_streams_per_session_uni,

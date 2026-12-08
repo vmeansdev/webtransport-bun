@@ -10823,3 +10823,59 @@ fn a_closed_session_frees_its_max_sessions_slot_while_its_connection_lingers() {
     let _cc = establish_client_at(&mut server, c, saddr);
     assert_eq!(sessions_active(&server), 2);
 }
+
+/// A server's `idleTimeoutMs` ends a healthy session that has gone quiet, as on
+/// native: the server sends no keep-alives of its own (SPEC: server keep-alive
+/// is off unless set), so only the client's, paced by the client's own idle
+/// timeout, can hold the connection open.
+#[test]
+fn a_server_idle_timeout_closes_a_quiet_session_whose_client_pings_slower() {
+    use std::time::Duration;
+    let server_limits = WasmLimits {
+        idle_timeout_ms: 1_500,
+        handshake_timeout_ms: 1_000,
+        ..WasmLimits::default()
+    };
+    let (mut server, mut client, _cid) =
+        establish_pair_with_limits(server_limits, WasmLimits::default(), 2);
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let t0 = Instant::now();
+    let mut closed_at = None;
+    for step in 1..=200u64 {
+        let now = t0 + Duration::from_millis(step * 50);
+        client.handle_timeout(now);
+        server.handle_timeout(now);
+        for _ in 0..8 {
+            let mut out = Vec::new();
+            client.poll_transmits(now, &mut out);
+            let mut moved = !out.is_empty();
+            for (p, _) in out {
+                server.recv(now, caddr, &p);
+            }
+            let mut out = Vec::new();
+            server.poll_transmits(now, &mut out);
+            moved |= !out.is_empty();
+            for (p, _) in out {
+                client.recv(now, saddr, &p);
+            }
+            if !moved {
+                break;
+            }
+        }
+        while let Some(ev) = server.poll_event() {
+            if matches!(ev, WtEvent::ConnectionClosed { .. }) && closed_at.is_none() {
+                closed_at = Some(now - t0);
+            }
+        }
+        while client.poll_event().is_some() {}
+        if closed_at.is_some() {
+            break;
+        }
+    }
+    let closed_at = closed_at.expect("the server kept a quiet session open past 10 s");
+    assert!(
+        closed_at <= Duration::from_millis(2_000),
+        "closed after {closed_at:?}, not at the 1.5 s idle timeout"
+    );
+}

@@ -2832,6 +2832,43 @@ const cases: ParityCase[] = [
 		},
 	},
 	{
+		name: "a server's idle timeout closes a healthy but quiet session with 3990 on both ends",
+		expected: {
+			server: { ok: { code: 3990, reason: "E_SESSION_IDLE_TIMEOUT" } },
+			client: { ok: { closeCode: 3990, reason: "E_SESSION_IDLE_TIMEOUT" } },
+		},
+		async run(engine) {
+			// The client keeps its default 60 s idle timeout, so only its slow
+			// keep-alives cross the open path; a server sends none of its own.
+			const pair = await rootPair(
+				engine,
+				{ idleTimeoutMs: 1500, handshakeTimeoutMs: 1000 },
+				{},
+			);
+			try {
+				const session = pair.session as unknown as {
+					closed: Promise<{ code?: number; reason?: string }>;
+				};
+				return {
+					server: await outcome(async () => {
+						const info = await withTimeout(session.closed, WAIT_MS, "server");
+						return { code: info.code, reason: info.reason };
+					}),
+					client: await outcome(async () => {
+						const info = await withTimeout(
+							pair.client.closed,
+							WAIT_MS,
+							"client",
+						);
+						return { closeCode: info.closeCode, reason: info.reason };
+					}),
+				};
+			} finally {
+				await pair.close();
+			}
+		},
+	},
+	{
 		name: "a connect beyond maxSessions fails with E_LIMIT_EXCEEDED and the first session stays open",
 		expected: { second: "E_LIMIT_EXCEEDED", first: "pending" },
 		run: overSessionCap,

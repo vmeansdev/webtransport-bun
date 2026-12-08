@@ -58,7 +58,11 @@ type ServerOptions = Partial<
 	Omit<PortableCreateServerOptions, "backend" | "onSession" | "tls">
 > & {
 	/** Build each engine's root server with these limits instead (`/portable` takes no `maxSessions`). */
-	rootLimits?: { maxSessions: number };
+	rootLimits?: {
+		maxSessions?: number;
+		idleTimeoutMs?: number;
+		handshakeTimeoutMs?: number;
+	};
 	/** Build each engine's root server with these rate limits (`/portable` takes none). */
 	rootRateLimits?: { handshakesPerSec: number; handshakesBurst: number };
 };
@@ -472,6 +476,21 @@ const cases: CrossCase[] = [
 				cut();
 				return closedOutcome(client);
 			}),
+	},
+	{
+		name: "a server's idle timeout closes a healthy but quiet session with 3990 E_SESSION_IDLE_TIMEOUT",
+		expected: {
+			ok: { closeCode: 3990, reason: "E_SESSION_IDLE_TIMEOUT" },
+		},
+		run: (pair) =>
+			// The path stays up and the client keeps its default 60 s idle
+			// timeout; its keep-alives (every 20 s native, 3 s wasm) are too slow
+			// for the server's 1.5 s, and a server sends none of its own.
+			withPair(
+				pair,
+				{ rootLimits: { idleTimeoutMs: 1500, handshakeTimeoutMs: 1000 } },
+				async (rig) => closedOutcome(await rig.open()),
+			),
 	},
 	{
 		name: "a client open beyond the server's stream cap: refused at open only where the server grants WebTransport stream credit and the client honours it",

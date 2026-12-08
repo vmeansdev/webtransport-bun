@@ -1122,6 +1122,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server's `limits.idleTimeoutMs` ends a healthy session that has gone
+  quiet, as a native server's does. The wasm server sent QUIC keep-alives on
+  every connection, so only a dead path ever idled out: with a 1.5 s idle
+  timeout a quiet session from either client engine stayed open past 20 s,
+  where native closes it at 1.5 s with `3990` `E_SESSION_IDLE_TIMEOUT`. A wasm
+  server now sends none, as SPEC documents for servers; clients still ping.
+
 - A closed native client session gives its UDP socket back when it ends. Each
   `connect()` (and `new WebTransport()`) binds its own socket, and two holders
   kept it: the closing-connection list behind the 250 ms exit flush only
