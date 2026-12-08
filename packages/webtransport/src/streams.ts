@@ -16,6 +16,7 @@ import type {
 import { Duplex, Readable, Writable } from "node:stream";
 import {
 	checkStreamErrorCode,
+	E_SESSION_CLOSED,
 	isPeerStreamReset,
 	peerStreamErrorCode,
 	teardownStreamErrorCode,
@@ -62,6 +63,54 @@ export const WT_WRITE_ERROR: unique symbol = Symbol("WT_WRITE_ERROR");
  * `writable.abort()` does. `WT_RESET` on a Node `Duplex` tears down both.
  */
 export const WT_ABORT_SEND: unique symbol = Symbol("WT_ABORT_SEND");
+
+/**
+ * Internal: the stream's session ended. From then on every write, close and
+ * read fails with E_SESSION_CLOSED and bytes received but not yet read are
+ * discarded (docs/SPEC.md, "Streams at session end"). A stream whose halves
+ * both ended before the session did is left alone.
+ */
+export const WT_SESSION_END: unique symbol = Symbol("WT_SESSION_END");
+
+/** A stream its session ends explicitly; see {@link WT_SESSION_END}. */
+export type SessionEndable = { [WT_SESSION_END](): void };
+
+function sessionClosedError(): WebTransportError {
+	return new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+}
+
+/**
+ * The Node streams a session handed out and that are still live, so the
+ * session can end them all with {@link WT_SESSION_END} when it ends. Held
+ * weakly: a stream the application drops must stay collectable, so its slot
+ * is still released by garbage collection (`streamsAbandoned`). A stream
+ * leaves the set once it closes; one handed out after the end is ended at once.
+ */
+export class SessionStreams {
+	#live = new Set<WeakRef<SessionEndable>>();
+	#ended = false;
+
+	track<T extends SessionEndable & (Duplex | Writable | Readable)>(
+		stream: T,
+	): T {
+		if (this.#ended) {
+			stream[WT_SESSION_END]();
+			return stream;
+		}
+		const ref = new WeakRef<SessionEndable>(stream);
+		this.#live.add(ref);
+		stream.once("close", () => this.#live.delete(ref));
+		return stream;
+	}
+
+	end(): void {
+		if (this.#ended) return;
+		this.#ended = true;
+		const live = [...this.#live];
+		this.#live.clear();
+		for (const ref of live) ref.deref()?.[WT_SESSION_END]();
+	}
+}
 
 /** A Node stream whose sending half can be aborted on its own. */
 export type SendAbortable = { [WT_ABORT_SEND](code: number): void };
@@ -145,11 +194,17 @@ export interface BidiStreamOptions extends DuplexOptions {
 
 export class BidiStream
 	extends Duplex
-	implements Resettable, StopSendable, SendAbortable, WriteErrorSource
+	implements
+		Resettable,
+		StopSendable,
+		SendAbortable,
+		WriteErrorSource,
+		SessionEndable
 {
 	private readonly _handleId: StreamHandleId;
 	#nativeHandle: any;
 	#destroyed = false;
+	#sessionEnded = false;
 	#readableEnded = false;
 	#writableFinished = false;
 	#nativeTerminationRequested = false;
@@ -266,6 +321,8 @@ export class BidiStream
 		this.#directRead = true;
 		return {
 			current: () => (this.#destroyed ? null : this.#nativeHandle),
+			releasedError: () =>
+				this.#sessionEnded ? sessionClosedError() : undefined,
 			onRead: () => {
 				this.#directReadStarted = true;
 			},
@@ -299,6 +356,10 @@ export class BidiStream
 		// The web readable owns the receive half; the Node side stays silent
 		// rather than pushing an EOF that would free the handle under it.
 		if (this.#directRead) return;
+		if (this.#sessionEnded) {
+			this.destroy(sessionClosedError());
+			return;
+		}
 		const h = this.#nativeHandle;
 		if (!h || this.#destroyed) {
 			this.push(null);
@@ -309,6 +370,10 @@ export class BidiStream
 		// exactly where it did before.
 		readStreamChunk(h)
 			.then((buf: Uint8Array | string | null) => {
+				if (this.#sessionEnded) {
+					this.destroy(sessionClosedError());
+					return;
+				}
 				// Never-reject sentinel: a string result IS an error code
 				// (see unwrapNativeValue) — never deliverable as payload.
 				if (typeof buf === "string") {
@@ -318,7 +383,11 @@ export class BidiStream
 				if (buf && !this.#destroyed) this.push(buf);
 				else this.push(null);
 			})
-			.catch((err: unknown) => this.destroy(streamError(err)));
+			.catch((err: unknown) =>
+				this.destroy(
+					this.#sessionEnded ? sessionClosedError() : streamError(err),
+				),
+			);
 	}
 
 	override _write(
@@ -327,6 +396,10 @@ export class BidiStream
 		callback: (error?: Error | null) => void,
 	): void {
 		const h = this.#nativeHandle;
+		if (this.#sessionEnded) {
+			callback(sessionClosedError());
+			return;
+		}
 		if (this.#sendError) {
 			callback(this.#sendError);
 			return;
@@ -348,6 +421,10 @@ export class BidiStream
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
+		if (this.#sessionEnded) {
+			callback(sessionClosedError());
+			return;
+		}
 		const h = this.#nativeHandle;
 		if (!h || this.#destroyed) {
 			callback();
@@ -423,7 +500,36 @@ export class BidiStream
 	// -- Stream control extensions -------------------------------------------
 
 	[WT_WRITE_ERROR](): Error | null {
+		if (this.#sessionEnded) return sessionClosedError();
 		return this.#sendError ?? this.#readError;
+	}
+
+	/**
+	 * The session ended: release the native handle. A direct web readable
+	 * then errors with E_SESSION_CLOSED; a Node reader gets it on its next
+	 * read, or now when bytes are already buffered for it, so none of them
+	 * is delivered after the session ended.
+	 */
+	[WT_SESSION_END](): void {
+		if (this.#sessionEnded) return;
+		if (this.#readableEnded && this.#writableFinished) return;
+		this.#sessionEnded = true;
+		if (this.#destroyed) return;
+		if (this.#directRead || this.#readableEnded) {
+			this.destroy();
+			return;
+		}
+		if (this.readableLength > 0) {
+			this.destroy(sessionClosedError());
+			return;
+		}
+		const handle = this.#nativeHandle;
+		this.#nativeHandle = null;
+		try {
+			handle?.dispose?.();
+		} catch {
+			// Session teardown may already have closed the native stream.
+		}
 	}
 
 	/**
@@ -488,11 +594,12 @@ export interface SendStreamOptions extends WritableOptions {
 
 export class SendStream
 	extends Writable
-	implements Resettable, WriteErrorSource
+	implements Resettable, WriteErrorSource, SessionEndable
 {
 	private readonly _handleId: StreamHandleId;
 	#nativeHandle: any;
 	#destroyed = false;
+	#sessionEnded = false;
 	/** The failure whose peer code the destroy-time reset echoes. */
 	#sendError: Error | null = null;
 	#strictStreamErrors = DEFAULT_STRICT_STREAM_ERRORS;
@@ -527,6 +634,10 @@ export class SendStream
 		_encoding: BufferEncoding,
 		callback: (error?: Error | null) => void,
 	): void {
+		if (this.#sessionEnded) {
+			callback(sessionClosedError());
+			return;
+		}
 		const h = this.#nativeHandle;
 		if (!h || this.#destroyed) {
 			callback(streamError("E_STREAM_RESET"));
@@ -545,6 +656,10 @@ export class SendStream
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
+		if (this.#sessionEnded) {
+			callback(sessionClosedError());
+			return;
+		}
 		const h = this.#nativeHandle;
 		if (!h || this.#destroyed) {
 			callback();
@@ -606,7 +721,20 @@ export class SendStream
 	}
 
 	[WT_WRITE_ERROR](): Error | null {
-		return this.#sendError;
+		return this.#sessionEnded ? sessionClosedError() : this.#sendError;
+	}
+
+	/** The session ended: release the native handle; the next write or end fails. */
+	[WT_SESSION_END](): void {
+		if (this.#sessionEnded || this.writableFinished) return;
+		this.#sessionEnded = true;
+		const handle = this.#nativeHandle;
+		this.#nativeHandle = null;
+		try {
+			handle?.dispose?.();
+		} catch {
+			// Session teardown may already have closed the native stream.
+		}
 	}
 
 	[WT_RESET](code?: number): void {
@@ -626,10 +754,14 @@ export interface RecvStreamOptions extends ReadableOptions {
 	strictStreamErrors?: boolean;
 }
 
-export class RecvStream extends Readable implements StopSendable {
+export class RecvStream
+	extends Readable
+	implements StopSendable, SessionEndable
+{
 	private readonly _handleId: StreamHandleId;
 	#nativeHandle: any;
 	#destroyed = false;
+	#sessionEnded = false;
 	#directRead = false;
 	/** A direct web readable began reading the handle (sink exclusivity). */
 	#directReadStarted = false;
@@ -674,6 +806,8 @@ export class RecvStream extends Readable implements StopSendable {
 		this.#directRead = true;
 		return {
 			current: () => (this.#destroyed ? null : this.#nativeHandle),
+			releasedError: () =>
+				this.#sessionEnded ? sessionClosedError() : undefined,
 			onRead: () => {
 				this.#directReadStarted = true;
 			},
@@ -702,6 +836,10 @@ export class RecvStream extends Readable implements StopSendable {
 	override _read(_size: number): void {
 		// The web readable owns the stream; see BidiStream._read.
 		if (this.#directRead) return;
+		if (this.#sessionEnded) {
+			this.destroy(sessionClosedError());
+			return;
+		}
 		const h = this.#nativeHandle;
 		if (!h || this.#destroyed) {
 			this.push(null);
@@ -712,6 +850,10 @@ export class RecvStream extends Readable implements StopSendable {
 		// exactly where it did before.
 		readStreamChunk(h)
 			.then((buf: Uint8Array | string | null) => {
+				if (this.#sessionEnded) {
+					this.destroy(sessionClosedError());
+					return;
+				}
 				// Never-reject sentinel: a string result IS an error code
 				// (see unwrapNativeValue) — never deliverable as payload.
 				if (typeof buf === "string") {
@@ -721,7 +863,28 @@ export class RecvStream extends Readable implements StopSendable {
 				if (buf && !this.#destroyed) this.push(buf);
 				else this.push(null);
 			})
-			.catch((err: unknown) => this.destroy(streamError(err)));
+			.catch((err: unknown) =>
+				this.destroy(
+					this.#sessionEnded ? sessionClosedError() : streamError(err),
+				),
+			);
+	}
+
+	/** See BidiStream's WT_SESSION_END: same rule for the receive half alone. */
+	[WT_SESSION_END](): void {
+		if (this.#sessionEnded || this.#destroyed || this.readableEnded) return;
+		this.#sessionEnded = true;
+		if (this.#directRead || this.readableLength > 0) {
+			this.destroy(this.#directRead ? undefined : sessionClosedError());
+			return;
+		}
+		const handle = this.#nativeHandle;
+		this.#nativeHandle = null;
+		try {
+			handle?.dispose?.();
+		} catch {
+			// Session teardown may already have closed the native stream.
+		}
 	}
 
 	override _destroy(

@@ -613,6 +613,15 @@ export declare const WT_STOP_SENDING: unique symbol;
 export declare const WT_DIRECT_READ_OWNER: unique symbol;
 export declare const WT_WRITE_ERROR: unique symbol;
 export declare const WT_ABORT_SEND: unique symbol;
+export declare const WT_SESSION_END: unique symbol;
+export type SessionEndable = {
+    [WT_SESSION_END](): void;
+};
+export declare class SessionStreams {
+    #private;
+    track<T extends SessionEndable & (Duplex | Writable | Readable)>(stream: T): T;
+    end(): void;
+}
 export type SendAbortable = {
     [WT_ABORT_SEND](code: number): void;
 };
@@ -638,7 +647,7 @@ export interface BidiStreamOptions extends DuplexOptions {
     nativeHandle?: any;
     strictStreamErrors?: boolean;
 }
-export declare class BidiStream extends Duplex implements Resettable, StopSendable, SendAbortable, WriteErrorSource {
+export declare class BidiStream extends Duplex implements Resettable, StopSendable, SendAbortable, WriteErrorSource, SessionEndable {
     #private;
     private readonly _handleId;
     constructor(opts: BidiStreamOptions);
@@ -648,6 +657,7 @@ export declare class BidiStream extends Duplex implements Resettable, StopSendab
     _final(callback: (error?: Error | null) => void): void;
     _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
     [WT_WRITE_ERROR](): Error | null;
+    [WT_SESSION_END](): void;
     [WT_RESET](code?: number): void;
     [WT_ABORT_SEND](code: number): void;
     [WT_STOP_SENDING](code?: number): void;
@@ -659,7 +669,7 @@ export interface SendStreamOptions extends WritableOptions {
     nativeHandle?: any;
     strictStreamErrors?: boolean;
 }
-export declare class SendStream extends Writable implements Resettable, WriteErrorSource {
+export declare class SendStream extends Writable implements Resettable, WriteErrorSource, SessionEndable {
     #private;
     private readonly _handleId;
     constructor(opts: SendStreamOptions);
@@ -667,6 +677,7 @@ export declare class SendStream extends Writable implements Resettable, WriteErr
     _final(callback: (error?: Error | null) => void): void;
     _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
     [WT_WRITE_ERROR](): Error | null;
+    [WT_SESSION_END](): void;
     [WT_RESET](code?: number): void;
 }
 export interface RecvStreamOptions extends ReadableOptions {
@@ -674,12 +685,13 @@ export interface RecvStreamOptions extends ReadableOptions {
     nativeHandle?: any;
     strictStreamErrors?: boolean;
 }
-export declare class RecvStream extends Readable implements StopSendable {
+export declare class RecvStream extends Readable implements StopSendable, SessionEndable {
     #private;
     private readonly _handleId;
     constructor(opts: RecvStreamOptions);
     [WT_DIRECT_READ_OWNER](mapping: DirectReadMapping): NativeReadableOwner | null;
     _read(_size: number): void;
+    [WT_SESSION_END](): void;
     _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
     [WT_STOP_SENDING](code?: number): void;
     /** @experimental */

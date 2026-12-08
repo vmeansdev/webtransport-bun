@@ -624,6 +624,7 @@ export class WasmStream {
 		readonly bidi: boolean,
 		/** True for a peer-opened stream (via onStreamOpened). */
 		incoming = false,
+		private session: WasmSession | null = null,
 	) {
 		// Uni streams have only one half live: a peer-opened uni is recv-only
 		// (no send half), a self-opened uni is send-only (no recv half).
@@ -659,7 +660,7 @@ export class WasmStream {
 			this.mgr.options.limits.backpressureTimeoutMs,
 		);
 		while (off < data.length) {
-			if (this.sessionEnded) throw sessionEndedError();
+			if (this._isSessionEnded()) throw sessionEndedError();
 			if (this.stopCode !== null) {
 				throw new WebTransportError(
 					E_STOP_SENDING,
@@ -703,7 +704,9 @@ export class WasmStream {
 	resume(): void {
 		this.mgr.endpoint.streamResume(this.handle);
 	}
+	/** Throws `E_SESSION_CLOSED`, sending nothing, once the stream's session ended. */
 	finish(): void {
+		if (this._isSessionEnded()) throw sessionEndedError();
 		this.mgr.endpoint.streamFinish(this.handle);
 		this.sendDone = true;
 		this._maybeRelease();
@@ -877,6 +880,15 @@ export class WasmStream {
 		this.mgr._releaseStream(this.handle);
 	}
 
+	/**
+	 * Whether the stream's session ended. A stream whose halves both ended
+	 * left the manager's map, so the session-end sweep never reaches it; its
+	 * session still says so.
+	 */
+	private _isSessionEnded(): boolean {
+		return this.sessionEnded || this.session?._ended === true;
+	}
+
 	/** @internal Release from the manager's map once both halves are done. */
 	private _maybeRelease(): void {
 		if (this.recvDone && this.sendDone) this.mgr._releaseStream(this.handle);
@@ -1002,6 +1014,11 @@ export class WasmSession {
 	/** Endpoint backpressure timeout used by waitUntilAvailable stream opens. */
 	get backpressureTimeoutMs(): number {
 		return this.mgr.options.limits.backpressureTimeoutMs;
+	}
+
+	/** @internal True once the session is fully closed. */
+	get _ended(): boolean {
+		return this.isClosed;
 	}
 
 	/** True once close was requested or the session is fully closed. */
@@ -1592,7 +1609,7 @@ export class WasmTransportManager {
 			},
 			onStreamOpened: (conn, sessionId, stream, bidi) => {
 				const s = this.ensureSession(conn, sessionId);
-				const ws = new WasmStream(this, conn, stream, bidi, true);
+				const ws = new WasmStream(this, conn, stream, bidi, true, s);
 				this.streams.set(stream, ws);
 				this.streamSessionIds.set(stream, { conn, sessionId });
 				s._pushIncomingStream(ws);
@@ -1988,7 +2005,7 @@ export class WasmTransportManager {
 				"openStream failed because the session is unavailable",
 			);
 		}
-		const ws = new WasmStream(this, session.conn, handle, bidi, false);
+		const ws = new WasmStream(this, session.conn, handle, bidi, false, session);
 		this.streams.set(handle, ws);
 		this.streamSessionIds.set(handle, {
 			conn: session.conn,

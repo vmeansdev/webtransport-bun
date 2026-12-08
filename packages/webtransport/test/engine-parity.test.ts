@@ -1100,6 +1100,93 @@ const SESSION_CLOSED = {
 	error: { code: "E_SESSION_CLOSED", source: "session", streamErrorCode: null },
 };
 
+/**
+ * Client-created streams, one the server accepted and one it never did, bidi
+ * and uni, with no read pending when `closer` closes the session; 150 ms
+ * after both ends report closed, each is written twice, closed and (bidi)
+ * read.
+ */
+async function idleClientStreamsAtSessionEnd(engine: Engine, closer: Closer) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const open = async (kind: "bidi" | "uni") => {
+			if (kind === "uni") {
+				const writer = (await client.createUnidirectionalStream()).getWriter();
+				await writer.write(Uint8Array.of(1));
+				return { writer, readable: null };
+			}
+			const stream = await client.createBidirectionalStream();
+			const writer = stream.writable.getWriter();
+			await writer.write(Uint8Array.of(1));
+			return { writer, readable: stream.readable };
+		};
+		const acceptedBidi = await open("bidi");
+		const bidi = await readWithTimeout(
+			session.incomingBidirectionalStreams.getReader(),
+			WAIT_MS,
+			"accept bidi",
+		);
+		if (bidi.done) throw new Error("no incoming bidi stream");
+		await readWithTimeout(bidi.value.readable.getReader(), WAIT_MS, "read 1");
+		const acceptedUni = await open("uni");
+		const uni = await readWithTimeout(
+			session.incomingUnidirectionalStreams.getReader(),
+			WAIT_MS,
+			"accept uni",
+		);
+		if (uni.done) throw new Error("no incoming uni stream");
+		await readWithTimeout(uni.value.getReader(), WAIT_MS, "read 1");
+		const unacceptedBidi = await open("bidi");
+		const unacceptedUni = await open("uni");
+		const closedFirstBidi = await open("bidi");
+		const closedFirstUni = await open("uni");
+		await sleep(50);
+		if (closer === "server") session.close({ code: 7 });
+		else client.close({ closeCode: 7 });
+		await withTimeout(session.closed, WAIT_MS, "server closed");
+		await withTimeout(client.closed, WAIT_MS, "client closed");
+		await sleep(150);
+		const read = async (end: Awaited<ReturnType<typeof open>>) =>
+			end.readable
+				? {
+						read: await streamOutcome(() =>
+							readWithTimeout(end.readable.getReader(), WAIT_MS, "read"),
+						),
+					}
+				: {};
+		const close = (end: Awaited<ReturnType<typeof open>>) =>
+			streamOutcome(() => withTimeout(end.writer.close(), WAIT_MS, "close"));
+		const after = async (end: Awaited<ReturnType<typeof open>>) => ({
+			write: await writeOutcome(end.writer),
+			writeAgain: await writeOutcome(end.writer),
+			...(await read(end)),
+		});
+		const closedFirst = async (end: Awaited<ReturnType<typeof open>>) => ({
+			close: await close(end),
+			write: await writeOutcome(end.writer),
+			...(await read(end)),
+		});
+		return {
+			acceptedBidi: await after(acceptedBidi),
+			acceptedUni: await after(acceptedUni),
+			unacceptedBidi: await after(unacceptedBidi),
+			unacceptedUni: await after(unacceptedUni),
+			closedFirstBidi: await closedFirst(closedFirstBidi),
+			closedFirstUni: await closedFirst(closedFirstUni),
+		};
+	});
+}
+
+const IDLE_STREAM_AT_SESSION_END = {
+	write: SESSION_CLOSED,
+	writeAgain: SESSION_CLOSED,
+};
+const IDLE_BIDI_AT_SESSION_END = {
+	...IDLE_STREAM_AT_SESSION_END,
+	read: SESSION_CLOSED,
+};
+
 const CONNECT_TIME_OPTIONS: [string, unknown][] = [
 	["congestionControl", "low-latency"],
 	["allowPooling", false],
@@ -2099,6 +2186,24 @@ const cases: ParityCase[] = [
 				uniWrite: SESSION_CLOSED,
 			},
 			run: (engine) => createdStreamsAtSessionEnd(engine, closer),
+		}),
+	),
+	...(["server", "client"] as const).map(
+		(closer): ParityCase => ({
+			name: `${closer} closes the session: client streams with no read pending fail every write, close and read with E_SESSION_CLOSED`,
+			expected: {
+				acceptedBidi: IDLE_BIDI_AT_SESSION_END,
+				acceptedUni: IDLE_STREAM_AT_SESSION_END,
+				unacceptedBidi: IDLE_BIDI_AT_SESSION_END,
+				unacceptedUni: IDLE_STREAM_AT_SESSION_END,
+				closedFirstBidi: {
+					close: SESSION_CLOSED,
+					write: SESSION_CLOSED,
+					read: SESSION_CLOSED,
+				},
+				closedFirstUni: { close: SESSION_CLOSED, write: SESSION_CLOSED },
+			},
+			run: (engine) => idleClientStreamsAtSessionEnd(engine, closer),
 		}),
 	),
 	{

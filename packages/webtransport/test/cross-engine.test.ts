@@ -525,6 +525,36 @@ const cases: CrossCase[] = [
 			}),
 	},
 	{
+		name: "with no read pending when the server closes the session, every later client write and read fails with E_SESSION_CLOSED",
+		expected: {
+			write: SESSION_CLOSED,
+			writeAgain: SESSION_CLOSED,
+			read: SESSION_CLOSED,
+			uniWrite: SESSION_CLOSED,
+			uniWriteAgain: SESSION_CLOSED,
+		},
+		run: (pair) =>
+			withPair(pair, {}, async (rig) => {
+				const { client, session, reader, writer } = await streamPair(rig);
+				const uni = (await client.createUnidirectionalStream()).getWriter();
+				await withTimeout(uni.write(Uint8Array.of(1)), WAIT_MS, "uni write");
+				session.close({ code: 7 });
+				await withTimeout(client.closed, WAIT_MS, "client closed");
+				await sleep(150);
+				const write = (w: WritableStreamDefaultWriter<Uint8Array>) =>
+					outcome(() =>
+						withTimeout(w.write(Uint8Array.of(3)), WAIT_MS, "write"),
+					);
+				return {
+					write: await write(writer),
+					writeAgain: await write(writer),
+					read: await outcome(() => readWithTimeout(reader, WAIT_MS, "read")),
+					uniWrite: await write(uni),
+					uniWriteAgain: await write(uni),
+				};
+			}),
+	},
+	{
 		name: "datagrams echo, the empty one and one of the largest size both sides allow",
 		expected: { echoed: ["0", "max"] },
 		run: (pair) =>

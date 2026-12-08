@@ -405,6 +405,7 @@ export declare class WasmStream {
     /** @experimental */
     readonly handle: number;
     readonly bidi: boolean;
+    private session;
     private dataCb;
     private dataCbRetainsReservation;
     private resetCb;
@@ -424,7 +425,7 @@ export declare class WasmStream {
     conn: number,
     /** @experimental */
     handle: number, bidi: boolean,
-    incoming?: boolean);
+    incoming?: boolean, session?: WasmSession | null);
     write(data: Uint8Array): number;
     writeAll(source: Uint8Array): Promise<void>;
     pause(): void;
@@ -436,6 +437,7 @@ export declare class WasmStream {
     onReset(cb: (code: number) => void): void;
     onStopped(cb: (code: number) => void): void;
     private _surfaceReset;
+    private _isSessionEnded;
     private _deliverData;
 }
 export declare class WasmSession {

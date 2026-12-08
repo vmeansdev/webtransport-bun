@@ -1115,6 +1115,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A stream of an ended session fails every later write, read and writable
+  `close()` with `E_SESSION_CLOSED` on both engines, with or without a read
+  pending when the session ended. A native client stream with no read pending
+  accepted the first write after the session ended and failed the next with
+  `E_STREAM_RESET`, or with `E_STOP_SENDING` code 0 when the server had never
+  accepted it; a wasm `writer.close()` resolved. The native root Node streams
+  (`ClientSession` and `ServerSession` streams) follow the same rule, and bytes
+  they had buffered but not delivered are discarded, as on the W3C surfaces.
+
 - Every options container on every entry point must be a plain object, as
   native `limits` and `rateLimits` already had to be: the options object
   itself, `tls`, `limits`, `rateLimits` and `wasmOptions` on `/wasm`,

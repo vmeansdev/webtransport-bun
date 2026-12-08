@@ -87,6 +87,7 @@ import {
 	type Resettable,
 	type SendAbortable,
 	SendStream,
+	SessionStreams,
 	type StopSendable,
 	type WriteErrorSource,
 	WT_ABORT_SEND,
@@ -2360,6 +2361,8 @@ class NativeServerSession implements ServerSession {
 	 * session ends, like the accepted ones.
 	 */
 	#webStreams = new Set<ServerStreamResource>();
+	/** Streams opened as Node streams (the root `ServerSession` surface). */
+	#nodeStreams = new SessionStreams();
 
 	#has0Rtt: boolean;
 	#handshakeConfirmedLatch = false;
@@ -2384,6 +2387,7 @@ class NativeServerSession implements ServerSession {
 			this.#closed = true;
 			for (const stream of this.#webStreams) stream.endWithSession();
 			this.#webStreams.clear();
+			this.#nodeStreams.end();
 		});
 		registerSessionWebStreams(this, {
 			createBidirectionalStream: async (options) => {
@@ -2653,10 +2657,12 @@ class NativeServerSession implements ServerSession {
 		options?: StreamOpenOptions,
 	): Promise<Duplex> {
 		const nativeStream = (await this.#openNativeStream("bidi", options)) as any;
-		return new BidiStream({
-			handleId: nativeStream?.id ?? 0,
-			nativeHandle: nativeStream,
-		});
+		return this.#nodeStreams.track(
+			new BidiStream({
+				handleId: nativeStream?.id ?? 0,
+				nativeHandle: nativeStream,
+			}),
+		);
 	}
 
 	get incomingBidirectionalStreams(): ReadableStream<WebTransportBidirectionalStream> {
@@ -2674,10 +2680,12 @@ class NativeServerSession implements ServerSession {
 		options?: StreamOpenOptions,
 	): Promise<Writable> {
 		const nativeStream = (await this.#openNativeStream("uni", options)) as any;
-		return new SendStream({
-			handleId: nativeStream?.id ?? 0,
-			nativeHandle: nativeStream,
-		});
+		return this.#nodeStreams.track(
+			new SendStream({
+				handleId: nativeStream?.id ?? 0,
+				nativeHandle: nativeStream,
+			}),
+		);
 	}
 
 	get incomingUnidirectionalStreams(): ReadableStream<WebTransportReceiveStream> {
@@ -3345,6 +3353,7 @@ class NativeClientSession implements ClientSession {
 	#streamOpenWaitTimeoutMs: number;
 	#incomingDatagramsCache: AsyncIterable<Uint8Array> | null = null;
 	#drainingPromise: Promise<void> | null = null;
+	#streams = new SessionStreams();
 
 	constructor(
 		nativeHandle: NativeSessionHandle,
@@ -3360,9 +3369,11 @@ class NativeClientSession implements ClientSession {
 		);
 		this.#strictW3CErrors = strictW3CErrors;
 		this.#streamOpenWaitTimeoutMs = streamOpenWaitTimeoutMs;
-		this.#closedPromise.then(() => {
+		const end = () => {
 			this.#closed = true;
-		});
+			this.#streams.end();
+		};
+		this.#closedPromise.then(end, end);
 	}
 
 	get id(): string {
@@ -3488,10 +3499,12 @@ class NativeClientSession implements ClientSession {
 					createPollingCapacityWaiter(() => this.#closed),
 				this.#strictW3CErrors,
 			)) as any;
-			return new BidiStream({
-				handleId: nativeStream?.id ?? 0,
-				nativeHandle: nativeStream,
-			});
+			return this.#streams.track(
+				new BidiStream({
+					handleId: nativeStream?.id ?? 0,
+					nativeHandle: nativeStream,
+				}),
+			);
 		} catch (err) {
 			throw toWebTransportError(err, this.#strictW3CErrors);
 		}
@@ -3502,10 +3515,12 @@ class NativeClientSession implements ClientSession {
 			try {
 				const nativeStream = await this.#nativeHandle.acceptBidiStream();
 				if (!nativeStream) break;
-				yield new BidiStream({
-					handleId: nativeStream?.id ?? 0,
-					nativeHandle: nativeStream,
-				});
+				yield this.#streams.track(
+					new BidiStream({
+						handleId: nativeStream?.id ?? 0,
+						nativeHandle: nativeStream,
+					}),
+				);
 			} catch (err) {
 				if (isSessionCloseError(err)) break;
 				throw toWebTransportError(err, this.#strictW3CErrors);
@@ -3528,10 +3543,12 @@ class NativeClientSession implements ClientSession {
 					createPollingCapacityWaiter(() => this.#closed),
 				this.#strictW3CErrors,
 			)) as any;
-			return new SendStream({
-				handleId: nativeStream?.id ?? 0,
-				nativeHandle: nativeStream,
-			});
+			return this.#streams.track(
+				new SendStream({
+					handleId: nativeStream?.id ?? 0,
+					nativeHandle: nativeStream,
+				}),
+			);
 		} catch (err) {
 			throw toWebTransportError(err, this.#strictW3CErrors);
 		}
@@ -3542,10 +3559,12 @@ class NativeClientSession implements ClientSession {
 			try {
 				const nativeStream = await this.#nativeHandle.acceptUniStream();
 				if (!nativeStream) break;
-				yield new RecvStream({
-					handleId: nativeStream?.id ?? 0,
-					nativeHandle: nativeStream,
-				});
+				yield this.#streams.track(
+					new RecvStream({
+						handleId: nativeStream?.id ?? 0,
+						nativeHandle: nativeStream,
+					}),
+				);
 			} catch (err) {
 				if (isSessionCloseError(err)) break;
 				throw toWebTransportError(err, this.#strictW3CErrors);
@@ -5698,10 +5717,20 @@ function nodeWritableToWebWritable(
 			if (onWriteBytes) onWriteBytes(bytes.byteLength);
 		},
 		close() {
+			// Node never calls back an `end()` on a destroyed stream.
+			if (w.destroyed) {
+				const cause =
+					(w as unknown as Partial<WriteErrorSource>)[WT_WRITE_ERROR]?.call(
+						w,
+					) ?? new WebTransportError(E_STREAM_RESET as ErrorCode);
+				return Promise.reject(toWebTransportError(cause, strictW3CErrors));
+			}
 			return new Promise<void>((resolve, reject) => {
 				w.end((err: Error | null | undefined) => {
 					if (err) {
-						reject(toWebTransportError(err, strictW3CErrors));
+						reject(
+							toWebTransportError(writeFailureCause(w, err), strictW3CErrors),
+						);
 						return;
 					}
 					resolve();
