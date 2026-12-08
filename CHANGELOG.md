@@ -1127,6 +1127,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm endpoint holds at most `maxSessions + maxHandshakesInFlight`
+  connections in QUIC's closing period; past that the oldest is retired at
+  once. The closing period was bounded by time only (three PTOs), so a burst
+  of closes could hold any number of connections' QUIC state for that long.
+
 - A wasm stream open with `waitUntilAvailable` counts its refusal once in
   `limitExceededCount`, as native does, instead of once per retry while it
   waits (34 for one 1.5 s wait). The engine takes a retry through a

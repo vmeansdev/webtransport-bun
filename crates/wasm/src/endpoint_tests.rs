@@ -10879,3 +10879,40 @@ fn a_server_idle_timeout_closes_a_quiet_session_whose_client_pings_slower() {
         "closed after {closed_at:?}, not at the 1.5 s idle timeout"
     );
 }
+
+/// The closing period is bounded by count as well as time: past
+/// `maxSessions + maxHandshakesInFlight` closing connections (every connection
+/// the server could have open at once), the oldest is retired at once.
+#[test]
+fn closing_connections_past_the_connection_caps_retire_the_oldest_at_once() {
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let limits = WasmLimits {
+        max_sessions: 1,
+        max_handshakes_in_flight: 1,
+        ..WasmLimits::default()
+    };
+    let mut server = WtEndpoint::new_with_limits(true, saddr, caddr, limits).unwrap();
+    server.set_wt_max_sessions(1);
+    let mut closed = Vec::new();
+    let mut clients = Vec::new();
+    for i in 0..3u8 {
+        let addr: SocketAddr = format!("10.3.0.{}:5000", i + 1).parse().unwrap();
+        clients.push(establish_client_at(&mut server, addr, saddr));
+        let (&id, &h) = server
+            .id_to_handle
+            .iter()
+            .next()
+            .expect("one live connection");
+        server.close_conn(id, 0, b"bye", Instant::now());
+        let mut out = Vec::new();
+        server.poll_transmits(Instant::now(), &mut out);
+        closed.push(h);
+    }
+    let mut closing: Vec<_> = server.closing.keys().copied().collect();
+    closing.sort();
+    let mut newest = closed[1..].to_vec();
+    newest.sort();
+    assert_eq!(closing, newest, "the oldest closing connection is retired");
+    assert_eq!(server.inner.open_connections(), 2);
+}

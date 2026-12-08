@@ -308,8 +308,15 @@ pub struct WtEndpoint {
     /// stay only so a packet the peer sent before it saw our close is answered
     /// with the close again rather than a stateless reset, which a peer that
     /// processes both before reporting reads as "connection reset" instead of
-    /// the close code. Retired when quinn reports them drained (three PTOs).
+    /// the close code. Retired when quinn reports them drained (three PTOs),
+    /// or at once, oldest first, past `maxSessions + maxHandshakesInFlight`
+    /// of them (every connection the endpoint could hold open at once), so a
+    /// burst of closes cannot keep more than that for three PTOs.
     closing: HashMap<ConnectionHandle, Connection>,
+    /// When each `closing` entry started closing, as a sequence number: the
+    /// lowest is the one retired early.
+    closing_seq: HashMap<ConnectionHandle, u64>,
+    next_closing_seq: u64,
     sessions: HashMap<ConnectionHandle, Session>,
     handle_to_id: HashMap<ConnectionHandle, u32>,
     id_to_handle: HashMap<u32, ConnectionHandle>,
@@ -1492,6 +1499,8 @@ impl WtEndpoint {
             peer_addr,
             conns: HashMap::new(),
             closing: HashMap::new(),
+            closing_seq: HashMap::new(),
+            next_closing_seq: 0,
             sessions: HashMap::new(),
             handle_to_id: HashMap::new(),
             id_to_handle: HashMap::new(),
@@ -2496,7 +2505,10 @@ impl WtEndpoint {
                 // Closing or draining: let quinn finish that period (see
                 // `closing`).
                 self.closing.insert(h, conn);
+                self.closing_seq.insert(h, self.next_closing_seq);
+                self.next_closing_seq += 1;
                 self.service_closing(h, now);
+                self.bound_closing();
             } else {
                 self.retire_quinn_connection(h, conn);
             }
@@ -2565,14 +2577,41 @@ impl WtEndpoint {
         drain_conn_transmits(conn, now, &mut self.endpoint_tx);
         while conn.poll().is_some() {}
         if conn.is_drained() {
-            if let Some(conn) = self.closing.remove(&h) {
-                self.retire_quinn_connection(h, conn);
-            }
+            self.retire_closing(h);
+        }
+    }
+
+    fn retire_closing(&mut self, h: ConnectionHandle) {
+        self.closing_seq.remove(&h);
+        if let Some(conn) = self.closing.remove(&h) {
+            self.retire_quinn_connection(h, conn);
+        }
+    }
+
+    /// Hold at most `maxSessions + maxHandshakesInFlight` closing connections,
+    /// retiring the oldest first. A retired one no longer repeats its close,
+    /// so a late peer packet gets a stateless reset instead.
+    fn bound_closing(&mut self) {
+        let limits = self.governor.limits();
+        let cap = limits
+            .max_sessions
+            .saturating_add(limits.max_handshakes_in_flight);
+        while self.closing.len() > cap {
+            let Some(oldest) = self
+                .closing_seq
+                .iter()
+                .min_by_key(|(_, seq)| **seq)
+                .map(|(h, _)| *h)
+            else {
+                break;
+            };
+            self.retire_closing(oldest);
         }
     }
 
     /// Retire every closing connection at once (endpoint shutdown).
     fn retire_all_closing(&mut self) {
+        self.closing_seq.clear();
         let closing: Vec<(ConnectionHandle, Connection)> = self.closing.drain().collect();
         for (h, conn) in closing {
             self.retire_quinn_connection(h, conn);
