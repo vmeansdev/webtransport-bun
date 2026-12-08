@@ -261,7 +261,7 @@ describe("wasm backend modular edge cases", () => {
 		caEp.close();
 
 		const options = normalizeWasmEndpointOptions({
-			limits: { handshakeTimeoutMs: 20 },
+			limits: { handshakeTimeoutMs: 100 },
 		});
 		const sessions = new Map<string, WasmSession>();
 		const failedPendingOpens = new Map<string, string>([
@@ -348,7 +348,7 @@ describe("wasm backend modular edge cases", () => {
 				"https://127.0.0.1:4433",
 				"127.0.0.1:0",
 				"127.0.0.1:4433",
-				{ limits: { handshakeTimeoutMs: 15 } },
+				{ limits: { handshakeTimeoutMs: 100 } },
 			),
 		).rejects.toThrow(E_HANDSHAKE_TIMEOUT);
 
@@ -374,7 +374,7 @@ describe("wasm backend modular edge cases", () => {
 				"127.0.0.1:4433",
 				{
 					enable0Rtt: true,
-					limits: { handshakeTimeoutMs: 15 },
+					limits: { handshakeTimeoutMs: 100 },
 					ticketStore: {
 						get: async () => null,
 						take: async () => null,
