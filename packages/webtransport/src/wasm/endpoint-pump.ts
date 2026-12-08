@@ -6,28 +6,25 @@ import {
 	type WasmSessionEvents,
 } from "./endpoint-types.js";
 
-export class WasmEndpointBase {
-	protected timer: ReturnType<typeof setTimeout> | null = null;
-	protected closed = false;
-	protected closing = false;
-	protected datagramSendError = "";
-	protected streamWriteError = "";
-	protected pumping = false;
-	protected pumpAgain = false;
-	/** Reports an exception thrown by a user event callback during dispatch. */
-	onError: ((err: unknown) => void) | null = null;
+export class EndpointPump {
+	private timer: ReturnType<typeof setTimeout> | null = null;
+	closed = false;
+	closing = false;
+	private pumping = false;
+	private pumpAgain = false;
 	/** Resolved on the next pump() — lets backpressured writers wake on real
 	 * progress (inbound acks / timers) instead of a fixed busy-poll. */
-	protected drainWaiters: Array<{
+	private drainWaiters: Array<{
 		fire: () => void;
 		timer?: ReturnType<typeof setTimeout>;
 	}> = [];
 
-	protected constructor(
-		protected wasm: WasmModule,
-		protected udp: UdpTransport,
-		protected eid: number,
-		protected events: WasmSessionEvents = {},
+	constructor(
+		private wasm: WasmModule,
+		private udp: UdpTransport,
+		private eid: number,
+		private events: WasmSessionEvents,
+		private onError: () => ((err: unknown) => void) | null,
 	) {
 		udp.onPacket((data, source) => {
 			// Ignore packets that arrive after close(): the wasm-side endpoint
@@ -50,16 +47,6 @@ export class WasmEndpointBase {
 		const released = this.wasm.wt_release_host_reservation(this.eid, token);
 		if (released) this.pump();
 		return released;
-	}
-
-	takeLastError(): string {
-		if (this.closed) return "";
-		return this.wasm.wt_take_last_error(this.eid);
-	}
-
-	governorSnapshot(): string {
-		if (this.closed) return "{}";
-		return this.wasm.wt_governor_snapshot(this.eid);
 	}
 
 	waitForProgress(maxMs = 50): Promise<void> {
@@ -107,7 +94,7 @@ export class WasmEndpointBase {
 			this.udp,
 			this.events,
 			(token) => this.releaseHostReservation(token),
-			this.onError,
+			this.onError(),
 		);
 		if (this.drainWaiters.length > 0) {
 			const waiters = this.drainWaiters;
@@ -139,17 +126,6 @@ export class WasmEndpointBase {
 		}
 	}
 
-	/** Close ONE connection (CONNECTION_CLOSE to the peer); others unaffected. */
-	closeConn(conn: number, code = 0, reason = ""): void {
-		// Guard like every other op: after close() freed the eid, calling
-		// wt_close_conn on it is a use-after-free. Reachable via
-		// WasmWebTransport.close() → session.close() → mgr.closeSession().
-		if (this.closed) return;
-		this.wasm.wt_close_conn(this.eid, conn, code, reason);
-		this.pump();
-	}
-
-	/** Begin deterministic teardown while reservation-release calls remain valid. */
 	beginClose(): void {
 		if (this.closed || this.closing) return;
 		this.closing = true;
@@ -159,7 +135,6 @@ export class WasmEndpointBase {
 		this.pump();
 	}
 
-	/** Finish teardown after the manager has released every retained payload. */
 	finishClose(): void {
 		if (this.closed) return;
 		if (!this.closing) this.beginClose();
@@ -173,10 +148,5 @@ export class WasmEndpointBase {
 			w.fire();
 		}
 		this.wasm.wt_close_endpoint(this.eid);
-	}
-
-	close(): void {
-		this.beginClose();
-		this.finishClose();
 	}
 }
