@@ -1,0 +1,211 @@
+import { afterEach, describe, expect, it } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createDocTruthRunner, PROJECT_ROOT } from "./helpers/doc-truth-setup";
+
+const { runPolicy, cleanup } = createDocTruthRunner();
+afterEach(cleanup);
+
+describe("operational alert examples", () => {
+	it("are valid YAML and map every alert to a local runbook anchor", () => {
+		const yamlPath = join(PROJECT_ROOT, "ops", "prometheus-alerts.yml");
+		const runbookPath = join(PROJECT_ROOT, "ops", "README.md");
+		const parsed = Bun.YAML.parse(readFileSync(yamlPath, "utf8")) as {
+			groups?: Array<{
+				rules?: Array<{
+					alert?: string;
+					annotations?: { runbook_url?: string };
+				}>;
+			}>;
+		};
+		const runbook = readFileSync(runbookPath, "utf8");
+		const rules = parsed.groups?.flatMap((group) => group.rules ?? []) ?? [];
+		expect(rules.length).toBeGreaterThanOrEqual(9);
+		for (const rule of rules) {
+			expect(rule.alert).toBeTruthy();
+			const url = rule.annotations?.runbook_url;
+			expect(url).toStartWith(
+				"https://github.com/vmeansdev/webtransport-bun/blob/main/ops/README.md#",
+			);
+			const anchor = url?.split("#").at(-1);
+			expect(runbook).toContain(`<a id="${anchor}"></a>`);
+		}
+	});
+
+	it("ship one alert set in the rules file and the OPERATIONS.md table", () => {
+		const parsed = Bun.YAML.parse(
+			readFileSync(join(PROJECT_ROOT, "ops", "prometheus-alerts.yml"), "utf8"),
+		) as {
+			groups?: Array<{
+				rules?: Array<{
+					alert?: string;
+					expr?: string;
+					for?: string;
+					labels?: { severity?: string };
+				}>;
+			}>;
+		};
+		const squash = (v: string | undefined) =>
+			(v ?? "").replace(/\s+/g, " ").trim();
+		const yml = new Map(
+			(parsed.groups ?? [])
+				.flatMap((group) => group.rules ?? [])
+				.map((rule) => [
+					rule.alert ?? "",
+					{
+						expr: squash(rule.expr),
+						for: rule.for ?? "",
+						severity: rule.labels?.severity ?? "",
+					},
+				]),
+		);
+
+		const operations = readFileSync(
+			join(PROJECT_ROOT, "docs", "OPERATIONS.md"),
+			"utf8",
+		);
+		const section = operations
+			.split("## Alert rules and paging thresholds")[1]
+			?.split(/\n## /)[0];
+		expect(section).toBeTruthy();
+		const doc = new Map<
+			string,
+			{ expr: string; for: string; severity: string }
+		>();
+		for (const line of (section ?? "").split("\n")) {
+			const cells = line
+				.split(/\s\|\s/)
+				.map((c) => c.replace(/^\||\|$/g, "").trim());
+			const name = /^`(WebTransport\w+)`$/.exec(cells[0] ?? "")?.[1];
+			if (!name) continue;
+			doc.set(name, {
+				expr: squash((cells[1] ?? "").replace(/^`|`$/g, "")),
+				for: cells[2] ?? "",
+				severity: cells[3] ?? "",
+			});
+		}
+
+		expect([...doc.keys()].sort()).toEqual([...yml.keys()].sort());
+		for (const [name, rule] of yml) {
+			expect(doc.get(name), name).toEqual(rule);
+		}
+
+		const queue = yml.get("WebTransportQueuePressureHigh");
+		const forty = Math.ceil(0.4 * 512 * 1024 * 1024);
+		expect(forty).toBe(214748365);
+		expect(queue?.expr).toContain(`> ${forty}`);
+	});
+
+	it("use the server_id label that the metrics documentation shows", () => {
+		const yaml = readFileSync(
+			join(PROJECT_ROOT, "ops", "prometheus-alerts.yml"),
+			"utf8",
+		);
+		const metrics = readFileSync(
+			join(PROJECT_ROOT, "docs", "METRICS.md"),
+			"utf8",
+		);
+		const used = new Set<string>();
+		for (const m of yaml.matchAll(/\b(?:by|on) \(([^)]*)\)/g)) {
+			for (const label of (m[1] ?? "").split(",")) used.add(label.trim());
+		}
+		used.delete("le");
+		for (const label of used) {
+			if (label === "service") continue; // application-owned series
+			expect(metrics.includes(`{ ${label}: "main" }`), label).toBe(true);
+		}
+		expect(metrics.includes("serverId")).toBe(false);
+		const jsdoc = readFileSync(
+			join(
+				PROJECT_ROOT,
+				"packages",
+				"webtransport",
+				"src",
+				"native",
+				"prometheus.ts",
+			),
+			"utf8",
+		);
+		expect(jsdoc).toContain(
+			'metricsToPrometheus(snapshot, { server_id: "main" })',
+		);
+		expect(
+			/metricsToPrometheus\([^)]*serverId/.test(
+				readFileSync(join(PROJECT_ROOT, "docs", "OPERATIONS.md"), "utf8"),
+			),
+		).toBe(false);
+	});
+
+	it("rejects broken relative cross-links in AGENTS.md and docs/", () => {
+		const brokenAgents = runPolicy((_fixture, root) => {
+			writeFileSync(
+				join(root, "AGENTS.md"),
+				"# Map\n- Broken: [missing](docs/DOES_NOT_EXIST.md)\n",
+			);
+		});
+		expect(brokenAgents.status).toBe(1);
+		expect(brokenAgents.stderr).toContain("broken relative link");
+		expect(brokenAgents.stderr).toContain("docs/DOES_NOT_EXIST.md");
+
+		const brokenDocs = runPolicy((_fixture, root) => {
+			writeFileSync(
+				join(root, "docs", "GUIDE.md"),
+				"# Guide\nSee [spec](NO_SUCH_FILE.md#section).\n",
+			);
+		});
+		expect(brokenDocs.status).toBe(1);
+		expect(brokenDocs.stderr).toContain("docs/GUIDE.md");
+		expect(brokenDocs.stderr).toContain("NO_SUCH_FILE.md#section");
+
+		const escaping = runPolicy((_fixture, root) => {
+			writeFileSync(
+				join(root, "docs", "GUIDE.md"),
+				"# Guide\nSee [outside](../../outside.md).\n",
+			);
+		});
+		expect(escaping.status).toBe(1);
+		expect(escaping.stderr).toContain("escapes the repository root");
+	});
+
+	it("ignores external URLs, anchors, and code blocks when checking cross-links", () => {
+		const ok = runPolicy((_fixture, root) => {
+			writeFileSync(
+				join(root, "AGENTS.md"),
+				[
+					"# Map",
+					"- Valid: [arch](docs/ARCHITECTURE.md#threading)",
+					"- External: [site](https://example.com/missing.md)",
+					"- Anchor: [local](#map)",
+					"- Inline code: `[fake](docs/NOPE.md)`",
+					"```md",
+					"[fenced](docs/ALSO_NOPE.md)",
+					"```",
+				].join("\n"),
+			);
+		});
+		expect(ok.status, ok.stderr).toBe(0);
+	});
+
+	it("rejects an oversized AGENTS.md file", () => {
+		const bloated = runPolicy((_fixture, root) => {
+			const lines = Array.from({ length: 105 }, (_, i) => `- line ${i + 1}`);
+			writeFileSync(join(root, "AGENTS.md"), lines.join("\n"));
+		});
+		expect(bloated.status).toBe(1);
+		expect(bloated.stderr).toContain("AGENTS.md");
+		expect(bloated.stderr).toContain("max 100");
+	});
+
+	it("rejects a contradictory no-environment-override claim in ARCHITECTURE.md", () => {
+		const contradictory = runPolicy((_fixture, root) => {
+			const archPath = join(root, "docs", "ARCHITECTURE.md");
+			const existing = readFileSync(archPath, "utf8");
+			writeFileSync(
+				archPath,
+				`${existing}\nIt is a hardcoded constant with no environment override.\n`,
+			);
+		});
+		expect(contradictory.status).toBe(1);
+		expect(contradictory.stderr).toContain("with no environment override");
+	});
+});
