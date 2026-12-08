@@ -18,7 +18,7 @@ import type { NativeRecvStreamHandle } from "./addon-types.js";
 import { toWebTransportError } from "./error-helpers.js";
 import type { WebTransportReceiveStream } from "./types-session.js";
 import { createServerIncomingStreamLoop } from "./web-streams-server-accept.js";
-import type { ServerStreamResource } from "./web-streams-server-bidi.js";
+import type { ServerStreamResource } from "./web-streams-server-resource.js";
 
 /** @internal */
 export class ServerIncomingUniResource implements ServerStreamResource {

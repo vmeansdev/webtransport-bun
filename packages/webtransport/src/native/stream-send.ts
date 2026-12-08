@@ -2,12 +2,9 @@ import { Writable, type WritableOptions } from "node:stream";
 import { checkStreamErrorCode } from "../errors.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
-	finishNativeSendHandle,
-	normalizeError,
 	type Resettable,
 	type SessionEndable,
 	type StreamHandleId,
-	SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS,
 	sendResetCode,
 	sessionClosedError,
 	streamError,
@@ -16,6 +13,11 @@ import {
 	WT_SESSION_END,
 	WT_WRITE_ERROR,
 } from "./stream-common.js";
+import {
+	finishNativeWriter,
+	reportUnhandledStreamErrors,
+	writeNativeChunk,
+} from "./stream-io.js";
 
 export interface SendStreamOptions extends WritableOptions {
 	handleId: StreamHandleId;
@@ -44,19 +46,11 @@ export class SendStream
 		this.#nativeHandle = opts.nativeHandle;
 		this.#strictStreamErrors =
 			opts.strictStreamErrors ?? DEFAULT_STRICT_STREAM_ERRORS;
-		this.on("error", (err) => {
-			if (this.listenerCount("error") > 1) return;
-			const e = normalizeError(err);
-			if (!SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS) {
-				console.warn(
-					`[webtransport] unhandled unidirectional send stream error: ${e.message}`,
-				);
-			}
-			if (this.#strictStreamErrors)
-				queueMicrotask(() => {
-					throw e;
-				});
-		});
+		reportUnhandledStreamErrors(
+			this,
+			"unidirectional send stream",
+			this.#strictStreamErrors,
+		);
 	}
 
 	override _write(
@@ -73,16 +67,9 @@ export class SendStream
 			callback(streamError("E_STREAM_RESET"));
 			return;
 		}
-		const fail = (reason: unknown): void => {
-			const err = streamError(reason);
+		writeNativeChunk(h, chunk, callback, (err) => {
 			this.#sendError = err;
-			callback(err);
-		};
-		h.write(chunk)
-			.then((code: string | null | undefined) =>
-				typeof code === "string" ? fail(code) : callback(),
-			)
-			.catch(fail);
+		});
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
@@ -95,12 +82,9 @@ export class SendStream
 			callback();
 			return;
 		}
-		const fail = (reason: unknown): void => {
-			const err = streamError(reason);
+		finishNativeWriter(h, callback, (err) => {
 			this.#sendError = err;
-			callback(err);
-		};
-		finishNativeSendHandle(h, callback, fail);
+		});
 	}
 
 	override _destroy(

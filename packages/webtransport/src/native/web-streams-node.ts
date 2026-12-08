@@ -1,30 +1,22 @@
-import type { Duplex, Readable, Writable } from "node:stream";
-import { toUint8Array } from "../buffer-source.js";
+import type { Duplex, Readable } from "node:stream";
 import {
 	E_SESSION_IDLE_TIMEOUT,
-	E_STREAM_RESET,
 	isIdleTimeoutReason,
 	teardownStreamErrorCode,
-	WebTransportError,
 } from "../errors.js";
 import { createNativeByteReadable } from "../native-readable.js";
 import type { SendPolicy, SendScheduler } from "../send-scheduler.js";
 import {
 	type DirectReadable,
-	type Resettable,
-	type SendAbortable,
 	type StopSendable,
-	type WriteErrorSource,
-	WT_ABORT_SEND,
 	WT_DIRECT_READ_OWNER,
-	WT_RESET,
 	WT_STOP_SENDING,
-	WT_WRITE_ERROR,
 } from "../streams.js";
 import type { ErrorCode } from "../types.js";
 import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
 import { toWebTransportError } from "./error-helpers.js";
 import type { ClientSession } from "./types-session.js";
+import { nodeWritableToWebWritable } from "./web-streams-node-writable.js";
 
 /** @internal */
 export interface WebTransportStreamHost {
@@ -225,83 +217,6 @@ export function nodeReadableToWebReadable(
 			// native stop/reset signal is still queued behind it.
 			if (destroyOnCancel && !r.destroyed) r.destroy();
 			await iter.return?.();
-			if (error) throw error;
-		},
-	});
-}
-
-/** @internal */
-/**
- * Node refuses a write on a destroyed stream with `ERR_STREAM_DESTROYED`
- * before `_write` runs; report what ended the sending half instead.
- */
-function writeFailureCause(w: Writable, err: Error): Error {
-	if ((err as { code?: unknown }).code !== "ERR_STREAM_DESTROYED") return err;
-	const recorded = (w as unknown as Partial<WriteErrorSource>)[
-		WT_WRITE_ERROR
-	]?.call(w);
-	return (
-		recorded ??
-		w.errored ??
-		new WebTransportError(E_STREAM_RESET as ErrorCode, "E_STREAM_RESET")
-	);
-}
-
-export function nodeWritableToWebWritable(
-	w: Writable,
-	scheduler?: SendScheduler,
-	policy?: SendPolicy,
-	onWriteBytes?: (bytes: number) => void,
-	strictW3CErrors = false,
-): WritableStream<Uint8Array> {
-	const resettable = w as unknown as Partial<Resettable>;
-	return new WritableStream<Uint8Array>({
-		async write(chunk) {
-			const bytes = toUint8Array(chunk);
-			const run = () =>
-				new Promise<void>((resolve, reject) => {
-					w.write(Buffer.from(bytes), (err: Error | null | undefined) =>
-						err ? reject(writeFailureCause(w, err)) : resolve(),
-					);
-				});
-			try {
-				if (scheduler && policy) {
-					await scheduler.enqueue(policy, run);
-				} else {
-					await run();
-				}
-			} catch (err) {
-				throw toWebTransportError(err, strictW3CErrors);
-			}
-			if (onWriteBytes) onWriteBytes(bytes.byteLength);
-		},
-		close() {
-			// Node never calls back an `end()` on a destroyed stream.
-			if (w.destroyed) {
-				const cause =
-					(w as unknown as Partial<WriteErrorSource>)[WT_WRITE_ERROR]?.call(
-						w,
-					) ?? new WebTransportError(E_STREAM_RESET as ErrorCode);
-				return Promise.reject(toWebTransportError(cause, strictW3CErrors));
-			}
-			return new Promise<void>((resolve, reject) => {
-				w.end((err: Error | null | undefined) => {
-					if (err) {
-						reject(
-							toWebTransportError(writeFailureCause(w, err), strictW3CErrors),
-						);
-						return;
-					}
-					resolve();
-				});
-			});
-		},
-		abort(reason) {
-			const { code, error } = teardownStreamErrorCode(reason);
-			// A bidi stream's writable resets its sending half alone (W3C).
-			const abortSend = (w as unknown as Partial<SendAbortable>)[WT_ABORT_SEND];
-			const fn = abortSend ?? resettable[WT_RESET];
-			if (typeof fn === "function") fn.call(w, code);
 			if (error) throw error;
 		},
 	});

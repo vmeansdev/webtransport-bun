@@ -22,10 +22,8 @@ import {
 	WebTransportSendGroup,
 	type WebTransportState,
 } from "./w3c-datagrams.js";
-import {
-	nodeDuplexToWebBidi,
-	nodeWritableToWebWritable,
-} from "./web-streams-node.js";
+import { nodeDuplexToWebBidi } from "./web-streams-node.js";
+import { nodeWritableToWebWritable } from "./web-streams-node-writable.js";
 
 export type FacadeStreamCreateOptions = {
 	sendOrder?: number;

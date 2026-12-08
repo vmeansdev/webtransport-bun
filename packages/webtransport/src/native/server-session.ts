@@ -1,23 +1,15 @@
 import type { Duplex, Writable } from "node:stream";
 import { normalizeCloseInfo, validateCloseInfo } from "../close-info.js";
-import {
-	E_SESSION_CLOSED,
-	unwrapNativeValue,
-	WebTransportError,
-} from "../errors.js";
-import { registerSessionWebStreams } from "../server-internals.js";
-import { BidiStream, SendStream, SessionStreams } from "../streams.js";
-import type { CloseInfo, ErrorCode } from "../types.js";
-import type {
-	NativeBidiStreamHandle,
-	NativeSendStreamHandle,
-	NativeSessionHandle,
-} from "./addon-types.js";
+import type { WebTransportError } from "../errors.js";
+import { BidiStream, SendStream } from "../streams.js";
+import type { CloseInfo } from "../types.js";
+import type { NativeSessionHandle } from "./addon-types.js";
 import {
 	createIncomingDatagramIterator,
 	datagramBatchSize,
 } from "./datagrams.js";
 import { toWebTransportError } from "./error-helpers.js";
+import { ServerSessionStreams } from "./server-session-streams.js";
 import {
 	raceDrainingWithClosed,
 	runDiscardOp,
@@ -25,7 +17,6 @@ import {
 	sendNativeDatagram,
 	sendNativeDatagramBatch,
 } from "./session-common.js";
-import { boundNativeCapacityWait, openStreamWithWait } from "./stream-open.js";
 import type {
 	QuicConnectionStats,
 	SessionMetricsSnapshot,
@@ -37,12 +28,7 @@ import type {
 	WebTransportBidirectionalStream,
 	WebTransportReceiveStream,
 } from "./types-session.js";
-import {
-	createServerBidiWebStreams,
-	createServerIncomingBidiStreams,
-	createServerSendWebStream,
-	type ServerStreamResource,
-} from "./web-streams-server-bidi.js";
+import { createServerIncomingBidiStreams } from "./web-streams-server-bidi.js";
 import { createServerIncomingUniStreams } from "./web-streams-server-uni.js";
 
 /** @internal */
@@ -51,19 +37,12 @@ export class NativeServerSession implements ServerSession {
 	#closedPromise: Promise<CloseInfo>;
 	#closed = false;
 	#requestedCloseInfo: CloseInfo | null = null;
-	#streamOpenWaitTimeoutMs: number;
 	#incomingDatagramsCache: AsyncIterable<Uint8Array> | null = null;
 	#drainingPromise: Promise<void> | null = null;
 	#incomingBidiCache: ReadableStream<WebTransportBidirectionalStream> | null =
 		null;
 	#incomingUniCache: ReadableStream<WebTransportReceiveStream> | null = null;
-	/**
-	 * Streams opened as W3C pairs (`/portable`), held until they finish or the
-	 * session ends, like the accepted ones.
-	 */
-	#webStreams = new Set<ServerStreamResource>();
-	/** Streams opened as Node streams (the root `ServerSession` surface). */
-	#nodeStreams = new SessionStreams();
+	#streams: ServerSessionStreams;
 	#has0Rtt: boolean;
 	#handshakeConfirmedLatch = false;
 
@@ -73,75 +52,20 @@ export class NativeServerSession implements ServerSession {
 		streamOpenWaitTimeoutMs: number,
 	) {
 		this.#nativeHandle = nativeHandle;
-		this.#streamOpenWaitTimeoutMs = streamOpenWaitTimeoutMs;
 		this.#has0Rtt = nativeHandle.has0Rtt ?? false;
 		this.#closedPromise = closedPromise.then(
 			(info) => this.#requestedCloseInfo ?? normalizeCloseInfo(info, undefined),
 		);
+		this.#streams = new ServerSessionStreams(
+			nativeHandle,
+			streamOpenWaitTimeoutMs,
+			() => this.#closed,
+		);
 		this.#closedPromise.then(() => {
 			this.#closed = true;
-			for (const stream of this.#webStreams) stream.endWithSession();
-			this.#webStreams.clear();
-			this.#nodeStreams.end();
+			this.#streams.end();
 		});
-		registerSessionWebStreams(this, {
-			createBidirectionalStream: async (options) => {
-				const handle = await this.#openNativeStream("bidi", options);
-				return this.#trackWebStream((onDisposed) => {
-					const { resource, stream } = createServerBidiWebStreams(
-						handle as NativeBidiStreamHandle,
-						onDisposed,
-					);
-					return { resource, value: stream };
-				});
-			},
-			createUnidirectionalStream: async (options) => {
-				const handle = await this.#openNativeStream("uni", options);
-				return this.#trackWebStream((onDisposed) => {
-					const { resource, writable } = createServerSendWebStream(
-						handle as NativeSendStreamHandle,
-						onDisposed,
-					);
-					return { resource, value: writable };
-				});
-			},
-		});
-	}
-
-	/** Open a native stream, waiting for a slot under `waitUntilAvailable`. */
-	async #openNativeStream(
-		kind: "bidi" | "uni",
-		options?: StreamOpenOptions,
-	): Promise<unknown> {
-		if (this.#closed)
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
-		const open =
-			kind === "bidi"
-				? () => this.#nativeHandle.createBidiStream()
-				: () => this.#nativeHandle.createUniStream();
-		try {
-			return await openStreamWithWait(
-				() => open().then(unwrapNativeValue),
-				options,
-				this.#streamOpenWaitTimeoutMs,
-				() => this.#closed,
-				boundNativeCapacityWait(this.#nativeHandle, kind),
-			);
-		} catch (err) {
-			throw toWebTransportError(err);
-		}
-	}
-
-	#trackWebStream<T>(
-		wrap: (onDisposed: (resource: ServerStreamResource) => void) => {
-			resource: ServerStreamResource;
-			value: T;
-		},
-	): T {
-		const { resource, value } = wrap((r) => this.#webStreams.delete(r));
-		if (this.#closed) resource.endWithSession();
-		else this.#webStreams.add(resource);
-		return value;
+		this.#streams.registerWebOpens(this);
 	}
 
 	get id(): string {
@@ -280,8 +204,8 @@ export class NativeServerSession implements ServerSession {
 	async createBidirectionalStream(
 		options?: StreamOpenOptions,
 	): Promise<Duplex> {
-		const nativeStream = (await this.#openNativeStream("bidi", options)) as any;
-		return this.#nodeStreams.track(
+		const nativeStream = (await this.#streams.open("bidi", options)) as any;
+		return this.#streams.nodeStreams.track(
 			new BidiStream({
 				handleId: nativeStream?.id ?? 0,
 				nativeHandle: nativeStream,
@@ -303,8 +227,8 @@ export class NativeServerSession implements ServerSession {
 	async createUnidirectionalStream(
 		options?: StreamOpenOptions,
 	): Promise<Writable> {
-		const nativeStream = (await this.#openNativeStream("uni", options)) as any;
-		return this.#nodeStreams.track(
+		const nativeStream = (await this.#streams.open("uni", options)) as any;
+		return this.#streams.nodeStreams.track(
 			new SendStream({
 				handleId: nativeStream?.id ?? 0,
 				nativeHandle: nativeStream,

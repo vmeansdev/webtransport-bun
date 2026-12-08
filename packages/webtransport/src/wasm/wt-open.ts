@@ -6,8 +6,11 @@ import {
 	E_SESSION_CLOSED,
 	WebTransportError,
 } from "../errors.js";
-import type { W3CWrapOptions } from "../w3c-client-options.js";
-import { createW3CMappedError } from "../w3c-client-options.js";
+import {
+	createW3CMappedError,
+	validateW3CWrapOptions,
+	type W3CWrapOptions,
+} from "../w3c-client-options.js";
 import type { WasmWebTransport } from "../wasm-webtransport.js";
 
 export interface WebTransportBidirectionalStream {
@@ -146,4 +149,19 @@ export async function openStreamWithWait<T>(
 			open = retryFn;
 		}
 	}
+}
+
+/**
+ * Validate the options of `new WasmWebTransport(session, options)` without
+ * building a facade: the same rule the constructor applies, so a connect-time
+ * option (`congestionControl`, `allowPooling`, `requireUnreliable`,
+ * `serverCertificateHashes`) is refused here as it is there. Pass those to
+ * `connectWasm`, which validates them.
+ *
+ * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
+ */
+export function validateWasmWebTransportOptions(
+	options?: WasmWebTransportOptions,
+): void {
+	validateW3CWrapOptions(options);
 }

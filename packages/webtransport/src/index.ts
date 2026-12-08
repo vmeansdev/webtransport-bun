@@ -90,11 +90,11 @@ export {
 	openReadSink,
 	releaseNativeMemory,
 } from "./native/addon.js";
+export { connect } from "./native/client-connect.js";
 export {
-	connect,
 	exportTicketVault,
 	importTicketVault,
-} from "./native/client-connect.js";
+} from "./native/client-tickets.js";
 export { metricsToPrometheus } from "./native/prometheus.js";
 export { createServer } from "./native/server.js";
 export type {

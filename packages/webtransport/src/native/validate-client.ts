@@ -4,10 +4,10 @@ import {
 	WebTransportError,
 } from "../errors.js";
 import { assertBooleanOption } from "../options.js";
+import { validateServerCertificateHashEntries } from "../server-certificate-hashes.js";
 import type { ErrorCode } from "../types.js";
 import {
 	createW3CMappedError as createMappedError,
-	validateServerCertificateHashEntries,
 	validateW3CClientOptions,
 	type W3CClientOptionSurface,
 } from "../w3c-client-options.js";

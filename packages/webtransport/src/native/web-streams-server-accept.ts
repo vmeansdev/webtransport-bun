@@ -1,5 +1,5 @@
 import { isSessionCloseError, toWebTransportError } from "./error-helpers.js";
-import type { ServerStreamResource } from "./web-streams-server-bidi.js";
+import type { ServerStreamResource } from "./web-streams-server-resource.js";
 
 /** @internal */
 export type ServerIncomingStreamLoopOptions<TStream> = {

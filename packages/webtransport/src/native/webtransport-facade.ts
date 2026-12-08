@@ -6,26 +6,16 @@ import type {
 	WebTransportCloseInfo,
 	WebTransportCongestionControl,
 } from "../types.js";
-import {
-	createW3CMappedError as createMappedError,
-	validateW3CWrapOptions,
-} from "../w3c-client-options.js";
-import {
-	connectNativeClient,
-	sessionCongestionControl,
-} from "./client-connect.js";
+import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
+import { connectNativeClient } from "./client-connect.js";
 import { toCloseInfo, toWebTransportError } from "./error-helpers.js";
 import type {
+	ClientOptions,
 	WebTransportClientOptions,
 	WebTransportWrapOptions,
 } from "./types-client-options.js";
-import { DEFAULT_LIMITS } from "./types-limits.js";
 import type { WebTransportConnectionStats } from "./types-metrics.js";
 import type { ClientSession } from "./types-session.js";
-import {
-	mapToClientOptions,
-	validateW3CConstructorUrl,
-} from "./validate-client.js";
 import {
 	createDatagramStreams,
 	type WebTransportDatagramDuplexStream,
@@ -45,6 +35,12 @@ import {
 	wireConnectLifecycle,
 	wireDrainingSignals,
 } from "./webtransport-facade-helpers.js";
+import {
+	type FacadeSettings,
+	urlFacadeSettings,
+	wrapFacadeSettings,
+} from "./webtransport-facade-options.js";
+import { FacadeTraffic } from "./webtransport-facade-traffic.js";
 
 /** Browser-style (W3C WebTransport) client facade backed by the native addon. */
 export class WebTransport {
@@ -61,7 +57,6 @@ export class WebTransport {
 	#failConnecting: ((err: WebTransportError) => void) | null = null;
 	#closedWhileConnecting = false;
 	#datagramsCache: WebTransportDatagramDuplexStream | null = null;
-	readonly #datagramsReadableType: "bytes" | "default";
 	#incomingBidiCache: ReadableStream<{
 		readable: ReadableStream<Uint8Array>;
 		writable: WritableStream<Uint8Array>;
@@ -69,16 +64,8 @@ export class WebTransport {
 	#incomingUniCache: ReadableStream<ReadableStream<Uint8Array>> | null = null;
 	readonly #sendScheduler = new SendScheduler();
 	#nextSendGroupId = 1;
-	readonly #sendGroupBytesSent = new Map<number, number>();
-	readonly #connStats = {
-		bytesSent: 0,
-		bytesReceived: 0,
-		datagramsOut: 0,
-		datagramsIn: 0,
-	};
-	readonly #congestionControl: WebTransportCongestionControl;
-	#strictW3CErrors = false;
-	readonly #configuredMaxDatagramSize: number;
+	readonly #traffic = new FacadeTraffic();
+	readonly #settings: FacadeSettings;
 
 	constructor(session: ClientSession, options?: WebTransportWrapOptions);
 	// Last, so ConstructorParameters<typeof WebTransport> is the W3C one.
@@ -87,18 +74,18 @@ export class WebTransport {
 		urlOrSession: string | ClientSession,
 		options?: WebTransportClientOptions | WebTransportWrapOptions,
 	) {
+		const settings: FacadeSettings & { connectOptions?: ClientOptions } =
+			typeof urlOrSession === "string"
+				? urlFacadeSettings(
+						urlOrSession,
+						options as WebTransportClientOptions | undefined,
+					)
+				: wrapFacadeSettings(urlOrSession, options);
+		this.#settings = settings;
 		if (typeof urlOrSession === "string") {
-			const urlOptions = options as WebTransportClientOptions | undefined;
-			this.#configuredMaxDatagramSize =
-				urlOptions?.limits?.maxDatagramSize ?? DEFAULT_LIMITS.maxDatagramSize;
-			this.#datagramsReadableType =
-				urlOptions?.datagramsReadableType ?? "default";
-			this.#congestionControl = urlOptions?.congestionControl ?? "default";
-			this.#strictW3CErrors = urlOptions?.strictW3CErrors ?? false;
-			validateW3CConstructorUrl(urlOrSession, this.#strictW3CErrors);
 			this.#sessionPromise = connectNativeClient(
 				urlOrSession,
-				mapToClientOptions(urlOptions),
+				settings.connectOptions,
 				false,
 			);
 			this.#state = "connecting";
@@ -120,12 +107,6 @@ export class WebTransport {
 			this.#ready = lifecycle.ready;
 			this.#closed = lifecycle.closed;
 		} else {
-			validateW3CWrapOptions(options);
-			this.#configuredMaxDatagramSize = DEFAULT_LIMITS.maxDatagramSize;
-			this.#datagramsReadableType = options?.datagramsReadableType ?? "default";
-			this.#congestionControl =
-				sessionCongestionControl.get(urlOrSession) ?? "default";
-			this.#strictW3CErrors = options?.strictW3CErrors ?? false;
 			this.#sessionPromise = Promise.resolve(urlOrSession);
 			this.#session = urlOrSession;
 			this.#state = "connected";
@@ -156,7 +137,7 @@ export class WebTransport {
 	}
 
 	get congestionControl(): WebTransportCongestionControl {
-		return this.#congestionControl;
+		return this.#settings.congestionControl;
 	}
 
 	createSendGroup(): WebTransportSendGroup {
@@ -166,7 +147,7 @@ export class WebTransport {
 	get datagrams(): WebTransportDatagramDuplexStream {
 		this.#datagramsCache ??= createDatagramStreams(
 			this,
-			this.#datagramsReadableType,
+			this.#settings.datagramsReadableType,
 		);
 		return this.#datagramsCache;
 	}
@@ -199,9 +180,9 @@ export class WebTransport {
 			scheduler: this.#sendScheduler,
 			policy,
 			options,
-			onSent: (bytes) => this.#recordSent(policy.groupId, bytes),
+			onSent: (bytes) => this.#traffic.recordSent(policy.groupId, bytes),
 			onReceived: (bytes) => this._recordIncomingStreamBytes(bytes),
-			strictW3CErrors: this.#strictW3CErrors,
+			strictW3CErrors: this.#settings.strictW3CErrors,
 		});
 	}
 
@@ -215,26 +196,21 @@ export class WebTransport {
 			scheduler: this.#sendScheduler,
 			policy,
 			options,
-			onSent: (bytes) => this.#recordSent(policy.groupId, bytes),
-			strictW3CErrors: this.#strictW3CErrors,
+			onSent: (bytes) => this.#traffic.recordSent(policy.groupId, bytes),
+			strictW3CErrors: this.#settings.strictW3CErrors,
 		});
-	}
-
-	#recordSent(groupId: number, bytes: number): void {
-		this.#connStats.bytesSent += bytes;
-		this._recordSendGroupBytes(groupId, bytes);
 	}
 
 	async getStats(): Promise<WebTransportConnectionStats> {
 		return buildTransportConnectionStats(
 			this.#state,
 			this.#sessionPromise,
-			this.#connStats,
+			this.#traffic.connStats,
 		);
 	}
 
 	close(info?: WebTransportCloseInfo): void {
-		validateCloseInfo(info, this.#strictW3CErrors, "closeCode");
+		validateCloseInfo(info, this.#settings.strictW3CErrors, "closeCode");
 		this.#drainingResolve();
 		if (this.#state === "closed" || this.#state === "failed") return;
 		if (info) this.#pendingCloseInfo = info;
@@ -244,7 +220,7 @@ export class WebTransport {
 				createMappedError(
 					E_SESSION_CLOSED as ErrorCode,
 					"E_SESSION_CLOSED: close() was called before the session was established",
-					this.#strictW3CErrors,
+					this.#settings.strictW3CErrors,
 				),
 			);
 			return;
@@ -265,7 +241,7 @@ export class WebTransport {
 		const s = this.#session as unknown as {
 			_maxDatagramSize?: () => number | null;
 		} | null;
-		return s?._maxDatagramSize?.() ?? this.#configuredMaxDatagramSize;
+		return s?._maxDatagramSize?.() ?? this.#settings.configuredMaxDatagramSize;
 	}
 
 	/** @internal */
@@ -275,7 +251,7 @@ export class WebTransport {
 
 	/** @internal */
 	_isStrictW3CErrors(): boolean {
-		return this.#strictW3CErrors;
+		return this.#settings.strictW3CErrors;
 	}
 
 	/** @internal */
@@ -285,10 +261,7 @@ export class WebTransport {
 
 	/** @internal */
 	_recordSendGroupBytes(groupId: number, bytes: number): void {
-		this.#sendGroupBytesSent.set(
-			groupId,
-			(this.#sendGroupBytesSent.get(groupId) ?? 0) + bytes,
-		);
+		this.#traffic.recordGroupBytes(groupId, bytes);
 	}
 
 	/** @internal */
@@ -296,7 +269,7 @@ export class WebTransport {
 		bytesSent?: number;
 		bytesAcknowledged?: number;
 	}> {
-		return { bytesSent: this.#sendGroupBytesSent.get(groupId) ?? 0 };
+		return { bytesSent: this.#traffic.groupBytesSent(groupId) };
 	}
 
 	/** @internal */
@@ -308,22 +281,19 @@ export class WebTransport {
 			const s = await this.#sessionPromise;
 			if (chunk.byteLength > this._getMaxDatagramSize()) return;
 			await s.sendDatagram(chunk).catch((err: unknown) => {
-				throw toWebTransportError(err, this.#strictW3CErrors);
+				throw toWebTransportError(err, this.#settings.strictW3CErrors);
 			});
-			this.#connStats.bytesSent += chunk.byteLength;
-			this.#connStats.datagramsOut += 1;
-			this._recordSendGroupBytes(policy.groupId, chunk.byteLength);
+			this.#traffic.recordDatagramOut(policy.groupId, chunk.byteLength);
 		});
 	}
 
 	/** @internal */
 	_recordIncomingDatagram(chunk: Uint8Array): void {
-		this.#connStats.bytesReceived += chunk.byteLength;
-		this.#connStats.datagramsIn += 1;
+		this.#traffic.recordIncomingDatagram(chunk.byteLength);
 	}
 
 	/** @internal */
 	_recordIncomingStreamBytes(bytes: number): void {
-		this.#connStats.bytesReceived += bytes;
+		this.#traffic.recordIncomingStreamBytes(bytes);
 	}
 }

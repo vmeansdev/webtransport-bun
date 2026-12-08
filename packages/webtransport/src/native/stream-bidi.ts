@@ -1,27 +1,16 @@
 import { Duplex, type DuplexOptions } from "node:stream";
-import {
-	checkStreamErrorCode,
-	isPeerStreamReset,
-	teardownStreamErrorCode,
-} from "../errors.js";
+import { checkStreamErrorCode } from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
-import {
-	openReadSinkOnNativeHandle,
-	type StreamSinkHandle,
-	type StreamSinkOptions,
-} from "../sink.js";
-import { readStreamChunk } from "../stream-chunk-batch.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../sink.js";
+import { bidiDirectReadOwner } from "./stream-bidi-direct-read.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,
-	finishNativeSendHandle,
-	normalizeError,
 	type Resettable,
 	type SendAbortable,
 	type SessionEndable,
 	type StopSendable,
 	type StreamHandleId,
-	SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS,
 	sendResetCode,
 	sessionClosedError,
 	streamError,
@@ -34,6 +23,13 @@ import {
 	WT_STOP_SENDING,
 	WT_WRITE_ERROR,
 } from "./stream-common.js";
+import {
+	finishNativeWriter,
+	openNodeReadSink,
+	readNativeIntoNode,
+	reportUnhandledStreamErrors,
+	writeNativeChunk,
+} from "./stream-io.js";
 
 export interface BidiStreamOptions extends DuplexOptions {
 	handleId: StreamHandleId;
@@ -94,19 +90,7 @@ export class BidiStream
 			this.#writableFinished = true;
 			this.#freeWhenBothDone();
 		});
-		this.on("error", (err) => {
-			if (this.listenerCount("error") > 1) return;
-			const e = normalizeError(err);
-			if (!SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS) {
-				console.warn(
-					`[webtransport] unhandled bidi stream error: ${e.message}`,
-				);
-			}
-			if (this.#strictStreamErrors)
-				queueMicrotask(() => {
-					throw e;
-				});
-		});
+		reportUnhandledStreamErrors(this, "bidi stream", this.#strictStreamErrors);
 	}
 
 	#markReadableEnded(): void {
@@ -147,56 +131,30 @@ export class BidiStream
 		this.#freeWhenBothDone();
 	}
 
-	/**
-	 * Hand the receive half to a direct web readable. EOF frees the handle
-	 * once the writable has finished too, and so does the peer's RESET_STREAM,
-	 * which ends only the receive half (W3C); the writable stays usable. Any
-	 * other failed read (the session ending) destroys the stream and so aborts
-	 * both halves, and later writes fail with the read error (it
-	 * is not re-emitted as a Node "error" event: the web stream carries it, as
-	 * the async iterator's listener used to absorb it). A cancel sends
-	 * STOP_SENDING and, unless the
-	 * mapping asks for a full destroy, ends only the receive half: the handle
-	 * is freed when the writable finishes. The Node adapter this replaces meant
-	 * the same (`destroyOnReadableCancel = false`) but did not deliver it —
-	 * its async iterator's `return()` destroyed the duplex anyway, so a
-	 * cancelled readable took the writable with it.
-	 */
+	/** Hand the receive half to a direct web readable; see {@link bidiDirectReadOwner}. */
 	[WT_DIRECT_READ_OWNER](
 		mapping: DirectReadMapping,
 	): NativeReadableOwner | null {
 		if (this.#directRead || !this.#nativeHandle || this.#destroyed) return null;
 		this.#directRead = true;
-		return {
-			current: () =>
-				this.#destroyed || this.#sessionEnded ? null : this.#nativeHandle,
-			releasedError: () =>
-				this.#sessionEnded ? mapping.toError(sessionClosedError()) : undefined,
-			onRead: () => {
-				this.#directReadStarted = true;
+		return bidiDirectReadOwner(
+			{
+				handle: () =>
+					this.#destroyed || this.#sessionEnded ? null : this.#nativeHandle,
+				sessionEnded: () => this.#sessionEnded,
+				readStarted: () => {
+					this.#directReadStarted = true;
+				},
+				readableEnded: () => this.#markReadableEnded(),
+				readFailed: (err) => {
+					this.#readError ??= err;
+				},
+				stopSending: (code) => this[WT_STOP_SENDING](code),
+				destroyed: () => this.destroyed,
+				destroy: () => this.destroy(),
 			},
-			onEnd: () => this.#markReadableEnded(),
-			onError: (err) => {
-				const mapped = mapping.toError(err);
-				if (isPeerStreamReset(err)) {
-					this.#markReadableEnded();
-					return mapped;
-				}
-				this.#readError ??= normalizeError(mapped);
-				this.destroy();
-				return mapped;
-			},
-			onCancel: (reason) => {
-				const { code, error } = teardownStreamErrorCode(reason);
-				this[WT_STOP_SENDING](code);
-				if (mapping.destroyOnCancel) {
-					if (!this.destroyed) this.destroy();
-				} else {
-					this.#markReadableEnded();
-				}
-				if (error) throw error;
-			},
-		};
+			mapping,
+		);
 	}
 
 	// -- Node stream overrides -----------------------
@@ -205,38 +163,10 @@ export class BidiStream
 		// The web readable owns the receive half; the Node side stays silent
 		// rather than pushing an EOF that would free the handle under it.
 		if (this.#directRead) return;
-		if (this.#sessionEnded) {
-			this.destroy(sessionClosedError());
-			return;
-		}
-		const h = this.#nativeHandle;
-		if (!h || this.#destroyed) {
-			this.push(null);
-			return;
-		}
-		// One crossing, one push: batching enlarges the chunk and never turns a
-		// single push into a loop, so `push() === false` still stops the reader
-		// exactly where it did before.
-		readStreamChunk(h)
-			.then((buf: Uint8Array | string | null) => {
-				if (this.#sessionEnded) {
-					this.destroy(sessionClosedError());
-					return;
-				}
-				// Never-reject sentinel: a string result IS an error code
-				// (see unwrapNativeValue) — never deliverable as payload.
-				if (typeof buf === "string") {
-					this.destroy(streamError(buf));
-					return;
-				}
-				if (buf && !this.#destroyed) this.push(buf);
-				else this.push(null);
-			})
-			.catch((err: unknown) =>
-				this.destroy(
-					this.#sessionEnded ? sessionClosedError() : streamError(err),
-				),
-			);
+		readNativeIntoNode(this, this.#nativeHandle, {
+			sessionEnded: () => this.#sessionEnded,
+			destroyed: () => this.#destroyed,
+		});
 	}
 
 	override _write(
@@ -257,16 +187,7 @@ export class BidiStream
 			callback(streamError("E_STREAM_RESET"));
 			return;
 		}
-		const fail = (reason: unknown): void => {
-			const err = streamError(reason);
-			this.#failSend(err);
-			callback(err);
-		};
-		h.write(chunk)
-			.then((code: string | null | undefined) =>
-				typeof code === "string" ? fail(code) : callback(),
-			)
-			.catch(fail);
+		writeNativeChunk(h, chunk, callback, (err) => this.#failSend(err));
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
@@ -279,12 +200,7 @@ export class BidiStream
 			callback();
 			return;
 		}
-		const fail = (reason: unknown): void => {
-			const err = streamError(reason);
-			this.#failSend(err);
-			callback(err);
-		};
-		finishNativeSendHandle(h, callback, fail);
+		finishNativeWriter(h, callback, (err) => this.#failSend(err));
 	}
 
 	override _destroy(
@@ -372,15 +288,12 @@ export class BidiStream
 	 * @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
 	 */
 	openReadSink(opts?: StreamSinkOptions): StreamSinkHandle {
-		const h = this.#nativeHandle;
-		if (!h || this.#destroyed) throw streamError("E_STREAM_RESET");
-		if (
-			this.readableDidRead ||
-			this.readableFlowing !== null ||
-			this.#directReadStarted
-		) {
-			throw streamError("E_SINK_READ_ACTIVE");
-		}
-		return openReadSinkOnNativeHandle(h, opts);
+		return openNodeReadSink(
+			this,
+			this.#nativeHandle,
+			this.#destroyed,
+			this.#directReadStarted,
+			opts,
+		);
 	}
 }

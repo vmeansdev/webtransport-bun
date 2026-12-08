@@ -6,9 +6,9 @@ import {
 	assertRequiredContainer,
 	optionKeys,
 } from "../options.js";
+import { SERVER_CERTIFICATE_HASH_KEYS } from "../server-certificate-hashes.js";
 import { assertNoServerName } from "../server-tls-args.js";
 import type { RateLimitOptions } from "../types.js";
-import { SERVER_CERTIFICATE_HASH_KEYS } from "../w3c-client-options.js";
 import type { ClientOptions } from "./types-client-options.js";
 import type { EgressPacerOptions, LimitsOptions } from "./types-limits.js";
 import type { WebTransportServer } from "./types-server.js";

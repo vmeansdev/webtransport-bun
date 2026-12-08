@@ -1,26 +1,23 @@
 import { Readable, type ReadableOptions } from "node:stream";
 import { checkStreamErrorCode, teardownStreamErrorCode } from "../errors.js";
 import type { NativeReadableOwner } from "../native-readable.js";
-import {
-	openReadSinkOnNativeHandle,
-	type StreamSinkHandle,
-	type StreamSinkOptions,
-} from "../sink.js";
-import { readStreamChunk } from "../stream-chunk-batch.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../sink.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,
-	normalizeError,
 	type SessionEndable,
 	type StopSendable,
 	type StreamHandleId,
-	SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS,
 	sessionClosedError,
-	streamError,
 	WT_DIRECT_READ_OWNER,
 	WT_SESSION_END,
 	WT_STOP_SENDING,
 } from "./stream-common.js";
+import {
+	openNodeReadSink,
+	readNativeIntoNode,
+	reportUnhandledStreamErrors,
+} from "./stream-io.js";
 
 export interface RecvStreamOptions extends ReadableOptions {
 	handleId: StreamHandleId;
@@ -50,19 +47,11 @@ export class RecvStream
 		this.#nativeHandle = opts.nativeHandle;
 		this.#strictStreamErrors =
 			opts.strictStreamErrors ?? DEFAULT_STRICT_STREAM_ERRORS;
-		this.on("error", (err) => {
-			if (this.listenerCount("error") > 1) return;
-			const e = normalizeError(err);
-			if (!SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS) {
-				console.warn(
-					`[webtransport] unhandled unidirectional recv stream error: ${e.message}`,
-				);
-			}
-			if (this.#strictStreamErrors)
-				queueMicrotask(() => {
-					throw e;
-				});
-		});
+		reportUnhandledStreamErrors(
+			this,
+			"unidirectional recv stream",
+			this.#strictStreamErrors,
+		);
 	}
 
 	/**
@@ -110,38 +99,10 @@ export class RecvStream
 	override _read(_size: number): void {
 		// The web readable owns the stream; see BidiStream._read.
 		if (this.#directRead) return;
-		if (this.#sessionEnded) {
-			this.destroy(sessionClosedError());
-			return;
-		}
-		const h = this.#nativeHandle;
-		if (!h || this.#destroyed) {
-			this.push(null);
-			return;
-		}
-		// One crossing, one push: batching enlarges the chunk and never turns a
-		// single push into a loop, so `push() === false` still stops the reader
-		// exactly where it did before.
-		readStreamChunk(h)
-			.then((buf: Uint8Array | string | null) => {
-				if (this.#sessionEnded) {
-					this.destroy(sessionClosedError());
-					return;
-				}
-				// Never-reject sentinel: a string result IS an error code
-				// (see unwrapNativeValue) — never deliverable as payload.
-				if (typeof buf === "string") {
-					this.destroy(streamError(buf));
-					return;
-				}
-				if (buf && !this.#destroyed) this.push(buf);
-				else this.push(null);
-			})
-			.catch((err: unknown) =>
-				this.destroy(
-					this.#sessionEnded ? sessionClosedError() : streamError(err),
-				),
-			);
+		readNativeIntoNode(this, this.#nativeHandle, {
+			sessionEnded: () => this.#sessionEnded,
+			destroyed: () => this.#destroyed,
+		});
 	}
 
 	/** See BidiStream's WT_SESSION_END: same rule for the receive half alone. */
@@ -195,15 +156,12 @@ export class RecvStream
 	 * @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
 	 */
 	openReadSink(opts?: StreamSinkOptions): StreamSinkHandle {
-		const h = this.#nativeHandle;
-		if (!h || this.#destroyed) throw streamError("E_STREAM_RESET");
-		if (
-			this.readableDidRead ||
-			this.readableFlowing !== null ||
-			this.#directReadStarted
-		) {
-			throw streamError("E_SINK_READ_ACTIVE");
-		}
-		return openReadSinkOnNativeHandle(h, opts);
+		return openNodeReadSink(
+			this,
+			this.#nativeHandle,
+			this.#destroyed,
+			this.#directReadStarted,
+			opts,
+		);
 	}
 }
