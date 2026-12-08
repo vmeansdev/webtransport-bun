@@ -134,6 +134,10 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 				},
 			);
 			const wt = new WasmWebTransport(session);
+			// The engine session and the draining resolver are internals, not
+			// members a caller can reach, as on the native facade.
+			expect("session" in wt).toBe(false);
+			expect("resolveDraining" in wt).toBe(false);
 			expect(WasmWebTransport.supportsReliableOnly).toBe(false);
 			expect(wt.congestionControl).toBe("low-latency");
 			expect(typeof wt.createSendGroup).toBe("function");

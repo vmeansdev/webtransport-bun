@@ -641,7 +641,8 @@ export class WasmWebTransport {
 	readonly incomingUnidirectionalStreams: ReadableStream<
 		ReadableStream<Uint8Array>
 	>;
-	private resolveDraining!: () => void;
+	readonly #session: WasmSession;
+	#resolveDraining!: () => void;
 	readonly #congestionControl: W3CCongestionControl;
 	readonly #strictW3CErrors: boolean;
 	readonly #sendGroupBytes = new Map<number, number>();
@@ -651,7 +652,7 @@ export class WasmWebTransport {
 	#nextSendGroupId = 1;
 
 	constructor(
-		private readonly session: WasmSession,
+		session: WasmSession,
 		options?: WasmWebTransportOptions,
 		/**
 		 * @internal Set by `WasmServerSession`: a server session's incoming
@@ -661,6 +662,7 @@ export class WasmWebTransport {
 		serverRole = false,
 	) {
 		validateW3CWrapOptions(options);
+		this.#session = session;
 		this.#congestionControl = session.congestionControl ?? "default";
 		// `?.`, not a default parameter: `null` means no options, as on native.
 		this.#strictW3CErrors = options?.strictW3CErrors === true;
@@ -669,7 +671,7 @@ export class WasmWebTransport {
 
 		this.ready = session.ready;
 		this.draining = new Promise<undefined>((resolve) => {
-			this.resolveDraining = () => resolve(undefined);
+			this.#resolveDraining = () => resolve(undefined);
 		});
 
 		const endReadables = () => {
@@ -848,8 +850,8 @@ export class WasmWebTransport {
 		// The peer's WT_DRAIN_SESSION is the real wire signal. The close-based
 		// resolution stays as a fallback so a peer that never drains cannot
 		// leave a consumer awaiting `draining` forever.
-		session.draining.then(this.resolveDraining, this.resolveDraining);
-		this.closed.then(this.resolveDraining, this.resolveDraining);
+		session.draining.then(this.#resolveDraining, this.#resolveDraining);
+		this.closed.then(this.#resolveDraining, this.#resolveDraining);
 	}
 
 	/** The congestion control the session's endpoint was created with. */
@@ -916,8 +918,8 @@ export class WasmWebTransport {
 			await this.#sendScheduler.enqueue(policy, async () => {
 				// W3C: a datagram larger than maxDatagramSize is discarded and
 				// the write resolves, so the writable stays usable.
-				if (chunk.byteLength > this.session.maxDatagramSize) return;
-				await this.session.sendDatagram(chunk);
+				if (chunk.byteLength > this.#session.maxDatagramSize) return;
+				await this.#session.sendDatagram(chunk);
 				this._recordSendGroupBytes(policy.groupId, chunk.byteLength);
 			});
 		} catch (error) {
@@ -930,15 +932,15 @@ export class WasmWebTransport {
 
 	close(info?: WebTransportCloseInfo): void {
 		validateCloseInfo(info, this.#strictW3CErrors, "closeCode");
-		this.resolveDraining();
-		this.session.close({ code: info?.closeCode, reason: info?.reason });
+		this.#resolveDraining();
+		this.#session.close({ code: info?.closeCode, reason: info?.reason });
 	}
 
 	/**
 	 * W3C WebTransportConnectionStats subset backed by quinn Connection::stats.
 	 */
 	async getStats(): Promise<WasmConnectionStats> {
-		return this.session.connectionStats();
+		return this.#session.connectionStats();
 	}
 
 	async createBidirectionalStream(
@@ -946,10 +948,10 @@ export class WasmWebTransport {
 	): Promise<WebTransportBidirectionalStream> {
 		const policy = this._resolveSendPolicy(options);
 		const stream = await openStreamWithWait(
-			() => this.session.createBidirectionalStream(),
+			() => this.#session.createBidirectionalStream(),
 			options,
-			this.session.backpressureTimeoutMs,
-			() => this.session.isClosingOrClosed,
+			this.#session.backpressureTimeoutMs,
+			() => this.#session.isClosingOrClosed,
 			this.#strictW3CErrors,
 		).catch((error: unknown) => {
 			throw this.#mapError(error);
@@ -969,10 +971,10 @@ export class WasmWebTransport {
 	): Promise<WritableStream<Uint8Array>> {
 		const policy = this._resolveSendPolicy(options);
 		const stream = await openStreamWithWait(
-			() => this.session.createUnidirectionalStream(),
+			() => this.#session.createUnidirectionalStream(),
 			options,
-			this.session.backpressureTimeoutMs,
-			() => this.session.isClosingOrClosed,
+			this.#session.backpressureTimeoutMs,
+			() => this.#session.isClosingOrClosed,
 			this.#strictW3CErrors,
 		).catch((error: unknown) => {
 			throw this.#mapError(error);

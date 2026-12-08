@@ -1121,6 +1121,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `WasmWebTransport` keeps its engine session and its draining resolver in
+  private fields: `wt.session` and `wt.resolveDraining` were reachable at run
+  time (TypeScript-only `private`), so a caller could close the session behind
+  the facade or settle `draining` early. The native facade never exposed
+  either.
+
 - `new WasmWebTransport(session, null)` builds a facade with no options, as
   `new WebTransport(session, null)` does on native; it threw a raw
   `TypeError`.

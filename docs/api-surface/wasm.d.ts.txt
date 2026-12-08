@@ -1094,7 +1094,6 @@ export declare const DATAGRAM_QUEUE_MAX_ITEMS = 256;
 export declare const DATAGRAM_QUEUE_MAX_BYTES: number;
 export declare class WasmWebTransport {
     #private;
-    private readonly session;
     static readonly supportsReliableOnly = false;
     readonly ready: Promise<void>;
     readonly closed: Promise<WebTransportCloseInfo>;
@@ -1102,7 +1101,6 @@ export declare class WasmWebTransport {
     readonly datagrams: WebTransportDatagramDuplexStream;
     readonly incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
     readonly incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
-    private resolveDraining;
     constructor(session: WasmSession, options?: WasmWebTransportOptions,
     /** @internal */
     serverRole?: boolean);
