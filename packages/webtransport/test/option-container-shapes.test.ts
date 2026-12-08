@@ -118,7 +118,7 @@ const ENTRY_POINTS: {
 	{
 		engine: "wasm",
 		name: "connectWasm",
-		containers: ["options", "limits", "rateLimits"],
+		containers: ["options", "limits"],
 		call: (container, value) =>
 			connectWasm(
 				noWasm,
@@ -132,7 +132,7 @@ const ENTRY_POINTS: {
 	{
 		engine: "wasm",
 		name: "connectWasmUnified",
-		containers: ["options", "limits", "rateLimits"],
+		containers: ["options", "limits"],
 		call: (container, value) =>
 			connectWasmUnified(
 				noWasm,
@@ -146,7 +146,7 @@ const ENTRY_POINTS: {
 	{
 		engine: "wasm",
 		name: "createUnifiedClient",
-		containers: ["limits", "rateLimits"],
+		containers: ["limits"],
 		call: (container, value) =>
 			createUnifiedClient({
 				kind: "wasm",

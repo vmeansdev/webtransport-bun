@@ -187,9 +187,6 @@ describe("wasm client pool key", () => {
 			startServer(relay, 6112);
 			const variants: WasmConnectOptions[] = [
 				{},
-				{
-					rateLimits: { datagramsIngressPerSec: 10, datagramsIngressBurst: 10 },
-				},
 				{ wtMaxSessions: 8 },
 				{ qpackMaxTableCapacity: 2048 },
 				{ ticketStore: new MemoryTicketStoreHost() },

@@ -75,7 +75,7 @@ async function startServer(
 				"localhost",
 				"127.0.0.1:0",
 				`127.0.0.1:${port}`,
-				{ rateLimits: OPEN_RATE_LIMITS, ...options },
+				options,
 			);
 			clientManagers.push(manager);
 			await withTimeout(session.ready, WAIT_MS, "client session ready");

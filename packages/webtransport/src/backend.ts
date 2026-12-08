@@ -2557,7 +2557,6 @@ export interface WasmConnectOptions {
 	 */
 	caPem?: string;
 	limits?: WasmLimitsOptions;
-	rateLimits?: WasmRateLimitOptions;
 	wtMaxSessions?: number;
 	/** Opt-in QUIC TLS 1.3 early data (default false). */
 	enable0Rtt?: boolean;
@@ -2606,7 +2605,6 @@ const WASM_CONNECT_OPTION_KEYS = optionKeys<WasmConnectOptions>()([
 	"certHashBase64",
 	"caPem",
 	"limits",
-	"rateLimits",
 	"wtMaxSessions",
 	"enable0Rtt",
 	"shareProcess0RttTicketStore",
@@ -2830,7 +2828,6 @@ export async function connectWasm(
 			peerAddr,
 			addr,
 			limits: normalized.limits,
-			rateLimits: normalized.rateLimits,
 			wtMaxSessions: normalized.wtMaxSessions,
 			qpackMaxTableCapacity: normalized.qpackMaxTableCapacity,
 			qpackBlockedStreams: normalized.qpackBlockedStreams,

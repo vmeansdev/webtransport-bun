@@ -1115,6 +1115,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `connectWasm`, `connectWasmUnified` and `createUnifiedClient({ kind: "wasm" })`
+  refuse `rateLimits` with `E_INVALID_ARGUMENT: unknown option "rateLimits"`, as
+  native `connect()` does. The key was validated, split the client pool, and had
+  no effect: rate limits are server admission control on both engines.
+
 - Server `sendDatagram()` calls waiting on backpressure are bounded on both
   engines: the payload bytes of one session's waiting sends stay within
   `maxQueuedBytesPerSession`, and a send that would take them past it (or a

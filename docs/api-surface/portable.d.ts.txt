@@ -523,6 +523,7 @@ export declare class WasmTransportManager {
     private backpressureWaitCount;
     private backpressureTimeoutCount;
     private datagramWaiters;
+    private datagramBytesWaiting;
     private datagramRetryScheduled;
     private logFn;
     private debugLog;
@@ -542,6 +543,7 @@ export declare class WasmTransportManager {
     static adopt(wasm: WasmModule, udp: UdpTransport, eid: number, onSession: (session: WasmSession) => void, options: WasmNormalizedEndpointOptions): WasmTransportManager;
     private ensureSession;
     openSession(conn: number): Promise<WasmSession>;
+    private _unparkDatagramWaiter;
     private _wakeDatagramWaiters;
     private _retryDatagramWaiters;
     connectClient(authority: string): WasmSession;
@@ -588,7 +590,6 @@ export interface WasmConnectOptions {
     certHashBase64?: string;
     caPem?: string;
     limits?: WasmLimitsOptions;
-    rateLimits?: WasmRateLimitOptions;
     wtMaxSessions?: number;
     enable0Rtt?: boolean;
     shareProcess0RttTicketStore?: boolean;
@@ -889,7 +890,6 @@ export type WasmPoolKeyInput = {
     peerAddr?: string;
     addr?: string;
     limits?: object;
-    rateLimits?: object;
     wtMaxSessions?: number;
     qpackMaxTableCapacity?: number;
     qpackBlockedStreams?: number;

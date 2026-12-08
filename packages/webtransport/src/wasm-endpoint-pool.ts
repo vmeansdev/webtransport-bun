@@ -27,7 +27,6 @@ export type WasmPoolKeyInput = {
 	peerAddr?: string;
 	addr?: string;
 	limits?: object;
-	rateLimits?: object;
 	wtMaxSessions?: number;
 	qpackMaxTableCapacity?: number;
 	qpackBlockedStreams?: number;
@@ -74,7 +73,6 @@ export function wasmPoolKey(input: WasmPoolKeyInput): string {
 		input.peerAddr ?? "",
 		input.addr ?? "",
 		JSON.stringify(input.limits ?? null),
-		JSON.stringify(input.rateLimits ?? null),
 		input.wtMaxSessions ?? "",
 		input.qpackMaxTableCapacity ?? 0,
 		input.qpackBlockedStreams ?? 0,

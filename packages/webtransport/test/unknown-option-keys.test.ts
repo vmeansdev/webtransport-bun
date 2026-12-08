@@ -266,20 +266,24 @@ describe("wasm endpoint options", () => {
 				path,
 			);
 		});
-		test(`connectWasm refuses ${path}`, async () => {
-			await expectUnknownKey(
-				() =>
-					connectWasm(
-						noWasm,
-						relay.a,
-						"localhost",
-						undefined,
-						undefined,
-						loose(opts),
-					),
-				path,
-			);
-		});
+		// A client takes no rateLimits at all (tested below).
+		test.skipIf(path.startsWith("rateLimits."))(
+			`connectWasm refuses ${path}`,
+			async () => {
+				await expectUnknownKey(
+					() =>
+						connectWasm(
+							noWasm,
+							relay.a,
+							"localhost",
+							undefined,
+							undefined,
+							loose(opts),
+						),
+					path,
+				);
+			},
+		);
 		test(`serveOverUdp refuses ${path}`, async () => {
 			await expectUnknownKey(
 				() =>
@@ -305,6 +309,39 @@ describe("wasm endpoint options", () => {
 						}),
 					),
 				path,
+			);
+		});
+	}
+
+	// Rate limits are server-side admission control on both engines; native
+	// connect() refuses the key, so a wasm client must not accept it and
+	// silently ignore it.
+	for (const rateLimits of [{ handshakesPerSec: 1 }, {}, undefined]) {
+		test(`connectWasm refuses rateLimits ${JSON.stringify(rateLimits) ?? "undefined"} as native connect does`, async () => {
+			await expectUnknownKey(
+				() =>
+					connectWasm(
+						noWasm,
+						relay.a,
+						"localhost",
+						undefined,
+						undefined,
+						loose({ rateLimits }),
+					),
+				"rateLimits",
+			);
+			await expectUnknownKey(
+				() =>
+					createUnifiedClient(
+						loose({
+							kind: "wasm",
+							wasm: noWasm,
+							udp: relay.a,
+							authority: "localhost",
+							rateLimits,
+						}),
+					),
+				"rateLimits",
 			);
 		});
 	}
