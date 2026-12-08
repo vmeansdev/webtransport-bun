@@ -67,6 +67,8 @@ type Rig = {
 		options: Record<string, unknown>,
 		limits?: Record<string, number>,
 	): Promise<ClientTransport>;
+	/** The engine's own client session: `connect()` / `connectWasm()`. */
+	openRoot(): Promise<StreamOpener>;
 	close(): Promise<void>;
 };
 
@@ -197,6 +199,17 @@ async function startRig(
 				clients.push(session);
 				return new WebTransport(session, options as never);
 			},
+			async openRoot() {
+				const session = await withTimeout(
+					connectNative(`https://127.0.0.1:${server.address.port}`, {
+						tls: { insecureSkipVerify: true },
+					}),
+					WAIT_MS,
+					"native connect",
+				);
+				clients.push(session);
+				return session as unknown as StreamOpener;
+			},
 			async close() {
 				for (const c of clients) c.close();
 				await withTimeout(server.close(), WAIT_MS, "native server close");
@@ -281,6 +294,14 @@ async function startRig(
 				"throughput",
 			);
 			return client;
+		},
+		async openRoot() {
+			const { client } = await connect(
+				(transport) => transport,
+				undefined,
+				(session) => session as unknown as WasmWebTransport,
+			);
+			return client as unknown as StreamOpener;
 		},
 		async close() {
 			for (const c of clients) c.close();
@@ -1394,6 +1415,107 @@ async function byobReads(engine: Engine, sender: Side) {
 		})();
 		return { exact, short, across, afterCancel };
 	});
+}
+
+type WriteRole =
+	| "root server"
+	| "portable server"
+	| "W3C client"
+	| "root client";
+
+/** One write on whatever shape a role's open hands back. */
+async function writeOnce(stream: unknown): Promise<void> {
+	const data = Uint8Array.of(1);
+	const s = stream as Record<string, unknown>;
+	if (typeof s.writeAll === "function") {
+		await (s.writeAll as (d: Uint8Array) => Promise<void>).call(stream, data);
+		return;
+	}
+	if (typeof s.write === "function" && "writableLength" in s) {
+		await new Promise<void>((resolve, reject) =>
+			(s.write as (d: Uint8Array, cb: (e?: Error | null) => void) => void).call(
+				stream,
+				data,
+				(e) => (e ? reject(e) : resolve()),
+			),
+		);
+		return;
+	}
+	const writable = (
+		s.writable instanceof WritableStream ? s.writable : stream
+	) as WritableStream<Uint8Array>;
+	const writer = writable.getWriter();
+	try {
+		await writer.write(data);
+	} finally {
+		writer.releaseLock();
+	}
+}
+
+/**
+ * A stream of `kind` the role opened takes a write, then `close()` is called
+ * (not awaited) and the next write is made at once: it fails with
+ * E_SESSION_CLOSED on every role. Until 1.0.0 the native root sessions ended
+ * their Node streams only when `closed` settled, so that write succeeded.
+ */
+async function writeRightAfterClose(engine: Engine, role: WriteRole) {
+	return withRig(engine, {}, async (rig) => {
+		let opener: StreamOpener;
+		if (role === "W3C client") {
+			opener = (await rig.open()) as unknown as StreamOpener;
+		} else if (role === "root client") {
+			opener = await rig.openRoot();
+		} else if (role === "root server") {
+			const pair = await rootPair(engine, {}, {});
+			try {
+				const accepted = await acceptedBidi(pair.client, pair.session);
+				return await writeCodesAfterClose(pair.session, accepted);
+			} finally {
+				await pair.close();
+			}
+		} else {
+			const client = await rig.open();
+			opener = (await rig.session()) as unknown as StreamOpener;
+			return writeCodesAfterClose(opener, await acceptedBidi(client, opener));
+		}
+		return writeCodesAfterClose(opener);
+	});
+}
+
+/** A bidi stream `client` opened and wrote to, as the server accepted it. */
+async function acceptedBidi(client: ClientTransport, server: unknown) {
+	const stream = await client.createBidirectionalStream();
+	await writeOnce(stream);
+	const next = await readWithTimeout(
+		(
+			server as { incomingBidirectionalStreams: ReadableStream<unknown> }
+		).incomingBidirectionalStreams.getReader(),
+		WAIT_MS,
+		"accept",
+	);
+	if (next.done) throw new Error("no incoming stream");
+	return next.value;
+}
+
+async function writeCodesAfterClose(opener: StreamOpener, accepted?: unknown) {
+	const streams: Record<string, unknown> = {
+		bidi: await opener.createBidirectionalStream(),
+		uni: await opener.createUnidirectionalStream(),
+	};
+	if (accepted !== undefined) streams.accepted = accepted;
+	const before: Record<string, Outcome> = {};
+	for (const [kind, stream] of Object.entries(streams)) {
+		before[kind] = await outcome(() => writeOnce(stream));
+	}
+	opener.close();
+	const after: Record<string, string | null> = {};
+	for (const [kind, stream] of Object.entries(streams)) {
+		const r = await outcome(() =>
+			withTimeout(writeOnce(stream), WAIT_MS, "write after close"),
+		);
+		after[kind] = "error" in r ? r.error.code : "resolved";
+	}
+	return { before, after };
 }
 
 /**
@@ -3305,6 +3427,31 @@ const cases: ParityCase[] = [
 			run: (engine) => byobReads(engine, sender),
 		}),
 	),
+	...(
+		["root server", "portable server", "W3C client", "root client"] as const
+	).map(
+		(role): ParityCase => ({
+			name: `a write made right after the ${role} calls close() fails with E_SESSION_CLOSED`,
+			expected: role.endsWith("server")
+				? {
+						before: {
+							bidi: { ok: "undefined" },
+							uni: { ok: "undefined" },
+							accepted: { ok: "undefined" },
+						},
+						after: {
+							bidi: "E_SESSION_CLOSED",
+							uni: "E_SESSION_CLOSED",
+							accepted: "E_SESSION_CLOSED",
+						},
+					}
+				: {
+						before: { bidi: { ok: "undefined" }, uni: { ok: "undefined" } },
+						after: { bidi: "E_SESSION_CLOSED", uni: "E_SESSION_CLOSED" },
+					},
+			run: (engine) => writeRightAfterClose(engine, role),
+		}),
+	),
 	...(["default", "byob"] as const).flatMap((mode) =>
 		[2, 5].map(
 			(count): ParityCase => ({
@@ -3608,6 +3755,7 @@ async function nativeAfterWasmPeerReset(side: Side) {
 				open: async () => client,
 				openCuttable: () => Promise.reject(new Error("unused")),
 				wrapSession: () => Promise.reject(new Error("unused")),
+				openRoot: () => Promise.reject(new Error("unused")),
 				close: async () => {},
 			},
 			side,

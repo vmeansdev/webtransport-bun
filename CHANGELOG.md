@@ -1127,6 +1127,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A write on a native stream made right after its session's `close()`
+  returns fails with `E_SESSION_CLOSED`, as on wasm. The native root
+  `ServerSession` and `ClientSession` ended their streams only when `closed`
+  settled, so a write in between resolved; that held for the Node streams,
+  the `/portable` server's streams (opened and accepted) and the native
+  `WebTransport` client's streams. `close()` now ends them before it
+  returns.
+
 - A wasm stream readable, and a wasm `datagrams.readable` with
   `datagramsReadableType: "bytes"`, serve every read waiting at once, default
   and BYOB. Bun pulls a byte stream once for several waiting reads, and the

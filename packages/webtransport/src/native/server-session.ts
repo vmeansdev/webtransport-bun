@@ -45,6 +45,9 @@ export class NativeServerSession implements ServerSession {
 	#streams: ServerSessionStreams;
 	#has0Rtt: boolean;
 	#handshakeConfirmedLatch = false;
+	/** Settles when the session ends for its streams: at `close()` or when
+	 * `closed` settles, whichever is first. */
+	#ended = Promise.withResolvers<void>();
 
 	constructor(
 		nativeHandle: NativeSessionHandle,
@@ -61,10 +64,7 @@ export class NativeServerSession implements ServerSession {
 			streamOpenWaitTimeoutMs,
 			() => this.#closed,
 		);
-		this.#closedPromise.then(() => {
-			this.#closed = true;
-			this.#streams.end();
-		});
+		this.#closedPromise.then(() => this.#endStreams());
 		this.#streams.registerWebOpens(this);
 	}
 
@@ -121,8 +121,16 @@ export class NativeServerSession implements ServerSession {
 				this.#requestedCloseInfo = null;
 				throw err;
 			}
-			this.#closed = true;
+			this.#endStreams();
 		}
+	}
+
+	/** End every stream of the session, so no write resolves after close()
+	 * returns (docs/SPEC.md, "Streams at session end"). */
+	#endStreams(): void {
+		this.#closed = true;
+		this.#streams.end();
+		this.#ended.resolve();
 	}
 
 	drain(): void {
@@ -218,7 +226,7 @@ export class NativeServerSession implements ServerSession {
 			this.#incomingBidiCache = createServerIncomingBidiStreams(
 				this.#nativeHandle,
 				() => this.#closed,
-				this.#closedPromise,
+				this.#ended.promise,
 			);
 		}
 		return this.#incomingBidiCache;
@@ -241,7 +249,7 @@ export class NativeServerSession implements ServerSession {
 			this.#incomingUniCache = createServerIncomingUniStreams(
 				this.#nativeHandle,
 				() => this.#closed,
-				this.#closedPromise,
+				this.#ended.promise,
 			);
 		}
 		return this.#incomingUniCache;

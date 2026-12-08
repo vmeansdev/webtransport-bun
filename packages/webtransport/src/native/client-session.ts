@@ -68,10 +68,7 @@ export class NativeClientSession implements ClientSession {
 		);
 		this.#strictW3CErrors = strictW3CErrors;
 		this.#streamOpenWaitTimeoutMs = streamOpenWaitTimeoutMs;
-		const end = () => {
-			this.#closed = true;
-			this.#streams.end(nativeHandle.connectionClosed?.());
-		};
+		const end = () => this.#endStreams();
 		this.#closedPromise.then(end, end);
 	}
 
@@ -125,8 +122,15 @@ export class NativeClientSession implements ClientSession {
 				this.#requestedCloseInfo = null;
 				throw err;
 			}
-			this.#closed = true;
+			this.#endStreams();
 		}
+	}
+
+	/** End every stream of the session, so no write resolves after close()
+	 * returns (docs/SPEC.md, "Streams at session end"). */
+	#endStreams(): void {
+		this.#closed = true;
+		this.#streams.end(this.#nativeHandle.connectionClosed?.());
 	}
 
 	drain(): void {
