@@ -41,6 +41,28 @@ export function accountedReservationBytes(
 }
 
 /**
+ * Hand queued payloads to `deliver` in order. When one delivery throws, the
+ * payloads after it are released, not left charged, and the error rethrown.
+ */
+export function deliverQueued<T extends RetainedPayload>(
+	items: readonly T[],
+	deliver: (item: T) => void,
+): void {
+	for (let index = 0; index < items.length; index += 1) {
+		const item = items[index];
+		if (!item) continue;
+		try {
+			deliver(item);
+		} catch (error) {
+			for (const pending of items.slice(index + 1)) {
+				pending.reservation?.release();
+			}
+			throw error;
+		}
+	}
+}
+
+/**
  * Settle with `operation`, or reject once `ms` pass. The operation is left to
  * finish (or not) on its own; its late result is ignored.
  */

@@ -27,14 +27,10 @@ import { WasmSession } from "./session.js";
 import { WasmStream } from "./stream.js";
 
 /**
- * Owns one wasm endpoint and routes its events to per-connection sessions and
- * per-handle streams. Used for both the client (single session) and server
- * (one session per accepted connection) facades.
- *
- * The wasm engine's connection and session bookkeeping. `serveOverUdp()` and
+ * The wasm engine's connection and session bookkeeping: one endpoint, its
+ * sessions and its streams, for a client or a server. `serveOverUdp()` and
  * `connectWasm()` hand one back: its `close()`, `metricsSnapshot()` and
- * `setLog()` are the stable part; the rest of the class is the engine's own
- * plumbing.
+ * `setLog()` are the stable part; the rest is the engine's own plumbing.
  *
  * @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces").
  */

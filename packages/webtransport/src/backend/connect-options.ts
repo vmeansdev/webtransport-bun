@@ -10,11 +10,13 @@ import {
 	assertKnownEntryKeys,
 	optionKeys,
 } from "../options.js";
+import {
+	SERVER_CERTIFICATE_HASH_KEYS,
+	validateServerCertificateHashEntries,
+} from "../server-certificate-hashes.js";
 import type { ErrorCode, WebTransportCongestionControl } from "../types.js";
 import {
 	createW3CMappedError,
-	SERVER_CERTIFICATE_HASH_KEYS,
-	validateServerCertificateHashEntries,
 	validateW3CClientOptions,
 	type W3CClientOptionSurface,
 } from "../w3c-client-options.js";

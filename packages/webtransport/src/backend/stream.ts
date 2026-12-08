@@ -4,6 +4,7 @@ import type { WasmTransportManager } from "./manager.js";
 import { sessionEndedError } from "./options-defaults.js";
 import {
 	accountedReservationBytes,
+	deliverQueued,
 	type ReservationDeliveryOptions,
 	type RetainedStreamPayload,
 	type WasmPayloadReservation,
@@ -122,18 +123,7 @@ export class WasmStream {
 		const buffered = this.buffered;
 		this.buffered = [];
 		this.bufferedBytes = 0;
-		for (let index = 0; index < buffered.length; index += 1) {
-			const item = buffered[index];
-			if (!item) continue;
-			try {
-				this._deliverData(item);
-			} catch (error) {
-				for (const pending of buffered.slice(index + 1)) {
-					pending.reservation?.release();
-				}
-				throw error;
-			}
-		}
+		deliverQueued(buffered, (item) => this._deliverData(item));
 	}
 	onReset(cb: (code: number) => void): void {
 		this.resetCb = cb;

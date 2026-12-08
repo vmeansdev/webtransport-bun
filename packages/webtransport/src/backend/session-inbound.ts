@@ -1,6 +1,7 @@
 import type { WasmNormalizedEndpointOptions } from "./options-defaults.js";
 import {
 	accountedReservationBytes,
+	deliverQueued,
 	type ReservationDeliveryOptions,
 	type RetainedPayload,
 	type WasmPayloadReservation,
@@ -40,18 +41,7 @@ export class SessionInboundQueues {
 		const datagrams = this.datagramQueue;
 		this.datagramQueue = [];
 		this.datagramQueuedBytes = 0;
-		for (let index = 0; index < datagrams.length; index += 1) {
-			const item = datagrams[index];
-			if (!item) continue;
-			try {
-				this.deliverDatagram(item);
-			} catch (error) {
-				for (const pending of datagrams.slice(index + 1)) {
-					pending.reservation?.release();
-				}
-				throw error;
-			}
-		}
+		deliverQueued(datagrams, (item) => this.deliverDatagram(item));
 	}
 
 	pushDatagram(retained: RetainedPayload): boolean {
