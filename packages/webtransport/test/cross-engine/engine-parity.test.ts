@@ -3490,12 +3490,18 @@ function streamCreditCases(): ParityCase[] {
 type SessionEnder = "local close" | "peer close" | "server close";
 
 const WAITING_OPENS = 3;
+const BEFORE_END = "opened before its side saw the end";
 
 /**
  * `side` holds its one bidi and one uni slot, queues WAITING_OPENS more opens
  * of each kind with `waitUntilAvailable`, then its session ends by `ender`.
  * The slots the session's streams give back as it ends must not hand a
  * waiting open a stream: every one rejects with E_SESSION_CLOSED.
+ *
+ * When the other side ends the session, its STOP_SENDING for a held stream
+ * can reach `side` before its close does. An open that takes that slot while
+ * `side` still sees a live session is a real open, so it is left out of
+ * `ended`; one handed back after `side` saw the end is reported as "opened".
  */
 async function waitingOpensAtSessionEnd(
 	engine: Engine,
@@ -3513,38 +3519,65 @@ async function waitingOpensAtSessionEnd(
 		side === "client" ? caps : {},
 	);
 	try {
-		const from: StreamOpener = side === "client" ? pair.client : pair.session;
+		const from = (
+			side === "client" ? pair.client : pair.session
+		) as StreamOpener & { closed: Promise<unknown> };
 		const peer: StreamOpener = side === "client" ? pair.session : pair.client;
 		const held = [
 			await from.createBidirectionalStream(),
 			await from.createUnidirectionalStream(),
 		];
+		let endSeen = false;
+		const sawEnd = () => {
+			endSeen = true;
+		};
+		from.closed.then(sawEnd, sawEnd);
+		const whenOpened = () => (endSeen ? "opened" : BEFORE_END);
 		const opens: Promise<unknown>[] = [];
 		for (let i = 0; i < WAITING_OPENS; i++) {
-			opens.push(from.createBidirectionalStream({ waitUntilAvailable: true }));
-			opens.push(from.createUnidirectionalStream({ waitUntilAvailable: true }));
+			opens.push(
+				from
+					.createBidirectionalStream({ waitUntilAvailable: true })
+					.then(whenOpened),
+				from
+					.createUnidirectionalStream({ waitUntilAvailable: true })
+					.then(whenOpened),
+			);
 		}
 		for (const open of opens) open.catch(() => {});
 		const whileHeld = await settledWithin(Promise.race(opens), 100);
-		if (ender === "local close") from.close();
-		else if (ender === "peer close") peer.close();
+		if (ender === "local close") {
+			endSeen = true;
+			from.close();
+		} else if (ender === "peer close") peer.close();
 		else
 			await withTimeout(
 				Promise.resolve(pair.closeServer()),
 				WAIT_MS,
 				"server close",
 			);
-		const ended = await Promise.all(
+		const outcomes = await Promise.all(
 			opens.map((open) =>
-				streamOutcome(async () => {
-					await withTimeout(open, WAIT_MS, "waiting open after session end");
-					return "opened";
-				}),
+				streamOutcome(() =>
+					withTimeout(open, WAIT_MS, "waiting open after session end"),
+				),
 			),
 		);
+		const beforeEnd = outcomes.filter(
+			(outcome) => "ok" in outcome && outcome.ok === BEFORE_END,
+		);
+		// One slot of each kind is all a peer's STOP_SENDING can free.
+		expect(beforeEnd.length).toBeLessThanOrEqual(held.length);
+		const ended = [
+			...new Set(
+				outcomes
+					.filter((outcome) => !beforeEnd.includes(outcome))
+					.map((outcome) => JSON.stringify(outcome)),
+			),
+		].map((outcome) => JSON.parse(outcome) as unknown);
 		// Still referenced: a collected native stream gives its slot back.
 		expect(held).toHaveLength(2);
-		return { whileHeld, ended };
+		return { whileHeld, settled: outcomes.length, ended };
 	} finally {
 		await pair.close();
 	}
@@ -3617,7 +3650,8 @@ function waitingOpenAtSessionEndCases(): ParityCase[] {
 				name: `${side} opens waiting for a slot when the session ends by ${ender}: every one rejects with E_SESSION_CLOSED, none opens`,
 				expected: {
 					whileHeld: "pending",
-					ended: Array(WAITING_OPENS * 2).fill(refusedWith("E_SESSION_CLOSED")),
+					settled: WAITING_OPENS * 2,
+					ended: [refusedWith("E_SESSION_CLOSED")],
 				},
 				run: (engine) => waitingOpensAtSessionEnd(engine, side, ender),
 			}),
