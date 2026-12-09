@@ -171,7 +171,9 @@ describe("Task 14 fuzz release smoke", () => {
 			resolve(import.meta.dir, "release-smoke.ts"),
 			"utf8",
 		);
-		expect(source).toContain("packages/webtransport/test/wasm-limits.test.ts");
+		expect(source).toContain(
+			"packages/webtransport/test/wasm/limits/wasm-limits.test.ts",
+		);
 		expect(source).toContain("WASM event decoder property harness");
 		expect(source).toContain("--test-name-pattern");
 	});

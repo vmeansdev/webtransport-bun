@@ -92,11 +92,11 @@ release. Separately, `docs/release-status.json` labels `/wasm` `candidate`
 until its release claims pass: that is a statement about release evidence, not
 permission to break documented names.
 
-**CI scope:** the multi-OS/bun matrix excludes every `wasm-*.test.ts` and
-`webtransport-like.test.ts` by design, so a missing `crates/wasm/pkg` cannot
+**CI scope:** the multi-OS/bun matrix excludes `packages/webtransport/test/wasm/`
+(every `wasm-*.test.ts` and `webtransport-like.test.ts`) by design, so a missing `crates/wasm/pkg` cannot
 skip-green. The ubuntu `wasm` job runs every `wasm-*.test.ts` except
-`wasm-native-interop.test.ts` (via the `packages/webtransport/test/wasm-*.test.ts`
-glob in `bun run test:wasm`, with a count guard of at least 22), plus
+`wasm-native-interop.test.ts` (via the `packages/webtransport/test/wasm/`
+directory in `bun run test:wasm`, with a count guard of at least 22), plus
 `webtransport-like.test.ts`; `wasm-native-interop.test.ts` runs through
 `bun run test:wasm:interop`. The coverage workflow also runs the full
 `bun test packages/`, which builds the wasm package first. See

@@ -13,9 +13,9 @@ readiness on its own; release readiness still depends on
 
 | Scenario | Transport | Implementation / test path |
 |---|---|---|
-| wasm client ↔ wasm server | in-memory relay | `packages/webtransport/test/wasm-datagram-echo.test.ts`; `packages/webtransport/test/wasm-stream-echo.test.ts`; `packages/webtransport/test/wasm-facade.test.ts` |
-| wasm client ↔ wasm server | real localhost UDP (Bun) | `packages/webtransport/test/wasm-bun-udp.test.ts` |
-| wasm client ↔ native Rust server | real localhost UDP (Bun) | `packages/webtransport/test/wasm-native-interop.test.ts` |
+| wasm client ↔ wasm server | in-memory relay | `packages/webtransport/test/wasm/endpoint/wasm-datagram-echo.test.ts`; `packages/webtransport/test/wasm/endpoint/wasm-stream-echo.test.ts`; `packages/webtransport/test/wasm/facade/wasm-facade.test.ts` |
+| wasm client ↔ wasm server | real localhost UDP (Bun) | `packages/webtransport/test/wasm/endpoint/wasm-bun-udp.test.ts` |
+| wasm client ↔ native Rust server | real localhost UDP (Bun) | `packages/webtransport/test/wasm/facade/wasm-native-interop.test.ts` |
 | Chromium native `WebTransport` client ↔ wasm server | real localhost UDP (Bun) + Playwright | `tools/interop/tests-wasm/wasm-server.spec.ts`; `tools/interop/interop-evidence-wasm.json` |
 | Firefox native `WebTransport` client ↔ wasm server | real localhost UDP (Bun) + Playwright | the same `tools/interop/tests-wasm/wasm-server.spec.ts`, run with `WASM_INTEROP_BROWSER=firefox`; a CI gate, not release evidence |
 | WebKit (Safari's engine) native `WebTransport` client ↔ wasm server | real localhost UDP (Bun) + Playwright, macOS only | the same spec, run with `WASM_INTEROP_BROWSER=webkit`; a CI gate, not release evidence. WebKit reports stream reset code 0, which the spec pins |

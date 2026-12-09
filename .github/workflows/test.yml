@@ -115,10 +115,10 @@ jobs:
         # the W3C facade, each its own suite run against the built package.
         run: |
           set -euo pipefail
-          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name wasm-qpack -- bun test packages/webtransport/test/wasm-qpack-options.test.ts
-          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name wasm-multi-session -- bun test packages/webtransport/test/wasm-multi-session.test.ts
-          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name wasm-0rtt -- bun test packages/webtransport/test/wasm-0rtt.test.ts
-          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name wasm-facade -- bun test packages/webtransport/test/wasm-facade.test.ts packages/webtransport/test/wasm-facade-options.test.ts
+          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name wasm-qpack -- bun test packages/webtransport/test/wasm/limits/wasm-qpack-options.test.ts
+          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name wasm-multi-session -- bun test packages/webtransport/test/wasm/client/wasm-multi-session.test.ts
+          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name wasm-0rtt -- bun test packages/webtransport/test/wasm/client/wasm-0rtt.test.ts
+          bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name wasm-facade -- bun test packages/webtransport/test/wasm/facade/wasm-facade.test.ts packages/webtransport/test/wasm/facade/wasm-facade-options.test.ts
         env:
           WEBTRANSPORT_REQUIRE_WASM: "1"
           WEBTRANSPORT_REQUIRE_WASM_DIST: "1"
@@ -414,8 +414,7 @@ jobs:
           bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence"
           --name "bun-test-${{ runner.os }}" --
           bun test packages/
-          --path-ignore-patterns='**/wasm-*.test.ts'
-          --path-ignore-patterns='**/webtransport-like.test.ts'
+          --path-ignore-patterns='**/test/wasm/**'
       - name: Flake guard (critical suite P3-10 x3)
         run: |
           for i in 1 2 3; do

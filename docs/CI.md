@@ -77,10 +77,11 @@ Test log hygiene:
    suite (`playwright.wasm.config.ts`) with `INTEROP_EVIDENCE=1`
    (`release-evidence-wasm-interop`).
 
-The `wasm-*.test.ts` files are excluded from the OS matrix above; `test:wasm`
-runs every `packages/webtransport/test/wasm-*.test.ts` (a count guard fails the
-script if fewer than 22 exist) plus `webtransport-like.test.ts`, so a new WASM
-test file is picked up without editing the script
+The `packages/webtransport/test/wasm/` tree (every `wasm-*.test.ts` plus
+`webtransport-like.test.ts`) is excluded from the OS matrix above; `test:wasm`
+runs every test file under it (a count guard fails the script if fewer than 22
+`wasm-*.test.ts` exist), so a new WASM test file is picked up without editing
+the script
 (see docs/COMPATIBILITY.md, "CI scope").
 
 **parity** job — `ubuntu-24.04`
@@ -143,7 +144,7 @@ docs/RELEASE_CHECKLIST.md: it does not replace the 24h/72h release soak.
 
 Limit: the release run's gates now test that run's own prebuilds, so the binary that passes parity and interop is the one in the tarball. Soak evidence stays bound to the commit, not to the binary, and promoting release-candidate binaries into the GA tarball is deferred. fuzz and coverage still build their own targets (cargo-fuzz and instrumented builds respectively), and the advisory load jobs build their own addon.
 
-The blocking **fuzz** job runs `bun run fuzz:release-smoke`, which now covers cargo-fuzz targets, stable Rust parser/property tests, and the Bun-side `WASM event decoder property harness` from `packages/webtransport/test/wasm-limits.test.ts`. Its canonical artifact path is `.release-evidence/fuzz/release-smoke.json`.
+The blocking **fuzz** job runs `bun run fuzz:release-smoke`, which now covers cargo-fuzz targets, stable Rust parser/property tests, and the Bun-side `WASM event decoder property harness` from `packages/webtransport/test/wasm/limits/wasm-limits.test.ts`. Its canonical artifact path is `.release-evidence/fuzz/release-smoke.json`.
 
 ### release-evidence-verify.yml (daily, record changes on main, workflow_dispatch)
 

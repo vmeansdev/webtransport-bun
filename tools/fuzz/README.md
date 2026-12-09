@@ -50,7 +50,7 @@ gate:
   DER), HandleAllocator boundaries, WtEndpoint event dispatch, event encoding,
   and governor boundary arithmetic.
 - The stable property-test step covers the hand-rolled H3/QPACK parser tests
-  plus the Bun-side `packages/webtransport/test/wasm-limits.test.ts` decoder
+  plus the Bun-side `packages/webtransport/test/wasm/limits/wasm-limits.test.ts` decoder
   harness.
 - When `cargo-fuzz` or `llvm-symbolizer` is missing for the pinned release
   toolchain, the smoke runner fails with an artifacted tooling blocker instead
