@@ -1196,8 +1196,9 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   `PerStream` while it waits in the readable's queue (the addon keeps the
   reservation of a stream's last read until its next read, a STOP_SENDING or
   its release), so it counts toward the caps and shows in `queuedBytes`
-  (except on a native client, whose `queuedBytes` counts only its datagram
-  budget); a cancel or the session's end discards it and releases the
+  (a native client's `queuedBytes` now adds its stream budget to its
+  datagram budget, as a server session's does; it used to report datagram
+  bytes only); a cancel or the session's end discards it and releases the
   charge, on the native client too, which until 1.0.0 still served a chunk
   read ahead after the session ended. A FIN
   that arrives after the reader took the last byte now closes the readable

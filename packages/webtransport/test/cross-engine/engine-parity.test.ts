@@ -1932,6 +1932,40 @@ async function readAheadDiscardedAtSessionEnd(
 }
 
 /**
+ * A client reads one chunk with a waiting read, then the server writes a
+ * second the readable reads ahead into its queue: that chunk is charged to
+ * the client's stream budget and shows in its session's `queuedBytes`
+ * (docs/METRICS.md).
+ */
+async function clientReadAheadCharged(engine: Engine) {
+	const pair = await idlePair(engine, {}, {});
+	try {
+		const { reader } = await openWritten(pair.client, 1);
+		const server = await acceptNext(pair.incoming);
+		const writer = server.writable.getWriter();
+		const waiting = readWithTimeout(reader, WAIT_MS, "first read");
+		await withTimeout(
+			writer.write(new Uint8Array(1000).fill(1)),
+			WAIT_MS,
+			"first write",
+		);
+		const first = (await waiting).value?.length;
+		await withTimeout(
+			writer.write(new Uint8Array(1000).fill(2)),
+			WAIT_MS,
+			"second write",
+		);
+		const queued = () =>
+			(pair.raw.metricsSnapshot() as { queuedBytes: number }).queuedBytes;
+		const deadline = performance.now() + 2000;
+		while (queued() < 1000 && performance.now() < deadline) await sleep(10);
+		return { first, readAhead: queued() >= 1000 ? "charged" : "not charged" };
+	} finally {
+		await pair.close();
+	}
+}
+
+/**
  * `count` reads issued at once on a uni stream `reader` accepted, then one
  * single-byte chunk written per read, each only after the previous read
  * settled: every read gets its own chunk, in order. Bun pulls a byte stream
@@ -4743,6 +4777,11 @@ const cases: ParityCase[] = [
 			}),
 		),
 	),
+	{
+		name: "a chunk a client read ahead shows in its session's queuedBytes",
+		expected: { first: 1000, readAhead: "charged" },
+		run: clientReadAheadCharged,
+	},
 	...(["default", "byob"] as const).flatMap((mode) =>
 		[2, 5].map(
 			(count): ParityCase => ({

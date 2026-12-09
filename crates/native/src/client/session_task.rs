@@ -12,7 +12,6 @@ use super::{
 use crate::client_pool::PoolReleaseGuard;
 use crate::client_stream::StreamBudget;
 use crate::server_metrics::ServerMetrics;
-use crate::session_registry::SessionMetrics;
 use crate::CLIENT_RUNTIME;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -54,7 +53,7 @@ impl ClientSessionHandle {
         let lifecycle_notify = Arc::new(Notify::new());
 
         let budget_metrics = Arc::new(ServerMetrics::default());
-        let session_metrics = Arc::new(SessionMetrics::default());
+        let session_metrics = Arc::clone(&cm.stream_budget);
         let max_global = limits.max_queued_bytes_global;
         let max_session = limits.max_queued_bytes_per_session;
         let max_stream = limits.max_queued_bytes_per_stream;
