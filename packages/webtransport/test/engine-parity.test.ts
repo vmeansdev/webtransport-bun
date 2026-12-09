@@ -1878,6 +1878,57 @@ async function acceptedWriteInCloseTick(
 }
 
 /**
+ * The peer writes a chunk, `reader` reads it, the peer writes a second chunk
+ * the readable reads ahead into its queue, then `closer` closes the session:
+ * the queued chunk is discarded and the next read fails with
+ * E_SESSION_CLOSED (docs/SPEC.md, "Read-ahead").
+ */
+async function readAheadDiscardedAtSessionEnd(
+	engine: Engine,
+	reader: Side,
+	closer: "reader" | "writer",
+) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const [from, to] =
+			reader === "server" ? [client, session] : [session, client];
+		const writer = (await from.createUnidirectionalStream()).getWriter();
+		await writer.write(new Uint8Array(1000).fill(1));
+		const next = await readWithTimeout(
+			(to.incomingUnidirectionalStreams as ReadableStream<unknown>).getReader(),
+			WAIT_MS,
+			"accept",
+		);
+		if (next.done) throw new Error("no incoming stream");
+		const r = (next.value as ReadableStream<Uint8Array>).getReader();
+		const reads: unknown[] = [
+			(await readWithTimeout(r, WAIT_MS, "first read")).value?.length,
+		];
+		await writer.write(new Uint8Array(1000).fill(2));
+		// No event says the readable has read the second chunk ahead: give the
+		// chunk time to cross the loopback.
+		await sleep(300);
+		const closing = closer === "reader" ? to : from;
+		(closing as { close(info?: unknown): void }).close();
+		await withTimeout(
+			(to as { closed: Promise<unknown> }).closed.catch(() => {}),
+			WAIT_MS,
+			"reader's session closed",
+		);
+		const after = await outcome(() =>
+			readWithTimeout(r, WAIT_MS, "read after end"),
+		);
+		reads.push(
+			"error" in after
+				? after.error.code
+				: (after.ok as { value?: Uint8Array }).value?.length,
+		);
+		return reads;
+	});
+}
+
+/**
  * `count` reads issued at once on a uni stream `reader` accepted, then one
  * single-byte chunk written per read, each only after the previous read
  * settled: every read gets its own chunk, in order. Bun pulls a byte stream
@@ -4551,6 +4602,15 @@ const cases: ParityCase[] = [
 			expected: { write: "E_SESSION_CLOSED", clientRead: "E_SESSION_CLOSED" },
 			run: (engine) => acceptedWriteInCloseTick(engine, role),
 		}),
+	),
+	...(["server", "client"] as const).flatMap((reader) =>
+		(["reader", "writer"] as const).map(
+			(closer): ParityCase => ({
+				name: `a chunk a ${reader} read ahead is discarded when the ${closer} closes the session`,
+				expected: [1000, "E_SESSION_CLOSED"],
+				run: (engine) => readAheadDiscardedAtSessionEnd(engine, reader, closer),
+			}),
+		),
 	),
 	...(["default", "byob"] as const).flatMap((mode) =>
 		[2, 5].map(

@@ -59,7 +59,8 @@ export class BidiStream
 	#sendError: Error | null = null;
 	/** The direct read failure that destroyed the stream, if any. */
 	#readError: Error | null = null;
-	#directRead = false;
+	/** The direct web readable's owner; released at session end. */
+	#direct: NativeReadableOwner | null = null;
 	/** A direct web readable began reading the handle (sink exclusivity). */
 	#directReadStarted = false;
 	#strictStreamErrors = DEFAULT_STRICT_STREAM_ERRORS;
@@ -121,7 +122,7 @@ export class BidiStream
 	#failSend(err: Error): void {
 		if (this.#sendError || this.#destroyed) return;
 		this.#sendError = err;
-		if (!this.#directRead) {
+		if (!this.#direct) {
 			this.destroy(err);
 			return;
 		}
@@ -138,9 +139,8 @@ export class BidiStream
 	[WT_DIRECT_READ_OWNER](
 		mapping: DirectReadMapping,
 	): NativeReadableOwner | null {
-		if (this.#directRead || !this.#nativeHandle || this.#destroyed) return null;
-		this.#directRead = true;
-		return bidiDirectReadOwner(
+		if (this.#direct || !this.#nativeHandle || this.#destroyed) return null;
+		this.#direct = bidiDirectReadOwner(
 			{
 				handle: () =>
 					this.#destroyed || this.#sessionEnded ? null : this.#nativeHandle,
@@ -158,6 +158,7 @@ export class BidiStream
 			},
 			mapping,
 		);
+		return this.#direct;
 	}
 
 	// -- Node stream overrides -----------------------
@@ -166,7 +167,7 @@ export class BidiStream
 		this.#activity.touch();
 		// The web readable owns the receive half; the Node side stays silent
 		// rather than pushing an EOF that would free the handle under it.
-		if (this.#directRead) return;
+		if (this.#direct) return;
 		readNativeIntoNode(this, this.#nativeHandle, {
 			sessionEnded: () => this.#sessionEnded,
 			destroyed: () => this.#destroyed,
@@ -240,7 +241,8 @@ export class BidiStream
 		if (this.#readableEnded && this.#writableFinished) return;
 		this.#sessionEnded = true;
 		this.#nativeTerminationRequested = true;
-		if (!this.#destroyed && !this.#directRead && this.readableLength > 0) {
+		this.#direct?.released?.();
+		if (!this.#destroyed && !this.#direct && this.readableLength > 0) {
 			this.destroy(sessionClosedError());
 		}
 	}

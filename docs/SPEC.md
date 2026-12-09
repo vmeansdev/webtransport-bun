@@ -1362,7 +1362,9 @@ whether or not another read waits. That bounds read-ahead to **one chunk**
   reading; the next read takes it without crossing the addon, and the read
   after that pulls again.
 - It stays charged to `maxQueuedBytesGlobal` / `maxQueuedBytesPerSession` /
-  `maxQueuedBytesPerStream`, and shows in `queuedBytes`: the addon keeps the
+  `maxQueuedBytesPerStream`, and shows in the session's `queuedBytes` (not
+  on a native client, whose `queuedBytes` counts only its datagram budget;
+  see docs/METRICS.md): the addon keeps the
   reservation of a stream's most recent read until the stream's next read
   begins, a `STOP_SENDING` (the readable's `cancel()`), or the stream's
   release (a reset, dispose or the session's end). A chunk a reader takes

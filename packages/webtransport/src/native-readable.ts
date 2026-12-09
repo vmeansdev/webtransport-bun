@@ -51,10 +51,11 @@ export type NativeReadableOwner = {
 	 * E_SINK_READ_ACTIVE). Called before every direct read and when a group
 	 * feeder starts reading. */
 	onRead?: () => void;
-	/** Set by a read group (read-group.ts) when it attaches the stream; the
-	 * owner calls it whenever it releases the handle (dispose, reset, session
-	 * close), so a stream that was attached but never read does not stay in
-	 * the group's pump. */
+	/** Set by the readable built on the owner (a read group when it attaches
+	 * the stream, or the direct pull); the owner calls it whenever it
+	 * releases the handle (dispose, reset, session close), so the readable
+	 * settles at once — dropping a chunk read ahead into its queue — and a
+	 * stream attached but never read does not stay in the group's pump. */
 	released?: () => void;
 	/** Bytes about to be delivered (connection statistics). */
 	onBytes?: (bytes: number) => void;
@@ -103,6 +104,9 @@ export function closeQuietly(controller: ByteController): void {
 
 type PullState = {
 	cancelled: boolean;
+	/** A read reached the end or failed: the owner's own release, which
+	 * `onEnd` / `onError` may cause, must not settle the stream first. */
+	ended: boolean;
 	/** The read in flight, if any: the pull's own, or the one read ahead. */
 	reading: Promise<void> | undefined;
 };
@@ -143,10 +147,12 @@ function readOnce(
 			// Never-reject sentinel: a string result IS an error code (see
 			// unwrapNativeValue) and is never deliverable as payload.
 			if (typeof value === "string") {
+				state.ended = true;
 				controller.error(owner.onError(new Error(value)));
 				return undefined;
 			}
 			if (value === null) {
+				state.ended = true;
 				owner.onEnd();
 				closeByteStream(controller);
 				return undefined;
@@ -166,6 +172,7 @@ function readOnce(
 				if (live === null) settleReleased(owner, controller);
 				return;
 			}
+			state.ended = true;
 			controller.error(owner.onError(err));
 		},
 	);
@@ -226,10 +233,23 @@ export function createNativeByteReadable(
 	// this package's tsconfig omits the DOM lib that defines
 	// `UnderlyingByteSource`; the runtime supports it (see the datagram
 	// readables), so bypass the constructor's overloads here.
-	const state: PullState = { cancelled: false, reading: undefined };
+	const state: PullState = {
+		cancelled: false,
+		ended: false,
+		reading: undefined,
+	};
 	return new ReadableStream<Uint8Array>(
 		{
 			type: "bytes",
+			// Settle when the owner releases the handle, so a chunk read ahead
+			// into the queue is not served after the session ended.
+			start: (controller: ByteController) => {
+				owner.released = () => {
+					if (!state.cancelled && !state.ended) {
+						settleReleased(owner, controller);
+					}
+				};
+			},
 			pull: (controller: ByteController) => pull(owner, controller, state),
 			cancel: (reason: unknown) => {
 				state.cancelled = true;

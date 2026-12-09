@@ -34,7 +34,8 @@ export class RecvStream
 	#nativeHandle: any;
 	#destroyed = false;
 	#sessionEnded = false;
-	#directRead = false;
+	/** The direct web readable's owner; released at session end. */
+	#direct: NativeReadableOwner | null = null;
 	/** A direct web readable began reading the handle (sink exclusivity). */
 	#directReadStarted = false;
 	#strictStreamErrors = DEFAULT_STRICT_STREAM_ERRORS;
@@ -66,9 +67,8 @@ export class RecvStream
 	[WT_DIRECT_READ_OWNER](
 		mapping: DirectReadMapping,
 	): NativeReadableOwner | null {
-		if (this.#directRead || !this.#nativeHandle || this.#destroyed) return null;
-		this.#directRead = true;
-		return {
+		if (this.#direct || !this.#nativeHandle || this.#destroyed) return null;
+		this.#direct = {
 			current: () =>
 				this.#destroyed || this.#sessionEnded ? null : this.#nativeHandle,
 			releasedError: () =>
@@ -96,12 +96,13 @@ export class RecvStream
 				if (error) throw error;
 			},
 		};
+		return this.#direct;
 	}
 
 	override _read(_size: number): void {
 		this.#activity.touch();
 		// The web readable owns the stream; see BidiStream._read.
-		if (this.#directRead) return;
+		if (this.#direct) return;
 		readNativeIntoNode(this, this.#nativeHandle, {
 			sessionEnded: () => this.#sessionEnded,
 			destroyed: () => this.#destroyed,
@@ -112,7 +113,8 @@ export class RecvStream
 	[WT_SESSION_END](): void {
 		if (this.#sessionEnded || this.#destroyed || this.readableEnded) return;
 		this.#sessionEnded = true;
-		if (!this.#directRead && this.readableLength > 0) {
+		this.#direct?.released?.();
+		if (!this.#direct && this.readableLength > 0) {
 			this.destroy(sessionClosedError());
 		}
 	}
