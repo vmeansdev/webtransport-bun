@@ -1460,7 +1460,7 @@ root API under the semver rules below, not experimental.
 
 The package exports exactly **four** entrypoints: the three API surfaces below
 and the experimental `./sink-reader` subpath. They promise different things.
-`packages/webtransport/test/public-surface-contract.test.ts` freezes all four
+`packages/webtransport/test/cross-engine/public-surface-contract.test.ts` freezes all four
 export lists at runtime. It also checks the shared session/server contract of
 the three API surfaces at compile time (`tsc --noEmit`) and against a live
 session from each backend. `scripts/check-api-surface.ts` freezes their

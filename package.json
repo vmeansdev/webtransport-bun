@@ -23,7 +23,7 @@
 		"test": "WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN=1 bun test packages/",
 		"test:packages:cold-loop": "bun scripts/run-cold-loop.ts packages",
 		"test:ci-local": "bash scripts/test_ci_local.sh",
-		"test:parity": "WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN=1 bun test --max-concurrency=1 packages/webtransport/test/parity-*.test.ts",
+		"test:parity": "WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN=1 bun test --max-concurrency=1 packages/webtransport/test/parity/parity-*.test.ts",
 		"typecheck": "tsc -p tsconfig.json",
 		"test:interop": "bun scripts/run-cold-loop.ts interop",
 		"test:interop:once": "cd tools/interop && WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN=1 bun run test:once",

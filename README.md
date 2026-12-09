@@ -325,7 +325,7 @@ await server.close();
 
 - **`/wasm` is a candidate surface, not stable/GA — but its export list is
   frozen.** Those are two different promises. The names exported from `/wasm`
-  are pinned by `packages/webtransport/test/public-surface-contract.test.ts`, so
+  are pinned by `packages/webtransport/test/cross-engine/public-surface-contract.test.ts`, so
   removing or renaming one is a breaking change needing a major bump. What is
   still `candidate` is the *stability label*: `docs/release-status.json` marks
   both `native` and `wasm` as `candidate`, and `/wasm` becomes `stable` only

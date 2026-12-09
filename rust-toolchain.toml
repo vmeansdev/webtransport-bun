@@ -1,5 +1,5 @@
 # Keep in sync with "rust" in .github/release-toolchain.json (checked by
-# packages/webtransport/test/internal-actions-policy.test.ts). The wasm32
+# packages/webtransport/test/repo-gates/internal-actions-policy.test.ts). The wasm32
 # target is not listed: crates/wasm/build-wasm.sh adds it on demand, and
 # listing it would download it in every native CI job.
 [toolchain]

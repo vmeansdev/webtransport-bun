@@ -61,7 +61,7 @@ Canonical release truth: `docs/release-status.json`. The suites below are the ev
 - Observability invariants asserted in automated tests
 
 ### CI evidence (CI-EVIDENCE-A)
-- **Parity**: `bun scripts/parity-evidence.ts --backend native --backend wasm` runs every parity suite against both backends in the release pipeline and produces `parity-evidence.json` (per-backend, per-suite, per-test results parsed from the JUnit report, with the report's sha256) attached to release. `bun run test:parity` runs the suites locally on native; `WEBTRANSPORT_PARITY_BACKEND=wasm WEBTRANSPORT_REQUIRE_WASM=1 bun run test:parity` runs them on wasm (needs `bun run build:wasm` first; without `WEBTRANSPORT_REQUIRE_WASM=1` a missing wasm package skips instead of failing). The full suite (`bun run test`) runs the parity suites on native only, so `packages/webtransport/test/internal-parity-evidence.test.ts` also runs the release job's wasm leg through the same `runBackend` and verdict whenever the wasm package is built (and fails, rather than skips, under `WEBTRANSPORT_REQUIRE_WASM=1` when it is not).
+- **Parity**: `bun scripts/parity-evidence.ts --backend native --backend wasm` runs every parity suite against both backends in the release pipeline and produces `parity-evidence.json` (per-backend, per-suite, per-test results parsed from the JUnit report, with the report's sha256) attached to release. `bun run test:parity` runs the suites locally on native; `WEBTRANSPORT_PARITY_BACKEND=wasm WEBTRANSPORT_REQUIRE_WASM=1 bun run test:parity` runs them on wasm (needs `bun run build:wasm` first; without `WEBTRANSPORT_REQUIRE_WASM=1` a missing wasm package skips instead of failing). The full suite (`bun run test`) runs the parity suites on native only, so `packages/webtransport/test/repo-gates/internal-parity-evidence.test.ts` also runs the release job's wasm leg through the same `runBackend` and verdict whenever the wasm package is built (and fails, rather than skips, under `WEBTRANSPORT_REQUIRE_WASM=1` when it is not).
 - **Interop**: `INTEROP_EVIDENCE=1 bun run playwright test` in release pipeline; produces `interop-evidence.json` attached to release.
 - **Release gate**: Release job fails if parity-evidence or interop-evidence is missing.
 - **Auditability**: Evidence files are linkable from GitHub release Assets per release.
@@ -90,7 +90,7 @@ bun run build:native
 bun test packages/webtransport/test/datagram-batch-delivery.test.ts
 bun test packages/webtransport/test/datagram-batch-lifecycle.test.ts
 bun test packages/webtransport/test/internal-error-propagation.test.ts
-bun test packages/webtransport/test/internal-actions-policy.test.ts packages/webtransport/test/internal-actions-policy-release.test.ts packages/webtransport/test/internal-actions-policy-workflows.test.ts
+bun test packages/webtransport/test/repo-gates/internal-actions-policy.test.ts packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts packages/webtransport/test/repo-gates/internal-actions-policy-workflows.test.ts
 bun test tools/load/soak-addon.test.ts
 bun test tools/bench/datagram-delivery-floor.test.ts
 bun test tools/load/distributed-scale.test.ts
@@ -116,7 +116,7 @@ on both lanes). The `Vec<PayloadBuffer>` delivery-plan branches are locked by
 bun run build:native
 bun run build:wasm
 bun run build:wasm:dist
-WEBTRANSPORT_REQUIRE_WASM=1 WEBTRANSPORT_REQUIRE_WASM_DIST=1 bun test packages/webtransport/test/public-surface-contract.test.ts packages/webtransport/test/parity-datagrams.test.ts
+WEBTRANSPORT_REQUIRE_WASM=1 WEBTRANSPORT_REQUIRE_WASM_DIST=1 bun test packages/webtransport/test/cross-engine/public-surface-contract.test.ts packages/webtransport/test/parity/parity-datagrams.test.ts
 H7_PLAYWRIGHT_REPORT=.release-evidence/h7/playwright-batch4.json
 rm -f tools/interop/interop-evidence.json
 (cd tools/interop && env -u WEBTRANSPORT_PAYLOAD_DELIVERY -u WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS WEBTRANSPORT_DATAGRAM_BATCH=4 INTEROP_EVIDENCE=1 bunx playwright test tests/h7-datagram-batch.pw.ts)

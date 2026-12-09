@@ -7,7 +7,7 @@
 // SEMVER (coupled 1.0). Two separate things, which earlier wording conflated:
 //
 //   Export list — FROZEN. Every name below is pinned by
-//   `packages/webtransport/test/public-surface-contract.test.ts`; removing or
+//   `packages/webtransport/test/cross-engine/public-surface-contract.test.ts`; removing or
 //   renaming one is a breaking change needing a major bump, exactly as on the
 //   root entrypoint. Additive names still need the frozen list updated.
 //

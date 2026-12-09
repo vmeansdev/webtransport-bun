@@ -1,7 +1,7 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
-export const PARITY_TEST_DIR = "packages/webtransport/test";
+export const PARITY_TEST_DIR = "packages/webtransport/test/parity";
 /** Nine suites exist today; fewer means suites were lost, not that parity
  * shrank. Raise it when a suite is added. */
 export const MIN_PARITY_SUITES = 9;

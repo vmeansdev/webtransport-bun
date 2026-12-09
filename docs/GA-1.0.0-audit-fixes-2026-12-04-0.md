@@ -75,7 +75,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Not changed:** the client forwarder's select-on-notify, which is correct for the client.
 
 ### A4. Release pipeline and package README (P0-D)
-- **Files:** `.github/workflows/publish.yml` (only if the diagnosis needs it), `packages/webtransport/README.md`, `scripts/check-doc-truth.ts`, `packages/webtransport/test/internal-doc-truth.test.ts` (existing; its fixture at :307-309 and expectations at :813-823 assert the phrases being removed), `docs/CI.md`.
+- **Files:** `.github/workflows/publish.yml` (only if the diagnosis needs it), `packages/webtransport/README.md`, `scripts/check-doc-truth.ts`, `packages/webtransport/test/repo-gates/internal-doc-truth.test.ts` (existing; its fixture at :307-309 and expectations at :813-823 assert the phrases being removed), `docs/CI.md`.
 - **Fixes:**
   1. Make the package README state-neutral: remove "not GA / install `@canary` / no rc on npm" and link to the status page. Stop requiring those phrases for the package README in `check-doc-truth.ts` and update the existing test to match.
   2. Diagnose the rc.5 `ENEEDAUTH`. `publish.yml` already installs npm 11.18.0 and requests `id-token: write`, so the likely cause is an unconfigured npm trusted publisher, which is maintainer-side. This phase may therefore end with no `publish.yml` change and a written diagnosis.
@@ -262,7 +262,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Done when:** `bun scripts/check-bounded-waits.ts` exits 0 and the check is required.
 
 ### R2. Alerts match the documented thresholds and labels (P1 R3, R4)
-- **Files:** `ops/prometheus-alerts.yml`, `ops/README.md`, `docs/OPERATIONS.md`, `docs/METRICS.md`, `packages/webtransport/test/internal-doc-truth.test.ts` (extend the existing "operational alert examples" test at :1010 to compare alert names and thresholds between the file and the doc).
+- **Files:** `ops/prometheus-alerts.yml`, `ops/README.md`, `docs/OPERATIONS.md`, `docs/METRICS.md`, `packages/webtransport/test/repo-gates/internal-doc-truth.test.ts` (extend the existing "operational alert examples" test at :1010 to compare alert names and thresholds between the file and the doc).
 - **Fix:** one alert table — same names, thresholds and severities in the file and the doc; queue alert at 40% with the corrected explanation (each direction caps at 50%, so one exhausted direction reads 50%); every example uses the `server_id` label. The matching JSDoc fix is done in N9.
 
 ### R3a. Linux glibc floor (P1 R2)
@@ -286,7 +286,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Verified by:** `gh api` read of the live ruleset after the maintainer applies it, and one scheduled run on `main`.
 
 ### R4b. Tarball checks cover every export (P2)
-- **Files:** `scripts/test-package-artifact.ts`, `tools/package-smoke/node.mjs`, `packages/webtransport/test/internal-package-artifact.test.ts`.
+- **Files:** `scripts/test-package-artifact.ts`, `tools/package-smoke/node.mjs`, `packages/webtransport/test/repo-gates/internal-package-artifact.test.ts`.
 - **Fix:** the tarball check and the smoke cover the `portable` and `sink-reader` subpaths.
 
 ### R4c. Addon loader (P2) — last in the Core TS chain
