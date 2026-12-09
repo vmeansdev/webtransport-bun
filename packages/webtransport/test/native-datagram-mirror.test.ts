@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import {
 	DATAGRAM_MIRROR_MAX,
 	MIRROR_FAILURE_CODES,
-} from "../src/datagram-mirror.js";
+} from "../src/native/datagrams/datagram-mirror.js";
 import type {
 	ClientSession,
 	LimitsOptions,

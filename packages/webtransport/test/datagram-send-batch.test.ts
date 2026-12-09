@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import {
 	DATAGRAM_BATCH_MAX,
 	sendDatagramBatchChunked,
-} from "../src/datagram-batch.js";
+} from "../src/native/datagrams/datagram-batch.js";
 import type { ClientSession, ServerSession } from "../src/index.js";
 import {
 	createServer,

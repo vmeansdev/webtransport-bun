@@ -7,7 +7,7 @@ import {
 	resolveNativeTarget,
 	SUPPORTED_NATIVE_TARGETS,
 	unsupportedPlatformMessage,
-} from "../src/native-loader.js";
+} from "../src/native/native-loader.js";
 
 // Built with `resolve` so the fixtures are in the platform's own path form:
 // the loader resolves its candidates the same way, and on Windows that means a

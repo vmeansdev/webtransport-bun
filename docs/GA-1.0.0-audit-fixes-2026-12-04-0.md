@@ -105,7 +105,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **After:** N2a (imports M3), G2 (same file), R1b.
 
 ### N3a. A failed write terminates the stream, TypeScript (P1 N3)
-- **Files:** `packages/webtransport/src/streams.ts`, `index.ts`, one new test file, `docs/SPEC.md`.
+- **Files:** `packages/webtransport/src/native/streams/streams.ts`, `index.ts`, one new test file, `docs/SPEC.md`.
 - **Fix:** on write or finish failure the send half is reset natively, queued writes fail, and the Duplex is destroyed; the web adapter resets when `write`/`close` rejects, and `abort()` on an errored writer still sends a reset.
 - **Tests:** after `E_STOP_SENDING` and after `E_BACKPRESSURE_TIMEOUT`, the next write callback fires with an error, `'close'` is emitted, the peer observes a reset within a bounded wait, `streamsActive` returns to 0.
 
@@ -290,7 +290,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Fix:** the tarball check and the smoke cover the `portable` and `sink-reader` subpaths.
 
 ### R4c. Addon loader (P2) — last in the Core TS chain
-- **Files:** `packages/webtransport/src/index.ts`, `packages/webtransport/src/native-loader.ts` (new: the candidate-path and platform logic extracted from the top-level code at index.ts:1558-1570 so it can be tested), one new test file, `docs/COMPATIBILITY.md`.
+- **Files:** `packages/webtransport/src/index.ts`, `packages/webtransport/src/native/native-loader.ts` (new: the candidate-path and platform logic extracted from the top-level code at index.ts:1558-1570 so it can be tested), one new test file, `docs/COMPATIBILITY.md`.
 - **Fix:** try the packaged prebuild first; use the repository path only inside the workspace; throw a stable unsupported-platform error where no prebuild exists.
 - **Tests:** path order for a packaged layout and a workspace layout; the error for linux-arm64 and win32-arm64.
 

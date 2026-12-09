@@ -1,4 +1,4 @@
-import type { GroupFeedableHandle } from "../read-group.js";
+import type { GroupFeedableHandle } from "./recv/read-group.js";
 
 /** @internal */
 export type NativeBidiStreamHandle = {

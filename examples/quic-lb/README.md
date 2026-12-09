@@ -104,7 +104,7 @@ core's share and will look like the fallback rate is a fraction of what it is.
 
 This is the same layout the two pinned implementations carry in full, both
 against **draft-ietf-quic-load-balancers-21**:
-`crates/native/src/quic_lb.rs` and `packages/webtransport/src/quic-lb.ts`.
+`crates/native/src/quic_lb.rs` and `packages/webtransport/src/native/options/quic-lb.ts`.
 
 ## Fallback policy: pass, never drop
 

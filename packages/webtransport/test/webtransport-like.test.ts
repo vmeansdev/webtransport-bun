@@ -7,7 +7,7 @@ import {
 import type { WasmModule } from "../src/wasm/endpoint/endpoint.js";
 import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
 import type { WebTransportLike } from "../src/shared.js";
-import type { nativeToWebTransportLike } from "../src/webtransport-like-native.js";
+import type { nativeToWebTransportLike } from "../src/native/facade/webtransport-like-native.js";
 import type { wasmToWebTransportLike } from "../src/wasm/facade/webtransport-like-wasm.js";
 import { nextWithTimeout, readWithTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";

@@ -20,7 +20,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { DATAGRAM_MIRROR_MAX } from "../src/datagram-mirror.js";
+import { DATAGRAM_MIRROR_MAX } from "../src/native/datagrams/datagram-mirror.js";
 import type {
 	ClientSession,
 	LimitsOptions,

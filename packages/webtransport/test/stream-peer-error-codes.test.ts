@@ -10,7 +10,7 @@ import {
 	WT_RESET,
 	WT_STOP_SENDING,
 } from "../src/index.js";
-import { RecvStream } from "../src/streams.js";
+import { RecvStream } from "../src/native/streams/streams.js";
 import { type GeneratedCert, generateCertForNames } from "./helpers/certs.js";
 import { readWithTimeout } from "./helpers/harness.js";
 import { openWTWithRetry } from "./helpers/network.js";

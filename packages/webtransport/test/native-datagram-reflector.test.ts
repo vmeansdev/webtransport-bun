@@ -19,7 +19,7 @@ import { __TESTING__, createServer } from "../src/index.js";
 import {
 	INTERNAL_METRIC_KEYS,
 	type ServerInternals,
-} from "../src/server-internals.js";
+} from "../src/native/server/server-internals.js";
 import { nextWithTimeout } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
 

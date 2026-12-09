@@ -14,7 +14,7 @@ import { createServer } from "../src/portable.js";
 import {
 	type SessionWebStreams,
 	sessionWebStreams,
-} from "../src/server-internals.js";
+} from "../src/native/server/server-internals.js";
 import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import {

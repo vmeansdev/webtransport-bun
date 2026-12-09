@@ -24,7 +24,7 @@ use napi_derive::napi;
 /// budget — ~20% of G2's p99 ≤ 5 ms ingest bound, which is where a stalled
 /// emitter would surface, and in the wrong place — allows 11,111 targets.
 ///
-/// `packages/webtransport/src/datagram-mirror.ts` holds the only other copy and
+/// `packages/webtransport/src/native/datagrams/datagram-mirror.ts` holds the only other copy and
 /// `packages/webtransport/test/native-datagram-mirror.test.ts` asserts the two
 /// agree and that no third has appeared.
 pub(crate) const DATAGRAM_MIRROR_MAX: u32 = 10_000;

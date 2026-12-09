@@ -14,7 +14,7 @@ import {
 import {
 	SERVER_CLOSING_CLOSE_CODE,
 	SERVER_CLOSING_CLOSE_REASON,
-} from "../src/server-close.js";
+} from "../src/native/server/server-close.js";
 import { nextWithTimeout } from "./helpers/harness.js";
 import {
 	createParityHarness,

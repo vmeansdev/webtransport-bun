@@ -7,7 +7,7 @@ import {
 	type WebTransportBidirectionalStream,
 	type WebTransportServer,
 } from "../src/index.js";
-import { sessionWebStreams } from "../src/server-internals.js";
+import { sessionWebStreams } from "../src/native/server/server-internals.js";
 import { type GeneratedCert, generateCertForNames } from "./helpers/certs.js";
 import { readWithTimeout, sleep, withTimeout } from "./helpers/harness.js";
 

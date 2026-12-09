@@ -1,10 +1,10 @@
-import type { NativeDatagramBatchResult } from "../datagram-batch.js";
+import type { NativeDatagramBatchResult } from "./datagrams/datagram-batch.js";
 import type {
 	NativeDatagramMirrorAdmission,
 	NativeDatagramMirrorResult,
 	NativeMirrorReport,
-} from "../datagram-mirror.js";
-import type { InternalMetricsSnapshot } from "../server-internals.js";
+} from "./datagrams/datagram-mirror.js";
+import type { InternalMetricsSnapshot } from "./server/server-internals.js";
 import type {
 	NativeBidiStreamHandle,
 	NativeRecvStreamHandle,
@@ -13,8 +13,8 @@ import type {
 import type {
 	QuicConnectionStats,
 	SessionMetricsSnapshot,
-} from "./types-metrics.js";
-import type { ServerTlsSnapshot } from "./types-tls.js";
+} from "./types/types-metrics.js";
+import type { ServerTlsSnapshot } from "./types/types-tls.js";
 
 /** @internal */
 export type RequireLike = (id: string) => unknown;

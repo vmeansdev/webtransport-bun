@@ -13,7 +13,7 @@ import {
 	E_SERVER_CLOSING,
 	type ServerSession,
 } from "../src/index.js";
-import { SERVER_CLOSING_CLOSE_CODE } from "../src/server-close.js";
+import { SERVER_CLOSING_CLOSE_CODE } from "../src/native/server/server-close.js";
 import { nextPort } from "./helpers/network.js";
 
 const BASE_PORT = 27_600;

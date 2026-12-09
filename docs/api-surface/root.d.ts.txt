@@ -1,37 +1,37 @@
 // index.d.ts
-import type { ClientSession } from "./native/types-session.js";
-import { WebTransport } from "./native/webtransport-facade.js";
-export type { DatagramMirrorAdmission, DatagramMirrorFailure, DatagramMirrorResult, MirrorReport, } from "./datagram-mirror.js";
+import type { ClientSession } from "./native/types/types-session.js";
+import { WebTransport } from "./native/facade/webtransport-facade.js";
+export type { DatagramMirrorAdmission, DatagramMirrorFailure, DatagramMirrorResult, MirrorReport, } from "./native/datagrams/datagram-mirror.js";
 export type { WebTransportErrorOptions, WebTransportErrorSource, } from "./errors.js";
 export { E_BACKPRESSURE_TIMEOUT, E_HANDSHAKE_TIMEOUT, E_INTERNAL, E_INVALID_ARGUMENT, E_LIMIT_EXCEEDED, E_QUEUE_FULL, E_RATE_LIMITED, E_SERVER_CLOSING, E_SESSION_CLOSED, E_SESSION_IDLE_TIMEOUT, E_STOP_SENDING, E_STREAM_RESET, E_TLS, E_UNSUPPORTED_ARGUMENT, WebTransportError, } from "./errors.js";
 export { clientPoolMetricsSnapshot, openReadSink, releaseNativeMemory, } from "./native/addon.js";
-export { connect } from "./native/client-connect.js";
-export { exportTicketVault, importTicketVault, } from "./native/client-tickets.js";
-export { metricsToPrometheus } from "./native/prometheus.js";
-export { createServer } from "./native/server.js";
-export type { ClientOptions, WebTransportClientOptions, WebTransportWrapOptions, } from "./native/types-client-options.js";
-export type { EgressPacerOptions, LimitsOptions, LogEvent, } from "./native/types-limits.js";
-export { DEFAULT_LIMITS, DEFAULT_RATE_LIMITS } from "./native/types-limits.js";
-export type { HistogramSnapshot, MetricsSnapshot, SessionMetricsSnapshot, WebTransportConnectionStats, } from "./native/types-metrics.js";
-export { METRICS_PREFIX } from "./native/types-metrics.js";
-export type { WebTransportServer } from "./native/types-server.js";
-export type { ServerOptions } from "./native/types-server-options.js";
-export type { ClientSession, ServerSession, WebTransportBidirectionalStream, WebTransportReceiveStream, } from "./native/types-session.js";
-export type { ServerTlsOptions, ServerTlsSnapshot, ServerTlsSniEntry, ServerTlsUpdate, TlsOptions, UnknownSniPolicy, } from "./native/types-tls.js";
-export type { WebTransportDatagramDuplexStream } from "./native/w3c-datagrams.js";
-export { WebTransportSendGroup } from "./native/w3c-datagrams.js";
-export { WebTransport } from "./native/webtransport-facade.js";
-export type { QuicLbOptions } from "./quic-lb.js";
-export { decodeQuicLbConfigRotation, decodeQuicLbServerId, quicLbCidLength, } from "./quic-lb.js";
+export { connect } from "./native/client/client-connect.js";
+export { exportTicketVault, importTicketVault, } from "./native/client/client-tickets.js";
+export { metricsToPrometheus } from "./native/server/prometheus.js";
+export { createServer } from "./native/server/server.js";
+export type { ClientOptions, WebTransportClientOptions, WebTransportWrapOptions, } from "./native/types/types-client-options.js";
+export type { EgressPacerOptions, LimitsOptions, LogEvent, } from "./native/types/types-limits.js";
+export { DEFAULT_LIMITS, DEFAULT_RATE_LIMITS, } from "./native/types/types-limits.js";
+export type { HistogramSnapshot, MetricsSnapshot, SessionMetricsSnapshot, WebTransportConnectionStats, } from "./native/types/types-metrics.js";
+export { METRICS_PREFIX } from "./native/types/types-metrics.js";
+export type { WebTransportServer } from "./native/types/types-server.js";
+export type { ServerOptions } from "./native/types/types-server-options.js";
+export type { ClientSession, ServerSession, WebTransportBidirectionalStream, WebTransportReceiveStream, } from "./native/types/types-session.js";
+export type { ServerTlsOptions, ServerTlsSnapshot, ServerTlsSniEntry, ServerTlsUpdate, TlsOptions, UnknownSniPolicy, } from "./native/types/types-tls.js";
+export type { WebTransportDatagramDuplexStream } from "./native/facade/w3c-datagrams.js";
+export { WebTransportSendGroup } from "./native/facade/w3c-datagrams.js";
+export { WebTransport } from "./native/facade/webtransport-facade.js";
+export type { QuicLbOptions } from "./native/options/quic-lb.js";
+export { decodeQuicLbConfigRotation, decodeQuicLbServerId, quicLbCidLength, } from "./native/options/quic-lb.js";
 export type { WebTransportLike, WtBidiStream, WtCloseInfo } from "./shared.js";
 export type { StreamSinkHandle, StreamSinkOptions, StreamSinkStats, } from "./sink.js";
 export type { SinkTaskStateName, StreamSinkDescriptor, StreamSinkFraming, } from "./sink-layout.js";
 export type { SinkRecord, SinkRecordType } from "./sink-reader.js";
 export { SinkReader } from "./sink-reader.js";
-export type { Resettable, StopSendable } from "./streams.js";
-export { WT_RESET, WT_STOP_SENDING } from "./streams.js";
+export type { Resettable, StopSendable } from "./native/streams/streams.js";
+export { WT_RESET, WT_STOP_SENDING } from "./native/streams/streams.js";
 export type { CloseInfo, ErrorCode, ExperimentalSinkErrorCode, RateLimitOptions, WebTransportCloseInfo, WebTransportCongestionControl, } from "./types.js";
-export { nativeToWebTransportLike } from "./webtransport-like-native.js";
+export { nativeToWebTransportLike } from "./native/facade/webtransport-like-native.js";
 export declare function toWebTransport(session: ClientSession): WebTransport;
 
 // byte-stream.d.ts
@@ -45,10 +45,6 @@ export type ByteController = {
     } | null;
 };
 export declare function closeByteStream(controller: ByteController): void;
-
-// datagram-mirror.d.ts
-export { DATAGRAM_MIRROR_MAX, type DatagramMirrorFailure, type DatagramMirrorResult, decodeMirrorResult, MIRROR_FAILURE_CODES, type NativeDatagramMirrorResult, sendDatagramMirrorChecked, } from "./native/datagram-mirror-core.js";
-export { type DatagramMirrorAdmission, decodeMirrorAdmission, decodeMirrorReports, MIRROR_REPORTS_RING_CAP, type MirrorReport, type NativeDatagramMirrorAdmission, type NativeMirrorReport, normalizeMirrorReportsMax, sendDatagramMirrorPacedChecked, } from "./native/datagram-mirror-paced.js";
 
 // errors.d.ts
 import type { ErrorCode } from "./types.js";
@@ -159,29 +155,9 @@ export type SessionMetricsSnapshot = {
     streamsIdle?: number;
 };
 
-// native-readable.d.ts
-import { type ByteController, closeByteStream } from "./byte-stream.js";
-import { type BatchableRecvHandle } from "./stream-chunk-batch.js";
-export type NativeReadableOwner = {
-    current(): BatchableRecvHandle | null;
-    releasedError?(): unknown;
-    onRead?: () => void;
-    released?: () => void;
-    onBytes?: (bytes: number) => void;
-    onPullStart?: () => void;
-    onPullEnd?: () => void;
-    onEnd(): void;
-    onError(err: unknown): unknown;
-    onCancel(reason: unknown): void;
-};
-export declare function settleReleased(owner: NativeReadableOwner, controller: ByteController): void;
-export declare function closeQuietly(controller: ByteController): void;
-export declare function createNativeByteReadable(owner: NativeReadableOwner): ReadableStream<Uint8Array>;
-export { type ByteController, closeByteStream };
-
 // native/addon.d.ts
 import type { StreamSinkHandle as StreamSinkHandleType, StreamSinkOptions as StreamSinkOptionsType } from "../sink.js";
-import type { BidiStream, RecvStream } from "../streams.js";
+import type { BidiStream, RecvStream } from "./streams/streams.js";
 /** @experimental */
 export declare function openReadSink(stream: BidiStream | RecvStream | {
     openReadSink(opts?: StreamSinkOptionsType): StreamSinkHandleType;
@@ -194,21 +170,21 @@ export declare function clientPoolMetricsSnapshot(): {
 };
 export declare function releaseNativeMemory(): boolean;
 
-// native/client-connect.d.ts
-import type { WebTransportCongestionControl } from "../types.js";
-import type { ClientOptions } from "./types-client-options.js";
-import type { ClientSession } from "./types-session.js";
+// native/client/client-connect.d.ts
+import type { WebTransportCongestionControl } from "../../types.js";
+import type { ClientOptions } from "../types/types-client-options.js";
+import type { ClientSession } from "../types/types-session.js";
 export declare function connect(url: string, opts?: ClientOptions): Promise<ClientSession>;
 export declare const sessionCongestionControl: WeakMap<ClientSession, WebTransportCongestionControl>;
 
-// native/client-tickets.d.ts
-import type { ClientOptions } from "./types-client-options.js";
+// native/client/client-tickets.d.ts
+import type { ClientOptions } from "../types/types-client-options.js";
 export declare function exportTicketVault(opts?: ClientOptions, serverName?: string): string | null;
 export declare function importTicketVault(token: string, opts?: ClientOptions): boolean;
 
-// native/datagram-mirror-core.d.ts
-import { WebTransportError } from "../errors.js";
-import type { ErrorCode } from "../types.js";
+// native/datagrams/datagram-mirror-core.d.ts
+import { WebTransportError } from "../../errors.js";
+import type { ErrorCode } from "../../types.js";
 export declare const DATAGRAM_MIRROR_MAX = 10000;
 export type NativeDatagramMirrorResult = {
     sent: number;
@@ -229,8 +205,8 @@ export declare function decodeMirrorResult(targets: readonly string[], native: N
 export declare function mirrorError(code: number, target: string, what: string): WebTransportError;
 export declare function sendDatagramMirrorChecked(send: (targets: string[], payload: Uint8Array) => NativeDatagramMirrorResult, targets: readonly string[], payload: Uint8Array): DatagramMirrorResult;
 
-// native/datagram-mirror-paced.d.ts
-import type { WebTransportError } from "../errors.js";
+// native/datagrams/datagram-mirror-paced.d.ts
+import type { WebTransportError } from "../../errors.js";
 import { type DatagramMirrorFailure } from "./datagram-mirror-core.js";
 export type NativeDatagramMirrorAdmission = {
     paced: boolean;
@@ -258,19 +234,152 @@ export declare function normalizeMirrorReportsMax(max: unknown): number | undefi
 export declare function decodeMirrorReports(native: readonly NativeMirrorReport[]): readonly MirrorReport[];
 export declare function sendDatagramMirrorPacedChecked(send: (targets: string[], payload: Uint8Array) => NativeDatagramMirrorAdmission, targets: readonly string[], payload: Uint8Array): DatagramMirrorAdmission;
 
-// native/prometheus.d.ts
-import { type MetricsSnapshot } from "./types-metrics.js";
+// native/datagrams/datagram-mirror.d.ts
+export { DATAGRAM_MIRROR_MAX, type DatagramMirrorFailure, type DatagramMirrorResult, decodeMirrorResult, MIRROR_FAILURE_CODES, type NativeDatagramMirrorResult, sendDatagramMirrorChecked, } from "./datagram-mirror-core.js";
+export { type DatagramMirrorAdmission, decodeMirrorAdmission, decodeMirrorReports, MIRROR_REPORTS_RING_CAP, type MirrorReport, type NativeDatagramMirrorAdmission, type NativeMirrorReport, normalizeMirrorReportsMax, sendDatagramMirrorPacedChecked, } from "./datagram-mirror-paced.js";
+
+// native/facade/w3c-datagrams.d.ts
+export type WebTransportDatagramDuplexStream = {
+    readonly readable: ReadableStream<Uint8Array>;
+    readonly writable: WritableStream<Uint8Array>;
+    createWritable(options?: {
+        sendGroup?: WebTransportSendGroup | null;
+        sendOrder?: number;
+    }): WritableStream<Uint8Array>;
+    readonly maxDatagramSize: number;
+};
+export declare class WebTransportSendGroup {
+    #private;
+    private constructor();
+    getStats(): Promise<{
+        bytesSent?: number;
+        bytesAcknowledged?: number;
+    }>;
+}
+
+// native/facade/webtransport-facade-helpers.d.ts
+import { WebTransportSendGroup } from "./w3c-datagrams.js";
+export type FacadeStreamCreateOptions = {
+    sendOrder?: number;
+    sendGroup?: WebTransportSendGroup | null;
+    waitUntilAvailable?: boolean;
+};
+
+// native/facade/webtransport-facade.d.ts
+import type { WebTransportCloseInfo, WebTransportCongestionControl } from "../../types.js";
+import type { WebTransportClientOptions, WebTransportWrapOptions } from "../types/types-client-options.js";
+import type { WebTransportConnectionStats } from "../types/types-metrics.js";
+import type { ClientSession } from "../types/types-session.js";
+import { type WebTransportDatagramDuplexStream, WebTransportSendGroup } from "./w3c-datagrams.js";
+import { type FacadeStreamCreateOptions } from "./webtransport-facade-helpers.js";
+export declare class WebTransport {
+    #private;
+    static readonly supportsReliableOnly = false;
+    constructor(session: ClientSession, options?: WebTransportWrapOptions);
+    constructor(url: string, options?: WebTransportClientOptions);
+    get ready(): Promise<void>;
+    get closed(): Promise<WebTransportCloseInfo>;
+    get draining(): Promise<void>;
+    get congestionControl(): WebTransportCongestionControl;
+    createSendGroup(): WebTransportSendGroup;
+    get datagrams(): WebTransportDatagramDuplexStream;
+    get incomingBidirectionalStreams(): ReadableStream<{
+        readable: ReadableStream<Uint8Array>;
+        writable: WritableStream<Uint8Array>;
+    }>;
+    get incomingUnidirectionalStreams(): ReadableStream<ReadableStream<Uint8Array>>;
+    createBidirectionalStream(options?: FacadeStreamCreateOptions): Promise<{
+        readable: ReadableStream<Uint8Array>;
+        writable: WritableStream<Uint8Array>;
+    }>;
+    createUnidirectionalStream(options?: FacadeStreamCreateOptions): Promise<WritableStream<Uint8Array>>;
+    getStats(): Promise<WebTransportConnectionStats>;
+    close(info?: WebTransportCloseInfo): void;
+}
+
+// native/facade/webtransport-like-native.d.ts
+import type { WebTransport } from "../../index.js";
+import type { WebTransportLike } from "../../shared.js";
+export declare function nativeToWebTransportLike(wt: WebTransport): WebTransportLike;
+
+// native/options/quic-lb.d.ts
+/** @experimental */
+export type QuicLbOptions = {
+    serverId: Uint8Array | readonly number[];
+    nonceLen: number;
+    configRotation?: number;
+};
+/** @experimental */
+export declare function decodeQuicLbServerId(cid: Uint8Array, serverIdLen: number): Uint8Array | null;
+/** @experimental */
+export declare function decodeQuicLbConfigRotation(cid: Uint8Array): number | null;
+/** @experimental */
+export declare function quicLbCidLength(serverIdLen: number, nonceLen: number): number;
+export declare function quicLbOptionsError(value: unknown): string | null;
+export declare function quicLbOptionsToJson(opts: QuicLbOptions): {
+    serverId: number[];
+    nonceLen: number;
+    configRotation: number;
+};
+
+// native/recv/native-readable.d.ts
+import { type ByteController, closeByteStream } from "../../byte-stream.js";
+import { type BatchableRecvHandle } from "./stream-chunk-batch.js";
+export type NativeReadableOwner = {
+    current(): BatchableRecvHandle | null;
+    releasedError?(): unknown;
+    onRead?: () => void;
+    released?: () => void;
+    onBytes?: (bytes: number) => void;
+    onPullStart?: () => void;
+    onPullEnd?: () => void;
+    onEnd(): void;
+    onError(err: unknown): unknown;
+    onCancel(reason: unknown): void;
+};
+export declare function settleReleased(owner: NativeReadableOwner, controller: ByteController): void;
+export declare function closeQuietly(controller: ByteController): void;
+export declare function createNativeByteReadable(owner: NativeReadableOwner): ReadableStream<Uint8Array>;
+export { type ByteController, closeByteStream };
+
+// native/recv/stream-chunk-batch.d.ts
+export declare function parseStreamBatchBytes(raw: string | undefined): number;
+export type StreamBatchDiagnostics = {
+    dataCrossings: number;
+    terminalCrossings: number;
+    batchedCrossings: number;
+    bytes: number;
+    meanBytesPerCrossing: number;
+    maxBatchBytes: number;
+    elapsedMs: number;
+    crossingsPerSecond: number;
+};
+export declare function streamBatchDiagnosticsSnapshot(): StreamBatchDiagnostics;
+export declare function resetStreamBatchDiagnostics(): void;
+export type BatchableRecvHandle = {
+    read(): Promise<Uint8Array | string | null>;
+    readBatch?: (maxBytes: number) => Promise<Uint8Array | string | null>;
+};
+export declare function readStreamChunk(handle: BatchableRecvHandle): Promise<Uint8Array | string | null>;
+export declare function streamBatchConfig(): Readonly<{
+    batchBytes: number;
+    diagnosticsEnabled: boolean;
+    maxBatchBytes: number;
+}>;
+
+// native/server/prometheus.d.ts
+import { type MetricsSnapshot } from "../types/types-metrics.js";
 export declare function metricsToPrometheus(m: MetricsSnapshot, labels?: Record<string, string>): string;
 
-// native/server.d.ts
-import type { WebTransportServer } from "./types-server.js";
-import type { ServerOptions } from "./types-server-options.js";
+// native/server/server.d.ts
+import type { WebTransportServer } from "../types/types-server.js";
+import type { ServerOptions } from "../types/types-server-options.js";
 export declare function createServer(opts: ServerOptions): WebTransportServer;
 
-// native/stream-bidi.d.ts
+// native/streams/stream-bidi.d.ts
 import { Duplex, type DuplexOptions } from "node:stream";
-import type { NativeReadableOwner } from "../native-readable.js";
-import type { StreamSinkHandle, StreamSinkOptions } from "../sink.js";
+import type { NativeReadableOwner } from "../recv/native-readable.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../../sink.js";
 import { type DirectReadMapping, type Resettable, type SendAbortable, type SessionEndable, type StopSendable, type StreamHandleId, type WriteErrorSource, WT_ABORT_SEND, WT_DIRECT_READ_OWNER, WT_RESET, WT_SESSION_END, WT_STOP_SENDING, WT_WRITE_ERROR } from "./stream-common.js";
 export interface BidiStreamOptions extends DuplexOptions {
     handleId: StreamHandleId;
@@ -294,10 +403,10 @@ export declare class BidiStream extends Duplex implements Resettable, StopSendab
     openReadSink(opts?: StreamSinkOptions): StreamSinkHandle;
 }
 
-// native/stream-common.d.ts
+// native/streams/stream-common.d.ts
 import type { Duplex, Readable, Writable } from "node:stream";
-import { WebTransportError } from "../errors.js";
-import type { NativeReadableOwner } from "../native-readable.js";
+import { WebTransportError } from "../../errors.js";
+import type { NativeReadableOwner } from "../recv/native-readable.js";
 export declare const WT_RESET: unique symbol;
 export declare const WT_STOP_SENDING: unique symbol;
 export declare const WT_DIRECT_READ_OWNER: unique symbol;
@@ -345,10 +454,10 @@ export declare function streamError(reason: unknown): Error;
 export declare function finishNativeSendHandle(h: any, callback: (error?: Error | null) => void, fail: (reason: unknown) => void): void;
 export declare function teardownNativeBidiHandle(nativeHandle: any, shouldAbort: boolean, sendError: Error | null): void;
 
-// native/stream-recv.d.ts
+// native/streams/stream-recv.d.ts
 import { Readable, type ReadableOptions } from "node:stream";
-import type { NativeReadableOwner } from "../native-readable.js";
-import type { StreamSinkHandle, StreamSinkOptions } from "../sink.js";
+import type { NativeReadableOwner } from "../recv/native-readable.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../../sink.js";
 import { type DirectReadMapping, type SessionEndable, type StopSendable, type StreamHandleId, WT_DIRECT_READ_OWNER, WT_SESSION_END, WT_STOP_SENDING } from "./stream-common.js";
 export interface RecvStreamOptions extends ReadableOptions {
     handleId: StreamHandleId;
@@ -367,7 +476,7 @@ export declare class RecvStream extends Readable implements StopSendable, Sessio
     openReadSink(opts?: StreamSinkOptions): StreamSinkHandle;
 }
 
-// native/stream-send.d.ts
+// native/streams/stream-send.d.ts
 import { Writable, type WritableOptions } from "node:stream";
 import { type Resettable, type SessionEndable, type StreamHandleId, type WriteErrorSource, WT_RESET, WT_SESSION_END, WT_WRITE_ERROR } from "./stream-common.js";
 export interface SendStreamOptions extends WritableOptions {
@@ -386,9 +495,15 @@ export declare class SendStream extends Writable implements Resettable, WriteErr
     [WT_RESET](code?: number): void;
 }
 
-// native/types-client-options.d.ts
-import type { WebTransportCongestionControl } from "../types.js";
-import type { W3CWrapOptions } from "../w3c-client-options.js";
+// native/streams/streams.d.ts
+export { BidiStream, type BidiStreamOptions } from "./stream-bidi.js";
+export { type DirectReadable, type DirectReadMapping, type Resettable, type SendAbortable, type SessionEndable, SessionStreams, type StopSendable, type WriteErrorSource, WT_ABORT_SEND, WT_DIRECT_READ_OWNER, WT_RESET, WT_SESSION_END, WT_STOP_SENDING, WT_WRITE_ERROR, } from "./stream-common.js";
+export { RecvStream, type RecvStreamOptions } from "./stream-recv.js";
+export { SendStream, type SendStreamOptions } from "./stream-send.js";
+
+// native/types/types-client-options.d.ts
+import type { WebTransportCongestionControl } from "../../types.js";
+import type { W3CWrapOptions } from "../../w3c-client-options.js";
 import type { LimitsOptions, LogEvent } from "./types-limits.js";
 import type { BufferSource } from "./types-session.js";
 export type WebTransportClientOptions = {
@@ -431,8 +546,8 @@ export type ClientOptions = {
     enableDynamicQpack?: boolean;
 };
 
-// native/types-limits.d.ts
-import type { RateLimitOptions } from "../types.js";
+// native/types/types-limits.d.ts
+import type { RateLimitOptions } from "../../types.js";
 export type LimitsOptions = {
     maxSessions: number;
     maxHandshakesInFlight: number;
@@ -454,7 +569,7 @@ export type LimitsOptions = {
 };
 export declare const DEFAULT_LIMITS: Readonly<LimitsOptions>;
 export declare const DEFAULT_RATE_LIMITS: Readonly<RateLimitOptions>;
-export type { LogEvent } from "../user-log.js";
+export type { LogEvent } from "../../user-log.js";
 /** @experimental */
 export type EgressPacerOptions = {
     pps: number;
@@ -462,8 +577,8 @@ export type EgressPacerOptions = {
     queueMs?: number;
 };
 
-// native/types-metrics.d.ts
-export type { HistogramSnapshot, MetricsSnapshot, SessionMetricsSnapshot, } from "../types.js";
+// native/types/types-metrics.d.ts
+export type { HistogramSnapshot, MetricsSnapshot, SessionMetricsSnapshot, } from "../../types.js";
 export type WebTransportConnectionStats = {
     datagrams: {
         droppedIncoming: number;
@@ -487,9 +602,9 @@ export type WebTransportConnectionStats = {
 };
 export declare const METRICS_PREFIX: string;
 
-// native/types-server-options.d.ts
-import type { QuicLbOptions } from "../quic-lb.js";
-import type { RateLimitOptions, WebTransportCongestionControl } from "../types.js";
+// native/types/types-server-options.d.ts
+import type { QuicLbOptions } from "../options/quic-lb.js";
+import type { RateLimitOptions, WebTransportCongestionControl } from "../../types.js";
 import type { EgressPacerOptions, LimitsOptions, LogEvent } from "./types-limits.js";
 import type { ServerSession } from "./types-session.js";
 import type { ServerTlsOptions } from "./types-tls.js";
@@ -521,9 +636,9 @@ export type ServerOptions = {
     debug?: boolean;
 };
 
-// native/types-server.d.ts
-import type { DatagramMirrorAdmission, DatagramMirrorResult, MirrorReport } from "../datagram-mirror.js";
-import type { WebTransportCongestionControl } from "../types.js";
+// native/types/types-server.d.ts
+import type { DatagramMirrorAdmission, DatagramMirrorResult, MirrorReport } from "../datagrams/datagram-mirror.js";
+import type { WebTransportCongestionControl } from "../../types.js";
 import type { MetricsSnapshot } from "./types-metrics.js";
 import type { ServerTlsSnapshot, ServerTlsSniEntry, ServerTlsUpdate, UnknownSniPolicy } from "./types-tls.js";
 export interface WebTransportServer {
@@ -551,11 +666,11 @@ export interface WebTransportServer {
     metricsSnapshot(): MetricsSnapshot;
 }
 
-// native/types-session.d.ts
+// native/types/types-session.d.ts
 import type { Duplex, Readable, Writable } from "node:stream";
-import type { WebTransportError } from "../errors.js";
-import type { Resettable, StopSendable } from "../streams.js";
-import type { CloseInfo } from "../types.js";
+import type { WebTransportError } from "../../errors.js";
+import type { Resettable, StopSendable } from "../streams/streams.js";
+import type { CloseInfo } from "../../types.js";
 import type { SessionMetricsSnapshot } from "./types-metrics.js";
 export type BufferSource = ArrayBuffer | ArrayBufferView;
 export type StreamOpenOptions = {
@@ -604,7 +719,7 @@ export interface ClientSession extends CommonSession {
 }
 export {};
 
-// native/types-tls.d.ts
+// native/types/types-tls.d.ts
 export type ServerTlsSniEntry = {
     serverName: string;
     certPem: string | Uint8Array;
@@ -634,85 +749,6 @@ export type ServerTlsOptions = {
 export type TlsOptions = ServerTlsOptions & {
     caPem?: string | Uint8Array;
     serverName?: string;
-};
-
-// native/w3c-datagrams.d.ts
-export type WebTransportDatagramDuplexStream = {
-    readonly readable: ReadableStream<Uint8Array>;
-    readonly writable: WritableStream<Uint8Array>;
-    createWritable(options?: {
-        sendGroup?: WebTransportSendGroup | null;
-        sendOrder?: number;
-    }): WritableStream<Uint8Array>;
-    readonly maxDatagramSize: number;
-};
-export declare class WebTransportSendGroup {
-    #private;
-    private constructor();
-    getStats(): Promise<{
-        bytesSent?: number;
-        bytesAcknowledged?: number;
-    }>;
-}
-
-// native/webtransport-facade-helpers.d.ts
-import { WebTransportSendGroup } from "./w3c-datagrams.js";
-export type FacadeStreamCreateOptions = {
-    sendOrder?: number;
-    sendGroup?: WebTransportSendGroup | null;
-    waitUntilAvailable?: boolean;
-};
-
-// native/webtransport-facade.d.ts
-import type { WebTransportCloseInfo, WebTransportCongestionControl } from "../types.js";
-import type { WebTransportClientOptions, WebTransportWrapOptions } from "./types-client-options.js";
-import type { WebTransportConnectionStats } from "./types-metrics.js";
-import type { ClientSession } from "./types-session.js";
-import { type WebTransportDatagramDuplexStream, WebTransportSendGroup } from "./w3c-datagrams.js";
-import { type FacadeStreamCreateOptions } from "./webtransport-facade-helpers.js";
-export declare class WebTransport {
-    #private;
-    static readonly supportsReliableOnly = false;
-    constructor(session: ClientSession, options?: WebTransportWrapOptions);
-    constructor(url: string, options?: WebTransportClientOptions);
-    get ready(): Promise<void>;
-    get closed(): Promise<WebTransportCloseInfo>;
-    get draining(): Promise<void>;
-    get congestionControl(): WebTransportCongestionControl;
-    createSendGroup(): WebTransportSendGroup;
-    get datagrams(): WebTransportDatagramDuplexStream;
-    get incomingBidirectionalStreams(): ReadableStream<{
-        readable: ReadableStream<Uint8Array>;
-        writable: WritableStream<Uint8Array>;
-    }>;
-    get incomingUnidirectionalStreams(): ReadableStream<ReadableStream<Uint8Array>>;
-    createBidirectionalStream(options?: FacadeStreamCreateOptions): Promise<{
-        readable: ReadableStream<Uint8Array>;
-        writable: WritableStream<Uint8Array>;
-    }>;
-    createUnidirectionalStream(options?: FacadeStreamCreateOptions): Promise<WritableStream<Uint8Array>>;
-    getStats(): Promise<WebTransportConnectionStats>;
-    close(info?: WebTransportCloseInfo): void;
-}
-
-// quic-lb.d.ts
-/** @experimental */
-export type QuicLbOptions = {
-    serverId: Uint8Array | readonly number[];
-    nonceLen: number;
-    configRotation?: number;
-};
-/** @experimental */
-export declare function decodeQuicLbServerId(cid: Uint8Array, serverIdLen: number): Uint8Array | null;
-/** @experimental */
-export declare function decodeQuicLbConfigRotation(cid: Uint8Array): number | null;
-/** @experimental */
-export declare function quicLbCidLength(serverIdLen: number, nonceLen: number): number;
-export declare function quicLbOptionsError(value: unknown): string | null;
-export declare function quicLbOptionsToJson(opts: QuicLbOptions): {
-    serverId: number[];
-    nonceLen: number;
-    configRotation: number;
 };
 
 // shared.d.ts
@@ -850,37 +886,6 @@ export interface SinkCapableNativeHandle {
 export declare function normalizeRingBytes(requested: number | undefined): number;
 export declare function openReadSinkOnNativeHandle(native: SinkCapableNativeHandle, opts?: StreamSinkOptions): StreamSinkHandle;
 
-// stream-chunk-batch.d.ts
-export declare function parseStreamBatchBytes(raw: string | undefined): number;
-export type StreamBatchDiagnostics = {
-    dataCrossings: number;
-    terminalCrossings: number;
-    batchedCrossings: number;
-    bytes: number;
-    meanBytesPerCrossing: number;
-    maxBatchBytes: number;
-    elapsedMs: number;
-    crossingsPerSecond: number;
-};
-export declare function streamBatchDiagnosticsSnapshot(): StreamBatchDiagnostics;
-export declare function resetStreamBatchDiagnostics(): void;
-export type BatchableRecvHandle = {
-    read(): Promise<Uint8Array | string | null>;
-    readBatch?: (maxBytes: number) => Promise<Uint8Array | string | null>;
-};
-export declare function readStreamChunk(handle: BatchableRecvHandle): Promise<Uint8Array | string | null>;
-export declare function streamBatchConfig(): Readonly<{
-    batchBytes: number;
-    diagnosticsEnabled: boolean;
-    maxBatchBytes: number;
-}>;
-
-// streams.d.ts
-export { BidiStream, type BidiStreamOptions } from "./native/stream-bidi.js";
-export { type DirectReadable, type DirectReadMapping, type Resettable, type SendAbortable, type SessionEndable, SessionStreams, type StopSendable, type WriteErrorSource, WT_ABORT_SEND, WT_DIRECT_READ_OWNER, WT_RESET, WT_SESSION_END, WT_STOP_SENDING, WT_WRITE_ERROR, } from "./native/stream-common.js";
-export { RecvStream, type RecvStreamOptions } from "./native/stream-recv.js";
-export { SendStream, type SendStreamOptions } from "./native/stream-send.js";
-
 // types.d.ts
 export type WebTransportCongestionControl = "default" | "throughput" | "low-latency";
 export type WebTransportCloseInfo = {
@@ -991,8 +996,3 @@ export type W3CWrapOptions = {
     datagramsReadableType?: W3CDatagramsReadableType;
 };
 export declare function validateW3CWrapOptions(opts?: W3CWrapOptions): void;
-
-// webtransport-like-native.d.ts
-import type { WebTransport } from "./index.js";
-import type { WebTransportLike } from "./shared.js";
-export declare function nativeToWebTransportLike(wt: WebTransport): WebTransportLike;

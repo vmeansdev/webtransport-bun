@@ -122,6 +122,7 @@ describe("operational alert examples", () => {
 				"webtransport",
 				"src",
 				"native",
+				"server",
 				"prometheus.ts",
 			),
 			"utf8",

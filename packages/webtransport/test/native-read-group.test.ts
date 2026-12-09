@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { __TESTING__ } from "../src/internal.js";
-import { parseReadGroupEnabled } from "../src/read-group.js";
+import { parseReadGroupEnabled } from "../src/native/recv/read-group.js";
 import { childResult, runChild } from "./helpers/child.js";
 import { readWithTimeout } from "./helpers/harness.js";
 import {

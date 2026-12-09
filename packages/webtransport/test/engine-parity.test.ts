@@ -34,7 +34,7 @@ import {
 	InMemoryRelay,
 	type UdpTransport,
 } from "../src/wasm/transport/wasm-relay.js";
-import { nativeToWebTransportLike } from "../src/webtransport-like-native.js";
+import { nativeToWebTransportLike } from "../src/native/facade/webtransport-like-native.js";
 import { wasmToWebTransportLike } from "../src/wasm/facade/webtransport-like-wasm.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import {

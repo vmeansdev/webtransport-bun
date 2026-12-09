@@ -5,7 +5,7 @@ import {
 	SendStream,
 	WT_RESET,
 	WT_STOP_SENDING,
-} from "../src/streams.js";
+} from "../src/native/streams/streams.js";
 
 describe("WT stream symbols", () => {
 	it("WT_RESET on BidiStream calls native reset and destroys stream", () => {

@@ -19,7 +19,7 @@ import type {
 	PortableServer,
 	PortableServerSession,
 } from "./portable.js";
-import { sessionWebStreams } from "./server-internals.js";
+import { sessionWebStreams } from "./native/server/server-internals.js";
 import { decodePem } from "./server-tls-args.js";
 
 /**

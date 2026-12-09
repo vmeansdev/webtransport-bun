@@ -8,7 +8,7 @@ import { describe, expect, it } from "bun:test";
 import {
 	MIRROR_REPORTS_RING_CAP,
 	normalizeMirrorReportsMax,
-} from "../src/datagram-mirror.js";
+} from "../src/native/datagrams/datagram-mirror.js";
 import { createServer } from "../src/index.js";
 import {
 	openReadSinkOnNativeHandle,

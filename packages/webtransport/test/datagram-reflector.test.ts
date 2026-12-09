@@ -1,11 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import type { DatagramReflectorRule } from "../src/datagram-reflector.js";
+import type { DatagramReflectorRule } from "../src/native/datagrams/datagram-reflector.js";
 import {
 	applyDatagramReflectorRule,
 	datagramReflectorRuleChecked,
 	mapReflectorError,
 	REFLECTOR_MAX_OPS,
-} from "../src/datagram-reflector.js";
+} from "../src/native/datagrams/datagram-reflector.js";
 
 const G6_RULE: DatagramReflectorRule = {
 	minLength: 48,

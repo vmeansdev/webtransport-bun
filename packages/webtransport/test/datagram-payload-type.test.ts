@@ -6,11 +6,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { sendDatagramBatchChunked } from "../src/datagram-batch.js";
+import { sendDatagramBatchChunked } from "../src/native/datagrams/datagram-batch.js";
 import {
 	sendDatagramMirrorChecked,
 	sendDatagramMirrorPacedChecked,
-} from "../src/datagram-mirror.js";
+} from "../src/native/datagrams/datagram-mirror.js";
 import { createServer, type ServerSession } from "../src/index.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
 

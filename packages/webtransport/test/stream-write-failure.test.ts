@@ -7,7 +7,7 @@ import {
 	E_STOP_SENDING,
 	type WebTransportError,
 } from "../src/index.js";
-import { BidiStream, SendStream } from "../src/streams.js";
+import { BidiStream, SendStream } from "../src/native/streams/streams.js";
 import { type GeneratedCert, generateCertForNames } from "./helpers/certs.js";
 import { readWithTimeout } from "./helpers/harness.js";
 import { openWTWithRetry } from "./helpers/network.js";

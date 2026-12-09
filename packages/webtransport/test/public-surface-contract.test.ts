@@ -21,7 +21,7 @@ import type {
 	PortableServerSession,
 } from "../src/portable.js";
 import * as portableSurface from "../src/portable.js";
-import { INTERNAL_METRIC_KEYS } from "../src/server-internals.js";
+import { INTERNAL_METRIC_KEYS } from "../src/native/server/server-internals.js";
 import * as sinkReaderSurface from "../src/sink-reader.js";
 import * as wasmSurface from "../src/wasm.js";
 import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";

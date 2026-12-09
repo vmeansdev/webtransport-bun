@@ -12,13 +12,13 @@ import {
 	NATIVE_ADDON_OVERRIDE_ENV,
 	resolveNativeTarget,
 	unsupportedPlatformMessage,
-} from "../native-loader.js";
-import { configureReadGroup, type NativeReadGroup } from "../read-group.js";
+} from "./native-loader.js";
+import { configureReadGroup, type NativeReadGroup } from "./recv/read-group.js";
 import type {
 	StreamSinkHandle as StreamSinkHandleType,
 	StreamSinkOptions as StreamSinkOptionsType,
 } from "../sink.js";
-import type { BidiStream, RecvStream } from "../streams.js";
+import type { BidiStream, RecvStream } from "./streams/streams.js";
 import type {
 	NativeAddon,
 	NativeLoadFailure,
