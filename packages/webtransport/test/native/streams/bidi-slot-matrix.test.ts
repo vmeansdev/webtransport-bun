@@ -234,8 +234,11 @@ describe("native bidi stream slot", () => {
 				await (otherEnds[i] as Op)(pairs[i] as Pair);
 			await settlesTo(rig, 0, "every half ended");
 
-			for (let i = 0; i < CAP; i++) await openPair(rig, false);
+			// Held, because a dropped native stream gives its slot back on GC.
+			const again: Pair[] = [];
+			for (let i = 0; i < CAP; i++) again.push(await openPair(rig, false));
 			await settlesTo(rig, CAP, "the freed slots admit as many streams again");
+			expect(again).toHaveLength(CAP);
 		});
 	}, 30_000);
 });
