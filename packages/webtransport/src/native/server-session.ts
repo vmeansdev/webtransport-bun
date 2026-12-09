@@ -29,6 +29,7 @@ import type {
 	WebTransportBidirectionalStream,
 	WebTransportReceiveStream,
 } from "./types-session.js";
+import type { SessionEndSignal } from "./web-streams-server-accept.js";
 import { createServerIncomingBidiStreams } from "./web-streams-server-bidi.js";
 import { createServerIncomingUniStreams } from "./web-streams-server-uni.js";
 
@@ -47,9 +48,15 @@ export class NativeServerSession implements ServerSession {
 	#idle: SessionIdleStreams;
 	#has0Rtt: boolean;
 	#handshakeConfirmedLatch = false;
-	/** Settles when the session ends for its streams: at `close()` or when
-	 * `closed` settles, whichever is first. */
-	#ended = Promise.withResolvers<void>();
+	/** Run, synchronously, when the session ends for its streams: at
+	 * `close()` or when `closed` settles, whichever is first. */
+	#onEnd: (() => void)[] = [];
+	readonly #ended: SessionEndSignal = {
+		onEnd: (fn) => {
+			if (this.#closed) fn();
+			else this.#onEnd.push(fn);
+		},
+	};
 
 	constructor(
 		nativeHandle: NativeSessionHandle,
@@ -138,7 +145,7 @@ export class NativeServerSession implements ServerSession {
 		this.#closed = true;
 		this.#streams.end();
 		this.#idle.end();
-		this.#ended.resolve();
+		for (const fn of this.#onEnd.splice(0)) fn();
 	}
 
 	drain(): void {
@@ -234,7 +241,7 @@ export class NativeServerSession implements ServerSession {
 			this.#incomingBidiCache = createServerIncomingBidiStreams(
 				this.#nativeHandle,
 				() => this.#closed,
-				this.#ended.promise,
+				this.#ended,
 				this.#closedPromise,
 				this.#idle,
 			);
@@ -259,7 +266,7 @@ export class NativeServerSession implements ServerSession {
 			this.#incomingUniCache = createServerIncomingUniStreams(
 				this.#nativeHandle,
 				() => this.#closed,
-				this.#ended.promise,
+				this.#ended,
 				this.#closedPromise,
 				this.#idle,
 			);

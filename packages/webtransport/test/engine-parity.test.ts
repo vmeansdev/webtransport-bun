@@ -1823,6 +1823,61 @@ async function writeCodesAfterClose(opener: StreamOpener, accepted?: unknown) {
 }
 
 /**
+ * The server writes on a bidi stream it accepted with a writer taken before
+ * `close()`, in the same tick as the close: the write fails with
+ * E_SESSION_CLOSED, and the client's pending read fails with
+ * E_SESSION_CLOSED, never E_STREAM_RESET. Until 1.0.0 a native server
+ * ended accepted W3C streams a microtask after close(), so that write
+ * resolved and its bytes reached the peer.
+ */
+async function acceptedWriteInCloseTick(
+	engine: Engine,
+	role: "root server" | "portable server",
+) {
+	const run = async (client: ClientTransport, session: StreamOpener) => {
+		const stream = await client.createBidirectionalStream();
+		await writeOnce(stream);
+		const accepted = await readWithTimeout(
+			(
+				session as unknown as {
+					incomingBidirectionalStreams: ReadableStream<unknown>;
+				}
+			).incomingBidirectionalStreams.getReader(),
+			WAIT_MS,
+			"accept",
+		);
+		if (accepted.done) throw new Error("no incoming stream");
+		const writer = (
+			accepted.value as { writable: WritableStream<Uint8Array> }
+		).writable.getWriter();
+		const clientRead = outcome(() =>
+			readWithTimeout(stream.readable.getReader(), WAIT_MS, "client read"),
+		);
+		session.close();
+		const write = await outcome(() =>
+			withTimeout(writer.write(Uint8Array.of(9)), WAIT_MS, "write in tick"),
+		);
+		const read = await clientRead;
+		return {
+			write: "error" in write ? write.error.code : "resolved",
+			clientRead: "error" in read ? read.error.code : read.ok,
+		};
+	};
+	if (role === "root server") {
+		const pair = await rootPair(engine, {}, {});
+		try {
+			return await run(pair.client, pair.session);
+		} finally {
+			await pair.close();
+		}
+	}
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		return run(client, (await rig.session()) as unknown as StreamOpener);
+	});
+}
+
+/**
  * `count` reads issued at once on a uni stream `reader` accepted, then one
  * single-byte chunk written per read, each only after the previous read
  * settled: every read gets its own chunk, in order. Bun pulls a byte stream
@@ -4488,6 +4543,13 @@ const cases: ParityCase[] = [
 						after: { bidi: "E_SESSION_CLOSED", uni: "E_SESSION_CLOSED" },
 					},
 			run: (engine) => writeRightAfterClose(engine, role),
+		}),
+	),
+	...(["root server", "portable server"] as const).map(
+		(role): ParityCase => ({
+			name: `a write on an accepted stream in the same tick as the ${role}'s close() fails with E_SESSION_CLOSED and the client's read fails with E_SESSION_CLOSED`,
+			expected: { write: "E_SESSION_CLOSED", clientRead: "E_SESSION_CLOSED" },
+			run: (engine) => acceptedWriteInCloseTick(engine, role),
 		}),
 	),
 	...(["default", "byob"] as const).flatMap((mode) =>

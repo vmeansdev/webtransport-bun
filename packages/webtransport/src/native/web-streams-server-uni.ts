@@ -19,7 +19,10 @@ import type { NativeRecvStreamHandle } from "./addon-types.js";
 import { toWebTransportError } from "./error-helpers.js";
 import type { StreamRegistry } from "./stream-common.js";
 import type { WebTransportReceiveStream } from "./types-session.js";
-import { createServerIncomingStreamLoop } from "./web-streams-server-accept.js";
+import {
+	createServerIncomingStreamLoop,
+	type SessionEndSignal,
+} from "./web-streams-server-accept.js";
 import type { ServerStreamResource } from "./web-streams-server-resource.js";
 
 /** @internal */
@@ -163,7 +166,7 @@ export function createServerIncomingUniWebReadable(
 export function createServerIncomingUniStreams(
 	nativeHandle: any,
 	isClosed: () => boolean,
-	closedPromise?: Promise<unknown>,
+	ended?: SessionEndSignal,
 	wireAfter?: Promise<unknown>,
 	idle?: StreamRegistry,
 ): ReadableStream<WebTransportReceiveStream> {
@@ -179,7 +182,7 @@ export function createServerIncomingUniStreams(
 			return { resource: direct.resource, stream: direct.readable };
 		},
 		isClosed,
-		closedPromise,
+		ended,
 		wireAfter,
 		idle,
 	});

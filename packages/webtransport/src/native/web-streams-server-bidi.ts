@@ -10,7 +10,10 @@ import type {
 } from "./addon-types.js";
 import type { StreamRegistry } from "./stream-common.js";
 import type { WebTransportBidirectionalStream } from "./types-session.js";
-import { createServerIncomingStreamLoop } from "./web-streams-server-accept.js";
+import {
+	createServerIncomingStreamLoop,
+	type SessionEndSignal,
+} from "./web-streams-server-accept.js";
 
 import {
 	ServerBidiResource,
@@ -84,7 +87,7 @@ export function attachServerBidiResourceControls(
 export function createServerIncomingBidiStreams(
 	nativeHandle: any,
 	isClosed: () => boolean,
-	closedPromise?: Promise<unknown>,
+	ended?: SessionEndSignal,
 	wireAfter?: Promise<unknown>,
 	idle?: StreamRegistry,
 ): ReadableStream<WebTransportBidirectionalStream> {
@@ -100,7 +103,7 @@ export function createServerIncomingBidiStreams(
 		},
 		wrap: createServerBidiWebStreams,
 		isClosed,
-		closedPromise,
+		ended,
 		wireAfter,
 		idle,
 	});

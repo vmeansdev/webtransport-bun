@@ -344,10 +344,12 @@ describe("internal TS error propagation", () => {
 	});
 
 	it("server incoming bidi wrappers release native handles when the session closes", async () => {
-		let resolveClosed!: () => void;
-		const closed = new Promise<void>((resolve) => {
-			resolveClosed = resolve;
-		});
+		let endSession!: () => void;
+		const ended = {
+			onEnd: (fn: () => void) => {
+				endSession = fn;
+			},
+		};
 		let accepted = true;
 		const readable = __TESTING__.createServerIncomingBidiStreamsForTests(
 			{
@@ -363,7 +365,7 @@ describe("internal TS error propagation", () => {
 				},
 			},
 			() => false,
-			closed,
+			ended,
 		);
 		const reader = readable.getReader();
 		const result = await readWithTimeout(
@@ -374,8 +376,7 @@ describe("internal TS error propagation", () => {
 		expect(result.done).toBe(false);
 		if (result.done || !result.value) throw new Error("missing bidi stream");
 		const writer = result.value.writable.getWriter();
-		resolveClosed();
-		await Bun.sleep(0);
+		endSession();
 		await expect(writer.write(new Uint8Array([1]))).rejects.toBeInstanceOf(
 			WebTransportError,
 		);
