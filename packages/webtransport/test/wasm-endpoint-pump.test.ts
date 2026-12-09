@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { EndpointPump } from "../src/wasm/endpoint-pump.js";
-import type { WasmModule } from "../src/wasm/endpoint-types.js";
-import type { UdpAddr, UdpTransport } from "../src/wasm-relay.js";
+import { EndpointPump } from "../src/wasm/endpoint/endpoint-pump.js";
+import type { WasmModule } from "../src/wasm/endpoint/endpoint-types.js";
+import type {
+	UdpAddr,
+	UdpTransport,
+} from "../src/wasm/transport/wasm-relay.js";
 
 const ENCODER = new TextEncoder();
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 
 /**
  * Two endpoints that answer every packet keep the relay busy forever, as a

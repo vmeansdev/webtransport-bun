@@ -12,8 +12,8 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { WasmLimitsOptions } from "../src/backend.js";
-import { connectWasm } from "../src/backend.js";
+import type { WasmLimitsOptions } from "../src/wasm/api.js";
+import { connectWasm } from "../src/wasm/api.js";
 import * as rootSurface from "../src/index.js";
 import type {
 	PortableLimits,
@@ -24,8 +24,8 @@ import * as portableSurface from "../src/portable.js";
 import { INTERNAL_METRIC_KEYS } from "../src/server-internals.js";
 import * as sinkReaderSurface from "../src/sink-reader.js";
 import * as wasmSurface from "../src/wasm.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
-import type { WasmServerSession } from "../src/wasm-server-session.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
+import type { WasmServerSession } from "../src/wasm/server/wasm-server-session.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import { nextWithTimeout, withTimeout } from "./helpers/harness.js";
 import { nextPort, openWTWithRetry } from "./helpers/network.js";

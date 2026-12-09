@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { serveOverUdp } from "../src/backend.js";
-import type { WasmModule } from "../src/backend-wasm.js";
-import type { UdpTransport } from "../src/wasm-relay.js";
+import { serveOverUdp } from "../src/wasm/api.js";
+import type { WasmModule } from "../src/wasm/endpoint/endpoint.js";
+import type { UdpTransport } from "../src/wasm/transport/wasm-relay.js";
 
 // serveOverUdp refuses what createServer refuses, before it binds anything.
 const wasm = {

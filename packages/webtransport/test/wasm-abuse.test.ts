@@ -2,14 +2,17 @@ import { describe, expect, test } from "bun:test";
 import {
 	normalizeWasmEndpointOptions,
 	WasmTransportManager,
-} from "../src/backend.js";
-import { WasmEndpoint, type WasmModule } from "../src/backend-wasm.js";
+} from "../src/wasm/api.js";
+import {
+	WasmEndpoint,
+	type WasmModule,
+} from "../src/wasm/endpoint/endpoint.js";
 import { E_RATE_LIMITED } from "../src/errors.js";
 import {
 	InMemoryRelay,
 	type UdpAddr,
 	type UdpTransport,
-} from "../src/wasm-relay.js";
+} from "../src/wasm/transport/wasm-relay.js";
 import { waitFor } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

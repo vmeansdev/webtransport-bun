@@ -4,9 +4,12 @@ import {
 	normalizeWasmEndpointOptions,
 	toWasmServerSession,
 	WasmTransportManager,
-} from "../src/backend.js";
-import { generateCert } from "../src/wasm-cert.js";
-import { InMemoryRelay, type UdpTransport } from "../src/wasm-relay.js";
+} from "../src/wasm/api.js";
+import { generateCert } from "../src/wasm/server/wasm-cert.js";
+import {
+	InMemoryRelay,
+	type UdpTransport,
+} from "../src/wasm/transport/wasm-relay.js";
 import { waitFor } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

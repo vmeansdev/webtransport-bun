@@ -15,8 +15,8 @@ import {
 	type WasmSession,
 	type WasmStream,
 	type WasmTransportManager,
-} from "../src/backend.js";
-import { BunUdpTransport } from "../src/bun-udp.js";
+} from "../src/wasm/api.js";
+import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
 import { waitFor, withTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

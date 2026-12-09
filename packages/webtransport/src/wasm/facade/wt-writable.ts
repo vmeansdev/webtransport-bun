@@ -1,0 +1,51 @@
+import type { WasmStream } from "../api.js";
+import { toUint8Array } from "../../buffer-source.js";
+import { teardownStreamErrorCode } from "../../errors.js";
+import type { SendPolicy, SendScheduler } from "../../send-scheduler.js";
+import { withW3CBrowserName } from "../../w3c-client-options.js";
+
+/**
+ * Wrap a `WasmStream` as a WHATWG `WritableStream`. `write` resolves only once
+ * EVERY byte is accepted by the QUIC send buffer.
+ */
+export function streamWritable(
+	stream: WasmStream,
+	strictW3CErrors: boolean,
+	scheduler?: SendScheduler,
+	policy?: SendPolicy,
+	onBytesSent?: (bytes: number) => void,
+): WritableStream<Uint8Array> {
+	const named = (error: unknown) => withW3CBrowserName(error, strictW3CErrors);
+	return new WritableStream<Uint8Array>({
+		write(chunk) {
+			// Taken by underlying bytes once, before any length arithmetic. No
+			// copy: the sink's write promise stays pending until writeAll has
+			// handed every byte to the engine (which snapshots before yielding).
+			const bytes = toUint8Array(chunk);
+			const run = async () => {
+				try {
+					await stream.writeAll(bytes);
+				} catch (error) {
+					throw named(error);
+				}
+				onBytesSent?.(bytes.byteLength);
+			};
+			if (scheduler && policy) {
+				return scheduler.enqueue(policy, run);
+			}
+			return run();
+		},
+		close() {
+			try {
+				stream.finish();
+			} catch (error) {
+				throw named(error);
+			}
+		},
+		abort(reason) {
+			const { code, error } = teardownStreamErrorCode(reason);
+			stream.reset(code);
+			if (error) throw error;
+		},
+	});
+}

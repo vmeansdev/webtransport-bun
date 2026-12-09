@@ -6,12 +6,12 @@ import {
 	normalizeWasmEndpointOptions,
 	serveOverUdp,
 	type WasmLimitsOptions,
-} from "../src/backend.js";
+} from "../src/wasm/api.js";
 import {
 	decodeWasmEvent,
 	dispatchDecodedWasmEvent,
-} from "../src/backend-wasm.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+} from "../src/wasm/endpoint/endpoint.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { noopWasm, seededBytes } from "./helpers/wasm-limits-setup.js";
 
 describe("wasm resource governor (Task 6 RED)", () => {

@@ -3,12 +3,12 @@ import {
 	logIfLimitOrRateLimited,
 	makeManagedEndpoint,
 	openAdditionalWasmSession,
-} from "../src/backend/manager-ops.js";
+} from "../src/wasm/manager/manager-ops.js";
 import {
 	accountedReservationBytes,
 	awaitClientReady,
 	parseCounterSnapshot,
-} from "../src/backend/reservations.js";
+} from "../src/wasm/manager/reservations.js";
 import {
 	connectWasm,
 	connectWasmUnified,
@@ -17,12 +17,12 @@ import {
 	WasmSession,
 	WasmTransportManager,
 	WasmWebTransport,
-} from "../src/backend.js";
+} from "../src/wasm/api.js";
 import {
 	WasmEndpoint,
 	type WasmModule,
 	type WasmSessionEvents,
-} from "../src/backend-wasm.js";
+} from "../src/wasm/endpoint/endpoint.js";
 import {
 	E_HANDSHAKE_TIMEOUT,
 	E_RATE_LIMITED,
@@ -36,8 +36,8 @@ import {
 	readConnStats,
 	readEndpointTlsSnapshot,
 	updateEndpointTls,
-} from "../src/wasm/endpoint-helpers.js";
-import type { UdpTransport } from "../src/wasm-relay.js";
+} from "../src/wasm/endpoint/endpoint-helpers.js";
+import type { UdpTransport } from "../src/wasm/transport/wasm-relay.js";
 import { readWithTimeout } from "./helpers/harness.js";
 
 function makeStubUdp(overrides: Partial<UdpTransport> = {}): UdpTransport {

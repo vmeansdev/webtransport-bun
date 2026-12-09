@@ -8,7 +8,7 @@ import {
 	DEFAULT_WASM_LIMITS,
 	DEFAULT_WASM_RATE_LIMITS,
 	normalizeWasmEndpointOptions,
-} from "../src/backend.js";
+} from "../src/wasm/api.js";
 import { DEFAULT_LIMITS, DEFAULT_RATE_LIMITS } from "../src/index.js";
 
 describe("exported default limits", () => {

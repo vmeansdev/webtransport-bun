@@ -1,21 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { ManagerLogger } from "../src/backend/manager-logger.js";
+import { ManagerLogger } from "../src/wasm/manager/manager-logger.js";
 import {
 	closeManagerResources,
 	hydrateManagerTickets,
 	readManagerTlsSnapshot,
 	updateManagerTls,
-} from "../src/backend/manager-tls.js";
-import type { WasmNormalizedEndpointOptions } from "../src/backend/options-defaults.js";
-import { sessionConnectionStats } from "../src/backend/session-stats.js";
-import type { WasmEndpoint } from "../src/backend-wasm.js";
-import type { ConnStatsSnapshot } from "../src/wasm/endpoint-helpers.js";
+} from "../src/wasm/manager/manager-tls.js";
+import type { WasmNormalizedEndpointOptions } from "../src/wasm/options-defaults.js";
+import { sessionConnectionStats } from "../src/wasm/session/session-stats.js";
+import type { WasmEndpoint } from "../src/wasm/endpoint/endpoint.js";
+import type { ConnStatsSnapshot } from "../src/wasm/endpoint/endpoint-helpers.js";
 import {
 	clientConstructionError,
 	isConstructorOptions,
 	MemoryTicketStoreHost,
 	parseDest,
-} from "../src/wasm/endpoint-types.js";
+} from "../src/wasm/endpoint/endpoint-types.js";
 
 const ZERO_STATS = {
 	bytesSent: 0,

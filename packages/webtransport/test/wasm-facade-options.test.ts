@@ -10,15 +10,15 @@ import {
 	normalizeWasmEndpointOptions,
 	serveOverUdp,
 	WasmWebTransport,
-} from "../src/backend.js";
+} from "../src/wasm/api.js";
 import {
 	E_INVALID_ARGUMENT,
 	E_TLS,
 	type WebTransportError,
 } from "../src/errors.js";
-import { serverCertificateHashes } from "../src/wasm-cert.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
-import { validateWasmWebTransportOptions } from "../src/wasm-webtransport.js";
+import { serverCertificateHashes } from "../src/wasm/server/wasm-cert.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
+import { validateWasmWebTransportOptions } from "../src/wasm/facade/wasm-webtransport.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 const wasm = wasmAvailable

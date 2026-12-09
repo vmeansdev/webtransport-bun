@@ -1,12 +1,12 @@
 // Types of the portable server entrypoint (`./portable.ts`). Web-safe like it:
 // no `node:*` import, static or dynamic.
 
-import type { BackendKind } from "./backend.js";
-import type { UdpTransport } from "./wasm-relay.js";
+import type { BackendKind } from "./wasm/api.js";
+import type { UdpTransport } from "./wasm/transport/wasm-relay.js";
 import type {
 	WasmWebTransportOptions,
 	WebTransportBidirectionalStream,
-} from "./wasm-webtransport.js";
+} from "./wasm/facade/wasm-webtransport.js";
 
 /**
  * An initialized wasm module, as `loadWasmModule()` or `loadWasmWebModule()`

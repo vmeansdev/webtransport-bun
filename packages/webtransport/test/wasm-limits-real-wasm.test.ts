@@ -6,9 +6,9 @@ import {
 	type WasmStream,
 	WasmTransportManager,
 	WasmWebTransport,
-} from "../src/backend.js";
-import { WasmEndpoint } from "../src/backend-wasm.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+} from "../src/wasm/api.js";
+import { WasmEndpoint } from "../src/wasm/endpoint/endpoint.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { readWithTimeout } from "./helpers/harness.js";
 import { wasmAvailable } from "./helpers/wasm-availability.js";
 import {

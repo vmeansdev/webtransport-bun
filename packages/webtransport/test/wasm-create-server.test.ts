@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { connectWasm } from "../src/backend.js";
-import { BunUdpTransport } from "../src/bun-udp.js";
-import { DirectSocketsUdpTransport } from "../src/direct-sockets.js";
+import { connectWasm } from "../src/wasm/api.js";
+import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
+import { DirectSocketsUdpTransport } from "../src/wasm/transport/direct-sockets.js";
 import {
 	createIwaServer,
 	createServer,
 	loadWasmWebModule,
 	memoizeSuccessfulLoad,
 	resetWasmWebModuleLoaderForTests,
-} from "../src/wasm-create-server.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+} from "../src/wasm/server/wasm-create-server.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { withTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

@@ -6,13 +6,13 @@
  * `close()` ignores one, as a W3C dictionary does (docs/PARITY_MATRIX.md).
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { connectWasm } from "../src/backend.js";
+import { connectWasm } from "../src/wasm/api.js";
 import { validateCloseInfo } from "../src/close-info.js";
 import { connect, createServer, type ServerSession } from "../src/index.js";
-import { createServer as createWasmRootServer } from "../src/wasm-create-server.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
-import { WasmWebTransport } from "../src/wasm-webtransport.js";
-import { wasmToWebTransportLike } from "../src/webtransport-like-wasm.js";
+import { createServer as createWasmRootServer } from "../src/wasm/server/wasm-create-server.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
+import { WasmWebTransport } from "../src/wasm/facade/wasm-webtransport.js";
+import { wasmToWebTransportLike } from "../src/wasm/facade/webtransport-like-wasm.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import { withTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";

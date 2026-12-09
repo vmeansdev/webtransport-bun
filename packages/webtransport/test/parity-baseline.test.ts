@@ -8,7 +8,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { WebTransport } from "../src/index.js";
-import { WasmWebTransport } from "../src/wasm-webtransport.js";
+import { WasmWebTransport } from "../src/wasm/facade/wasm-webtransport.js";
 import {
 	createParityHarness,
 	isWasmParityBackend,

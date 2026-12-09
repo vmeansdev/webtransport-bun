@@ -3,12 +3,12 @@ import {
 	connectWasm,
 	connectWasmUnified,
 	createWasmServer,
-} from "../src/backend.js";
-import type { WasmModule } from "../src/backend-wasm.js";
-import { BunUdpTransport } from "../src/bun-udp.js";
+} from "../src/wasm/api.js";
+import type { WasmModule } from "../src/wasm/endpoint/endpoint.js";
+import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
 import type { WebTransportLike } from "../src/shared.js";
 import type { nativeToWebTransportLike } from "../src/webtransport-like-native.js";
-import type { wasmToWebTransportLike } from "../src/webtransport-like-wasm.js";
+import type { wasmToWebTransportLike } from "../src/wasm/facade/webtransport-like-wasm.js";
 import { nextWithTimeout, readWithTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

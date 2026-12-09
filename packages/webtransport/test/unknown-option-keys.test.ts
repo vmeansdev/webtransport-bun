@@ -13,8 +13,8 @@ import {
 	normalizeWasmEndpointOptions,
 	serveOverUdp,
 	WasmWebTransport,
-} from "../src/backend.js";
-import type { WasmModule } from "../src/backend-wasm.js";
+} from "../src/wasm/api.js";
+import type { WasmModule } from "../src/wasm/endpoint/endpoint.js";
 import {
 	connect,
 	createServer,
@@ -28,9 +28,9 @@ import {
 } from "../src/index.js";
 import { createServer as createPortableServer } from "../src/portable.js";
 import { validateStreamSinkOptions } from "../src/sink.js";
-import { createServer as createWasmPlugServer } from "../src/wasm-create-server.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
-import { validateWasmWebTransportOptions } from "../src/wasm-webtransport.js";
+import { createServer as createWasmPlugServer } from "../src/wasm/server/wasm-create-server.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
+import { validateWasmWebTransportOptions } from "../src/wasm/facade/wasm-webtransport.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import { withTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";

@@ -12,10 +12,13 @@ import {
 	type WasmTransportManager,
 	WasmWebTransport,
 	wasmClientPoolMetricsSnapshot,
-} from "../src/backend.js";
-import type { TicketStoreHost } from "../src/backend-wasm.js";
-import { __setWasmClientPoolLimitForTests } from "../src/wasm-endpoint-pool.js";
-import { InMemoryRelay, type UdpTransport } from "../src/wasm-relay.js";
+} from "../src/wasm/api.js";
+import type { TicketStoreHost } from "../src/wasm/endpoint/endpoint.js";
+import { __setWasmClientPoolLimitForTests } from "../src/wasm/client/wasm-endpoint-pool.js";
+import {
+	InMemoryRelay,
+	type UdpTransport,
+} from "../src/wasm/transport/wasm-relay.js";
 import { readWithTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

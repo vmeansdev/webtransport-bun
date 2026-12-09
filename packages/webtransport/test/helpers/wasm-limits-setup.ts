@@ -4,10 +4,13 @@ import {
 	type WasmSession,
 	type WasmStream,
 	WasmTransportManager,
-} from "../../src/backend.js";
-import type { WasmModule } from "../../src/backend-wasm.js";
-import type { UdpAddr, UdpTransport } from "../../src/wasm-relay.js";
-import { InMemoryRelay } from "../../src/wasm-relay.js";
+} from "../../src/wasm/api.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
+import type {
+	UdpAddr,
+	UdpTransport,
+} from "../../src/wasm/transport/wasm-relay.js";
+import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./wasm-availability.js";
 
 export const noopWasm = {} as WasmModule;

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { serveOverUdp } from "../src/backend.js";
-import type { WasmModule } from "../src/backend-wasm.js";
-import type { UdpTransport } from "../src/wasm-relay.js";
+import { serveOverUdp } from "../src/wasm/api.js";
+import type { WasmModule } from "../src/wasm/endpoint/endpoint.js";
+import type { UdpTransport } from "../src/wasm/transport/wasm-relay.js";
 
 // serveOverUdp creates a wasm-side endpoint, then adopts it into a manager.
 // Between those two steps the endpoint is owned by nobody, so a failure there

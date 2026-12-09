@@ -5,7 +5,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import type { WasmSession } from "../src/backend.js";
+import type { WasmSession } from "../src/wasm/api.js";
 import { E_INVALID_ARGUMENT, E_UNSUPPORTED_ARGUMENT } from "../src/errors.js";
 import {
 	createServer,
@@ -15,7 +15,7 @@ import {
 	WebTransportError,
 } from "../src/index.js";
 import { type SendPolicy, SendScheduler } from "../src/send-scheduler.js";
-import { WasmWebTransport } from "../src/wasm-webtransport.js";
+import { WasmWebTransport } from "../src/wasm/facade/wasm-webtransport.js";
 import { withTimeout } from "./helpers/harness.js";
 import { nextPort, openWTWithRetry } from "./helpers/network.js";
 

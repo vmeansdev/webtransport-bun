@@ -17,9 +17,12 @@ import {
 	normalizeWasmEndpointOptions,
 	toWasmServerSession,
 	wasmClientPoolMetricsSnapshot,
-} from "../src/backend.js";
-import { wasmCaFingerprint, wasmPoolKey } from "../src/wasm-endpoint-pool.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+} from "../src/wasm/api.js";
+import {
+	wasmCaFingerprint,
+	wasmPoolKey,
+} from "../src/wasm/client/wasm-endpoint-pool.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 // Soft-skip when pkg is absent (local `bun test packages/`). With

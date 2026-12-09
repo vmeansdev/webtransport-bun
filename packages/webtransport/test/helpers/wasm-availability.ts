@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { WasmModule } from "../../src/backend-wasm.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
 
 /** Node wasm-bindgen glue produced by `crates/wasm/build-wasm.sh` (pkg mode). */
 export const wasmPkgPath = fileURLToPath(

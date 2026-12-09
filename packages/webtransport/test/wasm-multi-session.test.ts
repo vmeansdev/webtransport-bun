@@ -3,9 +3,9 @@ import {
 	connectWasm,
 	createWasmServer,
 	type WasmSession,
-} from "../src/backend.js";
+} from "../src/wasm/api.js";
 import { E_BACKPRESSURE_TIMEOUT } from "../src/errors.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 const wasm = wasmAvailable

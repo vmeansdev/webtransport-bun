@@ -1,11 +1,11 @@
 // Plug-and-play wasm server for Chromium Isolated Web Apps + Direct Sockets.
 // Distinct from the root native `createServer` (sync, napi addon).
 
-import type { WasmEndpointOptions, WasmTransportManager } from "../backend.js";
-import type { WasmModule } from "../backend-wasm.js";
+import type { WasmEndpointOptions, WasmTransportManager } from "./api.js";
+import type { WasmModule } from "./endpoint/endpoint.js";
 import { decodePem } from "../server-tls-args.js";
-import type { UdpTransport } from "../wasm-relay.js";
-import type { WasmServerSession } from "../wasm-server-session.js";
+import type { UdpTransport } from "./transport/wasm-relay.js";
+import type { WasmServerSession } from "./server/wasm-server-session.js";
 
 /** One SNI mapping: a server name and the PEM pair to serve for it. */
 export type WasmSniEntry = {

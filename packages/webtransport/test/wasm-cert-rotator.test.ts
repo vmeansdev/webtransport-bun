@@ -3,7 +3,7 @@ import {
 	type GeneratedCert,
 	type WasmCertModule,
 	WasmCertRotator,
-} from "../src/wasm-cert.js";
+} from "../src/wasm/server/wasm-cert.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_TIMER_MS = 2 ** 31 - 1;

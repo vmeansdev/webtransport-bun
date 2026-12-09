@@ -15,8 +15,8 @@ import {
 	normalizeWasmEndpointOptions,
 	type WasmConnectOptions,
 	WasmWebTransport,
-} from "../src/backend.js";
-import { BunUdpTransport } from "../src/bun-udp.js";
+} from "../src/wasm/api.js";
+import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
 import {
 	connect as connectNative,
 	createServer as createNativeRootServer,
@@ -29,10 +29,13 @@ import {
 	type PortableServer,
 	type PortableServerSession,
 } from "../src/portable.js";
-import { createServer as createWasmRootServer } from "../src/wasm-create-server.js";
-import { InMemoryRelay, type UdpTransport } from "../src/wasm-relay.js";
+import { createServer as createWasmRootServer } from "../src/wasm/server/wasm-create-server.js";
+import {
+	InMemoryRelay,
+	type UdpTransport,
+} from "../src/wasm/transport/wasm-relay.js";
 import { nativeToWebTransportLike } from "../src/webtransport-like-native.js";
-import { wasmToWebTransportLike } from "../src/webtransport-like-wasm.js";
+import { wasmToWebTransportLike } from "../src/wasm/facade/webtransport-like-wasm.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import {
 	nextWithTimeout,

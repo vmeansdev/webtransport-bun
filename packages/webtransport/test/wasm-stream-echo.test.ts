@@ -3,8 +3,8 @@ import {
 	WasmEndpoint,
 	type WasmModule,
 	type WasmSessionEvents,
-} from "../src/backend-wasm.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+} from "../src/wasm/endpoint/endpoint.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 // Soft-skip when pkg is absent (local `bun test packages/`). With

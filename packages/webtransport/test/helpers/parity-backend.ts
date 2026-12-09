@@ -19,8 +19,8 @@ import {
 	WasmTransportManager,
 	WasmWebTransport,
 	wasmClientPoolMetricsSnapshot,
-} from "../../src/backend.js";
-import type { WasmModule } from "../../src/backend-wasm.js";
+} from "../../src/wasm/api.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
 import {
 	clientPoolMetricsSnapshot,
 	WebTransport,
@@ -33,8 +33,8 @@ import {
 	type PortableServerSession,
 } from "../../src/portable.js";
 import type { WebTransportCloseInfo } from "../../src/types.js";
-import { InMemoryRelay } from "../../src/wasm-relay.js";
-import type { WasmWebTransportOptions } from "../../src/wasm-webtransport.js";
+import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
+import type { WasmWebTransportOptions } from "../../src/wasm/facade/wasm-webtransport.js";
 import { type GeneratedCert, generateLocalhostCert } from "./certs.js";
 import { nextPort, openWTWithRetry } from "./network.js";
 import { loadWasmModule, wasmAvailable } from "./wasm-availability.js";

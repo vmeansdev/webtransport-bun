@@ -7,7 +7,7 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import type { WasmModule } from "../src/backend-wasm.js";
+import type { WasmModule } from "../src/wasm/endpoint/endpoint.js";
 import {
 	connect,
 	createServer,
@@ -17,8 +17,8 @@ import {
 	WebTransportError,
 } from "../src/index.js";
 import { createServer as createPortableServer } from "../src/portable.js";
-import { createServer as createWasmPlugServer } from "../src/wasm-create-server.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { createServer as createWasmPlugServer } from "../src/wasm/server/wasm-create-server.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { generateCertForNames } from "./helpers/certs.js";
 import { withTimeout } from "./helpers/harness.js";
 

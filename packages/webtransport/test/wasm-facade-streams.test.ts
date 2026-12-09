@@ -15,7 +15,7 @@ import type {
 	WasmPayloadReservation,
 	WasmSession,
 	WasmStream,
-} from "../src/backend.js";
+} from "../src/wasm/api.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_INVALID_ARGUMENT,
@@ -26,11 +26,11 @@ import {
 	WebTransportError,
 } from "../src/errors.js";
 import { StreamActivity } from "../src/stream-idle.js";
-import { WasmServerSession } from "../src/wasm-server-session.js";
+import { WasmServerSession } from "../src/wasm/server/wasm-server-session.js";
 import {
 	WasmWebTransport,
 	WasmWebTransportSendGroup,
-} from "../src/wasm-webtransport.js";
+} from "../src/wasm/facade/wasm-webtransport.js";
 import { readWithTimeout } from "./helpers/harness.js";
 
 type ScriptedStream = {

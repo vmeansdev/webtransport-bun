@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { WasmSession, WasmStream, WasmWebTransport } from "../src/backend.js";
+import { WasmSession, WasmStream, WasmWebTransport } from "../src/wasm/api.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_QUEUE_FULL,

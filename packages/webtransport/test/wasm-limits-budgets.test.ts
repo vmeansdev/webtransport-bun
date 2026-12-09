@@ -5,9 +5,9 @@ import {
 	WasmStream,
 	WasmTransportManager,
 	WasmWebTransport,
-} from "../src/backend.js";
+} from "../src/wasm/api.js";
 import { StreamActivity } from "../src/stream-idle.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { readWithTimeout } from "./helpers/harness.js";
 import {
 	fakeManager,

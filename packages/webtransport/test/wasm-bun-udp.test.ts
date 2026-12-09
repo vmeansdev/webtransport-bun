@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { connectWasm, createWasmServer } from "../src/backend.js";
-import type { WasmModule } from "../src/backend-wasm.js";
-import { BunUdpTransport } from "../src/bun-udp.js";
+import { connectWasm, createWasmServer } from "../src/wasm/api.js";
+import type { WasmModule } from "../src/wasm/endpoint/endpoint.js";
+import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 // Soft-skip when pkg is absent (local `bun test packages/`). With

@@ -474,7 +474,7 @@ identical rather than preventing a hang.
 `rateLimits` rates (`handshakesPerSec`, `streamsPerSec`, `datagramsPerSec`)
 are finite numbers `>= 0` and may be fractional; bursts (`handshakesBurst`,
 `handshakesBurstPerPrefix`, `streamsBurst`, `datagramsBurst`) are integers
-`>= 0`. The wasm backend validates its own limits (`backend.ts`).
+`>= 0`. The wasm backend validates its own limits (`wasm/api.ts`).
 
 #### Rate limits on `/wasm`
 

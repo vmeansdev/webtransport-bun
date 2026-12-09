@@ -2,9 +2,13 @@
 // per-session close semantics, close-code propagation, and IPv6 addressing.
 
 import { describe, expect, test } from "bun:test";
-import { connectWasm, serveOverUdp, type WasmSession } from "../src/backend.js";
-import { formatAddr, type WasmModule } from "../src/backend-wasm.js";
-import { BunUdpTransport } from "../src/bun-udp.js";
+import {
+	connectWasm,
+	serveOverUdp,
+	type WasmSession,
+} from "../src/wasm/api.js";
+import { formatAddr, type WasmModule } from "../src/wasm/endpoint/endpoint.js";
+import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
 import { E_TLS } from "../src/errors.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

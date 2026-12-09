@@ -3,7 +3,7 @@ import {
 	generateCert,
 	serverCertificateHashes,
 	type WasmCertModule,
-} from "../src/wasm-cert.js";
+} from "../src/wasm/server/wasm-cert.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 interface WasmCertFfiModule extends WasmCertModule {

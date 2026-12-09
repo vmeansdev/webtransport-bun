@@ -100,7 +100,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Tests:** `Uint16Array`, `Float32Array`, `DataView`, `ArrayBuffer` round-trip byte-exact on stream writable, server writable, datagram writable and `sendDatagram`; a string rejects with `TypeError`.
 
 ### N2b. BufferSource normaliser, WASM facade (P1 N2)
-- **Files:** `packages/webtransport/src/wasm-webtransport.ts`, `wasm-server-session.ts` (if it has a write path), one new real-engine test file.
+- **Files:** `packages/webtransport/src/wasm/facade/wasm-webtransport.ts`, `wasm-server-session.ts` (if it has a write path), one new real-engine test file.
 - **Fix:** apply M3 at wasm-webtransport.ts:296-299 and :791-793, which pass chunks unnormalised to wasm-bindgen `&[u8]` parameters. This is from reading, not yet executed; the test establishes it first.
 - **After:** N2a (imports M3), G2 (same file), R1b.
 
@@ -121,7 +121,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Tests:** each bound rejects just above and accepts at the limit; Rust unit tests for `limits.rs`. `options-validation.test.ts` is unaffected because M4 has no cross-check.
 
 ### N4a-doc. Document the ceiling and apply it to WASM (after N4a)
-- **Files:** `docs/SPEC.md`, `docs/OPERATIONS.md` (per-connection cost of stream limits), `packages/webtransport/src/backend.ts` (`normalizeWasmEndpointOptions` applies M4), one test file.
+- **Files:** `docs/SPEC.md`, `docs/OPERATIONS.md` (per-connection cost of stream limits), `packages/webtransport/src/wasm/api.ts` (`normalizeWasmEndpointOptions` applies M4), one test file.
 
 ### N4b. `close()` argument validation (P2)
 - **Files:** `packages/webtransport/src/index.ts`, one new test file.
@@ -194,7 +194,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Check during the phase:** a non-pooled manager releases its UDP socket once the engine reports its only connection closed, so a script that calls `session.close()` can exit.
 
 ### W4. Datagram receive overflow; rate-limit table (P1 W7, G2 engine half; P2 bucket table)
-- **Files:** `endpoint.rs`, `governor.rs`, `endpoint_tests.rs`, `packages/webtransport/src/backend.ts` (map the counter), `SECURITY.md`.
+- **Files:** `endpoint.rs`, `governor.rs`, `endpoint_tests.rs`, `packages/webtransport/src/wasm/api.ts` (map the counter), `SECURITY.md`.
 - **Fixes:** (1) M2: when a popped datagram fails `try_push_event` (endpoint.rs:3659-3667), drop it, bump a governor counter and continue; keep the zero-budget park at :3623. Surface the counter in the governor snapshot and map it to `datagramsDropped`. The existing test that accepts a connection close here is changed to require the drop. The "rate limiter unavailable" close stays but goes through M1. (2) At the bucket cap, evict the least-recently-used zero-owner bucket instead of refusing new peers; stop scanning the whole table on every check.
 - **Tests:** budget 1500 B, two 1000 B datagrams → one delivered, one dropped, connection alive, counter 1; 4,000 distinct sources followed by a new peer → admitted.
 - **Recorded limitation (`SECURITY.md`):** without QUIC Retry, a spoofed-source Initial flood can still occupy `maxHandshakesInFlight` for `handshakeTimeoutMs`; memory is bounded once A2 lands. A pressure-gated Retry is the follow-up design (§10).
@@ -220,28 +220,28 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Tests:** 64 KiB ring, 200 KiB written, with a 20 ms/record consumer and with a 300 ms delayed open → all bytes delivered and a terminal `eof`.
 
 ### G2. Datagram facade (P1 G2 JS half; P2 `bytes` reads)
-- **Files:** `packages/webtransport/src/wasm-webtransport.ts`, `wasm-server-session.ts`, one new test file, `docs/PARITY_MATRIX.md`.
+- **Files:** `packages/webtransport/src/wasm/facade/wasm-webtransport.ts`, `wasm-server-session.ts`, one new test file, `docs/PARITY_MATRIX.md`.
 - **Fixes:** the facade subscribes to datagrams on first pull, not at construction; its queue has a fixed bound with drop-oldest and releases the reservation on drop — documented as the fixed internal equivalent of W3C `incomingHighWaterMark`; `cancel()` releases everything that arrives later. The `bytes` readable captures its controller in `start`, applies a close that happened before the first pull, and answers a pending BYOB request on close.
 - **Tests:** a streams-only server stays connected after 2 MiB of unread datagrams, its streams keep working and `datagramsDropped` is greater than 0 (this covers W4's counter mapping in `backend.ts`); `bytes` reads after close resolve `done`.
 
 ### G3. Client pool (P1 G3; P2 `connectWasmUnified` leak)
-- **Files:** `packages/webtransport/src/wasm-endpoint-pool.ts`, `backend.ts`, one new test file, `docs/SPEC.md`.
+- **Files:** `packages/webtransport/src/wasm/client/wasm-endpoint-pool.ts`, `backend.ts`, one new test file, `docs/SPEC.md`.
 - **Fixes:** every endpoint-shaping option is part of the pool key (peer address, limits, rate limits, `wtMaxSessions`, QPACK, ticket store); `enable0Rtt` with `allowPooling` is rejected as SPEC line 67 requires; a closed manager leaves the pool; managers are reference-counted and eviction skips ones with live sessions; the pooled manager owns its transport and an unused caller socket is closed; `connectWasmUnified` validates facade options before connecting and closes the manager if wrapping fails.
 - **Not here:** closing the connection after the last session — that is W3 item 5.
 - **Tests:** a connect for server #2 reaches server #2; two connects differing in limits do not share a manager; `enable0Rtt` + `allowPooling` rejects with `E_UNSUPPORTED_ARGUMENT`; connect after `manager.close()` succeeds on a fresh manager; eviction at the pool limit leaves a manager with a live session usable; an unused caller socket is closed on a pool hit; an invalid facade option leaves no session on the server.
 
 ### G4a. Per-connection stream map (P2)
-- **Files:** `packages/webtransport/src/backend.ts`, one new test file.
+- **Files:** `packages/webtransport/src/wasm/api.ts`, one new test file.
 - **Fix:** key stream→session entries by connection and session; clear them in `close()`.
 - **Test:** two clients, A closes → B's `streamsActive` unchanged.
 
 ### G4b. Close reason from the event (P2, JS half)
-- **Files:** `packages/webtransport/src/backend-wasm.ts`, `backend.ts`, one new test file.
+- **Files:** `packages/webtransport/src/wasm/endpoint/endpoint.ts`, `backend.ts`, one new test file.
 - **Fix:** the two close-event handlers (backend.ts:1302, 1337) use the `detail` carried by the event (W6) instead of `takeLastError()`. The four call-failure paths (:1686, :1698, :1742, :1791) keep `takeLastError()`, which is correct there because it is read immediately after the failing call; every other `wt_*` call that can set the slot takes and discards it so nothing stale survives.
 - **Test:** real engine — after a 2 MiB write on A, B's clean close has an empty reason.
 
 ### G5. Cert rotator and IndexedDB ticket host (P2 ×2)
-- **Files:** `packages/webtransport/src/wasm-cert.ts`, `ticket-store-hosts.ts`, two new test files.
+- **Files:** `packages/webtransport/src/wasm/server/wasm-cert.ts`, `ticket-store-hosts.ts`, two new test files.
 - **Fixes:** rotation delay is computed from `min(14, validityDays)` and clamped below 2^31 ms; a throwing rotation is caught, reported through an error callback and rescheduled. The IndexedDB host wires `onabort`/`onblocked`, does not cache a rejected open, and a ticket-store failure during connect degrades to a full handshake; `finally` blocks no longer throw.
 - **Tests:** `validityDays` 20 and 30 schedule one rotation before expiry; a throwing `onRotate` is followed by another attempt; an aborted transaction rejects instead of hanging.
 

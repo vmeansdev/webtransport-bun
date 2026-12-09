@@ -13,7 +13,7 @@ import { join } from "node:path";
 import {
 	FileTicketStoreHost,
 	IndexedDBTicketStoreHost,
-} from "../src/ticket-store-hosts.js";
+} from "../src/wasm/client/ticket-store-hosts.js";
 
 const BOUND_MS = 1000;
 

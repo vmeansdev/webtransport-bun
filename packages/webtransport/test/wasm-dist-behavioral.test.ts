@@ -3,9 +3,9 @@ import {
 	connectWasm,
 	normalizeWasmEndpointOptions,
 	WasmTransportManager,
-} from "../src/backend.js";
+} from "../src/wasm/api.js";
 import { loadWasmModule } from "../src/wasm.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { wasmDistAvailable } from "./helpers/wasm-dist-availability.js";
 
 /**

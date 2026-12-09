@@ -5,12 +5,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { connectWasm, createWasmServer } from "../src/backend.js";
-import { BunUdpTransport } from "../src/bun-udp.js";
+import { connectWasm, createWasmServer } from "../src/wasm/api.js";
+import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../src/sink.js";
 import { SinkReader, type SinkRecord } from "../src/sink-reader.js";
 import { openWasmReadSink, type WasmSinkStream } from "../src/wasm-sink.js";
-import { WasmWebTransport } from "../src/wasm-webtransport.js";
+import { WasmWebTransport } from "../src/wasm/facade/wasm-webtransport.js";
 import { nextWithTimeout, readWithTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

@@ -7,8 +7,8 @@
 // statically import `node:*`. The native branch — and only the native branch —
 // pulls in `./portable-native.js` through a dynamic import.
 
-import { type BackendKind, selectBackend } from "./backend.js";
-import type { WasmModule } from "./backend-wasm.js";
+import { type BackendKind, selectBackend } from "./wasm/api.js";
+import type { WasmModule } from "./wasm/endpoint/endpoint.js";
 import { E_INVALID_ARGUMENT, WebTransportError } from "./errors.js";
 import {
 	assertBooleanOption,
@@ -25,7 +25,7 @@ import type {
 	PortableTlsOptions,
 } from "./portable-types.js";
 import { assertNoServerCaPem, assertNoServerName } from "./server-tls-args.js";
-import type { WasmWebTransportOptions } from "./wasm-webtransport.js";
+import type { WasmWebTransportOptions } from "./wasm/facade/wasm-webtransport.js";
 
 export type { BackendKind };
 export type {
@@ -184,9 +184,9 @@ async function createWasmPortableServer(
 		{ validateW3CWrapOptions },
 		{ toWasmServerSession },
 	] = await Promise.all([
-		import("./wasm-create-server.js"),
+		import("./wasm/server/wasm-create-server.js"),
 		import("./w3c-client-options.js"),
-		import("./wasm-server-session.js"),
+		import("./wasm/server/wasm-server-session.js"),
 	]);
 	const { wasmOptions } = opts;
 	// Fail at startup, not on the first stream a session opens.

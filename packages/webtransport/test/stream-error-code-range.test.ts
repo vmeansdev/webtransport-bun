@@ -15,7 +15,7 @@ import {
 	normalizeWasmEndpointOptions,
 	WasmStream,
 	type WasmTransportManager,
-} from "../src/backend.js";
+} from "../src/wasm/api.js";
 import {
 	connect,
 	createServer,

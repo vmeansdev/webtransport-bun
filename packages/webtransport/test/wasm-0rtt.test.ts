@@ -7,14 +7,17 @@ import {
 	createWasmServer,
 	normalizeWasmEndpointOptions,
 	serveOverUdp,
-} from "../src/backend.js";
-import type { TicketStoreHost } from "../src/backend-wasm.js";
-import { MemoryTicketStoreHost } from "../src/backend-wasm.js";
+} from "../src/wasm/api.js";
+import type { TicketStoreHost } from "../src/wasm/endpoint/endpoint.js";
+import { MemoryTicketStoreHost } from "../src/wasm/endpoint/endpoint.js";
 import {
 	FileTicketStoreHost,
 	IndexedDBTicketStoreHost,
-} from "../src/ticket-store-hosts.js";
-import { InMemoryRelay, type UdpTransport } from "../src/wasm-relay.js";
+} from "../src/wasm/client/ticket-store-hosts.js";
+import {
+	InMemoryRelay,
+	type UdpTransport,
+} from "../src/wasm/transport/wasm-relay.js";
 import { installFakeIndexedDB } from "./helpers/indexeddb-double.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

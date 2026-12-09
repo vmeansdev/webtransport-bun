@@ -1,8 +1,11 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { connectWasm } from "../src/backend.js";
-import type { WasmModule } from "../src/backend-wasm.js";
-import { BunUdpTransport } from "../src/bun-udp.js";
-import { generateCert, type WasmCertModule } from "../src/wasm-cert.js";
+import { connectWasm } from "../src/wasm/api.js";
+import type { WasmModule } from "../src/wasm/endpoint/endpoint.js";
+import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
+import {
+	generateCert,
+	type WasmCertModule,
+} from "../src/wasm/server/wasm-cert.js";
 import { forEachWithTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

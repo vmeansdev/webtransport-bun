@@ -11,8 +11,8 @@ import {
 	createWasmServer,
 	normalizeWasmEndpointOptions,
 	serveOverUdp,
-} from "../src/backend.js";
-import type { WasmModule } from "../src/backend-wasm.js";
+} from "../src/wasm/api.js";
+import type { WasmModule } from "../src/wasm/endpoint/endpoint.js";
 import {
 	checkStreamErrorCode,
 	extractStreamErrorCode,
@@ -29,8 +29,8 @@ import {
 	WebTransportError,
 } from "../src/index.js";
 import { createServer as createPortableServer } from "../src/portable.js";
-import { createServer as createWasmPlugServer } from "../src/wasm-create-server.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { createServer as createWasmPlugServer } from "../src/wasm/server/wasm-create-server.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 
 const cert = generateLocalhostCert();

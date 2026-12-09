@@ -3,9 +3,9 @@ import {
 	connectWasm,
 	createWasmServer,
 	type WasmSession,
-} from "../src/backend.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
-import { toWasmServerSession } from "../src/wasm-server-session.js";
+} from "../src/wasm/api.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
+import { toWasmServerSession } from "../src/wasm/server/wasm-server-session.js";
 import { nextWithTimeout, withTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

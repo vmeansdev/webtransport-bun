@@ -3,12 +3,18 @@ import {
 	connectWasm,
 	createUnifiedClient,
 	normalizeWasmEndpointOptions,
-} from "../src/backend.js";
-import { WasmEndpoint, type WasmSessionEvents } from "../src/backend-wasm.js";
+} from "../src/wasm/api.js";
+import {
+	WasmEndpoint,
+	type WasmSessionEvents,
+} from "../src/wasm/endpoint/endpoint.js";
 import { E_TLS } from "../src/errors.js";
-import { createServer as createWasmServer } from "../src/wasm-create-server.js";
-import { wasmCaFingerprint, wasmPoolKey } from "../src/wasm-endpoint-pool.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { createServer as createWasmServer } from "../src/wasm/server/wasm-create-server.js";
+import {
+	wasmCaFingerprint,
+	wasmPoolKey,
+} from "../src/wasm/client/wasm-endpoint-pool.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { withTimeout } from "./helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { connectWasm } from "../src/backend.js";
+import { connectWasm } from "../src/wasm/api.js";
 import {
 	createServer as createRootServer,
 	E_TLS,
@@ -15,7 +15,7 @@ import {
 	type SessionWebStreams,
 	sessionWebStreams,
 } from "../src/server-internals.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import {
 	forEachWithTimeout,

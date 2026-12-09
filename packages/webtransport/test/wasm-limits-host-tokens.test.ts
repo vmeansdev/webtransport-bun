@@ -3,9 +3,9 @@ import {
 	normalizeWasmEndpointOptions,
 	WasmStream,
 	WasmTransportManager,
-} from "../src/backend.js";
-import type { UdpTransport } from "../src/wasm-relay.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+} from "../src/wasm/api.js";
+import type { UdpTransport } from "../src/wasm/transport/wasm-relay.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import {
 	fakeModuleWithHostTokens,
 	incomingQueueLength,

@@ -4,8 +4,8 @@ import {
 	createWasmServer,
 	normalizeWasmEndpointOptions,
 	type WasmSession,
-} from "../src/backend.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+} from "../src/wasm/api.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 const wasm = wasmAvailable

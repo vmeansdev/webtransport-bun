@@ -8,7 +8,7 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { connectWasm, WasmWebTransport } from "../src/backend.js";
+import { connectWasm, WasmWebTransport } from "../src/wasm/api.js";
 import {
 	connect,
 	createServer as createNativeServer,
@@ -16,8 +16,8 @@ import {
 	WebTransportError,
 } from "../src/index.js";
 import { webIdlLongLong } from "../src/send-scheduler.js";
-import { createServer as createWasmServer } from "../src/wasm-create-server.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { createServer as createWasmServer } from "../src/wasm/server/wasm-create-server.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "./helpers/certs.js";
 import { sleep, withTimeout } from "./helpers/harness.js";
 import { nextPort } from "./helpers/network.js";

@@ -8,8 +8,8 @@
  * systematic counterpart for mixed pairs.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { connectWasm, WasmWebTransport } from "../src/backend.js";
-import { BunUdpTransport } from "../src/bun-udp.js";
+import { connectWasm, WasmWebTransport } from "../src/wasm/api.js";
+import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
 import {
 	createServer as createNativeRootServer,
 	WebTransport,
@@ -19,7 +19,7 @@ import {
 	type PortableCreateServerOptions,
 	type PortableServerSession,
 } from "../src/portable.js";
-import { createServer as createWasmRootServer } from "../src/wasm-create-server.js";
+import { createServer as createWasmRootServer } from "../src/wasm/server/wasm-create-server.js";
 import {
 	nextWithTimeout,
 	readWithTimeout,

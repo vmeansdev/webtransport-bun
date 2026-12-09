@@ -1,564 +1,17 @@
 // wasm.d.ts
-import type { WasmModule } from "./backend-wasm.js";
-export { type BackendKind, connectWasm, connectWasmUnified, createUnifiedClient, createWasmServer, DEFAULT_WASM_LIMITS, DEFAULT_WASM_RATE_LIMITS, FileTicketStoreHost, IndexedDBTicketStoreHost, isWasmRuntime, MemoryTicketStoreHost, type NativeClientArgs, normalizeWasmEndpointOptions, selectBackend, serveOverUdp, type TicketStoreHost, toWasmServerSession, type WasmClientArgs, type WasmConnectOptions, type WasmEndpointOptions, type WasmLimitsOptions, type WasmNormalizedEndpointOptions, type WasmNormalizedLimits, type WasmNormalizedRateLimits, type WasmRateLimitOptions, WasmServerSession, type WasmSession, type WasmStream, WasmTransportManager, WasmWebTransport, wasmClientPoolMetricsSnapshot, } from "./backend.js";
-export type { WasmModule, WasmSessionEvents } from "./backend-wasm.js";
+import type { WasmModule } from "./wasm/endpoint/endpoint.js";
+export { type BackendKind, connectWasm, connectWasmUnified, createUnifiedClient, createWasmServer, DEFAULT_WASM_LIMITS, DEFAULT_WASM_RATE_LIMITS, FileTicketStoreHost, IndexedDBTicketStoreHost, isWasmRuntime, MemoryTicketStoreHost, type NativeClientArgs, normalizeWasmEndpointOptions, selectBackend, serveOverUdp, type TicketStoreHost, toWasmServerSession, type WasmClientArgs, type WasmConnectOptions, type WasmEndpointOptions, type WasmLimitsOptions, type WasmNormalizedEndpointOptions, type WasmNormalizedLimits, type WasmNormalizedRateLimits, type WasmRateLimitOptions, WasmServerSession, type WasmSession, type WasmStream, WasmTransportManager, WasmWebTransport, wasmClientPoolMetricsSnapshot, } from "./wasm/api.js";
+export type { WasmModule, WasmSessionEvents, } from "./wasm/endpoint/endpoint.js";
 export type { WebTransportLike, WtBidiStream, WtCloseInfo, } from "./shared.js";
 export type { WebTransportCongestionControl } from "./types.js";
 export type { LogEvent } from "./user-log.js";
 export { createW3CMappedError, normalizeW3CBrowserName, validateW3CClientOptions, type W3CClientOptionSurface, type W3CCongestionControl, type W3CDatagramsReadableType, } from "./w3c-client-options.js";
-export { createIwaServer, createServer, loadWasmWebModule, type WasmCreateServerOptions, type WasmCreateServerTls, type WasmSniEntry, type WasmWebTransportServer, } from "./wasm-create-server.js";
-export { validateWasmWebTransportOptions, type WasmWebTransportOptions, WasmWebTransportSendGroup, } from "./wasm-webtransport.js";
+export { createIwaServer, createServer, loadWasmWebModule, type WasmCreateServerOptions, type WasmCreateServerTls, type WasmSniEntry, type WasmWebTransportServer, } from "./wasm/server/wasm-create-server.js";
+export { validateWasmWebTransportOptions, type WasmWebTransportOptions, WasmWebTransportSendGroup, } from "./wasm/facade/wasm-webtransport.js";
 export declare function loadWasmModule(): Promise<WasmModule>;
-export { DirectSocketsUdpTransport } from "./direct-sockets.js";
-export { type GeneratedCert, generateCert, serverCertificateHashes, type WasmCertModule, WasmCertRotator, } from "./wasm-cert.js";
-export { InMemoryRelay, type UdpTransport } from "./wasm-relay.js";
-
-// backend-wasm.d.ts
-import type { ConnStatsSnapshot } from "./wasm/endpoint-helpers.js";
-import type { WasmEndpointConstructorOptions, WasmModule, WasmSessionEvents } from "./wasm/endpoint-types.js";
-import type { UdpTransport } from "./wasm-relay.js";
-export { formatAddr, MemoryTicketStoreHost, type TicketStoreHost, type WasmClientTrust, type WasmEndpointConstructorOptions, type WasmModule, type WasmSessionEvents, wasmTlsRefusalCode, } from "./wasm/endpoint-types.js";
-export { type DecodedWasmEvent, decodeWasmEvent, } from "./wasm/event-decode.js";
-export { dispatchDecodedWasmEvent } from "./wasm/event-dispatch.js";
-export declare class WasmEndpoint {
-    private static readonly build;
-    private readonly pumper;
-    private readonly ops;
-    onError: ((err: unknown) => void) | null;
-    private constructor();
-    static create(wasm: WasmModule, udp: UdpTransport, isServer: boolean, addr: string, peerAddr: string, optionsOrEvents?: WasmEndpointConstructorOptions | WasmSessionEvents, events?: WasmSessionEvents): WasmEndpoint;
-    static createPinnedClient(wasm: WasmModule, udp: UdpTransport, addr: string, peerAddr: string, certHashesBase64: string, optionsOrEvents?: WasmEndpointConstructorOptions | WasmSessionEvents, events?: WasmSessionEvents): WasmEndpoint;
-    static createCaVerifiedClient(wasm: WasmModule, udp: UdpTransport, addr: string, peerAddr: string, caPem: string, optionsOrEvents?: WasmEndpointConstructorOptions | WasmSessionEvents, events?: WasmSessionEvents): WasmEndpoint;
-    static adopt(wasm: WasmModule, udp: UdpTransport, eid: number, events?: WasmSessionEvents): WasmEndpoint;
-    releaseHostReservation(token: number): boolean;
-    takeLastError(): string;
-    governorSnapshot(): string;
-    waitForProgress(maxMs?: number): Promise<void>;
-    pump(): void;
-    closeConn(conn: number, code?: number, reason?: string): void;
-    beginClose(): void;
-    finishClose(): void;
-    close(): void;
-    connect(authority: string): number;
-    sendDatagram(conn: number, sessionId: bigint, data: Uint8Array): boolean;
-    maxDatagramSize(conn: number, sessionId: bigint): number;
-    takeDatagramSendError(): string;
-    openStream(conn: number, sessionId: bigint, bidi: boolean, retry?: boolean): number;
-    openSession(conn: number): bigint | null;
-    closeSession(conn: number, sessionId: bigint, code: number, reason: string): boolean;
-    drainSession(conn: number, sessionId: bigint): boolean;
-    has0Rtt(conn: number): boolean;
-    connPeer(conn: number): {
-        ip: string;
-        port: number;
-    } | null;
-    connStats(conn: number, sessionId: bigint): ConnStatsSnapshot | null;
-    updateTls(configJson: string): string;
-    tlsSnapshot(): string;
-    accepted0Rtt(conn: number): boolean;
-    enable0Rtt(): boolean;
-    dumpClientTicket(serverName: string): Uint8Array | null;
-    importClientTicket(serverName: string, blob: Uint8Array): boolean;
-    streamWrite(stream: number, data: Uint8Array): number;
-    takeStreamWriteError(): string;
-    streamPause(stream: number): void;
-    streamResume(stream: number): void;
-    streamFinish(stream: number): void;
-    streamReset(stream: number, code: number): void;
-    streamStop(stream: number, code: number): void;
-}
-
-// backend.d.ts
-export { connectWasm, type WasmConnectOptions } from "./backend/connect.js";
-export { WasmTransportManager } from "./backend/manager.js";
-export { normalizeWasmEndpointOptions } from "./backend/options.js";
-export { DEFAULT_WASM_LIMITS, DEFAULT_WASM_RATE_LIMITS, WASM_ENDPOINT_OPTION_KEYS, type WasmEndpointOptions, type WasmLimitsOptions, type WasmNormalizedEndpointOptions, type WasmNormalizedLimits, } from "./backend/options-defaults.js";
-export type { WasmPayloadReservation } from "./backend/reservations.js";
-export { createWasmServer, serveOverUdp } from "./backend/server.js";
-export { WasmSession } from "./backend/session.js";
-export { WasmStream } from "./backend/stream.js";
-export { type BackendKind, connectWasmUnified, createUnifiedClient, isWasmRuntime, type NativeClientArgs, selectBackend, type WasmClientArgs, type WasmConnectionStats, } from "./backend/unified.js";
-export { MemoryTicketStoreHost, type TicketStoreHost } from "./backend-wasm.js";
-export { FileTicketStoreHost, IndexedDBTicketStoreHost, } from "./ticket-store-hosts.js";
-export type { MetricsSnapshot, SessionMetricsSnapshot, WasmNormalizedRateLimits, WasmRateLimitOptions, } from "./types.js";
-export { __resetWasmClientPoolForTests, wasmClientPoolMetricsSnapshot, } from "./wasm-endpoint-pool.js";
-export { toWasmServerSession, WasmServerSession, } from "./wasm-server-session.js";
-export { WasmWebTransport } from "./wasm-webtransport.js";
-
-// backend/connect-options.d.ts
-import type { TicketStoreHost } from "../backend-wasm.js";
-import type { WebTransportCongestionControl } from "../types.js";
-import type { LogEvent } from "../user-log.js";
-import { type W3CClientOptionSurface } from "../w3c-client-options.js";
-import type { WasmLimitsOptions } from "./options-defaults.js";
-export interface WasmConnectOptions {
-    certHashBase64?: string;
-    caPem?: string;
-    limits?: WasmLimitsOptions;
-    wtMaxSessions?: number;
-    enable0Rtt?: boolean;
-    shareProcess0RttTicketStore?: boolean;
-    qpackMaxTableCapacity?: number;
-    qpackBlockedStreams?: number;
-    enableDynamicQpack?: boolean;
-    ticketStore?: TicketStoreHost;
-    allowPooling?: boolean;
-    requireUnreliable?: boolean;
-    congestionControl?: WebTransportCongestionControl;
-    serverCertificateHashes?: W3CClientOptionSurface["serverCertificateHashes"];
-    log?: (event: LogEvent) => void;
-    debug?: boolean;
-    strictW3CErrors?: boolean;
-    datagramsReadableType?: "bytes" | "default";
-}
-export declare const WASM_CONNECT_OPTION_KEYS: readonly ["certHashBase64", "caPem", "limits", "wtMaxSessions", "enable0Rtt", "shareProcess0RttTicketStore", "qpackMaxTableCapacity", "qpackBlockedStreams", "enableDynamicQpack", "ticketStore", "allowPooling", "requireUnreliable", "congestionControl", "serverCertificateHashes", "strictW3CErrors", "datagramsReadableType", "log", "debug"];
-
-// backend/connect.d.ts
-import type { WasmModule } from "../backend-wasm.js";
-import type { UdpTransport } from "../wasm-relay.js";
-import { type WasmConnectOptions } from "./connect-options.js";
-import { WasmTransportManager } from "./manager.js";
-import type { WasmSession } from "./session.js";
-export type { WasmConnectOptions } from "./connect-options.js";
-export declare function connectWasm(wasm: WasmModule, udp: UdpTransport, authority: string, addr?: string, peerAddr?: string, opts?: WasmConnectOptions): Promise<{
-    session: WasmSession;
-    manager: WasmTransportManager;
-}>;
-
-// backend/manager-logger.d.ts
-export type ManagerLogFn = (event: {
-    type: string;
-    [k: string]: unknown;
-}) => void;
-export declare class ManagerLogger {
-    private logFn;
-    private debugLog;
-    constructor(logFn?: ManagerLogFn | null, debugLog?: boolean);
-    set(log: ManagerLogFn | null, debug: boolean): void;
-    emit(type: string, fields?: Record<string, unknown>, debugFields?: Record<string, unknown>): void;
-}
-
-// backend/manager-tls.d.ts
-import { type TicketStoreHost, type WasmEndpoint } from "../backend-wasm.js";
-import type { MetricsSnapshot } from "../types.js";
-import type { WasmNormalizedEndpointOptions } from "./options-defaults.js";
-export type WasmUpdateTlsOptions = {
-    certPem?: string;
-    keyPem?: string;
-    sni?: Array<{
-        serverName: string;
-        certPem: string;
-        keyPem: string;
-    }>;
-    sniUpsert?: Array<{
-        serverName: string;
-        certPem: string;
-        keyPem: string;
-    }>;
-    sniRemove?: string[];
-    unknownSniPolicy?: "reject" | "default";
-};
-export declare function hydrateManagerTickets(params: {
-    endpoint: WasmEndpoint;
-    ticketStore: TicketStoreHost | null;
-    options: WasmNormalizedEndpointOptions;
-    authority: string;
-    emitLog: (type: string, fields?: Record<string, unknown>) => void;
-    reportResourceError: (error: unknown) => void;
-}): Promise<boolean>;
-export declare function dumpManagerTickets(params: {
-    endpoint: WasmEndpoint;
-    ticketStore: TicketStoreHost | null;
-    options: WasmNormalizedEndpointOptions;
-    authority: string;
-}): Promise<boolean>;
-export declare function buildManagerMetricsSnapshot(params: {
-    endpoint: WasmEndpoint;
-    sessionsActive: number;
-    streamsActive: number;
-    datagramsIn: number;
-    datagramsOut: number;
-    datagramsDropped: number;
-    queuedBytesGlobal: number;
-    backpressureWaitCount: number;
-    backpressureTimeoutCount: number;
-}): MetricsSnapshot;
-export declare function updateManagerTls(endpoint: WasmEndpoint, tls: WasmUpdateTlsOptions, emitLog: (type: string, fields?: Record<string, unknown>) => void): Promise<void>;
-export declare function readManagerTlsSnapshot(endpoint: WasmEndpoint): {
-    unknownSniPolicy: "reject" | "default";
-    defaultCertPresent: boolean;
-    sniServerNames: string[];
-    defaultCertHashBase64?: string;
-};
-export declare function persistManagerTicketsOnClose(params: {
-    ticketStore: TicketStoreHost | null;
-    options: WasmNormalizedEndpointOptions;
-    lastAuthority: string | null;
-    dumpTickets: (authority: string) => Promise<boolean>;
-    emitLog: (type: string, fields?: Record<string, unknown>) => void;
-    reportResourceError: (err: unknown) => void;
-}): Promise<void>;
-export declare function closeManagerResources(params: {
-    endpoint: WasmEndpoint;
-    sessions: Map<string, {
-        _markClosed(info: {
-            code?: number;
-            reason?: string;
-        }, detail?: string): void;
-    }>;
-    streams: Map<number, {
-        _dropRetained(): void;
-    }>;
-    streamSessionIds: Map<number, unknown>;
-    failedPendingOpens: Map<string, string>;
-    hostReservations: Set<{
-        release(): boolean;
-    }>;
-    rejectDatagramWaiters: () => void;
-    closeListeners: Set<() => void>;
-    takeOwnedTransport: () => {
-        close?: () => void;
-    } | null;
-    captureSnapshot: () => void;
-    reportError: (err: unknown) => void;
-}): void;
-
-// backend/manager.d.ts
-import { type TicketStoreHost, WasmEndpoint, type WasmModule } from "../backend-wasm.js";
-import type { MetricsSnapshot } from "../types.js";
-import type { UdpTransport } from "../wasm-relay.js";
-import { type ManagerLogFn } from "./manager-logger.js";
-import { type WasmUpdateTlsOptions } from "./manager-tls.js";
-import type { WasmNormalizedEndpointOptions } from "./options-defaults.js";
-import { WasmSession } from "./session.js";
-/** @experimental */
-export declare class WasmTransportManager {
-    readonly isServer: boolean;
-    readonly endpoint: WasmEndpoint;
-    readonly options: WasmNormalizedEndpointOptions;
-    readonly ticketStore: TicketStoreHost | null;
-    onCallbackError: ((err: unknown) => void) | null;
-    private readonly metrics;
-    private readonly logger;
-    private readonly lifecycle;
-    private constructor();
-    static create(wasm: WasmModule, udp: UdpTransport, isServer: boolean, addr: string, peerAddr: string, onSession: ((session: WasmSession) => void) | null, options: WasmNormalizedEndpointOptions, certHashesBase64?: string, ticketStore?: TicketStoreHost | null, caPem?: string): WasmTransportManager;
-    static adopt(wasm: WasmModule, udp: UdpTransport, eid: number, onSession: (session: WasmSession) => void, options: WasmNormalizedEndpointOptions): WasmTransportManager;
-    connectClient(authority: string): WasmSession;
-    get isClosed(): boolean;
-    get activeSessionCount(): number;
-    hydrateTicketsFromHost(authority: string): Promise<boolean>;
-    rememberAuthority(authority: string): void;
-    dumpTicketsToHost(authority: string): Promise<boolean>;
-    metricsSnapshot(): MetricsSnapshot;
-    setLog(log: ManagerLogFn | null, debug?: boolean): void;
-    ownTransport(udp: UdpTransport): void;
-    close(): Promise<void>;
-    updateTls(tls: WasmUpdateTlsOptions): Promise<void>;
-    tlsSnapshot(): {
-        unknownSniPolicy: "reject" | "default";
-        defaultCertPresent: boolean;
-        sniServerNames: string[];
-        defaultCertHashBase64?: string;
-    };
-    takeResourceError(): string;
-    resourceSnapshot(): {
-        hostReservationsActive: number;
-        hostQueuedBytesGlobal: number;
-        rustQueuedBytesGlobal: number;
-        rustHostTokensActive: number;
-    };
-    openSession(conn: number): Promise<WasmSession>;
-}
-
-// backend/options-defaults.d.ts
-import type { TicketStoreHost } from "../backend-wasm.js";
-import { WebTransportError } from "../errors.js";
-import type { ErrorCode, WasmNormalizedRateLimits, WasmRateLimitOptions, WebTransportCongestionControl } from "../types.js";
-export type WasmLimitsOptions = {
-    maxSessions?: number;
-    maxHandshakesInFlight?: number;
-    maxStreamsPerSessionBidi?: number;
-    maxStreamsPerSessionUni?: number;
-    maxStreamsGlobal?: number;
-    maxDatagramSize?: number;
-    maxQueuedBytesGlobal?: number;
-    maxQueuedBytesPerSession?: number;
-    maxQueuedBytesPerStream?: number;
-    backpressureTimeoutMs?: number;
-    handshakeTimeoutMs?: number;
-    idleTimeoutMs?: number;
-    streamIdleWarningMs?: number;
-};
-export declare const WASM_LIMITS_OPTION_KEYS: readonly ["maxSessions", "maxHandshakesInFlight", "maxStreamsPerSessionBidi", "maxStreamsPerSessionUni", "maxStreamsGlobal", "maxDatagramSize", "maxQueuedBytesGlobal", "maxQueuedBytesPerSession", "maxQueuedBytesPerStream", "backpressureTimeoutMs", "handshakeTimeoutMs", "idleTimeoutMs", "streamIdleWarningMs"];
-export declare const WASM_RATE_LIMIT_OPTION_KEYS: readonly ["handshakesPerSec", "handshakesBurst", "streamsPerSec", "streamsBurst", "datagramsPerSec", "datagramsBurst", "streamOpensPerSec", "streamOpensBurst", "datagramsIngressPerSec", "datagramsIngressBurst"];
-export type WasmRateLimitName = keyof typeof DEFAULT_WASM_RATE_LIMITS;
-export declare const NATIVE_RATE_LIMIT_NAMES: Partial<Record<WasmRateLimitName, keyof WasmRateLimitOptions>>;
-export declare const DEFAULT_WASM_LIMITS: Readonly<Required<WasmLimitsOptions>>;
-export declare const DEFAULT_WASM_RATE_LIMITS: Readonly<WasmNormalizedRateLimits>;
-export type WasmNormalizedLimits = Required<WasmLimitsOptions>;
-export type { WasmNormalizedRateLimits } from "../types.js";
-export type WasmEndpointOptions = {
-    limits?: WasmLimitsOptions;
-    rateLimits?: WasmRateLimitOptions;
-    wtMaxSessions?: number;
-    enable0Rtt?: boolean;
-    shareProcess0RttTicketStore?: boolean;
-    qpackMaxTableCapacity?: number;
-    qpackBlockedStreams?: number;
-    enableDynamicQpack?: boolean;
-    ticketStore?: TicketStoreHost;
-    congestionControl?: WebTransportCongestionControl;
-    log?: (event: {
-        type: string;
-        [k: string]: unknown;
-    }) => void;
-    debug?: boolean;
-};
-export declare const WASM_ENDPOINT_OPTION_KEYS: readonly ["limits", "rateLimits", "wtMaxSessions", "enable0Rtt", "shareProcess0RttTicketStore", "qpackMaxTableCapacity", "qpackBlockedStreams", "enableDynamicQpack", "ticketStore", "congestionControl", "log", "debug"];
-export type WasmNormalizedEndpointOptions = {
-    limits: Required<WasmLimitsOptions>;
-    rateLimits: WasmNormalizedRateLimits;
-    wtMaxSessions?: number;
-    enable0Rtt?: boolean;
-    shareProcess0RttTicketStore?: boolean;
-    qpackMaxTableCapacity?: number;
-    qpackBlockedStreams?: number;
-    enableDynamicQpack?: boolean;
-    congestionControl?: WebTransportCongestionControl;
-};
-export declare const WASM_U32_MAX = 4294967295;
-export declare const MAX_QPACK_TABLE_CAPACITY = 65536;
-export declare const MAX_QPACK_BLOCKED_STREAMS = 128;
-export declare function wasmOperationError(detail: string, fallbackCode: ErrorCode, fallbackMessage: string, streamErrorCode?: number | null): WebTransportError;
-export declare function sessionEndedError(): WebTransportError;
-export declare function invalidOption(detail: string): WebTransportError;
-
-// backend/options.d.ts
-import { type WasmEndpointOptions, type WasmNormalizedEndpointOptions } from "./options-defaults.js";
-export declare function normalizeWasmEndpointOptions(options?: WasmEndpointOptions): WasmNormalizedEndpointOptions;
-export declare function normalizeEndpointOptions(options: WasmEndpointOptions, allowedKeys: readonly string[]): WasmNormalizedEndpointOptions;
-
-// backend/reservations.d.ts
-import type { WasmTransportManager } from "./manager.js";
-import type { WasmSession } from "./session.js";
-export interface WasmPayloadReservation {
-    readonly bytes: number;
-    readonly released: boolean;
-    release(): boolean;
-}
-export type RetainedPayload = {
-    data: Uint8Array;
-    reservation?: WasmPayloadReservation;
-};
-export type RetainedStreamPayload = RetainedPayload & {
-    fin: boolean;
-};
-export type ReservationDeliveryOptions = {};
-export declare function accountedReservationBytes(data: Uint8Array, reservation?: WasmPayloadReservation, fin?: boolean): number;
-export declare function deliverQueued<T extends RetainedPayload>(items: readonly T[], deliver: (item: T) => void): void;
-export declare function withTicketStoreBound<T>(operation: Promise<T>, ms: number, label: string): Promise<T>;
-export declare function sessionKey(conn: number, sessionId: bigint): string;
-export declare const PENDING_SESSION_ID = -1n;
-export declare function parseCounterSnapshot(read: () => string): Record<string, number | undefined>;
-export declare function awaitClientReady(session: WasmSession, mgr: WasmTransportManager, strictW3CErrors?: boolean): Promise<void>;
-
-// backend/server.d.ts
-import { type WasmModule } from "../backend-wasm.js";
-import type { UdpTransport } from "../wasm-relay.js";
-import { WasmTransportManager } from "./manager.js";
-import type { WasmEndpointOptions } from "./options-defaults.js";
-import type { WasmSession } from "./session.js";
-export declare function createWasmServer(wasm: WasmModule, udp: UdpTransport, onSession: (session: WasmSession) => void, addr?: string, peerAddr?: string, opts?: WasmEndpointOptions): WasmTransportManager;
-type ServeOverUdpOptions = {
-    localAddress?: string;
-    localPort: number;
-    commonName?: string;
-    validityDays?: number;
-    certPem?: string;
-    keyPem?: string;
-    onSession: (session: WasmSession) => void;
-} & WasmEndpointOptions;
-export declare function serveOverUdp(wasm: WasmModule, bind: (localAddress: string, localPort: number) => Promise<UdpTransport>, opts: ServeOverUdpOptions): Promise<{
-    manager: WasmTransportManager;
-    certHashBase64: string;
-    localPort: number;
-}>;
-export {};
-
-// backend/session.d.ts
-import type { WtCloseInfo } from "../shared.js";
-import type { SessionMetricsSnapshot, WebTransportCongestionControl } from "../types.js";
-import type { WasmTransportManager } from "./manager.js";
-import type { ReservationDeliveryOptions, WasmPayloadReservation } from "./reservations.js";
-import type { WasmStream } from "./stream.js";
-import type { WasmConnectionStats } from "./unified.js";
-export declare class WasmSession {
-    private mgr;
-    /** @experimental */
-    readonly conn: number;
-    private _sessionId;
-    private readonly configuredMaxDatagramSize;
-    readonly ready: Promise<void>;
-    readonly closed: Promise<WtCloseInfo>;
-    readonly draining: Promise<void>;
-    private readonly signals;
-    private isClosed;
-    private closeRequested;
-    private localCloseInfo;
-    private established;
-    private readonly inbound;
-    private readonly datagrams;
-    /** @experimental */
-    constructor(mgr: WasmTransportManager,
-    /** @experimental */
-    conn: number, _sessionId: bigint, configuredMaxDatagramSize: number);
-    get sessionId(): bigint;
-    get backpressureTimeoutMs(): number;
-    get isClosingOrClosed(): boolean;
-    get peer(): {
-        ip: string;
-        port: number;
-    };
-    get congestionControl(): WebTransportCongestionControl;
-    connectionStats(): WasmConnectionStats;
-    get maxQueuedBytesPerSession(): number;
-    get maxDatagramSize(): number;
-    get has0Rtt(): boolean;
-    get accepted0Rtt(): boolean;
-    sendDatagram(source: Uint8Array): Promise<void>;
-    drain(): boolean;
-    close(info?: WtCloseInfo): void;
-    private assertOpen;
-    onDatagram(cb: (data: Uint8Array, reservation?: WasmPayloadReservation) => void, options?: ReservationDeliveryOptions): void;
-    metricsSnapshot(): SessionMetricsSnapshot;
-    createBidirectionalStream(options?: Record<string, never>): WasmStream;
-    createUnidirectionalStream(options?: Record<string, never>): WasmStream;
-    onIncomingStream(cb: (stream: WasmStream) => void): void;
-}
-
-// backend/stream.d.ts
-import type { WasmTransportManager } from "./manager.js";
-import { type ReservationDeliveryOptions, type WasmPayloadReservation } from "./reservations.js";
-import type { WasmSession } from "./session.js";
-export declare class WasmStream {
-    private mgr;
-    /** @experimental */
-    readonly conn: number;
-    /** @experimental */
-    readonly handle: number;
-    readonly bidi: boolean;
-    private session;
-    private dataCb;
-    private dataCbRetainsReservation;
-    private dataCbWrapped;
-    private readonly signals;
-    private sessionEnded;
-    private buffered;
-    private bufferedBytes;
-    private recvDone;
-    private sendDone;
-    /** @experimental */
-    constructor(mgr: WasmTransportManager,
-    /** @experimental */
-    conn: number,
-    /** @experimental */
-    handle: number, bidi: boolean,
-    incoming?: boolean, session?: WasmSession | null);
-    write(data: Uint8Array): number;
-    writeAll(source: Uint8Array): Promise<void>;
-    pause(): void;
-    resume(): void;
-    finish(): void;
-    reset(code: number): void;
-    stop(code: number): void;
-    onData(cb: (data: Uint8Array, fin: boolean, reservation?: WasmPayloadReservation) => void, options?: ReservationDeliveryOptions): void;
-    onReset(cb: (code: number) => void): void;
-    onStopped(cb: (code: number) => void): void;
-    private _isSessionEnded;
-    private _deliverData;
-}
-
-// backend/unified.d.ts
-import type { WasmModule } from "../backend-wasm.js";
-import type { WebTransportLike } from "../shared.js";
-import type { UdpTransport } from "../wasm-relay.js";
-import { type WasmConnectOptions } from "./connect.js";
-import type { WasmTransportManager } from "./manager.js";
-/** @experimental */
-export declare function isWasmRuntime(): boolean;
-export type BackendKind = "native" | "wasm";
-export type WasmConnectionStats = {
-    bytesSent: number;
-    bytesReceived: number;
-    packetsSent: number;
-    packetsReceived: number;
-    datagrams: {
-        droppedIncoming: number;
-        expiredIncoming?: number;
-        expiredOutgoing?: number;
-        lostOutgoing?: number;
-    };
-};
-/** @experimental */
-export declare function selectBackend(): BackendKind;
-export declare function connectWasmUnified(wasm: WasmModule, udp: UdpTransport, authority: string, addr?: string, peerAddr?: string, opts?: WasmConnectOptions): Promise<{
-    transport: WebTransportLike;
-    manager: WasmTransportManager;
-}>;
-export interface WasmClientArgs extends WasmConnectOptions {
-    kind: "wasm";
-    wasm: WasmModule;
-    udp: UdpTransport;
-    authority: string;
-    addr?: string;
-    peerAddr?: string;
-}
-export interface NativeClientArgs {
-    kind: "native";
-    create: () => WebTransportLike;
-}
-export declare function createUnifiedClient(args: WasmClientArgs): Promise<{
-    transport: WebTransportLike;
-    manager: WasmTransportManager;
-}>;
-export declare function createUnifiedClient(args: NativeClientArgs): Promise<WebTransportLike>;
-
-// direct-sockets.d.ts
-import type { UdpAddr, UdpTransport } from "./wasm-relay.js";
-export declare const DIRECT_SOCKETS_MAX_PENDING_WRITES = 256;
-export declare const DIRECT_SOCKETS_MAX_PENDING_WRITE_BYTES: number;
-export declare class DirectSocketsUdpTransport implements UdpTransport {
-    private socket;
-    private cb;
-    private writer;
-    private writableCb;
-    private readonly pendingWrites;
-    private pendingBytes;
-    private droppedWrites;
-    private draining;
-    private reader;
-    private connected;
-    private serverAddress?;
-    private serverPort?;
-    private closed;
-    private boundPort?;
-    get localPort(): number | undefined;
-    get pendingWriteCount(): number;
-    get pendingWriteBytes(): number;
-    get droppedWriteCount(): number;
-    private constructor();
-    static connect(remoteAddress: string, remotePort: number): Promise<DirectSocketsUdpTransport>;
-    static bind(localAddress: string, localPort: number): Promise<DirectSocketsUdpTransport>;
-    private start;
-    private readLoop;
-    send(data: Uint8Array, dest: UdpAddr): void;
-    onPacket(cb: (data: Uint8Array, source: UdpAddr) => void): void;
-    onWritable(cb: () => void): void;
-    private startDrain;
-    private drainWrites;
-    close(): Promise<void>;
-}
+export { DirectSocketsUdpTransport } from "./wasm/transport/direct-sockets.js";
+export { type GeneratedCert, generateCert, serverCertificateHashes, type WasmCertModule, WasmCertRotator, } from "./wasm/server/wasm-cert.js";
+export { InMemoryRelay, type UdpTransport, } from "./wasm/transport/wasm-relay.js";
 
 // errors.d.ts
 import type { ErrorCode } from "./types.js";
@@ -683,17 +136,6 @@ export declare class SendScheduler {
 // shared.d.ts
 export type { WebTransportLike, WtBidiStream, WtCloseInfo, } from "./types.js";
 
-// ticket-store-hosts.d.ts
-import type { TicketStoreHost } from "./backend-wasm.js";
-export declare class FileTicketStoreHost implements TicketStoreHost {
-    private readonly directory;
-    constructor(directory: string);
-    get(key: string): Promise<Uint8Array | null>;
-    put(key: string, ticket: Uint8Array): Promise<void>;
-    take(key: string): Promise<Uint8Array | null>;
-}
-export { IndexedDBTicketStoreHost } from "./wasm/ticket-store-idb.js";
-
 // types.d.ts
 export type WebTransportCongestionControl = "default" | "throughput" | "low-latency";
 export type WebTransportCloseInfo = {
@@ -805,51 +247,136 @@ export type W3CWrapOptions = {
 };
 export declare function validateW3CWrapOptions(opts?: W3CWrapOptions): void;
 
-// wasm-cert.d.ts
-/** @experimental */
-export interface WasmCertModule {
-    wt_generate_cert(commonName: string, validityDays: number, notBeforeUnix: number): string;
+// wasm/api.d.ts
+export { connectWasm, type WasmConnectOptions } from "./client/connect.js";
+export { WasmTransportManager } from "./manager/manager.js";
+export { normalizeWasmEndpointOptions } from "./options.js";
+export { DEFAULT_WASM_LIMITS, DEFAULT_WASM_RATE_LIMITS, WASM_ENDPOINT_OPTION_KEYS, type WasmEndpointOptions, type WasmLimitsOptions, type WasmNormalizedEndpointOptions, type WasmNormalizedLimits, } from "./options-defaults.js";
+export type { WasmPayloadReservation } from "./manager/reservations.js";
+export { createWasmServer, serveOverUdp } from "./server/server.js";
+export { WasmSession } from "./session/session.js";
+export { WasmStream } from "./session/stream.js";
+export { type BackendKind, connectWasmUnified, createUnifiedClient, isWasmRuntime, type NativeClientArgs, selectBackend, type WasmClientArgs, type WasmConnectionStats, } from "./client/unified.js";
+export { MemoryTicketStoreHost, type TicketStoreHost, } from "./endpoint/endpoint.js";
+export { FileTicketStoreHost, IndexedDBTicketStoreHost, } from "./client/ticket-store-hosts.js";
+export type { MetricsSnapshot, SessionMetricsSnapshot, WasmNormalizedRateLimits, WasmRateLimitOptions, } from "../types.js";
+export { __resetWasmClientPoolForTests, wasmClientPoolMetricsSnapshot, } from "./client/wasm-endpoint-pool.js";
+export { toWasmServerSession, WasmServerSession, } from "./server/wasm-server-session.js";
+export { WasmWebTransport } from "./facade/wasm-webtransport.js";
+
+// wasm/client/connect-options.d.ts
+import type { TicketStoreHost } from "../endpoint/endpoint.js";
+import type { WebTransportCongestionControl } from "../../types.js";
+import type { LogEvent } from "../../user-log.js";
+import { type W3CClientOptionSurface } from "../../w3c-client-options.js";
+import type { WasmLimitsOptions } from "../options-defaults.js";
+export interface WasmConnectOptions {
+    certHashBase64?: string;
+    caPem?: string;
+    limits?: WasmLimitsOptions;
+    wtMaxSessions?: number;
+    enable0Rtt?: boolean;
+    shareProcess0RttTicketStore?: boolean;
+    qpackMaxTableCapacity?: number;
+    qpackBlockedStreams?: number;
+    enableDynamicQpack?: boolean;
+    ticketStore?: TicketStoreHost;
+    allowPooling?: boolean;
+    requireUnreliable?: boolean;
+    congestionControl?: WebTransportCongestionControl;
+    serverCertificateHashes?: W3CClientOptionSurface["serverCertificateHashes"];
+    log?: (event: LogEvent) => void;
+    debug?: boolean;
+    strictW3CErrors?: boolean;
+    datagramsReadableType?: "bytes" | "default";
 }
-export interface GeneratedCert {
-    certPem: string;
-    keyPem: string;
-    certDerBase64: string;
-    hashBase64: string;
-}
-export declare function generateCert(wasm: WasmCertModule, commonName?: string, validityDays?: number, notBeforeUnix?: number): GeneratedCert;
-export declare function serverCertificateHashes(cert: Pick<GeneratedCert, "hashBase64">): Array<{
-    algorithm: "sha-256";
-    value: Uint8Array;
+export declare const WASM_CONNECT_OPTION_KEYS: readonly ["certHashBase64", "caPem", "limits", "wtMaxSessions", "enable0Rtt", "shareProcess0RttTicketStore", "qpackMaxTableCapacity", "qpackBlockedStreams", "enableDynamicQpack", "ticketStore", "allowPooling", "requireUnreliable", "congestionControl", "serverCertificateHashes", "strictW3CErrors", "datagramsReadableType", "log", "debug"];
+
+// wasm/client/connect.d.ts
+import type { WasmModule } from "../endpoint/endpoint.js";
+import type { UdpTransport } from "../transport/wasm-relay.js";
+import { type WasmConnectOptions } from "./connect-options.js";
+import { WasmTransportManager } from "../manager/manager.js";
+import type { WasmSession } from "../session/session.js";
+export type { WasmConnectOptions } from "./connect-options.js";
+export declare function connectWasm(wasm: WasmModule, udp: UdpTransport, authority: string, addr?: string, peerAddr?: string, opts?: WasmConnectOptions): Promise<{
+    session: WasmSession;
+    manager: WasmTransportManager;
 }>;
-/** @experimental */
-export declare class WasmCertRotator {
-    private wasm;
-    private commonName;
-    private onRotate;
-    private onError?;
-    currentCert: GeneratedCert;
-    private timer;
-    private stopped;
-    private readonly effectiveValidityDays;
-    constructor(wasm: WasmCertModule, commonName: string | undefined, validityDays: number | undefined,
-    onRotate: (cert: GeneratedCert) => void,
-    onError?: ((error: unknown) => void) | undefined);
-    private rotationDelayMs;
-    private schedule;
-    private rotate;
-    private reportError;
-    stop(): void;
+
+// wasm/client/ticket-store-hosts.d.ts
+import type { TicketStoreHost } from "../endpoint/endpoint.js";
+export declare class FileTicketStoreHost implements TicketStoreHost {
+    private readonly directory;
+    constructor(directory: string);
+    get(key: string): Promise<Uint8Array | null>;
+    put(key: string, ticket: Uint8Array): Promise<void>;
+    take(key: string): Promise<Uint8Array | null>;
+}
+export { IndexedDBTicketStoreHost } from "./ticket-store-idb.js";
+
+// wasm/client/ticket-store-idb.d.ts
+import type { TicketStoreHost } from "../endpoint/endpoint.js";
+export declare class IndexedDBTicketStoreHost implements TicketStoreHost {
+    private readonly dbName;
+    private readonly storeName;
+    private dbPromise;
+    constructor(dbName?: string, storeName?: string);
+    private db;
+    private run;
+    get(key: string): Promise<Uint8Array | null>;
+    put(key: string, ticket: Uint8Array): Promise<void>;
+    take(key: string): Promise<Uint8Array | null>;
 }
 
-// wasm-create-server.d.ts
-import { loadWasmWebModule, type WasmCreateServerOptions, type WasmCreateServerTls, type WasmSniEntry, type WasmWebTransportServer } from "./wasm/create-server-loader.js";
-export { loadWasmWebModule, type WasmCreateServerOptions, type WasmCreateServerTls, type WasmSniEntry, type WasmWebTransportServer, };
-export declare function createServer(opts: WasmCreateServerOptions): Promise<WasmWebTransportServer>;
-export declare const createIwaServer: typeof createServer;
+// wasm/client/unified.d.ts
+import type { WasmModule } from "../endpoint/endpoint.js";
+import type { WebTransportLike } from "../../shared.js";
+import type { UdpTransport } from "../transport/wasm-relay.js";
+import { type WasmConnectOptions } from "./connect.js";
+import type { WasmTransportManager } from "../manager/manager.js";
+/** @experimental */
+export declare function isWasmRuntime(): boolean;
+export type BackendKind = "native" | "wasm";
+export type WasmConnectionStats = {
+    bytesSent: number;
+    bytesReceived: number;
+    packetsSent: number;
+    packetsReceived: number;
+    datagrams: {
+        droppedIncoming: number;
+        expiredIncoming?: number;
+        expiredOutgoing?: number;
+        lostOutgoing?: number;
+    };
+};
+/** @experimental */
+export declare function selectBackend(): BackendKind;
+export declare function connectWasmUnified(wasm: WasmModule, udp: UdpTransport, authority: string, addr?: string, peerAddr?: string, opts?: WasmConnectOptions): Promise<{
+    transport: WebTransportLike;
+    manager: WasmTransportManager;
+}>;
+export interface WasmClientArgs extends WasmConnectOptions {
+    kind: "wasm";
+    wasm: WasmModule;
+    udp: UdpTransport;
+    authority: string;
+    addr?: string;
+    peerAddr?: string;
+}
+export interface NativeClientArgs {
+    kind: "native";
+    create: () => WebTransportLike;
+}
+export declare function createUnifiedClient(args: WasmClientArgs): Promise<{
+    transport: WebTransportLike;
+    manager: WasmTransportManager;
+}>;
+export declare function createUnifiedClient(args: NativeClientArgs): Promise<WebTransportLike>;
 
-// wasm-endpoint-pool.d.ts
-import type { WasmTransportManager } from "./backend.js";
-import type { WebTransportCongestionControl } from "./types.js";
+// wasm/client/wasm-endpoint-pool.d.ts
+import type { WasmTransportManager } from "../api.js";
+import type { WebTransportCongestionControl } from "../../types.js";
 export type WasmPoolKeyInput = {
     scheme: string;
     host: string;
@@ -884,112 +411,11 @@ export declare function wasmClientPoolMetricsSnapshot(): WasmPoolMetrics;
 export declare function __setWasmClientPoolLimitForTests(limit: number | undefined): void;
 export declare function __resetWasmClientPoolForTests(): void;
 
-// wasm-relay.d.ts
-export interface UdpAddr {
-    address: string;
-    port: number;
-}
-export interface UdpTransport {
-    readonly localPort?: number;
-    send(data: Uint8Array, dest: UdpAddr): void;
-    onPacket(cb: (data: Uint8Array, source: UdpAddr) => void): void;
-    onWritable?(cb: () => void): void;
-    close?(): void;
-}
-export declare class InMemoryRelay {
-    private endpoints;
-    endpoint(addr: UdpAddr): UdpTransport;
-    readonly a: UdpTransport;
-    readonly b: UdpTransport;
-    constructor();
-}
-
-// wasm-server-session.d.ts
-import type { WasmSession } from "./backend.js";
-import { WasmWebTransport, type WasmWebTransportOptions, type WebTransportBidirectionalStream } from "./wasm-webtransport.js";
-type PortableStreamOpenOptions = {
-    waitUntilAvailable?: boolean;
-};
-export declare class WasmServerSession {
-    #private;
-    constructor(session: WasmSession, options?: WasmWebTransportOptions);
-    get id(): string;
-    get peer(): {
-        ip: string;
-        port: number;
-    };
-    get ready(): Promise<void>;
-    get closed(): Promise<{
-        code?: number;
-        reason?: string;
-    }>;
-    get maxDatagramSize(): number;
-    get sessionId(): bigint;
-    unwrap(): WasmSession;
-    sendDatagram(data: Uint8Array): Promise<void>;
-    incomingDatagrams(): AsyncIterable<Uint8Array>;
-    get incomingBidirectionalStreams(): ReadableStream<WebTransportBidirectionalStream>;
-    get incomingUnidirectionalStreams(): ReadableStream<ReadableStream<Uint8Array>>;
-    createBidirectionalStream(options?: PortableStreamOpenOptions): Promise<WebTransportBidirectionalStream>;
-    createUnidirectionalStream(options?: PortableStreamOpenOptions): Promise<WritableStream<Uint8Array>>;
-    getStats(): ReturnType<WasmWebTransport["getStats"]>;
-    /** @deprecated */
-    onDatagram(cb: (data: Uint8Array, reservation?: {
-        release(): void;
-    }) => void, options?: {
-        retainReservation?: boolean;
-    }): void;
-    /** @deprecated */
-    onIncomingStream(cb: (stream: ReturnType<WasmSession["createBidirectionalStream"]>) => void): void;
-    metricsSnapshot(): {
-        datagramsIn: number;
-        datagramsOut: number;
-        streamsActive: number;
-        queuedBytes: number;
-        streamsIdle?: number;
-    };
-    close(info?: {
-        code?: number;
-        reason?: string;
-    }): void;
-    drain(): void;
-}
-export declare function toWasmServerSession(session: WasmSession, options?: WasmWebTransportOptions): WasmServerSession;
-export {};
-
-// wasm-webtransport.d.ts
-import type { WasmConnectionStats, WasmSession } from "./backend.js";
-import type { WebTransportCloseInfo } from "./types.js";
-import { type W3CCongestionControl } from "./w3c-client-options.js";
-import { DATAGRAM_QUEUE_MAX_BYTES, DATAGRAM_QUEUE_MAX_ITEMS } from "./wasm/wt-datagrams.js";
-import { type StreamOpenOptions, type WasmWebTransportOptions, WasmWebTransportSendGroup, type WebTransportBidirectionalStream, type WebTransportDatagramDuplexStream } from "./wasm/wt-open.js";
-export { validateWasmWebTransportOptions } from "./wasm/wt-open.js";
-export { DATAGRAM_QUEUE_MAX_BYTES, DATAGRAM_QUEUE_MAX_ITEMS, type WasmWebTransportOptions, WasmWebTransportSendGroup, type WebTransportBidirectionalStream, type WebTransportDatagramDuplexStream, };
-export declare class WasmWebTransport {
-    #private;
-    static readonly supportsReliableOnly = false;
-    readonly ready: Promise<void>;
-    readonly closed: Promise<WebTransportCloseInfo>;
-    readonly draining: Promise<undefined>;
-    readonly datagrams: WebTransportDatagramDuplexStream;
-    readonly incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
-    readonly incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
-    constructor(session: WasmSession, options?: WasmWebTransportOptions,
-    /** @internal */
-    serverRole?: boolean);
-    get congestionControl(): W3CCongestionControl;
-    createSendGroup(): WasmWebTransportSendGroup;
-    close(info?: WebTransportCloseInfo): void;
-    getStats(): Promise<WasmConnectionStats>;
-    createBidirectionalStream(options?: StreamOpenOptions): Promise<WebTransportBidirectionalStream>;
-    createUnidirectionalStream(options?: StreamOpenOptions): Promise<WritableStream<Uint8Array>>;
-}
-
 // wasm/create-server-loader.d.ts
-import type { WasmEndpointOptions, WasmTransportManager } from "../backend.js";
-import type { WasmModule } from "../backend-wasm.js";
-import type { UdpTransport } from "../wasm-relay.js";
-import type { WasmServerSession } from "../wasm-server-session.js";
+import type { WasmEndpointOptions, WasmTransportManager } from "./api.js";
+import type { WasmModule } from "./endpoint/endpoint.js";
+import type { UdpTransport } from "./transport/wasm-relay.js";
+import type { WasmServerSession } from "./server/wasm-server-session.js";
 export type WasmSniEntry = {
     serverName: string;
     certPem: string | Uint8Array;
@@ -1058,8 +484,8 @@ export declare function decodeSniEntry(entry: WasmSniEntry): {
 export declare function reportSessionCallbackError(manager: WasmTransportManager | null, err: unknown): void;
 export declare function loadWasmWebModule(): Promise<WasmModule>;
 
-// wasm/endpoint-helpers.d.ts
-import type { UdpTransport } from "../wasm-relay.js";
+// wasm/endpoint/endpoint-helpers.d.ts
+import type { UdpTransport } from "../transport/wasm-relay.js";
 import { type WasmModule, type WasmSessionEvents } from "./endpoint-types.js";
 export type ConnStatsSnapshot = {
     bytesSent: number;
@@ -1081,9 +507,9 @@ export declare function drainEndpointTransmitsAndEvents(wasm: WasmModule, eid: n
 export declare function updateEndpointTls(wasm: WasmModule, eid: number, closed: boolean, configJson: string): string;
 export declare function readEndpointTlsSnapshot(wasm: WasmModule, eid: number, closed: boolean): string;
 
-// wasm/endpoint-types.d.ts
-import { type ErrorCode, WebTransportError } from "../errors.js";
-import type { UdpAddr } from "../wasm-relay.js";
+// wasm/endpoint/endpoint-types.d.ts
+import { type ErrorCode, WebTransportError } from "../../errors.js";
+import type { UdpAddr } from "../transport/wasm-relay.js";
 export type WasmClientTrust = {
     certHashesBase64: string;
     caPem?: never;
@@ -1196,7 +622,62 @@ export interface WasmEndpointConstructorOptions {
 }
 export declare function isConstructorOptions(value: WasmEndpointConstructorOptions | WasmSessionEvents): value is WasmEndpointConstructorOptions;
 
-// wasm/event-decode.d.ts
+// wasm/endpoint/endpoint.d.ts
+import type { ConnStatsSnapshot } from "./endpoint-helpers.js";
+import type { WasmEndpointConstructorOptions, WasmModule, WasmSessionEvents } from "./endpoint-types.js";
+import type { UdpTransport } from "../transport/wasm-relay.js";
+export { formatAddr, MemoryTicketStoreHost, type TicketStoreHost, type WasmClientTrust, type WasmEndpointConstructorOptions, type WasmModule, type WasmSessionEvents, wasmTlsRefusalCode, } from "./endpoint-types.js";
+export { type DecodedWasmEvent, decodeWasmEvent, } from "./event-decode.js";
+export { dispatchDecodedWasmEvent } from "./event-dispatch.js";
+export declare class WasmEndpoint {
+    private static readonly build;
+    private readonly pumper;
+    private readonly ops;
+    onError: ((err: unknown) => void) | null;
+    private constructor();
+    static create(wasm: WasmModule, udp: UdpTransport, isServer: boolean, addr: string, peerAddr: string, optionsOrEvents?: WasmEndpointConstructorOptions | WasmSessionEvents, events?: WasmSessionEvents): WasmEndpoint;
+    static createPinnedClient(wasm: WasmModule, udp: UdpTransport, addr: string, peerAddr: string, certHashesBase64: string, optionsOrEvents?: WasmEndpointConstructorOptions | WasmSessionEvents, events?: WasmSessionEvents): WasmEndpoint;
+    static createCaVerifiedClient(wasm: WasmModule, udp: UdpTransport, addr: string, peerAddr: string, caPem: string, optionsOrEvents?: WasmEndpointConstructorOptions | WasmSessionEvents, events?: WasmSessionEvents): WasmEndpoint;
+    static adopt(wasm: WasmModule, udp: UdpTransport, eid: number, events?: WasmSessionEvents): WasmEndpoint;
+    releaseHostReservation(token: number): boolean;
+    takeLastError(): string;
+    governorSnapshot(): string;
+    waitForProgress(maxMs?: number): Promise<void>;
+    pump(): void;
+    closeConn(conn: number, code?: number, reason?: string): void;
+    beginClose(): void;
+    finishClose(): void;
+    close(): void;
+    connect(authority: string): number;
+    sendDatagram(conn: number, sessionId: bigint, data: Uint8Array): boolean;
+    maxDatagramSize(conn: number, sessionId: bigint): number;
+    takeDatagramSendError(): string;
+    openStream(conn: number, sessionId: bigint, bidi: boolean, retry?: boolean): number;
+    openSession(conn: number): bigint | null;
+    closeSession(conn: number, sessionId: bigint, code: number, reason: string): boolean;
+    drainSession(conn: number, sessionId: bigint): boolean;
+    has0Rtt(conn: number): boolean;
+    connPeer(conn: number): {
+        ip: string;
+        port: number;
+    } | null;
+    connStats(conn: number, sessionId: bigint): ConnStatsSnapshot | null;
+    updateTls(configJson: string): string;
+    tlsSnapshot(): string;
+    accepted0Rtt(conn: number): boolean;
+    enable0Rtt(): boolean;
+    dumpClientTicket(serverName: string): Uint8Array | null;
+    importClientTicket(serverName: string, blob: Uint8Array): boolean;
+    streamWrite(stream: number, data: Uint8Array): number;
+    takeStreamWriteError(): string;
+    streamPause(stream: number): void;
+    streamResume(stream: number): void;
+    streamFinish(stream: number): void;
+    streamReset(stream: number, code: number): void;
+    streamStop(stream: number, code: number): void;
+}
+
+// wasm/endpoint/event-decode.d.ts
 export type DecodedWasmEvent = {
     type: "connected";
     conn: number;
@@ -1255,30 +736,44 @@ export type DecodedWasmEvent = {
 };
 export declare function decodeWasmEvent(ev: Uint8Array): DecodedWasmEvent | null;
 
-// wasm/event-dispatch.d.ts
+// wasm/endpoint/event-dispatch.d.ts
 import type { WasmSessionEvents } from "./endpoint-types.js";
 import type { DecodedWasmEvent } from "./event-decode.js";
 export declare function dispatchDecodedWasmEvent(decoded: DecodedWasmEvent | null, events: WasmSessionEvents, releaseHostReservation?: (token: number) => boolean): void;
 
-// wasm/ticket-store-idb.d.ts
-import type { TicketStoreHost } from "../backend-wasm.js";
-export declare class IndexedDBTicketStoreHost implements TicketStoreHost {
-    private readonly dbName;
-    private readonly storeName;
-    private dbPromise;
-    constructor(dbName?: string, storeName?: string);
-    private db;
-    private run;
-    get(key: string): Promise<Uint8Array | null>;
-    put(key: string, ticket: Uint8Array): Promise<void>;
-    take(key: string): Promise<Uint8Array | null>;
+// wasm/facade/wasm-webtransport.d.ts
+import type { WasmConnectionStats, WasmSession } from "../api.js";
+import type { WebTransportCloseInfo } from "../../types.js";
+import { type W3CCongestionControl } from "../../w3c-client-options.js";
+import { DATAGRAM_QUEUE_MAX_BYTES, DATAGRAM_QUEUE_MAX_ITEMS } from "./wt-datagrams.js";
+import { type StreamOpenOptions, type WasmWebTransportOptions, WasmWebTransportSendGroup, type WebTransportBidirectionalStream, type WebTransportDatagramDuplexStream } from "./wt-open.js";
+export { validateWasmWebTransportOptions } from "./wt-open.js";
+export { DATAGRAM_QUEUE_MAX_BYTES, DATAGRAM_QUEUE_MAX_ITEMS, type WasmWebTransportOptions, WasmWebTransportSendGroup, type WebTransportBidirectionalStream, type WebTransportDatagramDuplexStream, };
+export declare class WasmWebTransport {
+    #private;
+    static readonly supportsReliableOnly = false;
+    readonly ready: Promise<void>;
+    readonly closed: Promise<WebTransportCloseInfo>;
+    readonly draining: Promise<undefined>;
+    readonly datagrams: WebTransportDatagramDuplexStream;
+    readonly incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
+    readonly incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
+    constructor(session: WasmSession, options?: WasmWebTransportOptions,
+    /** @internal */
+    serverRole?: boolean);
+    get congestionControl(): W3CCongestionControl;
+    createSendGroup(): WasmWebTransportSendGroup;
+    close(info?: WebTransportCloseInfo): void;
+    getStats(): Promise<WasmConnectionStats>;
+    createBidirectionalStream(options?: StreamOpenOptions): Promise<WebTransportBidirectionalStream>;
+    createUnidirectionalStream(options?: StreamOpenOptions): Promise<WritableStream<Uint8Array>>;
 }
 
-// wasm/wt-datagrams.d.ts
-import type { WasmSession } from "../backend.js";
-import type { SendPolicy } from "../send-scheduler.js";
-import type { W3CDatagramsReadableType } from "../w3c-client-options.js";
-import type { WasmWebTransport } from "../wasm-webtransport.js";
+// wasm/facade/wt-datagrams.d.ts
+import type { WasmSession } from "../api.js";
+import type { SendPolicy } from "../../send-scheduler.js";
+import type { W3CDatagramsReadableType } from "../../w3c-client-options.js";
+import type { WasmWebTransport } from "./wasm-webtransport.js";
 export declare const DATAGRAM_QUEUE_MAX_ITEMS = 256;
 export declare const DATAGRAM_QUEUE_MAX_BYTES: number;
 export declare function createDatagramReadable(session: WasmSession, readableType: W3CDatagramsReadableType): {
@@ -1288,8 +783,8 @@ export declare function createDatagramReadable(session: WasmSession, readableTyp
 };
 export declare function createDatagramWritable(wt: WasmWebTransport, policy: SendPolicy): WritableStream<Uint8Array>;
 
-// wasm/wt-open.d.ts
-import { type W3CWrapOptions } from "../w3c-client-options.js";
+// wasm/facade/wt-open.d.ts
+import { type W3CWrapOptions } from "../../w3c-client-options.js";
 export interface WebTransportBidirectionalStream {
     readonly readable: ReadableStream<Uint8Array>;
     readonly writable: WritableStream<Uint8Array>;
@@ -1321,3 +816,508 @@ export declare class WasmWebTransportSendGroup {
 export declare function openStreamWithWait<T>(openFn: () => T, retryFn: () => T, options: StreamOpenOptions | undefined, backpressureTimeoutMs: number, isClosed: () => boolean, strictW3CErrors: boolean): Promise<T>;
 /** @experimental */
 export declare function validateWasmWebTransportOptions(options?: WasmWebTransportOptions): void;
+
+// wasm/manager/manager-logger.d.ts
+export type ManagerLogFn = (event: {
+    type: string;
+    [k: string]: unknown;
+}) => void;
+export declare class ManagerLogger {
+    private logFn;
+    private debugLog;
+    constructor(logFn?: ManagerLogFn | null, debugLog?: boolean);
+    set(log: ManagerLogFn | null, debug: boolean): void;
+    emit(type: string, fields?: Record<string, unknown>, debugFields?: Record<string, unknown>): void;
+}
+
+// wasm/manager/manager-tls.d.ts
+import { type TicketStoreHost, type WasmEndpoint } from "../endpoint/endpoint.js";
+import type { MetricsSnapshot } from "../../types.js";
+import type { WasmNormalizedEndpointOptions } from "../options-defaults.js";
+export type WasmUpdateTlsOptions = {
+    certPem?: string;
+    keyPem?: string;
+    sni?: Array<{
+        serverName: string;
+        certPem: string;
+        keyPem: string;
+    }>;
+    sniUpsert?: Array<{
+        serverName: string;
+        certPem: string;
+        keyPem: string;
+    }>;
+    sniRemove?: string[];
+    unknownSniPolicy?: "reject" | "default";
+};
+export declare function hydrateManagerTickets(params: {
+    endpoint: WasmEndpoint;
+    ticketStore: TicketStoreHost | null;
+    options: WasmNormalizedEndpointOptions;
+    authority: string;
+    emitLog: (type: string, fields?: Record<string, unknown>) => void;
+    reportResourceError: (error: unknown) => void;
+}): Promise<boolean>;
+export declare function dumpManagerTickets(params: {
+    endpoint: WasmEndpoint;
+    ticketStore: TicketStoreHost | null;
+    options: WasmNormalizedEndpointOptions;
+    authority: string;
+}): Promise<boolean>;
+export declare function buildManagerMetricsSnapshot(params: {
+    endpoint: WasmEndpoint;
+    sessionsActive: number;
+    streamsActive: number;
+    datagramsIn: number;
+    datagramsOut: number;
+    datagramsDropped: number;
+    queuedBytesGlobal: number;
+    backpressureWaitCount: number;
+    backpressureTimeoutCount: number;
+}): MetricsSnapshot;
+export declare function updateManagerTls(endpoint: WasmEndpoint, tls: WasmUpdateTlsOptions, emitLog: (type: string, fields?: Record<string, unknown>) => void): Promise<void>;
+export declare function readManagerTlsSnapshot(endpoint: WasmEndpoint): {
+    unknownSniPolicy: "reject" | "default";
+    defaultCertPresent: boolean;
+    sniServerNames: string[];
+    defaultCertHashBase64?: string;
+};
+export declare function persistManagerTicketsOnClose(params: {
+    ticketStore: TicketStoreHost | null;
+    options: WasmNormalizedEndpointOptions;
+    lastAuthority: string | null;
+    dumpTickets: (authority: string) => Promise<boolean>;
+    emitLog: (type: string, fields?: Record<string, unknown>) => void;
+    reportResourceError: (err: unknown) => void;
+}): Promise<void>;
+export declare function closeManagerResources(params: {
+    endpoint: WasmEndpoint;
+    sessions: Map<string, {
+        _markClosed(info: {
+            code?: number;
+            reason?: string;
+        }, detail?: string): void;
+    }>;
+    streams: Map<number, {
+        _dropRetained(): void;
+    }>;
+    streamSessionIds: Map<number, unknown>;
+    failedPendingOpens: Map<string, string>;
+    hostReservations: Set<{
+        release(): boolean;
+    }>;
+    rejectDatagramWaiters: () => void;
+    closeListeners: Set<() => void>;
+    takeOwnedTransport: () => {
+        close?: () => void;
+    } | null;
+    captureSnapshot: () => void;
+    reportError: (err: unknown) => void;
+}): void;
+
+// wasm/manager/manager.d.ts
+import { type TicketStoreHost, WasmEndpoint, type WasmModule } from "../endpoint/endpoint.js";
+import type { MetricsSnapshot } from "../../types.js";
+import type { UdpTransport } from "../transport/wasm-relay.js";
+import { type ManagerLogFn } from "./manager-logger.js";
+import { type WasmUpdateTlsOptions } from "./manager-tls.js";
+import type { WasmNormalizedEndpointOptions } from "../options-defaults.js";
+import { WasmSession } from "../session/session.js";
+/** @experimental */
+export declare class WasmTransportManager {
+    readonly isServer: boolean;
+    readonly endpoint: WasmEndpoint;
+    readonly options: WasmNormalizedEndpointOptions;
+    readonly ticketStore: TicketStoreHost | null;
+    onCallbackError: ((err: unknown) => void) | null;
+    private readonly metrics;
+    private readonly logger;
+    private readonly lifecycle;
+    private constructor();
+    static create(wasm: WasmModule, udp: UdpTransport, isServer: boolean, addr: string, peerAddr: string, onSession: ((session: WasmSession) => void) | null, options: WasmNormalizedEndpointOptions, certHashesBase64?: string, ticketStore?: TicketStoreHost | null, caPem?: string): WasmTransportManager;
+    static adopt(wasm: WasmModule, udp: UdpTransport, eid: number, onSession: (session: WasmSession) => void, options: WasmNormalizedEndpointOptions): WasmTransportManager;
+    connectClient(authority: string): WasmSession;
+    get isClosed(): boolean;
+    get activeSessionCount(): number;
+    hydrateTicketsFromHost(authority: string): Promise<boolean>;
+    rememberAuthority(authority: string): void;
+    dumpTicketsToHost(authority: string): Promise<boolean>;
+    metricsSnapshot(): MetricsSnapshot;
+    setLog(log: ManagerLogFn | null, debug?: boolean): void;
+    ownTransport(udp: UdpTransport): void;
+    close(): Promise<void>;
+    updateTls(tls: WasmUpdateTlsOptions): Promise<void>;
+    tlsSnapshot(): {
+        unknownSniPolicy: "reject" | "default";
+        defaultCertPresent: boolean;
+        sniServerNames: string[];
+        defaultCertHashBase64?: string;
+    };
+    takeResourceError(): string;
+    resourceSnapshot(): {
+        hostReservationsActive: number;
+        hostQueuedBytesGlobal: number;
+        rustQueuedBytesGlobal: number;
+        rustHostTokensActive: number;
+    };
+    openSession(conn: number): Promise<WasmSession>;
+}
+
+// wasm/manager/reservations.d.ts
+import type { WasmTransportManager } from "./manager.js";
+import type { WasmSession } from "../session/session.js";
+export interface WasmPayloadReservation {
+    readonly bytes: number;
+    readonly released: boolean;
+    release(): boolean;
+}
+export type RetainedPayload = {
+    data: Uint8Array;
+    reservation?: WasmPayloadReservation;
+};
+export type RetainedStreamPayload = RetainedPayload & {
+    fin: boolean;
+};
+export type ReservationDeliveryOptions = {};
+export declare function accountedReservationBytes(data: Uint8Array, reservation?: WasmPayloadReservation, fin?: boolean): number;
+export declare function deliverQueued<T extends RetainedPayload>(items: readonly T[], deliver: (item: T) => void): void;
+export declare function withTicketStoreBound<T>(operation: Promise<T>, ms: number, label: string): Promise<T>;
+export declare function sessionKey(conn: number, sessionId: bigint): string;
+export declare const PENDING_SESSION_ID = -1n;
+export declare function parseCounterSnapshot(read: () => string): Record<string, number | undefined>;
+export declare function awaitClientReady(session: WasmSession, mgr: WasmTransportManager, strictW3CErrors?: boolean): Promise<void>;
+
+// wasm/options-defaults.d.ts
+import type { TicketStoreHost } from "./endpoint/endpoint.js";
+import { WebTransportError } from "../errors.js";
+import type { ErrorCode, WasmNormalizedRateLimits, WasmRateLimitOptions, WebTransportCongestionControl } from "../types.js";
+export type WasmLimitsOptions = {
+    maxSessions?: number;
+    maxHandshakesInFlight?: number;
+    maxStreamsPerSessionBidi?: number;
+    maxStreamsPerSessionUni?: number;
+    maxStreamsGlobal?: number;
+    maxDatagramSize?: number;
+    maxQueuedBytesGlobal?: number;
+    maxQueuedBytesPerSession?: number;
+    maxQueuedBytesPerStream?: number;
+    backpressureTimeoutMs?: number;
+    handshakeTimeoutMs?: number;
+    idleTimeoutMs?: number;
+    streamIdleWarningMs?: number;
+};
+export declare const WASM_LIMITS_OPTION_KEYS: readonly ["maxSessions", "maxHandshakesInFlight", "maxStreamsPerSessionBidi", "maxStreamsPerSessionUni", "maxStreamsGlobal", "maxDatagramSize", "maxQueuedBytesGlobal", "maxQueuedBytesPerSession", "maxQueuedBytesPerStream", "backpressureTimeoutMs", "handshakeTimeoutMs", "idleTimeoutMs", "streamIdleWarningMs"];
+export declare const WASM_RATE_LIMIT_OPTION_KEYS: readonly ["handshakesPerSec", "handshakesBurst", "streamsPerSec", "streamsBurst", "datagramsPerSec", "datagramsBurst", "streamOpensPerSec", "streamOpensBurst", "datagramsIngressPerSec", "datagramsIngressBurst"];
+export type WasmRateLimitName = keyof typeof DEFAULT_WASM_RATE_LIMITS;
+export declare const NATIVE_RATE_LIMIT_NAMES: Partial<Record<WasmRateLimitName, keyof WasmRateLimitOptions>>;
+export declare const DEFAULT_WASM_LIMITS: Readonly<Required<WasmLimitsOptions>>;
+export declare const DEFAULT_WASM_RATE_LIMITS: Readonly<WasmNormalizedRateLimits>;
+export type WasmNormalizedLimits = Required<WasmLimitsOptions>;
+export type { WasmNormalizedRateLimits } from "../types.js";
+export type WasmEndpointOptions = {
+    limits?: WasmLimitsOptions;
+    rateLimits?: WasmRateLimitOptions;
+    wtMaxSessions?: number;
+    enable0Rtt?: boolean;
+    shareProcess0RttTicketStore?: boolean;
+    qpackMaxTableCapacity?: number;
+    qpackBlockedStreams?: number;
+    enableDynamicQpack?: boolean;
+    ticketStore?: TicketStoreHost;
+    congestionControl?: WebTransportCongestionControl;
+    log?: (event: {
+        type: string;
+        [k: string]: unknown;
+    }) => void;
+    debug?: boolean;
+};
+export declare const WASM_ENDPOINT_OPTION_KEYS: readonly ["limits", "rateLimits", "wtMaxSessions", "enable0Rtt", "shareProcess0RttTicketStore", "qpackMaxTableCapacity", "qpackBlockedStreams", "enableDynamicQpack", "ticketStore", "congestionControl", "log", "debug"];
+export type WasmNormalizedEndpointOptions = {
+    limits: Required<WasmLimitsOptions>;
+    rateLimits: WasmNormalizedRateLimits;
+    wtMaxSessions?: number;
+    enable0Rtt?: boolean;
+    shareProcess0RttTicketStore?: boolean;
+    qpackMaxTableCapacity?: number;
+    qpackBlockedStreams?: number;
+    enableDynamicQpack?: boolean;
+    congestionControl?: WebTransportCongestionControl;
+};
+export declare const WASM_U32_MAX = 4294967295;
+export declare const MAX_QPACK_TABLE_CAPACITY = 65536;
+export declare const MAX_QPACK_BLOCKED_STREAMS = 128;
+export declare function wasmOperationError(detail: string, fallbackCode: ErrorCode, fallbackMessage: string, streamErrorCode?: number | null): WebTransportError;
+export declare function sessionEndedError(): WebTransportError;
+export declare function invalidOption(detail: string): WebTransportError;
+
+// wasm/options.d.ts
+import { type WasmEndpointOptions, type WasmNormalizedEndpointOptions } from "./options-defaults.js";
+export declare function normalizeWasmEndpointOptions(options?: WasmEndpointOptions): WasmNormalizedEndpointOptions;
+export declare function normalizeEndpointOptions(options: WasmEndpointOptions, allowedKeys: readonly string[]): WasmNormalizedEndpointOptions;
+
+// wasm/server/server.d.ts
+import { type WasmModule } from "../endpoint/endpoint.js";
+import type { UdpTransport } from "../transport/wasm-relay.js";
+import { WasmTransportManager } from "../manager/manager.js";
+import type { WasmEndpointOptions } from "../options-defaults.js";
+import type { WasmSession } from "../session/session.js";
+export declare function createWasmServer(wasm: WasmModule, udp: UdpTransport, onSession: (session: WasmSession) => void, addr?: string, peerAddr?: string, opts?: WasmEndpointOptions): WasmTransportManager;
+type ServeOverUdpOptions = {
+    localAddress?: string;
+    localPort: number;
+    commonName?: string;
+    validityDays?: number;
+    certPem?: string;
+    keyPem?: string;
+    onSession: (session: WasmSession) => void;
+} & WasmEndpointOptions;
+export declare function serveOverUdp(wasm: WasmModule, bind: (localAddress: string, localPort: number) => Promise<UdpTransport>, opts: ServeOverUdpOptions): Promise<{
+    manager: WasmTransportManager;
+    certHashBase64: string;
+    localPort: number;
+}>;
+export {};
+
+// wasm/server/wasm-cert.d.ts
+/** @experimental */
+export interface WasmCertModule {
+    wt_generate_cert(commonName: string, validityDays: number, notBeforeUnix: number): string;
+}
+export interface GeneratedCert {
+    certPem: string;
+    keyPem: string;
+    certDerBase64: string;
+    hashBase64: string;
+}
+export declare function generateCert(wasm: WasmCertModule, commonName?: string, validityDays?: number, notBeforeUnix?: number): GeneratedCert;
+export declare function serverCertificateHashes(cert: Pick<GeneratedCert, "hashBase64">): Array<{
+    algorithm: "sha-256";
+    value: Uint8Array;
+}>;
+/** @experimental */
+export declare class WasmCertRotator {
+    private wasm;
+    private commonName;
+    private onRotate;
+    private onError?;
+    currentCert: GeneratedCert;
+    private timer;
+    private stopped;
+    private readonly effectiveValidityDays;
+    constructor(wasm: WasmCertModule, commonName: string | undefined, validityDays: number | undefined,
+    onRotate: (cert: GeneratedCert) => void,
+    onError?: ((error: unknown) => void) | undefined);
+    private rotationDelayMs;
+    private schedule;
+    private rotate;
+    private reportError;
+    stop(): void;
+}
+
+// wasm/server/wasm-create-server.d.ts
+import { loadWasmWebModule, type WasmCreateServerOptions, type WasmCreateServerTls, type WasmSniEntry, type WasmWebTransportServer } from "../create-server-loader.js";
+export { loadWasmWebModule, type WasmCreateServerOptions, type WasmCreateServerTls, type WasmSniEntry, type WasmWebTransportServer, };
+export declare function createServer(opts: WasmCreateServerOptions): Promise<WasmWebTransportServer>;
+export declare const createIwaServer: typeof createServer;
+
+// wasm/server/wasm-server-session.d.ts
+import type { WasmSession } from "../api.js";
+import { WasmWebTransport, type WasmWebTransportOptions, type WebTransportBidirectionalStream } from "../facade/wasm-webtransport.js";
+type PortableStreamOpenOptions = {
+    waitUntilAvailable?: boolean;
+};
+export declare class WasmServerSession {
+    #private;
+    constructor(session: WasmSession, options?: WasmWebTransportOptions);
+    get id(): string;
+    get peer(): {
+        ip: string;
+        port: number;
+    };
+    get ready(): Promise<void>;
+    get closed(): Promise<{
+        code?: number;
+        reason?: string;
+    }>;
+    get maxDatagramSize(): number;
+    get sessionId(): bigint;
+    unwrap(): WasmSession;
+    sendDatagram(data: Uint8Array): Promise<void>;
+    incomingDatagrams(): AsyncIterable<Uint8Array>;
+    get incomingBidirectionalStreams(): ReadableStream<WebTransportBidirectionalStream>;
+    get incomingUnidirectionalStreams(): ReadableStream<ReadableStream<Uint8Array>>;
+    createBidirectionalStream(options?: PortableStreamOpenOptions): Promise<WebTransportBidirectionalStream>;
+    createUnidirectionalStream(options?: PortableStreamOpenOptions): Promise<WritableStream<Uint8Array>>;
+    getStats(): ReturnType<WasmWebTransport["getStats"]>;
+    /** @deprecated */
+    onDatagram(cb: (data: Uint8Array, reservation?: {
+        release(): void;
+    }) => void, options?: {
+        retainReservation?: boolean;
+    }): void;
+    /** @deprecated */
+    onIncomingStream(cb: (stream: ReturnType<WasmSession["createBidirectionalStream"]>) => void): void;
+    metricsSnapshot(): {
+        datagramsIn: number;
+        datagramsOut: number;
+        streamsActive: number;
+        queuedBytes: number;
+        streamsIdle?: number;
+    };
+    close(info?: {
+        code?: number;
+        reason?: string;
+    }): void;
+    drain(): void;
+}
+export declare function toWasmServerSession(session: WasmSession, options?: WasmWebTransportOptions): WasmServerSession;
+export {};
+
+// wasm/session/session.d.ts
+import type { WtCloseInfo } from "../../shared.js";
+import type { SessionMetricsSnapshot, WebTransportCongestionControl } from "../../types.js";
+import type { WasmTransportManager } from "../manager/manager.js";
+import type { ReservationDeliveryOptions, WasmPayloadReservation } from "../manager/reservations.js";
+import type { WasmStream } from "./stream.js";
+import type { WasmConnectionStats } from "../client/unified.js";
+export declare class WasmSession {
+    private mgr;
+    /** @experimental */
+    readonly conn: number;
+    private _sessionId;
+    private readonly configuredMaxDatagramSize;
+    readonly ready: Promise<void>;
+    readonly closed: Promise<WtCloseInfo>;
+    readonly draining: Promise<void>;
+    private readonly signals;
+    private isClosed;
+    private closeRequested;
+    private localCloseInfo;
+    private established;
+    private readonly inbound;
+    private readonly datagrams;
+    /** @experimental */
+    constructor(mgr: WasmTransportManager,
+    /** @experimental */
+    conn: number, _sessionId: bigint, configuredMaxDatagramSize: number);
+    get sessionId(): bigint;
+    get backpressureTimeoutMs(): number;
+    get isClosingOrClosed(): boolean;
+    get peer(): {
+        ip: string;
+        port: number;
+    };
+    get congestionControl(): WebTransportCongestionControl;
+    connectionStats(): WasmConnectionStats;
+    get maxQueuedBytesPerSession(): number;
+    get maxDatagramSize(): number;
+    get has0Rtt(): boolean;
+    get accepted0Rtt(): boolean;
+    sendDatagram(source: Uint8Array): Promise<void>;
+    drain(): boolean;
+    close(info?: WtCloseInfo): void;
+    private assertOpen;
+    onDatagram(cb: (data: Uint8Array, reservation?: WasmPayloadReservation) => void, options?: ReservationDeliveryOptions): void;
+    metricsSnapshot(): SessionMetricsSnapshot;
+    createBidirectionalStream(options?: Record<string, never>): WasmStream;
+    createUnidirectionalStream(options?: Record<string, never>): WasmStream;
+    onIncomingStream(cb: (stream: WasmStream) => void): void;
+}
+
+// wasm/session/stream.d.ts
+import type { WasmTransportManager } from "../manager/manager.js";
+import { type ReservationDeliveryOptions, type WasmPayloadReservation } from "../manager/reservations.js";
+import type { WasmSession } from "./session.js";
+export declare class WasmStream {
+    private mgr;
+    /** @experimental */
+    readonly conn: number;
+    /** @experimental */
+    readonly handle: number;
+    readonly bidi: boolean;
+    private session;
+    private dataCb;
+    private dataCbRetainsReservation;
+    private dataCbWrapped;
+    private readonly signals;
+    private sessionEnded;
+    private buffered;
+    private bufferedBytes;
+    private recvDone;
+    private sendDone;
+    /** @experimental */
+    constructor(mgr: WasmTransportManager,
+    /** @experimental */
+    conn: number,
+    /** @experimental */
+    handle: number, bidi: boolean,
+    incoming?: boolean, session?: WasmSession | null);
+    write(data: Uint8Array): number;
+    writeAll(source: Uint8Array): Promise<void>;
+    pause(): void;
+    resume(): void;
+    finish(): void;
+    reset(code: number): void;
+    stop(code: number): void;
+    onData(cb: (data: Uint8Array, fin: boolean, reservation?: WasmPayloadReservation) => void, options?: ReservationDeliveryOptions): void;
+    onReset(cb: (code: number) => void): void;
+    onStopped(cb: (code: number) => void): void;
+    private _isSessionEnded;
+    private _deliverData;
+}
+
+// wasm/transport/direct-sockets.d.ts
+import type { UdpAddr, UdpTransport } from "./wasm-relay.js";
+export declare const DIRECT_SOCKETS_MAX_PENDING_WRITES = 256;
+export declare const DIRECT_SOCKETS_MAX_PENDING_WRITE_BYTES: number;
+export declare class DirectSocketsUdpTransport implements UdpTransport {
+    private socket;
+    private cb;
+    private writer;
+    private writableCb;
+    private readonly pendingWrites;
+    private pendingBytes;
+    private droppedWrites;
+    private draining;
+    private reader;
+    private connected;
+    private serverAddress?;
+    private serverPort?;
+    private closed;
+    private boundPort?;
+    get localPort(): number | undefined;
+    get pendingWriteCount(): number;
+    get pendingWriteBytes(): number;
+    get droppedWriteCount(): number;
+    private constructor();
+    static connect(remoteAddress: string, remotePort: number): Promise<DirectSocketsUdpTransport>;
+    static bind(localAddress: string, localPort: number): Promise<DirectSocketsUdpTransport>;
+    private start;
+    private readLoop;
+    send(data: Uint8Array, dest: UdpAddr): void;
+    onPacket(cb: (data: Uint8Array, source: UdpAddr) => void): void;
+    onWritable(cb: () => void): void;
+    private startDrain;
+    private drainWrites;
+    close(): Promise<void>;
+}
+
+// wasm/transport/wasm-relay.d.ts
+export interface UdpAddr {
+    address: string;
+    port: number;
+}
+export interface UdpTransport {
+    readonly localPort?: number;
+    send(data: Uint8Array, dest: UdpAddr): void;
+    onPacket(cb: (data: Uint8Array, source: UdpAddr) => void): void;
+    onWritable?(cb: () => void): void;
+    close?(): void;
+}
+export declare class InMemoryRelay {
+    private endpoints;
+    endpoint(addr: UdpAddr): UdpTransport;
+    readonly a: UdpTransport;
+    readonly b: UdpTransport;
+    constructor();
+}

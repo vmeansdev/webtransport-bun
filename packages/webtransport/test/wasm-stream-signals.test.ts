@@ -3,7 +3,7 @@
  * it subscribes after the signal was raised.
  */
 import { describe, expect, test } from "bun:test";
-import { StreamSignals } from "../src/backend/stream-signals.js";
+import { StreamSignals } from "../src/wasm/session/stream-signals.js";
 
 describe("wasm StreamSignals", () => {
 	test("a reset, a stop and a session end reach a consumer subscribed first", () => {

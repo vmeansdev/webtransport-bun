@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { connectWasm } from "../src/backend.js";
-import { BunUdpTransport } from "../src/bun-udp.js";
+import { connectWasm } from "../src/wasm/api.js";
+import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
 import { createServer as createNativeServer } from "../src/index.js";
 import type { LogEvent } from "../src/user-log.js";
-import { createServer as createWasmServer } from "../src/wasm-create-server.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import { createServer as createWasmServer } from "../src/wasm/server/wasm-create-server.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { childResult, runChild } from "./helpers/child.js";
 import { sleep, withTimeout } from "./helpers/harness.js";
 import { nextPort } from "./helpers/network.js";
@@ -241,10 +241,10 @@ describe.skipIf(!wasmAvailable)(
 	() => {
 		const CHILD = (pin: string) => `
 const { connectWasm, createWasmServer } = await import(${JSON.stringify(
-			new URL("../src/backend.ts", import.meta.url).pathname,
+			new URL("../src/wasm/api.ts", import.meta.url).pathname,
 		)});
 const { InMemoryRelay } = await import(${JSON.stringify(
-			new URL("../src/wasm-relay.ts", import.meta.url).pathname,
+			new URL("../src/wasm/transport/wasm-relay.ts", import.meta.url).pathname,
 		)});
 const wasm = await import(${JSON.stringify(wasmPkgPath)});
 const relay = new InMemoryRelay();

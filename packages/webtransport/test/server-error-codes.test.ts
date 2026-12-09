@@ -18,7 +18,7 @@ import {
 	WebTransportError,
 	type WebTransportServer,
 } from "../src/index.js";
-import type { WasmWebTransportServer } from "../src/wasm-create-server.js";
+import type { WasmWebTransportServer } from "../src/wasm/server/wasm-create-server.js";
 import { generateCertForNames } from "./helpers/certs.js";
 
 const cert = generateCertForNames(["localhost", "127.0.0.1"]);

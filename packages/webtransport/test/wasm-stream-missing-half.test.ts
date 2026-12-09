@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { WasmStream } from "../src/backend/stream.js";
-import { connectWasm, createWasmServer } from "../src/backend.js";
-import { InMemoryRelay } from "../src/wasm-relay.js";
+import type { WasmStream } from "../src/wasm/session/stream.js";
+import { connectWasm, createWasmServer } from "../src/wasm/api.js";
+import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 const wasm = wasmAvailable

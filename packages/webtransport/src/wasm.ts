@@ -29,7 +29,7 @@
 // The cross-backend subset that is contract-tested on native *and* wasm is
 // `/portable`, not this module. See docs/WASM_1.0_PLAN.md.
 
-import type { WasmModule } from "./backend-wasm.js";
+import type { WasmModule } from "./wasm/endpoint/endpoint.js";
 
 export {
 	type BackendKind,
@@ -63,8 +63,11 @@ export {
 	WasmTransportManager,
 	WasmWebTransport,
 	wasmClientPoolMetricsSnapshot,
-} from "./backend.js";
-export type { WasmModule, WasmSessionEvents } from "./backend-wasm.js";
+} from "./wasm/api.js";
+export type {
+	WasmModule,
+	WasmSessionEvents,
+} from "./wasm/endpoint/endpoint.js";
 export type {
 	WebTransportLike,
 	WtBidiStream,
@@ -88,12 +91,12 @@ export {
 	type WasmCreateServerTls,
 	type WasmSniEntry,
 	type WasmWebTransportServer,
-} from "./wasm-create-server.js";
+} from "./wasm/server/wasm-create-server.js";
 export {
 	validateWasmWebTransportOptions,
 	type WasmWebTransportOptions,
 	WasmWebTransportSendGroup,
-} from "./wasm-webtransport.js";
+} from "./wasm/facade/wasm-webtransport.js";
 
 /**
  * Load the prebuilt Node/Bun wasm-bindgen module shipped with the npm package
@@ -120,12 +123,15 @@ export async function loadWasmModule(): Promise<WasmModule> {
 		);
 	}
 }
-export { DirectSocketsUdpTransport } from "./direct-sockets.js";
+export { DirectSocketsUdpTransport } from "./wasm/transport/direct-sockets.js";
 export {
 	type GeneratedCert,
 	generateCert,
 	serverCertificateHashes,
 	type WasmCertModule,
 	WasmCertRotator,
-} from "./wasm-cert.js";
-export { InMemoryRelay, type UdpTransport } from "./wasm-relay.js";
+} from "./wasm/server/wasm-cert.js";
+export {
+	InMemoryRelay,
+	type UdpTransport,
+} from "./wasm/transport/wasm-relay.js";

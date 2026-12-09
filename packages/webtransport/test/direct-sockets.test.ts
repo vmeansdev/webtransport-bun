@@ -3,7 +3,7 @@ import {
 	DIRECT_SOCKETS_MAX_PENDING_WRITE_BYTES,
 	DIRECT_SOCKETS_MAX_PENDING_WRITES,
 	DirectSocketsUdpTransport,
-} from "../src/direct-sockets.js";
+} from "../src/wasm/transport/direct-sockets.js";
 
 type Deferred = {
 	resolve: () => void;
