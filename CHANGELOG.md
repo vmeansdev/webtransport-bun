@@ -1537,11 +1537,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   (`E_SESSION_CLOSED`), on both engines and from both sides.
 
 - Contributor builds: `bun run build:native` and `crates/wasm/build-wasm.sh`
-  always recompile the addon and wasm crates. With a cargo target dir shared
-  between checkouts (`build.target-dir`), cargo counted a checkout whose
+  recompile the addon and wasm crates on every build when the cargo target
+  dir lies outside the checkout (`build.target-dir`, `CARGO_TARGET_DIR`).
+  With a target dir shared between checkouts, cargo counted a checkout whose
   sources were older than another checkout's last build as up to date and
   handed it that checkout's addon or module, so tests ran against code that
-  was not in the tree.
+  was not in the tree. A target dir inside the checkout keeps cargo's
+  incremental build.
 
 - `docs/OPERATIONS.md` ("Abandoned streams") and `docs/METRICS.md` say what
   happens to a wasm stream the application drops: it keeps its slot until the
