@@ -3,9 +3,9 @@ import {
 	E_SESSION_IDLE_TIMEOUT,
 	isIdleTimeoutReason,
 	type WebTransportError,
-} from "../../errors.js";
-import type { WebTransportCloseInfo } from "../../types.js";
-import { createW3CMappedError } from "../../w3c-client-options.js";
+} from "../../shared/errors.js";
+import type { WebTransportCloseInfo } from "../../shared/types.js";
+import { createW3CMappedError } from "../../shared/options/w3c-client-options.js";
 import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamReadable, toBidi } from "./wt-streams.js";
 

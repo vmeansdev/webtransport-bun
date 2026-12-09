@@ -1,6 +1,6 @@
 import type { WasmEndpoint } from "../endpoint/endpoint.js";
-import { E_SESSION_CLOSED } from "../../errors.js";
-import type { WtCloseInfo } from "../../shared.js";
+import { E_SESSION_CLOSED } from "../../shared/errors.js";
+import type { WtCloseInfo } from "../../shared/shared.js";
 import { type LogEmitter, openAdditionalWasmSession } from "./manager-ops.js";
 import {
 	type WasmNormalizedEndpointOptions,

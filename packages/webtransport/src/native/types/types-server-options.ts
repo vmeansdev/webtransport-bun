@@ -2,7 +2,7 @@ import type { QuicLbOptions } from "../options/quic-lb.js";
 import type {
 	RateLimitOptions,
 	WebTransportCongestionControl,
-} from "../../types.js";
+} from "../../shared/types.js";
 import type {
 	EgressPacerOptions,
 	LimitsOptions,

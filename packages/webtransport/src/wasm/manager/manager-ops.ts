@@ -12,7 +12,7 @@ import {
 	E_SESSION_CLOSED,
 	E_STREAM_RESET,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import {
 	type WasmNormalizedEndpointOptions,

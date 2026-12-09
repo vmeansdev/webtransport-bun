@@ -1,6 +1,6 @@
 import { Writable, type WritableOptions } from "node:stream";
-import { checkStreamErrorCode } from "../../errors.js";
-import { StreamActivity } from "../../stream-idle.js";
+import { checkStreamErrorCode } from "../../shared/errors.js";
+import { StreamActivity } from "../../shared/stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type Resettable,

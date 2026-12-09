@@ -4,7 +4,7 @@ import {
 	createWasmServer,
 	normalizeWasmEndpointOptions,
 } from "../src/wasm/api.js";
-import { E_INVALID_ARGUMENT, WebTransportError } from "../src/errors.js";
+import { E_INVALID_ARGUMENT, WebTransportError } from "../src/shared/errors.js";
 import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

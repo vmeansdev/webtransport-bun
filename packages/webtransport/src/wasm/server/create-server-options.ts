@@ -2,12 +2,12 @@ import {
 	assertCertGenerationOptions,
 	WASM_ENDPOINT_OPTION_KEYS,
 } from "../api.js";
-import { bindPortError } from "../../bind-host.js";
+import { bindPortError } from "../../shared/bind-host.js";
 import {
 	E_INVALID_ARGUMENT,
 	type ErrorCode,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import {
 	assertBooleanOption,
 	assertFunctionOption,
@@ -15,7 +15,7 @@ import {
 	assertKnownKeys,
 	assertRequiredContainer,
 	optionKeys,
-} from "../../options.js";
+} from "../../shared/options/options.js";
 import {
 	assertCertPairArgument,
 	assertNoServerCaPem,
@@ -26,7 +26,7 @@ import {
 	assertTlsArgumentObject,
 	assertTlsUpdateArgument,
 	validateUnknownSniPolicy,
-} from "../../server-tls-args.js";
+} from "../../shared/options/server-tls-args.js";
 import type {
 	WasmCreateServerOptions,
 	WasmCreateServerTls,

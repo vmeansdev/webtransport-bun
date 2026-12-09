@@ -1,5 +1,5 @@
 import type { WasmEndpoint } from "../endpoint/endpoint.js";
-import type { MetricsSnapshot } from "../../types.js";
+import type { MetricsSnapshot } from "../../shared/types.js";
 import { buildManagerMetricsSnapshot } from "./manager-tls.js";
 
 export interface ManagerMetricsHost {

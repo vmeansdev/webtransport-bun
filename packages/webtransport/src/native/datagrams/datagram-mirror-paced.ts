@@ -1,4 +1,4 @@
-import type { WebTransportError } from "../../errors.js";
+import type { WebTransportError } from "../../shared/errors.js";
 import {
 	DATAGRAM_MIRROR_MAX,
 	type DatagramMirrorFailure,

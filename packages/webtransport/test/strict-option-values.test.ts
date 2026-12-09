@@ -17,7 +17,7 @@ import {
 	checkStreamErrorCode,
 	extractStreamErrorCode,
 	teardownStreamErrorCode,
-} from "../src/errors.js";
+} from "../src/shared/errors.js";
 import {
 	connect,
 	createServer,

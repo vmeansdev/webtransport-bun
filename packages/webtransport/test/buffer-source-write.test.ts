@@ -8,7 +8,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { Writable } from "node:stream";
-import { toUint8Array } from "../src/buffer-source.js";
+import { toUint8Array } from "../src/shared/buffer-source.js";
 import {
 	createServer,
 	type ServerSession,

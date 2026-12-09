@@ -3,7 +3,7 @@ import { createSocket } from "node:dgram";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
-import { normalizeBindHost } from "../src/bind-host.js";
+import { normalizeBindHost } from "../src/shared/bind-host.js";
 import {
 	connect,
 	createServer,
@@ -61,7 +61,7 @@ describe("normalizeBindHost", () => {
 describe("normalizeBindHost is web-safe and matches the native bind parser", () => {
 	it("imports no node: builtin, so the wasm createServer can use it in an IWA", () => {
 		const source = readFileSync(
-			fileURLToPath(new URL("../src/bind-host.ts", import.meta.url)),
+			fileURLToPath(new URL("../src/shared/bind-host.ts", import.meta.url)),
 			"utf8",
 		);
 		expect(source).not.toMatch(/from\s+"node:/);

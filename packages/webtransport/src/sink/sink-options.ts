@@ -2,7 +2,7 @@ import {
 	isPlainOptionsObject,
 	optionKeys,
 	unknownOptionError,
-} from "./options.js";
+} from "../shared/options/options.js";
 import type { StreamSinkOptions } from "./sink.js";
 import type { StreamSinkFraming } from "./sink-layout.js";
 

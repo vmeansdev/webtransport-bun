@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { connectWasm } from "../src/wasm/api.js";
 import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
 import { createServer as createNativeServer } from "../src/index.js";
-import type { LogEvent } from "../src/user-log.js";
+import type { LogEvent } from "../src/shared/user-log.js";
 import { createServer as createWasmServer } from "../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { childResult, runChild } from "./helpers/child.js";

@@ -24,8 +24,8 @@ import {
 	E_SESSION_CLOSED,
 	E_SESSION_IDLE_TIMEOUT,
 	WebTransportError,
-} from "../src/errors.js";
-import { StreamActivity } from "../src/stream-idle.js";
+} from "../src/shared/errors.js";
+import { StreamActivity } from "../src/shared/stream-idle.js";
 import { WasmServerSession } from "../src/wasm/server/wasm-server-session.js";
 import {
 	WasmWebTransport,

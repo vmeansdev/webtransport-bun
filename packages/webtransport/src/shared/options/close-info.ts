@@ -1,5 +1,5 @@
-import { E_INVALID_ARGUMENT } from "./errors.js";
-import type { CloseInfo } from "./types.js";
+import { E_INVALID_ARGUMENT } from "../errors.js";
+import type { CloseInfo } from "../types.js";
 import { createW3CMappedError } from "./w3c-client-options.js";
 
 const MAX_CLOSE_CODE = 0xffff_ffff;

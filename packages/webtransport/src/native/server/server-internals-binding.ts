@@ -3,12 +3,15 @@ import {
 	sendDatagramMirrorPacedChecked,
 } from "../datagrams/datagram-mirror.js";
 import { datagramReflectorRuleChecked } from "../datagrams/datagram-reflector.js";
-import { E_UNSUPPORTED_ARGUMENT, WebTransportError } from "../../errors.js";
+import {
+	E_UNSUPPORTED_ARGUMENT,
+	WebTransportError,
+} from "../../shared/errors.js";
 import {
 	registerServerInternals,
 	type ServerInternals,
 } from "./server-internals.js";
-import { callUserLog } from "../../user-log.js";
+import { callUserLog } from "../../shared/user-log.js";
 import type {
 	NativeLogEvent,
 	NativeServerHandle,

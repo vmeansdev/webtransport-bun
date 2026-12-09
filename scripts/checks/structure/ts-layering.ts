@@ -46,7 +46,11 @@ export function checkTsLayering(): void {
 					`WASM module imports native-only module "${edge.specifier}". Keep the /wasm engine free of native addon dependencies; move shared types/helpers into a neutral module (e.g. types.ts, errors.ts, shared.ts).`,
 				);
 			}
-			if (fromNative && toWasm && relFromSrc !== "portable-native.ts") {
+			if (
+				fromNative &&
+				toWasm &&
+				relFromSrc !== "portable/portable-native.ts"
+			) {
 				report(
 					relPosix,
 					`native module imports WASM-only module "${edge.specifier}". Keep native and WASM engines decoupled; share common contracts via neutral modules (types.ts, errors.ts, w3c-client-options.ts).`,

@@ -2,10 +2,10 @@
 import type { WasmModule } from "./wasm/endpoint/endpoint.js";
 export { type BackendKind, connectWasm, connectWasmUnified, createUnifiedClient, createWasmServer, DEFAULT_WASM_LIMITS, DEFAULT_WASM_RATE_LIMITS, FileTicketStoreHost, IndexedDBTicketStoreHost, isWasmRuntime, MemoryTicketStoreHost, type NativeClientArgs, normalizeWasmEndpointOptions, selectBackend, serveOverUdp, type TicketStoreHost, toWasmServerSession, type WasmClientArgs, type WasmConnectOptions, type WasmEndpointOptions, type WasmLimitsOptions, type WasmNormalizedEndpointOptions, type WasmNormalizedLimits, type WasmNormalizedRateLimits, type WasmRateLimitOptions, WasmServerSession, type WasmSession, type WasmStream, WasmTransportManager, WasmWebTransport, wasmClientPoolMetricsSnapshot, } from "./wasm/api.js";
 export type { WasmModule, WasmSessionEvents, } from "./wasm/endpoint/endpoint.js";
-export type { WebTransportLike, WtBidiStream, WtCloseInfo, } from "./shared.js";
-export type { WebTransportCongestionControl } from "./types.js";
-export type { LogEvent } from "./user-log.js";
-export { createW3CMappedError, normalizeW3CBrowserName, validateW3CClientOptions, type W3CClientOptionSurface, type W3CCongestionControl, type W3CDatagramsReadableType, } from "./w3c-client-options.js";
+export type { WebTransportLike, WtBidiStream, WtCloseInfo, } from "./shared/shared.js";
+export type { WebTransportCongestionControl } from "./shared/types.js";
+export type { LogEvent } from "./shared/user-log.js";
+export { createW3CMappedError, normalizeW3CBrowserName, validateW3CClientOptions, type W3CClientOptionSurface, type W3CCongestionControl, type W3CDatagramsReadableType, } from "./shared/options/w3c-client-options.js";
 export { createIwaServer, createServer, loadWasmWebModule, type WasmCreateServerOptions, type WasmCreateServerTls, type WasmSniEntry, type WasmWebTransportServer, } from "./wasm/server/wasm-create-server.js";
 export { validateWasmWebTransportOptions, type WasmWebTransportOptions, WasmWebTransportSendGroup, } from "./wasm/facade/wasm-webtransport.js";
 export declare function loadWasmModule(): Promise<WasmModule>;
@@ -13,7 +13,7 @@ export { DirectSocketsUdpTransport } from "./wasm/transport/direct-sockets.js";
 export { type GeneratedCert, generateCert, serverCertificateHashes, type WasmCertModule, WasmCertRotator, } from "./wasm/server/wasm-cert.js";
 export { InMemoryRelay, type UdpTransport, } from "./wasm/transport/wasm-relay.js";
 
-// errors.d.ts
+// shared/errors.d.ts
 import type { ErrorCode } from "./types.js";
 export type WebTransportErrorSource = "stream" | "session";
 export declare const E_TLS = "E_TLS";
@@ -55,7 +55,7 @@ export declare function isPeerStreamReset(err: unknown): boolean;
 export declare function unwrapNativeValue<T>(result: T | string): T;
 export declare function unwrapNativeVoid(result: string | null | undefined): void;
 
-// metrics-types.d.ts
+// shared/metrics-types.d.ts
 export type HistogramSnapshot = {
     le: number[];
     cumulativeCount: number[];
@@ -122,7 +122,38 @@ export type SessionMetricsSnapshot = {
     streamsIdle?: number;
 };
 
-// send-scheduler.d.ts
+// shared/options/w3c-client-options.d.ts
+import { WebTransportError } from "../errors.js";
+import type { ErrorCode, WebTransportCongestionControl } from "../types.js";
+export type W3CCongestionControl = WebTransportCongestionControl;
+export type W3CDatagramsReadableType = "bytes" | "default";
+export type W3CClientOptionSurface = {
+    strictW3CErrors?: boolean;
+    allowPooling?: boolean;
+    requireUnreliable?: boolean;
+    congestionControl?: W3CCongestionControl;
+    datagramsReadableType?: W3CDatagramsReadableType;
+    serverCertificateHashes?: Array<{
+        algorithm: "sha-256";
+        value: ArrayBuffer | ArrayBufferView;
+    }>;
+};
+/** @experimental */
+export declare function normalizeW3CBrowserName(code: ErrorCode): string | undefined;
+export declare function withW3CBrowserName(error: unknown, strictW3CErrors?: boolean): unknown;
+/** @experimental */
+export declare function createW3CMappedError(code: ErrorCode, message: string, strictW3CErrors?: boolean, options?: {
+    streamErrorCode?: number | null;
+}): WebTransportError;
+/** @experimental */
+export declare function validateW3CClientOptions(opts?: W3CClientOptionSurface, strictW3CErrors?: boolean): void;
+export type W3CWrapOptions = {
+    strictW3CErrors?: boolean;
+    datagramsReadableType?: W3CDatagramsReadableType;
+};
+export declare function validateW3CWrapOptions(opts?: W3CWrapOptions): void;
+
+// shared/send-scheduler.d.ts
 export declare function webIdlLongLong(value: unknown): number;
 export type SendPolicy = {
     groupId: number;
@@ -133,10 +164,10 @@ export declare class SendScheduler {
     enqueue(policy: SendPolicy, run: () => Promise<void>): Promise<void>;
 }
 
-// shared.d.ts
+// shared/shared.d.ts
 export type { WebTransportLike, WtBidiStream, WtCloseInfo, } from "./types.js";
 
-// types.d.ts
+// shared/types.d.ts
 export type WebTransportCongestionControl = "default" | "throughput" | "low-latency";
 export type WebTransportCloseInfo = {
     closeCode?: number;
@@ -207,7 +238,7 @@ export type WasmNormalizedRateLimits = {
 };
 export type { HistogramSnapshot, MetricsSnapshot, SessionMetricsSnapshot, } from "./metrics-types.js";
 
-// user-log.d.ts
+// shared/user-log.d.ts
 export type LogEvent = {
     level: "debug" | "info" | "warn" | "error";
     msg: string;
@@ -215,37 +246,6 @@ export type LogEvent = {
     peerIp?: string;
     peerPort?: number;
 };
-
-// w3c-client-options.d.ts
-import { WebTransportError } from "./errors.js";
-import type { ErrorCode, WebTransportCongestionControl } from "./types.js";
-export type W3CCongestionControl = WebTransportCongestionControl;
-export type W3CDatagramsReadableType = "bytes" | "default";
-export type W3CClientOptionSurface = {
-    strictW3CErrors?: boolean;
-    allowPooling?: boolean;
-    requireUnreliable?: boolean;
-    congestionControl?: W3CCongestionControl;
-    datagramsReadableType?: W3CDatagramsReadableType;
-    serverCertificateHashes?: Array<{
-        algorithm: "sha-256";
-        value: ArrayBuffer | ArrayBufferView;
-    }>;
-};
-/** @experimental */
-export declare function normalizeW3CBrowserName(code: ErrorCode): string | undefined;
-export declare function withW3CBrowserName(error: unknown, strictW3CErrors?: boolean): unknown;
-/** @experimental */
-export declare function createW3CMappedError(code: ErrorCode, message: string, strictW3CErrors?: boolean, options?: {
-    streamErrorCode?: number | null;
-}): WebTransportError;
-/** @experimental */
-export declare function validateW3CClientOptions(opts?: W3CClientOptionSurface, strictW3CErrors?: boolean): void;
-export type W3CWrapOptions = {
-    strictW3CErrors?: boolean;
-    datagramsReadableType?: W3CDatagramsReadableType;
-};
-export declare function validateW3CWrapOptions(opts?: W3CWrapOptions): void;
 
 // wasm/api.d.ts
 export { connectWasm, type WasmConnectOptions } from "./client/connect.js";
@@ -259,16 +259,16 @@ export { WasmStream } from "./session/stream.js";
 export { type BackendKind, connectWasmUnified, createUnifiedClient, isWasmRuntime, type NativeClientArgs, selectBackend, type WasmClientArgs, type WasmConnectionStats, } from "./client/unified.js";
 export { MemoryTicketStoreHost, type TicketStoreHost, } from "./endpoint/endpoint.js";
 export { FileTicketStoreHost, IndexedDBTicketStoreHost, } from "./client/ticket-store-hosts.js";
-export type { MetricsSnapshot, SessionMetricsSnapshot, WasmNormalizedRateLimits, WasmRateLimitOptions, } from "../types.js";
+export type { MetricsSnapshot, SessionMetricsSnapshot, WasmNormalizedRateLimits, WasmRateLimitOptions, } from "../shared/types.js";
 export { __resetWasmClientPoolForTests, wasmClientPoolMetricsSnapshot, } from "./client/wasm-endpoint-pool.js";
 export { toWasmServerSession, WasmServerSession, } from "./server/wasm-server-session.js";
 export { WasmWebTransport } from "./facade/wasm-webtransport.js";
 
 // wasm/client/connect-options.d.ts
 import type { TicketStoreHost } from "../endpoint/endpoint.js";
-import type { WebTransportCongestionControl } from "../../types.js";
-import type { LogEvent } from "../../user-log.js";
-import { type W3CClientOptionSurface } from "../../w3c-client-options.js";
+import type { WebTransportCongestionControl } from "../../shared/types.js";
+import type { LogEvent } from "../../shared/user-log.js";
+import { type W3CClientOptionSurface } from "../../shared/options/w3c-client-options.js";
 import type { WasmLimitsOptions } from "../options-defaults.js";
 export interface WasmConnectOptions {
     certHashBase64?: string;
@@ -331,7 +331,7 @@ export declare class IndexedDBTicketStoreHost implements TicketStoreHost {
 
 // wasm/client/unified.d.ts
 import type { WasmModule } from "../endpoint/endpoint.js";
-import type { WebTransportLike } from "../../shared.js";
+import type { WebTransportLike } from "../../shared/shared.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import { type WasmConnectOptions } from "./connect.js";
 import type { WasmTransportManager } from "../manager/manager.js";
@@ -376,7 +376,7 @@ export declare function createUnifiedClient(args: NativeClientArgs): Promise<Web
 
 // wasm/client/wasm-endpoint-pool.d.ts
 import type { WasmTransportManager } from "../api.js";
-import type { WebTransportCongestionControl } from "../../types.js";
+import type { WebTransportCongestionControl } from "../../shared/types.js";
 export type WasmPoolKeyInput = {
     scheme: string;
     host: string;
@@ -508,7 +508,7 @@ export declare function updateEndpointTls(wasm: WasmModule, eid: number, closed:
 export declare function readEndpointTlsSnapshot(wasm: WasmModule, eid: number, closed: boolean): string;
 
 // wasm/endpoint/endpoint-types.d.ts
-import { type ErrorCode, WebTransportError } from "../../errors.js";
+import { type ErrorCode, WebTransportError } from "../../shared/errors.js";
 import type { UdpAddr } from "../transport/wasm-relay.js";
 export type WasmClientTrust = {
     certHashesBase64: string;
@@ -743,8 +743,8 @@ export declare function dispatchDecodedWasmEvent(decoded: DecodedWasmEvent | nul
 
 // wasm/facade/wasm-webtransport.d.ts
 import type { WasmConnectionStats, WasmSession } from "../api.js";
-import type { WebTransportCloseInfo } from "../../types.js";
-import { type W3CCongestionControl } from "../../w3c-client-options.js";
+import type { WebTransportCloseInfo } from "../../shared/types.js";
+import { type W3CCongestionControl } from "../../shared/options/w3c-client-options.js";
 import { DATAGRAM_QUEUE_MAX_BYTES, DATAGRAM_QUEUE_MAX_ITEMS } from "./wt-datagrams.js";
 import { type StreamOpenOptions, type WasmWebTransportOptions, WasmWebTransportSendGroup, type WebTransportBidirectionalStream, type WebTransportDatagramDuplexStream } from "./wt-open.js";
 export { validateWasmWebTransportOptions } from "./wt-open.js";
@@ -771,8 +771,8 @@ export declare class WasmWebTransport {
 
 // wasm/facade/wt-datagrams.d.ts
 import type { WasmSession } from "../api.js";
-import type { SendPolicy } from "../../send-scheduler.js";
-import type { W3CDatagramsReadableType } from "../../w3c-client-options.js";
+import type { SendPolicy } from "../../shared/send-scheduler.js";
+import type { W3CDatagramsReadableType } from "../../shared/options/w3c-client-options.js";
 import type { WasmWebTransport } from "./wasm-webtransport.js";
 export declare const DATAGRAM_QUEUE_MAX_ITEMS = 256;
 export declare const DATAGRAM_QUEUE_MAX_BYTES: number;
@@ -784,7 +784,7 @@ export declare function createDatagramReadable(session: WasmSession, readableTyp
 export declare function createDatagramWritable(wt: WasmWebTransport, policy: SendPolicy): WritableStream<Uint8Array>;
 
 // wasm/facade/wt-open.d.ts
-import { type W3CWrapOptions } from "../../w3c-client-options.js";
+import { type W3CWrapOptions } from "../../shared/options/w3c-client-options.js";
 export interface WebTransportBidirectionalStream {
     readonly readable: ReadableStream<Uint8Array>;
     readonly writable: WritableStream<Uint8Array>;
@@ -832,7 +832,7 @@ export declare class ManagerLogger {
 
 // wasm/manager/manager-tls.d.ts
 import { type TicketStoreHost, type WasmEndpoint } from "../endpoint/endpoint.js";
-import type { MetricsSnapshot } from "../../types.js";
+import type { MetricsSnapshot } from "../../shared/types.js";
 import type { WasmNormalizedEndpointOptions } from "../options-defaults.js";
 export type WasmUpdateTlsOptions = {
     certPem?: string;
@@ -917,7 +917,7 @@ export declare function closeManagerResources(params: {
 
 // wasm/manager/manager.d.ts
 import { type TicketStoreHost, WasmEndpoint, type WasmModule } from "../endpoint/endpoint.js";
-import type { MetricsSnapshot } from "../../types.js";
+import type { MetricsSnapshot } from "../../shared/types.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import { type ManagerLogFn } from "./manager-logger.js";
 import { type WasmUpdateTlsOptions } from "./manager-tls.js";
@@ -989,8 +989,8 @@ export declare function awaitClientReady(session: WasmSession, mgr: WasmTranspor
 
 // wasm/options-defaults.d.ts
 import type { TicketStoreHost } from "./endpoint/endpoint.js";
-import { WebTransportError } from "../errors.js";
-import type { ErrorCode, WasmNormalizedRateLimits, WasmRateLimitOptions, WebTransportCongestionControl } from "../types.js";
+import { WebTransportError } from "../shared/errors.js";
+import type { ErrorCode, WasmNormalizedRateLimits, WasmRateLimitOptions, WebTransportCongestionControl } from "../shared/types.js";
 export type WasmLimitsOptions = {
     maxSessions?: number;
     maxHandshakesInFlight?: number;
@@ -1013,7 +1013,7 @@ export declare const NATIVE_RATE_LIMIT_NAMES: Partial<Record<WasmRateLimitName, 
 export declare const DEFAULT_WASM_LIMITS: Readonly<Required<WasmLimitsOptions>>;
 export declare const DEFAULT_WASM_RATE_LIMITS: Readonly<WasmNormalizedRateLimits>;
 export type WasmNormalizedLimits = Required<WasmLimitsOptions>;
-export type { WasmNormalizedRateLimits } from "../types.js";
+export type { WasmNormalizedRateLimits } from "../shared/types.js";
 export type WasmEndpointOptions = {
     limits?: WasmLimitsOptions;
     rateLimits?: WasmRateLimitOptions;
@@ -1174,8 +1174,8 @@ export declare function toWasmServerSession(session: WasmSession, options?: Wasm
 export {};
 
 // wasm/session/session.d.ts
-import type { WtCloseInfo } from "../../shared.js";
-import type { SessionMetricsSnapshot, WebTransportCongestionControl } from "../../types.js";
+import type { WtCloseInfo } from "../../shared/shared.js";
+import type { SessionMetricsSnapshot, WebTransportCongestionControl } from "../../shared/types.js";
 import type { WasmTransportManager } from "../manager/manager.js";
 import type { ReservationDeliveryOptions, WasmPayloadReservation } from "../manager/reservations.js";
 import type { WasmStream } from "./stream.js";

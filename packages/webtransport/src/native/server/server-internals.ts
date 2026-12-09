@@ -27,7 +27,7 @@ import type {
 	MetricsSnapshot,
 	WebTransportBidirectionalStream,
 } from "../../index.js";
-import type { HistogramSnapshot } from "../../types.js";
+import type { HistogramSnapshot } from "../../shared/types.js";
 
 /** Campaign-only server counters, never on the public `MetricsSnapshot`. */
 export type InternalServerMetrics = {

@@ -1,4 +1,4 @@
-import { E_QUEUE_FULL, WebTransportError } from "../../errors.js";
+import { E_QUEUE_FULL, WebTransportError } from "../../shared/errors.js";
 import type { WasmTransportManager } from "../manager/manager.js";
 import { DATAGRAM_BUDGET_FULL } from "../manager/manager-datagram-waiters.js";
 import { mapDatagramSendError } from "../manager/manager-ops.js";

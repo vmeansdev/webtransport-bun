@@ -3,7 +3,7 @@ import {
 	E_SESSION_CLOSED,
 	teardownStreamErrorCode,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import { createIncomingReadable } from "../recv/read-group.js";
 import {
@@ -11,10 +11,10 @@ import {
 	type SinkCapableNativeHandle,
 	type StreamSinkHandle as StreamSinkHandleType,
 	type StreamSinkOptions as StreamSinkOptionsType,
-} from "../../sink.js";
-import { StreamActivity } from "../../stream-idle.js";
+} from "../../sink/sink.js";
+import { StreamActivity } from "../../shared/stream-idle.js";
 import { WT_STOP_SENDING } from "./streams.js";
-import type { ErrorCode } from "../../types.js";
+import type { ErrorCode } from "../../shared/types.js";
 import type { NativeRecvStreamHandle } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
 import type { StreamRegistry } from "./stream-common.js";

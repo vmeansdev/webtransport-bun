@@ -1,5 +1,5 @@
 // sink-reader.d.ts
-import { type StreamSinkDescriptor } from "./sink-layout.js";
+import { type StreamSinkDescriptor } from "./sink/sink-layout.js";
 /** @experimental */
 export type SinkRecordType = "data" | "message" | "eof" | "error" | "reset" | "drops";
 /** @experimental */
@@ -24,7 +24,7 @@ export declare class SinkReader {
     [Symbol.asyncIterator](): AsyncIterableIterator<SinkRecord>;
 }
 
-// sink-layout.d.ts
+// sink/sink-layout.d.ts
 export declare const SINK_MAGIC = 1465144139;
 export declare const SINK_LAYOUT_VERSION = 1;
 export declare const SINK_DATA_OFFSET = 192;

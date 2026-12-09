@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { E_INTERNAL, WebTransportError } from "../errors.js";
+import { E_INTERNAL, WebTransportError } from "../shared/errors.js";
 import {
 	candidateAddonPaths,
 	detectLibc,
@@ -17,7 +17,7 @@ import { configureReadGroup, type NativeReadGroup } from "./recv/read-group.js";
 import type {
 	StreamSinkHandle as StreamSinkHandleType,
 	StreamSinkOptions as StreamSinkOptionsType,
-} from "../sink.js";
+} from "../sink/sink.js";
 import type { BidiStream, RecvStream } from "./streams/streams.js";
 import type {
 	NativeAddon,

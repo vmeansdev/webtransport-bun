@@ -13,7 +13,7 @@ import { createServer } from "../src/index.js";
 import {
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
-} from "../src/sink.js";
+} from "../src/sink/sink.js";
 import { nextPort } from "./helpers/network.js";
 
 const AWKWARD = [

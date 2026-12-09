@@ -24,7 +24,7 @@ export const FLOORED_NATIVE_LOGIC_FILES = new Set([
 
 export const ALLOWED_INDEX_VALUE_IMPORTERS = new Set([
 	"packages/webtransport/src/internal.ts",
-	"packages/webtransport/src/portable-native.ts",
+	"packages/webtransport/src/portable/portable-native.ts",
 ]);
 
 export const WASM_TS_EXACT = new Set([

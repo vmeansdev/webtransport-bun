@@ -1,4 +1,4 @@
-import { callUserLog, type LogEvent } from "../../user-log.js";
+import { callUserLog, type LogEvent } from "../../shared/user-log.js";
 import type { WasmSession } from "../session/session.js";
 
 /**

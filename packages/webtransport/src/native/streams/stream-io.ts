@@ -4,9 +4,9 @@ import {
 	openReadSinkOnNativeHandle,
 	type StreamSinkHandle,
 	type StreamSinkOptions,
-} from "../../sink.js";
+} from "../../sink/sink.js";
 import { readStreamChunk } from "../recv/stream-chunk-batch.js";
-import { activityOf } from "../../stream-idle.js";
+import { activityOf } from "../../shared/stream-idle.js";
 import type { NativeSendStreamHandle } from "../addon-stream-types.js";
 import {
 	finishNativeSendHandle,

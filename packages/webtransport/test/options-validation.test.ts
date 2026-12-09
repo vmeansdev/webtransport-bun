@@ -16,8 +16,11 @@ import {
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
 	validateStreamSinkOptions,
-} from "../src/sink.js";
-import { openWasmReadSink, type WasmSinkStream } from "../src/wasm-sink.js";
+} from "../src/sink/sink.js";
+import {
+	openWasmReadSink,
+	type WasmSinkStream,
+} from "../src/sink/wasm-sink.js";
 import { nextPort } from "./helpers/network.js";
 
 const FRAMING = {

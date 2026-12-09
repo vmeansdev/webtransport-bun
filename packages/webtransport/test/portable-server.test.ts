@@ -68,7 +68,9 @@ describe("portable createServer", () => {
 	test("the native adapter is reached only through a dynamic import", () => {
 		const source = readFileSync(`${srcDir}portable.ts`, "utf8");
 		expect(source).not.toMatch(/^import .*portable-native/m);
-		expect(source).toContain('await import("./portable-native.js")');
+		expect(source).toMatch(
+			/await import\(\s*"\.\/portable\/portable-native\.js",?\s*\)/,
+		);
 	});
 
 	test("echoes datagrams through the portable session surface on native", async () => {

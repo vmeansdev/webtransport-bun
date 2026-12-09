@@ -32,7 +32,7 @@ import {
 	type PortableServer,
 	type PortableServerSession,
 } from "../../src/portable.js";
-import type { WebTransportCloseInfo } from "../../src/types.js";
+import type { WebTransportCloseInfo } from "../../src/shared/types.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
 import type { WasmWebTransportOptions } from "../../src/wasm/facade/wasm-webtransport.js";
 import { type GeneratedCert, generateLocalhostCert } from "./certs.js";

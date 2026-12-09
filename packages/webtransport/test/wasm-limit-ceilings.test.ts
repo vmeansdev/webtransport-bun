@@ -5,7 +5,7 @@ import {
 	normalizeWasmEndpointOptions,
 	type WasmSession,
 } from "../src/wasm/api.js";
-import { E_INVALID_ARGUMENT } from "../src/errors.js";
+import { E_INVALID_ARGUMENT } from "../src/shared/errors.js";
 import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 

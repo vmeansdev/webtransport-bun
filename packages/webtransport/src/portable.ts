@@ -9,22 +9,25 @@
 
 import { type BackendKind, selectBackend } from "./wasm/api.js";
 import type { WasmModule } from "./wasm/endpoint/endpoint.js";
-import { E_INVALID_ARGUMENT, WebTransportError } from "./errors.js";
+import { E_INVALID_ARGUMENT, WebTransportError } from "./shared/errors.js";
 import {
 	assertBooleanOption,
 	assertFunctionOption,
 	assertKnownKeys,
 	assertRequiredContainer,
 	optionKeys,
-} from "./options.js";
+} from "./shared/options/options.js";
 import type {
 	PortableCreateServerOptions,
 	PortableLimits,
 	PortableLogEvent,
 	PortableServer,
 	PortableTlsOptions,
-} from "./portable-types.js";
-import { assertNoServerCaPem, assertNoServerName } from "./server-tls-args.js";
+} from "./portable/portable-types.js";
+import {
+	assertNoServerCaPem,
+	assertNoServerName,
+} from "./shared/options/server-tls-args.js";
 import type { WasmWebTransportOptions } from "./wasm/facade/wasm-webtransport.js";
 
 export type { BackendKind };
@@ -37,7 +40,7 @@ export type {
 	PortableStreamOpenOptions,
 	PortableTlsOptions,
 	PortableWasmModule,
-} from "./portable-types.js";
+} from "./portable/portable-types.js";
 
 const WASM_WARN_EVENTS = new Set([
 	"handshake_failed",
@@ -165,7 +168,9 @@ export async function createServer(
 		return createWasmPortableServer(resolved);
 	}
 	// Dynamic so the native adapter's `node:stream` import never reaches an IWA.
-	const { createNativePortableServer } = await import("./portable-native.js");
+	const { createNativePortableServer } = await import(
+		"./portable/portable-native.js"
+	);
 	return createNativePortableServer(resolved);
 }
 
@@ -185,7 +190,7 @@ async function createWasmPortableServer(
 		{ toWasmServerSession },
 	] = await Promise.all([
 		import("./wasm/server/wasm-create-server.js"),
-		import("./w3c-client-options.js"),
+		import("./shared/options/w3c-client-options.js"),
 		import("./wasm/server/wasm-server-session.js"),
 	]);
 	const { wasmOptions } = opts;

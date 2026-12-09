@@ -14,8 +14,8 @@ import {
 	E_QUEUE_FULL,
 	E_SESSION_CLOSED,
 	WebTransportError,
-} from "../../errors.js";
-import type { ErrorCode } from "../../types.js";
+} from "../../shared/errors.js";
+import type { ErrorCode } from "../../shared/types.js";
 
 /**
  * Largest target list one mirror call may carry.

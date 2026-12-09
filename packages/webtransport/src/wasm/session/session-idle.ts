@@ -1,4 +1,7 @@
-import { IdleStreamWarning, isStreamCapRefusal } from "../../stream-idle.js";
+import {
+	IdleStreamWarning,
+	isStreamCapRefusal,
+} from "../../shared/stream-idle.js";
 import { sessionLog } from "../client/client-log.js";
 import type { WasmTransportManager } from "../manager/manager.js";
 import type { WasmSession } from "./session.js";

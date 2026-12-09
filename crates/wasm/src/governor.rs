@@ -62,7 +62,7 @@ impl Default for WasmLimits {
 impl WasmLimits {
     pub fn validate(&self) -> Result<(), String> {
         // The stream and queued-byte caps may be 0 (refuse everything), as on
-        // native; see LIMIT_FLOORS in packages/webtransport/src/limit-ranges.ts.
+        // native; see LIMIT_FLOORS in packages/webtransport/src/shared/options/limit-ranges.ts.
         let positive_usize = [
             ("maxSessions", self.max_sessions),
             ("maxHandshakesInFlight", self.max_handshakes_in_flight),

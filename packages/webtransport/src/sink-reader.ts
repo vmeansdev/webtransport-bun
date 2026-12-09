@@ -33,7 +33,7 @@ import {
 	SINK_MAGIC,
 	SINK_RECORD_HEADER_BYTES,
 	type StreamSinkDescriptor,
-} from "./sink-layout.js";
+} from "./sink/sink-layout.js";
 
 /** @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 export type SinkRecordType =

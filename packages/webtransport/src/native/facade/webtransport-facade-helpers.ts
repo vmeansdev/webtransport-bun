@@ -1,11 +1,14 @@
-import { E_SESSION_CLOSED, type WebTransportError } from "../../errors.js";
+import {
+	E_SESSION_CLOSED,
+	type WebTransportError,
+} from "../../shared/errors.js";
 import {
 	type SendPolicy,
 	type SendScheduler,
 	webIdlLongLong,
-} from "../../send-scheduler.js";
-import type { ErrorCode, WebTransportCloseInfo } from "../../types.js";
-import { createW3CMappedError as createMappedError } from "../../w3c-client-options.js";
+} from "../../shared/send-scheduler.js";
+import type { ErrorCode, WebTransportCloseInfo } from "../../shared/types.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import {
 	SUPPRESS_READY_REJECTION_WARN,
 	toCloseInfo,

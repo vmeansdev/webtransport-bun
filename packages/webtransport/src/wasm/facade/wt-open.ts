@@ -5,12 +5,12 @@ import {
 	E_QUEUE_FULL,
 	E_SESSION_CLOSED,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import {
 	createW3CMappedError,
 	validateW3CWrapOptions,
 	type W3CWrapOptions,
-} from "../../w3c-client-options.js";
+} from "../../shared/options/w3c-client-options.js";
 import type { WasmWebTransport } from "./wasm-webtransport.js";
 
 export interface WebTransportBidirectionalStream {

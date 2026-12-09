@@ -9,7 +9,7 @@ import {
 } from "../src/wasm/api.js";
 import { formatAddr, type WasmModule } from "../src/wasm/endpoint/endpoint.js";
 import { BunUdpTransport } from "../src/wasm/transport/bun-udp.js";
-import { E_TLS } from "../src/errors.js";
+import { E_TLS } from "../src/shared/errors.js";
 import { loadWasmModule, wasmAvailable } from "./helpers/wasm-availability.js";
 
 // Soft-skip when pkg is absent (local `bun test packages/`). With

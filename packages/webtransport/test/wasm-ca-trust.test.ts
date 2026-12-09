@@ -8,7 +8,7 @@ import {
 	WasmEndpoint,
 	type WasmSessionEvents,
 } from "../src/wasm/endpoint/endpoint.js";
-import { E_TLS } from "../src/errors.js";
+import { E_TLS } from "../src/shared/errors.js";
 import { createServer as createWasmServer } from "../src/wasm/server/wasm-create-server.js";
 import {
 	wasmCaFingerprint,

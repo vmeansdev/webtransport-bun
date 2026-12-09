@@ -1,5 +1,5 @@
 import type { WasmSession } from "../api.js";
-import { assertKnownKeys } from "../../options.js";
+import { assertKnownKeys } from "../../shared/options/options.js";
 import {
 	WasmWebTransport,
 	type WasmWebTransportOptions,

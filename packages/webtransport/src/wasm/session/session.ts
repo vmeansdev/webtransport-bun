@@ -1,12 +1,12 @@
-import { toUint8Array } from "../../buffer-source.js";
-import { validateCloseInfo } from "../../close-info.js";
-import { E_SESSION_CLOSED, WebTransportError } from "../../errors.js";
-import { assertKnownKeys } from "../../options.js";
-import type { WtCloseInfo } from "../../shared.js";
+import { toUint8Array } from "../../shared/buffer-source.js";
+import { validateCloseInfo } from "../../shared/options/close-info.js";
+import { E_SESSION_CLOSED, WebTransportError } from "../../shared/errors.js";
+import { assertKnownKeys } from "../../shared/options/options.js";
+import type { WtCloseInfo } from "../../shared/shared.js";
 import type {
 	SessionMetricsSnapshot,
 	WebTransportCongestionControl,
-} from "../../types.js";
+} from "../../shared/types.js";
 import type { WasmTransportManager } from "../manager/manager.js";
 import { computeEffectiveMaxDatagramSize } from "../manager/manager-ops.js";
 import type {

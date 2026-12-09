@@ -7,7 +7,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { connectWasm } from "../src/wasm/api.js";
-import { validateCloseInfo } from "../src/close-info.js";
+import { validateCloseInfo } from "../src/shared/options/close-info.js";
 import { connect, createServer, type ServerSession } from "../src/index.js";
 import { createServer as createWasmRootServer } from "../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";

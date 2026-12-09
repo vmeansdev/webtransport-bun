@@ -2,16 +2,16 @@ import {
 	createMonotonicDeadline,
 	sleep,
 	withDeadline,
-} from "../../deadline.js";
+} from "../../shared/deadline.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_INVALID_ARGUMENT,
 	E_SESSION_CLOSED,
 	WebTransportError,
-} from "../../errors.js";
-import { assertKnownKeys, optionKeys } from "../../options.js";
-import type { ErrorCode } from "../../types.js";
-import { createW3CMappedError as createMappedError } from "../../w3c-client-options.js";
+} from "../../shared/errors.js";
+import { assertKnownKeys, optionKeys } from "../../shared/options/options.js";
+import type { ErrorCode } from "../../shared/types.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import {
 	shouldRetryStreamOpen,
 	toWebTransportError,

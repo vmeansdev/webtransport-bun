@@ -13,7 +13,7 @@ import {
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
 	type StreamSinkHandle,
-} from "../src/sink.js";
+} from "../src/sink/sink.js";
 import { nextWithTimeout } from "./helpers/harness.js";
 import { connectWithRetry, nextPort } from "./helpers/network.js";
 

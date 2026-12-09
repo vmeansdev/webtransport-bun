@@ -6,12 +6,12 @@
 // shapes and a wrapper of its `ReadableStream` accessors as async-iterables.
 // It completely mirrors `webtransport-like-native.ts`.
 
-import { validateCloseInfo } from "../../close-info.js";
+import { validateCloseInfo } from "../../shared/options/close-info.js";
 import type {
 	WebTransportLike,
 	WtBidiStream,
 	WtCloseInfo,
-} from "../../shared.js";
+} from "../../shared/shared.js";
 import type { WasmWebTransport } from "./wasm-webtransport.js";
 
 /** Async-iterate a ReadableStream, releasing the reader when done. */

@@ -1,20 +1,20 @@
 import type { WasmConnectionStats, WasmSession } from "../api.js";
-import { toUint8Array } from "../../buffer-source.js";
-import { validateCloseInfo } from "../../close-info.js";
-import { E_SESSION_CLOSED, WebTransportError } from "../../errors.js";
+import { toUint8Array } from "../../shared/buffer-source.js";
+import { validateCloseInfo } from "../../shared/options/close-info.js";
+import { E_SESSION_CLOSED, WebTransportError } from "../../shared/errors.js";
 import {
 	type SendPolicy,
 	SendScheduler,
 	webIdlLongLong,
-} from "../../send-scheduler.js";
-import type { WebTransportCloseInfo } from "../../types.js";
+} from "../../shared/send-scheduler.js";
+import type { WebTransportCloseInfo } from "../../shared/types.js";
 import {
 	createW3CMappedError,
 	validateW3CWrapOptions,
 	type W3CCongestionControl,
 	type W3CDatagramsReadableType,
 	withW3CBrowserName,
-} from "../../w3c-client-options.js";
+} from "../../shared/options/w3c-client-options.js";
 import {
 	createDatagramReadable,
 	createDatagramWritable,

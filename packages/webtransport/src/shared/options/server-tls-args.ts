@@ -10,7 +10,7 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	type ErrorCode,
 	WebTransportError,
-} from "./errors.js";
+} from "../errors.js";
 import { isPlainOptionsObject } from "./options.js";
 
 function refuse(code: ErrorCode, message: string): never {

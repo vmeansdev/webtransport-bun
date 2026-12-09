@@ -1,4 +1,4 @@
-import type { RateLimitOptions } from "../../types.js";
+import type { RateLimitOptions } from "../../shared/types.js";
 
 /** Limits configuration for server and client sessions. */
 export type LimitsOptions = {
@@ -116,7 +116,7 @@ export const DEFAULT_RATE_LIMITS: Readonly<RateLimitOptions> = Object.freeze({
 // Logging
 // ---------------------------------------------------------------------------
 
-export type { LogEvent } from "../../user-log.js";
+export type { LogEvent } from "../../shared/user-log.js";
 
 // ---------------------------------------------------------------------------
 // Server options & interface

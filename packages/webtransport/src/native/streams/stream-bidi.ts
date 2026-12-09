@@ -1,8 +1,8 @@
 import { Duplex, type DuplexOptions } from "node:stream";
-import { checkStreamErrorCode } from "../../errors.js";
+import { checkStreamErrorCode } from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
-import type { StreamSinkHandle, StreamSinkOptions } from "../../sink.js";
-import { StreamActivity } from "../../stream-idle.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
+import { StreamActivity } from "../../shared/stream-idle.js";
 import { bidiDirectReadOwner } from "./stream-bidi-direct-read.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,

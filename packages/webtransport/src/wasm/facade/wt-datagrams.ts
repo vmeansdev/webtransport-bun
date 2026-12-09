@@ -1,7 +1,10 @@
 import type { WasmPayloadReservation, WasmSession } from "../api.js";
-import { type ByteController, readMayBeWaiting } from "../../byte-stream.js";
-import type { SendPolicy } from "../../send-scheduler.js";
-import type { W3CDatagramsReadableType } from "../../w3c-client-options.js";
+import {
+	type ByteController,
+	readMayBeWaiting,
+} from "../../shared/byte-stream.js";
+import type { SendPolicy } from "../../shared/send-scheduler.js";
+import type { W3CDatagramsReadableType } from "../../shared/options/w3c-client-options.js";
 import type { WasmWebTransport } from "./wasm-webtransport.js";
 
 /**

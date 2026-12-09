@@ -1,11 +1,11 @@
-import { toUint8Array } from "../../buffer-source.js";
+import { toUint8Array } from "../../shared/buffer-source.js";
 import { sendDatagramBatchChunked } from "../datagrams/datagram-batch.js";
 import {
 	E_SESSION_CLOSED,
 	unwrapNativeVoid,
 	WebTransportError,
-} from "../../errors.js";
-import type { CloseInfo, ErrorCode } from "../../types.js";
+} from "../../shared/errors.js";
+import type { CloseInfo, ErrorCode } from "../../shared/types.js";
 import { native } from "../addon.js";
 import type { NativeSessionHandle } from "../addon-types.js";
 import { sendDatagramWithoutPromise } from "../datagrams/datagrams.js";

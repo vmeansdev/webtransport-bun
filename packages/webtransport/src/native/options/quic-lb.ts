@@ -20,12 +20,12 @@
  * `.node` binary or opening a socket.
  */
 
-import { E_INVALID_ARGUMENT, WebTransportError } from "../../errors.js";
+import { E_INVALID_ARGUMENT, WebTransportError } from "../../shared/errors.js";
 import {
 	isPlainOptionsObject,
 	optionKeys,
 	unknownOptionError,
-} from "../../options.js";
+} from "../../shared/options/options.js";
 
 /** §5.3: "The server ID length MUST be at least 1 octet." */
 const MIN_SERVER_ID_LEN = 1;

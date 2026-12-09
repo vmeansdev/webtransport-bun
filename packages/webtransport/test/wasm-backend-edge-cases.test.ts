@@ -29,8 +29,8 @@ import {
 	E_SESSION_CLOSED,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
-} from "../src/errors.js";
-import type { WebTransportLike } from "../src/shared.js";
+} from "../src/shared/errors.js";
+import type { WebTransportLike } from "../src/shared/shared.js";
 import {
 	readConnPeer,
 	readConnStats,

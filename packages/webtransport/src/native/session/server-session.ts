@@ -1,8 +1,11 @@
 import type { Duplex, Writable } from "node:stream";
-import { normalizeCloseInfo, validateCloseInfo } from "../../close-info.js";
-import type { WebTransportError } from "../../errors.js";
+import {
+	normalizeCloseInfo,
+	validateCloseInfo,
+} from "../../shared/options/close-info.js";
+import type { WebTransportError } from "../../shared/errors.js";
 import { BidiStream, SendStream } from "../streams/streams.js";
-import type { CloseInfo } from "../../types.js";
+import type { CloseInfo } from "../../shared/types.js";
 import type { NativeSessionHandle } from "../addon-types.js";
 import {
 	createIncomingDatagramIterator,

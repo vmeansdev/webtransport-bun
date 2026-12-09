@@ -20,7 +20,7 @@ import {
 	SERVER_CLOSING_CLOSE_CODE,
 	SERVER_CLOSING_CLOSE_REASON,
 } from "../src/native/server/server-close.js";
-import type { CloseInfo } from "../src/types.js";
+import type { CloseInfo } from "../src/shared/types.js";
 import { generateCertForNames } from "./helpers/certs.js";
 import { forEachWithTimeout } from "./helpers/harness.js";
 

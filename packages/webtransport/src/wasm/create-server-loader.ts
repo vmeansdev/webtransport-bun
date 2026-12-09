@@ -3,7 +3,7 @@
 
 import type { WasmEndpointOptions, WasmTransportManager } from "./api.js";
 import type { WasmModule } from "./endpoint/endpoint.js";
-import { decodePem } from "../server-tls-args.js";
+import { decodePem } from "../shared/options/server-tls-args.js";
 import type { UdpTransport } from "./transport/wasm-relay.js";
 import type { WasmServerSession } from "./server/wasm-server-session.js";
 

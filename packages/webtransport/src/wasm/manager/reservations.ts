@@ -1,8 +1,8 @@
-import { E_HANDSHAKE_TIMEOUT } from "../../errors.js";
+import { E_HANDSHAKE_TIMEOUT } from "../../shared/errors.js";
 import {
 	createW3CMappedError,
 	withW3CBrowserName,
-} from "../../w3c-client-options.js";
+} from "../../shared/options/w3c-client-options.js";
 import type { WasmTransportManager } from "./manager.js";
 import type { WasmSession } from "../session/session.js";
 

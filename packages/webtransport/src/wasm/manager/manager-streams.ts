@@ -1,5 +1,5 @@
 import type { WasmEndpoint } from "../endpoint/endpoint.js";
-import { E_SESSION_CLOSED } from "../../errors.js";
+import { E_SESSION_CLOSED } from "../../shared/errors.js";
 import { sessionLog } from "../client/client-log.js";
 import { wasmOperationError } from "../options-defaults.js";
 import type { WasmSession } from "../session/session.js";

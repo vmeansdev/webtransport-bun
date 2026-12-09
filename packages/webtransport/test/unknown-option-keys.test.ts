@@ -27,7 +27,7 @@ import {
 	type WebTransportServer,
 } from "../src/index.js";
 import { createServer as createPortableServer } from "../src/portable.js";
-import { validateStreamSinkOptions } from "../src/sink.js";
+import { validateStreamSinkOptions } from "../src/sink/sink.js";
 import { createServer as createWasmPlugServer } from "../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { validateWasmWebTransportOptions } from "../src/wasm/facade/wasm-webtransport.js";

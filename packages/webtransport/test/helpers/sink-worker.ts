@@ -5,7 +5,7 @@
  * no native code.
  */
 
-import type { StreamSinkDescriptor } from "../../src/sink-layout.js";
+import type { StreamSinkDescriptor } from "../../src/sink/sink-layout.js";
 import { SinkReader } from "../../src/sink-reader.js";
 
 declare var self: Worker;

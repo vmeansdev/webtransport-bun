@@ -95,7 +95,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Test:** the audit's variant rejects with `E_SESSION_CLOSED`.
 
 ### N2a. BufferSource normaliser, native (P1 N2)
-- **Files:** `packages/webtransport/src/buffer-source.ts` (new, M3), `index.ts`, one new test file.
+- **Files:** `packages/webtransport/src/shared/buffer-source.ts` (new, M3), `index.ts`, one new test file.
 - **Fix:** use M3 at the five native sites: index.ts:5254, 4754, 2281, 3191 and the datagram writable at 4517.
 - **Tests:** `Uint16Array`, `Float32Array`, `DataView`, `ArrayBuffer` round-trip byte-exact on stream writable, server writable, datagram writable and `sendDatagram`; a string rejects with `TypeError`.
 
@@ -149,7 +149,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Tests:** the existing Rust unit tests and `tls.test.ts` assertions are updated to the new code for bad material and left as they are for the other refusals.
 
 ### N7. Stream sink (P2 framing length wrap; P2 buffer reference release)
-- **Files:** `crates/native/src/stream_sink.rs`, `client_stream.rs`, `packages/webtransport/src/sink.ts`, one new test file.
+- **Files:** `crates/native/src/stream_sink.rs`, `client_stream.rs`, `packages/webtransport/src/sink/sink.ts`, one new test file.
 - **Fixes:**
   1. `frame_len` does its arithmetic in `u64` with `checked_add`, compares against `max_frame_bytes` as `u64`, then casts; overflow or a total below the header size → `E_SINK_FRAME_FAULT`.
   2. At `open_read_sink_common`, create a threadsafe function (pattern at client.rs:1804) and unref it so it does not hold the event loop. Its JS-thread callback takes `buffer_ref` under the mutex and unrefs it. The sink task calls it once, non-blocking, from a drop guard on every exit path. `sinkReleaseBuffer` stays as the idempotent fast path.
@@ -162,7 +162,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Not changed:** vault tokens stay sequential; they are presentable only by code in the same process. Recorded in SPEC.
 
 ### N9. W3C facade conformance (P2 `sendOrder`; P2 undocumented divergences)
-- **Files:** `packages/webtransport/src/send-scheduler.ts`, `index.ts`, `docs/PARITY_MATRIX.md`, one new test file. No existing test asserts dispatch order.
+- **Files:** `packages/webtransport/src/shared/send-scheduler.ts`, `index.ts`, `docs/PARITY_MATRIX.md`, one new test file. No existing test asserts dispatch order.
 - **Fixes:** delete the duplicate scheduler in `index.ts` and import `send-scheduler.ts` (shared with the WASM facade); sort higher `sendOrder` first. Reject URLs with a fragment; throw from the constructor for an invalid URL; reject `ready` when `close()` is called while connecting. In `PARITY_MATRIX.md`, for both facades: datagram `incoming/outgoingMaxAge` and `HighWaterMark`, `writable.sendOrder`, per-stream `getStats`, and the placeholder `getStats()` fields are recorded as divergences; the "backed by real quinn transport stats" line is corrected. Also the `server_id` JSDoc label fix from R2.
 - **Decision:** the missing datagram attributes are documented, not implemented, and stay absent rather than present-and-ignored (AGENTS.md rule 6).
 - **Tests:** dispatch order for `[1,5,3]` is `[5,3,1]`; fragment URL throws; close-while-connecting rejects `ready`; the datagram attributes are absent on both facades.
@@ -215,7 +215,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Test:** after a blocked write on connection A, connection B's clean close event has an empty `detail`.
 
 ### G1. WASM read sink handles any chunk size (P1 G1)
-- **Files:** `packages/webtransport/src/wasm-sink.ts`, one new real-engine test file.
+- **Files:** `packages/webtransport/src/sink/wasm-sink.ts`, one new real-engine test file.
 - **Fixes:** split unframed chunks at the ring's payload cap; reject `framing.maxFrameBytes` above the cap at open with `E_SINK_BAD_OPTIONS`; any throw inside `drain()` becomes a terminal error record.
 - **Tests:** 64 KiB ring, 200 KiB written, with a 20 ms/record consumer and with a 300 ms delayed open → all bytes delivered and a terminal `eof`.
 

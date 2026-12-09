@@ -9,18 +9,18 @@ import {
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
-} from "./errors.js";
+} from "../shared/errors.js";
 import {
 	createServer as createNativeServer,
 	type ServerSession,
-} from "./index.js";
+} from "../index.js";
 import type {
 	PortableCreateServerOptions,
 	PortableServer,
 	PortableServerSession,
-} from "./portable.js";
-import { sessionWebStreams } from "./native/server/server-internals.js";
-import { decodePem } from "./server-tls-args.js";
+} from "../portable.js";
+import { sessionWebStreams } from "../native/server/server-internals.js";
+import { decodePem } from "../shared/options/server-tls-args.js";
 
 /**
  * Adapt a native `ServerSession` to {@link PortableServerSession}.

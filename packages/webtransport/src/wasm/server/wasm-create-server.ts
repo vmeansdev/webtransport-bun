@@ -3,7 +3,7 @@ import {
 	type WasmSession,
 	type WasmTransportManager,
 } from "../api.js";
-import { normalizeBindHost } from "../../bind-host.js";
+import { normalizeBindHost } from "../../shared/bind-host.js";
 import { DirectSocketsUdpTransport } from "../transport/direct-sockets.js";
 import {
 	E_INVALID_ARGUMENT,
@@ -11,14 +11,14 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	type ErrorCode,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import {
 	assertPemPairComplete,
 	assertServerNameArgument,
 	assertSniEntriesArgument,
 	decodePem,
 	validateUnknownSniPolicy,
-} from "../../server-tls-args.js";
+} from "../../shared/options/server-tls-args.js";
 import {
 	decodeSniEntry,
 	loadWasmWebModule,

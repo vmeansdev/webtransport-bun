@@ -15,7 +15,7 @@ import {
 	type ServerSession,
 	WebTransport,
 } from "../src/index.js";
-import type { CloseInfo } from "../src/types.js";
+import type { CloseInfo } from "../src/shared/types.js";
 import { generateCertForNames } from "./helpers/certs.js";
 import { nextWithTimeout, withTimeout } from "./helpers/harness.js";
 

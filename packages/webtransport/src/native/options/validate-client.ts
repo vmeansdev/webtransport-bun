@@ -2,15 +2,15 @@ import {
 	E_INVALID_ARGUMENT,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
-} from "../../errors.js";
-import { assertBooleanOption } from "../../options.js";
-import { validateServerCertificateHashEntries } from "../../server-certificate-hashes.js";
-import type { ErrorCode } from "../../types.js";
+} from "../../shared/errors.js";
+import { assertBooleanOption } from "../../shared/options/options.js";
+import { validateServerCertificateHashEntries } from "../../shared/options/server-certificate-hashes.js";
+import type { ErrorCode } from "../../shared/types.js";
 import {
 	createW3CMappedError as createMappedError,
 	validateW3CClientOptions,
 	type W3CClientOptionSurface,
-} from "../../w3c-client-options.js";
+} from "../../shared/options/w3c-client-options.js";
 import type {
 	ClientOptions,
 	WebTransportClientOptions,

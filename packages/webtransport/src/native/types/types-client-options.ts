@@ -1,5 +1,5 @@
-import type { WebTransportCongestionControl } from "../../types.js";
-import type { W3CWrapOptions } from "../../w3c-client-options.js";
+import type { WebTransportCongestionControl } from "../../shared/types.js";
+import type { W3CWrapOptions } from "../../shared/options/w3c-client-options.js";
 import type { LimitsOptions, LogEvent } from "./types-limits.js";
 import type { BufferSource } from "./types-session.js";
 

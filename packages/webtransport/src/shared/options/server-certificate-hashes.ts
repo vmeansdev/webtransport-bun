@@ -1,4 +1,4 @@
-import { E_INVALID_ARGUMENT, E_UNSUPPORTED_ARGUMENT } from "./errors.js";
+import { E_INVALID_ARGUMENT, E_UNSUPPORTED_ARGUMENT } from "../errors.js";
 import { createW3CMappedError } from "./w3c-client-options.js";
 
 /** The keys of one `serverCertificateHashes` entry. @internal */

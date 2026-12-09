@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Duplex } from "node:stream";
-import { peerStreamErrorCode } from "../src/errors.js";
+import { peerStreamErrorCode } from "../src/shared/errors.js";
 import {
 	connect,
 	createServer,

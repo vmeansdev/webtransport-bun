@@ -2,7 +2,7 @@ import { createIncomingReadable } from "../recv/read-group.js";
 import type {
 	StreamSinkHandle as StreamSinkHandleType,
 	StreamSinkOptions as StreamSinkOptionsType,
-} from "../../sink.js";
+} from "../../sink/sink.js";
 import { type Resettable, WT_RESET, WT_STOP_SENDING } from "./streams.js";
 import type {
 	NativeBidiStreamHandle,

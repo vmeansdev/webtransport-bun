@@ -47,7 +47,7 @@ export type {
 	SessionMetricsSnapshot,
 	WasmNormalizedRateLimits,
 	WasmRateLimitOptions,
-} from "../types.js";
+} from "../shared/types.js";
 export {
 	__resetWasmClientPoolForTests,
 	wasmClientPoolMetricsSnapshot,

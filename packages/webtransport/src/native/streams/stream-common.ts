@@ -13,10 +13,10 @@ import {
 	E_SESSION_CLOSED,
 	peerStreamErrorCode,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
-import { activityOf, type StreamActivity } from "../../stream-idle.js";
-import type { ErrorCode } from "../../types.js";
+import { activityOf, type StreamActivity } from "../../shared/stream-idle.js";
+import type { ErrorCode } from "../../shared/types.js";
 
 /**
  * Symbol to call stream reset (abort receiving). Use on BidiStream, SendStream, RecvStream.

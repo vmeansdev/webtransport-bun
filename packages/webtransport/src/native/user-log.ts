@@ -1,4 +1,4 @@
-import { callUserLog, type LogEvent } from "../user-log.js";
+import { callUserLog, type LogEvent } from "../shared/user-log.js";
 import type { NativeLogEvent } from "./addon-types.js";
 
 /** @internal Native log batches to {@link LogEvent}s, each through {@link callUserLog}. */

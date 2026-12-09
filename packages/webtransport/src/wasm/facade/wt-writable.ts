@@ -1,8 +1,8 @@
 import type { WasmStream } from "../api.js";
-import { toUint8Array } from "../../buffer-source.js";
-import { teardownStreamErrorCode } from "../../errors.js";
-import type { SendPolicy, SendScheduler } from "../../send-scheduler.js";
-import { withW3CBrowserName } from "../../w3c-client-options.js";
+import { toUint8Array } from "../../shared/buffer-source.js";
+import { teardownStreamErrorCode } from "../../shared/errors.js";
+import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
+import { withW3CBrowserName } from "../../shared/options/w3c-client-options.js";
 
 /**
  * Wrap a `WasmStream` as a WHATWG `WritableStream`. `write` resolves only once

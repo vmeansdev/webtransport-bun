@@ -72,9 +72,9 @@ export type {
 	WebTransportLike,
 	WtBidiStream,
 	WtCloseInfo,
-} from "./shared.js";
-export type { WebTransportCongestionControl } from "./types.js";
-export type { LogEvent } from "./user-log.js";
+} from "./shared/shared.js";
+export type { WebTransportCongestionControl } from "./shared/types.js";
+export type { LogEvent } from "./shared/user-log.js";
 export {
 	createW3CMappedError,
 	normalizeW3CBrowserName,
@@ -82,7 +82,7 @@ export {
 	type W3CClientOptionSurface,
 	type W3CCongestionControl,
 	type W3CDatagramsReadableType,
-} from "./w3c-client-options.js";
+} from "./shared/options/w3c-client-options.js";
 export {
 	createIwaServer,
 	createServer,

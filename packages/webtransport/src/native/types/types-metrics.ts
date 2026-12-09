@@ -2,7 +2,7 @@ export type {
 	HistogramSnapshot,
 	MetricsSnapshot,
 	SessionMetricsSnapshot,
-} from "../../types.js";
+} from "../../shared/types.js";
 
 /** W3C WebTransportConnectionStats shape. Unavailable stats are omitted. */
 export type WebTransportConnectionStats = {

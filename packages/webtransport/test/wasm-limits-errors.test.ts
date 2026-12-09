@@ -7,7 +7,7 @@ import {
 	E_STOP_SENDING,
 	E_STREAM_RESET,
 	WebTransportError,
-} from "../src/errors.js";
+} from "../src/shared/errors.js";
 import { readWithTimeout } from "./helpers/harness.js";
 import { wasmAvailable } from "./helpers/wasm-availability.js";
 import {

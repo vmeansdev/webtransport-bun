@@ -15,7 +15,7 @@ import {
 	WebTransport,
 	WebTransportError,
 } from "../src/index.js";
-import { webIdlLongLong } from "../src/send-scheduler.js";
+import { webIdlLongLong } from "../src/shared/send-scheduler.js";
 import { createServer as createWasmServer } from "../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { generateLocalhostCert } from "./helpers/certs.js";

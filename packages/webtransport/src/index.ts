@@ -62,7 +62,7 @@ import {
 	streamBatchConfig,
 	streamBatchDiagnosticsSnapshot,
 } from "./native/recv/stream-chunk-batch.js";
-import type { CloseInfo } from "./types.js";
+import type { CloseInfo } from "./shared/types.js";
 
 export type {
 	DatagramMirrorAdmission,
@@ -73,7 +73,7 @@ export type {
 export type {
 	WebTransportErrorOptions,
 	WebTransportErrorSource,
-} from "./errors.js";
+} from "./shared/errors.js";
 export {
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
@@ -90,7 +90,7 @@ export {
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
-} from "./errors.js";
+} from "./shared/errors.js";
 export {
 	clientPoolMetricsSnapshot,
 	openReadSink,
@@ -149,17 +149,21 @@ export {
 	decodeQuicLbServerId,
 	quicLbCidLength,
 } from "./native/options/quic-lb.js";
-export type { WebTransportLike, WtBidiStream, WtCloseInfo } from "./shared.js";
+export type {
+	WebTransportLike,
+	WtBidiStream,
+	WtCloseInfo,
+} from "./shared/shared.js";
 export type {
 	StreamSinkHandle,
 	StreamSinkOptions,
 	StreamSinkStats,
-} from "./sink.js";
+} from "./sink/sink.js";
 export type {
 	SinkTaskStateName,
 	StreamSinkDescriptor,
 	StreamSinkFraming,
-} from "./sink-layout.js";
+} from "./sink/sink-layout.js";
 export type { SinkRecord, SinkRecordType } from "./sink-reader.js";
 export { SinkReader } from "./sink-reader.js";
 export type { Resettable, StopSendable } from "./native/streams/streams.js";
@@ -171,7 +175,7 @@ export type {
 	RateLimitOptions,
 	WebTransportCloseInfo,
 	WebTransportCongestionControl,
-} from "./types.js";
+} from "./shared/types.js";
 export { nativeToWebTransportLike } from "./native/facade/webtransport-like-native.js";
 
 /** Wrap an existing {@link ClientSession} as a browser-style WebTransport. */

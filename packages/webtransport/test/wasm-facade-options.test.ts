@@ -15,7 +15,7 @@ import {
 	E_INVALID_ARGUMENT,
 	E_TLS,
 	type WebTransportError,
-} from "../src/errors.js";
+} from "../src/shared/errors.js";
 import { serverCertificateHashes } from "../src/wasm/server/wasm-cert.js";
 import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { validateWasmWebTransportOptions } from "../src/wasm/facade/wasm-webtransport.js";

@@ -1,7 +1,7 @@
 import type { Duplex, Readable, Writable } from "node:stream";
-import type { WebTransportError } from "../../errors.js";
+import type { WebTransportError } from "../../shared/errors.js";
 import type { Resettable, StopSendable } from "../streams/streams.js";
-import type { CloseInfo } from "../../types.js";
+import type { CloseInfo } from "../../shared/types.js";
 import type { SessionMetricsSnapshot } from "./types-metrics.js";
 
 /** Web IDL BufferSource (ArrayBuffer | ArrayBufferView) for spec alignment */

@@ -1,4 +1,4 @@
-import { closeByteStream, readMayBeWaiting } from "../../byte-stream.js";
+import { closeByteStream, readMayBeWaiting } from "../../shared/byte-stream.js";
 import {
 	diag,
 	type NativeReadGroup,

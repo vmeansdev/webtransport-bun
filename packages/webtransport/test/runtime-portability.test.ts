@@ -5,7 +5,7 @@ import {
 	createMonotonicDeadline,
 	sleep,
 	withDeadline,
-} from "../src/deadline.js";
+} from "../src/shared/deadline.js";
 
 describe("runtime-portable deadline helpers", () => {
 	const srcRoot = fileURLToPath(new URL("../src/", import.meta.url));

@@ -4,8 +4,8 @@ import {
 	type WasmModule,
 	type WasmSessionEvents,
 } from "../endpoint/endpoint.js";
-import type { WtCloseInfo } from "../../shared.js";
-import type { MetricsSnapshot } from "../../types.js";
+import type { WtCloseInfo } from "../../shared/shared.js";
+import type { MetricsSnapshot } from "../../shared/types.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import { DatagramWaiters } from "./manager-datagram-waiters.js";
 import { buildManagerSessionEvents } from "./manager-events.js";

@@ -3,18 +3,18 @@ import {
 	E_SESSION_IDLE_TIMEOUT,
 	isIdleTimeoutReason,
 	teardownStreamErrorCode,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import { createNativeByteReadable } from "../recv/native-readable.js";
-import type { SendPolicy, SendScheduler } from "../../send-scheduler.js";
-import { activityOf } from "../../stream-idle.js";
+import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
+import { activityOf } from "../../shared/stream-idle.js";
 import {
 	type DirectReadable,
 	type StopSendable,
 	WT_DIRECT_READ_OWNER,
 	WT_STOP_SENDING,
 } from "../streams/streams.js";
-import type { ErrorCode } from "../../types.js";
-import { createW3CMappedError as createMappedError } from "../../w3c-client-options.js";
+import type { ErrorCode } from "../../shared/types.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import { toWebTransportError } from "../error-helpers.js";
 import type { ClientSession } from "../types/types-session.js";
 import { nodeWritableToWebWritable } from "./web-streams-node-writable.js";

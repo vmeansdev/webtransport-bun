@@ -14,10 +14,13 @@ import {
 	REC_RESET,
 	SINK_DATA_OFFSET,
 	type StreamSinkDescriptor,
-} from "../src/sink-layout.js";
+} from "../src/sink/sink-layout.js";
 import { SinkReader, type SinkRecord } from "../src/sink-reader.js";
-import { FrameCutter, RingWriter } from "../src/sink-ring-writer.js";
-import { openWasmReadSink, type WasmSinkStream } from "../src/wasm-sink.js";
+import { FrameCutter, RingWriter } from "../src/sink/sink-ring-writer.js";
+import {
+	openWasmReadSink,
+	type WasmSinkStream,
+} from "../src/sink/wasm-sink.js";
 import { nextWithTimeout } from "./helpers/harness.js";
 
 /** Byte-exact dump pinned by stream_sink.rs golden_vector_layout_v1. */

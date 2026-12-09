@@ -3,8 +3,8 @@ import {
 	E_INTERNAL,
 	unwrapNativeVoid,
 	WebTransportError,
-} from "../../errors.js";
-import type { ErrorCode } from "../../types.js";
+} from "../../shared/errors.js";
+import type { ErrorCode } from "../../shared/types.js";
 import type { NativeSessionHandle } from "../addon-types.js";
 import { isSessionCloseError } from "../error-helpers.js";
 

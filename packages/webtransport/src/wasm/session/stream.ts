@@ -1,6 +1,6 @@
-import { toUint8Array } from "../../buffer-source.js";
-import { checkStreamErrorCode } from "../../errors.js";
-import { StreamActivity } from "../../stream-idle.js";
+import { toUint8Array } from "../../shared/buffer-source.js";
+import { checkStreamErrorCode } from "../../shared/errors.js";
+import { StreamActivity } from "../../shared/stream-idle.js";
 import type { WasmTransportManager } from "../manager/manager.js";
 import { sessionEndedError } from "../options-defaults.js";
 import {

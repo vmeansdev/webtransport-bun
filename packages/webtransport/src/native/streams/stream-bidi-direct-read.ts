@@ -1,4 +1,7 @@
-import { isPeerStreamReset, teardownStreamErrorCode } from "../../errors.js";
+import {
+	isPeerStreamReset,
+	teardownStreamErrorCode,
+} from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import {
 	type DirectReadMapping,

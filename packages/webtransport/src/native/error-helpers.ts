@@ -1,4 +1,4 @@
-import { normalizeCloseInfo } from "../close-info.js";
+import { normalizeCloseInfo } from "../shared/options/close-info.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
@@ -15,9 +15,13 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	peerStreamErrorCode,
 	WebTransportError,
-} from "../errors.js";
-import type { CloseInfo, ErrorCode, WebTransportCloseInfo } from "../types.js";
-import { createW3CMappedError as createMappedError } from "../w3c-client-options.js";
+} from "../shared/errors.js";
+import type {
+	CloseInfo,
+	ErrorCode,
+	WebTransportCloseInfo,
+} from "../shared/types.js";
+import { createW3CMappedError as createMappedError } from "../shared/options/w3c-client-options.js";
 
 const E_CODE_RE = /^(E_[A-Z_]+)(?::|$)/;
 /** Bun/Node often stringify napi errors as `GenericFailure, E_CODE: …`. */

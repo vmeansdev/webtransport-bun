@@ -2,10 +2,10 @@ import {
 	E_SESSION_CLOSED,
 	unwrapNativeValue,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import { registerSessionWebStreams } from "../server/server-internals.js";
 import { SessionStreams } from "../streams/streams.js";
-import type { ErrorCode } from "../../types.js";
+import type { ErrorCode } from "../../shared/types.js";
 import type {
 	NativeBidiStreamHandle,
 	NativeSendStreamHandle,

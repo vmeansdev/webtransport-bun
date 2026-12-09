@@ -7,7 +7,7 @@ import {
 	WasmEndpoint,
 	type WasmModule,
 } from "../src/wasm/endpoint/endpoint.js";
-import { E_RATE_LIMITED } from "../src/errors.js";
+import { E_RATE_LIMITED } from "../src/shared/errors.js";
 import {
 	InMemoryRelay,
 	type UdpAddr,

@@ -7,7 +7,7 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	type ErrorCode,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import type { UdpAddr } from "../transport/wasm-relay.js";
 
 /**

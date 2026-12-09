@@ -1,12 +1,15 @@
-import { validateCloseInfo } from "../../close-info.js";
-import { E_SESSION_CLOSED, type WebTransportError } from "../../errors.js";
-import { type SendPolicy, SendScheduler } from "../../send-scheduler.js";
+import { validateCloseInfo } from "../../shared/options/close-info.js";
+import {
+	E_SESSION_CLOSED,
+	type WebTransportError,
+} from "../../shared/errors.js";
+import { type SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
 import type {
 	ErrorCode,
 	WebTransportCloseInfo,
 	WebTransportCongestionControl,
-} from "../../types.js";
-import { createW3CMappedError as createMappedError } from "../../w3c-client-options.js";
+} from "../../shared/types.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import { connectNativeClient } from "../client/client-connect.js";
 import { toCloseInfo, toWebTransportError } from "../error-helpers.js";
 import type {

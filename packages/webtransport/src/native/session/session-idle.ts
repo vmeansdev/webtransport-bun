@@ -2,8 +2,8 @@ import {
 	IdleStreamWarning,
 	isStreamCapRefusal,
 	type StreamActivity,
-} from "../../stream-idle.js";
-import { callUserLog, type LogEvent } from "../../user-log.js";
+} from "../../shared/stream-idle.js";
+import { callUserLog, type LogEvent } from "../../shared/user-log.js";
 
 /** What a native session needs to watch its streams for idleness. */
 export type SessionIdleOptions = {

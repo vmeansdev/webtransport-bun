@@ -2,7 +2,7 @@ import {
 	SERVER_CLOSING_CLOSE_CODE,
 	SERVER_CLOSING_CLOSE_REASON,
 } from "./server-close.js";
-import type { CloseInfo } from "../../types.js";
+import type { CloseInfo } from "../../shared/types.js";
 import type { NativeAddon, NativeServerSessionEvent } from "../addon-types.js";
 import { NativeServerSession } from "../session/server-session.js";
 import type { SessionIdleOptions } from "../session/session-idle.js";

@@ -1,15 +1,22 @@
-import { bindPortError, normalizeBindHost } from "../../bind-host.js";
-import { E_INVALID_ARGUMENT, E_TLS, WebTransportError } from "../../errors.js";
-import { isPlainOptionsObject, unknownOptionError } from "../../options.js";
+import { bindPortError, normalizeBindHost } from "../../shared/bind-host.js";
+import {
+	E_INVALID_ARGUMENT,
+	E_TLS,
+	WebTransportError,
+} from "../../shared/errors.js";
+import {
+	isPlainOptionsObject,
+	unknownOptionError,
+} from "../../shared/options/options.js";
 import { quicLbOptionsError, quicLbOptionsToJson } from "../options/quic-lb.js";
 import {
 	assertPemArgument,
 	assertSniEntriesArgument,
 	decodePem,
 	validateUnknownSniPolicy,
-} from "../../server-tls-args.js";
-import type { ErrorCode } from "../../types.js";
-import { createW3CMappedError as createMappedError } from "../../w3c-client-options.js";
+} from "../../shared/options/server-tls-args.js";
+import type { ErrorCode } from "../../shared/types.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import {
 	assertServerBooleanOptions,
 	assertServerOptionKeys,

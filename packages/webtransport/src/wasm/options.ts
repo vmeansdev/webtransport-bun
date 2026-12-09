@@ -1,9 +1,9 @@
-import { limitRangeError } from "../limit-ranges.js";
+import { limitRangeError } from "../shared/options/limit-ranges.js";
 import {
 	assertBooleanOption,
 	assertFunctionOption,
 	assertKnownKeys,
-} from "../options.js";
+} from "../shared/options/options.js";
 import {
 	DEFAULT_WASM_LIMITS,
 	DEFAULT_WASM_RATE_LIMITS,

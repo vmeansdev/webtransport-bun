@@ -7,8 +7,8 @@ import {
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
-} from "../../errors.js";
-import type { ErrorCode, MetricsSnapshot } from "../../types.js";
+} from "../../shared/errors.js";
+import type { ErrorCode, MetricsSnapshot } from "../../shared/types.js";
 import type { WasmNormalizedEndpointOptions } from "../options-defaults.js";
 import { parseCounterSnapshot, withTicketStoreBound } from "./reservations.js";
 

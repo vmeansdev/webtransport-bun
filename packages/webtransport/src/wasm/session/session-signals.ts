@@ -1,6 +1,6 @@
-import { normalizeCloseInfo } from "../../close-info.js";
-import { E_SESSION_CLOSED } from "../../errors.js";
-import type { WtCloseInfo } from "../../shared.js";
+import { normalizeCloseInfo } from "../../shared/options/close-info.js";
+import { E_SESSION_CLOSED } from "../../shared/errors.js";
+import type { WtCloseInfo } from "../../shared/shared.js";
 import { wasmOperationError } from "../options-defaults.js";
 
 /** A session's `ready`, `closed` and `draining` promises with their settlers. */

@@ -13,14 +13,14 @@ import {
 	E_STREAM_RESET,
 	E_TLS,
 	WebTransportError,
-} from "../errors.js";
-import { optionKeys } from "../options.js";
+} from "../shared/errors.js";
+import { optionKeys } from "../shared/options/options.js";
 import type {
 	ErrorCode,
 	WasmNormalizedRateLimits,
 	WasmRateLimitOptions,
 	WebTransportCongestionControl,
-} from "../types.js";
+} from "../shared/types.js";
 
 export type WasmLimitsOptions = {
 	maxSessions?: number;
@@ -111,7 +111,7 @@ export const DEFAULT_WASM_RATE_LIMITS: Readonly<WasmNormalizedRateLimits> =
 	});
 
 export type WasmNormalizedLimits = Required<WasmLimitsOptions>;
-export type { WasmNormalizedRateLimits } from "../types.js";
+export type { WasmNormalizedRateLimits } from "../shared/types.js";
 
 export type WasmEndpointOptions = {
 	limits?: WasmLimitsOptions;

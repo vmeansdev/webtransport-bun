@@ -1,5 +1,5 @@
-import type { WebTransportCongestionControl } from "../../types.js";
-import { validateW3CWrapOptions } from "../../w3c-client-options.js";
+import type { WebTransportCongestionControl } from "../../shared/types.js";
+import { validateW3CWrapOptions } from "../../shared/options/w3c-client-options.js";
 import { sessionCongestionControl } from "../client/client-connect.js";
 import type {
 	ClientOptions,

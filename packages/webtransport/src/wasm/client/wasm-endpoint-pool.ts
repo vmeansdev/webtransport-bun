@@ -10,8 +10,8 @@
 // lease or a live session.
 
 import type { WasmTransportManager } from "../api.js";
-import { E_LIMIT_EXCEEDED, WebTransportError } from "../../errors.js";
-import type { WebTransportCongestionControl } from "../../types.js";
+import { E_LIMIT_EXCEEDED, WebTransportError } from "../../shared/errors.js";
+import type { WebTransportCongestionControl } from "../../shared/types.js";
 
 /** Dimensions that must match for two connects to share a pooled endpoint. */
 export type WasmPoolKeyInput = {

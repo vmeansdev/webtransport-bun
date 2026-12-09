@@ -1,4 +1,4 @@
-import { toUint8Array } from "../../buffer-source.js";
+import { toUint8Array } from "../../shared/buffer-source.js";
 import {
 	checkStreamErrorCode,
 	E_SESSION_CLOSED,
@@ -6,16 +6,16 @@ import {
 	teardownStreamErrorCode,
 	unwrapNativeVoid,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import {
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
 	type StreamSinkHandle as StreamSinkHandleType,
 	type StreamSinkOptions as StreamSinkOptionsType,
-} from "../../sink.js";
-import { StreamActivity } from "../../stream-idle.js";
-import type { ErrorCode } from "../../types.js";
+} from "../../sink/sink.js";
+import { StreamActivity } from "../../shared/stream-idle.js";
+import type { ErrorCode } from "../../shared/types.js";
 import type { NativeBidiStreamHandle } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
 

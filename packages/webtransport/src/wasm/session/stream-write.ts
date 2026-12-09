@@ -1,10 +1,10 @@
-import { toUint8Array } from "../../buffer-source.js";
-import { createMonotonicDeadline } from "../../deadline.js";
+import { toUint8Array } from "../../shared/buffer-source.js";
+import { createMonotonicDeadline } from "../../shared/deadline.js";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_STOP_SENDING,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import { sessionLog } from "../client/client-log.js";
 import type { WasmTransportManager } from "../manager/manager.js";
 import { mapStreamWriteError } from "../manager/manager-ops.js";

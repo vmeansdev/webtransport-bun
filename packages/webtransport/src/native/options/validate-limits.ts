@@ -1,8 +1,14 @@
-import { E_INVALID_ARGUMENT } from "../../errors.js";
-import { LIMIT_FLOORS, limitRangeError } from "../../limit-ranges.js";
-import { isPlainOptionsObject, unknownOptionError } from "../../options.js";
-import type { ErrorCode } from "../../types.js";
-import { createW3CMappedError as createMappedError } from "../../w3c-client-options.js";
+import { E_INVALID_ARGUMENT } from "../../shared/errors.js";
+import {
+	LIMIT_FLOORS,
+	limitRangeError,
+} from "../../shared/options/limit-ranges.js";
+import {
+	isPlainOptionsObject,
+	unknownOptionError,
+} from "../../shared/options/options.js";
+import type { ErrorCode } from "../../shared/types.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import { EGRESS_PACER_OPTION_KEYS } from "./option-keys.js";
 import { DEFAULT_RATE_LIMITS } from "../types/types-limits.js";
 

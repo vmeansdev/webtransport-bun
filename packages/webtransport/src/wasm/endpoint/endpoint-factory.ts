@@ -1,4 +1,4 @@
-import { E_INVALID_ARGUMENT, WebTransportError } from "../../errors.js";
+import { E_INVALID_ARGUMENT, WebTransportError } from "../../shared/errors.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import {
 	clientConstructionError,

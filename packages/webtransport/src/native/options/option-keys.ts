@@ -5,10 +5,10 @@ import {
 	assertKnownKeys,
 	assertRequiredContainer,
 	optionKeys,
-} from "../../options.js";
-import { SERVER_CERTIFICATE_HASH_KEYS } from "../../server-certificate-hashes.js";
-import { assertNoServerName } from "../../server-tls-args.js";
-import type { RateLimitOptions } from "../../types.js";
+} from "../../shared/options/options.js";
+import { SERVER_CERTIFICATE_HASH_KEYS } from "../../shared/options/server-certificate-hashes.js";
+import { assertNoServerName } from "../../shared/options/server-tls-args.js";
+import type { RateLimitOptions } from "../../shared/types.js";
 import type { ClientOptions } from "../types/types-client-options.js";
 import type {
 	EgressPacerOptions,

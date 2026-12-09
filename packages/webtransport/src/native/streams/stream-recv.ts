@@ -1,8 +1,11 @@
 import { Readable, type ReadableOptions } from "node:stream";
-import { checkStreamErrorCode, teardownStreamErrorCode } from "../../errors.js";
+import {
+	checkStreamErrorCode,
+	teardownStreamErrorCode,
+} from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
-import type { StreamSinkHandle, StreamSinkOptions } from "../../sink.js";
-import { StreamActivity } from "../../stream-idle.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
+import { StreamActivity } from "../../shared/stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,

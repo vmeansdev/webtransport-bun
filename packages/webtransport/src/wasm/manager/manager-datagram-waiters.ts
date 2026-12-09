@@ -3,7 +3,7 @@ import {
 	E_QUEUE_FULL,
 	E_SESSION_CLOSED,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import type { WasmNormalizedEndpointOptions } from "../options-defaults.js";
 
 /** Prefix of the engine's refusal of a datagram the byte budget cannot fit. */

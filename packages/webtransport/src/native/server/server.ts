@@ -3,7 +3,10 @@ import {
 	normalizeMirrorReportsMax,
 	sendDatagramMirrorChecked,
 } from "../datagrams/datagram-mirror.js";
-import { assertKnownEntryKeys, assertKnownKeys } from "../../options.js";
+import {
+	assertKnownEntryKeys,
+	assertKnownKeys,
+} from "../../shared/options/options.js";
 import { createServerCloseContract } from "./server-close.js";
 import { withoutInternalMetrics } from "./server-internals.js";
 import {
@@ -15,7 +18,7 @@ import {
 	assertTlsUpdateArgument,
 	decodePem,
 	validateUnknownSniPolicy,
-} from "../../server-tls-args.js";
+} from "../../shared/options/server-tls-args.js";
 import { getNativeOrThrow } from "../addon.js";
 import {
 	toWebTransportError,

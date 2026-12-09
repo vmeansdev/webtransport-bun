@@ -1,21 +1,21 @@
 import { type WasmModule, wasmTlsRefusalCode } from "../endpoint/endpoint.js";
-import { bindPortError, normalizeBindHost } from "../../bind-host.js";
+import { bindPortError, normalizeBindHost } from "../../shared/bind-host.js";
 import {
 	E_INVALID_ARGUMENT,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import {
 	assertFunctionOption,
 	assertOptionsContainer,
 	optionKeys,
-} from "../../options.js";
+} from "../../shared/options/options.js";
 import {
 	assertPemArgument,
 	assertPemPairComplete,
 	decodePem,
-} from "../../server-tls-args.js";
-import type { ErrorCode } from "../../types.js";
+} from "../../shared/options/server-tls-args.js";
+import type { ErrorCode } from "../../shared/types.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import { WasmTransportManager } from "../manager/manager.js";
 import {

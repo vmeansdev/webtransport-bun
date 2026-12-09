@@ -420,7 +420,7 @@ export function createServer(opts: ServerOptions): WebTransportServer;
 **Accepted limit ranges** (`createServer`, `connect` and `new WebTransport` on the native
 backend; `createServer`, `connectWasm` and `normalizeWasmEndpointOptions` on the
 wasm backend). Both engines read one range table
-(`packages/webtransport/src/limit-ranges.ts`), so the per-field rule below is
+(`packages/webtransport/src/shared/options/limit-ranges.ts`), so the per-field rule below is
 the same on both and so are the messages. Every `limits` field is an integer; a
 value that is negative, fractional, not a number, or below its floor throws
 `E_INVALID_ARGUMENT` rather than being clamped or replaced by the default. An
@@ -1512,7 +1512,7 @@ in the document named:
   `datagramsReadableType` only ("Unknown option keys").
 - **Root, backend-agnostic client contract:** `nativeToWebTransportLike()`,
   `WebTransportLike`, `WtBidiStream` and `WtCloseInfo`
-  (`packages/webtransport/src/types.ts`; `/wasm` exports the same types).
+  (`packages/webtransport/src/shared/types.ts`; `/wasm` exports the same types).
 - **Root, server TLS and mirror types:** `ServerTlsSnapshot`,
   `ServerTlsSniEntry` and `UnknownSniPolicy` ("Server TLS / SNI semantics"),
   and `DatagramMirrorResult`, `DatagramMirrorFailure`,

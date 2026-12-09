@@ -1,11 +1,11 @@
 import type { Writable } from "node:stream";
-import { toUint8Array } from "../../buffer-source.js";
+import { toUint8Array } from "../../shared/buffer-source.js";
 import {
 	E_STREAM_RESET,
 	teardownStreamErrorCode,
 	WebTransportError,
-} from "../../errors.js";
-import type { SendPolicy, SendScheduler } from "../../send-scheduler.js";
+} from "../../shared/errors.js";
+import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
 import {
 	type Resettable,
 	type SendAbortable,
@@ -14,7 +14,7 @@ import {
 	WT_RESET,
 	WT_WRITE_ERROR,
 } from "../streams/streams.js";
-import type { ErrorCode } from "../../types.js";
+import type { ErrorCode } from "../../shared/types.js";
 import { toWebTransportError } from "../error-helpers.js";
 
 /**

@@ -28,7 +28,7 @@ import {
 	type ByteController,
 	closeByteStream,
 	readMayBeWaiting,
-} from "../../byte-stream.js";
+} from "../../shared/byte-stream.js";
 import {
 	type BatchableRecvHandle,
 	readStreamChunk,

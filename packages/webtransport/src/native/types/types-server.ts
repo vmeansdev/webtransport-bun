@@ -3,7 +3,7 @@ import type {
 	DatagramMirrorResult,
 	MirrorReport,
 } from "../datagrams/datagram-mirror.js";
-import type { WebTransportCongestionControl } from "../../types.js";
+import type { WebTransportCongestionControl } from "../../shared/types.js";
 import type { MetricsSnapshot } from "./types-metrics.js";
 import type {
 	ServerTlsSnapshot,

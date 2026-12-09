@@ -3,24 +3,24 @@ import {
 	type ByteController,
 	closeByteStream,
 	readMayBeWaiting,
-} from "../../byte-stream.js";
+} from "../../shared/byte-stream.js";
 import {
 	E_SESSION_CLOSED,
 	E_STREAM_RESET,
 	teardownStreamErrorCode,
-} from "../../errors.js";
-import type { SendPolicy, SendScheduler } from "../../send-scheduler.js";
+} from "../../shared/errors.js";
+import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
 import {
 	type StreamSinkHandle,
 	type StreamSinkOptions,
 	validateStreamSinkOptions,
-} from "../../sink.js";
-import { createW3CMappedError } from "../../w3c-client-options.js";
+} from "../../sink/sink.js";
+import { createW3CMappedError } from "../../shared/options/w3c-client-options.js";
 import {
 	type CapturedWasmChunk,
 	openWasmReadSink,
 	validateWasmSinkFraming,
-} from "../../wasm-sink.js";
+} from "../../sink/wasm-sink.js";
 import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamWritable } from "./wt-writable.js";
 

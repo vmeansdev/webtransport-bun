@@ -1,13 +1,13 @@
-import { toUint8Array } from "../../buffer-source.js";
+import { toUint8Array } from "../../shared/buffer-source.js";
 import {
 	type ByteController,
 	closeByteStream,
 	readMayBeWaiting,
-} from "../../byte-stream.js";
-import { E_SESSION_CLOSED } from "../../errors.js";
-import type { SendPolicy } from "../../send-scheduler.js";
-import type { ErrorCode } from "../../types.js";
-import { createW3CMappedError as createMappedError } from "../../w3c-client-options.js";
+} from "../../shared/byte-stream.js";
+import { E_SESSION_CLOSED } from "../../shared/errors.js";
+import type { SendPolicy } from "../../shared/send-scheduler.js";
+import type { ErrorCode } from "../../shared/types.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import type { ClientSession } from "../types/types-session.js";
 
 /** Internal transport state for facade method guards */

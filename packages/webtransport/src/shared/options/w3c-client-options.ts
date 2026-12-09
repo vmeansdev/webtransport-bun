@@ -19,8 +19,8 @@ import {
 	E_TLS,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
-} from "./errors.js";
-import type { ErrorCode, WebTransportCongestionControl } from "./types.js";
+} from "../errors.js";
+import type { ErrorCode, WebTransportCongestionControl } from "../types.js";
 
 /** The `/wasm` name of {@link WebTransportCongestionControl}. */
 export type W3CCongestionControl = WebTransportCongestionControl;

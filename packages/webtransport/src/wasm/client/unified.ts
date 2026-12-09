@@ -3,8 +3,8 @@ import {
 	assertKnownKeys,
 	assertOptionsContainer,
 	optionKeys,
-} from "../../options.js";
-import type { WebTransportLike } from "../../shared.js";
+} from "../../shared/options/options.js";
+import type { WebTransportLike } from "../../shared/shared.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import { WasmWebTransport } from "../facade/wasm-webtransport.js";
 import { wasmToWebTransportLike } from "../facade/webtransport-like-wasm.js";

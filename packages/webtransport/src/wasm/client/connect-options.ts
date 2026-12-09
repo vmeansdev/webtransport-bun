@@ -1,28 +1,31 @@
 import type { TicketStoreHost } from "../endpoint/endpoint.js";
-import { toUint8Array } from "../../buffer-source.js";
+import { toUint8Array } from "../../shared/buffer-source.js";
 import {
 	E_INVALID_ARGUMENT,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import {
 	assertBooleanOption,
 	assertFunctionOption,
 	assertKnownEntryKeys,
 	assertOptionsContainer,
 	optionKeys,
-} from "../../options.js";
+} from "../../shared/options/options.js";
 import {
 	SERVER_CERTIFICATE_HASH_KEYS,
 	validateServerCertificateHashEntries,
-} from "../../server-certificate-hashes.js";
-import type { ErrorCode, WebTransportCongestionControl } from "../../types.js";
-import type { LogEvent } from "../../user-log.js";
+} from "../../shared/options/server-certificate-hashes.js";
+import type {
+	ErrorCode,
+	WebTransportCongestionControl,
+} from "../../shared/types.js";
+import type { LogEvent } from "../../shared/user-log.js";
 import {
 	createW3CMappedError,
 	validateW3CClientOptions,
 	type W3CClientOptionSurface,
-} from "../../w3c-client-options.js";
+} from "../../shared/options/w3c-client-options.js";
 import { normalizeEndpointOptions } from "../options.js";
 import type {
 	WasmEndpointOptions,

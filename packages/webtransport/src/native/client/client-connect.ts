@@ -2,17 +2,17 @@ import {
 	E_HANDSHAKE_TIMEOUT,
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import type {
 	CloseInfo,
 	ErrorCode,
 	WebTransportCongestionControl,
-} from "../../types.js";
-import { callUserLog } from "../../user-log.js";
+} from "../../shared/types.js";
+import { callUserLog } from "../../shared/user-log.js";
 import {
 	createW3CMappedError as createMappedError,
 	normalizeW3CBrowserName as normalizeToBrowserName,
-} from "../../w3c-client-options.js";
+} from "../../shared/options/w3c-client-options.js";
 import { getNativeOrThrow } from "../addon.js";
 import type {
 	NativeClientSessionEvent,

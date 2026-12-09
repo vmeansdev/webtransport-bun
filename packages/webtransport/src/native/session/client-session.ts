@@ -1,10 +1,13 @@
 import type { Duplex, Readable, Writable } from "node:stream";
-import { normalizeCloseInfo, validateCloseInfo } from "../../close-info.js";
+import {
+	normalizeCloseInfo,
+	validateCloseInfo,
+} from "../../shared/options/close-info.js";
 import {
 	E_SESSION_CLOSED,
 	unwrapNativeValue,
 	WebTransportError,
-} from "../../errors.js";
+} from "../../shared/errors.js";
 import {
 	BidiStream,
 	RecvStream,
@@ -12,7 +15,7 @@ import {
 	type SessionEndable,
 	SessionStreams,
 } from "../streams/streams.js";
-import type { CloseInfo, ErrorCode } from "../../types.js";
+import type { CloseInfo, ErrorCode } from "../../shared/types.js";
 import type {
 	NativeBidiStreamHandle,
 	NativeRecvStreamHandle,

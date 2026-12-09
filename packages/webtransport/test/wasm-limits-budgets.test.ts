@@ -6,7 +6,7 @@ import {
 	WasmTransportManager,
 	WasmWebTransport,
 } from "../src/wasm/api.js";
-import { StreamActivity } from "../src/stream-idle.js";
+import { StreamActivity } from "../src/shared/stream-idle.js";
 import { InMemoryRelay } from "../src/wasm/transport/wasm-relay.js";
 import { readWithTimeout } from "./helpers/harness.js";
 import {

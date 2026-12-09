@@ -14,8 +14,8 @@
  * what it could not finish.
  */
 
-import { E_SERVER_CLOSING } from "../../errors.js";
-import type { CloseInfo } from "../../types.js";
+import { E_SERVER_CLOSING } from "../../shared/errors.js";
+import type { CloseInfo } from "../../shared/types.js";
 
 /**
  * Close code and reason a session gets when this server ends it during
