@@ -167,3 +167,20 @@ export function createPollingCapacityWaiter(
 		await sleep(sleepMs);
 	};
 }
+
+/** @internal */
+export type NodeStreamClass<T> = new (opts: {
+	handleId: number;
+	nativeHandle: unknown;
+}) => T;
+
+/** @internal The Node stream `Stream` for an addon stream handle. */
+export function wrapNative<T>(
+	Stream: NodeStreamClass<T>,
+	nativeStream: { readonly id: number },
+): T {
+	return new Stream({
+		handleId: nativeStream.id ?? 0,
+		nativeHandle: nativeStream,
+	});
+}

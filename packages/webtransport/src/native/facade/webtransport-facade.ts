@@ -1,8 +1,6 @@
 import { validateCloseInfo } from "../../shared/options/close-info.js";
-import {
-	E_SESSION_CLOSED,
-	type WebTransportError,
-} from "../../shared/errors.js";
+import type { WebTransportError } from "../../shared/errors.js";
+import { E_SESSION_CLOSED } from "../../shared/errors.js";
 import { type SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
 import type {
 	ErrorCode,
@@ -60,10 +58,8 @@ export class WebTransport {
 	#failConnecting: ((err: WebTransportError) => void) | null = null;
 	#closedWhileConnecting = false;
 	#datagramsCache: WebTransportDatagramDuplexStream | null = null;
-	#incomingBidiCache: ReadableStream<{
-		readable: ReadableStream<Uint8Array>;
-		writable: WritableStream<Uint8Array>;
-	}> | null = null;
+	#incomingBidiCache: ReturnType<typeof createIncomingBidiStreams> | null =
+		null;
 	#incomingUniCache: ReadableStream<ReadableStream<Uint8Array>> | null = null;
 	readonly #sendScheduler = new SendScheduler();
 	#nextSendGroupId = 1;

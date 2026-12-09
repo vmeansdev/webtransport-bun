@@ -38,7 +38,9 @@ import {
 	adoptOpenedStream,
 	boundNativeCapacityWait,
 	createPollingCapacityWaiter,
+	type NodeStreamClass,
 	openStreamWithWait,
+	wrapNative,
 } from "../streams/stream-open.js";
 import { DEFAULT_LIMITS } from "../types/types-limits.js";
 import type {
@@ -50,22 +52,6 @@ import type {
 	ClientSession,
 	StreamOpenOptions,
 } from "../types/types-session.js";
-
-type NodeStreamClass<T> = new (opts: {
-	handleId: number;
-	nativeHandle: unknown;
-}) => T;
-
-/** The Node stream `Stream` for an addon stream handle. */
-function wrapNative<T>(
-	Stream: NodeStreamClass<T>,
-	nativeStream: { readonly id: number },
-): T {
-	return new Stream({
-		handleId: nativeStream.id ?? 0,
-		nativeHandle: nativeStream,
-	});
-}
 
 /** @internal */
 export class NativeClientSession implements ClientSession {
