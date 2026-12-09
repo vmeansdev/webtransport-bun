@@ -1153,6 +1153,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A BYOB read pending on a native `WebTransport`'s `datagrams.readable`
+  with `datagramsReadableType: "bytes"` settles `done` when the session
+  ends, as a default read and wasm do. The readable closed without
+  answering the pending read-into, so it never settled.
+
 - A write on a native stream made right after its session's `close()`
   returns fails with `E_SESSION_CLOSED`, as on wasm. The native root
   `ServerSession` and `ClientSession` ended their streams only when `closed`

@@ -1,5 +1,9 @@
 import { toUint8Array } from "../buffer-source.js";
-import { type ByteController, readMayBeWaiting } from "../byte-stream.js";
+import {
+	type ByteController,
+	closeByteStream,
+	readMayBeWaiting,
+} from "../byte-stream.js";
 import { E_SESSION_CLOSED } from "../errors.js";
 import type { SendPolicy } from "../send-scheduler.js";
 import type { ErrorCode } from "../types.js";
@@ -151,7 +155,10 @@ export function createDatagramStreams(
 		do {
 			const { done, value } = await getNext();
 			if (done) {
-				controller.close();
+				// A BYOB read waiting here settles only with respond(0).
+				if (readableType === "bytes") {
+					closeByteStream(controller as unknown as ByteController);
+				} else controller.close();
 				return;
 			}
 			serve(controller, value);

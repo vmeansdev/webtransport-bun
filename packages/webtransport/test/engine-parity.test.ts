@@ -2097,6 +2097,44 @@ async function concurrentDatagramReads(
 	});
 }
 
+/**
+ * A read pending on a client's bytes datagram readable when `closer` ends
+ * the session settles `done`, default and BYOB: a byte source must answer a
+ * pending BYOB read with `respond(0)` after `close()`.
+ */
+async function pendingDatagramReadAtSessionEnd(
+	engine: Engine,
+	mode: "default" | "byob",
+	closer: "client" | "server",
+) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.wrapSession({ datagramsReadableType: "bytes" });
+		const session = await rig.session();
+		const readable = client.datagrams.readable as ReadableStream<Uint8Array>;
+		const pending =
+			mode === "byob"
+				? readWithTimeout(
+						(
+							readable as unknown as {
+								getReader(o: { mode: "byob" }): ByobReader;
+							}
+						).getReader({ mode: "byob" }) as unknown as Parameters<
+							typeof readWithTimeout<Uint8Array, [Uint8Array]>
+						>[0],
+						WAIT_MS,
+						"pending byob read",
+						new Uint8Array(1500),
+					)
+				: readWithTimeout(readable.getReader(), WAIT_MS, "pending read");
+		// Let the read reach the source and park there before the close.
+		await sleep(100);
+		if (closer === "client") client.close();
+		else session.close();
+		const r = await outcome(() => pending);
+		return "error" in r ? r.error.code : (r.ok as { done: boolean }).done;
+	});
+}
+
 const W3C_NAMES: Record<string, string> = {
 	E_SESSION_CLOSED: "InvalidStateError",
 	E_STREAM_RESET: "AbortError",
@@ -4618,6 +4656,15 @@ const cases: ParityCase[] = [
 				name: `${count} concurrent ${mode} reads on a client's bytes datagram readable each get their own datagram, in order`,
 				expected: Array.from({ length: count }, (_, i) => ({ ok: [i + 1] })),
 				run: (engine) => concurrentDatagramReads(engine, mode, count),
+			}),
+		),
+	),
+	...(["default", "byob"] as const).flatMap((mode) =>
+		(["client", "server"] as const).map(
+			(closer): ParityCase => ({
+				name: `a ${mode} read pending on a client's bytes datagram readable settles done when the ${closer} closes the session`,
+				expected: true,
+				run: (engine) => pendingDatagramReadAtSessionEnd(engine, mode, closer),
 			}),
 		),
 	),
