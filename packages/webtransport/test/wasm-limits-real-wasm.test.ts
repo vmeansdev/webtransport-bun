@@ -342,6 +342,17 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				"wasm limits real incoming stream deferred payload pull",
 			);
 			expect(deferred.value).toEqual(new Uint8Array([5]));
+			// The readable read [5] ahead into its queue once [1,2,3,4] freed
+			// the budget; a chunk read ahead keeps its reservation until the
+			// next pull (docs/PARITY_MATRIX.md, "Concurrent reads").
+			expect(pair.clientManager.resourceSnapshot().hostQueuedBytesGlobal).toBe(
+				1,
+			);
+			const next = readWithTimeout(
+				reader,
+				3_000,
+				"wasm limits real incoming stream next pull",
+			).catch(() => undefined);
 			await waitForSnapshot(
 				pair.clientManager,
 				(snapshot) =>
@@ -351,6 +362,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			);
 			pair.clientManager.close();
 			pair.serverManager.close();
+			await next;
 		},
 		10_000,
 	);
