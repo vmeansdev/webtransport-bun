@@ -189,7 +189,8 @@ export class EndpointOps {
 		// A blocked write (0) sets the slot too; drain it so it cannot leak.
 		const error = this.wasm.wt_take_last_error(this.eid);
 		if (n < 0) this.streamWriteError = error;
-		this.pumper.pump();
+		// A write that wrote nothing is no progress for other parked writers.
+		this.pumper.pump(n !== 0);
 		return n;
 	}
 

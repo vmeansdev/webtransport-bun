@@ -2135,6 +2135,62 @@ async function pendingDatagramReadAtSessionEnd(
 	});
 }
 
+/**
+ * The client opens `count` bidi streams and makes one write of `size` bytes
+ * on each before the server accepts any: every write resolves and the
+ * server reads every byte of every stream. A write larger than the stream's
+ * send window parks until the peer grants credit; with two parked writers
+ * the wasm client woke each from the other's retry, a microtask loop that
+ * starved the event loop until `backpressureTimeoutMs`.
+ */
+async function parkedWritesComplete(
+	engine: Engine,
+	count: number,
+	size: number,
+) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const writes: Promise<Outcome>[] = [];
+		for (let i = 0; i < count; i++) {
+			const writer = (
+				await client.createBidirectionalStream()
+			).writable.getWriter();
+			writes.push(
+				outcome(() =>
+					withTimeout(writer.write(new Uint8Array(size)), WAIT_MS, "write"),
+				),
+			);
+		}
+		const incoming = (
+			session.incomingBidirectionalStreams as ReadableStream<{
+				readable: ReadableStream<Uint8Array>;
+			}>
+		).getReader();
+		const reads: Promise<Outcome>[] = [];
+		for (let i = 0; i < count; i++) {
+			const next = await readWithTimeout(incoming, WAIT_MS, "accept");
+			if (next.done) throw new Error("no incoming stream");
+			const r = next.value.readable.getReader();
+			reads.push(
+				outcome(async () => {
+					let bytes = 0;
+					while (bytes < size) {
+						const x = await readWithTimeout(r, WAIT_MS, `read at ${bytes}`);
+						if (x.done) break;
+						bytes += x.value.length;
+					}
+					return bytes;
+				}),
+			);
+		}
+		return {
+			writes: await Promise.all(writes),
+			reads: await Promise.all(reads),
+		};
+	});
+}
+
 const W3C_NAMES: Record<string, string> = {
 	E_SESSION_CLOSED: "InvalidStateError",
 	E_STREAM_RESET: "AbortError",
@@ -4658,6 +4714,16 @@ const cases: ParityCase[] = [
 				run: (engine) => concurrentDatagramReads(engine, mode, count),
 			}),
 		),
+	),
+	...[262_144, 1_000_000].map(
+		(size): ParityCase => ({
+			name: `two client streams each with one ${size}-byte write made before the server accepts complete`,
+			expected: {
+				writes: [{ ok: "undefined" }, { ok: "undefined" }],
+				reads: [{ ok: size }, { ok: size }],
+			},
+			run: (engine) => parkedWritesComplete(engine, 2, size),
+		}),
 	),
 	...(["default", "byob"] as const).flatMap((mode) =>
 		(["client", "server"] as const).map(

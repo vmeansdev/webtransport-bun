@@ -12,8 +12,11 @@ export class EndpointPump {
 	closing = false;
 	private pumping = false;
 	private pumpAgain = false;
-	/** Resolved on the next pump() — lets backpressured writers wake on real
-	 * progress (inbound acks / timers) instead of a fixed busy-poll. */
+	/** A pump since the waiters last woke may have made progress for them. */
+	private wakeWaiters = false;
+	/** Resolved on the next pump() that may have made progress — lets
+	 * backpressured writers wake on real progress (inbound acks / timers)
+	 * instead of a fixed busy-poll. */
 	private drainWaiters: Array<{
 		fire: () => void;
 		timer?: ReturnType<typeof setTimeout>;
@@ -69,8 +72,15 @@ export class EndpointPump {
 		});
 	}
 
-	pump(): void {
+	/**
+	 * Drain transmits and events. `wakeWaiters: false` for a pump that made
+	 * no progress a parked writer could use (a write that wrote nothing):
+	 * waking from it, two parked writers woke each other through microtasks
+	 * forever and starved the event loop of the packets they waited for.
+	 */
+	pump(wakeWaiters = true): void {
 		if (this.closed) return;
+		if (wakeWaiters) this.wakeWaiters = true;
 		if (this.pumping) {
 			this.pumpAgain = true;
 			return;
@@ -96,7 +106,9 @@ export class EndpointPump {
 			(token) => this.releaseHostReservation(token),
 			this.onError(),
 		);
-		if (this.drainWaiters.length > 0) {
+		const wake = this.wakeWaiters;
+		this.wakeWaiters = false;
+		if (wake && this.drainWaiters.length > 0) {
 			const waiters = this.drainWaiters;
 			this.drainWaiters = [];
 			for (const w of waiters) {

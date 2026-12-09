@@ -1153,6 +1153,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Two or more wasm stream writes parked on flow control at once no longer
+  stall until `backpressureTimeoutMs`. A parked write retried after each
+  endpoint pump, and its own retry pumped, so two parked writers woke each
+  other through microtasks forever and starved the event loop of the
+  packets that would have granted credit: two client streams each written
+  256 KiB before the server accepted them both failed with
+  `E_BACKPRESSURE_TIMEOUT`. A write that wrote nothing no longer wakes the
+  other writers.
+
 - A BYOB read pending on a native `WebTransport`'s `datagrams.readable`
   with `datagramsReadableType: "bytes"` settles `done` when the session
   ends, as a default read and wasm do. The readable closed without
