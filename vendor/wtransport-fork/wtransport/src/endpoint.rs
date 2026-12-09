@@ -1069,6 +1069,16 @@ impl SessionRequest {
         self.reject(SessionResponseProto::too_many_requests()).await;
     }
 
+    /// Refuses the client request by closing the QUIC connection with an
+    /// application `error_code` and `reason`, without answering the CONNECT.
+    ///
+    /// Unlike [`accept`](Self::accept) followed by a close, the client never sees
+    /// a `200`, so it cannot report the session as established before the close
+    /// arrives: its connect fails with this code.
+    pub fn close(self, error_code: VarInt, reason: &[u8]) {
+        self.quic_connection.close(varint_w2q(error_code), reason);
+    }
+
     async fn accept_impl(
         mut self,
         headers: HashMap<String, String>,

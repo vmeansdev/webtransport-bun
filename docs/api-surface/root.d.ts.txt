@@ -1,0 +1,998 @@
+// index.d.ts
+import type { ClientSession } from "./native/types/types-session.js";
+import { WebTransport } from "./native/facade/webtransport-facade.js";
+export type { DatagramMirrorAdmission, DatagramMirrorFailure, DatagramMirrorResult, MirrorReport, } from "./native/datagrams/datagram-mirror.js";
+export type { WebTransportErrorOptions, WebTransportErrorSource, } from "./shared/errors.js";
+export { E_BACKPRESSURE_TIMEOUT, E_HANDSHAKE_TIMEOUT, E_INTERNAL, E_INVALID_ARGUMENT, E_LIMIT_EXCEEDED, E_QUEUE_FULL, E_RATE_LIMITED, E_SERVER_CLOSING, E_SESSION_CLOSED, E_SESSION_IDLE_TIMEOUT, E_STOP_SENDING, E_STREAM_RESET, E_TLS, E_UNSUPPORTED_ARGUMENT, WebTransportError, } from "./shared/errors.js";
+export { clientPoolMetricsSnapshot, openReadSink, releaseNativeMemory, } from "./native/addon.js";
+export { connect } from "./native/client/client-connect.js";
+export { exportTicketVault, importTicketVault, } from "./native/client/client-tickets.js";
+export { metricsToPrometheus } from "./native/server/prometheus.js";
+export { createServer } from "./native/server/server.js";
+export type { ClientOptions, WebTransportClientOptions, WebTransportWrapOptions, } from "./native/types/types-client-options.js";
+export type { EgressPacerOptions, LimitsOptions, LogEvent, } from "./native/types/types-limits.js";
+export { DEFAULT_LIMITS, DEFAULT_RATE_LIMITS, } from "./native/types/types-limits.js";
+export type { HistogramSnapshot, MetricsSnapshot, SessionMetricsSnapshot, WebTransportConnectionStats, } from "./native/types/types-metrics.js";
+export { METRICS_PREFIX } from "./native/types/types-metrics.js";
+export type { WebTransportServer } from "./native/types/types-server.js";
+export type { ServerOptions } from "./native/types/types-server-options.js";
+export type { ClientSession, ServerSession, WebTransportBidirectionalStream, WebTransportReceiveStream, } from "./native/types/types-session.js";
+export type { ServerTlsOptions, ServerTlsSnapshot, ServerTlsSniEntry, ServerTlsUpdate, TlsOptions, UnknownSniPolicy, } from "./native/types/types-tls.js";
+export type { WebTransportDatagramDuplexStream } from "./native/facade/w3c-datagrams.js";
+export { WebTransportSendGroup } from "./native/facade/w3c-datagrams.js";
+export { WebTransport } from "./native/facade/webtransport-facade.js";
+export type { QuicLbOptions } from "./native/options/quic-lb.js";
+export { decodeQuicLbConfigRotation, decodeQuicLbServerId, quicLbCidLength, } from "./native/options/quic-lb.js";
+export type { WebTransportLike, WtBidiStream, WtCloseInfo, } from "./shared/shared.js";
+export type { StreamSinkHandle, StreamSinkOptions, StreamSinkStats, } from "./sink/sink.js";
+export type { SinkTaskStateName, StreamSinkDescriptor, StreamSinkFraming, } from "./sink/sink-layout.js";
+export type { SinkRecord, SinkRecordType } from "./sink-reader.js";
+export { SinkReader } from "./sink-reader.js";
+export type { Resettable, StopSendable } from "./native/streams/streams.js";
+export { WT_RESET, WT_STOP_SENDING } from "./native/streams/streams.js";
+export type { CloseInfo, ErrorCode, ExperimentalSinkErrorCode, RateLimitOptions, WebTransportCloseInfo, WebTransportCongestionControl, } from "./shared/types.js";
+export { nativeToWebTransportLike } from "./native/facade/webtransport-like-native.js";
+export declare function toWebTransport(session: ClientSession): WebTransport;
+
+// native/addon.d.ts
+import type { StreamSinkHandle as StreamSinkHandleType, StreamSinkOptions as StreamSinkOptionsType } from "../sink/sink.js";
+import type { BidiStream, RecvStream } from "./streams/streams.js";
+/** @experimental */
+export declare function openReadSink(stream: BidiStream | RecvStream | {
+    openReadSink(opts?: StreamSinkOptionsType): StreamSinkHandleType;
+}, opts?: StreamSinkOptionsType): StreamSinkHandleType;
+export declare function clientPoolMetricsSnapshot(): {
+    hits: number;
+    misses: number;
+    evictIdle: number;
+    evictBroken: number;
+};
+export declare function releaseNativeMemory(): boolean;
+
+// native/client/client-connect.d.ts
+import type { WebTransportCongestionControl } from "../../shared/types.js";
+import type { ClientOptions } from "../types/types-client-options.js";
+import type { ClientSession } from "../types/types-session.js";
+export declare function connect(url: string, opts?: ClientOptions): Promise<ClientSession>;
+export declare const sessionCongestionControl: WeakMap<ClientSession, WebTransportCongestionControl>;
+
+// native/client/client-tickets.d.ts
+import type { ClientOptions } from "../types/types-client-options.js";
+export declare function exportTicketVault(opts?: ClientOptions, serverName?: string): string | null;
+export declare function importTicketVault(token: string, opts?: ClientOptions): boolean;
+
+// native/datagrams/datagram-mirror-core.d.ts
+import { WebTransportError } from "../../shared/errors.js";
+import type { ErrorCode } from "../../shared/types.js";
+export declare const DATAGRAM_MIRROR_MAX = 10000;
+export type NativeDatagramMirrorResult = {
+    sent: number;
+    failed: Uint32Array;
+    codes: Uint8Array;
+};
+export type DatagramMirrorFailure = {
+    readonly target: string;
+    readonly index: number;
+    readonly error: WebTransportError;
+};
+export type DatagramMirrorResult = {
+    readonly sent: number;
+    readonly failures: readonly DatagramMirrorFailure[];
+};
+export declare const MIRROR_FAILURE_CODES: readonly (ErrorCode | undefined)[];
+export declare function decodeMirrorResult(targets: readonly string[], native: NativeDatagramMirrorResult): DatagramMirrorResult;
+export declare function mirrorError(code: number, target: string, what: string): WebTransportError;
+export declare function sendDatagramMirrorChecked(send: (targets: string[], payload: Uint8Array) => NativeDatagramMirrorResult, targets: readonly string[], payload: Uint8Array): DatagramMirrorResult;
+
+// native/datagrams/datagram-mirror-paced.d.ts
+import type { WebTransportError } from "../../shared/errors.js";
+import { type DatagramMirrorFailure } from "./datagram-mirror-core.js";
+export type NativeDatagramMirrorAdmission = {
+    paced: boolean;
+    admitted: number;
+    refused: Uint32Array;
+    codes: Uint8Array;
+};
+/** @experimental */
+export type DatagramMirrorAdmission = {
+    readonly admitted: number;
+    readonly refused: readonly DatagramMirrorFailure[];
+};
+export type NativeMirrorReport = {
+    target: string;
+    code: number;
+};
+/** @experimental */
+export type MirrorReport = {
+    readonly target: string;
+    readonly error: WebTransportError;
+};
+export declare function decodeMirrorAdmission(targets: readonly string[], native: NativeDatagramMirrorAdmission): DatagramMirrorAdmission;
+export declare const MIRROR_REPORTS_RING_CAP = 4096;
+export declare function normalizeMirrorReportsMax(max: unknown): number | undefined;
+export declare function decodeMirrorReports(native: readonly NativeMirrorReport[]): readonly MirrorReport[];
+export declare function sendDatagramMirrorPacedChecked(send: (targets: string[], payload: Uint8Array) => NativeDatagramMirrorAdmission, targets: readonly string[], payload: Uint8Array): DatagramMirrorAdmission;
+
+// native/datagrams/datagram-mirror.d.ts
+export { DATAGRAM_MIRROR_MAX, type DatagramMirrorFailure, type DatagramMirrorResult, decodeMirrorResult, MIRROR_FAILURE_CODES, type NativeDatagramMirrorResult, sendDatagramMirrorChecked, } from "./datagram-mirror-core.js";
+export { type DatagramMirrorAdmission, decodeMirrorAdmission, decodeMirrorReports, MIRROR_REPORTS_RING_CAP, type MirrorReport, type NativeDatagramMirrorAdmission, type NativeMirrorReport, normalizeMirrorReportsMax, sendDatagramMirrorPacedChecked, } from "./datagram-mirror-paced.js";
+
+// native/facade/w3c-datagrams.d.ts
+export type WebTransportDatagramDuplexStream = {
+    readonly readable: ReadableStream<Uint8Array>;
+    readonly writable: WritableStream<Uint8Array>;
+    createWritable(options?: {
+        sendGroup?: WebTransportSendGroup | null;
+        sendOrder?: number;
+    }): WritableStream<Uint8Array>;
+    readonly maxDatagramSize: number;
+};
+export declare class WebTransportSendGroup {
+    #private;
+    private constructor();
+    getStats(): Promise<{
+        bytesSent?: number;
+        bytesAcknowledged?: number;
+    }>;
+}
+
+// native/facade/webtransport-facade-helpers.d.ts
+import { WebTransportSendGroup } from "./w3c-datagrams.js";
+export type FacadeStreamCreateOptions = {
+    sendOrder?: number;
+    sendGroup?: WebTransportSendGroup | null;
+    waitUntilAvailable?: boolean;
+};
+
+// native/facade/webtransport-facade.d.ts
+import type { WebTransportCloseInfo, WebTransportCongestionControl } from "../../shared/types.js";
+import type { WebTransportClientOptions, WebTransportWrapOptions } from "../types/types-client-options.js";
+import type { WebTransportConnectionStats } from "../types/types-metrics.js";
+import type { ClientSession } from "../types/types-session.js";
+import { type WebTransportDatagramDuplexStream, WebTransportSendGroup } from "./w3c-datagrams.js";
+import { type FacadeStreamCreateOptions } from "./webtransport-facade-helpers.js";
+export declare class WebTransport {
+    #private;
+    static readonly supportsReliableOnly = false;
+    constructor(session: ClientSession, options?: WebTransportWrapOptions);
+    constructor(url: string, options?: WebTransportClientOptions);
+    get ready(): Promise<void>;
+    get closed(): Promise<WebTransportCloseInfo>;
+    get draining(): Promise<void>;
+    get congestionControl(): WebTransportCongestionControl;
+    createSendGroup(): WebTransportSendGroup;
+    get datagrams(): WebTransportDatagramDuplexStream;
+    get incomingBidirectionalStreams(): ReadableStream<{
+        readable: ReadableStream<Uint8Array>;
+        writable: WritableStream<Uint8Array>;
+    }>;
+    get incomingUnidirectionalStreams(): ReadableStream<ReadableStream<Uint8Array>>;
+    createBidirectionalStream(options?: FacadeStreamCreateOptions): Promise<{
+        readable: ReadableStream<Uint8Array>;
+        writable: WritableStream<Uint8Array>;
+    }>;
+    createUnidirectionalStream(options?: FacadeStreamCreateOptions): Promise<WritableStream<Uint8Array>>;
+    getStats(): Promise<WebTransportConnectionStats>;
+    close(info?: WebTransportCloseInfo): void;
+}
+
+// native/facade/webtransport-like-native.d.ts
+import type { WebTransport } from "../../index.js";
+import type { WebTransportLike } from "../../shared/shared.js";
+export declare function nativeToWebTransportLike(wt: WebTransport): WebTransportLike;
+
+// native/options/quic-lb.d.ts
+/** @experimental */
+export type QuicLbOptions = {
+    serverId: Uint8Array | readonly number[];
+    nonceLen: number;
+    configRotation?: number;
+};
+/** @experimental */
+export declare function decodeQuicLbServerId(cid: Uint8Array, serverIdLen: number): Uint8Array | null;
+/** @experimental */
+export declare function decodeQuicLbConfigRotation(cid: Uint8Array): number | null;
+/** @experimental */
+export declare function quicLbCidLength(serverIdLen: number, nonceLen: number): number;
+export declare function quicLbOptionsError(value: unknown): string | null;
+export declare function quicLbOptionsToJson(opts: QuicLbOptions): {
+    serverId: number[];
+    nonceLen: number;
+    configRotation: number;
+};
+
+// native/recv/native-readable.d.ts
+import { type ByteController, closeByteStream } from "../../shared/byte-stream.js";
+import { type BatchableRecvHandle } from "./stream-chunk-batch.js";
+export type NativeReadableOwner = {
+    current(): BatchableRecvHandle | null;
+    releasedError?(): unknown;
+    onRead?: () => void;
+    released?: () => void;
+    onBytes?: (bytes: number) => void;
+    onPullStart?: () => void;
+    onPullEnd?: () => void;
+    onEnd(): void;
+    onError(err: unknown): unknown;
+    onCancel(reason: unknown): void;
+};
+export declare function settleReleased(owner: NativeReadableOwner, controller: ByteController): void;
+export declare function closeQuietly(controller: ByteController): void;
+export declare function createNativeByteReadable(owner: NativeReadableOwner): ReadableStream<Uint8Array>;
+export { type ByteController, closeByteStream };
+
+// native/recv/stream-chunk-batch.d.ts
+export declare function parseStreamBatchBytes(raw: string | undefined): number;
+export type StreamBatchDiagnostics = {
+    dataCrossings: number;
+    terminalCrossings: number;
+    batchedCrossings: number;
+    bytes: number;
+    meanBytesPerCrossing: number;
+    maxBatchBytes: number;
+    elapsedMs: number;
+    crossingsPerSecond: number;
+};
+export declare function streamBatchDiagnosticsSnapshot(): StreamBatchDiagnostics;
+export declare function resetStreamBatchDiagnostics(): void;
+export type BatchableRecvHandle = {
+    read(): Promise<Uint8Array | string | null>;
+    readBatch?: (maxBytes: number) => Promise<Uint8Array | string | null>;
+};
+export declare function readStreamChunk(handle: BatchableRecvHandle): Promise<Uint8Array | string | null>;
+export declare function streamBatchConfig(): Readonly<{
+    batchBytes: number;
+    diagnosticsEnabled: boolean;
+    maxBatchBytes: number;
+}>;
+
+// native/server/prometheus.d.ts
+import { type MetricsSnapshot } from "../types/types-metrics.js";
+export declare function metricsToPrometheus(m: MetricsSnapshot, labels?: Record<string, string>): string;
+
+// native/server/server.d.ts
+import type { WebTransportServer } from "../types/types-server.js";
+import type { ServerOptions } from "../types/types-server-options.js";
+export declare function createServer(opts: ServerOptions): WebTransportServer;
+
+// native/streams/stream-bidi.d.ts
+import { Duplex, type DuplexOptions } from "node:stream";
+import type { NativeReadableOwner } from "../recv/native-readable.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
+import { type DirectReadMapping, type Resettable, type SendAbortable, type SessionEndable, type StopSendable, type StreamHandleId, type WriteErrorSource, WT_ABORT_SEND, WT_DIRECT_READ_OWNER, WT_RESET, WT_SESSION_END, WT_STOP_SENDING, WT_WRITE_ERROR } from "./stream-common.js";
+export interface BidiStreamOptions extends DuplexOptions {
+    handleId: StreamHandleId;
+    nativeHandle?: unknown;
+    strictStreamErrors?: boolean;
+}
+export declare class BidiStream extends Duplex implements Resettable, StopSendable, SendAbortable, WriteErrorSource, SessionEndable {
+    #private;
+    constructor(opts: BidiStreamOptions);
+    [WT_DIRECT_READ_OWNER](mapping: DirectReadMapping): NativeReadableOwner | null;
+    _read(_size: number): void;
+    _write(chunk: Buffer, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void;
+    _final(callback: (error?: Error | null) => void): void;
+    _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
+    [WT_WRITE_ERROR](): Error | null;
+    [WT_SESSION_END](): void;
+    [WT_RESET](code?: number): void;
+    [WT_ABORT_SEND](code: number): void;
+    [WT_STOP_SENDING](code?: number): void;
+    /** @experimental */
+    openReadSink(opts?: StreamSinkOptions): StreamSinkHandle;
+}
+
+// native/streams/stream-common.d.ts
+import type { Duplex, Readable, Writable } from "node:stream";
+import { WebTransportError } from "../../shared/errors.js";
+import type { NativeReadableOwner } from "../recv/native-readable.js";
+export declare const WT_RESET: unique symbol;
+export declare const WT_STOP_SENDING: unique symbol;
+export declare const WT_DIRECT_READ_OWNER: unique symbol;
+export declare const WT_WRITE_ERROR: unique symbol;
+export declare const WT_ABORT_SEND: unique symbol;
+export declare const WT_SESSION_END: unique symbol;
+export type SessionEndable = {
+    [WT_SESSION_END](): void;
+};
+export declare function sessionClosedError(): WebTransportError;
+export declare class SessionStreams {
+    #private;
+    private readonly idle?;
+    track<T extends SessionEndable & (Duplex | Writable | Readable)>(stream: T, nativeHandle?: NativeDisposable): T;
+    end(released?: Promise<unknown>): void;
+}
+export type NativeDisposable = {
+    dispose?(): unknown;
+};
+export type SendAbortable = {
+    [WT_ABORT_SEND](code: number): void;
+};
+export type WriteErrorSource = {
+    [WT_WRITE_ERROR](): Error | null;
+};
+export type DirectReadMapping = {
+    toError(err: unknown): unknown;
+    destroyOnCancel: boolean;
+};
+export type DirectReadable = {
+    [WT_DIRECT_READ_OWNER](mapping: DirectReadMapping): NativeReadableOwner | null;
+};
+export type Resettable = {
+    [WT_RESET](code?: number): void;
+};
+export type StopSendable = {
+    [WT_STOP_SENDING](code?: number): void;
+};
+export type StreamHandleId = number;
+export declare const DEFAULT_STRICT_STREAM_ERRORS: boolean;
+export declare const SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS: boolean;
+export declare function normalizeError(err: unknown): Error;
+export declare function sendResetCode(err: Error): number;
+export declare function streamError(reason: unknown): Error;
+export declare function finishNativeSendHandle(h: any, callback: (error?: Error | null) => void, fail: (reason: unknown) => void): void;
+export declare function teardownNativeBidiHandle(nativeHandle: any, shouldAbort: boolean, sendError: Error | null): void;
+
+// native/streams/stream-recv.d.ts
+import { Readable, type ReadableOptions } from "node:stream";
+import type { NativeReadableOwner } from "../recv/native-readable.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
+import { type DirectReadMapping, type SessionEndable, type StopSendable, type StreamHandleId, WT_DIRECT_READ_OWNER, WT_SESSION_END, WT_STOP_SENDING } from "./stream-common.js";
+export interface RecvStreamOptions extends ReadableOptions {
+    handleId: StreamHandleId;
+    nativeHandle?: unknown;
+    strictStreamErrors?: boolean;
+}
+export declare class RecvStream extends Readable implements StopSendable, SessionEndable {
+    #private;
+    constructor(opts: RecvStreamOptions);
+    [WT_DIRECT_READ_OWNER](mapping: DirectReadMapping): NativeReadableOwner | null;
+    _read(_size: number): void;
+    [WT_SESSION_END](): void;
+    _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
+    [WT_STOP_SENDING](code?: number): void;
+    /** @experimental */
+    openReadSink(opts?: StreamSinkOptions): StreamSinkHandle;
+}
+
+// native/streams/stream-send.d.ts
+import { Writable, type WritableOptions } from "node:stream";
+import { type Resettable, type SessionEndable, type StreamHandleId, type WriteErrorSource, WT_RESET, WT_SESSION_END, WT_WRITE_ERROR } from "./stream-common.js";
+export interface SendStreamOptions extends WritableOptions {
+    handleId: StreamHandleId;
+    nativeHandle?: unknown;
+    strictStreamErrors?: boolean;
+}
+export declare class SendStream extends Writable implements Resettable, WriteErrorSource, SessionEndable {
+    #private;
+    constructor(opts: SendStreamOptions);
+    _write(chunk: Buffer, _encoding: BufferEncoding, callback: (error?: Error | null) => void): void;
+    _final(callback: (error?: Error | null) => void): void;
+    _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
+    [WT_WRITE_ERROR](): Error | null;
+    [WT_SESSION_END](): void;
+    [WT_RESET](code?: number): void;
+}
+
+// native/streams/streams.d.ts
+export { BidiStream, type BidiStreamOptions } from "./stream-bidi.js";
+export { type DirectReadable, type DirectReadMapping, type Resettable, type SendAbortable, type SessionEndable, SessionStreams, type StopSendable, type WriteErrorSource, WT_ABORT_SEND, WT_DIRECT_READ_OWNER, WT_RESET, WT_SESSION_END, WT_STOP_SENDING, WT_WRITE_ERROR, } from "./stream-common.js";
+export { RecvStream, type RecvStreamOptions } from "./stream-recv.js";
+export { SendStream, type SendStreamOptions } from "./stream-send.js";
+
+// native/types/types-client-options.d.ts
+import type { WebTransportCongestionControl } from "../../shared/types.js";
+import type { W3CWrapOptions } from "../../shared/options/w3c-client-options.js";
+import type { LimitsOptions, LogEvent } from "./types-limits.js";
+import type { BufferSource } from "./types-session.js";
+export type WebTransportClientOptions = {
+    strictW3CErrors?: boolean;
+    serverCertificateHashes?: Array<{
+        algorithm: "sha-256";
+        value: BufferSource;
+    }>;
+    allowPooling?: boolean;
+    requireUnreliable?: boolean;
+    congestionControl?: WebTransportCongestionControl;
+    datagramsReadableType?: "bytes" | "default";
+    tls?: {
+        insecureSkipVerify?: boolean;
+        caPem?: string | Uint8Array;
+        serverName?: string;
+    };
+    limits?: Partial<LimitsOptions>;
+};
+export type WebTransportWrapOptions = W3CWrapOptions;
+export type ClientOptions = {
+    tls?: {
+        caPem?: string | Uint8Array;
+        serverName?: string;
+        insecureSkipVerify?: boolean;
+    };
+    limits?: Partial<LimitsOptions>;
+    log?: (event: LogEvent) => void;
+    debug?: boolean;
+    serverCertificateHashes?: Array<{
+        algorithm: "sha-256";
+        value: BufferSource;
+    }>;
+    congestionControl?: WebTransportCongestionControl;
+    allowPooling?: boolean;
+    requireUnreliable?: boolean;
+    strictW3CErrors?: boolean;
+    enable0Rtt?: boolean;
+    qpackMaxTableCapacity?: number;
+    enableDynamicQpack?: boolean;
+};
+
+// native/types/types-limits.d.ts
+import type { RateLimitOptions } from "../../shared/types.js";
+export type LimitsOptions = {
+    maxSessions: number;
+    maxHandshakesInFlight: number;
+    maxStreamsPerSessionBidi: number;
+    maxStreamsPerSessionUni: number;
+    maxStreamsGlobal: number;
+    maxDatagramSize: number;
+    maxQueuedBytesGlobal: number;
+    maxQueuedBytesPerSession: number;
+    maxQueuedBytesPerStream: number;
+    streamReceiveWindow?: number;
+    receiveWindow?: number;
+    sendWindow?: number;
+    backpressureTimeoutMs: number;
+    handshakeTimeoutMs: number;
+    idleTimeoutMs: number;
+    keepAliveIntervalMs?: number;
+    streamIdleWarningMs?: number;
+};
+export declare const DEFAULT_LIMITS: Readonly<LimitsOptions>;
+export declare const DEFAULT_RATE_LIMITS: Readonly<RateLimitOptions>;
+export type { LogEvent } from "../../shared/user-log.js";
+/** @experimental */
+export type EgressPacerOptions = {
+    pps: number;
+    clump?: number;
+    queueMs?: number;
+};
+
+// native/types/types-metrics.d.ts
+export type { HistogramSnapshot, MetricsSnapshot, SessionMetricsSnapshot, } from "../../shared/types.js";
+export type WebTransportConnectionStats = {
+    datagrams: {
+        droppedIncoming: number;
+        expiredIncoming: number;
+        expiredOutgoing: number;
+        lostOutgoing: number;
+    };
+    bytesSent?: number;
+    bytesSentOverhead?: number;
+    bytesAcknowledged?: number;
+    packetsSent?: number;
+    bytesLost?: number;
+    packetsLost?: number;
+    bytesReceived?: number;
+    packetsReceived?: number;
+    smoothedRtt?: number;
+    rttVariation?: number;
+    minRtt?: number;
+    estimatedSendRate?: number | null;
+    atSendCapacity?: boolean;
+};
+export declare const METRICS_PREFIX: string;
+
+// native/types/types-server-options.d.ts
+import type { QuicLbOptions } from "../options/quic-lb.js";
+import type { RateLimitOptions, WebTransportCongestionControl } from "../../shared/types.js";
+import type { EgressPacerOptions, LimitsOptions, LogEvent } from "./types-limits.js";
+import type { ServerSession } from "./types-session.js";
+import type { ServerTlsOptions } from "./types-tls.js";
+export type ServerOptions = {
+    host?: string;
+    port: number;
+    tls: ServerTlsOptions;
+    limits?: Partial<LimitsOptions>;
+    rateLimits?: Partial<RateLimitOptions>;
+    congestionControl?: WebTransportCongestionControl;
+    enable0Rtt?: boolean;
+    allowEarlySession?: boolean;
+    qpackMaxTableCapacity?: number;
+    enableDynamicQpack?: boolean;
+    /** @experimental */
+    reusePort?: boolean;
+    /** @experimental */
+    quicLb?: QuicLbOptions;
+    /** @experimental */
+    reusePortSteering?: {
+        sockArrayPinPath: string;
+        key: number;
+        attachProgPinPath?: string;
+    };
+    /** @experimental */
+    egressPacer?: EgressPacerOptions;
+    onSession: (session: ServerSession) => void | Promise<void>;
+    log?: (event: LogEvent) => void;
+    debug?: boolean;
+};
+
+// native/types/types-server.d.ts
+import type { DatagramMirrorAdmission, DatagramMirrorResult, MirrorReport } from "../datagrams/datagram-mirror.js";
+import type { WebTransportCongestionControl } from "../../shared/types.js";
+import type { MetricsSnapshot } from "./types-metrics.js";
+import type { ServerTlsSnapshot, ServerTlsSniEntry, ServerTlsUpdate, UnknownSniPolicy } from "./types-tls.js";
+export interface WebTransportServer {
+    readonly address: {
+        host: string;
+        port: number;
+    };
+    readonly congestionControl: WebTransportCongestionControl;
+    updateCert(tls: {
+        certPem: string | Uint8Array;
+        keyPem: string | Uint8Array;
+    }): Promise<void>;
+    updateTls(tls: ServerTlsUpdate): Promise<void>;
+    replaceSniCerts(sni: ServerTlsSniEntry[]): Promise<void>;
+    upsertSniCert(entry: ServerTlsSniEntry): Promise<void>;
+    removeSniCert(serverName: string): Promise<void>;
+    setUnknownSniPolicy(policy: UnknownSniPolicy): Promise<void>;
+    tlsSnapshot(): ServerTlsSnapshot;
+    sendDatagramMirror(targets: readonly string[], payload: Uint8Array): DatagramMirrorResult;
+    /** @experimental */
+    sendDatagramMirrorPaced(targets: readonly string[], payload: Uint8Array): DatagramMirrorAdmission;
+    /** @experimental */
+    readMirrorReports(max?: number): readonly MirrorReport[];
+    close(): Promise<void>;
+    metricsSnapshot(): MetricsSnapshot;
+}
+
+// native/types/types-session.d.ts
+import type { Duplex, Readable, Writable } from "node:stream";
+import type { WebTransportError } from "../../shared/errors.js";
+import type { Resettable, StopSendable } from "../streams/streams.js";
+import type { CloseInfo } from "../../shared/types.js";
+import type { SessionMetricsSnapshot } from "./types-metrics.js";
+export type BufferSource = ArrayBuffer | ArrayBufferView;
+export type StreamOpenOptions = {
+    waitUntilAvailable?: boolean;
+};
+export type WebTransportBidirectionalStream = {
+    readable: ReadableStream<Uint8Array>;
+    writable: WritableStream<Uint8Array>;
+} & Partial<Resettable & StopSendable>;
+export type WebTransportReceiveStream = ReadableStream<Uint8Array> & Partial<StopSendable>;
+interface CommonSession {
+    readonly id: string;
+    readonly peer: {
+        ip: string;
+        port: number;
+    };
+    readonly has0Rtt: boolean;
+    readonly accepted0Rtt: boolean;
+    readonly handshakeConfirmed: boolean;
+    readonly ready: Promise<void>;
+    readonly closed: Promise<CloseInfo>;
+    readonly draining: Promise<void>;
+    close(info?: CloseInfo): void;
+    drain(): void;
+    sendDatagram(data: BufferSource): Promise<void>;
+    sendDatagramBatch(datagrams: readonly Uint8Array[]): Promise<{
+        sent: number;
+        error?: WebTransportError;
+    }>;
+    incomingDatagrams(): AsyncIterable<Uint8Array>;
+}
+export interface ServerSession extends CommonSession {
+    readonly incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
+    readonly incomingUnidirectionalStreams: ReadableStream<WebTransportReceiveStream>;
+    createBidirectionalStream(options?: StreamOpenOptions): Promise<Duplex>;
+    createUnidirectionalStream(options?: StreamOpenOptions): Promise<Writable>;
+    metricsSnapshot(): SessionMetricsSnapshot;
+    goAway(): void;
+}
+export interface ClientSession extends CommonSession {
+    createBidirectionalStream(options?: StreamOpenOptions): Promise<Duplex>;
+    incomingBidirectionalStreams(): AsyncIterable<Duplex>;
+    createUnidirectionalStream(options?: StreamOpenOptions): Promise<Writable>;
+    incomingUnidirectionalStreams(): AsyncIterable<Readable>;
+    metricsSnapshot(): SessionMetricsSnapshot;
+}
+export {};
+
+// native/types/types-tls.d.ts
+export type ServerTlsSniEntry = {
+    serverName: string;
+    certPem: string | Uint8Array;
+    keyPem: string | Uint8Array;
+};
+export type UnknownSniPolicy = "reject" | "default";
+export type ServerTlsSnapshot = {
+    sniServerNames: string[];
+    unknownSniPolicy: UnknownSniPolicy;
+};
+export type ServerTlsUpdate = {
+    certPem?: string | Uint8Array;
+    keyPem?: string | Uint8Array;
+    sni?: ServerTlsSniEntry[];
+    sniUpsert?: ServerTlsSniEntry[];
+    sniRemove?: string[];
+    unknownSniPolicy?: UnknownSniPolicy;
+};
+export type ServerTlsOptions = {
+    certPem: string | Uint8Array;
+    keyPem: string | Uint8Array;
+    sni?: ServerTlsSniEntry[];
+    unknownSniPolicy?: UnknownSniPolicy;
+    allowSelfSigned?: boolean;
+};
+/** @deprecated */
+export type TlsOptions = ServerTlsOptions & {
+    caPem?: string | Uint8Array;
+    serverName?: string;
+};
+
+// shared/byte-stream.d.ts
+export type ByteController = {
+    enqueue(chunk: Uint8Array): void;
+    close(): void;
+    error(err: unknown): void;
+    readonly desiredSize: number | null;
+    readonly byobRequest?: {
+        respond(bytesWritten: number): void;
+    } | null;
+};
+export declare function closeByteStream(controller: ByteController): void;
+
+// shared/errors.d.ts
+import type { ErrorCode } from "./types.js";
+export type WebTransportErrorSource = "stream" | "session";
+export declare const E_TLS = "E_TLS";
+export declare const E_HANDSHAKE_TIMEOUT = "E_HANDSHAKE_TIMEOUT";
+export declare const E_SESSION_CLOSED = "E_SESSION_CLOSED";
+export declare const E_SESSION_IDLE_TIMEOUT = "E_SESSION_IDLE_TIMEOUT";
+export declare function isIdleTimeoutReason(reason: string | undefined): boolean;
+export declare const E_SERVER_CLOSING = "E_SERVER_CLOSING";
+export declare const E_STREAM_RESET = "E_STREAM_RESET";
+export declare const E_STOP_SENDING = "E_STOP_SENDING";
+export declare const E_QUEUE_FULL = "E_QUEUE_FULL";
+export declare const E_BACKPRESSURE_TIMEOUT = "E_BACKPRESSURE_TIMEOUT";
+export declare const E_LIMIT_EXCEEDED = "E_LIMIT_EXCEEDED";
+export declare const E_RATE_LIMITED = "E_RATE_LIMITED";
+export declare const E_INVALID_ARGUMENT = "E_INVALID_ARGUMENT";
+export declare const E_UNSUPPORTED_ARGUMENT = "E_UNSUPPORTED_ARGUMENT";
+export declare const E_INTERNAL = "E_INTERNAL";
+export type { ErrorCode };
+export type WebTransportErrorOptions = {
+    source?: WebTransportErrorSource;
+    streamErrorCode?: number | null;
+    cause?: unknown;
+    browserName?: string;
+};
+export declare class WebTransportError extends Error {
+    readonly code: ErrorCode;
+    readonly source: WebTransportErrorSource;
+    readonly streamErrorCode: number | null;
+    constructor(code: ErrorCode, message?: string, options?: WebTransportErrorOptions);
+}
+export declare function checkStreamErrorCode(code: unknown): number;
+export declare function extractStreamErrorCode(reason: unknown): number;
+export declare function teardownStreamErrorCode(reason: unknown): {
+    code: number;
+    error: WebTransportError | null;
+};
+export declare function peerStreamErrorCode(message: string): number | null;
+export declare function isPeerStreamReset(err: unknown): boolean;
+export declare function unwrapNativeValue<T>(result: T | string): T;
+export declare function unwrapNativeVoid(result: string | null | undefined): void;
+
+// shared/metrics-types.d.ts
+export type HistogramSnapshot = {
+    le: number[];
+    cumulativeCount: number[];
+    count: number;
+    sumSecs: number;
+};
+export type MetricsSnapshot = {
+    nowMs: number;
+    sessionsActive: number;
+    sessionTasksActive: number;
+    streamTasksActive: number;
+    handshakesInFlight: number;
+    streamsActive: number;
+    datagramsIn: number;
+    datagramsOut: number;
+    datagramsDropped: number;
+    datagramsDroppedRateLimited?: number;
+    datagramsDroppedTooLarge?: number;
+    datagramsDroppedQueueGlobal?: number;
+    datagramsDroppedQueueSession?: number;
+    datagramsSkippedQueueFull?: number;
+    queuedBytesGlobal: number;
+    backpressureWaitCount: number;
+    backpressureTimeoutCount: number;
+    datagramSendsAsync?: number;
+    datagramMirrorCalls?: number;
+    datagramMirrorTargets?: number;
+    /** @experimental */
+    datagramMirrorPacedCalls?: number;
+    /** @experimental */
+    datagramMirrorPacedTargets?: number;
+    /** @experimental */
+    mirrorReportsDropped?: number;
+    rateLimitedCount: number;
+    limitExceededCount: number;
+    sniCertSelections: number;
+    defaultCertSelections: number;
+    unknownSniRejectedCount: number;
+    nativeSessionRegistryEntries?: number;
+    nativeTrackedTasks?: number;
+    nativeRateLimitEntries?: number;
+    nativeBidiHandlesLive?: number;
+    nativeUniSendHandlesLive?: number;
+    nativeUniRecvHandlesLive?: number;
+    nativeAsyncOpsPending?: number;
+    /** @experimental */
+    sinksActive?: number;
+    /** @experimental */
+    sinkDroppedRecords?: number;
+    streamsAbandoned?: number;
+    sessionsClosedByIdle?: number;
+    sessionsClosedByReap?: number;
+    sessionsClosedOther?: number;
+    handshakeLatency?: HistogramSnapshot | null;
+    datagramEnqueueLatency?: HistogramSnapshot | null;
+    streamOpenLatency?: HistogramSnapshot | null;
+};
+export type SessionMetricsSnapshot = {
+    datagramsIn: number;
+    datagramsOut: number;
+    streamsActive: number;
+    queuedBytes: number;
+    streamsAbandoned?: number;
+    streamsIdle?: number;
+};
+
+// shared/options/w3c-client-options.d.ts
+import { WebTransportError } from "../errors.js";
+import type { ErrorCode, WebTransportCongestionControl } from "../types.js";
+export type W3CCongestionControl = WebTransportCongestionControl;
+export type W3CDatagramsReadableType = "bytes" | "default";
+export type W3CClientOptionSurface = {
+    strictW3CErrors?: boolean;
+    allowPooling?: boolean;
+    requireUnreliable?: boolean;
+    congestionControl?: W3CCongestionControl;
+    datagramsReadableType?: W3CDatagramsReadableType;
+    serverCertificateHashes?: Array<{
+        algorithm: "sha-256";
+        value: ArrayBuffer | ArrayBufferView;
+    }>;
+};
+/** @experimental */
+export declare function normalizeW3CBrowserName(code: ErrorCode): string | undefined;
+export declare function withW3CBrowserName(error: unknown, strictW3CErrors?: boolean): unknown;
+/** @experimental */
+export declare function createW3CMappedError(code: ErrorCode, message: string, strictW3CErrors?: boolean, options?: {
+    streamErrorCode?: number | null;
+}): WebTransportError;
+/** @experimental */
+export declare function validateW3CClientOptions(opts?: W3CClientOptionSurface, strictW3CErrors?: boolean): void;
+export type W3CWrapOptions = {
+    strictW3CErrors?: boolean;
+    datagramsReadableType?: W3CDatagramsReadableType;
+};
+export declare function validateW3CWrapOptions(opts?: W3CWrapOptions): void;
+
+// shared/shared.d.ts
+export type { WebTransportLike, WtBidiStream, WtCloseInfo, } from "./types.js";
+
+// shared/types.d.ts
+export type WebTransportCongestionControl = "default" | "throughput" | "low-latency";
+export type WebTransportCloseInfo = {
+    closeCode?: number;
+    reason?: string;
+};
+export type CloseInfo = {
+    code?: number;
+    reason?: string;
+};
+export interface WtBidiStream {
+    readonly readable: ReadableStream<Uint8Array>;
+    readonly writable: WritableStream<Uint8Array>;
+}
+export interface WtCloseInfo {
+    readonly code?: number;
+    readonly reason?: string;
+}
+export type WebTransportLikeStats = {
+    bytesSent: number;
+    bytesReceived: number;
+    packetsSent: number;
+    packetsReceived: number;
+};
+export declare const WEBTRANSPORT_LIKE_OPTIONAL: readonly ["getStats"];
+export interface WebTransportLike {
+    readonly ready: Promise<void>;
+    readonly closed: Promise<WtCloseInfo>;
+    close(info?: WtCloseInfo): void;
+    sendDatagram(data: Uint8Array): Promise<void>;
+    incomingDatagrams(): AsyncIterable<Uint8Array>;
+    createBidirectionalStream(): Promise<WtBidiStream>;
+    createUnidirectionalStream(): Promise<WritableStream<Uint8Array>>;
+    incomingBidirectionalStreams(): AsyncIterable<WtBidiStream>;
+    incomingUnidirectionalStreams(): AsyncIterable<ReadableStream<Uint8Array>>;
+    getStats?(): Promise<WebTransportLikeStats>;
+}
+export type ErrorCode = "E_TLS" | "E_HANDSHAKE_TIMEOUT" | "E_SESSION_CLOSED" | "E_SESSION_IDLE_TIMEOUT" | "E_SERVER_CLOSING" | "E_STREAM_RESET" | "E_STOP_SENDING" | "E_QUEUE_FULL" | "E_BACKPRESSURE_TIMEOUT" | "E_LIMIT_EXCEEDED" | "E_RATE_LIMITED" | "E_INVALID_ARGUMENT" | "E_UNSUPPORTED_ARGUMENT" | "E_INTERNAL" | ExperimentalSinkErrorCode;
+/** @experimental */
+export type ExperimentalSinkErrorCode = "E_SINK_ACTIVE" | "E_SINK_ALREADY_OPEN" | "E_SINK_BAD_BUFFER" | "E_SINK_BAD_OPTIONS" | "E_SINK_CLOSED" | "E_SINK_FRAME_FAULT" | "E_SINK_INTERNAL" | "E_SINK_LIMIT" | "E_SINK_OVERSIZED" | "E_SINK_READ_ACTIVE" | "E_SINK_STALLED";
+export type RateLimitOptions = {
+    handshakesPerSec: number;
+    handshakesBurst: number;
+    handshakesBurstPerPrefix?: number;
+    streamsPerSec: number;
+    streamsBurst: number;
+    datagramsPerSec: number;
+    datagramsBurst: number;
+};
+export type WasmRateLimitOptions = {
+    handshakesPerSec?: number;
+    handshakesBurst?: number;
+    streamsPerSec?: number;
+    streamsBurst?: number;
+    datagramsPerSec?: number;
+    datagramsBurst?: number;
+    streamOpensPerSec?: number;
+    streamOpensBurst?: number;
+    datagramsIngressPerSec?: number;
+    datagramsIngressBurst?: number;
+};
+export type WasmNormalizedRateLimits = {
+    handshakesPerSec: number;
+    handshakesBurst: number;
+    streamOpensPerSec: number;
+    streamOpensBurst: number;
+    datagramsIngressPerSec: number;
+    datagramsIngressBurst: number;
+};
+export type { HistogramSnapshot, MetricsSnapshot, SessionMetricsSnapshot, } from "./metrics-types.js";
+
+// shared/user-log.d.ts
+export type LogEvent = {
+    level: "debug" | "info" | "warn" | "error";
+    msg: string;
+    sessionId?: string;
+    peerIp?: string;
+    peerPort?: number;
+};
+
+// sink-reader.d.ts
+import { type StreamSinkDescriptor } from "./sink/sink-layout.js";
+/** @experimental */
+export type SinkRecordType = "data" | "message" | "eof" | "error" | "reset" | "drops";
+/** @experimental */
+export interface SinkRecord {
+    type: SinkRecordType;
+    timestampNs: bigint;
+    streamOffset: bigint;
+    payload: Uint8Array;
+    code?: string | number;
+    count?: number;
+}
+export interface SinkReaderOptions {
+    wakeTimeoutMs?: number;
+    copy?: boolean;
+}
+/** @experimental */
+export declare class SinkReader {
+    #private;
+    constructor(descriptor: StreamSinkDescriptor, sab: SharedArrayBuffer, opts?: SinkReaderOptions);
+    get state(): "active" | "ended";
+    next(deadlineMs?: number): SinkRecord | null;
+    [Symbol.asyncIterator](): AsyncIterableIterator<SinkRecord>;
+}
+
+// sink/sink-layout.d.ts
+export declare const SINK_MAGIC = 1465144139;
+export declare const SINK_LAYOUT_VERSION = 1;
+export declare const SINK_DATA_OFFSET = 192;
+export declare const SINK_RECORD_HEADER_BYTES = 32;
+export declare const SINK_RESERVED_TAIL_BYTES = 128;
+export declare const OFF_MAGIC = 0;
+export declare const OFF_VERSION = 4;
+export declare const OFF_CAPACITY = 8;
+export declare const OFF_FLAGS = 12;
+export declare const OFF_TAIL = 64;
+export declare const OFF_STATE = 68;
+export declare const OFF_DROPPED_RECORDS = 72;
+export declare const OFF_DROPPED_BYTES = 80;
+export declare const OFF_HIGH_WATER = 88;
+export declare const OFF_HEAD = 128;
+export declare const OFF_HEARTBEAT = 132;
+export declare const I32_TAIL: number;
+export declare const I32_HEAD: number;
+export declare const I32_HEARTBEAT: number;
+export declare const FLAG_FRAMING: number;
+export declare const FLAG_DROP_NEWEST: number;
+export declare const FLAG_CLOCK_WALL: number;
+export declare const FLAG_PRODUCER_NOTIFIES: number;
+export declare const SINK_STATE_ACTIVE = 0;
+export declare const SINK_STATE_TERMINAL_COMMITTED = 1;
+export declare const SINK_STATE_EXITED = 2;
+export declare const REC_DATA = 1;
+export declare const REC_MESSAGE = 2;
+export declare const REC_EOF = 3;
+export declare const REC_ERROR = 4;
+export declare const REC_RESET = 5;
+export declare const REC_WRAP = 6;
+export declare const REC_DROPGAP = 7;
+export declare const TASK_STATE_NAMES: readonly ["active", "eof", "error", "reset", "stalled", "closed"];
+/** @experimental */
+export type SinkTaskStateName = (typeof TASK_STATE_NAMES)[number];
+/** @experimental */
+export interface StreamSinkDescriptor {
+    version: 1;
+    dataCapacity: number;
+    flags: number;
+    clock: "monotonic" | "wall";
+    monotonicAnchorUs: number;
+    wallAnchorUs: number;
+    framing: StreamSinkFraming | null;
+}
+/** @experimental */
+export interface StreamSinkFraming {
+    headerBytes: number;
+    lengthOffset: number;
+    lengthWidth: 1 | 2 | 4 | 8;
+    endianness?: "le" | "be";
+    lengthIncludesHeader?: boolean;
+    maxFrameBytes: number;
+}
+
+// sink/sink-options.d.ts
+export declare function validateStreamSinkOptions(opts: unknown): void;
+
+// sink/sink.d.ts
+import { type SinkTaskStateName, type StreamSinkDescriptor, type StreamSinkFraming } from "./sink-layout.js";
+import { validateStreamSinkOptions } from "./sink-options.js";
+export { validateStreamSinkOptions };
+/** @experimental */
+export interface StreamSinkOptions {
+    ringBytes?: number;
+    overflow?: "block" | "drop-newest";
+    framing?: StreamSinkFraming;
+    clock?: "monotonic" | "wall";
+    backpressureTimeoutMs?: number;
+    idleTimeoutMs?: number;
+}
+/** @experimental */
+export interface StreamSinkStats {
+    bytesIn: number;
+    records: number;
+    droppedRecords: number;
+    droppedBytes: number;
+    ringHighWater: number;
+    pendingPartialBytes: number;
+    state: SinkTaskStateName;
+}
+/** @experimental */
+export interface StreamSinkHandle {
+    readonly buffer: SharedArrayBuffer;
+    readonly descriptor: StreamSinkDescriptor;
+    stats(): StreamSinkStats;
+    close(): Promise<void>;
+}
+export interface SinkCapableNativeHandle {
+    openReadSink(sab: Uint8Array, options: Record<string, unknown>): Record<string, unknown> | string;
+    sinkCloseBegin(): boolean;
+    sinkWaitExit(timeoutMs: number): Promise<boolean>;
+    sinkReleaseBuffer(): boolean;
+    sinkStats(): {
+        bytesIn: number;
+        records: number;
+        pendingPartialBytes: number;
+        taskState: number;
+        exited: boolean;
+    } | null | undefined;
+}
+export declare function normalizeRingBytes(requested: number | undefined): number;
+export declare function openReadSinkOnNativeHandle(native: SinkCapableNativeHandle, opts?: StreamSinkOptions): StreamSinkHandle;

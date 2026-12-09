@@ -1,0 +1,438 @@
+import { describe, expect, test } from "bun:test";
+import {
+	logIfLimitOrRateLimited,
+	makeManagedEndpoint,
+	openAdditionalWasmSession,
+} from "../../../src/wasm/manager/manager-ops.js";
+import {
+	accountedReservationBytes,
+	awaitClientReady,
+	parseCounterSnapshot,
+} from "../../../src/wasm/manager/reservations.js";
+import {
+	connectWasm,
+	connectWasmUnified,
+	createUnifiedClient,
+	normalizeWasmEndpointOptions,
+	WasmSession,
+	WasmTransportManager,
+	WasmWebTransport,
+} from "../../../src/wasm/api.js";
+import {
+	WasmEndpoint,
+	type WasmModule,
+	type WasmSessionEvents,
+} from "../../../src/wasm/endpoint/endpoint.js";
+import {
+	E_HANDSHAKE_TIMEOUT,
+	E_RATE_LIMITED,
+	E_SESSION_CLOSED,
+	E_UNSUPPORTED_ARGUMENT,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
+import type { WebTransportLike } from "../../../src/shared/shared.js";
+import {
+	readConnPeer,
+	readConnStats,
+	readEndpointTlsSnapshot,
+	updateEndpointTls,
+} from "../../../src/wasm/endpoint/endpoint-helpers.js";
+import type { UdpTransport } from "../../../src/wasm/transport/wasm-relay.js";
+import { readWithTimeout } from "../../helpers/harness.js";
+
+function makeStubUdp(overrides: Partial<UdpTransport> = {}): UdpTransport {
+	return {
+		send: () => {},
+		onPacket: () => {},
+		close: () => {},
+		...overrides,
+	};
+}
+
+function makeStubWasm(overrides: Partial<WasmModule> = {}): WasmModule {
+	return {
+		wt_new_endpoint: () => 1,
+		wt_new_endpoint_with_options: () => JSON.stringify({ eid: 1 }),
+		wt_new_client_with_options: () => JSON.stringify({ eid: 2 }),
+		wt_connect: () => 1,
+		wt_send_datagram: () => true,
+		wt_max_datagram_size: () => 1200,
+		wt_open_stream: () => 1,
+		wt_open_session: () => 0n,
+		wt_close_session: () => true,
+		wt_drain_session: () => true,
+		wt_conn_has_0rtt: () => false,
+		wt_conn_accepted_0rtt: () => false,
+		wt_enable_0rtt: () => true,
+		wt_dump_client_ticket: () => new Uint8Array(0),
+		wt_import_client_ticket: () => false,
+		wt_stream_write: () => 0,
+		wt_stream_pause: () => {},
+		wt_stream_resume: () => {},
+		wt_stream_finish: () => {},
+		wt_stream_reset: () => {},
+		wt_stream_stop: () => {},
+		wt_release_host_reservation: () => true,
+		wt_take_last_error: () => "",
+		wt_governor_snapshot: () => "{}",
+		wt_poll_transmits: () => new Uint8Array(0),
+		wt_poll_event: () => undefined,
+		wt_next_timeout_ms: () => -1,
+		wt_handle_timeout: () => {},
+		wt_handle_udp: () => {},
+		wt_close_conn: () => {},
+		wt_close_all: () => {},
+		wt_free_endpoint: () => {},
+		wt_close_endpoint: () => {},
+		...overrides,
+	} as unknown as WasmModule;
+}
+
+describe("wasm backend modular edge cases", () => {
+	test("endpoint helpers handle closed endpoints, missing optional exports, and invalid JSON", () => {
+		const minimalWasm = makeStubWasm({
+			wt_conn_peer: () => "{not-json",
+			wt_conn_stats: () => "{not-json",
+			wt_update_tls: undefined,
+			wt_tls_snapshot: undefined,
+		});
+		expect(readConnPeer(minimalWasm, 1, 1)).toBeNull();
+		expect(readConnStats(minimalWasm, 1, 1, 0n)).toBeNull();
+
+		const closedTls = JSON.parse(updateEndpointTls(minimalWasm, 1, true, "{}"));
+		expect(closedTls.error).toContain("E_SESSION_CLOSED");
+		const missingTls = JSON.parse(
+			updateEndpointTls(minimalWasm, 1, false, "{}"),
+		);
+		expect(missingTls.error).toContain("E_UNSUPPORTED_ARGUMENT");
+
+		const closedSnap = JSON.parse(
+			readEndpointTlsSnapshot(minimalWasm, 1, true),
+		);
+		expect(closedSnap.defaultCertPresent).toBe(false);
+		const missingSnap = JSON.parse(
+			readEndpointTlsSnapshot(minimalWasm, 1, false),
+		);
+		expect(missingSnap.defaultCertPresent).toBe(true);
+	});
+
+	test("WasmEndpointBase wires udp.onWritable to pump and factory surfaces wt_new_endpoint error", () => {
+		let writableCb: (() => void) | undefined;
+		let polls = 0;
+		const wasm = makeStubWasm({
+			wt_poll_transmits: () => {
+				polls++;
+				return new Uint8Array(0);
+			},
+		});
+		const udp = makeStubUdp({
+			onWritable: (cb) => {
+				writableCb = cb;
+			},
+		});
+		const ep = WasmEndpoint.create(
+			wasm,
+			udp,
+			false,
+			"127.0.0.1:0",
+			"127.0.0.1:4433",
+		);
+		expect(writableCb).toBeDefined();
+		const before = polls;
+		(writableCb as (() => void) | undefined)?.();
+		expect(polls).toBeGreaterThan(before);
+		ep.close();
+
+		const failingWasm = makeStubWasm({
+			wt_new_endpoint_with_options: () => JSON.stringify({ error: "boom" }),
+		});
+		expect(() =>
+			WasmEndpoint.create(failingWasm, udp, true, "127.0.0.1:0", "0.0.0.0:0"),
+		).toThrow("wt_new_endpoint failed: boom");
+	});
+
+	test("WasmWebTransport datagramsReadableType=bytes supports BYOB read, rejects undersized buffer, and drops post-close arrivals", async () => {
+		const wasm = makeStubWasm();
+		const udp = makeStubUdp();
+		const mgr = WasmTransportManager.create(
+			wasm,
+			udp,
+			false,
+			"127.0.0.1:0",
+			"127.0.0.1:4433",
+			null,
+			normalizeWasmEndpointOptions(),
+		);
+		const session = new WasmSession(mgr, 1, 0n, 1200);
+		session._markEstablished();
+		const wt = new WasmWebTransport(session, {
+			datagramsReadableType: "bytes",
+		});
+
+		const reader = wt.datagrams.readable.getReader({ mode: "byob" });
+		const pending = readWithTimeout(
+			reader,
+			2000,
+			"byob-read",
+			new Uint8Array(16),
+		);
+		let released = 0;
+		session._pushDatagram(new Uint8Array([1, 2, 3, 4]), {
+			bytes: 4,
+			get released() {
+				return released > 0;
+			},
+			release() {
+				released++;
+				return true;
+			},
+		});
+		const first = await pending;
+		expect(first.done).toBe(false);
+		expect(
+			Array.from(
+				new Uint8Array(
+					first.value?.buffer ?? new ArrayBuffer(0),
+					first.value?.byteOffset ?? 0,
+					first.value?.byteLength ?? 0,
+				),
+			),
+		).toEqual([1, 2, 3, 4]);
+		expect(released).toBe(1);
+
+		const smallRead = readWithTimeout(
+			reader,
+			2000,
+			"byob-small",
+			new Uint8Array(2),
+		);
+		session._pushDatagram(new Uint8Array([9, 8, 7, 6]));
+		await expect(smallRead).rejects.toThrow(RangeError);
+
+		session._markClosed({ code: 0, reason: "done" });
+		await wt.closed.catch(() => {});
+
+		let postReleased = 0;
+		session._pushDatagram(new Uint8Array([5]), {
+			bytes: 1,
+			get released() {
+				return postReleased > 0;
+			},
+			release() {
+				postReleased++;
+				return true;
+			},
+		});
+		expect(postReleased).toBe(1);
+		await mgr.close();
+	});
+
+	test("reservations, manager-ops, connect, and unified edge paths", async () => {
+		expect(accountedReservationBytes(new Uint8Array(0), undefined, true)).toBe(
+			0,
+		);
+		expect(parseCounterSnapshot(() => "{bad-json")).toEqual({});
+
+		const logs: Array<{ type: string; fields?: Record<string, unknown> }> = [];
+		const logger = {
+			emitLog: (type: string, fields?: Record<string, unknown>) => {
+				logs.push({ type, fields });
+			},
+		};
+		logIfLimitOrRateLimited(
+			logger,
+			"test",
+			new WebTransportError(E_RATE_LIMITED, "rate limited"),
+		);
+		expect(logs.some((l) => l.type === "rate_limited")).toBe(true);
+
+		const wasm = makeStubWasm();
+		const udp = makeStubUdp();
+		const caEp = makeManagedEndpoint({
+			wasm,
+			udp,
+			isServer: false,
+			addr: "127.0.0.1:0",
+			peerAddr: "127.0.0.1:4433",
+			options: normalizeWasmEndpointOptions(),
+			events: {} as WasmSessionEvents,
+			caPem: "-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----",
+		});
+		caEp.close();
+
+		const options = normalizeWasmEndpointOptions({
+			limits: { handshakeTimeoutMs: 100 },
+		});
+		const sessions = new Map<string, WasmSession>();
+		const failedPendingOpens = new Map<string, string>([
+			["1:0", "E_SESSION_CLOSED: rejected early"],
+		]);
+		const mgr = WasmTransportManager.create(
+			wasm,
+			udp,
+			false,
+			"127.0.0.1:0",
+			"127.0.0.1:4433",
+			null,
+			options,
+		);
+		await expect(
+			openAdditionalWasmSession({
+				endpoint: mgr.endpoint,
+				options,
+				sessions,
+				failedPendingOpens,
+				ensureSession: (c, s) => new WasmSession(mgr, c, s, 1200),
+				logger,
+				conn: 1,
+			}),
+		).rejects.toThrow(E_SESSION_CLOSED);
+
+		await expect(
+			openAdditionalWasmSession({
+				endpoint: mgr.endpoint,
+				options,
+				sessions,
+				failedPendingOpens: new Map(),
+				ensureSession: (c, s) => new WasmSession(mgr, c, s, 1200),
+				logger,
+				conn: 1,
+			}),
+		).rejects.toThrow(E_HANDSHAKE_TIMEOUT);
+
+		const stalledSession = new WasmSession(mgr, 1, 0n, 1200);
+		await expect(awaitClientReady(stalledSession, mgr, false)).rejects.toThrow(
+			E_HANDSHAKE_TIMEOUT,
+		);
+		await mgr.close();
+
+		await expect(
+			connectWasm(
+				wasm,
+				makeStubUdp(),
+				"https://127.0.0.1:4433",
+				"127.0.0.1:0",
+				"127.0.0.1:4433",
+				{
+					allowPooling: true,
+					certHashBase64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+				},
+			),
+		).rejects.toThrow(E_UNSUPPORTED_ARGUMENT);
+
+		let closedUdp = false;
+		const badWasm = makeStubWasm({
+			wt_new_endpoint_with_options: () =>
+				JSON.stringify({ error: "init fail" }),
+		});
+		await expect(
+			connectWasm(
+				badWasm,
+				makeStubUdp({
+					close: () => {
+						closedUdp = true;
+					},
+				}),
+				"https://127.0.0.1:4433",
+				"127.0.0.1:0",
+				"127.0.0.1:4433",
+			),
+		).rejects.toThrow("init fail");
+		expect(closedUdp).toBe(true);
+
+		const stallWasm = makeStubWasm({ wt_connect: () => 1 });
+		await expect(
+			connectWasmUnified(
+				stallWasm,
+				makeStubUdp(),
+				"https://127.0.0.1:4433",
+				"127.0.0.1:0",
+				"127.0.0.1:4433",
+				{ limits: { handshakeTimeoutMs: 100 } },
+			),
+		).rejects.toThrow(E_HANDSHAKE_TIMEOUT);
+
+		const sentinel = {
+			ready: Promise.resolve(),
+		} as unknown as WebTransportLike;
+		const nativeResult = await createUnifiedClient({
+			kind: "native",
+			create: () => sentinel,
+		});
+		expect(nativeResult).toBe(sentinel);
+
+		const rejectStoreWasm = makeStubWasm({
+			wt_connect: () => 1,
+			wt_dump_client_ticket: () => new Uint8Array([1, 2, 3]),
+		});
+		await expect(
+			connectWasm(
+				rejectStoreWasm,
+				makeStubUdp(),
+				"https://127.0.0.1:4433",
+				"127.0.0.1:0",
+				"127.0.0.1:4433",
+				{
+					enable0Rtt: true,
+					limits: { handshakeTimeoutMs: 100 },
+					ticketStore: {
+						get: async () => null,
+						take: async () => null,
+						put: async () => {
+							throw new Error("disk full");
+						},
+					},
+				},
+			),
+		).rejects.toThrow(E_HANDSHAKE_TIMEOUT);
+
+		let readyToEmit = false;
+		let emittedEstablished = false;
+		let udpClosedOnWrapError = false;
+		const establishWasm = makeStubWasm({
+			wt_connect: () => 1,
+			wt_next_timeout_ms: () => (emittedEstablished ? -1 : 5),
+			wt_handle_timeout: () => {
+				readyToEmit = true;
+			},
+			wt_poll_event: () => {
+				if (!readyToEmit || emittedEstablished) return undefined;
+				emittedEstablished = true;
+				return new Uint8Array([2, 1, 0]);
+			},
+			wt_dump_client_ticket: () => new Uint8Array([1, 2, 3]),
+		});
+		const origOnDatagram = WasmSession.prototype.onDatagram;
+		WasmSession.prototype.onDatagram = () => {
+			throw new Error("facade wrap failed");
+		};
+		try {
+			await expect(
+				connectWasmUnified(
+					establishWasm,
+					makeStubUdp({
+						close: () => {
+							udpClosedOnWrapError = true;
+						},
+					}),
+					"https://127.0.0.1:4433",
+					"127.0.0.1:0",
+					"127.0.0.1:4433",
+					{
+						enable0Rtt: true,
+						ticketStore: {
+							get: async () => null,
+							take: async () => null,
+							put: async () => {
+								throw new Error("persist fail");
+							},
+						},
+					},
+				),
+			).rejects.toThrow("facade wrap failed");
+			expect(udpClosedOnWrapError).toBe(true);
+		} finally {
+			WasmSession.prototype.onDatagram = origOnDatagram;
+		}
+	});
+});

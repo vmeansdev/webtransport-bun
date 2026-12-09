@@ -1,0 +1,82 @@
+// sink-reader.d.ts
+import { type StreamSinkDescriptor } from "./sink/sink-layout.js";
+/** @experimental */
+export type SinkRecordType = "data" | "message" | "eof" | "error" | "reset" | "drops";
+/** @experimental */
+export interface SinkRecord {
+    type: SinkRecordType;
+    timestampNs: bigint;
+    streamOffset: bigint;
+    payload: Uint8Array;
+    code?: string | number;
+    count?: number;
+}
+export interface SinkReaderOptions {
+    wakeTimeoutMs?: number;
+    copy?: boolean;
+}
+/** @experimental */
+export declare class SinkReader {
+    #private;
+    constructor(descriptor: StreamSinkDescriptor, sab: SharedArrayBuffer, opts?: SinkReaderOptions);
+    get state(): "active" | "ended";
+    next(deadlineMs?: number): SinkRecord | null;
+    [Symbol.asyncIterator](): AsyncIterableIterator<SinkRecord>;
+}
+
+// sink/sink-layout.d.ts
+export declare const SINK_MAGIC = 1465144139;
+export declare const SINK_LAYOUT_VERSION = 1;
+export declare const SINK_DATA_OFFSET = 192;
+export declare const SINK_RECORD_HEADER_BYTES = 32;
+export declare const SINK_RESERVED_TAIL_BYTES = 128;
+export declare const OFF_MAGIC = 0;
+export declare const OFF_VERSION = 4;
+export declare const OFF_CAPACITY = 8;
+export declare const OFF_FLAGS = 12;
+export declare const OFF_TAIL = 64;
+export declare const OFF_STATE = 68;
+export declare const OFF_DROPPED_RECORDS = 72;
+export declare const OFF_DROPPED_BYTES = 80;
+export declare const OFF_HIGH_WATER = 88;
+export declare const OFF_HEAD = 128;
+export declare const OFF_HEARTBEAT = 132;
+export declare const I32_TAIL: number;
+export declare const I32_HEAD: number;
+export declare const I32_HEARTBEAT: number;
+export declare const FLAG_FRAMING: number;
+export declare const FLAG_DROP_NEWEST: number;
+export declare const FLAG_CLOCK_WALL: number;
+export declare const FLAG_PRODUCER_NOTIFIES: number;
+export declare const SINK_STATE_ACTIVE = 0;
+export declare const SINK_STATE_TERMINAL_COMMITTED = 1;
+export declare const SINK_STATE_EXITED = 2;
+export declare const REC_DATA = 1;
+export declare const REC_MESSAGE = 2;
+export declare const REC_EOF = 3;
+export declare const REC_ERROR = 4;
+export declare const REC_RESET = 5;
+export declare const REC_WRAP = 6;
+export declare const REC_DROPGAP = 7;
+export declare const TASK_STATE_NAMES: readonly ["active", "eof", "error", "reset", "stalled", "closed"];
+/** @experimental */
+export type SinkTaskStateName = (typeof TASK_STATE_NAMES)[number];
+/** @experimental */
+export interface StreamSinkDescriptor {
+    version: 1;
+    dataCapacity: number;
+    flags: number;
+    clock: "monotonic" | "wall";
+    monotonicAnchorUs: number;
+    wallAnchorUs: number;
+    framing: StreamSinkFraming | null;
+}
+/** @experimental */
+export interface StreamSinkFraming {
+    headerBytes: number;
+    lengthOffset: number;
+    lengthWidth: 1 | 2 | 4 | 8;
+    endianness?: "le" | "be";
+    lengthIncludesHeader?: boolean;
+    maxFrameBytes: number;
+}

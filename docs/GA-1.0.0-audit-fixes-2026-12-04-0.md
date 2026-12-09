@@ -69,13 +69,13 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Note:** the close frame is sent once and not retransmitted after the drop; the peer's idle timeout covers loss. Skipping quinn's draining period is accepted.
 
 ### A3. Native datagram forwarder must not outlive its connection (P0-C)
-- **Files:** `crates/native/src/lib.rs`, `crates/native/src/session.rs` (pure helper + unit tests), `packages/webtransport/test/datagram-unread-session-release.test.ts` (new), `docs/SPEC.md` (M2).
+- **Files:** `crates/native/src/lib.rs`, `crates/native/src/session.rs` (pure helper + unit tests), `packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts` (new), `docs/SPEC.md` (M2).
 - **Fix:** take a channel permit with `dgram_tx.try_reserve()` before `try_reserve_queued_bytes_with_session` (lib.rs:1917), so a failed permit never leaves bytes reserved. On a full channel the datagram is dropped and counted under `DatagramDropReason::QueueSession` (no new reason, so the metrics surface does not widen). The decision is a pure function in `session.rs` returning `Queued | Dropped | Closed`. The byte-budget park stays as the first line of backpressure.
 - **Tests:** Rust unit tests for the three outcomes. Bun test: server that never reads datagrams, client sends 2,300 small datagrams and closes; `sessionsActive` returns to 0, `session.closed` settles, `datagramsDropped` > 0, all within bounded waits.
 - **Not changed:** the client forwarder's select-on-notify, which is correct for the client.
 
 ### A4. Release pipeline and package README (P0-D)
-- **Files:** `.github/workflows/publish.yml` (only if the diagnosis needs it), `packages/webtransport/README.md`, `scripts/check-doc-truth.ts`, `packages/webtransport/test/internal-doc-truth.test.ts` (existing; its fixture at :307-309 and expectations at :813-823 assert the phrases being removed), `docs/CI.md`.
+- **Files:** `.github/workflows/publish.yml` (only if the diagnosis needs it), `packages/webtransport/README.md`, `scripts/check-doc-truth.ts`, `packages/webtransport/test/repo-gates/internal-doc-truth.test.ts` (existing; its fixture at :307-309 and expectations at :813-823 assert the phrases being removed), `docs/CI.md`.
 - **Fixes:**
   1. Make the package README state-neutral: remove "not GA / install `@canary` / no rc on npm" and link to the status page. Stop requiring those phrases for the package README in `check-doc-truth.ts` and update the existing test to match.
   2. Diagnose the rc.5 `ENEEDAUTH`. `publish.yml` already installs npm 11.18.0 and requests `id-token: write`, so the likely cause is an unconfigured npm trusted publisher, which is maintainer-side. This phase may therefore end with no `publish.yml` change and a written diagnosis.
@@ -95,17 +95,17 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Test:** the audit's variant rejects with `E_SESSION_CLOSED`.
 
 ### N2a. BufferSource normaliser, native (P1 N2)
-- **Files:** `packages/webtransport/src/buffer-source.ts` (new, M3), `index.ts`, one new test file.
+- **Files:** `packages/webtransport/src/shared/buffer-source.ts` (new, M3), `index.ts`, one new test file.
 - **Fix:** use M3 at the five native sites: index.ts:5254, 4754, 2281, 3191 and the datagram writable at 4517.
 - **Tests:** `Uint16Array`, `Float32Array`, `DataView`, `ArrayBuffer` round-trip byte-exact on stream writable, server writable, datagram writable and `sendDatagram`; a string rejects with `TypeError`.
 
 ### N2b. BufferSource normaliser, WASM facade (P1 N2)
-- **Files:** `packages/webtransport/src/wasm-webtransport.ts`, `wasm-server-session.ts` (if it has a write path), one new real-engine test file.
+- **Files:** `packages/webtransport/src/wasm/facade/wasm-webtransport.ts`, `wasm-server-session.ts` (if it has a write path), one new real-engine test file.
 - **Fix:** apply M3 at wasm-webtransport.ts:296-299 and :791-793, which pass chunks unnormalised to wasm-bindgen `&[u8]` parameters. This is from reading, not yet executed; the test establishes it first.
 - **After:** N2a (imports M3), G2 (same file), R1b.
 
 ### N3a. A failed write terminates the stream, TypeScript (P1 N3)
-- **Files:** `packages/webtransport/src/streams.ts`, `index.ts`, one new test file, `docs/SPEC.md`.
+- **Files:** `packages/webtransport/src/native/streams/streams.ts`, `index.ts`, one new test file, `docs/SPEC.md`.
 - **Fix:** on write or finish failure the send half is reset natively, queued writes fail, and the Duplex is destroyed; the web adapter resets when `write`/`close` rejects, and `abort()` on an errored writer still sends a reset.
 - **Tests:** after `E_STOP_SENDING` and after `E_BACKPRESSURE_TIMEOUT`, the next write callback fires with an error, `'close'` is emitted, the peer observes a reset within a bounded wait, `streamsActive` returns to 0.
 
@@ -121,7 +121,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Tests:** each bound rejects just above and accepts at the limit; Rust unit tests for `limits.rs`. `options-validation.test.ts` is unaffected because M4 has no cross-check.
 
 ### N4a-doc. Document the ceiling and apply it to WASM (after N4a)
-- **Files:** `docs/SPEC.md`, `docs/OPERATIONS.md` (per-connection cost of stream limits), `packages/webtransport/src/backend.ts` (`normalizeWasmEndpointOptions` applies M4), one test file.
+- **Files:** `docs/SPEC.md`, `docs/OPERATIONS.md` (per-connection cost of stream limits), `packages/webtransport/src/wasm/api.ts` (`normalizeWasmEndpointOptions` applies M4), one test file.
 
 ### N4b. `close()` argument validation (P2)
 - **Files:** `packages/webtransport/src/index.ts`, one new test file.
@@ -144,12 +144,12 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Tests:** idle-timeout accept iteration rejects with `E_SESSION_IDLE_TIMEOUT` (not `E_INTERNAL`); a peer close ends the iteration cleanly; Rust unit tests for the mapping.
 
 ### N6b. Certificate-rotation error code (P2)
-- **Files:** `crates/native/src/server.rs` (construction sites :108-131, :179, :222 and its unit tests at :458-679), `packages/webtransport/test/tls.test.ts` (asserts `E_INTERNAL` at :474, :867, :909, :912), `docs/SPEC.md` (:336 documents `E_INTERNAL`).
+- **Files:** `crates/native/src/server.rs` (construction sites :108-131, :179, :222 and its unit tests at :458-679), `packages/webtransport/test/native/tls/tls.test.ts` (asserts `E_INTERNAL` at :474, :867, :909, :912), `docs/SPEC.md` (:336 documents `E_INTERNAL`).
 - **Fix:** a rotation refused because the certificate or key material is invalid reports `E_TLS`, exactly where `createServer` would report `E_TLS` for the same input. Refusals that are not about TLS material — an unknown name on `removeSniCert`, SNI configured without a default certificate — keep `E_INTERNAL`.
 - **Tests:** the existing Rust unit tests and `tls.test.ts` assertions are updated to the new code for bad material and left as they are for the other refusals.
 
 ### N7. Stream sink (P2 framing length wrap; P2 buffer reference release)
-- **Files:** `crates/native/src/stream_sink.rs`, `client_stream.rs`, `packages/webtransport/src/sink.ts`, one new test file.
+- **Files:** `crates/native/src/stream_sink.rs`, `client_stream.rs`, `packages/webtransport/src/sink/sink.ts`, one new test file.
 - **Fixes:**
   1. `frame_len` does its arithmetic in `u64` with `checked_add`, compares against `max_frame_bytes` as `u64`, then casts; overflow or a total below the header size → `E_SINK_FRAME_FAULT`.
   2. At `open_read_sink_common`, create a threadsafe function (pattern at client.rs:1804) and unref it so it does not hold the event loop. Its JS-thread callback takes `buffer_ref` under the mutex and unrefs it. The sink task calls it once, non-blocking, from a drop guard on every exit path. `sinkReleaseBuffer` stays as the idempotent fast path.
@@ -162,7 +162,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Not changed:** vault tokens stay sequential; they are presentable only by code in the same process. Recorded in SPEC.
 
 ### N9. W3C facade conformance (P2 `sendOrder`; P2 undocumented divergences)
-- **Files:** `packages/webtransport/src/send-scheduler.ts`, `index.ts`, `docs/PARITY_MATRIX.md`, one new test file. No existing test asserts dispatch order.
+- **Files:** `packages/webtransport/src/shared/send-scheduler.ts`, `index.ts`, `docs/PARITY_MATRIX.md`, one new test file. No existing test asserts dispatch order.
 - **Fixes:** delete the duplicate scheduler in `index.ts` and import `send-scheduler.ts` (shared with the WASM facade); sort higher `sendOrder` first. Reject URLs with a fragment; throw from the constructor for an invalid URL; reject `ready` when `close()` is called while connecting. In `PARITY_MATRIX.md`, for both facades: datagram `incoming/outgoingMaxAge` and `HighWaterMark`, `writable.sendOrder`, per-stream `getStats`, and the placeholder `getStats()` fields are recorded as divergences; the "backed by real quinn transport stats" line is corrected. Also the `server_id` JSDoc label fix from R2.
 - **Decision:** the missing datagram attributes are documented, not implemented, and stay absent rather than present-and-ignored (AGENTS.md rule 6).
 - **Tests:** dispatch order for `[1,5,3]` is `[5,3,1]`; fragment URL throws; close-while-connecting rejects `ready`; the datagram attributes are absent on both facades.
@@ -194,7 +194,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Check during the phase:** a non-pooled manager releases its UDP socket once the engine reports its only connection closed, so a script that calls `session.close()` can exit.
 
 ### W4. Datagram receive overflow; rate-limit table (P1 W7, G2 engine half; P2 bucket table)
-- **Files:** `endpoint.rs`, `governor.rs`, `endpoint_tests.rs`, `packages/webtransport/src/backend.ts` (map the counter), `SECURITY.md`.
+- **Files:** `endpoint.rs`, `governor.rs`, `endpoint_tests.rs`, `packages/webtransport/src/wasm/api.ts` (map the counter), `SECURITY.md`.
 - **Fixes:** (1) M2: when a popped datagram fails `try_push_event` (endpoint.rs:3659-3667), drop it, bump a governor counter and continue; keep the zero-budget park at :3623. Surface the counter in the governor snapshot and map it to `datagramsDropped`. The existing test that accepts a connection close here is changed to require the drop. The "rate limiter unavailable" close stays but goes through M1. (2) At the bucket cap, evict the least-recently-used zero-owner bucket instead of refusing new peers; stop scanning the whole table on every check.
 - **Tests:** budget 1500 B, two 1000 B datagrams → one delivered, one dropped, connection alive, counter 1; 4,000 distinct sources followed by a new peer → admitted.
 - **Recorded limitation (`SECURITY.md`):** without QUIC Retry, a spoofed-source Initial flood can still occupy `maxHandshakesInFlight` for `handshakeTimeoutMs`; memory is bounded once A2 lands. A pressure-gated Retry is the follow-up design (§10).
@@ -215,33 +215,33 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Test:** after a blocked write on connection A, connection B's clean close event has an empty `detail`.
 
 ### G1. WASM read sink handles any chunk size (P1 G1)
-- **Files:** `packages/webtransport/src/wasm-sink.ts`, one new real-engine test file.
+- **Files:** `packages/webtransport/src/sink/wasm-sink.ts`, one new real-engine test file.
 - **Fixes:** split unframed chunks at the ring's payload cap; reject `framing.maxFrameBytes` above the cap at open with `E_SINK_BAD_OPTIONS`; any throw inside `drain()` becomes a terminal error record.
 - **Tests:** 64 KiB ring, 200 KiB written, with a 20 ms/record consumer and with a 300 ms delayed open → all bytes delivered and a terminal `eof`.
 
 ### G2. Datagram facade (P1 G2 JS half; P2 `bytes` reads)
-- **Files:** `packages/webtransport/src/wasm-webtransport.ts`, `wasm-server-session.ts`, one new test file, `docs/PARITY_MATRIX.md`.
+- **Files:** `packages/webtransport/src/wasm/facade/wasm-webtransport.ts`, `wasm-server-session.ts`, one new test file, `docs/PARITY_MATRIX.md`.
 - **Fixes:** the facade subscribes to datagrams on first pull, not at construction; its queue has a fixed bound with drop-oldest and releases the reservation on drop — documented as the fixed internal equivalent of W3C `incomingHighWaterMark`; `cancel()` releases everything that arrives later. The `bytes` readable captures its controller in `start`, applies a close that happened before the first pull, and answers a pending BYOB request on close.
 - **Tests:** a streams-only server stays connected after 2 MiB of unread datagrams, its streams keep working and `datagramsDropped` is greater than 0 (this covers W4's counter mapping in `backend.ts`); `bytes` reads after close resolve `done`.
 
 ### G3. Client pool (P1 G3; P2 `connectWasmUnified` leak)
-- **Files:** `packages/webtransport/src/wasm-endpoint-pool.ts`, `backend.ts`, one new test file, `docs/SPEC.md`.
+- **Files:** `packages/webtransport/src/wasm/client/wasm-endpoint-pool.ts`, `backend.ts`, one new test file, `docs/SPEC.md`.
 - **Fixes:** every endpoint-shaping option is part of the pool key (peer address, limits, rate limits, `wtMaxSessions`, QPACK, ticket store); `enable0Rtt` with `allowPooling` is rejected as SPEC line 67 requires; a closed manager leaves the pool; managers are reference-counted and eviction skips ones with live sessions; the pooled manager owns its transport and an unused caller socket is closed; `connectWasmUnified` validates facade options before connecting and closes the manager if wrapping fails.
 - **Not here:** closing the connection after the last session — that is W3 item 5.
 - **Tests:** a connect for server #2 reaches server #2; two connects differing in limits do not share a manager; `enable0Rtt` + `allowPooling` rejects with `E_UNSUPPORTED_ARGUMENT`; connect after `manager.close()` succeeds on a fresh manager; eviction at the pool limit leaves a manager with a live session usable; an unused caller socket is closed on a pool hit; an invalid facade option leaves no session on the server.
 
 ### G4a. Per-connection stream map (P2)
-- **Files:** `packages/webtransport/src/backend.ts`, one new test file.
+- **Files:** `packages/webtransport/src/wasm/api.ts`, one new test file.
 - **Fix:** key stream→session entries by connection and session; clear them in `close()`.
 - **Test:** two clients, A closes → B's `streamsActive` unchanged.
 
 ### G4b. Close reason from the event (P2, JS half)
-- **Files:** `packages/webtransport/src/backend-wasm.ts`, `backend.ts`, one new test file.
+- **Files:** `packages/webtransport/src/wasm/endpoint/endpoint.ts`, `backend.ts`, one new test file.
 - **Fix:** the two close-event handlers (backend.ts:1302, 1337) use the `detail` carried by the event (W6) instead of `takeLastError()`. The four call-failure paths (:1686, :1698, :1742, :1791) keep `takeLastError()`, which is correct there because it is read immediately after the failing call; every other `wt_*` call that can set the slot takes and discards it so nothing stale survives.
 - **Test:** real engine — after a 2 MiB write on A, B's clean close has an empty reason.
 
 ### G5. Cert rotator and IndexedDB ticket host (P2 ×2)
-- **Files:** `packages/webtransport/src/wasm-cert.ts`, `ticket-store-hosts.ts`, two new test files.
+- **Files:** `packages/webtransport/src/wasm/server/wasm-cert.ts`, `ticket-store-hosts.ts`, two new test files.
 - **Fixes:** rotation delay is computed from `min(14, validityDays)` and clamped below 2^31 ms; a throwing rotation is caught, reported through an error callback and rescheduled. The IndexedDB host wires `onabort`/`onblocked`, does not cache a rejected open, and a ticket-store failure during connect degrades to a full handshake; `finally` blocks no longer throw.
 - **Tests:** `validityDays` 20 and 30 schedule one rotation before expiry; a throwing `onRotate` is followed by another attempt; an aborted transaction rejects instead of hanging.
 
@@ -262,7 +262,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Done when:** `bun scripts/check-bounded-waits.ts` exits 0 and the check is required.
 
 ### R2. Alerts match the documented thresholds and labels (P1 R3, R4)
-- **Files:** `ops/prometheus-alerts.yml`, `ops/README.md`, `docs/OPERATIONS.md`, `docs/METRICS.md`, `packages/webtransport/test/internal-doc-truth.test.ts` (extend the existing "operational alert examples" test at :1010 to compare alert names and thresholds between the file and the doc).
+- **Files:** `ops/prometheus-alerts.yml`, `ops/README.md`, `docs/OPERATIONS.md`, `docs/METRICS.md`, `packages/webtransport/test/repo-gates/internal-doc-truth.test.ts` (extend the existing "operational alert examples" test at :1010 to compare alert names and thresholds between the file and the doc).
 - **Fix:** one alert table — same names, thresholds and severities in the file and the doc; queue alert at 40% with the corrected explanation (each direction caps at 50%, so one exhausted direction reads 50%); every example uses the `server_id` label. The matching JSDoc fix is done in N9.
 
 ### R3a. Linux glibc floor (P1 R2)
@@ -286,11 +286,11 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Verified by:** `gh api` read of the live ruleset after the maintainer applies it, and one scheduled run on `main`.
 
 ### R4b. Tarball checks cover every export (P2)
-- **Files:** `scripts/test-package-artifact.ts`, `tools/package-smoke/node.mjs`, `packages/webtransport/test/internal-package-artifact.test.ts`.
+- **Files:** `scripts/test-package-artifact.ts`, `tools/package-smoke/node.mjs`, `packages/webtransport/test/repo-gates/internal-package-artifact.test.ts`.
 - **Fix:** the tarball check and the smoke cover the `portable` and `sink-reader` subpaths.
 
 ### R4c. Addon loader (P2) — last in the Core TS chain
-- **Files:** `packages/webtransport/src/index.ts`, `packages/webtransport/src/native-loader.ts` (new: the candidate-path and platform logic extracted from the top-level code at index.ts:1558-1570 so it can be tested), one new test file, `docs/COMPATIBILITY.md`.
+- **Files:** `packages/webtransport/src/index.ts`, `packages/webtransport/src/native/native-loader.ts` (new: the candidate-path and platform logic extracted from the top-level code at index.ts:1558-1570 so it can be tested), one new test file, `docs/COMPATIBILITY.md`.
 - **Fix:** try the packaged prebuild first; use the repository path only inside the workspace; throw a stable unsupported-platform error where no prebuild exists.
 - **Tests:** path order for a packaged layout and a workspace layout; the error for linux-arm64 and win32-arm64.
 

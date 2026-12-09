@@ -1,0 +1,170 @@
+//! Server-side outbound bidi and uni stream creation loops.
+
+use crate::error::stream_opening_error_message;
+use crate::runtime_events::report_channel_failure;
+use crate::{client_stream, limits, panic_guard, server_metrics, session_registry, spawn_tracked};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_create_bidi_loop(
+    id: Arc<str>,
+    owner_server_id: u64,
+    conn_create_bi: wtransport::Connection,
+    m_create_bi: Arc<server_metrics::ServerMetrics>,
+    sm_create_bi: Arc<session_registry::SessionMetrics>,
+    lim_create_bi: limits::Limits,
+    stream_capacity_notify_create_bi: Option<Arc<tokio::sync::Notify>>,
+    mut rx: tokio::sync::mpsc::Receiver<
+        tokio::sync::oneshot::Sender<
+            std::result::Result<client_stream::ClientBidiStreamHandle, String>,
+        >,
+    >,
+) {
+    spawn_tracked::spawn_tracked(
+        m_create_bi.clone(),
+        owner_server_id,
+        spawn_tracked::TaskKind::Stream,
+        panic_guard::PanicScope::Session(id),
+        async move {
+            while let Some(resp_tx) = rx.recv().await {
+                if !m_create_bi.try_admit_stream_with_session(
+                    &sm_create_bi.streams_bidi_active,
+                    lim_create_bi.max_streams_global,
+                    lim_create_bi.max_streams_per_session_bidi,
+                ) {
+                    m_create_bi
+                        .limit_exceeded_count
+                        .fetch_add(1, Ordering::Relaxed);
+                    if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
+                        report_channel_failure("create_bidi response");
+                    }
+                    continue;
+                }
+                let guard = client_stream::StreamGuard::server(
+                    Arc::clone(&m_create_bi),
+                    Arc::clone(&sm_create_bi),
+                    true,
+                    stream_capacity_notify_create_bi.clone(),
+                );
+                let r =
+                    match client_stream::open_with_credit(conn_create_bi.open_bi()) {
+                        Ok(opening) => match opening.await {
+                            Ok((send, recv)) => {
+                                let stream_queued = Arc::new(AtomicU64::new(0));
+                                let budget = client_stream::StreamBudget {
+                                    server_metrics: Arc::clone(&m_create_bi),
+                                    session_metrics: Arc::clone(&sm_create_bi),
+                                    stream_queued,
+                                    max_global: lim_create_bi.max_queued_bytes_global,
+                                    max_session: lim_create_bi.max_queued_bytes_per_session,
+                                    max_stream: lim_create_bi.max_queued_bytes_per_stream,
+                                    capacity_notify: client_stream::StreamBudget::new_notify(),
+                                    direction: client_stream::BudgetDirection::Receive,
+                                    backpressure_timeout_ms: lim_create_bi.backpressure_timeout_ms,
+                                    client_log: None,
+                                };
+                                Ok(client_stream::ClientBidiStreamHandle::new_deferred_with_budget(
+                                recv,
+                                send,
+                                guard,
+                                budget,
+                                client_stream::BridgeRuntime::Server,
+                            )
+                            .pending_delivery())
+                            }
+                            Err(e) => Err(stream_opening_error_message(&e)),
+                        },
+                        Err(message) => Err(message),
+                    };
+                if resp_tx.send(r).is_err() {
+                    report_channel_failure("create_bidi response");
+                }
+            }
+        },
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn spawn_create_uni_loop(
+    id: Arc<str>,
+    owner_server_id: u64,
+    conn_create_uni: wtransport::Connection,
+    m_create_uni: Arc<server_metrics::ServerMetrics>,
+    sm_create_uni: Arc<session_registry::SessionMetrics>,
+    lim_create_uni: limits::Limits,
+    stream_capacity_notify_create_uni: Option<Arc<tokio::sync::Notify>>,
+    mut rx: tokio::sync::mpsc::Receiver<
+        tokio::sync::oneshot::Sender<
+            std::result::Result<client_stream::ClientUniSendHandle, String>,
+        >,
+    >,
+) {
+    spawn_tracked::spawn_tracked(
+        m_create_uni.clone(),
+        owner_server_id,
+        spawn_tracked::TaskKind::Stream,
+        panic_guard::PanicScope::Session(id),
+        async move {
+            while let Some(resp_tx) = rx.recv().await {
+                if !m_create_uni.try_admit_stream_with_session(
+                    &sm_create_uni.streams_uni_active,
+                    lim_create_uni.max_streams_global,
+                    lim_create_uni.max_streams_per_session_uni,
+                ) {
+                    m_create_uni
+                        .limit_exceeded_count
+                        .fetch_add(1, Ordering::Relaxed);
+                    if resp_tx.send(Err("E_LIMIT_EXCEEDED".to_string())).is_err() {
+                        report_channel_failure("create_uni response");
+                    }
+                    continue;
+                }
+                let mut guard = client_stream::StreamGuard::server(
+                    Arc::clone(&m_create_uni),
+                    Arc::clone(&sm_create_uni),
+                    false,
+                    stream_capacity_notify_create_uni.clone(),
+                );
+                let result = match client_stream::open_with_credit(conn_create_uni.open_uni()) {
+                    Ok(opening) => match opening.await {
+                        Ok(send) => {
+                            let stream_queued = Arc::new(AtomicU64::new(0));
+                            let budget = client_stream::StreamBudget {
+                                server_metrics: Arc::clone(&m_create_uni),
+                                session_metrics: Arc::clone(&sm_create_uni),
+                                stream_queued,
+                                max_global: lim_create_uni.max_queued_bytes_global,
+                                max_session: lim_create_uni.max_queued_bytes_per_session,
+                                max_stream: lim_create_uni.max_queued_bytes_per_stream,
+                                capacity_notify: client_stream::StreamBudget::new_notify(),
+                                direction: client_stream::BudgetDirection::Receive,
+                                backpressure_timeout_ms: lim_create_uni.backpressure_timeout_ms,
+                                client_log: None,
+                            };
+                            let slot_watch = guard.abandoned_watch();
+                            let (write_tx, write_err_slot) = client_stream::spawn_uni_send_bridge(
+                                send,
+                                Some(guard),
+                                Some(budget.clone()),
+                            );
+                            Ok(
+                                client_stream::ClientUniSendHandle::new_with_budget_and_slot(
+                                    write_tx,
+                                    Some(budget),
+                                    write_err_slot,
+                                )
+                                .watching_slot(slot_watch),
+                            )
+                        }
+                        Err(e) => Err(stream_opening_error_message(&e)),
+                    },
+                    Err(message) => Err(message),
+                };
+                if resp_tx.send(result).is_err() {
+                    report_channel_failure("create_uni response");
+                }
+            }
+        },
+    );
+}

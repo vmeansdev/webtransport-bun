@@ -1,0 +1,153 @@
+//! Free N-API diagnostic, smoke-test, and memory-release exports.
+
+use crate::{
+    client_pool, client_stream, limits, metrics, native_memory, panic_guard, payload_buffer,
+    transport_memory, CLIENT_RUNTIME, RUNTIME,
+};
+use napi_derive::napi;
+
+/// Returns a greeting string. Use this to verify the native addon loads.
+#[napi]
+pub fn smoke_test() -> String {
+    panic_guard::catch_panic(|| {
+        let _ = &*RUNTIME;
+        Ok("webtransport-native is alive!".to_string())
+    })
+    .unwrap_or_else(|_| "webtransport-native (panic recovered)".to_string())
+}
+
+/// Client pool metrics snapshot (hits, misses, evictions), for observability.
+/// Wrapped in `catch_panic` like every other `#[napi]` export: a panic (e.g. a
+/// poisoned pool mutex) must not unwind across the FFI boundary (UB).
+#[napi]
+pub fn client_pool_metrics_snapshot() -> napi::Result<metrics::ClientPoolMetricsSnapshot> {
+    panic_guard::catch_panic(|| {
+        let s = client_pool::pool_metrics_snapshot();
+        Ok(metrics::ClientPoolMetricsSnapshot {
+            hits: s.hits as u32,
+            misses: s.misses as u32,
+            evict_idle: s.evict_idle as u32,
+            evict_broken: s.evict_broken as u32,
+        })
+    })
+}
+
+/// Returns the server runtime's worker-thread count, read from the live runtime
+/// rather than restated as a literal, so callers observe what was actually
+/// built. Expected to be 2; see the `RUNTIME` constructor.
+#[napi]
+pub fn runtime_worker_count() -> u32 {
+    panic_guard::catch_panic(|| Ok(RUNTIME.metrics().num_workers() as u32)).unwrap_or(0)
+}
+
+/// Read process-wide native stream-handle ownership without retaining a
+/// ServerHandle. The release harness uses this after dropping JS server
+/// closures so finalizer timing cannot make the post-close sample stale.
+#[napi]
+pub fn native_stream_handles_snapshot() -> metrics::NativeStreamHandlesSnapshot {
+    let (bidi, uni_send, uni_recv) = client_stream::live_native_stream_handles();
+    metrics::NativeStreamHandlesSnapshot {
+        bidi_handles_live: bidi as u32,
+        uni_send_handles_live: uni_send as u32,
+        uni_recv_handles_live: uni_recv as u32,
+    }
+}
+
+/// Event batcher tasks still running, server and client alike: each server
+/// holds two, and each connect with a log callback one until its session
+/// ends. Diagnostic only.
+#[napi]
+pub fn native_event_batchers_live() -> u32 {
+    crate::live_event_batchers() as u32
+}
+
+/// Which delivery path payloads actually took this process: `"arraybuffer"`
+/// (default) or `"buffer-copy"` (the `WEBTRANSPORT_PAYLOAD_DELIVERY` escape
+/// hatch). Read-only — it reports the already-resolved decision and neither
+/// rereads nor mutates the environment, so it can never disagree with the
+/// conversion that payloads are getting.
+#[napi]
+pub fn native_payload_delivery_mode() -> &'static str {
+    payload_buffer::payload_delivery_mode().as_str()
+}
+
+/// What flow-control config a `createServer`/`connect` limits JSON resolves
+/// to. Pure function of the argument — it configures nothing and reads no
+/// process state — so a caller can confirm that an explicit `receiveWindow`
+/// (or the governor-derived default) is the value the transport would get.
+#[napi]
+pub fn native_transport_windows(
+    limits_json: String,
+) -> napi::Result<metrics::TransportWindowsSnapshot> {
+    let limits = limits::Limits::from_json(&limits_json).map_err(napi::Error::from_reason)?;
+    let policy = transport_memory::TransportMemoryPolicy::from_limits(&limits);
+    Ok(metrics::TransportWindowsSnapshot {
+        stream_receive_window: policy.stream_receive_window as f64,
+        receive_window: policy.receive_window as f64,
+        send_window: policy.send_window as f64,
+        datagram_channel_capacity: policy.datagram_channel_capacity as f64,
+    })
+}
+
+/// The inclusive payload size at or below which delivery stays engine-owned.
+/// Larger payloads take the accounted external handover. Diagnostic only.
+#[napi]
+pub fn native_payload_engine_owned_max_bytes() -> f64 {
+    payload_buffer::ENGINE_OWNED_MAX_BYTES as f64
+}
+
+/// Internal test seam: materialize a batch of payloads through napi-rs's real
+/// per-element array conversion, so the branch a batch delivery takes is the
+/// branch under test. It copies its input and hands back `PayloadBuffer`s; it
+/// reimplements neither materialization nor accounting, and no production
+/// session path calls it.
+#[napi]
+pub fn materialize_payload_batch_for_tests(
+    payloads: Vec<napi::bindgen_prelude::Buffer>,
+) -> Vec<payload_buffer::PayloadBuffer> {
+    payloads
+        .into_iter()
+        .map(|buffer| payload_buffer::PayloadBuffer::from(buffer.as_ref().to_vec()))
+        .collect()
+}
+
+/// Controls whether panic diagnostics include full panic payloads.
+/// Default is false (redacted/minimal). Enable only for local debugging.
+#[napi]
+pub fn set_panic_log_verbose(enabled: bool) {
+    panic_guard::set_panic_log_verbose(enabled);
+}
+
+/// Leak-forensics: how many futures are currently parked inside each
+/// instrumented await (see client_stream::await_probe). Diagnostic only.
+#[napi]
+pub fn native_await_probe_snapshot() -> std::collections::HashMap<String, i64> {
+    client_stream::await_probe::snapshot()
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value))
+        .collect()
+}
+
+/// Force-return freed native allocator memory to the OS.
+///
+/// mimalloc heaps are per-thread, so the collection runs on the calling
+/// thread and is dispatched onto both long-lived runtime threads (each wait
+/// bounded to 500 ms; an idle runtime cannot hang the caller). Intended for
+/// long-lived servers after load spikes and for the release memory evidence
+/// after drain + GC; it is never required for correctness.
+#[napi]
+pub fn release_native_memory() -> bool {
+    panic_guard::catch_panic(|| {
+        let relief = native_memory::release_drained_residency(true);
+        for rt in [&*RUNTIME, &*CLIENT_RUNTIME] {
+            let (tx, rx) = std::sync::mpsc::sync_channel::<()>(1);
+            rt.spawn(async move {
+                native_memory::release_drained_residency(true);
+                let _ = tx.send(());
+            });
+            let _ = rx.recv_timeout(std::time::Duration::from_millis(500));
+        }
+        Ok(relief.applied)
+    })
+    .unwrap_or(false)
+}

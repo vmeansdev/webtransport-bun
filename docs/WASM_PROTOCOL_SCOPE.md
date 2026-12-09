@@ -36,13 +36,24 @@ These are **1.0 requirements**, not permanent product omissions. Treat
     carrying the application code and reason, instead of a QUIC
     `CONNECTION_CLOSE` that told a browser only that the connection vanished.
     The QUIC connection is left up for sibling sessions
-    (`endpoint_tests.rs::primary_session_close_conveys_code_and_reason_over_capsule`).
+    (`endpoint_tests/session_close.rs::primary_session_close_conveys_code_and_reason_over_capsule`).
     A capsule write is gated on the session being established, so nothing is
     written before the 2xx (§3.2).
   - `WT_DRAIN_SESSION` — received drains resolve `draining` without ending the
-    session (`endpoint_tests.rs::drain_capsule_notifies_the_peer_without_closing_the_session`).
+    session (`endpoint_tests/session_close.rs::drain_capsule_notifies_the_peer_without_closing_the_session`).
   - `WT_BUFFERED_STREAM_REJECTED` for streams that never associate with a
-    session (`endpoint_tests.rs::unassociated_wt_stream_is_rejected_with_buffered_stream_rejected`).
+    session (`endpoint_tests/stream_limits.rs::unassociated_wt_stream_is_rejected_with_buffered_stream_rejected`).
+    A stream refused over a limit (`maxStreamsPerSession*`, `maxStreamsGlobal`,
+    the stream-open rate) is stopped and reset with WT application code 0
+    instead, the code the native server sends, so either client reads
+    `E_STOP_SENDING` / `E_STREAM_RESET` with `streamErrorCode: 0`
+    (`endpoint_tests/session_end_streams.rs::an_over_cap_peer_stream_is_refused_with_application_code_0`).
+  - `WT_SESSION_GONE` is written raw on every stream of an ended session and,
+    inbound, is not a stream error: the stream is retired without a reset or
+    stop event and the session-close sweep reports it as `E_SESSION_CLOSED`,
+    as native reads it. Any other inbound code outside the application range
+    passes through clamped to u32, as on native
+    (`endpoint_tests/session_end_streams.rs`).
 - WebTransport application error codes are mapped onto the reserved QUIC range
   and back per draft §4.4 (`wt_error.rs`), for QUIC **stream** codes only — the
   close capsule carries the raw 32-bit code. Proven against real Chromium in
@@ -56,6 +67,12 @@ These are **1.0 requirements**, not permanent product omissions. Treat
   H3_EXCESSIVE_LOAD (see `endpoint.rs`).
 - CONNECT handshake timeout (`connect_deadline`, 10 s) so an unanswered
   handshake fails `ready` instead of hanging.
+- `maxSessions` refusal as native sends it: a connection admitted while the
+  session cap is full holds only its handshake reservation and is closed with
+  application code 3992 / reason `E_LIMIT_EXCEEDED` when its CONNECT arrives
+  (no response is written). The client side maps a 3992 close and a QUIC
+  `CONNECTION_REFUSED` to `E_LIMIT_EXCEEDED`. Unit tests:
+  `endpoint_tests/session_cap_refusal.rs`.
 - Client certificate pinning via `serverCertificateHashes` (ECDSA P-256,
   ≤ 14-day validity — enforced in `verify.rs`). This is the default and the
   only path with end-to-end proof.
@@ -92,8 +109,9 @@ shaped by what browsers do rather than by one draft:
   initial SETTINGS limits apply from the start.
 - **Stream accounting is approximate where QUIC hides the facts.** A peer
   stream that ends before its session id is read cannot be attributed, so it
-  is counted as opened and released on every session of the connection; the
-  per-connection cap still bounds concurrency.
+  is counted as opened and released on every session of the connection. It
+  never holds a slot of the per-session caps; QUIC's limit on concurrent
+  streams per connection bounds how many such streams can be open.
 - **Not implemented:** a receive-side data window (the data grant is the
   maximum), `WT_*_BLOCKED` capsules from our side, and the draft-17 enabling
   rule. The data counter over-counts when we reset a

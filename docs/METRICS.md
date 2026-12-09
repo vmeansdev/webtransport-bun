@@ -44,39 +44,53 @@ every server into one group. Snapshot fields not listed here are available from
 | nowMs | number | Wall-clock time the snapshot was taken, in milliseconds since the Unix epoch. Use it to turn two snapshots' counter deltas into rates. |
 | sessionsActive | number | Current open sessions |
 | handshakesInFlight | number | Handshakes in progress |
-| streamsActive | number | Active streams (bidi + uni) |
-| sessionTasksActive | number | Internal session tasks |
-| streamTasksActive | number | Internal stream tasks |
-| datagramsIn | number | Datagrams received |
+| streamsActive | number | Active streams (bidi + uni); a refused stream (cap or rate limit) counts on neither engine. A stream this side opened and then dropped without closing differs: native gives its slot back when the stream object is garbage-collected, wasm keeps it until the stream or its session ends, so after a collection native can read lower |
+| sessionTasksActive | number | Native: internal session tasks. WASM has no tasks: an alias of `sessionsActive`, kept because the shared snapshot type and the Prometheus export carry it |
+| streamTasksActive | number | Native: internal stream tasks. WASM has no tasks: an alias of `streamsActive`, as above |
+| datagramsIn | number | Datagrams received. Native counts dropped ones too (`datagramsDropped`); WASM counts only delivered ones |
 | datagramsOut | number | Datagrams sent |
 | datagramsDropped | number | Inbound datagrams dropped at ingest (oversize, datagram rate-limit, or queued-bytes budget). Native identity: this equals the four reason fields below when those fields are present. |
-| datagramsDroppedTooLarge | number? | Native ingest: datagram larger than `maxDatagramSize`. Omitted on WASM. |
+| datagramsDroppedTooLarge | number? | Inbound datagram larger than the server's `maxDatagramSize`, dropped at ingest after the rate check and counted in `datagramsDropped` too. Native and WASM (WASM up to 1.0.0-rc.5 delivered such a datagram and omitted the field). A client delivers an inbound datagram over its own `maxDatagramSize` on both engines and counts nothing. |
 | datagramsDroppedQueueSession | number? | Native ingest: per-session queued-bytes budget. Omitted on WASM. |
 | datagramsSkippedQueueFull | number? | Native ingest: times the session task parked `receive_datagram` because remaining session slack could not fit `maxDatagramSize`. Park events, not datagrams. Not part of the drop-reason identity. Omitted on WASM. |
 | datagramsDroppedQueueGlobal | number? | Native ingest: global queued-bytes budget. Omitted on WASM. |
 | datagramsDroppedRateLimited | number? | Native ingest: per-IP datagram ingress rate limit. Also counted in `rateLimitedCount`. Omitted on WASM. |
 | queuedBytesGlobal | number | Server-wide sum of two separately capped counters: queued receive bytes (datagrams in both directions, up to `maxQueuedBytesGlobal`, plus stream receives, up to half of it) and queued stream-send bytes (up to half of it). It can therefore read at most 1.5 × `maxQueuedBytesGlobal`, and a workload that exhausts only the stream-receive budget reads 50%. See `docs/OPERATIONS.md`, "Alert rules". |
-| backpressureWaitCount | number | Datagram sends that found the session or global byte budget full: incremented on every failed reservation attempt, so one send that waits and retries counts several times, and the attempt that then times out counts here too |
-| backpressureTimeoutCount | number | Times server session send_datagram timed out (E_BACKPRESSURE_TIMEOUT) |
+| backpressureWaitCount | number | Server datagram sends that found the session or global byte budget full: incremented on every failed reservation attempt, so one send that waits and retries counts several times, and the attempt that then times out counts here too |
+| backpressureTimeoutCount | number | Server datagram sends that waited for the full `backpressureTimeoutMs` and rejected with `E_BACKPRESSURE_TIMEOUT`. This and `backpressureWaitCount` count the same events on native and wasm (docs/SPEC.md, `sendDatagram()` semantics); client sends never wait and count in neither |
 | datagramMirrorCalls | number? | Native only: `server.sendDatagramMirror()` calls served. Never counted in `datagramSendsAsync` — the mirror hands JavaScript no promise, so it creates none of the host-loop exposure that counter names. Omitted on WASM. |
 | datagramMirrorTargets | number? | Native only: targets those mirror calls **attempted** (an over-cap tail is reported, never attempted, and is not counted here). Delivery is per-session `datagramsOut`, which the mirror increments exactly as every other send path does, so a mirrored datagram is indistinguishable from a looped one there. Omitted on WASM. |
 | datagramMirrorPacedCalls | number? | Native only: `server.sendDatagramMirrorPaced()` calls served. Its own meter rather than a share of `datagramMirrorCalls`, because the two envelopes report different things — delivery and admission to the egress pacer's schedule — and a counter that summed them would name neither. Omitted on WASM. |
 | datagramMirrorPacedTargets | number? | Native only: targets those paced calls **offered to admission**. `offered − admitted` is the pacer's own `refusedTargets`; delivery stays per-session `datagramsOut`. Omitted on WASM. |
 | mirrorReportsDropped | number? | Native only: deferred mirror reports lost to overflow of the fixed 4,096-entry ring `server.readMirrorReports()` drains — the visible cost of polling too slowly. Process-wide, like the pacer's schedule, so a second server in the process reads the same number. `drained + this` reconciles against the pacer's `deferredFailures`. Omitted on WASM. |
 | datagramSendsAsync | number? | Native only: datagram sends that fell back to the parking Node-API call. Each one hands JavaScript a promise backed by a ThreadsafeFunction, a reference on the host event loop, so this meters exposure to that class. It is not a latency signal. Omitted on WASM. |
-| streamsAbandoned | number? | Native only: streams whose slot was released only when the garbage collector finalised them, because the application never read them to the end, stopped them or destroyed them. Above zero is a stream leak in the application (docs/OPERATIONS.md, "Abandoned streams"). Omitted on WASM. |
+| streamsAbandoned | number? | Native only: streams whose slot was released only when the garbage collector finalised them, because the application never read them to the end, stopped them or destroyed them. Above zero is a stream leak in the application (docs/OPERATIONS.md, "Abandoned streams"). Omitted on WASM, where a dropped stream keeps its slot until its session closes and is never released by garbage collection. |
 | sessionsClosedByIdle | number? | Native only: sessions the QUIC idle timeout ended (peer went away). Omitted on WASM. |
 | sessionsClosedByReap | number? | Native only: sessions this server ended itself while shutting down. Omitted on WASM. |
 | sessionsClosedOther | number? | Native only: every other way a session ended (peer close, transport error). Omitted on WASM. |
-| nativeAsyncOpsPending | number? | Native only: unsettled Node-API async operations this server still owns. Non-zero after `close()` resolves means the addon still holds the host event loop open. Omitted on WASM. |
+| nativeAsyncOpsPending | number? | **Diagnostic** (see below). Native only: unsettled Node-API async operations this server still owns. Non-zero after `close()` resolves means the addon still holds the host event loop open. Omitted on WASM. |
 | sinksActive | number? | **Experimental.** Native only, process-wide: stream sinks (`openReadSink`) currently running in this process, on client and server streams alike. Returns to 0 once every sink has ended; a sink leak gauge. Omitted on WASM. |
 | sinkDroppedRecords | number? | **Experimental.** Native only, process-wide and cumulative: records dropped by sinks in `overflow: "drop-newest"` mode. Each sink also discloses its drops in-band as `drops` records. Omitted on WASM. |
-| nativeSessionRegistryEntries, nativeTrackedTasks, nativeRateLimitEntries, nativeBidiHandlesLive, nativeUniSendHandlesLive, nativeUniRecvHandlesLive | number? | Native only: live sizes of the addon's registries and handle tables. Use them as leak gauges: after load stops they should return to their idle values. Omitted on WASM. |
+| nativeSessionRegistryEntries, nativeTrackedTasks, nativeRateLimitEntries, nativeBidiHandlesLive, nativeUniSendHandlesLive, nativeUniRecvHandlesLive | number? | **Diagnostic** (see below). Native only: live sizes of the addon's registries and handle tables. Use them as leak gauges: after load stops they should return to their idle values. Omitted on WASM. |
 | rateLimitedCount | number | Refusals by any per-IP rate limit: handshakes (token bucket and per-IP/per-prefix burst), stream opens, and incoming datagrams dropped by the datagram ingress bucket (also in `datagramsDroppedRateLimited`) |
-| limitExceededCount | number | Sessions rejected (maxSessions, maxHandshakesInFlight) and handshakes dropped because they ran out of handshakeTimeoutMs |
+| limitExceededCount | number | Admissions refused at a cap: sessions (maxSessions, maxHandshakesInFlight), handshakes dropped because they ran out of handshakeTimeoutMs, and streams refused at `maxStreamsGlobal` or a per-session stream cap. An open with `waitUntilAvailable` counts its refusal once however long it waits, on both engines (wasm counted every retry until 1.0.0) |
 | sniCertSelections | number | Handshakes served by hostname-specific SNI certificates |
 | defaultCertSelections | number | Handshakes served by the default certificate |
 | unknownSniRejectedCount | number | Handshakes rejected because SNI did not match a configured hostname |
+| handshakeLatency | HistogramSnapshot? | Server handshake duration histogram; see "Latency histograms" below. Native only; omitted on WASM |
+| datagramEnqueueLatency | HistogramSnapshot? | Server `sendDatagram()` enqueue duration histogram; see "Latency histograms" below. Native only; omitted on WASM |
+| streamOpenLatency | HistogramSnapshot? | Server stream-open duration histogram; see "Latency histograms" below. Native only; omitted on WASM |
+
+### Diagnostic fields
+
+`nativeSessionRegistryEntries`, `nativeTrackedTasks`, `nativeRateLimitEntries`,
+`nativeBidiHandlesLive`, `nativeUniSendHandlesLive`, `nativeUniRecvHandlesLive`
+and `nativeAsyncOpsPending` report the addon's own bookkeeping. They are on the
+public snapshot so leak checks can read them, but they describe the
+implementation, not the protocol: the name and presence of each may change in
+a minor release, unlike the other fields of this table (`docs/SPEC.md`,
+"Semver rules"). Read them for diagnosis; do not build alerts or dashboards
+that fail when one disappears.
 
 ## Session metrics
 
@@ -85,15 +99,19 @@ every server into one group. Snapshot fields not listed here are available from
 
 | Field | Type | Description |
 |-------|------|-------------|
-| datagramsIn | number | Datagrams this session received |
+| datagramsIn | number | Datagrams this session received (native: including dropped ones; WASM: delivered ones only) |
 | datagramsOut | number | Datagrams this session sent |
 | streamsActive | number | Open streams (bidi + uni) on this session |
 | queuedBytes | number | Server session: this session's queued receive bytes plus queued stream-send bytes, the per-session counterpart of `queuedBytesGlobal` (so it can exceed `maxQueuedBytesPerSession` the same way). Client session: the queued bytes charged to its datagram budget. |
-| streamsAbandoned | number? | Native only: this session's streams whose slot was released only by garbage collection, on server and client sessions alike. A server session's count is also part of the server's `streamsAbandoned`. Omitted on WASM. |
+| streamsAbandoned | number? | Native only: this session's streams whose slot was released only by garbage collection, on server and client sessions alike. A server session's count is also part of the server's `streamsAbandoned`. Omitted on WASM, where a dropped stream keeps its slot until the session closes. |
+| streamsIdle | number? | Active streams the application holds on this session and has not used (read, written, closed, aborted, cancelled, reset, stopped, handed to a sink) for `limits.streamIdleWarningMs`, computed at snapshot time; peer activity does not count. A stream with a read outstanding (a pending `read()`, `pipeTo`, a flowing Node stream, a group-fed read) or a read sink attached is never idle. 0 after the session closes and when the threshold is 0. Both engines, every session type (docs/SPEC.md, "Idle streams"). |
 
 The session counters are cumulative for the session's lifetime and reset with
 it; they are not labelled per session in `metricsToPrometheus()` (that would
-be unbounded cardinality).
+be unbounded cardinality). After the session closes, its object keeps
+reporting the last counters on both engines: `datagramsIn`, `datagramsOut`
+and `streamsAbandoned` keep their final values, while `streamsActive` and
+`queuedBytes` read 0 once the session's streams and queues are released.
 
 ## Internal counters (not public)
 
@@ -150,8 +168,8 @@ Use `histogram_quantile(0.99, rate(webtransport_handshake_latency_seconds_bucket
 
 ## Drop reasons (datagramsDropped)
 
-Native snapshots expose four optional ingest-reason fields. When they are
-present:
+Native snapshots expose four optional ingest-reason fields; WASM exposes
+`datagramsDroppedTooLarge` alone. When all four are present (native):
 
 `datagramsDropped == datagramsDroppedTooLarge + datagramsDroppedQueueSession + datagramsDroppedQueueGlobal + datagramsDroppedRateLimited`
 
@@ -160,7 +178,7 @@ present:
 - **datagramsDroppedQueueGlobal**: global queued-bytes budget
 - **datagramsDroppedRateLimited**: per-IP datagram ingress rate limit (also counted in `rateLimitedCount`)
 
-WASM omits the reason fields. Do not treat omitted-or-undefined reasons as
+WASM omits the other three reason fields. Do not treat omitted-or-undefined reasons as
 zero, and do not use mixed `rateLimitedCount` (handshakes + streams + datagrams)
 to attribute datagram drops. Prometheus `datagrams_dropped` remains the sum.
 

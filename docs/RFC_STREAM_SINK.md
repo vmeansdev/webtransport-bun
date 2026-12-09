@@ -400,7 +400,7 @@ production. **Shape parity, not latency parity.**
   strings). Verified: 324 native tests, TS suite 657/0, tsc, and an end-to-end Bun smoke
   (Worker consumer, byte-exact stream, in-band error codes) archived at
   `.scratch/sink-phase3-smoke-2026-08-26/`.
-- **Phase 4 — TS:** `packages/webtransport/src/sink.ts`, `sink-reader.ts` (+ shared layout
+- **Phase 4 — TS:** `packages/webtransport/src/sink/sink.ts`, `sink-reader.ts` (+ shared layout
   module), streams.ts, portable-native.ts, index.ts.
 - **Phase 5 — wasm producer:** wasm-webtransport.ts + `RingWriter`, parity tests.
 - **Phase 6 — verification:** port g11 harness pieces, `tools/load/bench-sink.ts`, soak wiring,

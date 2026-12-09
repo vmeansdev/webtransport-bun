@@ -33,7 +33,7 @@ import {
 	SINK_MAGIC,
 	SINK_RECORD_HEADER_BYTES,
 	type StreamSinkDescriptor,
-} from "./sink-layout.js";
+} from "./sink/sink-layout.js";
 
 /** @experimental Native stream sink (RFC_STREAM_SINK); may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 export type SinkRecordType =
@@ -100,6 +100,9 @@ export class SinkReader {
 		sab: SharedArrayBuffer,
 		opts?: SinkReaderOptions,
 	) {
+		if (opts?.copy !== undefined && typeof opts.copy !== "boolean") {
+			throw new Error("E_SINK_BAD_OPTIONS: copy must be a boolean");
+		}
 		this.#i32 = new Int32Array(sab);
 		this.#dv = new DataView(sab);
 		this.#u8 = new Uint8Array(sab);

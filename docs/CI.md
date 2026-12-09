@@ -33,7 +33,7 @@ six-way matrix.
 
 0. Repository hygiene: `scripts/check-tracked-hygiene.sh` fails if any tracked path is under `.release-evidence/`, `.bench-evidence/`, `.scratch/` or `docs/superpowers/`, or is a `*.jsonl` outside a test-fixture directory (the same check runs in `.githooks/pre-commit`)
 1. Rust quality gates: `cargo fmt --check`, `cargo audit`, `cargo clippy -- -D clippy::all`, `cargo test --workspace`; then the same three for the WASM crate, which is not a workspace member and so is skipped by the workspace steps: `cargo fmt --manifest-path crates/wasm/Cargo.toml --check`, `cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all`, `cargo test --manifest-path crates/wasm/Cargo.toml` (steps "cargo fmt --check (wasm crate)", "cargo clippy (wasm crate)", "cargo test (wasm crate)")
-2. Install deps, then the bounded-wait policy check (`bun scripts/check-bounded-waits.ts`, AGENTS.md rule 8). The step is blocking: an unbounded awaited read in a test fails the job. Then build the native addon
+2. Install deps, then the bounded-wait policy check (`bun scripts/check-bounded-waits.ts`, AGENTS.md rule 8). The step is blocking: an unbounded awaited read in a test fails the job. Then the public API gate (`bun scripts/check-api-surface.ts`, step "Public API declarations match docs/api-surface"): it emits the package's `.d.ts` in memory from `packages/webtransport/tsconfig.build.json` (no prior build), keeps the files reachable from each `exports` entry point, drops comments except `@experimental`/`@deprecated`/`@internal` tags, normalizes whitespace and line endings, and compares the result with `docs/api-surface/<entry>.d.ts.txt` (`root`, `wasm`, `portable`, `sink-reader`). A renamed option, an optional field turned required, a changed signature or a moved stability tag fails it with a unified diff. It runs on all three OSes, so the reports are checked to be byte-identical on each. Then build the native addon
 3. Typecheck (`bun run typecheck`)
 4. Unit tests (`bun test packages/`)
 5. Interop — Playwright Chromium (`cd tools/interop && bun run playwright test`)
@@ -77,10 +77,11 @@ Test log hygiene:
    suite (`playwright.wasm.config.ts`) with `INTEROP_EVIDENCE=1`
    (`release-evidence-wasm-interop`).
 
-The `wasm-*.test.ts` files are excluded from the OS matrix above; `test:wasm`
-runs every `packages/webtransport/test/wasm-*.test.ts` (a count guard fails the
-script if fewer than 22 exist) plus `webtransport-like.test.ts`, so a new WASM
-test file is picked up without editing the script
+The `packages/webtransport/test/wasm/` tree (every `wasm-*.test.ts` plus
+`webtransport-like.test.ts`) is excluded from the OS matrix above; `test:wasm`
+runs every test file under it (a count guard fails the script if fewer than 22
+`wasm-*.test.ts` exist), so a new WASM test file is picked up without editing
+the script
 (see docs/COMPATIBILITY.md, "CI scope").
 
 **parity** job — `ubuntu-24.04`
@@ -143,7 +144,7 @@ docs/RELEASE_CHECKLIST.md: it does not replace the 24h/72h release soak.
 
 Limit: the release run's gates now test that run's own prebuilds, so the binary that passes parity and interop is the one in the tarball. Soak evidence stays bound to the commit, not to the binary, and promoting release-candidate binaries into the GA tarball is deferred. fuzz and coverage still build their own targets (cargo-fuzz and instrumented builds respectively), and the advisory load jobs build their own addon.
 
-The blocking **fuzz** job runs `bun run fuzz:release-smoke`, which now covers cargo-fuzz targets, stable Rust parser/property tests, and the Bun-side `WASM event decoder property harness` from `packages/webtransport/test/wasm-limits.test.ts`. Its canonical artifact path is `.release-evidence/fuzz/release-smoke.json`.
+The blocking **fuzz** job runs `bun run fuzz:release-smoke`, which now covers cargo-fuzz targets, stable Rust parser/property tests, and the Bun-side `WASM event decoder property harness` from `packages/webtransport/test/wasm/limits/wasm-limits.test.ts`. Its canonical artifact path is `.release-evidence/fuzz/release-smoke.json`.
 
 ### release-evidence-verify.yml (daily, record changes on main, workflow_dispatch)
 
@@ -250,7 +251,7 @@ The JSON's pull_request rule carries `required_reviewers: []` and `require_extra
 
 - Every third-party action is pinned to a full 40-character commit SHA with a human-readable release comment.
 - Exact Bun, Rust, Node, Deno, Python, npm, wasm-bindgen, cargo-audit, cargo-llvm-cov, Playwright, and IWA packaging versions are allowlisted in `.github/release-toolchain.json`.
-- `rust-toolchain.toml` pins local `cargo` to the same Rust version (with rustfmt and clippy); `internal-actions-policy.test.ts` fails when it drifts from `.github/release-toolchain.json`. CI jobs install that version with `dtolnay/rust-toolchain`, so the file selects the toolchain they already set as default and only adds rustfmt/clippy where a job did not request them.
+- `rust-toolchain.toml` pins local `cargo` to the same Rust version (with rustfmt and clippy); `internal-actions-policy-release.test.ts` fails when it drifts from `.github/release-toolchain.json`. CI jobs install that version with `dtolnay/rust-toolchain`, so the file selects the toolchain they already set as default and only adds rustfmt/clippy where a job did not request them.
 - `bun scripts/check-actions-pinned.ts` rejects mutable action refs, floating or unapproved tool versions, workflow-wide write access, unjustified write scopes, token-based npm publishing, publish jobs without OIDC/provenance, and any publish workflow that does not consume an exact release workflow-run artifact.
 - Release-critical jobs declare explicit permissions, timeouts, concurrency behavior, artifact retention, and checksum validation.
 

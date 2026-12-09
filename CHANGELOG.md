@@ -14,7 +14,257 @@ tag) and the newest tag is `v1.0.0-rc.5`. Surfaces under **Experimental** ship i
 what was on the release-candidate branch and is deliberately not public in
 1.0.
 
-### Changed (breaking from 1.0.0-rc.1)
+The last published release is 0.3.0. If you are upgrading from it, read
+**Changed (breaking from 0.3.0)** below and work through
+[`docs/MIGRATION_0.3_TO_1.0.md`](docs/MIGRATION_0.3_TO_1.0.md). The
+`/wasm`, `/portable` and `/sink-reader` entry points are new in 1.0, so only
+the root entry point can break for 0.3.x code.
+
+### Changed (breaking from 0.3.0)
+
+Checked against the `v0.3.0` tag: its emitted declarations were diffed against
+this release's, and its source against today's behavior. Each entry says what
+changed, why, and how to migrate.
+
+- **Bun 1.3.14 or newer.** `engines.bun` was `>=1.3.9`; it is `>=1.3.14`,
+  because Bun up to 1.3.13 leaks every `WritableStream` the stream facades
+  create. Upgrade Bun. Node `>=18`, `os` and `cpu` are unchanged.
+- **`connect()` certificate pins take raw digest bytes.**
+  `ClientOptions.serverCertificateHashes` entries were
+  `{ algorithm: "sha-256", valueBase64: string }`; they are now
+  `{ algorithm: "sha-256", value: BufferSource }`, the shape
+  `new WebTransport()` and the W3C spec already used, so one pin list works for
+  both. The old shape throws `E_INVALID_ARGUMENT: serverCertificateHashes entry
+  value must be BufferSource`. Migrate with
+  `value: Buffer.from(valueBase64, "base64")`.
+- **`ErrorCode` has more members.** `E_INVALID_ARGUMENT`,
+  `E_UNSUPPORTED_ARGUMENT` and `E_SERVER_CLOSING` were added, and the union
+  also includes the experimental `ExperimentalSinkErrorCode` set
+  (`E_SINK_*`). A `switch` over `ErrorCode` that TypeScript checked as
+  exhaustive no longer is; give it a `default` branch. More codes may be added
+  in minor releases (`docs/SPEC.md`, "Semver rules").
+- **Exported interfaces have new required members.** `ServerSession` and
+  `ClientSession` gained `has0Rtt`, `accepted0Rtt`, `handshakeConfirmed`,
+  `draining`, `drain()` and `sendDatagramBatch()` (and `ServerSession` gained
+  `goAway()`); `sendDatagram` now takes any `BufferSource`.
+  `WebTransportServer` gained `congestionControl`, `sendDatagramMirror()`,
+  `sendDatagramMirrorPaced()` and `readMirrorReports()`. Calling code is
+  unaffected; hand-written mocks or wrappers that implement these interfaces
+  must add the members (or be typed `Partial<…>`).
+- **Internal members left the declarations.** `__TESTING__`, the
+  underscore-prefixed `WebTransport` methods (`_getSession()`, `_getState()`,
+  `_resolveSendPolicy()` and the rest) and `WebTransportSendGroup`'s
+  `_getTransport()` / `_getId()` are no longer declared: they were never
+  supported API. `LogEvent.data` is gone too; no log event ever carried it, so
+  a read of it always got `undefined`. Delete those uses.
+- **`new WebTransport()` has two overloads.** `constructor(urlOrSession:
+  string | ClientSession, options)` is now `(url: string, options?:
+  WebTransportClientOptions)` and `(session: ClientSession, options?:
+  WebTransportWrapOptions)`, so an argument typed `string | ClientSession` no
+  longer type-checks; narrow it first. Wrapping a session with a connect-time
+  option (`congestionControl`, `allowPooling`, `requireUnreliable`,
+  `serverCertificateHashes`, `tls`, `limits`) throws `E_INVALID_ARGUMENT`:
+  0.3.0 accepted and ignored them and echoed `congestionControl`. Pass them to
+  `connect()`.
+- **`DEFAULT_LIMITS` and `DEFAULT_RATE_LIMITS` are frozen** and typed
+  `Readonly<…>`. In 0.3.0 a write such as `DEFAULT_LIMITS.maxSessions = 10`
+  changed the defaults of every later `createServer`/`connect`. Writes now
+  throw in strict mode; build your own object with
+  `{ ...DEFAULT_LIMITS, maxSessions: 10 }`. The default values are unchanged.
+- **`server.updateTls()` is a patch.** In 0.3.0 it replaced the whole TLS
+  configuration: an omitted `sni` cleared the SNI map and an omitted
+  `unknownSniPolicy` reset it to `"reject"`. It now takes a
+  `ServerTlsUpdate` whose every field is optional and keeps what is omitted
+  (`sni`, `sniUpsert`, `sniRemove`, `unknownSniPolicy`, `certPem` with
+  `keyPem`). To clear the map pass `sni: []`; to reset the policy pass
+  `unknownSniPolicy: "reject"`.
+- **Options are validated instead of ignored, coerced or defaulted.** Every
+  options object throws `E_INVALID_ARGUMENT` for an unknown key, naming it
+  (0.3.0 ignored a misspelled key such as `limits.maxSesions`, so the default
+  stayed in force); for a boolean option that is not `true`/`false` (0.3.0 read
+  `allowPooling: 1` as false); and for a `limits` or `rateLimits` value that is
+  `null`, non-finite, negative, fractional, below its floor or above its
+  ceiling (0.3.0 silently kept the default for a negative, fractional, `NaN` or
+  `null` value and applied `0` and short timeouts as given). The floors are
+  `maxSessions`, `maxHandshakesInFlight` and `maxDatagramSize` >= 1,
+  `backpressureTimeoutMs` and `handshakeTimeoutMs` >= 100 and `idleTimeoutMs`
+  >= 1000; the ceilings are 65,536 for the per-session stream caps and
+  2,147,483,647 ms for timeouts (`docs/SPEC.md`, "Accepted limit ranges").
+  `connect()` refuses an unknown `congestionControl` with `E_INVALID_ARGUMENT`
+  where 0.3.0 failed in the addon with `E_INTERNAL`. `new WebTransport()`
+  still ignores unknown keys, as W3C dictionaries do. Fix the values the error
+  names.
+- **Server `host` must be an IP address.** 0.3.0 bound `0.0.0.0` (every IPv4
+  interface) for any `host` it could not parse, `"localhost"` included, while
+  `address.host` echoed the string. A hostname or malformed literal now throws
+  `E_INVALID_ARGUMENT`. Pass `"127.0.0.1"`, `"::1"` or `"0.0.0.0"`.
+- **TLS refusals have specific codes.** Server `tls.caPem` is
+  `E_UNSUPPORTED_ARGUMENT` (was `E_TLS`); server `tls.serverName`, which 0.3.0
+  accepted and never read, is `E_UNSUPPORTED_ARGUMENT`; a `certPem` without a
+  `keyPem` (or the reverse) is `E_INVALID_ARGUMENT` (0.3.0 silently served a
+  generated development certificate); an invalid or duplicate SNI
+  `serverName`, or one no handshake could match (an over-long or empty label,
+  an all-digit last label), is `E_INVALID_ARGUMENT` (was `E_INTERNAL` or
+  accepted); bad certificate material in `updateCert`/`updateTls`/the SNI
+  methods is `E_TLS` (was `E_INTERNAL`); a TLS method argument of the wrong
+  type (`updateTls(undefined)`, `removeSniCert(5)`, a non-array
+  `replaceSniCerts` argument, a non-string PEM) is `E_INVALID_ARGUMENT` (was
+  `E_INTERNAL`); an unparsable client URL or SNI
+  override is `E_INVALID_ARGUMENT` (was `E_TLS`). On the client, pins together
+  with `tls.caPem` or with `tls.insecureSkipVerify` are `E_INVALID_ARGUMENT`
+  (0.3.0 accepted both, and with `insecureSkipVerify` it dropped the pin), and
+  `allowPooling` with pins is `E_UNSUPPORTED_ARGUMENT` (was `E_INTERNAL`).
+  A ClientHello name that does not normalize now follows `unknownSniPolicy`
+  instead of aborting the handshake. Match on the new codes.
+- **Server shutdown close code.** Sessions ended by `server.close()` close with
+  code `3993` and reason `E_SERVER_CLOSING`, on the wire and in the local
+  `closed`. 0.3.0 sent code `0` with `"server closing"` and reported
+  `"server closed"` locally. Match on the new pair.
+- **`close()` validates its argument.** `code` must be an integer in
+  `0..2^32-1` and `reason` at most 1024 UTF-8 bytes, or `close()` throws
+  `E_INVALID_ARGUMENT` and the session stays open; 0.3.0 wrapped the code
+  modulo `2^32` and sent any reason. Likewise an explicit stream error code
+  (`WT_RESET`, `WT_STOP_SENDING`, a numeric `abort()`/`cancel()` reason) that
+  is not such an integer throws `E_INVALID_ARGUMENT` instead of being wrapped,
+  and a fractional `abort()`/`cancel()` reason no longer means 0. Pass
+  `code >>> 0` to keep the old wrapping. A session's `close(info)` also
+  refuses any key other than `code` and `reason`, so `close({ closeCode: 7 })`
+  (the `WebTransport` facade's spelling), which 0.3.0 read as code 0, throws;
+  pass `{ code: 7 }`.
+- **Incoming datagrams are plain `Uint8Array`s, read in batches.** 0.3.0
+  yielded Node `Buffer`s from `incomingDatagrams()`, one Node-API call per
+  datagram. They are now `Uint8Array`s over an engine-owned `ArrayBuffer`
+  (the declared type was always `Uint8Array`), read up to 64 per crossing.
+  Wrap with `Buffer.from(d.buffer, d.byteOffset, d.byteLength)` where you
+  used `Buffer` methods; `WEBTRANSPORT_PAYLOAD_DELIVERY=buffer-copy` restores
+  `Buffer`s and `WEBTRANSPORT_DATAGRAM_BATCH=0` the single reads.
+- **Native server resource profile.** The server runs 2 Tokio worker threads
+  (0.3.0: 1), one extra datagram pump task per connection and a 256 KiB
+  inbound datagram buffer per connection, and reads server streams through a
+  cross-stream read group (chunk sizes and timing can differ; bytes and order
+  per stream do not; `WEBTRANSPORT_STREAM_READ_GROUP=0` restores direct
+  reads). See `docs/OPERATIONS.md`, "Transport defaults that changed for 1.0".
+- **The client applies `idleTimeoutMs`, keep-alive and the stream caps.** The
+  0.3.0 client read none of them. It now closes a session idle for
+  `limits.idleTimeoutMs` (default 60000), so `closed` settles on a dead path, pings
+  every `keepAliveIntervalMs` (default a third of the idle timeout), and
+  enforces `maxStreamsPerSessionBidi`/`Uni` (default 200): a local open over
+  the cap rejects with `E_LIMIT_EXCEEDED` (`waitUntilAvailable: true` waits)
+  and a peer stream over it is refused. Raise the caps if you opened more.
+- **Admission refusals reject `connect()` with `E_LIMIT_EXCEEDED`.** A dial
+  refused at the server's `maxHandshakesInFlight` rejected with a codeless
+  `E_INTERNAL` in 0.3.0. Treat `E_LIMIT_EXCEEDED` as retryable.
+- **Stream errors are `WebTransportError`s with a stable code.** Client and
+  server Node streams failed with plain `Error`s whose message began with the
+  code; they now carry `.code`. A write on a failed stream rejects with the
+  error that ended it (`E_SESSION_CLOSED`, `E_STREAM_RESET` with the peer's
+  `streamErrorCode`) instead of `E_INTERNAL` ("Cannot call write after a
+  stream was destroyed"). Messages are unchanged, so code reading
+  `err.message` keeps working; prefer `err.code`.
+- **Stream lifecycle.** A failed write (`E_STOP_SENDING`, or the new
+  `E_BACKPRESSURE_TIMEOUT` once a write waits longer than
+  `backpressureTimeoutMs`; 0.3.0 had no write deadline) destroys the Node
+  stream and resets its send half, where 0.3.0 left it open with later write
+  callbacks never running. `reset()` takes effect at once instead of queueing
+  behind pending data. When a session ends, bytes a server stream received but
+  the application had not read are discarded and the read fails with
+  `E_SESSION_CLOSED`, as W3C session cleanup does. On the `WebTransport` facade
+  and server streams in W3C form the two halves of a bidirectional stream are
+  independent: a peer reset fails only the readable, a peer stop-sending only
+  the writable, and `abort()` sends RESET_STREAM alone. A Node `Duplex` still
+  ends both halves on `WT_RESET`. Check each half's own result.
+- **Idle timeout ends incoming-stream iteration with a code.** The Node
+  `incomingBidirectionalStreams()` / `incomingUnidirectionalStreams()`
+  iterators end cleanly on an idle timeout (0.3.0 threw a nested
+  `E_INTERNAL`; read the cause from `closed`), and the `WebTransport` facade's
+  incoming-stream readables error with `E_SESSION_IDLE_TIMEOUT` (was
+  `E_INTERNAL`).
+- **Writables and `sendDatagram` take a `BufferSource` by its bytes.** 0.3.0
+  passed chunks through `Buffer.from`, which converted a `Float32Array` or
+  other typed array element by element and accepted a string as UTF-8. The
+  underlying bytes are now sent, and a chunk that is not a `BufferSource`
+  rejects with `TypeError`. Encode strings yourself
+  (`new TextEncoder().encode(s)`).
+- **The `WebTransport` facade follows the W3C spec more closely.** A higher
+  `sendOrder` is sent first (0.3.0: lower first). The constructor throws
+  synchronously for a URL with a fragment, a non-`https` scheme or one that
+  does not parse (0.3.0 rejected `ready` with `E_TLS`). `closed` rejects with
+  the connect error when the connection fails (0.3.0 resolved it with code 0;
+  its documentation said it never rejects). `close()` while connecting
+  rejects `ready` and `closed` with `E_SESSION_CLOSED` (0.3.0 resolved `ready`
+  and left the connection open). Add a `catch` to `closed`.
+- **Native rate limits.** IPv6 peers share one budget per /64 (0.3.0: per
+  address), each per-IP table holds at most 65,536 entries with further peers
+  sharing one overflow bucket, and `handshakesBurst: 0` admits nothing (0.3.0
+  fell back to a cap of 40). Raise the rates if many clients share a /64.
+- **Client pooling keys on every endpoint-shaping option.** With
+  `allowPooling`, connects that differ in idle timeout, keep-alive, QUIC
+  windows, stream caps or QPACK capacity no longer share an endpoint (0.3.0
+  keyed only on address, TLS and congestion settings), so the later caller's
+  settings are no longer silently replaced.
+- **`WebTransportSendGroup` has no public constructor.** W3C gives it none;
+  `new WebTransportSendGroup(transport, id)` (and `new
+  WasmWebTransportSendGroup()` on `/wasm`) now throws `TypeError: Illegal
+  constructor` and is declared `private`. Get a group from
+  `transport.createSendGroup()`.
+- **`ServerOptions.tls` is a `ServerTlsOptions`.** The new type has no `caPem`
+  or `serverName`, which the server refuses at runtime with
+  `E_UNSUPPORTED_ARGUMENT`, so an object literal that sets them no longer
+  compiles. `TlsOptions` stays exported (it is `ServerTlsOptions` plus those
+  two fields, marked `@deprecated`), so code that names it still compiles.
+  Drop the two fields, or type the object as `ServerTlsOptions`.
+
+#### Changes between the 1.0.0 release candidates
+
+This subsection is for users of the `1.0.0-rc` canary and nightly builds;
+0.3.x users can skip it, because everything in it that reaches 0.3.x code is
+listed above. Entries say which candidate they compare with: the first group
+is relative to `v1.0.0-rc.5`, the second to the first release candidate
+(rc.1, which has no tag in this repository).
+
+- **`WebTransportSendGroup` has no public constructor.** W3C gives it none;
+  `new WebTransportSendGroup(transport, id)` (and `new
+  WasmWebTransportSendGroup()` on `/wasm`) now throws `TypeError: Illegal
+  constructor` and is declared `private`. Get a group from
+  `transport.createSendGroup()`.
+- **`ServerOptions.tls` is a `ServerTlsOptions`.** The new type has no `caPem`
+  or `serverName`, which the server refuses at runtime with
+  `E_UNSUPPORTED_ARGUMENT`, so an object literal that sets them no longer
+  compiles. `TlsOptions` stays exported (it is `ServerTlsOptions` plus those
+  two fields, marked `@deprecated`), so code that names it still compiles.
+  Drop the two fields, or type the object as `ServerTlsOptions`.
+- **`DEFAULT_WASM_LIMITS` and `DEFAULT_WASM_RATE_LIMITS` are frozen and
+  number-typed.** Up to 1.0.0-rc.5 they were mutable `as const` objects that
+  every wasm endpoint read its missing limits from, so a write such as
+  `DEFAULT_WASM_LIMITS.maxSessions = 7` changed the default of every later
+  wasm server and client, and each field was declared as its literal value
+  (`2000`), which made any change of a default a type change. They are now
+  `Object.freeze`d, as the root `DEFAULT_LIMITS` is, and typed
+  `Readonly<Required<WasmLimitsOptions>>` and
+  `Readonly<WasmNormalizedRateLimits>`. Writes throw in strict mode; build your
+  own object with `{ ...DEFAULT_WASM_LIMITS, maxSessions: 7 }`. Code that
+  relied on a field's literal type should use `number`.
+- **A W3C facade wrapping an existing session refuses connect-time options.**
+  Up to 1.0.0-rc.5 `new WebTransport(session, options)` and
+  `new WasmWebTransport(session, options)` accepted `congestionControl`,
+  `allowPooling`, `requireUnreliable`, `serverCertificateHashes`, `tls` and
+  `limits`, applied none of them, and echoed `congestionControl` from the
+  getter (`"throughput"` on a session connected with the default). They now
+  throw `E_INVALID_ARGUMENT: <option> cannot apply to an existing session; pass
+  it when connecting` on both engines, and the getter reports the congestion
+  control the session was connected with. Only `strictW3CErrors` and
+  `datagramsReadableType` apply to a wrapper, and the wrap overloads are typed
+  that way (`WebTransportWrapOptions`, `WasmWebTransportOptions`); unknown keys
+  are still ignored. `/portable` `wasmOptions` takes only those two as well, so
+  the others there are refused as unknown keys. Pass connect-time options to
+  `connect()` / `connectWasm` instead. `connectWasm` (and so
+  `connectWasmUnified` and `createUnifiedClient`) now checks them before it
+  dials with the native URL constructor's validator, messages and browser names
+  (an invalid `congestionControl` used to reach the endpoint unchecked), and
+  takes the W3C `serverCertificateHashes` array as well as `certHashBase64`:
+  it pins exactly those digests, is refused beside `certHashBase64`, `caPem`
+  or `allowPooling` (`NotSupportedError`, as in W3C), and checks each entry
+  as native does (`sha-256`, 32 bytes).
 
 - **The `/wasm` server treats SNI names exactly as the native server does.**
   Up to 1.0.0-rc.5 it compared names ASCII-case-insensitively, kept the last of
@@ -38,13 +288,273 @@ what was on the release-candidate branch and is deliberately not public in
   behavior, drop those entries. A ClientHello name that does not normalize used
   to abort the handshake even under `unknownSniPolicy: "default"`; it is now an
   unknown name on both engines and follows the policy.
+- **Unknown option keys are refused.** Up to 1.0.0-rc.5 a misspelled or
+  unknown key (`limits: { maxSesions: 10 }`) was silently ignored, so the
+  default stayed in force. Now every options object of the root, `/wasm` and
+  `/portable` entry points throws `E_INVALID_ARGUMENT: unknown option
+  "<path>"` naming the key, nested objects included (`tls`, `tls.sni[]`,
+  `limits`, `rateLimits`, `egressPacer`, `quicLb`, `reusePortSteering`,
+  `wasmOptions`, and the TLS update methods' arguments); stream-sink options
+  throw `E_SINK_BAD_OPTIONS` the same way. The session stream opens
+  (`ClientSession`/`ServerSession`, and on `/wasm` and `/portable` the server
+  session's) take only `waitUntilAvailable`, so a `sendOrder` or `sendGroup`
+  there, which 0.3.0 ignored because only the facades order sends, is
+  `E_INVALID_ARGUMENT: unknown option "sendOrder"`; the raw `WasmSession`
+  opens take no options at all. The native-only
+  `rateLimits.handshakesBurstPerPrefix` passed to `/wasm` is refused too (the
+  other native `rateLimits` names are aliases there, see Added).
+  `new WebTransport()` and
+  `new WasmWebTransport()` still ignore unknown keys, as W3C dictionaries do.
+  To restore the old behavior, remove or correct the keys the error names.
+- **Boolean options must be booleans.** Up to 1.0.0-rc.5 a non-boolean flag
+  was coerced: on `/wasm` `enable0Rtt: "no"` turned 0-RTT on, while native
+  `createServer` read `enable0Rtt: 1`, `allowEarlySession: 1` or `debug: 1` as
+  off. Now every boolean option of the root, `/wasm` and `/portable` entry
+  points throws `E_INVALID_ARGUMENT: <path> must be a boolean` for any value
+  but `true`, `false` or omitted (`docs/SPEC.md`, "Boolean options");
+  `SinkReader`'s `copy` throws `E_SINK_BAD_OPTIONS`. The W3C constructors are
+  unchanged. To restore the old behavior, pass `true`/`false`.
+- **The `/wasm` QPACK settings are refused past their caps, not clamped.**
+  `qpackMaxTableCapacity` above 65536 and `qpackBlockedStreams` above 128 were
+  silently lowered to the cap; they now throw `E_INVALID_ARGUMENT:
+  <name> must be an integer between 0 and <cap>, got <value>`, the message
+  native already used for the capacity. To restore the old behavior, pass the
+  cap itself.
+- **Out-of-range stream error codes are refused, not wrapped.** A reset or
+  stop-sending code given explicitly (to `WT_RESET`/`WT_STOP_SENDING`, a wasm
+  stream's `reset()`/`stop()`, or as a numeric `abort()`/`cancel()` reason or
+  its `streamErrorCode`/`code`) that is not an integer in `0..2^32-1` was
+  converted to a u32 on the way to either engine and sent modulo `2^32`; it now
+  throws `E_INVALID_ARGUMENT` on both backends, as a session `close()` code
+  does. A fractional `abort()`/`cancel()` reason used to mean 0 and now throws
+  too. The direct calls change
+  nothing when they throw; `abort()`/`cancel()` still tear the half down with
+  code 0 and reject. Reasons with no numeric code still mean 0. To restore the
+  old behavior, pass `code >>> 0`.
+- **Server `tls.serverName` is refused.** The root `createServer` accepted it
+  and documented it as "used in logs/metrics", but no server ever read it. It
+  now throws `E_UNSUPPORTED_ARGUMENT`, as server `tls.caPem` does, and so does
+  `serverName` in the argument of `updateTls()`. The client's
+  `tls.serverName` (its SNI override) and `tls.sni[].serverName` are
+  unchanged; `/portable` and the `/wasm` server never declared it and refuse it
+  as an unknown key. To restore the old behavior, drop the field.
+- **`LogEvent.data` is removed.** The type declared an optional `data` record
+  that no log event ever carried. Code that read `event.data` always got
+  `undefined`; delete the read.
+- **WASM `close()` validates its argument as native does.** Up to
+  1.0.0-rc.5 `WasmSession.close`, `WasmServerSession.close`, the `/portable`
+  wasm session and `WasmWebTransport.close` accepted any value (`"7"`, `-1`,
+  `1.5`, `NaN`, `2^32 + 5`, a 3000-character reason) and closed the session,
+  reporting the raw value on the local `closed` while the peer saw a coerced
+  one. They now throw `E_INVALID_ARGUMENT` with native's message before any
+  state changes and leave the session open; both engines share one validator.
+  To restore the old behavior, pass an integer code in `0..2^32-1` and a
+  reason of at most 1024 UTF-8 bytes.
+- **`/portable` on native binds `127.0.0.1` when `host` is omitted.** Up to
+  1.0.0-rc.5 the native backend of `/portable` `createServer` fell through to
+  the root default `0.0.0.0` and listened on every interface, while the wasm
+  backend bound `127.0.0.1`. Both now bind loopback; the root native
+  `createServer` still defaults to `0.0.0.0`. To restore the old behavior,
+  pass `host: "0.0.0.0"`.
+- **A wasm server `sendDatagram` waits for the byte budget, then times out.**
+  Up to 1.0.0-rc.5 a wasm send ignored the queued-byte budgets: it never
+  waited and `backpressureWaitCount` / `backpressureTimeoutCount` stayed 0.
+  Like native, a server send (`WasmSession`, `WasmServerSession`, the
+  `/portable` wasm session) whose payload the session's or server's budget
+  (`maxQueuedBytesPerSession`, `maxQueuedBytesGlobal`) cannot fit now waits up
+  to `backpressureTimeoutMs` and rejects with `E_BACKPRESSURE_TIMEOUT`, or with
+  `E_SESSION_CLOSED` when the session closes first, and the two counters count
+  those waits and timeouts. A wasm client send (`connectWasm`, the W3C
+  `datagrams.writable`) that does not fit now fails at once with
+  `E_QUEUE_FULL`, as native's does. Code that relied on a wasm send never
+  waiting should await it, bound it, or read the datagrams that hold the
+  budget.
+- **A wasm `maxQueuedBytesPerSession` is charged per WebTransport session.**
+  Up to 1.0.0-rc.5 the wasm engine charged it per QUIC connection, so with
+  `wtMaxSessions` above 1 the sessions sharing a connection shared one
+  budget: one session that did not read its datagrams or streams held back
+  its siblings' streams and datagrams and made their server `sendDatagram`
+  wait. Each session now has its own budget, as on native (whose sessions
+  never share a connection): unread datagrams and stream data are charged to
+  the session they belong to, a datagram that does not fit its session's
+  budget is dropped and counted, a stream that does not fit waits, a send
+  waits only on its own session's budget, and closing a session releases only
+  its bytes. `maxQueuedBytesGlobal` is unchanged and still bounds the sum, and
+  `metricsSnapshot().queuedBytes` is the session's own charge. A
+  single-session connection (`wtMaxSessions: 1`, or one session open) behaves
+  as before.
+- **Wasm `maxStreamsPerSessionBidi` and `maxStreamsPerSessionUni` count per
+  WebTransport session.** Up to 1.0.0-rc.5 the wasm engine counted them per
+  QUIC connection, so with `wtMaxSessions` above 1 a session holding its
+  streams made its siblings' streams be refused with code 0 and their opens
+  fail with `E_LIMIT_EXCEEDED`, even within the credit the engine had granted
+  them. Each session now has its own caps, as on native, counting the peer's
+  streams and its own against one cap per type; `maxStreamsGlobal` is
+  unchanged. A single-session connection behaves as before.
+- **Wasm QUIC flow-control windows follow the byte budgets, as on native.**
+  Up to 1.0.0-rc.5 the wasm engine kept quinn's default windows: a peer
+  could leave 1.25 MB unread on every stream with no limit per connection,
+  and a writer could buffer up to 10 MB of unacknowledged sends per
+  connection, none of it bounded by `maxQueuedBytesPerStream`,
+  `maxQueuedBytesPerSession` or `maxQueuedBytesGlobal`. The stream window is
+  now `maxQueuedBytesPerStream` (at least `maxDatagramSize` and 16 KiB) and the
+  connection's receive and send windows are `maxQueuedBytesPerSession` (at
+  least one stream window) per session it may carry, as native derives them.
+  A writer whose peer does not read now waits after about 256 KiB at the
+  defaults instead of about 1.2 MB; a single stream over a long path may be
+  slower, as on native.
+- **Wasm sessions report the peer's connection close reason.** Up to
+  1.0.0-rc.5 a wasm session whose QUIC connection the peer closed with an
+  application close (a native `server.close()`, a wasm `manager.close()`)
+  reported the close code with an empty reason, so a wasm client read a
+  native server shutdown as `{ closeCode: 3993, reason: "" }` instead of
+  `E_SERVER_CLOSING`, and a wasm shutdown as `""` instead of
+  `"endpoint closed"`. Wasm clients and servers now read the reason as native
+  ones do.
+- **A wasm session can hold as many streams as its caps allow.** Up to
+  1.0.0-rc.5 the wasm engine left quinn's default QUIC limit of 100
+  concurrent peer streams of each type per connection in place, so a session
+  stopped at 99 bidirectional streams with the default
+  `maxStreamsPerSessionBidi` of 200: a wasm client's next open failed with
+  `E_LIMIT_EXCEEDED: stream capacity unavailable` and a native client's
+  waited. The QUIC limit is now native's, the cap plus 16 per session, for
+  each of the `wtMaxSessions` sessions a connection may carry (at most 65,552
+  per type).
+- **An oversize wasm `sendDatagram` rejects with `E_QUEUE_FULL`.** Up to
+  1.0.0-rc.5 `WasmSession.sendDatagram` (and so `WasmServerSession` and the
+  `/portable` wasm session) rejected a payload longer than `maxDatagramSize`
+  with `E_LIMIT_EXCEEDED: maxDatagramSize exceeded`; it now rejects with
+  `E_QUEUE_FULL`, the code and message native uses. The `limit_exceeded` log
+  event is still emitted, and the W3C `datagrams.writable` still discards an
+  oversize write and resolves. Code that matched `E_LIMIT_EXCEEDED` there
+  should match `E_QUEUE_FULL`.
+- **Wasm `limits` follow native's per-field ranges.** Up to 1.0.0-rc.5 the
+  `/wasm` and `/portable` wasm paths required every `limits` field to be a
+  positive integer and had no timeout floors. Both engines now read one range
+  table: `backpressureTimeoutMs` and `handshakeTimeoutMs` below 100 and
+  `idleTimeoutMs` below 1000 are refused on wasm too, while `0` is now
+  accepted for `maxStreamsPerSessionBidi`, `maxStreamsPerSessionUni`,
+  `maxStreamsGlobal` and the three `maxQueuedBytes*` budgets (it refuses
+  everything the cap governs, as on native). The wasm messages are native's
+  (`limits.<field> must be an integer >= <floor>, got <value>`, `must be a
+  finite number`, `must be <= <ceiling>`). The wasm cross-field checks and the
+  u32 ceiling are unchanged. To restore the old behavior, raise a shorter
+  timeout to its floor.
+- **Wasm `closed` reports `reason: ""` when there is no reason.** Up to
+  1.0.0-rc.5 a wasm session (and `WasmWebTransport`, `WasmServerSession` and
+  the `/portable` wasm session) resolved `closed` with `reason: undefined`
+  when no reason was given locally or by the peer, and with an undefined
+  `code` if none was known; native reports `""` and `0`. Wasm now does the
+  same. Code that tested `reason === undefined` should test `reason === ""`.
+- **Wasm reports an idle timeout as code `3990`, reason `E_SESSION_IDLE_TIMEOUT`.**
+  Up to 1.0.0-rc.5 a wasm session idling out resolved `closed` with code `0`
+  and reason `E_SESSION_IDLE_TIMEOUT: connection idle timeout`; native reports
+  `3990` and the bare constant, which `docs/SPEC.md` tells callers to compare
+  against. Wasm now reports the same pair, and its open streams no longer see
+  the close code as a reset code. Code that matched the old reason with
+  `startsWith("E_SESSION_IDLE_TIMEOUT")` keeps working.
+- **A wasm server session's incoming-stream readables end cleanly on idle
+  timeout.** Up to 1.0.0-rc.5 `WasmServerSession` (and so a `/portable` wasm
+  server session) errored a pending `incomingBidirectionalStreams` /
+  `incomingUnidirectionalStreams` read with `E_SESSION_IDLE_TIMEOUT`, the
+  client-facade behavior; native `ServerSession` ends them with `done: true`.
+  Wasm now does the same and the cause stays on `closed`. The client facades
+  (`WebTransport`, `WasmWebTransport`) still error them, per the W3C cleanup
+  algorithm.
+- **A wasm server refuses a session over `maxSessions` with close code 3992,
+  and a wasm client reports admission refusals as `E_LIMIT_EXCEEDED`.** Up to
+  1.0.0-rc.5 the wasm server refused such a connection at the QUIC level, and
+  a wasm client rejected `connect()`/`ready` with `E_SESSION_CLOSED` (code 0)
+  for it, for a native server's 3992 close and for a `CONNECTION_REFUSED`.
+  The wasm server now completes the handshake and closes with 3992 /
+  `E_LIMIT_EXCEEDED` at the CONNECT, as native does, and the wasm client
+  rejects with `E_LIMIT_EXCEEDED`. An over-cap peer now costs the wasm server a
+  TLS handshake (`docs/OPERATIONS.md`, "Admission control"). Retry logic keyed
+  on `E_SESSION_CLOSED` should key on `E_LIMIT_EXCEEDED`.
+- **Wasm streams fail with `E_SESSION_CLOSED` when their session ends, and an
+  over-cap wasm stream is refused with code 0.** Up to 1.0.0-rc.5 a read or
+  write on a wasm stream whose session closed (locally or by the peer) failed
+  with `E_STREAM_RESET` / `E_STOP_SENDING` and `streamErrorCode: 386759528`
+  (`WT_SESSION_GONE`) or `E_STREAM_RESET: unknown stream`; native reports
+  `E_SESSION_CLOSED`, and wasm now does too. A wasm server refused a peer
+  stream over `maxStreamsPerSession*` with the raw
+  `WT_BUFFERED_STREAM_REJECTED` code, which clients read as
+  `streamErrorCode: 966049156`; it now sends application code 0, as the native
+  server does. Code that matched either number should match the error code.
+- **Streams a `/portable` session opens on native behave like the wasm ones.**
+  Up to 1.0.0-rc.5 `createBidirectionalStream()` / `createUnidirectionalStream()`
+  on a native `/portable` session adapted a Node stream with `Duplex.toWeb` /
+  `Writable.toWeb`: `writer.close()` on a bidirectional stream never resolved
+  while the peer's half was open, `abort(reason)` and `cancel(reason)` always
+  sent code 0, cancelling the readable also tore down the writable, and a
+  string chunk was accepted while an `ArrayBuffer` was refused. They now sit on
+  the native handle like the session's incoming streams: `close()` resolves
+  once the FIN is acknowledged, the reason's code reaches the peer, the halves
+  are independent (except that a native `abort()` still stops the readable),
+  `BufferSource` chunks are taken and a string is refused with a `TypeError`,
+  and the streams fail with `E_SESSION_CLOSED` when the session ends. A
+  dropped one now keeps its slot until the session closes instead of until
+  garbage collection, as accepted streams already did. On native server
+  streams, accepted ones included, a non-`BufferSource` chunk now rejects with
+  `TypeError` instead of an `E_INTERNAL` `WebTransportError`.
+- **The halves of a native bidirectional stream are independent, as on wasm
+  and in W3C.** Up to 1.0.0-rc.5 a peer RESET_STREAM ended the whole native
+  stream on the client facade and on server streams in W3C form (the writable
+  failed with `E_STREAM_RESET` and sent a reset with code 0), a peer
+  STOP_SENDING that failed a client facade write also tore down its readable,
+  `writable.abort()` sent STOP_SENDING along with RESET_STREAM, and a refused
+  (non-`BufferSource`) chunk on a server stream reset its send half with code 0.
+  Now a peer reset fails only the readable, a peer stop-sending only the
+  writable, `abort()` sends RESET_STREAM alone, and a refused chunk sends
+  nothing. The native handle's `reset()` resets the sending half only; a Node
+  `Duplex` keeps ending both halves on `WT_RESET`, `destroy()` and a failed
+  read or write. A native bidirectional stream now holds its slot until both
+  halves are done (it was released when the readable ended, while the writable
+  could still be open); a writable that is never ended keeps it, except that
+  once a read has seen the peer end the readable, an untouched writable is also
+  ended by the peer's STOP_SENDING (an outgoing unidirectional stream now
+  gives its slot back on the peer's STOP_SENDING too, without waiting for a
+  write). A stream the application drops with either
+  half open counts in `streamsAbandoned`. Code that read on after a peer reset
+  expecting the writable to fail should check the write result instead.
+- **A write on a failed native facade or server stream reports the real
+  cause.** Up to 1.0.0-rc.5 a write on a native `WebTransport` client stream
+  after its session closed, or after its read failed, rejected with
+  `E_INTERNAL` ("Cannot call write after a stream was destroyed"), and a
+  native server stream whose read failed on a peer reset rejected later writes
+  with `E_SESSION_CLOSED`. A write now rejects with the error that ended the
+  stream (`E_SESSION_CLOSED` after the session closed, `E_STREAM_RESET` with
+  the peer's `streamErrorCode` after a peer reset), and every later write with
+  the same error; after a session close that is what wasm reports. Code that matched `E_INTERNAL` here should match
+  those codes. On native a peer reset still ends both halves, where wasm keeps
+  the writable (`docs/PARITY_MATRIX.md`, "Stream control").
+- **The wasm `createServer` accepts IP literals only for `host`.** Up to
+  1.0.0-rc.5 the `/wasm` `createServer` (and `createIwaServer` and the
+  `/portable` wasm backend) handed any `host` string to the UDP bind, and a
+  bracketed IPv6 literal came back in `address.host` with its brackets. It now
+  runs native's check: a hostname (`"localhost"` included) or a malformed
+  literal throws `E_INVALID_ARGUMENT` with native's message, and `"[::1]"`
+  binds and reports `"::1"`. On both engines an IPv6 zone id
+  (`"fe80::1%en0"`) is refused by that check; native used to refuse it only
+  at bind time, as `E_INVALID_ARGUMENT` with an `E_INTERNAL: server startup
+  failed` message. To restore the old behavior, pass the IP address the name
+  resolves to.
+- **A certificate pin and `tls.insecureSkipVerify` together are refused.** Up
+  to 1.0.0-rc.5 native `connect()` and `new WebTransport()` accepted a
+  non-empty `serverCertificateHashes` with `tls.insecureSkipVerify: true` and
+  the addon dropped the pin, so a server with a different certificate
+  connected. The pair now throws `E_INVALID_ARGUMENT: serverCertificateHashes
+  and tls.insecureSkipVerify are mutually exclusive`, beside the existing pin
+  plus `tls.caPem` check. The wasm client has no skip-verify option (it
+  refuses `insecureSkipVerify` as an unknown key). To restore the old
+  behavior, drop the pin; to keep the protection, drop `insecureSkipVerify`.
 
-Everything an application written against `1.0.0-rc.1` can observe
-differently. Each entry says how to restore the old behavior where an escape
-hatch exists. Checked against the rc.1 candidate (875dfbfe). The entries from
-"Server stream readables error when the session ends" through "Alert rules"
-were added by the 2026-12 audit fixes and were checked against the code and
-tests on that branch, relative to `v1.0.0-rc.5`.
+Relative to the first release candidate (rc.1): everything an application
+written against it can observe differently. Each entry says how to restore the
+old behavior where an escape hatch exists. The entries from "Server stream
+readables error when the session ends" through "Alert rules" were added by the
+2026-12 audit fixes and were checked against the code and tests on that
+branch, relative to `v1.0.0-rc.5`.
 
 - **Native `server.updateTls()` is a patch, like the `/wasm` server's.** It took
   a full replacement up to 1.0.0-rc.5: `certPem`/`keyPem` were required and an
@@ -324,6 +834,62 @@ tests on that branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **Idle streams: `limits.streamIdleWarningMs` and `streamsIdle`.** Both
+  engines, servers and clients (default 30000 ms, 0 off). Every session's
+  `metricsSnapshot()` reports `streamsIdle`, the active streams the
+  application holds and has not read, written, closed, aborted, cancelled,
+  reset, stopped or handed to a sink for that long (what the peer does does
+  not count). A stream the application is waiting on is never idle: one with
+  a read outstanding (a pending `read()`, a `pipeTo` or `for await`, a
+  flowing native Node stream, a group-fed server read) or a read sink
+  attached, so a quiet control stream parked on a read is not reported. A
+  session that reaches a stream cap while streams are idle
+  logs one `warn` to its `log`: `stream limit reached with <N> idle
+  stream(s) ...`. It names streams the application dropped without
+  `close()` or `cancel()` before the caps run out, on wasm too, where no
+  garbage collection ever releases them (docs/SPEC.md, "Idle streams").
+
+- `log` and `debug` on the wasm client: `connectWasm()`,
+  `connectWasmUnified()` and `createUnifiedClient()` take the callback and the
+  flag native `connect()` takes and report the same `LogEvent`s with the same
+  text, once per session: a failed connect, a server refusal, an idle
+  timeout, a server shutdown, a local stream-cap refusal and a stream-write
+  backpressure timeout, code-only unless `debug`. Each connect's events reach
+  only its own session, also on a pooled endpoint. They refused both as
+  unknown keys before. `LogEvent` is exported from `/wasm` too.
+
+- **Named and documented types.** `WebTransportCongestionControl` (the W3C
+  name) is the one congestion-control union every `congestionControl` option
+  and getter uses, exported from the root and `/wasm` (`W3CCongestionControl`
+  is now its alias). `MetricsSnapshot`, `SessionMetricsSnapshot` and
+  `HistogramSnapshot` have one declaration each. The addon-bookkeeping
+  `native*` fields of `MetricsSnapshot` are documented as diagnostic: their
+  names and presence may change in a minor release (`docs/METRICS.md`,
+  "Diagnostic fields"). `docs/SPEC.md` now states that `exportTicketVault` /
+  `importTicketVault`, `releaseNativeMemory`, `clientPoolMetricsSnapshot`,
+  `goAway` and `allowEarlySession` are stable.
+- **Native client log events.** `connect(url, { log })` used to receive only
+  the TypeScript `tls.insecureSkipVerify` warning: the native client emitted
+  nothing. It now reports a failed connect with the code the promise rejects
+  with, a session the server refused or that idled out, a local stream-cap
+  refusal, a native backpressure timeout and the first stream released by
+  garbage collection, each at most once per session, through a bounded
+  per-connect channel that is released when the connect fails or the session
+  ends (no channel at all without `log`). The new `ClientOptions.debug` adds
+  the connect error chain, the server's `host:port` and the session's
+  `sessionId`/`peerIp`/`peerPort`; by default events carry static text and an
+  `E_*` code only. A throwing `log` callback, including on the
+  `insecureSkipVerify` warning, no longer rejects `connect()`, and a `log` that
+  is not a function is `E_INVALID_ARGUMENT`. `docs/SPEC.md`, "Client log
+  events".
+- **Native `rateLimits` names on `/wasm`.** The wasm `rateLimits` accept
+  `streamsPerSec`, `streamsBurst`, `datagramsPerSec` and `datagramsBurst`, the
+  native (canonical) names, as aliases of `streamOpensPerSec`,
+  `streamOpensBurst`, `datagramsIngressPerSec` and `datagramsIngressBurst`, with
+  the same validation and effect, so one `rateLimits` object configures either
+  engine. Naming one limit both ways in the same object throws
+  `E_INVALID_ARGUMENT: rateLimits.<wasm name> and rateLimits.<native name>
+  name the same limit; pass one`. The wasm names keep working.
 - **`streamsAbandoned` (native).** Server and client sessions count streams
   whose slot was released only by garbage collection, because the application
   never read them to the end, stopped them or destroyed them. The server sums
@@ -438,6 +1004,19 @@ tests on that branch, relative to `v1.0.0-rc.5`.
 
 ### Experimental
 
+- **Wasm engine internals on `/wasm`.** `/wasm` is under semver for its
+  documented names. The plumbing it also exports is tagged `@experimental`
+  and listed in `docs/SPEC.md` ("Experimental surfaces"): the raw `WasmModule`
+  ABI, the `WasmSession`/`WasmStream` constructors and their `conn`/`handle`
+  fields, `WasmTransportManager` beyond `close()`, `metricsSnapshot()` and
+  `setLog()`, `WasmWebTransportServer.unwrap()`, `WasmSessionEvents`,
+  `WasmCertModule`, `WasmCertRotator`, `selectBackend`, `isWasmRuntime`,
+  `createW3CMappedError`, `normalizeW3CBrowserName`, `validateW3CClientOptions`
+  and `validateWasmWebTransportOptions`. `/portable`'s `wasmModule` option is typed as the
+  opaque `PortableWasmModule`, so the stable `/portable` surface no longer
+  exposes the ABI; the module `loadWasmModule()` returns is still accepted.
+  `ErrorCode` is documented as an open union. A test now checks that the SPEC
+  table and the `@experimental` tags in the emitted declarations match.
 - **Egress pacer and the paced mirror.** `createServer({ egressPacer: { pps,
   clump?, queueMs? } })` turns on a process-wide native egress pacer.
   `server.sendDatagramMirrorPaced(targets, payload)` hands a fan-out to its
@@ -489,9 +1068,11 @@ tests on that branch, relative to `v1.0.0-rc.5`.
 - **Cross-stream read group, on by default (native server).** Server-accepted
   incoming streams are read through one process-level native read group, so
   every stream whose read completed while the event loop was busy crosses
-  Node-API in a single `next()`. Consumer-visible semantics are unchanged: no
-  read-ahead (one native read per outstanding consumer read), terminal events
-  never merged, and memory bounded by the existing QUIC windows and
+  Node-API in a single `next()`. Consumer-visible semantics are the direct
+  pull's: one native read per outstanding consumer read plus at most one
+  chunk read ahead, still charged to the budgets (see the concurrent-reads
+  entry under Fixed), terminal events never merged, and memory bounded by the
+  existing QUIC windows and
   `maxQueuedBytes*` budgets plus one in-flight crossing (at most 4096 entries
   and 1 MiB). `WEBTRANSPORT_STREAM_READ_GROUP=0` opts out (read once at module
   load). Native client streams and the wasm backend keep the direct pull. See
@@ -571,6 +1152,446 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   (no `rlib`, no bins) and no longer depends on `ed25519-dalek` or `rand_core`.
 
 ### Fixed
+
+- Two or more wasm stream writes parked on flow control at once no longer
+  stall until `backpressureTimeoutMs`. A parked write retried after each
+  endpoint pump, and its own retry pumped, so two parked writers woke each
+  other through microtasks forever and starved the event loop of the
+  packets that would have granted credit: two client streams each written
+  256 KiB before the server accepted them both failed with
+  `E_BACKPRESSURE_TIMEOUT`. A write that wrote nothing no longer wakes the
+  other writers.
+
+- A BYOB read pending on a native `WebTransport`'s `datagrams.readable`
+  with `datagramsReadableType: "bytes"` settles `done` when the session
+  ends, as a default read and wasm do. The readable closed without
+  answering the pending read-into, so it never settled.
+
+- A write on a native stream made right after its session's `close()`
+  returns fails with `E_SESSION_CLOSED`, as on wasm. The native root
+  `ServerSession` and `ClientSession` ended their streams only when `closed`
+  settled, so a write in between resolved; that held for the Node streams,
+  the `/portable` server's streams (opened and accepted) and the native
+  `WebTransport` client's streams. `close()` now ends them before it
+  returns.
+
+- A wasm stream readable, and a wasm `datagrams.readable` with
+  `datagramsReadableType: "bytes"`, serve every read waiting at once, default
+  and BYOB. Bun pulls a byte stream once for several waiting reads, and the
+  readable enqueued only on a pull, so the second concurrent `read()` waited
+  forever. After serving a read the readable keeps serving while the queue
+  shows a read took the chunk; a chunk nobody waited for waits in the queue
+  and keeps its receive reservation until the next pull. Native had the same
+  Bun limit; see the next entry.
+
+- A native stream readable (server or client, direct or fed by the read
+  group), and a native `datagrams.readable` with `datagramsReadableType:
+  "bytes"`, serve every read waiting at once, default and BYOB, as wasm does.
+  They read the addon only from `pull`, and Bun pulls a byte stream once for
+  several waiting reads and never again after serving one, so the third
+  concurrent default read, and the second BYOB or bytes-datagram read, waited
+  until another read arrived. After each chunk a waiting read took they now
+  read once more: at most one chunk per stream is read ahead of the reader.
+  That chunk stays charged to `maxQueuedBytesGlobal` / `PerSession` /
+  `PerStream` while it waits in the readable's queue (the addon keeps the
+  reservation of a stream's last read until its next read, a STOP_SENDING or
+  its release), so it counts toward the caps and shows in `queuedBytes`
+  (except on a native client, whose `queuedBytes` counts only its datagram
+  budget); a cancel or the session's end discards it and releases the
+  charge, on the native client too, which until 1.0.0 still served a chunk
+  read ahead after the session ended. A FIN
+  that arrives after the reader took the last byte now closes the readable
+  before the session ends, as on wasm, so the next read ends cleanly instead
+  of failing with `E_SESSION_CLOSED`. `docs/SPEC.md` ("Read-ahead") has the
+  bound.
+
+- A raw `WasmStream` op on the half a unidirectional stream does not have no
+  longer kills the wasm engine. `stop()` on an outgoing uni stream, and
+  `finish()`, `reset()` or `write()` on an incoming one, reached an assertion
+  inside quinn-proto: the module trapped and every later call on that endpoint
+  failed with `E_INTERNAL: endpoint registry unavailable`. The Rust core now
+  asks only for the halves a stream has: `stop()`, `finish()` and `reset()` on
+  a missing half are no-ops, and `write()` returns `-1` with
+  `E_INVALID_ARGUMENT: stream has no send half`. Pausing an unknown stream
+  handle no longer records it. The facade streams never made these calls.
+
+- A native stream open that completes just as its session is closed rejects
+  with `E_SESSION_CLOSED` instead of resolving with a stream that is already
+  ended, whose first write then failed. A `waitUntilAvailable` open woken by a
+  slot freed while `close()` ran could still be in the addon, and the open
+  returned whatever the addon handed back. Every native open, client and
+  server, Node and W3C streams, now re-checks the session after the addon
+  answers; the stream it got is ended with the session. Wasm opens complete
+  synchronously and were not affected.
+
+- Native client datagram sends that wait for room in the session's send
+  channel go out in the order they were called, and a send made while one
+  waits goes behind it, as parked server sends do. They took their turn in
+  the order the addon first ran their futures, so a burst of sends could
+  arrive reordered (176 of 3000 with every send on the promise path). Waiting
+  sends now join a per-session line at the call, and a place leaving the front
+  wakes only the next one.
+
+- A closed native client session gives its UDP socket back even while the
+  application still holds its stream objects. Each native stream handle owns
+  a quinn stream, which owns the connection, so a held stream kept the
+  connection and the socket bound until it was garbage-collected. The session
+  now disposes the native handles of the streams it handed out once its QUIC
+  connection has closed (at most 5 s after the session ended, so nothing they
+  drop reaches the wire ahead of the close).
+
+- A wasm session whose unread datagrams fill `maxQueuedBytesPerSession`
+  delivers all of them once the application reads, as native does. The facade
+  queue was bounded by half the session budget, so a late reader of two
+  1050-byte datagrams under a 2200-byte budget got one and the second read
+  never came; the bound is now the budget itself (still at most 256 KiB).
+
+- A wasm endpoint holds at most `maxSessions + maxHandshakesInFlight`
+  connections in QUIC's closing period; past that the oldest is retired at
+  once. The closing period was bounded by time only (three PTOs), so a burst
+  of closes could hold any number of connections' QUIC state for that long.
+
+- A wasm stream open with `waitUntilAvailable` counts its refusal once in
+  `limitExceededCount`, as native does, instead of once per retry while it
+  waits (34 for one 1.5 s wait). The engine takes a retry through a
+  non-counting reservation (`wt_retry_open_stream`). The `streamsActive`
+  difference METRICS.md described (wasm counting refused peer streams) was
+  misattributed: neither engine counts a refused stream; native frees the slot
+  of a stream it opened and the application dropped once that object is
+  garbage-collected, wasm when the stream or session ends. The docs now say so.
+
+- SPEC states that a client's `limits.maxDatagramSize` caps what it sends
+  only: a larger inbound datagram is delivered on both engines, while a server
+  drops one. The old wording ("both sides enforce maxDatagramSize") read as if
+  clients dropped them too.
+
+- The W3C facades (`WebTransport`, `WasmWebTransport`) convert `sendOrder` as
+  WebIDL `long long` without `[EnforceRange]`, as the draft declares it: `"x"`
+  is `0`, `1.5` is `1` and `2 ** 70` wraps to `0`, where both facades threw
+  `TypeError` for the first two and kept the third unwrapped. A facade now
+  passes only `waitUntilAvailable` on to its session, which refuses any other
+  key (see the breaking entry on unknown option keys).
+
+- A native error whose only detail is its code reads `E_SESSION_CLOSED`, not
+  `E_SESSION_CLOSED: E_SESSION_CLOSED` (seen on a stream read racing a client
+  idle timeout). The addon built `E_CODE: detail` even when the detail was the
+  code; it now sends the bare code, as wasm does. `.code` was already right.
+
+- `/portable` `createServer` refuses `tls.serverName` and a non-empty
+  `tls.caPem` with `E_UNSUPPORTED_ARGUMENT`, as the root and wasm servers do,
+  instead of `E_INVALID_ARGUMENT: unknown option`.
+
+- `createServer()` with no options, or with options but no `tls`, throws
+  `E_INVALID_ARGUMENT: options must be an object` / `tls must be an object` on
+  the root, wasm and `/portable` entry points, as `null` already did, instead
+  of a raw `TypeError` from reading `opts.tls`.
+
+- `createWasmServer` refuses a positional `onSession` that is not a function
+  with `E_INVALID_ARGUMENT: onSession must be a function` (`5` was accepted
+  and failed on the first session), and every wasm endpoint refuses an
+  `addr`/`peerAddr` that is not a socket address with `E_INVALID_ARGUMENT`
+  instead of a plain `Error` ("wt_new_endpoint failed: invalid addr or
+  peerAddr").
+
+- `serveOverUdp` applies `createServer`'s port and host rule to `localPort` and
+  `localAddress`: an integer in `0..65535` and an IP literal, anything else
+  `E_INVALID_ARGUMENT` before it binds. It accepted `localPort: "0"` and
+  `localAddress: "localhost"`, and `localPort: -1` failed with Bun's raw
+  `TypeError`. One helper (`bind-host.ts`) now holds the port rule for every
+  server entry point.
+
+- `serveOverUdp` refuses a `certPem` without `keyPem` (or the reverse) with
+  `E_INVALID_ARGUMENT: certPem and keyPem must both be set or both omitted`,
+  as `createServer` does, before it binds. It used to generate a certificate
+  and ignore the half it was given.
+
+- Server `sendDatagram()` calls that wait for byte budget go out in the order
+  they were called on native, as on wasm. Every native waiter woke on each
+  release and raced for the budget, so five 500-byte sends parked behind a
+  full 2200-byte budget arrived as `[3,2,4,1]` in nine runs of ten; and the
+  waiting-bytes cap of `maxQueuedBytesPerSession` was checked when each send's
+  future first ran rather than at the call, so it sometimes refused call 2
+  instead of call 5. A send now takes its place in its session's line at the
+  call; only the earliest still waiting takes budget, and a send made while
+  others wait goes behind them. Wasm keeps the same order strictly too (a later
+  smaller send could pass an earlier one that did not fit yet). Each waiting
+  send now counts one `backpressureWaitCount` on both engines instead of one
+  per failed retry, so the count no longer depends on wake-ups.
+
+- A wasm server's `limits.idleTimeoutMs` ends a healthy session that has gone
+  quiet, as a native server's does. The wasm server sent QUIC keep-alives on
+  every connection, so only a dead path ever idled out: with a 1.5 s idle
+  timeout a quiet session from either client engine stayed open past 20 s,
+  where native closes it at 1.5 s with `3990` `E_SESSION_IDLE_TIMEOUT`. A wasm
+  server now sends none, as SPEC documents for servers; clients still ping.
+
+- A closed native client session gives its UDP socket back when it ends. Each
+  `connect()` (and `new WebTransport()`) binds its own socket, and two holders
+  kept it: the closing-connection list behind the 250 ms exit flush only
+  dropped an entry on a later `close()` or flush, and never saw its close go
+  out (quinn does not count a sent CONNECTION_CLOSE, so the check it used was
+  always false), so 20 connect/close cycles left 20 sockets bound for the life
+  of the process, through GC and server close; and the session's handle and
+  request loops kept the connection until JavaScript garbage-collected the
+  session. The list now retires each entry once the connect's endpoint has no
+  open connection (or after 3.5 s), and the handle and loops let go of the
+  connection when the session ends. The exit flush also returns as soon as the
+  closes are out instead of always waiting its full 250 ms.
+
+- A wasm server keeps a connection it closed in QUIC's closing period (three
+  PTOs) instead of forgetting it at once, so a packet the peer sent before it
+  saw the close is answered with the close again, not a stateless reset. A
+  native client refused over `maxSessions` by a wasm server got `E_INTERNAL`
+  "connection has been reset" in about one dial in five, because quinn keeps
+  only the last error when it reads the close and the reset together; it now
+  always gets `E_LIMIT_EXCEEDED`. Only the QUIC connection is kept; every
+  budget and session slot is still released at the close.
+
+- The stream options' `nativeHandle` (`BidiStreamOptions`, `SendStreamOptions`,
+  `RecvStreamOptions`) is typed `unknown` instead of `any`, so no public
+  declaration carries `any`. It is the addon's opaque handle, set only by this
+  package.
+
+- Native error messages no longer start with the host's N-API status
+  (`GenericFailure, E_SESSION_CLOSED: …` is `E_SESSION_CLOSED: …`).
+  `docs/SPEC.md` ("Semver rules") now says messages are not stable and only
+  `.code` is, and that an `E_*` token inside a message (the wasm
+  `E_PROTOCOL: …` detail) is text, not a code.
+
+- `WasmWebTransport` keeps its engine session and its draining resolver in
+  private fields: `wt.session` and `wt.resolveDraining` were reachable at run
+  time (TypeScript-only `private`), so a caller could close the session behind
+  the facade or settle `draining` early. The native facade never exposed
+  either.
+
+- `new WasmWebTransport(session, null)` builds a facade with no options, as
+  `new WebTransport(session, null)` does on native; it threw a raw
+  `TypeError`.
+
+- The server TLS methods check their arguments the same way on both engines.
+  A wrong type (`updateTls(undefined)`, `updateCert({ certPem: 5 })`,
+  `replaceSniCerts("x")`, `removeSniCert(5)`, an SNI entry with a numeric
+  `serverName`, ...) is `E_INVALID_ARGUMENT`: native reported several as
+  `E_INTERNAL`, and wasm threw a raw `TypeError` or accepted some
+  (`replaceSniCerts(undefined)`, `setUnknownSniPolicy(undefined)`,
+  `updateTls({ unknownSniPolicy: 3 })`). Wasm `updateCert()` with half a pair
+  is `E_INVALID_ARGUMENT` as on native (it was `E_TLS`), and wasm
+  `createServer` / `updateTls()` refuse a server `tls.caPem` or
+  `tls.serverName` with native's `E_UNSUPPORTED_ARGUMENT` (they were unknown
+  keys).
+
+- `connect()`, `exportTicketVault()`, `importTicketVault()`, `connectWasm`,
+  `connectWasmUnified` and `createUnifiedClient` refuse an unknown key in a
+  `serverCertificateHashes` entry (`unknown option
+  "serverCertificateHashes[0].valueBase64"`), so the 0.3.0 pin shape no longer
+  reaches the value check with its old field silently ignored. Every server
+  entry point (root and wasm `createServer`, `serveOverUdp`, `/portable`
+  `createServer`) refuses an `onSession` that is not a function and a `log`
+  that is given and not a function with `E_INVALID_ARGUMENT: <path> must be a
+  function`; they failed on the first session or event.
+
+- `/portable` `createServer` refuses `tls.allowSelfSigned: true` beside
+  `tls.certPem`/`tls.keyPem` with `E_INVALID_ARGUMENT` on both backends. Native
+  accepted it and ignored the flag, though `docs/PARITY_MATRIX.md` said it was
+  refused, and wasm served the PEM pair.
+
+- `validateWasmWebTransportOptions(options)` applies the rule
+  `new WasmWebTransport(session, options)` applies and takes
+  `WasmWebTransportOptions`: it refuses a connect-time option
+  (`congestionControl`, `allowPooling`, `requireUnreliable`,
+  `serverCertificateHashes`) with the constructor's `E_INVALID_ARGUMENT`. It
+  validated the connect-time surface, so it accepted options the constructor
+  refuses. `connectWasm` validates the connect-time options.
+
+- Wasm `createServer` refuses a `tls.validityDays` that is not an integer in
+  `1..14` and a `tls.commonName` that is not a non-empty string with
+  `E_INVALID_ARGUMENT` (`serveOverUdp` the same for `validityDays` and
+  `commonName`); `365` and `-5` were clamped, `1.5` floored, `"x"` and
+  `commonName: 5` passed through.
+
+- `new WebTransport(url, options)` refuses a non-boolean
+  `tls.insecureSkipVerify` with `E_INVALID_ARGUMENT`, as `connect()` does and
+  `docs/SPEC.md` promised; `1` was read as `false`. It no longer validates
+  `enable0Rtt`, which it never applied: the key is not part of
+  `WebTransportClientOptions`, so it is ignored like any unknown key
+  (`enable0Rtt` with `allowPooling` threw `E_UNSUPPORTED_ARGUMENT` for an option
+  that had no effect).
+
+- `close(info)` on `ServerSession`, `ClientSession`, `WasmSession`,
+  `WasmServerSession`, the `/portable` session and `WebTransportLike` refuses a
+  key other than `code` and `reason` with `E_INVALID_ARGUMENT: unknown close
+  info key "<key>"`. The W3C spelling `close({ closeCode: 7 })` closed with
+  code 0. The W3C facades still ignore unknown keys, as a W3C dictionary does,
+  so `WebTransport.close({ code: 7 })` closes with 0; `docs/PARITY_MATRIX.md`
+  says so.
+
+- `/portable` `createServer` refuses a `backend` other than `"native"` or
+  `"wasm"` with `E_INVALID_ARGUMENT`; `backend: "quic"` started a native server.
+
+- `connectWasm`, `connectWasmUnified` and `createUnifiedClient({ kind: "wasm" })`
+  refuse `rateLimits` with `E_INVALID_ARGUMENT: unknown option "rateLimits"`, as
+  native `connect()` does. The key was validated, split the client pool, and had
+  no effect: rate limits are server admission control on both engines.
+
+- Server `sendDatagram()` calls waiting on backpressure are bounded on both
+  engines: the payload bytes of one session's waiting sends stay within
+  `maxQueuedBytesPerSession`, and a send that would take them past it (or a
+  payload larger than that budget, which could never fit) rejects at once with
+  `E_QUEUE_FULL` and counts no wait. Waiting sends were unbounded, each holding
+  a copy of its payload (200,000 on wasm took about 700 MB). 0.3.0 never waited,
+  so this is not a break from it.
+
+- Every W3C facade error is named from the one `strictW3CErrors` mapping table
+  on both engines and carries its `E_*` code. A wasm stream write after a peer
+  stop-sending or after close and a wasm open over the own stream cap kept the
+  name `WebTransportError` under strict; a stream open after close was
+  `WebTransportError` on both engines; a native datagram write after close was
+  not renamed and a wasm one was `InvalidStateError` even with strict off; and
+  native `datagrams.createWritable()` on a closed transport threw a code-less
+  `DOMException` instead of `E_SESSION_CLOSED`.
+
+- Wasm stream readables are readable byte streams, as native ones and W3C
+  receive streams are, so `getReader({ mode: "byob" })` works on them; it threw
+  a `TypeError`. Default readers and backpressure are unchanged.
+
+- Documented that right after `ready` a wasm session can still report
+  `maxDatagramSize` 1161 for a few milliseconds, until QUIC path MTU discovery
+  raises it, while native has usually finished discovery by then; the docs
+  claimed 1200 at once on both.
+
+- A wasm server gives a session's `maxSessions` slot back when the session
+  closes, as native does. A connection left without sessions lingers up to
+  `handshakeTimeoutMs` before it closes, and it kept the slot all that time,
+  so a full server refused new dials with `E_LIMIT_EXCEEDED` for about 10 s
+  after a session closed. A connection carrying several sessions keeps its
+  slot while any of them is open.
+
+- A wasm server over its handshake rate answers the CONNECT with 429 after the
+  QUIC handshake, as native does, and a wasm client reports a 429 as
+  `E_RATE_LIMITED`, so a rate-limited connect rejects with `E_RATE_LIMITED`
+  for every client and server engine pair. The wasm server refused the QUIC
+  connection, which clients read as `E_LIMIT_EXCEEDED`, and a wasm client of a
+  native server got `E_SESSION_CLOSED`. A wasm server also takes the
+  `maxSessions` slot at the CONNECT, as native counts it, so a rate-limited
+  dial no longer adds to `limitExceededCount`.
+
+- A wasm server drops an inbound datagram larger than its `maxDatagramSize`
+  and counts it in `datagramsDropped`, the new wasm `datagramsDroppedTooLarge`
+  and the session's `getStats()` `droppedIncoming`, as native does. It
+  delivered it.
+
+- Bytes a peer sent before closing the session, with or without a FIN, that
+  the application had not read yet are discarded on every receive stream and
+  the read fails with `E_SESSION_CLOSED`, on both engines and both sides
+  (`docs/SPEC.md`, session-end semantics). A native client delivered them and
+  the FIN, and so did a wasm client of a native server, while a wasm client of
+  a wasm server and every server discarded them.
+
+- A stream of an ended session fails every later write, read and writable
+  `close()` with `E_SESSION_CLOSED` on both engines, with or without a read
+  pending when the session ended. A native client stream with no read pending
+  accepted the first write after the session ended and failed the next with
+  `E_STREAM_RESET`, or with `E_STOP_SENDING` code 0 when the server had never
+  accepted it; a wasm `writer.close()` resolved. The native root Node streams
+  (`ClientSession` and `ServerSession` streams) follow the same rule, and bytes
+  they had buffered but not delivered are discarded, as on the W3C surfaces.
+
+- Every options container on every entry point must be a plain object, as
+  native `limits` and `rateLimits` already had to be: the options object
+  itself, `tls`, `limits`, `rateLimits` and `wasmOptions` on `/wasm`,
+  `/portable` (both backends) and the native `createServer`/`connect()` `tls`.
+  `null`, arrays, strings, numbers, `Map`s and functions are refused with
+  `E_INVALID_ARGUMENT: <path> must be an object` instead of being read as
+  omitted (or, for some `/wasm` options objects, failing with a raw
+  `TypeError`). The W3C constructors keep their dictionary rules.
+
+- A native server refuses a session over `maxSessions` by closing the
+  connection with 3992 / `E_LIMIT_EXCEEDED` when its CONNECT arrives, as the
+  wasm server does, instead of answering it with `200` first. With concurrent
+  connects a refused client's `ready` could resolve before the close landed,
+  so `connect()` did not always reject with `E_LIMIT_EXCEEDED` (seen as a
+  rare "connected twice" in `cross-engine.test.ts`). Admission itself was
+  never wrong: the server never held two sessions under `maxSessions: 1`.
+
+- `InMemoryRelay` (`/wasm`) delivers each packet as a macrotask, as a real
+  socket does, instead of a microtask. Two endpoints that kept answering each
+  other starved every timer, so a timer-bounded wait could never fire and a
+  test hung instead of failing (seen in `wasm-limits.test.ts` with sub-16 KiB
+  QUIC windows, which the engine itself handles: that file passes with them
+  over the new relay).
+
+- A `/wasm` client with `enable0Rtt` and `shareProcess0RttTicketStore` and no
+  certificate pin applies its own limits to QUIC: `idleTimeoutMs`, the stream
+  limits and flow-control windows derived from `maxStreamsPerSession*` and the
+  queued-byte budgets, `congestionControl` and `wtMaxSessions`. It shared one
+  process-wide QUIC config that kept quinn's defaults (100 streams, its
+  windows, a 30 s idle timeout, default congestion control). Only the TLS
+  config, which 0-RTT resumption needs, is still shared.
+
+- A native stream open with no stream credit from the peer rejects at once
+  with `E_LIMIT_EXCEEDED`, as wasm and the W3C draft do. It waited for the
+  credit with no bound and held every later open of the session behind it,
+  `waitUntilAvailable` included, which waited past `backpressureTimeoutMs`.
+  With `waitUntilAvailable: true` the open now retries until
+  `backpressureTimeoutMs` (`E_BACKPRESSURE_TIMEOUT`) or the session's end
+  (`E_SESSION_CLOSED`), on both engines and from both sides.
+
+- Contributor builds: `bun run build:native` and `crates/wasm/build-wasm.sh`
+  always recompile the addon and wasm crates. With a cargo target dir shared
+  between checkouts (`build.target-dir`), cargo counted a checkout whose
+  sources were older than another checkout's last build as up to date and
+  handed it that checkout's addon or module, so tests ran against code that
+  was not in the tree.
+
+- `docs/OPERATIONS.md` ("Abandoned streams") and `docs/METRICS.md` say what
+  happens to a wasm stream the application drops: it keeps its slot until the
+  stream ends on the wire or its session closes, garbage collection releases
+  nothing, and so wasm has no `streamsAbandoned`.
+
+- `docs/METRICS.md` says what `sessionTasksActive` and `streamTasksActive`
+  are on a wasm server: aliases of `sessionsActive` and `streamsActive`, since
+  the wasm engine runs no tasks. They were documented as internal task counts
+  on both engines.
+
+- A wasm `getStats()` (client facade and `WasmServerSession`) reports
+  `datagrams.droppedIncoming` as the inbound datagrams of that session dropped
+  before the application read them, the drops `metricsSnapshot()` counts in
+  `datagramsDropped`. Up to 1.0.0-rc.5 it was always 0, and so were
+  `expiredIncoming`, `expiredOutgoing` and `lostOutgoing`, which the wasm
+  engine cannot count: they are now absent, as W3C allows.
+
+- A native bidirectional stream whose sending half was never written now gives
+  its slot back when the peer stops that half after the receiving half was
+  stopped locally or handed to a read sink, in either order, as on wasm. Only a
+  read that saw the peer end the receiving half started the watch for the
+  peer's STOP_SENDING, so such a stream held its slot until the session closed
+  (or, on the root API, until garbage collection). The watch is now a small
+  task without a write queue (about 0.3 KB instead of about 4.6 KB per idle
+  stream), and a read that finds the session closed no longer starts one.
+
+- A native peer bidirectional stream refused over a stream cap or the
+  stream-open rate now gets STOP_SENDING with WebTransport application code 0
+  on its receive half, as its reset half already did and as the wasm server
+  sends. The native server and client dropped that half instead, so quinn sent
+  STOP_SENDING with raw QUIC code 0, which a browser peer may not read as a
+  WebTransport code; the native client's uni refusal did the same.
+
+- `createUnifiedClient({ kind: "wasm", ... })` accepts `caPem`. Its args
+  type listed every `WasmConnectOptions` field but that one, so CA-root
+  trust was reachable through `connectWasm` and refused here as an unknown
+  option; the args now extend `WasmConnectOptions`, so the two cannot drift.
+
+- `nativeToWebTransportLike()` now returns a `getStats()`, as
+  `wasmToWebTransportLike()` always did and as `WebTransportLike` documents
+  for both adapters; it reads the native facade's `getStats()` and always
+  fills `bytesSent`, `bytesReceived`, `packetsSent` and `packetsReceived`.
+
+- A native server session's `metricsSnapshot()` read all zeros once the
+  session had closed, because the handle looked its counters up in the
+  session registry and the entry is removed on close. The handle now keeps
+  its own counter block (the atomics only, not the registry entry), so
+  `datagramsIn`, `datagramsOut` and `streamsAbandoned` keep their final
+  values after close, as on wasm and on native client sessions.
 
 - Safari on macOS 26 can open streams against the wasm server. The server
   allows two sessions per connection by default, which makes that Safari run

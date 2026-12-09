@@ -1,0 +1,802 @@
+use super::*;
+use tokio::time::{timeout, Duration};
+
+const GLOBAL_MAX: u64 = 1 << 20;
+const SESSION_MAX: u64 = 1 << 18;
+
+fn reserve(metrics: &Arc<ServerMetrics>, sm: &Arc<SessionMetrics>, n: u64) {
+    assert!(metrics
+        .try_reserve_queued_bytes_with_session(&sm.queued_bytes, n, GLOBAL_MAX, SESSION_MAX,)
+        .is_ok());
+}
+
+// Dropping a queued datagram without dequeuing it (session teardown path)
+// must release its global + per-session reservation. This is the P0 leak.
+#[test]
+fn datagram_slot_drop_releases_reservation() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    reserve(&metrics, &sm, 500);
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 500);
+
+    let slot = DatagramSlot::new(
+        vec![0u8; 500],
+        Arc::clone(&sm),
+        Arc::clone(&metrics),
+        notify,
+        500,
+    );
+    drop(slot);
+
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn datagram_reservation_teardown_before_slot_creation_balances_counters() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    reserve(&metrics, &sm, 500);
+
+    let reservation = DatagramReservation::new(
+        Arc::clone(&sm),
+        Arc::clone(&metrics),
+        Arc::clone(&notify),
+        500,
+    );
+    drop(reservation);
+
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+// The normal dequeue path: take() hands the payload to JS, and the
+// reservation is still released exactly once when the slot drops.
+#[test]
+fn datagram_slot_take_then_drop_releases_once() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    reserve(&metrics, &sm, 500);
+
+    let slot = DatagramSlot::new(
+        vec![7u8; 500],
+        Arc::clone(&sm),
+        Arc::clone(&metrics),
+        notify,
+        500,
+    );
+    let data = slot.take();
+    assert_eq!(data.len(), 500);
+    assert_eq!(data[0], 7);
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+}
+
+// Many sessions abandoning queued datagrams must not accumulate the global
+// budget (the attacker-accelerable exhaustion the audit flagged).
+#[test]
+fn churn_with_abandonment_keeps_global_bounded() {
+    let metrics = Arc::new(ServerMetrics::default());
+    for _ in 0..10_000 {
+        let sm = Arc::new(SessionMetrics::default());
+        let notify = Arc::new(Notify::new());
+        reserve(&metrics, &sm, 1000);
+        let slot = DatagramSlot::new(vec![0u8; 1000], sm, Arc::clone(&metrics), notify, 1000);
+        drop(slot); // session torn down with data still queued
+    }
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+}
+
+// A transport-owned slot pins the whole received QUIC datagram, so small
+// payloads must be copied out or the retained bytes escape the reservation.
+#[test]
+fn small_payload_does_not_retain_transport_buffer() {
+    assert!(!retains_transport_buffer(0));
+    assert!(!retains_transport_buffer(1));
+    assert!(!retains_transport_buffer(
+        TRANSPORT_ZERO_COPY_MIN_PAYLOAD - 1
+    ));
+}
+
+// The high-throughput echo path sends near-MTU datagrams and must stay
+// zero-copy.
+#[test]
+fn large_payload_stays_zero_copy() {
+    assert!(retains_transport_buffer(TRANSPORT_ZERO_COPY_MIN_PAYLOAD));
+    assert!(retains_transport_buffer(
+        TRANSPORT_DATAGRAM_BACKING_ESTIMATE
+    ));
+    assert!(retains_transport_buffer(64 * 1024));
+}
+
+// The threshold is what bounds unaccounted transport overhead to 2x the
+// reserved budget; a laxer value silently reopens the accounting hole.
+#[test]
+fn zero_copy_threshold_bounds_backing_overhead_to_two_x() {
+    const {
+        assert!(TRANSPORT_ZERO_COPY_MIN_PAYLOAD * 2 >= TRANSPORT_DATAGRAM_BACKING_ESTIMATE);
+    }
+}
+
+// `into_transport_slot` cannot be exercised directly (`Datagram` has no
+// public constructor), so pin its branch to the tested predicate.
+#[test]
+fn into_transport_slot_uses_the_backing_retention_policy() {
+    let source = include_str!("session_registry/datagram_slot.rs");
+    let fn_source = source
+        .split("pub fn into_transport_slot(")
+        .nth(1)
+        .and_then(|body| body.split("\n    }\n").next())
+        .expect("into_transport_slot definition must be parseable");
+    assert_eq!(
+        fn_source
+            .matches("retains_transport_buffer(data.len())")
+            .count(),
+        1,
+        "the copy-out branch must stay driven by retains_transport_buffer"
+    );
+    assert_eq!(
+        fn_source
+            .matches("DatagramPayload::Owned(data.to_vec())")
+            .count(),
+        1,
+        "small payloads must be copied into an exact-size allocation"
+    );
+}
+
+// Session close drops every still-queued slot; each reservation must be
+// released exactly once, never twice and never leaked.
+#[tokio::test(flavor = "current_thread")]
+async fn queued_slots_release_once_when_channel_closes() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    let (tx, rx) = mpsc::channel::<DatagramSlot>(8);
+
+    for _ in 0..4 {
+        reserve(&metrics, &sm, 250);
+        tx.send(DatagramSlot::new(
+            vec![1u8; 250],
+            Arc::clone(&sm),
+            Arc::clone(&metrics),
+            Arc::clone(&notify),
+            250,
+        ))
+        .await
+        .expect("channel has capacity");
+    }
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 1000);
+
+    drop(tx);
+    drop(rx);
+
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+fn limits() -> crate::limits::Limits {
+    crate::limits::Limits {
+        max_queued_bytes_global: GLOBAL_MAX,
+        max_queued_bytes_per_session: SESSION_MAX,
+        backpressure_timeout_ms: 500,
+        ..crate::limits::Limits::default()
+    }
+}
+
+async fn wait_for_datagram_backpressure_slot(
+    metrics: Arc<ServerMetrics>,
+    sm: Arc<SessionMetrics>,
+    session_notify: Arc<Notify>,
+    reserved: u64,
+    deadline: Instant,
+    lifecycle_closed: Arc<std::sync::atomic::AtomicBool>,
+) -> std::result::Result<(), &'static str> {
+    reserve_datagram_capacity(
+        &metrics,
+        &sm,
+        &session_notify,
+        &lifecycle_closed,
+        &limits(),
+        reserved,
+        deadline,
+        None,
+    )
+    .await
+    .map_err(|err| match err {
+        DatagramCapacityError::Closed => "closed",
+        DatagramCapacityError::Timeout => "timeout",
+        DatagramCapacityError::QueueFull => "queue_full",
+    })
+}
+
+async fn await_backpressure_waiter(
+    metrics: Arc<ServerMetrics>,
+    target_count: u64,
+) -> std::result::Result<(), &'static str> {
+    timeout(Duration::from_millis(200), async {
+        while metrics.backpressure_wait_count.load(Ordering::Relaxed) < target_count {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .map_err(|_| "timeout")
+}
+
+#[test]
+fn datagram_backpressure_tests_do_not_reimplement_reserve_datagram_capacity() {
+    let source = include_str!("session_registry.rs");
+    let fn_source = source
+        .split("pub async fn reserve_datagram_capacity(")
+        .nth(1)
+        .and_then(|body| {
+            body.split("/// Owns a datagram byte-budget reservation")
+                .next()
+        })
+        .expect(
+            "reserve_datagram_capacity definition must include following doc-commented section",
+        );
+    assert_eq!(
+        fn_source
+            .matches("let session_notified = session_notify.notified();")
+            .count(),
+        1,
+        "test-local copies of waiter registration must not be reintroduced"
+    );
+    assert_eq!(
+        fn_source
+            .matches("let owner_notified = metrics.datagram_capacity_notify.notified();")
+            .count(),
+        1,
+        "production-path tests must call reserve_datagram_capacity directly"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn datagram_backpressure_multiple_waiters_do_not_strand() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    reserve(&metrics, &sm, 100);
+    let initial_slot = DatagramSlot::new(
+        vec![0u8; 100],
+        Arc::clone(&sm),
+        Arc::clone(&metrics),
+        Arc::clone(&notify),
+        100,
+    );
+
+    let waiter = |metrics: Arc<ServerMetrics>, sm: Arc<SessionMetrics>, notify: Arc<Notify>| async move {
+        wait_for_datagram_backpressure_slot(
+            Arc::clone(&metrics),
+            Arc::clone(&sm),
+            Arc::clone(&notify),
+            100,
+            Instant::now() + Duration::from_millis(500),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )
+        .await
+        .expect("waiter should acquire released capacity");
+        metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 100);
+    };
+
+    let waiter_one = waiter(Arc::clone(&metrics), Arc::clone(&sm), Arc::clone(&notify));
+    let waiter_two = waiter(Arc::clone(&metrics), Arc::clone(&sm), Arc::clone(&notify));
+
+    drop(initial_slot);
+
+    timeout(Duration::from_secs(1), async {
+        tokio::join!(waiter_one, waiter_two);
+    })
+    .await
+    .expect("all datagram waiters should be woken by successive releases");
+
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn datagram_backpressure_pre_notify_race_does_not_lose_wake() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    reserve(&metrics, &sm, 100);
+
+    let waiter = tokio::spawn(wait_for_datagram_backpressure_slot(
+        Arc::clone(&metrics),
+        Arc::clone(&sm),
+        Arc::clone(&notify),
+        100,
+        Instant::now() + Duration::from_millis(250),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    ));
+    let releaser = tokio::spawn({
+        let metrics = Arc::clone(&metrics);
+        let sm = Arc::clone(&sm);
+        let notify = Arc::clone(&notify);
+        async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 100);
+        }
+    });
+
+    let _ = timeout(Duration::from_millis(100), waiter)
+        .await
+        .expect("waiter should consume a single release without timeout")
+        .expect("waiter should reserve capacity");
+    releaser.await.expect("releaser task should run");
+
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 100);
+    assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 100);
+
+    metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 100);
+
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn datagram_backpressure_global_release_wakes_other_session_waiter() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let blocker_sm = Arc::new(SessionMetrics::default());
+    let blocker_notify = Arc::new(Notify::new());
+    reserve(&metrics, &blocker_sm, 100);
+    let blocker_slot = DatagramSlot::new(
+        vec![0u8; 100],
+        Arc::clone(&blocker_sm),
+        Arc::clone(&metrics),
+        Arc::clone(&blocker_notify),
+        100,
+    );
+
+    let waiter_sm = Arc::new(SessionMetrics::default());
+    let waiter_notify = Arc::new(Notify::new());
+
+    let waiter = wait_for_datagram_backpressure_slot(
+        Arc::clone(&metrics),
+        Arc::clone(&waiter_sm),
+        Arc::clone(&waiter_notify),
+        100,
+        Instant::now() + Duration::from_millis(500),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
+
+    drop(blocker_slot);
+
+    timeout(Duration::from_secs(1), waiter)
+        .await
+        .expect("global release should wake other-session waiters")
+        .expect("other-session waiter should reserve released global capacity");
+
+    metrics.release_datagram_capacity(&waiter_sm.queued_bytes, &waiter_notify, 100);
+
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(blocker_sm.queued_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(waiter_sm.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn datagram_backpressure_direct_outbound_release_wakes_second_send() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    let session_notify = Arc::new(Notify::new());
+    reserve(&metrics, &sm, SESSION_MAX);
+
+    let second_send = tokio::spawn(wait_for_datagram_backpressure_slot(
+        Arc::clone(&metrics),
+        Arc::clone(&sm),
+        Arc::clone(&session_notify),
+        1,
+        Instant::now() + Duration::from_millis(500),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    ));
+    await_backpressure_waiter(Arc::clone(&metrics), 1)
+        .await
+        .expect("second send should register as parked");
+    tokio::task::yield_now().await;
+
+    metrics.release_datagram_capacity(&sm.queued_bytes, &session_notify, SESSION_MAX);
+
+    timeout(Duration::from_millis(100), second_send)
+        .await
+        .expect("the first outbound send's direct release must wake the second")
+        .expect("second send task must not panic")
+        .expect("second send should reserve the released one-datagram budget");
+
+    metrics.release_datagram_capacity(&sm.queued_bytes, &session_notify, 1);
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn datagram_backpressure_global_notifier_is_scoped_to_server_owner() {
+    let owner_a = ServerMetrics::default();
+    let owner_b = ServerMetrics::default();
+
+    assert!(
+        !Arc::ptr_eq(
+            &owner_a.datagram_capacity_notify,
+            &owner_b.datagram_capacity_notify,
+        ),
+        "independent server owners must not share datagram-capacity wakeups"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn datagram_backpressure_close_before_wait_registration_returns_closed() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let limits = crate::limits::Limits {
+        max_queued_bytes_global: 1,
+        max_queued_bytes_per_session: 1,
+        backpressure_timeout_ms: 500,
+        ..crate::limits::Limits::default()
+    };
+
+    let result = timeout(
+        Duration::from_millis(50),
+        reserve_datagram_capacity(
+            &metrics,
+            &sm,
+            &notify,
+            &closed,
+            &limits,
+            1,
+            Instant::now() + Duration::from_millis(500),
+            None,
+        ),
+    )
+    .await
+    .expect("a close that preceded waiter registration must be observed promptly");
+
+    assert_eq!(result, Err(DatagramCapacityError::Closed));
+    assert_eq!(metrics.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn datagram_send_backpressure_timeout_does_not_count_as_drop() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let limits = crate::limits::Limits {
+        max_queued_bytes_global: 100,
+        max_queued_bytes_per_session: 100,
+        backpressure_timeout_ms: 20,
+        ..crate::limits::Limits::default()
+    };
+    assert!(metrics
+        .try_reserve_queued_bytes_with_session(&sm.queued_bytes, 100, 100, 100)
+        .is_ok());
+
+    let result = reserve_datagram_capacity(
+        &metrics,
+        &sm,
+        &notify,
+        &closed,
+        &limits,
+        1,
+        Instant::now() + Duration::from_millis(20),
+        None,
+    )
+    .await;
+
+    assert_eq!(result, Err(DatagramCapacityError::Timeout));
+    assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        metrics
+            .datagrams_dropped_queue_session
+            .load(Ordering::Relaxed),
+        0
+    );
+    assert_eq!(
+        metrics
+            .datagrams_dropped_queue_global
+            .load(Ordering::Relaxed),
+        0
+    );
+    assert_eq!(
+        metrics.datagrams_dropped_too_large.load(Ordering::Relaxed),
+        0
+    );
+    assert_eq!(
+        metrics
+            .datagrams_dropped_rate_limited
+            .load(Ordering::Relaxed),
+        0
+    );
+    assert!(metrics.backpressure_timeout_count.load(Ordering::Relaxed) >= 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn datagram_send_global_budget_wait_does_not_count_as_drop() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let filled = Arc::new(SessionMetrics::default());
+    let waiter_sm = Arc::new(SessionMetrics::default());
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let limits = crate::limits::Limits {
+        max_queued_bytes_global: 50,
+        max_queued_bytes_per_session: 100,
+        backpressure_timeout_ms: 20,
+        ..crate::limits::Limits::default()
+    };
+    assert!(metrics
+        .try_reserve_queued_bytes_with_session(&filled.queued_bytes, 50, 50, 100)
+        .is_ok());
+
+    let result = reserve_datagram_capacity(
+        &metrics,
+        &waiter_sm,
+        &notify,
+        &closed,
+        &limits,
+        1,
+        Instant::now() + Duration::from_millis(20),
+        None,
+    )
+    .await;
+
+    assert_eq!(result, Err(DatagramCapacityError::Timeout));
+    assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        metrics
+            .datagrams_dropped_queue_global
+            .load(Ordering::Relaxed),
+        0
+    );
+}
+
+fn full_session_budget(cap: u64) -> (Arc<ServerMetrics>, Arc<SessionMetrics>) {
+    let metrics = Arc::new(ServerMetrics::default());
+    let sm = Arc::new(SessionMetrics::default());
+    assert!(metrics
+        .try_reserve_queued_bytes_with_session(&sm.queued_bytes, cap, GLOBAL_MAX, cap)
+        .is_ok());
+    (metrics, sm)
+}
+
+fn parking_limits(cap: u64, timeout_ms: u64) -> crate::limits::Limits {
+    crate::limits::Limits {
+        max_queued_bytes_global: GLOBAL_MAX,
+        max_queued_bytes_per_session: cap,
+        backpressure_timeout_ms: timeout_ms,
+        ..crate::limits::Limits::default()
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn datagram_send_larger_than_session_budget_fails_queue_full_without_waiting() {
+    let (metrics, sm) = full_session_budget(100);
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let result = reserve_datagram_capacity(
+        &metrics,
+        &sm,
+        &notify,
+        &closed,
+        &parking_limits(100, 500),
+        101,
+        Instant::now() + Duration::from_millis(500),
+        None,
+    )
+    .await;
+
+    assert_eq!(result, Err(DatagramCapacityError::QueueFull));
+    assert_eq!(metrics.backpressure_wait_count.load(Ordering::Relaxed), 0);
+    assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn parked_datagram_sends_hold_at_most_the_session_budget_and_release_it() {
+    let (metrics, sm) = full_session_budget(100);
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let limits = parking_limits(100, 50);
+    let deadline = Instant::now() + Duration::from_millis(50);
+
+    let park = |bytes| {
+        reserve_datagram_capacity(
+            &metrics, &sm, &notify, &closed, &limits, bytes, deadline, None,
+        )
+    };
+    let first = park(60);
+    tokio::pin!(first);
+    assert!(
+        timeout(Duration::from_millis(5), &mut first).await.is_err(),
+        "the first send must park"
+    );
+    assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 60);
+
+    assert_eq!(park(41).await, Err(DatagramCapacityError::QueueFull));
+    assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 60);
+
+    let (first, second) = tokio::join!(first, park(40));
+    assert_eq!(first, Err(DatagramCapacityError::Timeout));
+    assert_eq!(second, Err(DatagramCapacityError::Timeout));
+    assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 0);
+}
+
+/// Five 25-byte sends made in order against a full 100-byte session: the
+/// waiting-bytes cap refuses the fifth at its call, and the four parked
+/// ones take freed budget in call order even though their futures first
+/// run in reverse.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parked_datagram_sends_take_budget_in_call_order_and_the_cap_refuses_the_last_call() {
+    let (metrics, sm) = full_session_budget(100);
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let limits = parking_limits(100, 2_000);
+    let deadline = Instant::now() + Duration::from_secs(2);
+
+    let places: Vec<_> = (0..5).map(|_| SendLinePlace::join(&sm, &notify)).collect();
+    let charged: Vec<_> = places.iter().map(|place| place.charge(25, 100)).collect();
+    assert_eq!(
+        charged,
+        [
+            Ok(()),
+            Ok(()),
+            Ok(()),
+            Ok(()),
+            Err(DatagramCapacityError::QueueFull)
+        ]
+    );
+    let mut places: Vec<_> = places.into_iter().take(4).map(Some).collect();
+
+    let order = Arc::new(StdMutex::new(Vec::new()));
+    let mut sends = Vec::new();
+    for call in (0..4).rev() {
+        let place = places[call].take().expect("place");
+        let (metrics, sm, notify, closed, limits, order) = (
+            Arc::clone(&metrics),
+            Arc::clone(&sm),
+            Arc::clone(&notify),
+            Arc::clone(&closed),
+            limits.clone(),
+            Arc::clone(&order),
+        );
+        sends.push(tokio::spawn(async move {
+            let reserved = reserve_datagram_capacity(
+                &metrics,
+                &sm,
+                &notify,
+                &closed,
+                &limits,
+                25,
+                deadline,
+                Some(&place),
+            )
+            .await;
+            if reserved.is_ok() {
+                order.lock().unwrap().push(call + 1);
+                // The quinn send is synchronous; the reservation goes back
+                // straight after it, before the place leaves the line.
+                metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 25);
+            }
+            drop(place);
+            reserved
+        }));
+    }
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(order.lock().unwrap().is_empty(), "nothing has budget yet");
+    metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 25);
+    for send in sends {
+        let outcome = timeout(Duration::from_secs(3), send)
+            .await
+            .expect("bounded")
+            .expect("task");
+        assert_eq!(outcome, Ok(()));
+    }
+    assert_eq!(*order.lock().unwrap(), vec![1, 2, 3, 4]);
+    assert!(sm.datagram_send_line.is_empty());
+    assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn parked_datagram_send_releases_its_waiting_bytes_once_it_reserves() {
+    let (metrics, sm) = full_session_budget(100);
+    let notify = Arc::new(Notify::new());
+    let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let limits = parking_limits(100, 500);
+
+    let send = reserve_datagram_capacity(
+        &metrics,
+        &sm,
+        &notify,
+        &closed,
+        &limits,
+        60,
+        Instant::now() + Duration::from_millis(500),
+        None,
+    );
+    tokio::pin!(send);
+    assert!(timeout(Duration::from_millis(5), &mut send).await.is_err());
+    assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 60);
+
+    metrics.release_datagram_capacity(&sm.queued_bytes, &notify, 100);
+    assert_eq!(
+        timeout(Duration::from_millis(200), send)
+            .await
+            .expect("woken"),
+        Ok(())
+    );
+    assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 0);
+    assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 60);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn datagram_backpressure_unrelated_server_release_does_not_release_waiter() {
+    let owner_a = Arc::new(ServerMetrics::default());
+    let owner_a_sm = Arc::new(SessionMetrics::default());
+    let owner_a_notify = Arc::new(Notify::new());
+    reserve(&owner_a, &owner_a_sm, SESSION_MAX);
+
+    let owner_a_waiter = tokio::spawn(wait_for_datagram_backpressure_slot(
+        Arc::clone(&owner_a),
+        Arc::clone(&owner_a_sm),
+        Arc::clone(&owner_a_notify),
+        1,
+        Instant::now() + Duration::from_millis(500),
+        Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    ));
+    await_backpressure_waiter(Arc::clone(&owner_a), 1)
+        .await
+        .expect("owner A waiter must reach the parked state");
+    tokio::task::yield_now().await;
+    assert_eq!(owner_a.backpressure_wait_count.load(Ordering::Relaxed), 1);
+
+    let owner_b = Arc::new(ServerMetrics::default());
+    let owner_b_sm = Arc::new(SessionMetrics::default());
+    let owner_b_notify = Arc::new(Notify::new());
+    reserve(&owner_b, &owner_b_sm, 1);
+    owner_b.release_datagram_capacity(&owner_b_sm.queued_bytes, &owner_b_notify, 1);
+
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    assert!(
+        !owner_a_waiter.is_finished(),
+        "an unrelated server release must not let owner A's waiter through"
+    );
+
+    owner_a.release_datagram_capacity(&owner_a_sm.queued_bytes, &owner_a_notify, SESSION_MAX);
+    timeout(Duration::from_millis(100), owner_a_waiter)
+        .await
+        .expect("the owning server release must wake its waiter")
+        .expect("owner A waiter must not panic")
+        .expect("owner A waiter must reserve capacity");
+    owner_a.release_datagram_capacity(&owner_a_sm.queued_bytes, &owner_a_notify, 1);
+
+    assert_eq!(owner_a.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(owner_a_sm.queued_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(owner_b.queued_bytes_global.load(Ordering::Relaxed), 0);
+    assert_eq!(owner_b_sm.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn unknown_session_has_no_datagram_read_state() {
+    assert!(get_datagram_read_state("missing-read-state").is_none());
+}
+
+// The read-side lifecycle wait gets its own notifier on purpose:
+// `release_datagram_capacity` fires the capacity notifier on every send, so
+// sharing it would wake a parked reader proportionally to the send rate on
+// the exact hot path the batch read exists to speed up.
+#[test]
+fn every_close_path_fires_the_dedicated_datagram_lifecycle_notify() {
+    let source = include_str!("session_registry/lifecycle.rs");
+    let body = source
+        .split("fn mark_state_closed_and_notify(")
+        .nth(1)
+        .and_then(|body| body.split("\n}").next())
+        .expect("mark_state_closed_and_notify must be parseable");
+    assert_eq!(
+        body.matches("datagram_lifecycle_notify.notify_waiters()")
+            .count(),
+        1,
+        "the single close funnel must wake read-side lifecycle waiters"
+    );
+}

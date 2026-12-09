@@ -59,6 +59,7 @@ impl ReadOwnership {
     }
 
     /// A handle born with a receive bridge already running.
+    #[cfg(test)]
     pub(crate) fn bridged() -> Self {
         Self(AtomicU8::new(ReadOwnershipState::Bridged as u8))
     }

@@ -24,8 +24,8 @@ use napi_derive::napi;
 /// budget — ~20% of G2's p99 ≤ 5 ms ingest bound, which is where a stalled
 /// emitter would surface, and in the wrong place — allows 11,111 targets.
 ///
-/// `packages/webtransport/src/datagram-mirror.ts` holds the only other copy and
-/// `packages/webtransport/test/native-datagram-mirror.test.ts` asserts the two
+/// `packages/webtransport/src/native/datagrams/datagram-mirror.ts` holds the only other copy and
+/// `packages/webtransport/test/native/datagrams/native-datagram-mirror.test.ts` asserts the two
 /// agree and that no third has appeared.
 pub(crate) const DATAGRAM_MIRROR_MAX: u32 = 10_000;
 
@@ -46,9 +46,10 @@ pub(crate) enum MirrorFailure {
     /// Payload is larger than the target's `maxDatagramSize`, or quinn refused
     /// the send outright. Permanent for this payload.
     QueueFull = 2,
-    /// The target had no queued-byte budget at this instant. The mirror never
-    /// waits (design M3), so this is where backpressure lands; the caller's
-    /// remedy is `session.sendDatagram()` on just these targets.
+    /// The target had no queued-byte budget at this instant, or a parked send
+    /// to it is still waiting (the mirror never overtakes one). The mirror
+    /// never waits (design M3), so this is where backpressure lands; the
+    /// caller's remedy is `session.sendDatagram()` on just these targets.
     WouldBlock = 3,
     /// The caller handed over more than `DATAGRAM_MIRROR_MAX` targets and this
     /// index is past the cap. Unreachable through the TypeScript wrapper, which
@@ -110,7 +111,7 @@ pub struct DatagramMirrorAdmission {
     /// a synchronous N-API `Err` as a JavaScript exception: it hands the error
     /// object back as the *return value*, so a `try`/`catch` around the call
     /// never runs and the caller decodes an `Error` as if it were an envelope
-    /// (observed on Bun 1.3.14, `packages/webtransport/test/native-datagram-mirror-paced.test.ts`).
+    /// (observed on Bun 1.3.14, `packages/webtransport/test/native/datagrams/native-datagram-mirror-paced.test.ts`).
     pub paced: bool,
     pub admitted: u32,
     pub refused: Uint32Array,
@@ -218,113 +219,5 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_empty_target_list_produces_an_empty_envelope() {
-        let result = fan_out(0, |_| unreachable!("nothing to send"));
-        assert_eq!(result.sent, 0);
-        assert!(result.failed.is_empty());
-        assert!(result.codes.is_empty());
-    }
-
-    #[test]
-    fn every_target_is_attempted_and_a_failure_does_not_stop_the_fan_out() {
-        let mut attempted = Vec::new();
-        let result = fan_out(5, |index| {
-            attempted.push(index);
-            if index == 0 {
-                Some("E_SESSION_CLOSED")
-            } else {
-                None
-            }
-        });
-        assert_eq!(
-            attempted,
-            vec![0, 1, 2, 3, 4],
-            "a dead target at index 0 must not end the broadcast"
-        );
-        assert_eq!(result.sent, 4);
-        assert_eq!(result.failed, &[0]);
-        assert_eq!(result.codes, &[MirrorFailure::SessionClosed as u8]);
-    }
-
-    #[test]
-    fn failures_carry_their_own_index_and_code_in_target_order() {
-        let result = fan_out(4, |index| match index {
-            1 => Some(crate::session::WOULD_BLOCK),
-            3 => Some("E_QUEUE_FULL"),
-            _ => None,
-        });
-        assert_eq!(result.sent, 2);
-        assert_eq!(result.failed, &[1, 3]);
-        assert_eq!(
-            result.codes,
-            &[
-                MirrorFailure::WouldBlock as u8,
-                MirrorFailure::QueueFull as u8
-            ]
-        );
-    }
-
-    #[test]
-    fn sent_and_failed_always_account_for_every_target() {
-        for failing in [0usize, 1, 3, 8] {
-            let result = fan_out(8, |index| {
-                if index % 3 == failing % 3 {
-                    Some("E_SESSION_CLOSED")
-                } else {
-                    None
-                }
-            });
-            assert_eq!(
-                result.sent + result.failed.len(),
-                8,
-                "the envelope must account for every target"
-            );
-        }
-    }
-
-    #[test]
-    fn an_unmapped_code_degrades_to_queue_full_rather_than_panicking() {
-        assert_eq!(
-            MirrorFailure::from_code("E_SOMETHING_NEW"),
-            MirrorFailure::QueueFull
-        );
-        assert_eq!(
-            MirrorFailure::from_code("E_SESSION_CLOSED"),
-            MirrorFailure::SessionClosed
-        );
-        assert_eq!(
-            MirrorFailure::from_code(crate::session::WOULD_BLOCK),
-            MirrorFailure::WouldBlock
-        );
-    }
-
-    #[test]
-    fn the_over_cap_tail_is_reported_rather_than_dropped() {
-        let cap = DATAGRAM_MIRROR_MAX as usize;
-        let mut attempted = 0usize;
-        let result = fan_out(cap + 3, |_| {
-            attempted += 1;
-            None
-        });
-        assert_eq!(attempted, cap, "only the in-cap prefix is attempted");
-        assert_eq!(result.sent, cap);
-        assert_eq!(result.failed, &[cap as u32, cap as u32 + 1, cap as u32 + 2]);
-        assert!(result
-            .codes
-            .iter()
-            .all(|code| *code == MirrorFailure::TooManyTargets as u8));
-    }
-
-    #[test]
-    fn the_cap_is_the_only_bound_on_the_attempted_prefix() {
-        let cap = DATAGRAM_MIRROR_MAX as usize;
-        assert_eq!(split_at_cap(0), 0);
-        assert_eq!(split_at_cap(1), 1);
-        assert_eq!(split_at_cap(cap), cap);
-        assert_eq!(split_at_cap(cap + 1), cap);
-    }
-}
+#[path = "datagram_mirror_tests.rs"]
+mod tests;

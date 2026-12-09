@@ -10,7 +10,7 @@ the step-by-step sharded setup is in [`scenarios/deployment.md`](scenarios/deplo
 
 Everything here is pinned to **draft-ietf-quic-load-balancers-21**, the same
 revision as `crates/native/src/quic_lb.rs` and
-`packages/webtransport/src/quic-lb.ts`.
+`packages/webtransport/src/native/options/quic-lb.ts`.
 
 ## The problem in one paragraph
 

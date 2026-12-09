@@ -16,7 +16,7 @@ no separate job:
   `decode_literal_headers`, `unwrap_datagram`) and
   `parsers_never_panic_on_structured_adversarial_input` (maximal varints,
   all-continuation QPACK integers, truncations).
-- `crates/wasm/src/endpoint_tests.rs` (the endpoint's test module):
+- `crates/wasm/src/endpoint_tests/frames_qpack.rs` (the endpoint's test module):
   `decode_frame_header_never_panics_on_random_input` (100k inputs) plus the
   oversized-frame and QPACK-overflow regression tests.
 
@@ -50,7 +50,7 @@ gate:
   DER), HandleAllocator boundaries, WtEndpoint event dispatch, event encoding,
   and governor boundary arithmetic.
 - The stable property-test step covers the hand-rolled H3/QPACK parser tests
-  plus the Bun-side `packages/webtransport/test/wasm-limits.test.ts` decoder
+  plus the Bun-side `packages/webtransport/test/wasm/limits/wasm-limits.test.ts` decoder
   harness.
 - When `cargo-fuzz` or `llvm-symbolizer` is missing for the pinned release
   toolchain, the smoke runner fails with an artifacted tooling blocker instead

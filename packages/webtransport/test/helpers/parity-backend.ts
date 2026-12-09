@@ -13,13 +13,14 @@
 import {
 	connectWasm,
 	normalizeWasmEndpointOptions,
+	validateWasmConnectOptions,
 	type WasmConnectOptions,
 	type WasmSession,
 	WasmTransportManager,
 	WasmWebTransport,
 	wasmClientPoolMetricsSnapshot,
-} from "../../src/backend.js";
-import type { WasmModule } from "../../src/backend-wasm.js";
+} from "../../src/wasm/api.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
 import {
 	clientPoolMetricsSnapshot,
 	WebTransport,
@@ -31,9 +32,9 @@ import {
 	type PortableServer,
 	type PortableServerSession,
 } from "../../src/portable.js";
-import type { WebTransportCloseInfo } from "../../src/types.js";
-import { InMemoryRelay } from "../../src/wasm-relay.js";
-import type { WasmWebTransportOptions } from "../../src/wasm-webtransport.js";
+import type { WebTransportCloseInfo } from "../../src/shared/types.js";
+import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
+import type { WasmWebTransportOptions } from "../../src/wasm/facade/wasm-webtransport.js";
 import { type GeneratedCert, generateLocalhostCert } from "./certs.js";
 import { nextPort, openWTWithRetry } from "./network.js";
 import { loadWasmModule, wasmAvailable } from "./wasm-availability.js";
@@ -258,24 +259,37 @@ async function createWasmHarness(
 	});
 	const certHashBase64 = server.certHashBase64;
 
+	// What a wasm user passes to connectWasm for the options native takes on
+	// `new WebTransport(url, options)`. `tls` is native-only here (the native
+	// harness skips verification); the wasm client pins the server's live hash
+	// unless the caller pins or pools. Pooling forbids pinning and wasm has no
+	// insecureSkipVerify, so pooled connects here cannot establish — the
+	// pooled-reuse tests are guarded on wasm and covered by wasm-parity-helpers.
+	const connectOptions = (
+		clientOpts: ParityOpenOptions,
+	): WasmConnectOptions => ({
+		limits: clientOpts.limits as WasmConnectOptions["limits"],
+		allowPooling: clientOpts.allowPooling,
+		requireUnreliable: clientOpts.requireUnreliable,
+		congestionControl: clientOpts.congestionControl,
+		serverCertificateHashes: clientOpts.serverCertificateHashes,
+		strictW3CErrors: clientOpts.strictW3CErrors,
+		datagramsReadableType: clientOpts.datagramsReadableType,
+		...(clientOpts.allowPooling || clientOpts.serverCertificateHashes
+			? {}
+			: { certHashBase64 }),
+	});
+	const wrapOptions = (clientOpts: ParityOpenOptions) => ({
+		strictW3CErrors: clientOpts.strictW3CErrors,
+		datagramsReadableType: clientOpts.datagramsReadableType,
+	});
+
 	const connect = async (clientOpts: ParityOpenOptions = {}) => {
 		const ephemeralClient = {
 			address: "127.0.0.1",
 			port: nextPort(25400, 2000),
 		};
-		const connectOpts: WasmConnectOptions = {
-			limits: clientOpts.limits as WasmConnectOptions["limits"],
-			allowPooling: clientOpts.allowPooling,
-			requireUnreliable: clientOpts.requireUnreliable,
-			congestionControl: clientOpts.congestionControl,
-			strictW3CErrors: clientOpts.strictW3CErrors,
-			datagramsReadableType: clientOpts.datagramsReadableType,
-			// Wasm clients verify this self-signed server by pinning its live
-			// hash. Pooling forbids pinning and wasm has no insecureSkipVerify,
-			// so pooled connects here cannot establish — the pooled-reuse tests
-			// are guarded on wasm and covered by wasm-parity-helpers instead.
-			...(clientOpts.allowPooling ? {} : { certHashBase64 }),
-		};
+		const connectOpts = connectOptions(clientOpts);
 		const { session, manager } = await connectWasm(
 			wasm,
 			relay.endpoint(ephemeralClient),
@@ -284,12 +298,12 @@ async function createWasmHarness(
 			`${serverAddr.address}:${serverAddr.port}`,
 			connectOpts,
 		);
-		return { session, manager, connectOpts };
+		return { session, manager };
 	};
 
 	const open = async (clientOpts: ParityOpenOptions = {}) => {
-		const { session, manager, connectOpts } = await connect(clientOpts);
-		const wt = new WasmWebTransport(session, connectOpts);
+		const { session, manager } = await connect(clientOpts);
+		const wt = new WasmWebTransport(session, wrapOptions(clientOpts));
 		const originalClose = wt.close.bind(wt);
 		wt.close = (info?: WebTransportCloseInfo) => {
 			originalClose(info);
@@ -298,13 +312,13 @@ async function createWasmHarness(
 		return wt;
 	};
 
-	// `construct` hands back a real WasmWebTransport — never a stub — but the
-	// suites call it synchronously to assert option validation, and connecting
-	// is async. Keep one live session in reserve for it. The constructor
-	// validates its options before it touches the session, so every option
-	// assertion exercises the real path. Callers that then `close()` really do
-	// close this session; a later `construct()` still validates correctly
-	// because `WasmSession.close()` is idempotent and validation runs first.
+	// Native `construct` is the synchronous URL constructor; wasm has none, and
+	// connecting is async. So `construct` runs the checks connectWasm makes
+	// before it dials (validateWasmConnectOptions, the same function), then
+	// hands back a real WasmWebTransport over a session kept in reserve. The
+	// connect-time options are validated there, not applied — `open` applies
+	// them. Callers that then `close()` really do close this session; a later
+	// `construct()` still works because `WasmSession.close()` is idempotent.
 	const spare = await connect();
 
 	return {
@@ -313,7 +327,11 @@ async function createWasmHarness(
 		port: 0,
 		open,
 		construct(clientOpts: ParityOpenOptions = {}) {
-			return new WasmWebTransport(spare.session as WasmSession, clientOpts);
+			validateWasmConnectOptions(connectOptions(clientOpts));
+			return new WasmWebTransport(
+				spare.session as WasmSession,
+				wrapOptions(clientOpts),
+			);
 		},
 		async openAndClose(clientOpts = {}) {
 			const wt = await open(clientOpts);

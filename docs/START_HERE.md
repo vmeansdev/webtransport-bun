@@ -15,8 +15,9 @@ Use this page as the entry point by role.
 
 1. API surface and guarantees: [`SPEC.md`](SPEC.md)
 2. Setup and first run: [`GETTING_STARTED.md`](GETTING_STARTED.md)
-3. Migration from WebSocket patterns: [`MIGRATION_WEBSOCKET.md`](MIGRATION_WEBSOCKET.md)
-4. Troubleshooting: [`FAQ.md`](FAQ.md)
+3. Upgrading from 0.3.x: [`MIGRATION_0.3_TO_1.0.md`](MIGRATION_0.3_TO_1.0.md)
+4. Migration from WebSocket patterns: [`MIGRATION_WEBSOCKET.md`](MIGRATION_WEBSOCKET.md)
+5. Troubleshooting: [`FAQ.md`](FAQ.md)
 
 ## If you are operating in production
 
@@ -31,3 +32,4 @@ Use this page as the entry point by role.
 1. Contribution process: [`CONTRIBUTING`](https://github.com/vmeansdev/webtransport-bun/blob/main/CONTRIBUTING.md)
 2. Architecture and invariants: [`ARCHITECTURE.md`](ARCHITECTURE.md)
 3. API parity scope: [`PARITY_MATRIX.md`](PARITY_MATRIX.md)
+4. Agent workflow and conventions: [`AGENT_WORKFLOW.md`](AGENT_WORKFLOW.md)

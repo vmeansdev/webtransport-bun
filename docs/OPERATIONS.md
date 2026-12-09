@@ -25,11 +25,24 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   closed before its CONNECT completed takes its connection with it. There is
   no public per-connection close: close each session, or the transport
   manager (`manager.close()`), which ends every connection on the endpoint.
-- **Inbound host-queue pressure** can also close the entire QUIC connection
-  (budget is keyed by `conn`, not per WT `sessionId`).
+- **Queued-byte budgets are per session.** `maxQueuedBytesPerSession` is
+  charged per WebTransport session, as on native, so a session that stops
+  reading fills only its own budget: its further datagrams are dropped (and
+  counted), its streams wait, and its server `sendDatagram` calls wait, while
+  sibling sessions on the same QUIC connection keep receiving and sending.
+  `maxQueuedBytesGlobal` bounds the sum over every session of the endpoint.
+  Until 1.0.0 the budget was per QUIC connection and its sessions shared it.
+- **Stream caps are per session.** `maxStreamsPerSessionBidi` and
+  `maxStreamsPerSessionUni` count each WebTransport session's streams, the
+  peer's and its own, as on native: a session at its cap has its next peer
+  stream refused with code 0 and its next local open fail with
+  `E_LIMIT_EXCEEDED`, while sibling sessions on the same QUIC connection open
+  streams up to their own caps. `maxStreamsGlobal` bounds the sum. Until 1.0.0
+  the caps were counted per QUIC connection and its sessions shared them.
 - **`enable0Rtt`**: default false. Ticket stores are **per-endpoint** unless
   you set `shareProcess0RttTicketStore: true` (loopback / same-process resume
-  only). Optional `ticketStore` (JS `TicketStoreHost`) hydrates opaque client
+  only; the endpoints then share their TLS config, and each keeps its own
+  limits, idle timeout and congestion control). Optional `ticketStore` (JS `TicketStoreHost`) hydrates opaque client
   tickets into the Rust store before connect. Manager `close()` auto-dumps when
   a store is configured; `dumpTicketsToHost(authority)` remains available for
   explicit dump after NST. Hosts: `MemoryTicketStoreHost`, `FileTicketStoreHost`
@@ -39,11 +52,12 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   index outbound CONNECT/status; expect extra encoder/decoder-stream traffic.
 - **CONNECT admission (wasm)**: concurrent unlatched + active WT sessions are
   capped by `wtMaxSessions` / peer `SETTINGS_WT_MAX_SESSIONS`; over-cap
-  CONNECTs get early RESET (no MiB HEADERS buffering). Handshake /
-  stream-open **rate-limit buckets are not charged** at CONNECT classify —
-  those buckets still gate UDP handshakes and WT stream opens only. Size
-  `wtMaxSessions` for CONNECT storm resistance; do not assume handshake
-  rate limits alone throttle Extended CONNECT floods.
+  CONNECTs get early RESET (no MiB HEADERS buffering). The handshake
+  rate-limit bucket is charged once per connection, at its first CONNECT
+  (answered 429 when over, as native); further CONNECTs on the same
+  connection are not charged, and the stream-open bucket gates WT stream
+  opens only. Size `wtMaxSessions` for CONNECT storm resistance; do not
+  assume handshake rate limits alone throttle Extended CONNECT floods.
 
 - **Session flow control (wasm)**: with `wtMaxSessions > 1` (the default is
   2) the engine grants each session stream and data credit with
@@ -52,13 +66,13 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   connection when it sees any. The stream grant is a per-session window of
   `maxStreamsPerSessionBidi` / `maxStreamsPerSessionUni` (default 200 each),
   raised with a new capsule as the peer's streams finish. It is a grant, not
-  a guarantee: those two limits are still enforced per connection, across
-  all its sessions and our own streams, and a stream over that cap is reset
-  as before. Only a peer known to run flow control (one that has sent a
+  a guarantee: those two limits are still enforced on each session, counting
+  its own streams too, and a peer stream over them is refused with code 0 as
+  before. Only a peer known to run flow control (one that has sent a
   flow-control capsule, or a true multi-session peer) is held to the window;
   opening past it ends that session with `WT_FLOW_CONTROL_ERROR`. Chromium,
   Firefox and Safari on macOS 27 ignore the capsules and are limited by QUIC
-  and the per-connection cap alone. The data grant is the maximum value, so
+  and the per-session caps alone. The data grant is the maximum value, so
   the queued-byte budgets remain the real cap on memory. Capsules the peer sends are honoured per dimension
   (bidirectional streams, unidirectional streams, data): once the peer has
   sent a limit for one, opening past it fails with `E_LIMIT_EXCEEDED:
@@ -84,6 +98,7 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 - backpressureTimeoutCount
 - rateLimitedCount, limitExceededCount
 - streamsAbandoned (native; above zero is an application stream leak, see "Abandoned streams")
+- streamsIdle on session snapshots, and the `stream limit reached with <N> idle stream(s)` warning (both engines; see "Abandoned streams")
 
 See docs/METRICS.md for full metrics reference and structured log format.
 
@@ -192,7 +207,21 @@ At `maxHandshakesInFlight`, the server answers a new dial with QUIC
 `E_LIMIT_EXCEEDED` (in 1.0.0-rc.5 and earlier, a code-less `E_INTERNAL`).
 At `maxSessions`, the server completes the handshake and then closes the
 session with code 3992 / reason `E_LIMIT_EXCEEDED`; `connect()` rejects with
-`E_LIMIT_EXCEEDED`. Both increment `limitExceededCount`, as does a handshake
+`E_LIMIT_EXCEEDED`. A session's `maxSessions` slot is free again as soon as the
+session closes, on both engines: a wasm connection left without sessions
+lingers up to `handshakeTimeoutMs` before it closes, but holds no slot (until
+1.0.0 it held its slot for that whole time, so a full server refused new
+dials for about 10 s after a session closed). Both engines do this, and either client reports both
+refusals as `E_LIMIT_EXCEEDED` against either server. Both servers close when
+the CONNECT arrives, without answering it, so no client ever sees a refused
+session as established (until 1.0.0 the native server sent the CONNECT `200`
+first, and a client's `ready` could resolve before the 3992 close landed:
+about 6 rounds in 1000 with 6 concurrent connects). Until 1.0.0 the wasm server refused an
+over-cap connection at the QUIC level instead, and its clients saw
+`E_SESSION_CLOSED`. The cost of the native shape: a peer over `maxSessions`
+now completes a TLS handshake and holds one `maxHandshakesInFlight` slot (no
+session slot, no streams, no datagrams) until its CONNECT arrives or
+`handshakeTimeoutMs` runs out. Both increment `limitExceededCount`, as does a handshake
 that runs out of `handshakeTimeoutMs`. Both are a
 **transient admission signal from a healthy server** — "not right now", never
 "go away". The handshake cap in particular bounds *instantaneous concurrency*
@@ -201,6 +230,27 @@ server clearing a handshake in ~10 ms sustains hundreds of establishments per
 second under a cap of 200, while a single synchronized wave deeper than the
 cap sees its overflow refused in the first instant, however idle the server
 was a moment earlier.
+
+Over the per-IP handshake rate (`rateLimits.handshakesPerSec` /
+`handshakesBurst`), the server completes the QUIC handshake and answers the
+CONNECT with HTTP 429; `connect()` rejects with `E_RATE_LIMITED`, counted in
+`rateLimitedCount`, on both engines and against either server (until 1.0.0 the
+wasm server refused such a connection at the QUIC level and its clients saw
+`E_LIMIT_EXCEEDED`; a wasm client also read a 429 as `E_SESSION_CLOSED`). A
+connection carrying several wasm sessions (`wtMaxSessions` > 1) is charged one
+handshake. A native client reports any non-2xx CONNECT answer as
+`E_RATE_LIMITED` (a known limitation: a 404 or 500 from a non-WebTransport
+server reads as a rate limit too); a wasm client reports 429 so and any other
+status as `E_SESSION_CLOSED`.
+
+A native server's endpoint keeps draining for a moment after `server.close()`
+resolves. A native client that dials the closed port in that window is
+refused at the QUIC level and rejects with `E_LIMIT_EXCEEDED` ("admission
+limit") at once; once the endpoint is gone the dial gets no answer and
+rejects with `E_HANDSHAKE_TIMEOUT`. On macOS the first window was under
+150 ms in a local probe, but its length is not bounded by the API. Treat
+either code from a server you just closed as "not listening", not as
+overload.
 
 A third limit looks like a rate but caps concurrency:
 `rateLimits.handshakesBurst` (default 40) is also the most sessions one client
@@ -259,19 +309,21 @@ it.
 ## Runbook: datagram enqueue p99 high
 
 When datagram enqueue p99 > 10ms:
-- **Cause**: `sendDatagram()` waits when the session's or the server's queued-bytes
-  budget is full, which happens when datagrams are produced faster than QUIC
+- **Cause**: a server `sendDatagram()` waits (on native and wasm alike) when the
+  session's or the server's queued-bytes budget is full, which happens when datagrams are produced faster than QUIC
   can send them (congestion window, a slow path, CPU contention).
 - **Check**: `backpressureWaitCount` and `backpressureTimeoutCount` (rising
-  together with the p99 confirms budget waits), `datagramSendsAsync` (sends
-  that had to park), `queuedBytesGlobal`, and per-session
+  together with the p99 confirms budget waits), `datagramSendsAsync` (native:
+  sends that had to park), `queuedBytesGlobal`, and per-session
   `session.metricsSnapshot().queuedBytes` to find the sessions holding bytes.
 - **Actions**: Pace the producer (await each `sendDatagram()` promise, or drop
   stale datagrams at the application layer); lower `backpressureTimeoutMs` so
   a stuck session fails fast with `E_BACKPRESSURE_TIMEOUT` instead of
   queueing; scale out. Datagrams use `maxQueuedBytesPerSession` and
   `maxQueuedBytesGlobal`, never `maxQueuedBytesPerStream`, and raising those
-  budgets lengthens the waits rather than shortening them.
+  budgets lengthens the waits rather than shortening them. A budget that unread
+  inbound datagrams or stream data fill is freed by reading them. Client sends
+  never wait: they fail at once with `E_QUEUE_FULL`.
 
 ## Runbook: stream open p99 high
 
@@ -371,6 +423,16 @@ startup on them.
 - **Debug mode:** set `createServer({ debug: true, ... })` to turn native redaction off:
   full messages plus `sessionId`, `peerIp` and `peerPort` in log events. Use only in
   trusted environments.
+- **Client logs:** `connect(url, { log })` reports, at most once per session each,
+  a failed connect with its `E_*` code, a session the server refused or that idled
+  out, a local stream-cap refusal, a backpressure timeout and the first abandoned
+  stream (the full list is in docs/SPEC.md, "Client log events"). By default the
+  text is static plus the code; `connect(url, { log, debug: true })` adds the
+  connect error chain, the server's `host:port`, and `sessionId`, `peerIp` and
+  `peerPort` on session events. Unlike the server, whose redacted events read
+  `native warning (redacted)`, a redacted client event keeps its static text and
+  code, because neither names anything about the peer. Without `log` the client
+  runs no log task at all.
 
 ## Tuning guide
 
@@ -387,9 +449,14 @@ stream when the connection is created, so a higher cap costs more time and
 memory on every handshake, whether or not the peer ever opens that many streams.
 The accepted ceiling is 65,536 (above it `E_INVALID_ARGUMENT`); the default is
 200. Choose the cap from real peak concurrency, not as a large safety margin.
+The QUIC limit on concurrent peer streams is the cap plus 16 for HTTP/3's own
+streams; the wasm engine, whose connections can carry `wtMaxSessions`
+sessions, sets that per session, so a connection's limit is `(cap + 16) ×
+wtMaxSessions`, at most 65,552 per type, and costs that many entries.
 Per-connection bytes are not quoted here because they have not been measured.
 Millisecond limits (`backpressureTimeoutMs`, `handshakeTimeoutMs`,
-`idleTimeoutMs`, `keepAliveIntervalMs`) are capped at 2,147,483,647.
+`idleTimeoutMs`, `keepAliveIntervalMs`, `streamIdleWarningMs`) are capped at
+2,147,483,647.
 
 ### Abandoned streams
 
@@ -397,15 +464,25 @@ Every open stream holds one slot against `maxStreamsPerSessionBidi` or
 `maxStreamsPerSessionUni` and against `maxStreamsGlobal`. On the native engine
 the slot is released when one of these happens:
 
-- a bidirectional or incoming unidirectional stream is read to the end
-  (consume it, or call `resume()` to discard the data), or the application
-  calls `destroy()` on it or stops its readable side;
-- an outgoing unidirectional stream is ended with `end()` or destroyed;
+- an incoming unidirectional stream is read to the end (consume it, or call
+  `resume()` to discard the data), or the application calls `destroy()` on it
+  or stops it;
+- an outgoing unidirectional stream is ended with `end()`, reset, destroyed
+  or stopped by the peer;
+- both halves of a bidirectional stream are done: its readable side read to
+  the end, reset by the peer or stopped, and its writable side ended (the FIN
+  acknowledged), reset or stopped by the peer. `destroy()` does both;
 - the session closes.
 
-Ending only the writable side of a bidirectional stream does not release it:
-the engine reads the stream only when the application asks, so it never sees
-the peer finish a stream that nobody reads.
+Either half alone does not release a bidirectional stream. The engine reads
+the stream only when the application asks, so it never sees the peer finish a
+stream that nobody reads; and a writable that is never ended holds the slot
+(and the peer's QUIC stream credit) after the readable is done. One exception:
+once the readable side has ended by any means (read to the peer's end, reset
+by the peer, stopped locally, or handed to a read sink), an untouched writable
+is also ended by the peer's STOP_SENDING, as a destroyed peer stream sends. A
+small watcher (no write queue) waits for it, and ends with the stream, its
+first write, a reset or the session.
 
 A stream the application drops without doing any of this keeps its slot until
 the JavaScript garbage collector finalises the stream object, which has no
@@ -414,8 +491,37 @@ deadline. Enough of them make new streams on that session fail with
 `streamsAbandoned` on the session's `metricsSnapshot()`, for server and client
 sessions alike. A server also sums its sessions in its own `streamsAbandoned`
 (`webtransport_streams_abandoned_total`) and writes one `warn` log line for the
-first; a client session has only the counter. The count should stay at zero;
+first; a client session writes the same line to its `connect()` `log` callback,
+once per session, when it has one. The count should stay at zero;
 anything above it is a stream leak in the application.
+
+Server streams in W3C form are the exception: the incoming streams of a root
+`ServerSession` and every stream of a `/portable` session on the native engine
+are held by their session, so a dropped one keeps its slot until the session
+closes and is never counted in `streamsAbandoned`.
+
+The wasm engine follows that rule for every stream, incoming or created, on
+servers and clients: the session holds each stream object, so garbage
+collection never runs for a dropped one and it keeps its slot until the
+stream ends on the wire (both halves, as above) or the session closes. There
+is nothing to count, so wasm sessions and servers have no
+`streamsAbandoned`; watch `streamsActive` against the caps instead.
+
+The recommended signal on both engines is the idle-stream check
+(`limits.streamIdleWarningMs`, default 30000 ms; docs/SPEC.md, "Idle
+streams"). Every session's `metricsSnapshot()` reports `streamsIdle`, the
+streams the application holds and has not read, written, closed, cancelled,
+reset or stopped for that long, whatever the engine or the stream form. A
+session that reaches a stream cap while any of them are idle logs one `warn`
+event to its `log` (`stream limit reached with <N> idle stream(s) ...`),
+before the caps run out rather than after garbage collection. A stream the
+application is waiting on is not idle however quiet the peer is: a read
+outstanding (a pending `read()`, a `pipeTo` or `for await`, a flowing Node
+stream, a group-fed server read) or a read sink attached. So a long-lived
+control stream parked on a read stays out of `streamsIdle`; what remains is a
+stream nobody reads or writes, which is what a leak looks like. Set the
+threshold above the longest gap you expect between one read being answered
+and the next being asked for, or 0 to turn the check off.
 
 ### Flow-control windows
 
@@ -456,6 +562,35 @@ queued datagram is also charged to the per-session byte budget.
 `maxQueuedBytesGlobal` does **not** bound the windows — it is a different
 accounting, so a 512 MiB global governor gives no protection at all against
 the window ceiling.
+
+The wasm engine derives the same three windows from the same governors (it
+takes no explicit windows), for each of the `wtMaxSessions` sessions a QUIC
+connection may carry: a connection's receive and send windows are
+`wtMaxSessions` times the session window. Unlike native, no wasm stream
+window is below 16 KiB, so HTTP/3's own streams always fit with tiny byte
+budgets. Until 1.0.0 it kept quinn's
+defaults, 1.25 MB per stream and no connection limit on what a peer could
+send it unread, and 10 MB of unacknowledged sends per connection, whatever
+the governors said.
+
+The wasm governors charge only what the engine has received and the
+application has not read (datagrams and stream data, each against the
+per-session cap in full), per WebTransport session. Stream sends are not
+charged and `queuedBytes` does not show them: a wasm write goes straight
+into QUIC's send buffer, bounded by the peer's stream window and the send
+window, where native first queues up to `maxQueuedBytesPerStream` per stream
+ahead of QUIC and counts it. A writer whose peer does not read sees the same
+thing on both engines: writes complete until those bounds are full, then a
+write waits and fails with `E_BACKPRESSURE_TIMEOUT` after
+`backpressureTimeoutMs`; native accepts about one stream budget more before
+it waits. A QUIC
+connection carrying `wtMaxSessions` sessions can therefore hold up to
+`wtMaxSessions × maxQueuedBytesPerSession` of unread bytes (4 MiB at the
+defaults of 2 sessions and 2 MiB), and `maxQueuedBytesGlobal` caps the whole
+endpoint. Bytes that arrive before their session is known are not charged
+because none are read: a stream's payload is read only after its session id,
+which is read one byte at a time, and a datagram for a session that is not
+established is dropped.
 
 | config | per session | × 2000 sessions | sessions that fit 8 GiB |
 |---|---|---|---|
@@ -544,11 +679,16 @@ read group").
   load, and only the exact value `0` turns the group off. Every readable then
   pulls the addon directly, one crossing per read. Use it to rule the group in
   or out of a regression. It is supported and keeps its meaning across 1.x.
-- **Memory is bounded by the same budgets as the direct path.** The group
-  reads nothing ahead: a stream's feeder makes one native read per read its
-  consumer has outstanding. Bytes a stalled reader has not asked for stay in
-  the transport, under QUIC flow control and
-  `maxQueuedBytesGlobal` / `PerSession` / `PerStream`. On top of that, the
+- **Memory is bounded by the same budgets as the direct path.** The group,
+  like the direct pull, reads at most one chunk ahead: a stream's feeder makes
+  one native read per read its consumer has outstanding, plus one after each
+  chunk a waiting read took (Bun pulls a byte stream once for several waiting
+  reads; `docs/SPEC.md`, "Read-ahead"). That chunk waits in the readable's
+  queue still charged to `maxQueuedBytesGlobal` / `PerSession` / `PerStream`
+  and shows in `queuedBytes`, so a session whose consumers all stall holds up
+  to one chunk per stream there. Everything else a stalled reader has not
+  asked for stays in the transport, under QUIC flow control and the same
+  budgets. On top of that, the
   group holds at most one crossing in flight: up to 4096 entries and 1 MiB of
   payload. Each entry's native buffer and reservation are released as soon as
   its JavaScript copy exists. Per-stream state (a key and a feeder) leaves the

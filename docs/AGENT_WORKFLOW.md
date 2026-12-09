@@ -1,0 +1,56 @@
+# Agent Workflow and Operational Conventions
+
+Durable engineering conventions for automated and human contributors working in this repository. Keep [AGENTS.md](../AGENTS.md) concise; place detailed operational guidance here or in the topic docs listed there.
+
+## Runtime and toolchain selection
+
+- Prefer `bun` and `bunx --bun` over `npx` for project scripts, TypeScript checks, and tests (use `bun --bun` / `bunx --bun` where a Node shebang would otherwise pick Node).
+- Use Node only for an explicitly requested Node-compatibility check, and use the bundled Node installation—never a mise-managed Node installation.
+- Rust uses the version pinned in `rust-toolchain.toml` and `.github/release-toolchain.json`. If an exported `RUSTUP_TOOLCHAIN` overrides it, pass `cargo +<version>`.
+
+## Worktrees and tracked hygiene
+
+- For isolated parallel work, create worktrees with `git wt-add` when installed on the machine (same arguments as `git worktree add`; copy-on-write clones `target`, `node_modules`, and machine-local `.cargo` so the worktree starts warm).
+- Never commit local planning/issue scratch or evidence bundles: `.scratch/`, `docs/superpowers/`, `.release-evidence/`, `.bench-evidence/`, and non-fixture `*.jsonl` files are forbidden by `scripts/check-tracked-hygiene.sh` (enforced in pre-commit and CI).
+- Keep project documentation under `docs/` rather than adding new markdown files to the repository root.
+- Local feature issues and specs, when used, live untracked under `.scratch/<feature>/` (`spec.md` and `issues/<NN>-<slug>.md` with a `Status:` header and `## Comments` history).
+
+## Planning, reviews, and autonomous execution
+
+- Major architectural or multi-file refactors use an explicit plan under `docs/superpowers/plans/` (untracked/local-only, not `/tmp`) reviewed sequentially by an Architect pass and a Critic pass before execution:
+  - Set `Status: APPROVED` before the final approving review round and bind verdicts to the exact plan path and SHA; any edit after a verdict invalidates it and requires re-approval.
+  - Focused re-approval rounds address open findings without reopening already-closed design decisions.
+  - Once approved, execute the plan as specified without mutating the plan file itself.
+  - Subagents inherit the lead agent's model unless explicitly overridden and execute their assigned scope without launching nested planning/review workflows.
+- After scoped native or coverage refactors, run an auto-review pass and report findings before continuing related work.
+- When instructed to continue through all phases or subphases, run to completion without pausing for per-step confirmation.
+
+## Testing, coverage floors, and local proofs
+
+- Native Rust code must carry its own Rust unit-test coverage (`cargo test --workspace`), separate from TypeScript tests.
+- Keep floored Rust logic modules (`crates/native/src/{limits,server,session,spawn_tracked}.rs`, `crates/wasm/src/{governor,h3,endpoint,cert,verify}.rs`, and any extracted logic submodules) free of N-API `Env` wrappers. Place N-API bindings in `*_napi.rs` and spawn glue in `server_spawn.rs` so `scripts/check-llvm-cov-floors.py` (90% line / 90% function / 80% branch for Rust; 90% line / 90% function for floored Bun files) stays honest.
+- Tests must never use unbounded waits on async iterators or streams (`scripts/check-bounded-waits.ts`).
+- When verifying browser/IWA or interop gates locally, prefer an installed local Chrome/Chromium when available, and build and run the local proof rather than stopping at missing build artifacts.
+
+## Source layout
+
+`packages/webtransport/src` is grouped by engine, then by domain:
+
+- Entry points stay at the top: `index.ts` (native root), `wasm.ts`, `portable.ts`, `sink-reader.ts`, and the test-only `internal.ts`.
+- `shared/` (and `shared/options/`): errors, types, options and helpers both engines use.
+- `native/<domain>/`: the native engine (`client`, `server`, `session`, `streams`, `recv`, `datagrams`, `facade`, `options`, `types`), with the addon loader at `native/`.
+- `wasm/<domain>/`: the WASM engine (`endpoint`, `manager`, `session`, `client`, `server`, `facade`, `transport`), with its API at `wasm/api.ts`.
+- `sink/` (stream sink, including `wasm-sink.ts`) and `portable/` (the `/portable` backend selector).
+
+`scripts/check-structure.ts` enforces engine isolation by path, relative to `src`: `native/**` plus `index.ts` and `portable/portable-native.ts` are native; `wasm/**` plus `wasm.ts` and `sink/wasm-sink.ts` are WASM (lists in `scripts/checks/structure/config.ts`). Neither engine imports the other, type imports included, except `portable/portable-native.ts`, which bridges native to WASM; `shared/**` imports neither engine; only `internal.ts` and `portable/portable-native.ts` (`ALLOWED_INDEX_VALUE_IMPORTERS`) take a runtime value import from `index.ts`. A file's name never decides its engine, so put a new engine module under its engine's directory.
+
+`packages/webtransport/test` mirrors this: `native/<domain>/`, `wasm/<domain>/` (exactly the set CI's `wasm` job runs and the OS matrix skips), `cross-engine/`, `parity/` (what `scripts/parity-evidence.ts` runs), `sink/`, `unit/`, `scenarios/`, `repo-gates/` (tests of the repository's own scripts and policies), and the shared `helpers/`. Test files keep their base names; put a new test in the directory of the code it covers.
+
+## Engine boundaries and runtime invariants
+
+- **Two engines:** Native (`crates/native/`, `napi-rs` + `wtransport` + Tokio) is the primary Bun/Node/Deno backend; WASM (`crates/wasm/`, sans-IO `quinn-proto` + H3/WT with JS-owned UDP I/O) is a separate engine.
+- **WASM / IWA surface:** Browser WASM networking for 1.0 targets Chromium Isolated Web Apps (IWA) over Direct Sockets (`createServer` / `createIwaServer` from `@webtransport-bun/webtransport/wasm`, async—distinct from the root sync native `createServer`). IWA proof bundles (`origin.txt`, `.wbn`/`.swbn`) are generated locally and stay untracked (typically under `.release-evidence/iwa/`).
+- **Error and budget invariants:**
+  - Invalid client `caPem` must map to `E_TLS` (never `E_INTERNAL`).
+  - Recv-full datagrams drop (`E_QUEUE_FULL`); send-full datagrams wait and fail with `E_BACKPRESSURE_TIMEOUT`. Do not raise the default 2 MiB per-session or 512 MiB global queue budgets to hide drops.
+  - Published package entrypoints target compiled JS and `.d.ts` under `dist/` with native binaries under `prebuilds/`.

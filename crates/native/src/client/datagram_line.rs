@@ -1,0 +1,93 @@
+//! The order of a client session's datagram sends that wait for the send channel.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+/// A client send waits only for room in its session's send channel. Waiting
+/// sends join this line where the call is made, so they go out in call order
+/// rather than in the order their futures first run, and a send that would not
+/// wait still goes behind them. A place leaving from the front wakes only the
+/// next one, so a long line costs one wake-up per send.
+#[derive(Default)]
+pub(crate) struct ClientSendLine {
+    next_ticket: AtomicU64,
+    len: AtomicUsize,
+    places: Mutex<VecDeque<(u64, Arc<Notify>)>>,
+}
+
+impl ClientSendLine {
+    /// No send is waiting. One atomic load: the non-parking send checks it per
+    /// datagram.
+    pub(super) fn is_empty(&self) -> bool {
+        self.len.load(Ordering::Acquire) == 0
+    }
+
+    /// Joins the back of the line; call it on the JS thread, at the call.
+    pub(super) fn join(line: &Arc<Self>) -> ClientLinePlace {
+        let turn = Arc::new(Notify::new());
+        let mut places = line.places();
+        let ticket = line.next_ticket.fetch_add(1, Ordering::Relaxed);
+        places.push_back((ticket, Arc::clone(&turn)));
+        line.len.fetch_add(1, Ordering::Release);
+        ClientLinePlace {
+            line: Arc::clone(line),
+            ticket,
+            turn,
+        }
+    }
+
+    fn places(&self) -> std::sync::MutexGuard<'_, VecDeque<(u64, Arc<Notify>)>> {
+        self.places.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn front_is(&self, ticket: u64) -> bool {
+        self.places().front().map(|(t, _)| *t) == Some(ticket)
+    }
+}
+
+/// A send's place in its session's [`ClientSendLine`]. Dropping it leaves the
+/// line and, if it was at the front, gives the next place its turn.
+pub(crate) struct ClientLinePlace {
+    line: Arc<ClientSendLine>,
+    ticket: u64,
+    turn: Arc<Notify>,
+}
+
+impl ClientLinePlace {
+    /// Waits until this place is at the front; false once `deadline` passes
+    /// first.
+    pub(super) async fn wait_turn(&self, deadline: Instant) -> bool {
+        loop {
+            if self.line.front_is(self.ticket) {
+                return true;
+            }
+            if tokio::time::timeout_at(deadline, self.turn.notified())
+                .await
+                .is_err()
+            {
+                return self.line.front_is(self.ticket);
+            }
+        }
+    }
+}
+
+impl Drop for ClientLinePlace {
+    fn drop(&mut self) {
+        let mut places = self.line.places();
+        let Some(at) = places.iter().position(|(t, _)| *t == self.ticket) else {
+            return;
+        };
+        places.remove(at);
+        self.line.len.fetch_sub(1, Ordering::Release);
+        if at == 0 {
+            // A stored permit if the next send is not waiting yet, so its
+            // turn is never missed.
+            if let Some((_, next)) = places.front() {
+                next.notify_one();
+            }
+        }
+    }
+}

@@ -7,9 +7,9 @@
 
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { serveOverUdp } from "../../packages/webtransport/src/backend.ts";
-import type { WasmModule } from "../../packages/webtransport/src/backend-wasm.ts";
-import { BunUdpTransport } from "../../packages/webtransport/src/bun-udp.ts";
+import { serveOverUdp } from "../../packages/webtransport/src/wasm/api.ts";
+import type { WasmModule } from "../../packages/webtransport/src/wasm/endpoint/endpoint.ts";
+import { BunUdpTransport } from "../../packages/webtransport/src/wasm/transport/bun-udp.ts";
 
 const QUIC_PORT = 4435;
 const HEALTH_PORT = 4436;

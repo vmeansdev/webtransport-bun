@@ -1,0 +1,81 @@
+//! Per-client-session metrics and channel request type aliases.
+
+use crate::client_stream::{ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use tokio::sync::oneshot;
+
+/// Per-client-session atomic metrics.
+#[derive(Default)]
+pub struct ClientMetrics {
+    pub datagrams_in: AtomicU64,
+    pub datagrams_out: AtomicU64,
+    pub streams_active: AtomicU64,
+    /// Open bidi streams in either direction, checked against
+    /// `limits.max_streams_per_session_bidi`.
+    pub streams_bidi_active: AtomicU64,
+    /// Open uni streams in either direction, checked against
+    /// `limits.max_streams_per_session_uni`.
+    pub streams_uni_active: AtomicU64,
+    pub queued_bytes: AtomicU64,
+    /// Streams whose slot came back only when the garbage collector finalised
+    /// a stream the application never read to the end, stopped or destroyed.
+    pub streams_abandoned: AtomicU64,
+    /// Where this session's log events go; `None` without a log callback.
+    pub(crate) log: Option<Arc<crate::client_log::ClientLog>>,
+}
+
+impl ClientMetrics {
+    pub(crate) fn log(&self, event: crate::client_log::ClientLogEvent<'_>) {
+        if let Some(log) = &self.log {
+            log.emit(event);
+        }
+    }
+
+    /// Count a stream slot released by garbage collection, and warn on the
+    /// first one of the session, as the server does for its own.
+    pub(crate) fn record_stream_abandoned(&self) {
+        if self.streams_abandoned.fetch_add(1, Ordering::Relaxed) == 0 {
+            self.log(crate::client_log::ClientLogEvent::StreamAbandoned);
+        }
+    }
+
+    /// Counts a new stream against the session caps, or refuses it. Opens and
+    /// accepts run on separate tasks, so the check and the increment are one
+    /// compare-and-swap: two racing streams can never both take the last slot.
+    pub(crate) fn try_admit_stream(&self, bidi: bool, cap: u64) -> bool {
+        let counter = if bidi {
+            &self.streams_bidi_active
+        } else {
+            &self.streams_uni_active
+        };
+        let admitted = counter
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < cap).then_some(n + 1)
+            })
+            .is_ok();
+        if admitted {
+            self.streams_active.fetch_add(1, Ordering::Relaxed);
+        }
+        admitted
+    }
+}
+
+pub(super) enum ConnectResult {
+    Ok(String),
+    Err(String),
+}
+
+/// Client session closed event for JS callback.
+#[derive(Clone, Debug)]
+pub struct ClientSessionClosed {
+    pub id: String,
+    pub code: Option<u32>,
+    pub reason: Option<String>,
+}
+
+/// Request to open a bidi stream. Response sent via oneshot.
+pub(super) type OpenBiReq = oneshot::Sender<std::result::Result<ClientBidiStreamHandle, String>>;
+pub(super) type OpenUniReq = oneshot::Sender<std::result::Result<ClientUniSendHandle, String>>;
+pub(super) type AcceptBiReq = oneshot::Sender<std::result::Result<ClientBidiStreamHandle, String>>;
+pub(super) type AcceptUniReq = oneshot::Sender<std::result::Result<ClientUniRecvHandle, String>>;

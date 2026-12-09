@@ -26,7 +26,7 @@ import {
 	createServer,
 	openReadSink,
 } from "../../packages/webtransport/src/index.js";
-import type { StreamSinkFraming } from "../../packages/webtransport/src/sink-layout.js";
+import type { StreamSinkFraming } from "../../packages/webtransport/src/sink/sink-layout.js";
 
 const FRAME_HEADER_BYTES = 16; // u32 totalLen (incl header) | u32 seq | f64 sendWallMs
 const FRAMING: StreamSinkFraming = {

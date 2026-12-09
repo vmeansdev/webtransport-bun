@@ -1,0 +1,180 @@
+import {
+	isObject,
+	parsedJson,
+	positiveInt,
+	requireProvenance,
+} from "./proof-helpers.ts";
+import type { ProofContext, ProofSpec } from "./types.ts";
+
+// ---------------------------------------------------------------------------
+// validators
+
+type CommandRecord = {
+	schemaVersion: number;
+	kind: string;
+	commit: string;
+	command: string[];
+	exitCode: number;
+	platform?: { os?: string };
+};
+
+export function commandRecords(
+	ctx: ProofContext,
+	spec: Extract<ProofSpec, { kind: "command-records" }>,
+): string[] {
+	const problems: string[] = [];
+	const docs = parsedJson(ctx.members);
+	const records = docs.filter(
+		(d) => isObject(d.doc) && d.doc.kind === "command",
+	) as { name: string; doc: CommandRecord }[];
+	const minRecords = spec.minRecords ?? 1;
+	if (records.length < minRecords)
+		problems.push(
+			`expected at least ${minRecords} command record(s) (scripts/generate-release-evidence.ts), found ${records.length}`,
+		);
+	for (const { name, doc } of records) {
+		if (doc.schemaVersion !== 1)
+			problems.push(`${name}: schemaVersion must be 1`);
+		if (doc.commit !== ctx.commit)
+			problems.push(
+				`${name}: records commit ${String(doc.commit)}, not the candidate`,
+			);
+		if (doc.exitCode !== 0)
+			problems.push(`${name}: exitCode ${String(doc.exitCode)}`);
+		if (!Array.isArray(doc.command) || doc.command.length === 0)
+			problems.push(`${name}: no command`);
+	}
+	for (const { name, doc } of docs) {
+		if (!isObject(doc) || doc.kind !== "summary") continue;
+		if (doc.commit !== ctx.commit)
+			problems.push(`${name}: summary records another commit`);
+		if (doc.recordCount !== records.length)
+			problems.push(
+				`${name}: summary recordCount does not match the bundled records`,
+			);
+	}
+	const joined = records.map((r) =>
+		Array.isArray(r.doc.command) ? r.doc.command.join(" ") : "",
+	);
+	for (const pattern of spec.commandPatterns ?? []) {
+		if (!joined.some((command) => command.includes(pattern)))
+			problems.push(`no command record runs ${JSON.stringify(pattern)}`);
+	}
+	for (const os of spec.platforms ?? []) {
+		if (!records.some((r) => r.doc.platform?.os === os))
+			problems.push(`no command record from platform ${os}`);
+	}
+	return problems;
+}
+
+type Spec = {
+	ok?: unknown;
+	specs?: unknown;
+	suites?: unknown;
+	tests?: unknown;
+};
+
+function collectSpecs(suites: unknown, into: Spec[]): void {
+	if (!Array.isArray(suites)) return;
+	for (const suite of suites) {
+		if (!isObject(suite)) continue;
+		if (Array.isArray(suite.specs))
+			for (const spec of suite.specs) if (isObject(spec)) into.push(spec);
+		collectSpecs(suite.suites, into);
+	}
+}
+
+export function playwrightReport(
+	ctx: ProofContext,
+	spec: Extract<ProofSpec, { kind: "playwright-report" }>,
+): string[] {
+	const reports = parsedJson(ctx.members).filter(
+		(d) =>
+			isObject(d.doc) && isObject(d.doc.stats) && Array.isArray(d.doc.suites),
+	);
+	if (reports.length === 0)
+		return ["no Playwright JSON report (config/suites/stats)"];
+	const problems = requireProvenance(ctx, "a Playwright report");
+	for (const { name, doc } of reports) {
+		const report = doc as Record<string, unknown>;
+		const stats = report.stats as Record<string, unknown>;
+		const minExpected = spec.minExpected ?? 1;
+		if (
+			!positiveInt(stats.expected) ||
+			(stats.expected as number) < minExpected
+		)
+			problems.push(`${name}: stats.expected must be at least ${minExpected}`);
+		if (stats.unexpected !== 0)
+			problems.push(`${name}: stats.unexpected is not 0`);
+		if (stats.flaky !== 0) problems.push(`${name}: stats.flaky is not 0`);
+		if (Array.isArray(report.errors) && report.errors.length > 0)
+			problems.push(`${name}: reporter recorded errors`);
+		const specs: Spec[] = [];
+		collectSpecs(report.suites, specs);
+		if (specs.length === 0) problems.push(`${name}: no test specs`);
+		if (specs.some((s) => s.ok !== true))
+			problems.push(`${name}: a spec is not ok`);
+	}
+	return problems;
+}
+
+/**
+ * The seeded UDP fault matrix (tools/interop/tests/fault-matrix.spec.ts):
+ * its own evidence record must show every registered profile ran, recovered
+ * (the bidi payload round-tripped) and actually injected its fault, bound to
+ * the candidate; the run's Playwright report must show the case passed.
+ */
+export function faultMatrix(
+	ctx: ProofContext,
+	spec: Extract<ProofSpec, { kind: "fault-matrix" }>,
+): string[] {
+	const docs = parsedJson(ctx.members);
+	const records = docs.filter(
+		(d) =>
+			isObject(d.doc) &&
+			Array.isArray((d.doc as Record<string, unknown>).scenarios),
+	);
+	if (records.length !== 1)
+		return ["expected exactly one fault-matrix evidence record"];
+	const report = playwrightReport(
+		{ ...ctx, members: ctx.members.filter((m) => m.name !== records[0]?.name) },
+		{ kind: "playwright-report", minExpected: 1, files: [] },
+	);
+	const problems = report.map((problem) => `report: ${problem}`);
+	const record = records[0]?.doc as Record<string, unknown>;
+	if (record.status !== "passed")
+		problems.push("fault matrix status is not passed");
+	if (record.sourceCommit !== ctx.commit)
+		problems.push("fault matrix sourceCommit is not the candidate");
+	const scenarios = (record.scenarios as unknown[]).filter(isObject);
+	const names = scenarios.map((s) =>
+		isObject(s.profile) ? s.profile.name : undefined,
+	);
+	if (JSON.stringify(names) !== JSON.stringify(spec.profiles))
+		problems.push(
+			`fault matrix scenarios are not exactly ${spec.profiles.join(", ")}`,
+		);
+	for (const scenario of scenarios) {
+		const profile = isObject(scenario.profile) ? scenario.profile : {};
+		const stats = isObject(scenario.stats) ? scenario.stats : {};
+		const name = String(profile.name);
+		if (scenario.payload !== `fault-matrix-${name}`)
+			problems.push(`${name}: payload did not round-trip`);
+		const injected = (key: string) =>
+			typeof stats[key] === "number" && (stats[key] as number) > 0;
+		if (profile.lossRate && !injected("dropped"))
+			problems.push(`${name}: no loss injected`);
+		if (profile.duplicateRate && !injected("duplicated"))
+			problems.push(`${name}: no duplication injected`);
+		if (profile.reorderRate && !injected("reordered"))
+			problems.push(`${name}: no reordering injected`);
+		if ((profile.delayMs || profile.jitterMs) && !injected("delayed"))
+			problems.push(`${name}: no delay injected`);
+		if (profile.burstLoss && !injected("burstDropped"))
+			problems.push(`${name}: no burst loss injected`);
+		if (profile.blackHole && !injected("blackHoled"))
+			problems.push(`${name}: no black hole injected`);
+		if (!injected("forwarded")) problems.push(`${name}: nothing was forwarded`);
+	}
+	return problems;
+}

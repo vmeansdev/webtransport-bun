@@ -1,0 +1,153 @@
+//! Background write-bridge tasks for bidi and uni send streams.
+
+use super::*;
+use crate::stream_fault::StreamFault;
+use crate::RUNTIME;
+use std::sync::Arc;
+use tokio::sync::mpsc;
+
+pub(super) async fn finish_send_stream(
+    send_stream: &mut wtransport::SendStream,
+) -> std::result::Result<(), StreamFault> {
+    send_stream
+        .finish()
+        .await
+        .map_err(|error| StreamFault::from_write(&error))
+}
+
+/// What ended a write bridge's wait for its next command.
+enum Idle {
+    Command(Option<StreamCmd>),
+    Stopped(
+        std::result::Result<Option<wtransport::quinn::VarInt>, wtransport::quinn::StoppedError>,
+    ),
+}
+
+/// Drive one stream's write half until it finishes, fails or is reset.
+///
+/// Every await that can block on the peer (the next command, `write_all`, the
+/// FIN ack) is raced against the out-of-band abort, so a reset takes effect
+/// even with a full command queue behind a write stalled on flow control. On
+/// abort the QUIC stream is reset with the caller's code, the queue is closed
+/// and drained (dropping each queued chunk releases its byte reservation,
+/// dropping a FIN ack sender fails its waiter), and parked writers see the
+/// closed queue as `E_STREAM_RESET`.
+///
+/// While it waits for a command it also watches for the peer's STOP_SENDING:
+/// the half is then over (the next write fails with the peer's code), so it
+/// answers with RESET_STREAM carrying that code and exits, which gives back
+/// the slot share the bridge holds without waiting for another write.
+pub(super) async fn run_write_bridge(
+    mut send_stream: wtransport::SendStream,
+    mut write_rx: mpsc::Receiver<StreamCmd>,
+    state: WriteErrorSlot,
+) {
+    let stopped = send_stream.quic_stream().stopped();
+    tokio::pin!(stopped);
+    let mut watch_stop = true;
+    let outcome: std::result::Result<(), u32> = async {
+        loop {
+            let idle = abortable(&state.abort, async {
+                if !watch_stop {
+                    return Idle::Command(write_rx.recv().await);
+                }
+                tokio::select! {
+                    biased;
+                    cmd = write_rx.recv() => Idle::Command(cmd),
+                    stop = &mut stopped => Idle::Stopped(stop),
+                }
+            })
+            .await?;
+            let cmd = match idle {
+                Idle::Command(Some(cmd)) => cmd,
+                Idle::Command(None) => return Ok(()),
+                Idle::Stopped(Ok(Some(raw))) => {
+                    let code = crate::stream_fault::peer_app_code(raw.into_inner());
+                    state.record_fault(StreamFault::PeerStopped(code));
+                    return Err(code);
+                }
+                // Lost connection (or nothing to stop): only commands can end
+                // the bridge now.
+                Idle::Stopped(_) => {
+                    watch_stop = false;
+                    continue;
+                }
+            };
+            match cmd {
+                StreamCmd::Data(chunk) => {
+                    // The chunk holds its byte reservation until it drops at the
+                    // end of this arm, after the write completes, fails or aborts.
+                    match abortable(&state.abort, send_stream.write_all(chunk.as_bytes())).await? {
+                        Ok(()) => {}
+                        Err(e) => {
+                            state.record_fault(StreamFault::from_write(&e));
+                            return Ok(());
+                        }
+                    }
+                }
+                StreamCmd::Finish => {
+                    if let Err(fault) =
+                        abortable(&state.abort, finish_send_stream(&mut send_stream)).await?
+                    {
+                        state.record_fault(fault);
+                    }
+                    return Ok(());
+                }
+                StreamCmd::FinishWithAck(done_tx) => {
+                    let ret = abortable(&state.abort, finish_send_stream(&mut send_stream)).await?;
+                    if let Err(fault) = ret {
+                        state.record_fault(fault);
+                    }
+                    let _ = done_tx.send(ret);
+                    return Ok(());
+                }
+            }
+        }
+    }
+    .await;
+    if let Err(code) = outcome {
+        let _ = send_stream.reset(code);
+    }
+    write_rx.close();
+    while write_rx.try_recv().is_ok() {}
+}
+
+pub(super) fn spawn_bidi_write_bridge_on(
+    rt: &tokio::runtime::Runtime,
+    send_stream: wtransport::SendStream,
+    slot: SendSlot,
+    write_rx: mpsc::Receiver<StreamCmd>,
+    state: WriteErrorSlot,
+) {
+    rt.spawn(async move {
+        run_write_bridge(send_stream, write_rx, state).await;
+        release_send_slot(&slot);
+    });
+}
+
+pub(crate) fn spawn_uni_send_bridge(
+    send_stream: wtransport::SendStream,
+    guard: Option<StreamGuard>,
+    budget: Option<StreamBudget>,
+) -> (mpsc::Sender<StreamCmd>, Option<WriteErrorSlot>) {
+    spawn_uni_send_bridge_on(&RUNTIME, send_stream, guard, budget)
+}
+
+pub(crate) fn spawn_uni_send_bridge_on(
+    rt: &tokio::runtime::Runtime,
+    send_stream: wtransport::SendStream,
+    guard: Option<StreamGuard>,
+    budget: Option<StreamBudget>,
+) -> (mpsc::Sender<StreamCmd>, Option<WriteErrorSlot>) {
+    let (write_tx, write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let state = WriteState::new();
+    let bridge_state = Arc::clone(&state);
+    rt.spawn(async move {
+        let _guard = guard;
+        // Each StreamCmd::Data carries its own reservation via StreamChunk.
+        drop(budget);
+        run_write_bridge(send_stream, write_rx, bridge_state).await;
+    });
+
+    (write_tx, Some(state))
+}

@@ -1,0 +1,43 @@
+#!/usr/bin/env bun
+/**
+ * Structural & modularity lint for webtransport-bun:
+ *  1. Hard file-size ceiling (300 lines max for every production TS/Rust
+ *     source across packages/webtransport/src, crates/native/src, crates/wasm/src,
+ *     scripts, crates/reference/src, crates/adversary/src).
+ *  2. TypeScript engine-isolation and facade layering rules in
+ *     packages/webtransport/src (WASM vs native separation; no value back-edges
+ *     into index.ts outside explicit entrypoints).
+ *  3. Rust floored-logic vs N-API Env boundary in crates/native/src (floored
+ *     modules stay free of #[napi] and napi::Env bindings).
+ *  4. WASM sans-IO crate purity in crates/wasm/src (no napi/tokio/wtransport).
+ *  5. No runtime (value) import cycles among packages/webtransport/src modules.
+ */
+import { checkFileSizes } from "./checks/structure/line-cap.ts";
+import { violations } from "./checks/structure/report.ts";
+import { rootOverride } from "./checks/structure/root.ts";
+import { checkRustBoundaries } from "./checks/structure/rust-boundaries.ts";
+import { checkTsRuntimeCycles } from "./checks/structure/ts-cycles.ts";
+import { checkTsLayering } from "./checks/structure/ts-layering.ts";
+
+if (process.env.CHECK_STRUCTURE_ROOT && rootOverride === undefined) {
+	console.error(
+		"check-structure: ignoring CHECK_STRUCTURE_ROOT (set CHECK_STRUCTURE_ROOT_UNSAFE_TEST_SEAM=1 to honor it in tests)",
+	);
+}
+
+export { DEFAULT_MAX_LINES } from "./checks/structure/config.ts";
+
+checkFileSizes();
+checkTsLayering();
+checkTsRuntimeCycles();
+checkRustBoundaries();
+
+if (violations.length > 0) {
+	for (const violation of violations) {
+		console.error(`${violation.location}: ${violation.message}`);
+	}
+	console.error(`structural check failed (${violations.length} violation(s))`);
+	process.exit(1);
+}
+
+console.log("structural check passed");

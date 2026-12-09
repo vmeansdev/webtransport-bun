@@ -1,0 +1,476 @@
+use super::*;
+
+/// A non-CONNECT HEADERS frame on a request stream must be DRAINED (not
+/// re-parsed forever) and must not establish a session.
+#[test]
+fn non_connect_request_is_drained_not_wedged() {
+    let (mut server, h, stream_id) =
+        server_with_request(h3::encode_get_request("localhost", "/nope"));
+    server.parse_server_connect(h, stream_id);
+    let s = server.sessions.get(&h).unwrap();
+    assert!(
+        s.in_streams.get(&stream_id).unwrap().buf.is_empty(),
+        "non-CONNECT frame must be drained, not left to re-parse"
+    );
+    assert!(!s.established, "a GET must not establish a WT session");
+}
+
+/// Two request streams parsed independently must not corrupt each other:
+/// a partial frame on one and a full CONNECT on the other still establishes.
+#[test]
+fn concurrent_request_streams_do_not_interleave() {
+    use quinn_proto::{Dir, Side};
+    let (mut server, h, connect_sid) =
+        server_with_request(h3::encode_connect_request("localhost", "/"));
+    // A second request stream holding only a PARTIAL frame (1 byte).
+    let other_sid = StreamId::new(Side::Client, Dir::Bi, 4);
+    server.sessions.get_mut(&h).unwrap().in_streams.insert(
+        other_sid,
+        InStream {
+            kind: Some(h3::frame::HEADERS),
+            is_bidi: true,
+            sid_read: false,
+            wt_session_id: None,
+            handle: None,
+            connect_admitted: false,
+            buf: vec![0x01], // incomplete HEADERS frame
+        },
+    );
+    // Parsing the partial stream must be a no-op (not wedge, not consume).
+    server.parse_server_connect(h, other_sid);
+    // Parsing the CONNECT stream establishes cleanly regardless.
+    server.parse_server_connect(h, connect_sid);
+    let s = server.sessions.get(&h).unwrap();
+    assert!(
+        s.established,
+        "CONNECT establishes despite a concurrent stream"
+    );
+    assert_eq!(s.connect_stream, Some(connect_sid));
+    assert_eq!(
+        s.in_streams.get(&other_sid).unwrap().buf,
+        vec![0x01],
+        "the other stream's partial frame is untouched"
+    );
+}
+
+/// A real CONNECT frame establishes and latches the CONNECT stream to the
+/// stream it arrived on.
+#[test]
+fn connect_request_latches_stream_and_establishes() {
+    let (mut server, h, stream_id) =
+        server_with_request(h3::encode_connect_request("localhost", "/"));
+    server.parse_server_connect(h, stream_id);
+    let s = server.sessions.get(&h).unwrap();
+    assert!(s.in_streams.get(&stream_id).unwrap().buf.is_empty());
+    assert!(s.established, "a valid CONNECT must establish the session");
+    assert_eq!(s.connect_stream, Some(stream_id), "CONNECT stream latched");
+    assert!(matches!(
+        server.events.back(),
+        Some(WtEvent::SessionEstablished { conn: 1, .. })
+    ));
+}
+
+/// Two Extended CONNECTs on one QUIC connection both establish when
+/// `wt_max_sessions >= 2` (SETTINGS_WT_MAX_SESSIONS multi-session).
+#[test]
+fn two_connect_sessions_succeed_when_max_is_two() {
+    use quinn_proto::{Dir, Side};
+    let (mut server, h, first) = server_with_request(h3::encode_connect_request("localhost", "/a"));
+    assert_eq!(server.wt_max_sessions(), WT_MAX_SESSIONS_DEFAULT);
+    server.set_wt_max_sessions(2);
+
+    let second = StreamId::new(Side::Client, Dir::Bi, 4);
+    server.sessions.get_mut(&h).unwrap().in_streams.insert(
+        second,
+        InStream {
+            kind: Some(h3::frame::HEADERS),
+            is_bidi: true,
+            sid_read: false,
+            wt_session_id: None,
+            handle: None,
+            connect_admitted: false,
+            buf: h3::encode_connect_request("localhost", "/b"),
+        },
+    );
+
+    server.parse_server_connect(h, first);
+    server.parse_server_connect(h, second);
+
+    let s = server.sessions.get(&h).unwrap();
+    assert_eq!(s.active_wt_count(), 2);
+    assert_eq!(s.connect_stream, Some(first));
+    assert!(s.extra_sessions.contains(&second));
+    let established = server
+        .events
+        .iter()
+        .filter(|e| matches!(e, WtEvent::SessionEstablished { conn: 1, .. }))
+        .count();
+    assert_eq!(established, 2);
+    assert!(server.take_last_error().is_none());
+}
+
+/// A third CONNECT is rejected with stable `E_LIMIT_EXCEEDED` when max=2
+/// (no panic; peer gets HTTP 429).
+#[test]
+fn third_connect_rejected_when_max_sessions_is_two() {
+    use quinn_proto::{Dir, Side};
+    let (mut server, h, first) = server_with_request(h3::encode_connect_request("localhost", "/a"));
+    server.set_wt_max_sessions(2);
+
+    let second = StreamId::new(Side::Client, Dir::Bi, 4);
+    let third = StreamId::new(Side::Client, Dir::Bi, 8);
+    {
+        let sess = server.sessions.get_mut(&h).unwrap();
+        sess.in_streams.insert(
+            second,
+            InStream {
+                kind: Some(h3::frame::HEADERS),
+                is_bidi: true,
+                sid_read: false,
+                wt_session_id: None,
+                handle: None,
+                connect_admitted: false,
+                buf: h3::encode_connect_request("localhost", "/b"),
+            },
+        );
+        sess.in_streams.insert(
+            third,
+            InStream {
+                kind: Some(h3::frame::HEADERS),
+                is_bidi: true,
+                sid_read: false,
+                wt_session_id: None,
+                handle: None,
+                connect_admitted: false,
+                buf: h3::encode_connect_request("localhost", "/c"),
+            },
+        );
+    }
+
+    server.parse_server_connect(h, first);
+    server.parse_server_connect(h, second);
+    server.parse_server_connect(h, third);
+
+    let s = server.sessions.get(&h).unwrap();
+    assert_eq!(s.active_wt_count(), 2, "third CONNECT must not latch");
+    assert!(!s.is_wt_connect(third));
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded")
+    );
+    let established = server
+        .events
+        .iter()
+        .filter(|e| matches!(e, WtEvent::SessionEstablished { .. }))
+        .count();
+    assert_eq!(established, 2);
+}
+
+/// Control preamble advertises the configured wt_max_sessions value.
+#[test]
+fn control_preamble_advertises_configured_wt_max_sessions() {
+    let preamble = h3::encode_control_preamble(WT_MAX_SESSIONS_DEFAULT);
+    let (st, n0) = crate::varint::decode(&preamble).unwrap();
+    assert_eq!(st, h3::stream_type::CONTROL);
+    let rest = &preamble[n0..];
+    let (ft, n1) = crate::varint::decode(rest).unwrap();
+    assert_eq!(ft, h3::frame::SETTINGS);
+    let rest = &rest[n1..];
+    let (len, n2) = crate::varint::decode(rest).unwrap();
+    let payload = &rest[n2..n2 + len as usize];
+    let settings = h3::parse_settings(payload).unwrap();
+    assert_eq!(settings.max_sessions, WT_MAX_SESSIONS_DEFAULT);
+
+    let capped = clamp_wt_max_sessions(u64::MAX);
+    assert_eq!(capped, WT_MAX_SESSIONS_HARD_CAP);
+    assert_eq!(clamp_wt_max_sessions(0), 1);
+}
+
+#[test]
+fn parse_server_connect_rejects_oversized_and_drains_non_headers() {
+    let (mut server, h, stream_id) = server_with_request(oversized_headers_frame());
+    server.parse_server_connect(h, stream_id);
+    assert!(
+        server.events.iter().any(|e| matches!(
+            e,
+            WtEvent::ConnectionClosed {
+                code: H3_EXCESSIVE_LOAD,
+                ..
+            }
+        )),
+        "oversized HEADERS must close with H3_EXCESSIVE_LOAD"
+    );
+
+    let (mut server2, h2, sid2) = server_with_request({
+        let mut buf = Vec::new();
+        crate::varint::encode(0x00, &mut buf); // DATA frame
+        crate::varint::encode(3, &mut buf);
+        buf.extend_from_slice(&[1, 2, 3]);
+        // Then a CONNECT so the loop continues after draining DATA.
+        buf.extend_from_slice(&h3::encode_connect_request("localhost", "/"));
+        buf
+    });
+    // Force kind to HEADERS so parse_server_connect runs; DATA is just bytes
+    // in the buffer decoded as a non-headers frame first.
+    server2
+        .sessions
+        .get_mut(&h2)
+        .unwrap()
+        .in_streams
+        .get_mut(&sid2)
+        .unwrap()
+        .kind = Some(h3::frame::HEADERS);
+    // Rebuild buffer: DATA then CONNECT
+    let mut buf = Vec::new();
+    crate::varint::encode(0x00, &mut buf);
+    crate::varint::encode(3, &mut buf);
+    buf.extend_from_slice(&[1, 2, 3]);
+    buf.extend_from_slice(&h3::encode_connect_request("localhost", "/"));
+    server2
+        .sessions
+        .get_mut(&h2)
+        .unwrap()
+        .in_streams
+        .get_mut(&sid2)
+        .unwrap()
+        .buf = buf;
+    server2.parse_server_connect(h2, sid2);
+    assert!(
+        server2.sessions.get(&h2).unwrap().established,
+        "DATA frame must be drained then CONNECT establishes"
+    );
+}
+
+#[test]
+fn parse_server_connect_invalid_qpack_closes_and_already_latched_is_noop() {
+    let mut bad = Vec::new();
+    crate::varint::encode(h3::frame::HEADERS, &mut bad);
+    // Claim a small payload of invalid QPACK bytes.
+    crate::varint::encode(2, &mut bad);
+    bad.extend_from_slice(&[0xff, 0xff]);
+    let (mut server, h, stream_id) = server_with_request(bad);
+    server.parse_server_connect(h, stream_id);
+    assert!(server.events.iter().any(|e| matches!(
+        e,
+        WtEvent::ConnectionClosed {
+            code: QPACK_DECOMPRESSION_FAILED,
+            ..
+        }
+    )));
+
+    let (mut server2, h2, sid2) = server_with_request(h3::encode_connect_request("localhost", "/"));
+    server2.parse_server_connect(h2, sid2);
+    // Second identical CONNECT on the same stream id should be a no-op.
+    server2
+        .sessions
+        .get_mut(&h2)
+        .unwrap()
+        .in_streams
+        .get_mut(&sid2)
+        .unwrap()
+        .buf = h3::encode_connect_request("localhost", "/");
+    let before = server2.events.len();
+    server2.parse_server_connect(h2, sid2);
+    assert_eq!(server2.events.len(), before);
+}
+
+#[test]
+fn parse_client_connect_oversized_and_status_edges() {
+    use quinn_proto::{Dir, Side};
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let h = ConnectionHandle(0);
+    client.handle_to_id.insert(h, 1);
+    client.id_to_handle.insert(1, h);
+    let sid = StreamId::new(Side::Client, Dir::Bi, 0);
+    client.sessions.insert(
+        h,
+        Session {
+            connect_stream: Some(sid),
+            connect_self_opened: true,
+            connect_rx: oversized_headers_frame(),
+            ..Session::default()
+        },
+    );
+    client.parse_client_connect(h);
+    assert!(client.events.iter().any(|e| matches!(
+        e,
+        WtEvent::ConnectionClosed {
+            code: H3_EXCESSIVE_LOAD,
+            ..
+        }
+    )));
+
+    // Interim then final non-2xx on a fresh client session.
+    let mut client2 = WtEndpoint::new(false, caddr, saddr).unwrap();
+    client2.handle_to_id.insert(h, 2);
+    client2.id_to_handle.insert(2, h);
+    let mut rx = h3::encode_status_response("103");
+    rx.extend_from_slice(&h3::encode_status_response("404"));
+    client2.sessions.insert(
+        h,
+        Session {
+            connect_stream: Some(sid),
+            connect_self_opened: true,
+            connect_rx: rx,
+            ..Session::default()
+        },
+    );
+    client2.parse_client_connect(h);
+    assert!(client2.sessions.get(&h).unwrap().connect_closed);
+
+    // Non-headers frame is drained and ignored.
+    let mut client3 = WtEndpoint::new(false, caddr, saddr).unwrap();
+    client3.handle_to_id.insert(h, 3);
+    client3.id_to_handle.insert(3, h);
+    let mut data_then_ok = Vec::new();
+    crate::varint::encode(0x00, &mut data_then_ok);
+    crate::varint::encode(1, &mut data_then_ok);
+    data_then_ok.push(9);
+    data_then_ok.extend_from_slice(&h3::encode_connect_response_ok());
+    client3.sessions.insert(
+        h,
+        Session {
+            connect_stream: Some(sid),
+            connect_self_opened: true,
+            connect_rx: data_then_ok,
+            ..Session::default()
+        },
+    );
+    client3.parse_client_connect(h);
+    assert!(client3.sessions.get(&h).unwrap().established);
+}
+
+#[test]
+fn unlatched_connect_storm_resets_without_unbounded_buffers() {
+    use quinn_proto::{Dir, Side};
+
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    server.set_wt_max_sessions(2);
+    let h = ConnectionHandle(0);
+    server.handle_to_id.insert(h, 1);
+    server.id_to_handle.insert(1, h);
+    server.sessions.insert(h, Session::default());
+    let _ = server
+        .rate_limiter
+        .attach_connection(1, caddr, Instant::now());
+
+    // Incomplete HEADERS prefixes — never latch as WT sessions, only buffer.
+    let mut incomplete = Vec::new();
+    crate::varint::encode(h3::frame::HEADERS, &mut incomplete);
+    // Declare a large frame length but only send a prefix (tempt unbounded buffer).
+    crate::varint::encode(512 * 1024, &mut incomplete);
+    incomplete.extend(std::iter::repeat_n(0x61u8, 1024));
+
+    for i in 0..6u64 {
+        let sid = StreamId::new(Side::Client, Dir::Bi, i);
+        server.sessions.get_mut(&h).unwrap().in_streams.insert(
+            sid,
+            InStream {
+                kind: None,
+                is_bidi: true,
+                sid_read: false,
+                wt_session_id: None,
+                handle: None,
+                connect_admitted: false,
+                buf: Vec::new(),
+            },
+        );
+        server.process_in_stream(h, sid, &incomplete, false, Instant::now());
+    }
+
+    let sess = &server.sessions[&h];
+    let admitted = sess
+        .in_streams
+        .values()
+        .filter(|st| st.connect_admitted)
+        .count();
+    assert!(
+        admitted <= 2,
+        "unlatched CONNECT admission must stay within wt_max_sessions (got {admitted})"
+    );
+    let max_buf = sess
+        .in_streams
+        .values()
+        .map(|st| st.buf.len())
+        .max()
+        .unwrap_or(0);
+    assert!(
+        max_buf <= MAX_H3_FRAME_SIZE as usize,
+        "CONNECT storm must not grow unbounded buffers (max={max_buf})"
+    );
+    // Over-cap streams are retired (RESET path), so in_streams stays bounded.
+    assert!(
+        sess.in_streams.len() <= 2,
+        "rejected CONNECTs must leave in_streams (got {})",
+        sess.in_streams.len()
+    );
+}
+
+#[test]
+fn server_post_accept_connect_deadline_fires() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let h = ConnectionHandle(0);
+    server.handle_to_id.insert(h, 9);
+    server.id_to_handle.insert(9, h);
+    let t0 = Instant::now();
+    server.sessions.insert(
+        h,
+        Session {
+            connect_deadline: Some(t0),
+            ..Session::default()
+        },
+    );
+    server.handle_timeout(t0 + std::time::Duration::from_millis(1));
+    // The failed connection is reaped by the same call.
+    assert!(!server.sessions.contains_key(&h));
+    assert!(server
+        .events
+        .iter()
+        .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 9, .. })));
+}
+
+/// Only admitted *bidi HEADERS* request streams count toward the unlatched
+/// CONNECT budget — uni streams and non-HEADERS frames must not.
+#[test]
+fn count_unlatched_connect_streams_ignores_uni_and_non_headers_streams() {
+    use quinn_proto::{Dir, Side};
+
+    let mut session = Session::default();
+    let mut add = |id: StreamId, is_bidi: bool, kind: Option<u64>| {
+        session.in_streams.insert(
+            id,
+            InStream {
+                kind,
+                is_bidi,
+                sid_read: false,
+                wt_session_id: None,
+                handle: None,
+                connect_admitted: true,
+                buf: Vec::new(),
+            },
+        );
+    };
+    add(
+        StreamId::new(Side::Client, Dir::Bi, 0),
+        true,
+        Some(h3::frame::HEADERS),
+    );
+    add(
+        StreamId::new(Side::Client, Dir::Uni, 0),
+        false,
+        Some(h3::frame::HEADERS),
+    );
+    add(
+        StreamId::new(Side::Client, Dir::Bi, 1),
+        true,
+        Some(h3::frame::DATA),
+    );
+
+    assert_eq!(count_unlatched_connect_streams(&session), 1);
+}

@@ -1,0 +1,1519 @@
+//! Unit tests for native stream handles, budgets, batching, and bridges.
+
+#[test]
+fn only_an_undelivered_untouched_send_half_is_aborted_on_drop() {
+    use super::should_abort_undelivered_send as abort;
+    assert!(abort(false, false, true));
+    assert!(!abort(true, false, true), "delivered: keep quinn's FIN");
+    assert!(!abort(false, true, true), "finished: nothing to abort");
+    assert!(!abort(false, false, false), "send half already taken");
+    assert!(!abort(true, true, false));
+}
+
+use super::*;
+use crate::stream_fault::StreamFault;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot};
+
+fn budget(stream_queued: &Arc<AtomicU64>) -> StreamBudget {
+    StreamBudget {
+        server_metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),
+        session_metrics: Arc::new(crate::session_registry::SessionMetrics::default()),
+        stream_queued: Arc::clone(stream_queued),
+        max_global: 1 << 20,
+        max_session: 1 << 18,
+        max_stream: 1 << 16,
+        capacity_notify: StreamBudget::new_notify(),
+        direction: BudgetDirection::Receive,
+        backpressure_timeout_ms: 1000,
+        client_log: None,
+    }
+}
+
+// A buffered inbound chunk dropped on stream/session teardown must release
+// its three-tier reservation — the stream half of the P0 leak.
+#[test]
+fn stream_chunk_drop_releases_all_tiers() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    assert!(b.try_reserve(400));
+    assert_eq!(
+        b.server_metrics.queued_bytes_global.load(Ordering::Relaxed),
+        400
+    );
+    assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 400);
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 400);
+
+    let chunk = StreamChunk::new(vec![0u8; 400], Some(b.clone()), 400);
+    drop(chunk);
+
+    assert_eq!(
+        b.server_metrics.queued_bytes_global.load(Ordering::Relaxed),
+        0
+    );
+    assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+}
+
+// take() (dequeue path) yields the payload and still releases exactly once.
+#[test]
+fn stream_chunk_take_then_drop_releases_once() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    assert!(b.try_reserve(400));
+    let chunk = StreamChunk::new(vec![9u8; 400], Some(b.clone()), 400);
+    let data = chunk.take();
+    assert_eq!(data.len(), 400);
+    assert_eq!(data[0], 9);
+    assert_eq!(
+        b.server_metrics.queued_bytes_global.load(Ordering::Relaxed),
+        0
+    );
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+}
+
+// No budget configured → no reservation, no release, no panic.
+#[test]
+fn stream_chunk_without_budget_is_noop() {
+    let chunk = StreamChunk::new(vec![1u8; 10], None, 0);
+    drop(chunk);
+}
+
+// The crossing budget is reconciled against the per-stream receive window:
+// a request above it can never be filled, and the floor stays at one byte
+// so a batch can never park on a budget that fits nothing.
+#[test]
+fn batch_budget_is_clamped_to_the_stream_window() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    assert_eq!(b.max_stream, 1 << 16);
+    assert_eq!(resolve_batch_budget(1 << 20, Some(&b)), 1 << 16);
+    assert_eq!(resolve_batch_budget(4096, Some(&b)), 4096);
+    assert_eq!(resolve_batch_budget(0, Some(&b)), 1);
+    // Without a budget the addon's own ceiling is the only bound.
+    assert_eq!(resolve_batch_budget(u32::MAX, None), STREAM_BATCH_MAX_BYTES);
+    assert_eq!(resolve_batch_budget(0, None), 1);
+}
+
+// The follow-up reads in a batch take only what is already there.
+#[test]
+fn poll_once_takes_a_ready_future_and_leaves_a_pending_one() {
+    assert_eq!(poll_once(std::future::ready(7u32)), Some(7));
+    assert_eq!(poll_once(std::future::pending::<u32>()), None);
+}
+
+// The batch loop originally matched only `Some(Ok(Some(chunk)))` and let
+// every other shape fall into one `break`, which silently discarded a
+// consumed `Err`. Each shape now has to say what it means on its own.
+#[test]
+fn a_batch_poll_that_consumed_an_error_reports_it_as_terminal() {
+    use wtransport::quinn::ReadError;
+
+    assert!(matches!(classify_batch_poll(None), BatchStep::Stop));
+    assert!(matches!(
+        classify_batch_poll(Some(Ok(None))),
+        BatchStep::Stop
+    ));
+
+    // The defect: a reset polled to completion is consumed, and quinn will
+    // never report it again, so dropping it here is the truncation.
+    let reset = ReadError::Reset(wtransport::quinn::VarInt::from_u32(42));
+    assert!(matches!(
+        classify_batch_poll(Some(Err(reset))),
+        BatchStep::Terminal(StreamFault::PeerReset(42))
+    ));
+    assert!(matches!(
+        classify_batch_poll(Some(Err(ReadError::ClosedStream))),
+        BatchStep::Terminal(StreamFault::Code("E_SESSION_CLOSED"))
+    ));
+}
+
+// Sticky in the direction quinn is not: once a batch has consumed a
+// terminal event, every later read must report it rather than a clean EOF.
+#[test]
+fn the_terminal_latch_keeps_the_first_code_forever() {
+    let latch = TerminalLatch::default();
+    assert_eq!(latch.get(), None);
+    latch.set(StreamFault::PeerReset(42));
+    assert_eq!(latch.get(), Some(StreamFault::PeerReset(42)));
+    // A later event cannot rewrite what the consumer is owed.
+    latch.set(StreamFault::Code("E_SESSION_CLOSED"));
+    assert_eq!(latch.get(), Some(StreamFault::PeerReset(42)));
+    assert_eq!(latch.get(), Some(StreamFault::PeerReset(42)));
+}
+
+// Coalescing must not reorder, pad, or drop bytes, and every chunk's
+// reservation must survive until the payload has been materialized.
+#[test]
+fn coalesced_chunks_concatenate_in_order_and_hold_reservations() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    assert!(b.try_reserve(3));
+    assert!(b.try_reserve(2));
+    let batch = CoalescedChunks::new(vec![
+        StreamChunk::new(vec![1, 2, 3], Some(b.clone()), 3),
+        StreamChunk::new_shared(bytes::Bytes::from_static(&[4, 5]), Some(b.clone()), 2),
+    ]);
+    assert_eq!(batch.len, 5);
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 5);
+
+    let mut dst = vec![0u8; batch.len];
+    batch.copy_to(&mut dst);
+    assert_eq!(dst, vec![1, 2, 3, 4, 5]);
+    assert_eq!(batch.to_contiguous(), vec![1, 2, 3, 4, 5]);
+    // Still reserved: the bytes have not reached JavaScript yet.
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 5);
+
+    drop(batch);
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+    assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+// Park for the first chunk, then take only what is queued — and never
+// consume the channel's terminal state while doing it.
+#[tokio::test(flavor = "current_thread")]
+async fn bridge_batch_coalesces_queued_chunks_and_leaves_eof_behind() {
+    let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    for chunk in [vec![1u8; 100], vec![2u8; 100], vec![3u8; 100]] {
+        tx.send(StreamChunk::new(chunk, None, 0)).await.unwrap();
+    }
+    drop(tx);
+    let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel::<u32>().0);
+
+    let first = handle
+        .read_batch_inner(4096)
+        .await
+        .expect("batch read")
+        .expect("data");
+    assert_eq!(first.len, 300);
+
+    // The closed channel was observed by try_recv but not consumed: EOF is
+    // still there to be delivered as its own event.
+    assert!(handle.read_batch_inner(4096).await.expect("eof").is_none());
+}
+
+// A budget smaller than what is queued splits the burst across crossings
+// instead of overshooting it.
+#[tokio::test(flavor = "current_thread")]
+async fn bridge_batch_stops_at_the_byte_budget() {
+    let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    for _ in 0..4 {
+        tx.send(StreamChunk::new(vec![7u8; 100], None, 0))
+            .await
+            .unwrap();
+    }
+    let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel::<u32>().0);
+
+    let first = handle
+        .read_batch_inner(150)
+        .await
+        .expect("batch read")
+        .expect("data");
+    assert_eq!(
+        first.len, 200,
+        "the chunk that crosses the budget completes"
+    );
+    let second = handle
+        .read_batch_inner(150)
+        .await
+        .expect("batch read")
+        .expect("data");
+    assert_eq!(second.len, 200);
+    drop(tx);
+    assert!(handle.read_batch_inner(150).await.expect("eof").is_none());
+}
+
+fn deferred_config() -> DeferredStreamBudgetConfig {
+    DeferredStreamBudgetConfig::new(
+        Arc::new(crate::server_metrics::ServerMetrics::default()),
+        Arc::new(crate::session_registry::SessionMetrics::default()),
+        1 << 20,
+        1 << 18,
+        1 << 16,
+        1000,
+    )
+}
+
+#[test]
+fn write_pieces_splits_only_what_the_budget_cannot_reserve() {
+    let budget = deferred_config().materialize();
+    assert_eq!(budget.max_reservation(), 1 << 16);
+    let pieces = write_pieces((0..200_000u32).map(|i| i as u8).collect(), Some(&budget));
+    assert_eq!(
+        pieces.iter().map(Vec::len).collect::<Vec<_>>(),
+        vec![65_536, 65_536, 65_536, 3_392]
+    );
+    assert_eq!(
+        pieces.concat(),
+        (0..200_000u32).map(|i| i as u8).collect::<Vec<_>>()
+    );
+    assert_eq!(write_pieces(vec![1; 65_536], Some(&budget)).len(), 1);
+    assert_eq!(
+        write_pieces(vec![1; 1 << 20], None).len(),
+        1,
+        "no budget, no split"
+    );
+}
+
+/// A write larger than maxQueuedBytesPerStream used to park on a
+/// reservation that could never succeed until E_BACKPRESSURE_TIMEOUT.
+#[tokio::test(flavor = "current_thread")]
+async fn a_write_larger_than_the_stream_budget_is_queued_in_order() {
+    let (write_tx, mut write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+    let handle = ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx);
+    *handle.deferred_budget.lock().unwrap() = Some(deferred_config());
+    let payload: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+
+    let drain = tokio::spawn(async move {
+        let mut got = Vec::new();
+        while got.len() < 300_000 {
+            match write_rx.recv().await {
+                Some(StreamCmd::Data(chunk)) => {
+                    let bytes = chunk.take();
+                    assert!(bytes.len() <= 1 << 16);
+                    got.extend_from_slice(&bytes);
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        got
+    });
+    handle
+        .write_bytes(payload.clone())
+        .await
+        .expect("an oversized write must be queued, not timed out");
+    assert_eq!(drain.await.expect("drain"), payload);
+}
+
+/// An accepted stream that is only ever written to (push-style server) must
+/// still install its byte budget: the deferred config is otherwise dropped
+/// on the floor and the documented queue limits go unenforced.
+#[tokio::test(flavor = "current_thread")]
+async fn write_path_materializes_deferred_budget() {
+    let (write_tx, _write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+    let handle = ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx);
+    *handle.deferred_budget.lock().unwrap() = Some(deferred_config());
+
+    handle
+        .write_bytes(vec![7u8; 128])
+        .await
+        .expect("write must succeed");
+
+    let installed = handle.budget.lock().unwrap().clone();
+    let installed = installed.expect("write path must materialize the deferred budget");
+    assert!(
+        handle.deferred_budget.lock().unwrap().is_none(),
+        "deferred config must be consumed exactly once"
+    );
+    // Writes are accounted on the send side of the materialized budget;
+    // the receive side stays empty for the peer's data.
+    let send = handle
+        .send_budget
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("write path must derive the send budget");
+    assert_eq!(send.direction, BudgetDirection::Send);
+    assert_eq!(send.stream_queued.load(Ordering::Relaxed), 128);
+    assert_eq!(
+        send.server_metrics
+            .queued_bytes_global_send
+            .load(Ordering::Relaxed),
+        128
+    );
+    assert_eq!(
+        send.session_metrics
+            .queued_bytes_send
+            .load(Ordering::Relaxed),
+        128
+    );
+    assert_eq!(installed.stream_queued.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        installed
+            .server_metrics
+            .queued_bytes_global
+            .load(Ordering::Relaxed),
+        0
+    );
+    assert_eq!(
+        installed
+            .session_metrics
+            .queued_bytes
+            .load(Ordering::Relaxed),
+        0
+    );
+}
+
+/// Repeated writes must accumulate against the same materialized budget
+/// rather than minting a fresh (empty) one per call.
+#[tokio::test(flavor = "current_thread")]
+async fn repeated_writes_share_one_materialized_budget() {
+    let (write_tx, _write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+    let handle = ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx);
+    *handle.deferred_budget.lock().unwrap() = Some(deferred_config());
+
+    for _ in 0..3 {
+        handle
+            .write_bytes(vec![1u8; 64])
+            .await
+            .expect("write must succeed");
+    }
+
+    let send = handle.send_budget.lock().unwrap().clone().expect("budget");
+    assert_eq!(send.stream_queued.load(Ordering::Relaxed), 192);
+}
+
+/// The bidi stall: with one shared budget, queued writes filled it and the
+/// receive side could no longer reserve. Each side must have its own room.
+#[test]
+fn a_full_receive_side_leaves_the_send_side_its_own_room() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let recv = budget(&stream_queued);
+    let send = recv.for_send();
+    let full = recv.max_reservation();
+    assert!(recv.try_reserve(full), "receive side fills its share");
+    assert!(!recv.try_reserve(1), "receive side is full");
+    assert!(send.try_reserve(full), "send side still has its own share");
+    assert!(!send.try_reserve(1), "send side is full");
+    recv.release(full);
+    assert!(
+        recv.try_reserve(1),
+        "a receive release frees only receive room"
+    );
+    assert!(!send.try_reserve(1));
+    send.release(full);
+    recv.release(1);
+    assert_eq!(
+        recv.server_metrics
+            .queued_bytes_global
+            .load(Ordering::Relaxed),
+        0
+    );
+    assert_eq!(
+        recv.server_metrics
+            .queued_bytes_global_send
+            .load(Ordering::Relaxed),
+        0
+    );
+}
+
+/// Each direction may use half of the session and global caps and the
+/// whole per-stream cap, so the total stays the configured cap.
+#[test]
+fn each_direction_gets_half_the_session_and_global_caps() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let mut b = budget(&stream_queued);
+    b.max_stream = 1 << 30;
+    assert_eq!(
+        b.max_reservation(),
+        (b.max_session / 2).min(b.max_global / 2)
+    );
+    b.max_session = 1 << 30;
+    b.max_global = 1 << 30;
+    b.max_stream = 1000;
+    assert_eq!(
+        b.max_reservation(),
+        1000,
+        "the per-stream cap is not halved"
+    );
+}
+
+#[test]
+fn recv_bridge_oversized_chunk_guard_matches_budget_limit() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    assert!(
+        should_reset_on_oversized_chunk(b.max_stream + 1, &Some(b.clone())),
+        "chunks above max_stream must request stream reset"
+    );
+    assert!(
+        !should_reset_on_oversized_chunk(b.max_stream, &Some(b.clone())),
+        "chunks at max_stream must be buffered"
+    );
+    assert!(
+        !should_reset_on_oversized_chunk(b.max_stream + 1, &None),
+        "chunks without a budget must not trigger the oversized guard"
+    );
+}
+
+// ----- write deadline and out-of-band reset -----------------------------
+
+fn send_budget(timeout_ms: u64, max_stream: u64) -> StreamBudget {
+    StreamBudget {
+        server_metrics: Arc::new(crate::server_metrics::ServerMetrics::default()),
+        session_metrics: Arc::new(crate::session_registry::SessionMetrics::default()),
+        stream_queued: Arc::new(AtomicU64::new(0)),
+        max_global: 1 << 30,
+        max_session: 1 << 30,
+        max_stream,
+        capacity_notify: StreamBudget::new_notify(),
+        direction: BudgetDirection::Receive,
+        backpressure_timeout_ms: timeout_ms,
+        client_log: None,
+    }
+}
+
+fn queued_send_bytes(b: &StreamBudget) -> (u64, u64) {
+    (
+        b.server_metrics
+            .queued_bytes_global_send
+            .load(Ordering::Relaxed),
+        b.session_metrics.queued_bytes_send.load(Ordering::Relaxed),
+    )
+}
+
+/// A command queue filled to capacity with nobody draining it: the test
+/// double for a write bridge parked on QUIC flow control.
+fn parked_bridge_queue() -> (mpsc::Sender<StreamCmd>, mpsc::Receiver<StreamCmd>) {
+    let (tx, rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    for _ in 0..STREAM_CHANNEL_CAPACITY {
+        tx.try_send(StreamCmd::Data(StreamChunk::new(vec![0u8; 8], None, 0)))
+            .map_err(|_| ())
+            .expect("fill the queue");
+    }
+    (tx, rx)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_write_behind_a_full_command_queue_fails_at_the_deadline_and_releases_its_bytes() {
+    let b = send_budget(200, 1 << 20);
+    let (tx, _rx) = parked_bridge_queue();
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(b.clone()));
+
+    let started = tokio::time::Instant::now();
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        handle.write_bytes(vec![1u8; 512]),
+    )
+    .await
+    .expect("the write must fail at its deadline, not pend until the session ends");
+    assert!(outcome
+        .expect_err("queue is full")
+        .reason
+        .starts_with("E_BACKPRESSURE_TIMEOUT"),);
+    assert!(started.elapsed() < std::time::Duration::from_millis(1000));
+    assert_eq!(queued_send_bytes(&b), (0, 0), "the reservation is released");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_bidi_write_behind_a_full_command_queue_fails_at_the_deadline() {
+    let (tx, _rx) = parked_bridge_queue();
+    let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+    let handle = ClientBidiStreamHandle::new(read_rx, tx, stop_tx);
+    *handle.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+        Arc::new(crate::server_metrics::ServerMetrics::default()),
+        Arc::new(crate::session_registry::SessionMetrics::default()),
+        1 << 30,
+        1 << 30,
+        1 << 20,
+        200,
+    ));
+
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        handle.write_bytes(vec![1u8; 512]),
+    )
+    .await
+    .expect("the write must fail at its deadline, not pend");
+    assert!(outcome
+        .expect_err("queue is full")
+        .reason
+        .starts_with("E_BACKPRESSURE_TIMEOUT"),);
+    let send = handle.send_budget.lock().unwrap().clone().expect("budget");
+    assert_eq!(queued_send_bytes(&send), (0, 0));
+    assert_eq!(send.stream_queued.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn finish_wait_behind_a_full_command_queue_fails_at_the_deadline() {
+    let b = send_budget(200, 1 << 20);
+    let (tx, _rx) = parked_bridge_queue();
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(b));
+
+    let outcome = tokio::time::timeout(
+        std::time::Duration::from_millis(1500),
+        handle.finish_wait_inner(),
+    )
+    .await
+    .expect("finishWait must be bounded");
+    assert!(outcome
+        .expect_err("queue is full")
+        .reason
+        .starts_with("E_BACKPRESSURE_TIMEOUT"),);
+    // The stream stays resettable: reset is out of band and never queues.
+    handle.reset(5).expect("reset after a timed-out finish");
+}
+
+struct Loopback {
+    client: wtransport::Connection,
+    server: wtransport::Connection,
+    _client_endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>,
+    _server_endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>,
+}
+
+async fn loopback_pair() -> Loopback {
+    loopback_pair_with(None).await
+}
+
+/// A loopback pair whose server advertises `server_transport` (QUIC
+/// defaults when `None`).
+async fn loopback_pair_with(
+    server_transport: Option<wtransport::config::QuicTransportConfig>,
+) -> Loopback {
+    use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
+    let identity = Identity::self_signed(["localhost", "127.0.0.1"]).expect("identity");
+    let builder = ServerConfig::builder().with_bind_address(([127, 0, 0, 1], 0).into());
+    let config = match server_transport {
+        Some(transport) => builder.with_custom_transport(identity, transport).build(),
+        None => builder.with_identity(identity).build(),
+    };
+    let server_endpoint = Endpoint::server(config).expect("server endpoint");
+    let port = server_endpoint.local_addr().expect("addr").port();
+    let accept = tokio::spawn(async move {
+        let request = server_endpoint.accept().await.await.expect("incoming");
+        let session = request.accept().await.expect("session");
+        (server_endpoint, session)
+    });
+    let client_endpoint = Endpoint::client(
+        ClientConfig::builder()
+            .with_bind_default()
+            .with_no_cert_validation()
+            .build(),
+    )
+    .expect("client endpoint");
+    let client = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        client_endpoint.connect(format!("https://127.0.0.1:{port}")),
+    )
+    .await
+    .expect("connect in time")
+    .expect("connect");
+    let (server_endpoint, server) = accept.await.expect("accept task");
+    Loopback {
+        client,
+        server,
+        _client_endpoint: client_endpoint,
+        _server_endpoint: server_endpoint,
+    }
+}
+
+fn credit_limited_transport(bidi: u32, uni: u32) -> wtransport::config::QuicTransportConfig {
+    let mut transport = wtransport::config::QuicTransportConfig::default();
+    transport.max_concurrent_bidi_streams(bidi.into());
+    transport.max_concurrent_uni_streams(uni.into());
+    transport
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_without_peer_bidi_credit_is_refused_at_once_and_succeeds_once_credit_returns() {
+    // The session's CONNECT request takes one of the two.
+    let lb = loopback_pair_with(Some(credit_limited_transport(2, 8))).await;
+    let opening = open_with_credit(lb.client.open_bi()).expect("first stream has credit");
+    let (mut send, _recv) = opening.await.expect("bi");
+    assert_eq!(
+        open_with_credit(lb.client.open_bi()).err().as_deref(),
+        Some("E_LIMIT_EXCEEDED: no stream credit from the peer"),
+    );
+
+    send.finish().await.expect("finish");
+    let (mut peer_send, mut peer_recv) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), lb.server.accept_bi())
+            .await
+            .expect("accept in time")
+            .expect("accept");
+    let mut buf = [0u8; 16];
+    while tokio::time::timeout(std::time::Duration::from_secs(5), peer_recv.read(&mut buf))
+        .await
+        .expect("read in time")
+        .expect("read")
+        .is_some()
+    {}
+    peer_send.finish().await.expect("peer finish");
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        match open_with_credit(lb.client.open_bi()) {
+            Ok(_) => break,
+            Err(message) => {
+                assert_eq!(message, "E_LIMIT_EXCEEDED: no stream credit from the peer");
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "credit never returned"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_without_peer_uni_credit_is_refused_at_once() {
+    // HTTP/3 takes some of the peer's uni credit for its own streams.
+    let lb = loopback_pair_with(Some(credit_limited_transport(8, 6))).await;
+    let mut held = Vec::new();
+    let refusal = loop {
+        match open_with_credit(lb.client.open_uni()) {
+            Ok(opening) => held.push(opening.await.expect("uni")),
+            Err(message) => break message,
+        }
+        assert!(held.len() <= 6, "more uni streams than the peer's credit");
+    };
+    assert_eq!(refusal, "E_LIMIT_EXCEEDED: no stream credit from the peer");
+    assert!(!held.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_on_a_closed_connection_reports_the_session_end() {
+    let lb = loopback_pair().await;
+    lb.client.close(0u32.into(), b"");
+    let message = open_with_credit(lb.client.open_bi())
+        .err()
+        .expect("refused");
+    assert!(message.starts_with("E_SESSION_CLOSED"), "{message}");
+}
+
+async fn open_uni_handle(lb: &Loopback, budget: &StreamBudget) -> Arc<ClientUniSendHandle> {
+    let send = lb
+        .client
+        .open_uni()
+        .await
+        .expect("open")
+        .await
+        .expect("uni");
+    let (tx, slot) = spawn_uni_send_bridge_on(&RUNTIME, send, None, Some(budget.clone()));
+    Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
+        tx,
+        Some(budget.clone()),
+        slot,
+    ))
+}
+
+/// Read until EOF or an error, within a bound.
+async fn read_peer_to_end(
+    recv: &mut wtransport::RecvStream,
+) -> (Vec<u8>, std::result::Result<(), StreamFault>) {
+    let mut got = Vec::new();
+    let mut buf = vec![0u8; 16 * 1024];
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match recv.read(&mut buf).await {
+                Ok(Some(n)) => got.extend_from_slice(&buf[..n]),
+                Ok(None) => return Ok(()),
+                Err(e) => return Err(StreamFault::from_read(&e)),
+            }
+        }
+    })
+    .await
+    .expect("the peer must see EOF or a reset within 5s");
+    (got, outcome)
+}
+
+async fn wait_until(what: &str, mut check: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
+    while !check() {
+        assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+}
+
+type ServerSlot = (
+    Arc<crate::server_metrics::ServerMetrics>,
+    Arc<crate::session_registry::SessionMetrics>,
+);
+
+fn server_slot(bidi: bool) -> (ServerSlot, StreamGuard) {
+    let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
+    let session = Arc::new(crate::session_registry::SessionMetrics::default());
+    let counter = if bidi {
+        &session.streams_bidi_active
+    } else {
+        &session.streams_uni_active
+    };
+    assert!(metrics.try_admit_stream_with_session(counter, 8, 8));
+    let guard = StreamGuard::server(Arc::clone(&metrics), Arc::clone(&session), bidi, None);
+    ((metrics, session), guard)
+}
+
+async fn deferred_server_bidi(lb: &Loopback) -> (ServerSlot, ClientBidiStreamHandle) {
+    let (send, recv) = lb
+        .server
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    let (slot, guard) = server_slot(true);
+    let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+    (slot, handle)
+}
+
+fn abandoned(slot: &ServerSlot) -> u64 {
+    slot.0.streams_abandoned.load(Ordering::Relaxed)
+}
+
+async fn slot_released(slot: &ServerSlot) {
+    wait_until("the stream slot is released", || {
+        slot.0.streams_active.load(Ordering::Relaxed) == 0
+    })
+    .await;
+    assert_eq!(slot.1.streams_active(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delivered_stream_dropped_untouched_is_counted_as_abandoned() {
+    let lb = loopback_pair().await;
+    let (slot, handle) = deferred_server_bidi(&lb).await;
+    handle.mark_delivered();
+    assert_eq!(slot.0.streams_active.load(Ordering::Relaxed), 1);
+    drop(handle);
+    slot_released(&slot).await;
+    assert_eq!(abandoned(&slot), 1);
+    assert_eq!(slot.1.streams_abandoned.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn a_client_slot_counts_an_abandoned_stream_on_its_session() {
+    let metrics = Arc::new(crate::client::ClientMetrics::default());
+    for (abandon, expected) in [(false, 0), (true, 1)] {
+        assert!(metrics.try_admit_stream(true, 1));
+        let mut guard = StreamGuard::client(Arc::clone(&metrics), true);
+        if abandon {
+            guard.mark_abandoned();
+        }
+        drop(guard);
+        assert_eq!(metrics.streams_active.load(Ordering::Relaxed), 0);
+        assert_eq!(metrics.streams_abandoned.load(Ordering::Relaxed), expected);
+    }
+}
+
+#[test]
+fn a_client_session_warns_on_its_first_abandoned_stream_only() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let chan = crate::client_log::ClientLogChannel::for_tests(tx, false);
+    let metrics = Arc::new(crate::client::ClientMetrics {
+        log: Some(chan.for_session("client-1", "127.0.0.1", 4433)),
+        ..Default::default()
+    });
+    for _ in 0..3 {
+        assert!(metrics.try_admit_stream(false, 1));
+        let mut guard = StreamGuard::client(Arc::clone(&metrics), false);
+        guard.mark_abandoned();
+        drop(guard);
+    }
+    assert_eq!(metrics.streams_abandoned.load(Ordering::Relaxed), 3);
+    let event = rx.try_recv().expect("one warning");
+    assert_eq!(
+        (event.level.as_str(), event.msg.as_str()),
+        ("warn", crate::server_metrics::ABANDONED_STREAM_WARNING)
+    );
+    assert!(rx.try_recv().is_err(), "warned once");
+}
+
+#[tokio::test]
+async fn a_client_stream_write_that_times_out_on_its_budget_is_logged_once() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+    let chan = crate::client_log::ClientLogChannel::for_tests(tx, false);
+    let budget = StreamBudget {
+        client_log: Some(chan.for_session("client-1", "127.0.0.1", 4433)),
+        ..send_budget(1, 4)
+    }
+    .for_send();
+    assert!(budget.try_reserve(4));
+    for _ in 0..3 {
+        assert!(!budget.reserve_or_wait(4).await);
+    }
+    let event = rx.try_recv().expect("one event");
+    assert_eq!(
+        event.msg,
+        "backpressure timeout: stream write (E_BACKPRESSURE_TIMEOUT)"
+    );
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn streams_the_application_dealt_with_are_not_counted_as_abandoned() {
+    let lb = loopback_pair().await;
+
+    // Never handed to JS: dropped from the accept queue, not by the app.
+    let (slot, handle) = deferred_server_bidi(&lb).await;
+    drop(handle);
+    slot_released(&slot).await;
+    assert_eq!(abandoned(&slot), 0, "undelivered");
+
+    let (slot, handle) = deferred_server_bidi(&lb).await;
+    handle.mark_delivered();
+    handle.dispose().expect("dispose");
+    slot_released(&slot).await;
+    drop(handle);
+    assert_eq!(abandoned(&slot), 0, "disposed");
+
+    let (slot, handle) = deferred_server_bidi(&lb).await;
+    handle.mark_delivered();
+    handle.stop_sending(3).expect("stopSending");
+    handle.reset(3).expect("reset");
+    slot_released(&slot).await;
+    drop(handle);
+    assert_eq!(abandoned(&slot), 0, "stopped and reset");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bidi_stream_with_one_half_open_holds_its_slot_and_counts_it_if_dropped() {
+    let lb = loopback_pair().await;
+
+    let (slot, handle) = deferred_server_bidi(&lb).await;
+    handle.mark_delivered();
+    handle.stop_sending(3).expect("stopSending");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        slot.0.streams_active.load(Ordering::Relaxed),
+        1,
+        "send open"
+    );
+    drop(handle);
+    slot_released(&slot).await;
+    assert_eq!(abandoned(&slot), 1, "writable never ended");
+
+    let (slot, handle) = deferred_server_bidi(&lb).await;
+    handle.mark_delivered();
+    handle.reset(4).expect("reset");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(
+        slot.0.streams_active.load(Ordering::Relaxed),
+        1,
+        "recv open"
+    );
+    drop(handle);
+    slot_released(&slot).await;
+    assert_eq!(abandoned(&slot), 1, "readable never ended");
+}
+
+/// A create call that loses its caller (the session closing under it)
+/// drops the handle before JS ever sees it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_created_stream_dropped_before_delivery_is_not_counted_as_abandoned() {
+    let lb = loopback_pair().await;
+
+    let (send, recv) = lb
+        .server
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    let (slot, guard) = server_slot(true);
+    let handle = ClientBidiStreamHandle::new_deferred_with_budget(
+        recv,
+        send,
+        guard,
+        send_budget(10_000, 1 << 20),
+        BridgeRuntime::Server,
+    )
+    .pending_delivery();
+    drop(handle);
+    slot_released(&slot).await;
+    assert_eq!(abandoned(&slot), 0, "bidi");
+
+    let b = send_budget(10_000, 1 << 20);
+    let send = lb
+        .server
+        .open_uni()
+        .await
+        .expect("open")
+        .await
+        .expect("uni");
+    let (slot, mut guard) = server_slot(false);
+    let watch = guard.abandoned_watch();
+    let (tx, error_slot) = spawn_uni_send_bridge_on(&RUNTIME, send, Some(guard), Some(b.clone()));
+    let handle =
+        ClientUniSendHandle::new_with_budget_and_slot(tx, Some(b), error_slot).watching_slot(watch);
+    drop(handle);
+    slot_released(&slot).await;
+    assert_eq!(abandoned(&slot), 0, "uni");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_dropped_while_its_read_bridge_runs_is_counted_as_abandoned() {
+    let lb = loopback_pair().await;
+    let (slot, handle) = deferred_server_bidi(&lb).await;
+    handle.mark_delivered();
+    handle.ensure_deferred_read_bridge().await.expect("bridge");
+    // The peer never finishes, so only dropping the handle ends the bridge.
+    assert_eq!(slot.0.streams_active.load(Ordering::Relaxed), 1);
+    drop(handle);
+    slot_released(&slot).await;
+    assert_eq!(abandoned(&slot), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stream_whose_bridge_reached_the_end_is_not_counted_as_abandoned() {
+    let lb = loopback_pair().await;
+    let accept = {
+        let client = lb.client.clone();
+        tokio::spawn(async move { client.accept_bi().await.expect("accept") })
+    };
+    let (slot, handle) = deferred_server_bidi(&lb).await;
+    handle.mark_delivered();
+    // A bidi stream is announced to the peer by its first bytes.
+    handle.write_bytes(vec![1u8]).await.expect("write");
+    let (mut peer_send, _peer_recv) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), accept)
+            .await
+            .expect("the peer sees the stream")
+            .expect("accept task");
+    handle.ensure_deferred_read_bridge().await.expect("bridge");
+    peer_send.finish().await.expect("peer finish");
+    handle.finish_wait_inner().await.expect("finish");
+    // The bridge reads the end and gives the slot back on its own.
+    slot_released(&slot).await;
+    drop(handle);
+    assert_eq!(abandoned(&slot), 0);
+}
+
+/// A server bidi stream the client opened and announced with one byte,
+/// as a deferred handle holding a server slot, and the client's halves.
+async fn accepted_server_bidi(
+    lb: &Loopback,
+) -> (
+    ServerSlot,
+    ClientBidiStreamHandle,
+    wtransport::SendStream,
+    wtransport::RecvStream,
+) {
+    let (mut peer_send, peer_recv) = lb
+        .client
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    peer_send.write_all(&[1]).await.expect("announce");
+    let (send, recv) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), lb.server.accept_bi())
+            .await
+            .expect("the server sees the stream")
+            .expect("accept");
+    let (slot, guard) = server_slot(true);
+    let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+    handle.mark_delivered();
+    let first = handle
+        .read_inner()
+        .await
+        .expect("first read")
+        .expect("data");
+    assert_eq!(first.as_ref(), &[1]);
+    (slot, handle, peer_send, peer_recv)
+}
+
+fn active(slot: &ServerSlot) -> u64 {
+    slot.0.streams_active.load(Ordering::Relaxed)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reset_ends_only_the_send_half_and_sends_no_stop_sending() {
+    let lb = loopback_pair().await;
+    let (slot, handle, mut peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    handle.reset(5).expect("reset");
+    let (_, peer_read) = read_peer_to_end(&mut peer_recv).await;
+    assert_eq!(peer_read, Err(StreamFault::PeerReset(5)));
+    // No STOP_SENDING reached the peer: its writes still go through.
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), peer_send.stopped())
+            .await
+            .is_err(),
+        "the peer was stopped"
+    );
+    peer_send.write_all(&[2]).await.expect("peer write");
+    let next = handle.read_inner().await.expect("read").expect("data");
+    assert_eq!(next.as_ref(), &[2]);
+    assert_eq!(active(&slot), 1, "the receive half is still open");
+    peer_send.finish().await.expect("peer finish");
+    assert!(handle.read_inner().await.expect("eof").is_none());
+    slot_released(&slot).await;
+    drop(handle);
+    assert_eq!(abandoned(&slot), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_peer_reset_leaves_the_send_half_open_and_the_slot_held() {
+    let lb = loopback_pair().await;
+    let (slot, handle, mut peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    peer_send.reset(42).expect("peer reset");
+    let err = handle
+        .read_inner()
+        .await
+        .err()
+        .expect("the read sees the reset");
+    assert_eq!(err.reason, StreamFault::PeerReset(42).message());
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(active(&slot), 1, "the send half is still open");
+    handle
+        .write_bytes(vec![7])
+        .await
+        .expect("write after the peer reset");
+    handle.finish_wait_inner().await.expect("finish");
+    let (got, peer_read) = read_peer_to_end(&mut peer_recv).await;
+    assert_eq!((got, peer_read), (vec![7], Ok(())));
+    slot_released(&slot).await;
+    drop(handle);
+    assert_eq!(abandoned(&slot), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_send_half_ends_on_the_peers_stop_sending_once_its_receive_half_ended() {
+    let lb = loopback_pair().await;
+    let (slot, handle, mut peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    // What a destroyed peer stream sends: STOP_SENDING and RESET_STREAM.
+    peer_recv
+        .quic_stream_mut()
+        .stop(43u32.into())
+        .expect("peer stop");
+    peer_send.reset(42).expect("peer reset");
+    handle
+        .read_inner()
+        .await
+        .err()
+        .expect("the read sees the reset");
+    // No write ever touches the send half, yet the slot comes back.
+    slot_released(&slot).await;
+    let err = handle
+        .write_bytes(vec![1])
+        .await
+        .expect_err("the half is over");
+    assert_eq!(err.reason, StreamFault::PeerStopped(43).message());
+    drop(handle);
+    assert_eq!(abandoned(&slot), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_local_stop_lets_an_idle_send_half_end_on_the_peers_stop_sending() {
+    let lb = loopback_pair().await;
+    for peer_stops_first in [true, false] {
+        let (slot, handle, _peer_send, peer_recv) = accepted_server_bidi(&lb).await;
+        if peer_stops_first {
+            peer_recv.stop(10);
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            assert_eq!(active(&slot), 1, "the receive half is still open");
+            handle.stop_sending(8).expect("stop");
+        } else {
+            handle.stop_sending(8).expect("stop");
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            assert_eq!(active(&slot), 1, "the send half is still open");
+            peer_recv.stop(10);
+        }
+        slot_released(&slot).await;
+        let err = handle
+            .write_bytes(vec![1])
+            .await
+            .expect_err("the half is over");
+        assert_eq!(
+            err.reason,
+            StreamFault::PeerStopped(10).message(),
+            "peer_stops_first={peer_stops_first}"
+        );
+        drop(handle);
+        assert_eq!(abandoned(&slot), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_idle_send_watch_starts_once_and_ends_on_a_write_or_dispose() {
+    let lb = loopback_pair().await;
+    let watchers =
+        |handle: &ClientBidiStreamHandle| Arc::strong_count(&handle.lazy_send_stream) - 1;
+
+    let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    assert_eq!(watchers(&handle), 0, "a lazy send half is not watched");
+    handle.stop_sending(8).expect("stop");
+    handle.watch_idle_send_half();
+    assert_eq!(watchers(&handle), 1);
+    handle.write_bytes(vec![3]).await.expect("write");
+    wait_until("a write ends the watch", || watchers(&handle) == 0).await;
+    handle.finish_wait_inner().await.expect("finish");
+    let (got, outcome) = read_peer_to_end(&mut peer_recv).await;
+    assert_eq!((got, outcome), (vec![3], Ok(())));
+
+    let (slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+    handle.stop_sending(8).expect("stop");
+    assert_eq!(watchers(&handle), 1);
+    handle.dispose().expect("dispose");
+    wait_until("dispose ends the watch", || watchers(&handle) == 0).await;
+    slot_released(&slot).await;
+
+    let (slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+    handle.stop_sending(8).expect("stop");
+    handle.reset(4).expect("reset");
+    wait_until("a reset ends the watch", || watchers(&handle) == 0).await;
+    slot_released(&slot).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_that_finds_the_session_gone_starts_no_watch() {
+    let lb = loopback_pair().await;
+    let (_slot, handle, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+    lb.server.close(0u32.into(), b"bye");
+    let err = handle.read_inner().await.err().expect("session gone");
+    assert!(err.reason.starts_with("E_SESSION_CLOSED"), "{}", err.reason);
+    assert_eq!(Arc::strong_count(&handle.lazy_send_stream), 1);
+}
+
+#[test]
+fn only_a_read_that_ends_the_stream_itself_starts_a_watch() {
+    let data: napi::Result<Option<u8>> = Ok(Some(1));
+    let eof: napi::Result<Option<u8>> = Ok(None);
+    let reset: napi::Result<Option<u8>> = Err(StreamFault::PeerReset(3).into_napi());
+    let gone: napi::Result<Option<u8>> = Err(StreamFault::Code("E_SESSION_CLOSED").into_napi());
+    assert!(!read_ended_receive_half(&data));
+    assert!(read_ended_receive_half(&eof));
+    assert!(read_ended_receive_half(&reset));
+    assert!(!read_ended_receive_half(&gone));
+}
+
+/// What an idle send half costs while it waits for the peer, before (a
+/// write bridge with its 256-slot command queue) and after (the watcher).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_send_watch_costs_less_than_a_write_bridge() {
+    let lb = loopback_pair().await;
+    let (send, _recv) = lb
+        .client
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    let (_tx, rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let bridge = run_write_bridge(send, rx, WriteState::new());
+    // tokio allocates the first 32-slot block of a bounded channel up front.
+    let queue_block = 32 * std::mem::size_of::<StreamCmd>();
+    let before = std::mem::size_of_val(&bridge) + queue_block;
+    drop(bridge);
+
+    let (send, _recv) = lb
+        .client
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    let stopped = send.quic_stream().stopped();
+    let (_cancel_tx, cancel_rx) = oneshot::channel();
+    let watch = watch_lazy_send_stop(
+        stopped,
+        cancel_rx,
+        Arc::new(std::sync::Mutex::new(Some(send))),
+        Arc::new(std::sync::Mutex::new(None)),
+        WriteState::new(),
+    );
+    let after = std::mem::size_of_val(&watch);
+    eprintln!(
+        "idle send half: write bridge {before} bytes (future + queue block), watcher {after} bytes"
+    );
+    assert!(after < before, "watcher {after} >= bridge {before}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unfinished_send_stream_dropped_is_counted_as_abandoned() {
+    let lb = loopback_pair().await;
+    let b = send_budget(10_000, 1 << 20);
+    for (finish, expected) in [(false, 1), (true, 0)] {
+        let send = lb
+            .server
+            .open_uni()
+            .await
+            .expect("open")
+            .await
+            .expect("uni");
+        let (slot, mut guard) = server_slot(false);
+        let watch = guard.abandoned_watch();
+        let (tx, error_slot) =
+            spawn_uni_send_bridge_on(&RUNTIME, send, Some(guard), Some(b.clone()));
+        let handle = ClientUniSendHandle::new_with_budget_and_slot(tx, Some(b.clone()), error_slot)
+            .watching_slot(watch);
+        handle.mark_delivered();
+        if finish {
+            handle.finish().expect("finish");
+        }
+        drop(handle);
+        slot_released(&slot).await;
+        assert_eq!(abandoned(&slot), expected, "finish={finish}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reset_aborts_a_write_stalled_on_flow_control_and_settles_pending_writers() {
+    let lb = loopback_pair().await;
+    let b = send_budget(10_000, 16 << 20);
+    let handle = open_uni_handle(&lb, &b).await;
+
+    // Far above any default stream window and never read by the peer, so the
+    // bridge parks inside write_all.
+    handle
+        .write_bytes(vec![7u8; 12 << 20])
+        .await
+        .expect("first write is admitted");
+    let writer = {
+        let handle = Arc::clone(&handle);
+        tokio::spawn(async move {
+            // Small writes queue behind the stalled one; the 257th parks on
+            // the full command channel.
+            loop {
+                if let Err(e) = handle.write_bytes(vec![1u8; 512]).await {
+                    return e.reason;
+                }
+            }
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert!(
+        !writer.is_finished(),
+        "the writer is parked behind the queue"
+    );
+    assert!(queued_send_bytes(&b).1 > 12 << 20, "bytes are still held");
+
+    let mut peer = lb.server.accept_uni().await.expect("accept uni");
+    handle.reset(7).expect("reset");
+
+    let reason = tokio::time::timeout(std::time::Duration::from_secs(2), writer)
+        .await
+        .expect("a parked writer must settle after reset")
+        .expect("join");
+    assert!(reason.starts_with("E_STREAM_RESET"), "{reason}");
+    wait_until("send reservations released", || {
+        queued_send_bytes(&b) == (0, 0)
+    })
+    .await;
+    let (_, outcome) = read_peer_to_end(&mut peer).await;
+    assert_eq!(outcome, Err(StreamFault::PeerReset(7)));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writes_then_finish_deliver_in_order_then_fin() {
+    let lb = loopback_pair().await;
+    let b = send_budget(5000, 1 << 20);
+    let handle = open_uni_handle(&lb, &b).await;
+    for part in [
+        b"alpha-".as_slice(),
+        b"beta-".as_slice(),
+        b"gamma".as_slice(),
+    ] {
+        handle.write_bytes(part.to_vec()).await.expect("write");
+    }
+    handle.finish_wait_inner().await.expect("finish");
+    let mut peer = lb.server.accept_uni().await.expect("accept uni");
+    let (got, outcome) = read_peer_to_end(&mut peer).await;
+    assert_eq!(got, b"alpha-beta-gamma");
+    assert_eq!(outcome, Ok(()));
+    wait_until("reservations released", || queued_send_bytes(&b) == (0, 0)).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reset_after_a_completed_finish_is_a_no_op() {
+    let lb = loopback_pair().await;
+    let b = send_budget(5000, 1 << 20);
+    let handle = open_uni_handle(&lb, &b).await;
+    handle.write_bytes(b"done".to_vec()).await.expect("write");
+    handle.finish_wait_inner().await.expect("finish");
+    handle.reset(9).expect("late reset");
+    let mut peer = lb.server.accept_uni().await.expect("accept uni");
+    let (got, outcome) = read_peer_to_end(&mut peer).await;
+    assert_eq!(got, b"done");
+    assert_eq!(
+        outcome,
+        Ok(()),
+        "a reset after FIN must not turn into RESET"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_abort_keeps_the_first_code_and_wakes_a_parked_future() {
+    let abort = SendAbort::new();
+    assert_eq!(abort.code(), None);
+    // Fired before anyone waits: the signal is not lost.
+    abort.fire(3);
+    abort.fire(4);
+    assert_eq!(abort.code(), Some(3));
+    assert_eq!(abort.fired().await, 3);
+
+    let late = Arc::new(SendAbort::new());
+    let firer = Arc::clone(&late);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        firer.fire(9);
+    });
+    let parked = abortable(&late, std::future::pending::<()>());
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(2), parked)
+        .await
+        .expect("a parked future must be aborted");
+    assert_eq!(outcome, Err(9));
+    assert_eq!(
+        abortable(&late, async { 1 }).await,
+        Err(9),
+        "abort wins ties"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn enqueue_is_bounded_only_when_a_deadline_exists() {
+    let (tx, mut rx) = mpsc::channel::<StreamCmd>(1);
+    tx.try_send(StreamCmd::Finish).map_err(|_| ()).unwrap();
+    let soon = Some(tokio::time::Instant::now() + std::time::Duration::from_millis(50));
+    let err = enqueue_before(&tx, StreamCmd::Finish, soon, None, None)
+        .await
+        .expect_err("full queue");
+    assert!(err.reason.starts_with("E_BACKPRESSURE_TIMEOUT"));
+    rx.recv().await;
+    enqueue_before(&tx, StreamCmd::Finish, None, None, None)
+        .await
+        .expect("room again");
+    drop(rx);
+    let err = enqueue_before(&tx, StreamCmd::Finish, None, None, None)
+        .await
+        .expect_err("bridge gone");
+    assert!(err.reason.starts_with("E_STREAM_RESET"));
+}
+
+/// A write that passed the fault check while the bridge was recording the
+/// peer's STOP_SENDING finds the queue closed: it must report that stop,
+/// with its code, not a codeless reset.
+#[tokio::test(flavor = "current_thread")]
+async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
+    let (tx, rx) = mpsc::channel::<StreamCmd>(1);
+    drop(rx);
+    let state = WriteState::new();
+    state.record_fault(StreamFault::PeerStopped(41));
+    let err = enqueue_before(&tx, StreamCmd::Finish, None, Some(&state), None)
+        .await
+        .expect_err("bridge gone");
+    assert_eq!(
+        err.reason,
+        "E_STOP_SENDING: stream stopped by peer (code 41)"
+    );
+}
+
+// The chunk a JavaScript readable reads ahead of its reader waits in the
+// readable's queue: the reservation of a handle's last read stays charged to
+// all three tiers until its next read begins, and the next read keeps its own.
+#[tokio::test(flavor = "current_thread")]
+async fn a_read_keeps_its_reservation_until_the_next_read() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    for len in [300usize, 200] {
+        assert!(b.try_reserve(len as u64));
+        tx.send(StreamChunk::new(
+            vec![1u8; len],
+            Some(b.clone()),
+            len as u64,
+        ))
+        .await
+        .unwrap();
+    }
+    drop(tx);
+    let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel::<u32>().0);
+    let session = || b.session_metrics.queued_bytes.load(Ordering::Relaxed);
+    let global = || b.server_metrics.queued_bytes_global.load(Ordering::Relaxed);
+
+    let first = handle.read_inner().await.expect("read").expect("data");
+    assert_eq!(first.as_ref().len(), 300);
+    assert_eq!(handle.read_hold.held_bytes(), 300);
+    assert_eq!(
+        (stream_queued.load(Ordering::Relaxed), session(), global()),
+        (500, 500, 500)
+    );
+
+    let second = handle.read_inner().await.expect("read").expect("data");
+    assert_eq!(second.as_ref().len(), 200);
+    assert_eq!(handle.read_hold.held_bytes(), 200);
+    assert_eq!(
+        (stream_queued.load(Ordering::Relaxed), session(), global()),
+        (200, 200, 200)
+    );
+
+    assert!(handle.read_inner().await.expect("eof").is_none());
+    assert_eq!(handle.read_hold.held_bytes(), 0);
+    assert_eq!(
+        (stream_queued.load(Ordering::Relaxed), session(), global()),
+        (0, 0, 0)
+    );
+}
+
+// A batch keeps the reservations of all its chunks, as one, past the crossing.
+#[tokio::test(flavor = "current_thread")]
+async fn a_batch_read_keeps_every_chunk_reservation_until_the_next_read() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    for _ in 0..3 {
+        assert!(b.try_reserve(100));
+        tx.send(StreamChunk::new(vec![2u8; 100], Some(b.clone()), 100))
+            .await
+            .unwrap();
+    }
+    let handle = ClientUniRecvHandle::new(read_rx, oneshot::channel::<u32>().0);
+
+    let batch = handle
+        .read_batch_inner(250)
+        .await
+        .expect("batch")
+        .expect("data");
+    assert_eq!(batch.len, 300);
+    drop(batch);
+    assert_eq!(handle.read_hold.held_bytes(), 300);
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 300);
+    drop(tx);
+    assert!(handle.read_batch_inner(250).await.expect("eof").is_none());
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+    assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+// STOP_SENDING and dispose end the readable: what its last read kept goes.
+#[tokio::test(flavor = "current_thread")]
+async fn stop_sending_and_dispose_release_the_kept_reservation() {
+    let stream_queued = Arc::new(AtomicU64::new(0));
+    let b = budget(&stream_queued);
+    let read_once = |n: usize| {
+        let (tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+        assert!(b.try_reserve(n as u64));
+        tx.try_send(StreamChunk::new(vec![3u8; n], Some(b.clone()), n as u64))
+            .unwrap();
+        (tx, read_rx)
+    };
+
+    let (_tx, rx) = read_once(40);
+    let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+    let uni = ClientUniRecvHandle::new(rx, stop_tx);
+    uni.read_inner().await.expect("read").expect("data");
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 40);
+    uni.stop_sending_inner(7).expect("stop");
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+
+    let (_tx, rx) = read_once(50);
+    let uni = ClientUniRecvHandle::new(rx, oneshot::channel::<u32>().0);
+    uni.read_inner().await.expect("read").expect("data");
+    uni.dispose_resources();
+    assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+
+    for stop in [true, false] {
+        let (_tx, rx) = read_once(60);
+        let (write_tx, _write_rx) = mpsc::channel::<StreamCmd>(1);
+        let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+        let bidi = ClientBidiStreamHandle::new(rx, write_tx, stop_tx);
+        bidi.read_inner().await.expect("read").expect("data");
+        assert_eq!(bidi.read_hold.held_bytes(), 60);
+        if stop {
+            bidi.stop_sending_inner(7).expect("stop");
+        } else {
+            bidi.dispose_resources();
+        }
+        assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
+    }
+    assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
+}

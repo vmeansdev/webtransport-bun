@@ -99,6 +99,12 @@ fi
 # accept-any code is compiled out, so a production artifact cannot skip cert
 # verification.
 MODE="${1:-pkg}"
+# The target dir may be shared with other checkouts (build.target-dir). Cargo
+# fingerprints this crate by its path relative to the workspace, which is the
+# same in every checkout, so a checkout whose sources are older than another
+# checkout's last build counts as fresh and would ship that checkout's module.
+# Always recompile this crate; its dependencies stay cached.
+"${CARGO[@]}" clean --release --target wasm32-unknown-unknown -p webtransport-wasm
 if [ "$MODE" = "pkg" ]; then
   "${CARGO[@]}" build --release --target wasm32-unknown-unknown --features dev-insecure
 else

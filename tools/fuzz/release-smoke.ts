@@ -450,7 +450,7 @@ async function main() {
 		[
 			"bun",
 			"test",
-			"packages/webtransport/test/wasm-limits.test.ts",
+			"packages/webtransport/test/wasm/limits/wasm-limits.test.ts",
 			"--test-name-pattern",
 			"WASM event decoder property harness",
 		],

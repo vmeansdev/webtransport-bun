@@ -4,8 +4,9 @@
  * Loaded through the "sink-reader" module directly — a consumer worker needs
  * no native code.
  */
+
+import type { StreamSinkDescriptor } from "../../src/sink/sink-layout.js";
 import { SinkReader } from "../../src/sink-reader.js";
-import type { StreamSinkDescriptor } from "../../src/sink-layout.js";
 
 declare var self: Worker;
 
