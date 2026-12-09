@@ -1,30 +1,24 @@
-import { basename, relative, resolve } from "node:path";
+import { relative, resolve } from "node:path";
 import {
 	ALLOWED_INDEX_VALUE_IMPORTERS,
-	NATIVE_TS_EXACT,
-	WASM_TS_EXACT,
+	NATIVE_TS_DIR,
+	NATIVE_TS_FILES,
+	NEUTRAL_TS_DIR,
+	WASM_TS_DIR,
+	WASM_TS_FILES,
 } from "./config.ts";
 import { listFiles, toPosix } from "./files.ts";
 import { report } from "./report.ts";
 import { ROOT } from "./root.ts";
 import { collectTsImports } from "./ts-imports.ts";
 
-function isWasmTsModule(relFromSrc: string): boolean {
-	const name = basename(relFromSrc);
-	return (
-		WASM_TS_EXACT.has(name) ||
-		relFromSrc.startsWith("wasm/") ||
-		relFromSrc.startsWith("backend/") ||
-		name.startsWith("wasm-")
-	);
+export function isWasmTsModule(relFromSrc: string): boolean {
+	return relFromSrc.startsWith(WASM_TS_DIR) || WASM_TS_FILES.has(relFromSrc);
 }
 
-function isNativeTsModule(relFromSrc: string): boolean {
-	const name = basename(relFromSrc);
+export function isNativeTsModule(relFromSrc: string): boolean {
 	return (
-		NATIVE_TS_EXACT.has(name) ||
-		relFromSrc.startsWith("native/") ||
-		name.startsWith("native-")
+		relFromSrc.startsWith(NATIVE_TS_DIR) || NATIVE_TS_FILES.has(relFromSrc)
 	);
 }
 
@@ -35,6 +29,7 @@ export function checkTsLayering(): void {
 		const relFromSrc = toPosix(relative(srcRoot, fullPath));
 		const fromWasm = isWasmTsModule(relFromSrc);
 		const fromNative = isNativeTsModule(relFromSrc);
+		const fromNeutral = relFromSrc.startsWith(NEUTRAL_TS_DIR);
 
 		for (const edge of collectTsImports(srcRoot, fullPath)) {
 			const toWasm = isWasmTsModule(edge.targetRelFromSrc);
@@ -43,7 +38,7 @@ export function checkTsLayering(): void {
 			if (fromWasm && toNative) {
 				report(
 					relPosix,
-					`WASM module imports native-only module "${edge.specifier}". Keep the /wasm engine free of native addon dependencies; move shared types/helpers into a neutral module (e.g. types.ts, errors.ts, shared.ts).`,
+					`WASM module imports native-only module "${edge.specifier}". Keep the /wasm engine free of native addon dependencies; move shared types/helpers into src/shared/.`,
 				);
 			}
 			if (
@@ -53,7 +48,13 @@ export function checkTsLayering(): void {
 			) {
 				report(
 					relPosix,
-					`native module imports WASM-only module "${edge.specifier}". Keep native and WASM engines decoupled; share common contracts via neutral modules (types.ts, errors.ts, w3c-client-options.ts).`,
+					`native module imports WASM-only module "${edge.specifier}". Keep native and WASM engines decoupled; share common contracts via src/shared/.`,
+				);
+			}
+			if (fromNeutral && (toWasm || toNative)) {
+				report(
+					relPosix,
+					`shared module imports ${toWasm ? "WASM" : "native"} engine module "${edge.specifier}". src/shared/ is imported by both engines and must import neither.`,
 				);
 			}
 			if (

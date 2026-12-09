@@ -43,7 +43,7 @@
 
 ## Adding features
 - Update docs/SPEC.md first (API/semantics)
-- Add tests in `packages/webtransport/test`
+- Add tests in `packages/webtransport/test/<area>/` (layout in docs/AGENT_WORKFLOW.md, "Source layout")
 - Implement in Rust + JS wrapper
 - Ensure limits/budgets/rate limits remain enforced
 

@@ -27,25 +27,14 @@ export const ALLOWED_INDEX_VALUE_IMPORTERS = new Set([
 	"packages/webtransport/src/portable/portable-native.ts",
 ]);
 
-export const WASM_TS_EXACT = new Set([
-	"wasm.ts",
-	"backend.ts",
-	"backend-wasm.ts",
-	"direct-sockets.ts",
-	"bun-udp.ts",
-	"ticket-store-hosts.ts",
-	"webtransport-like-wasm.ts",
-]);
-
-export const NATIVE_TS_EXACT = new Set([
+// Engine of a packages/webtransport/src module, by path relative to src: the
+// native/ and wasm/ trees, plus the few engine files that live elsewhere.
+export const WASM_TS_DIR = "wasm/";
+export const NATIVE_TS_DIR = "native/";
+export const WASM_TS_FILES = new Set(["wasm.ts", "sink/wasm-sink.ts"]);
+export const NATIVE_TS_FILES = new Set([
 	"index.ts",
-	"native-loader.ts",
-	"native-readable.ts",
-	"read-group.ts",
-	"streams.ts",
-	"server-close.ts",
-	"server-internals.ts",
-	"datagram-mirror.ts",
-	"portable-native.ts",
-	"webtransport-like-native.ts",
+	"portable/portable-native.ts",
 ]);
+// Imported by both engines, so it imports neither.
+export const NEUTRAL_TS_DIR = "shared/";

@@ -32,6 +32,20 @@ Durable engineering conventions for automated and human contributors working in 
 - Tests must never use unbounded waits on async iterators or streams (`scripts/check-bounded-waits.ts`).
 - When verifying browser/IWA or interop gates locally, prefer an installed local Chrome/Chromium when available, and build and run the local proof rather than stopping at missing build artifacts.
 
+## Source layout
+
+`packages/webtransport/src` is grouped by engine, then by domain:
+
+- Entry points stay at the top: `index.ts` (native root), `wasm.ts`, `portable.ts`, `sink-reader.ts`, and the test-only `internal.ts`.
+- `shared/` (and `shared/options/`): errors, types, options and helpers both engines use.
+- `native/<domain>/`: the native engine (`client`, `server`, `session`, `streams`, `recv`, `datagrams`, `facade`, `options`, `types`), with the addon loader at `native/`.
+- `wasm/<domain>/`: the WASM engine (`endpoint`, `manager`, `session`, `client`, `server`, `facade`, `transport`), with its API at `wasm/api.ts`.
+- `sink/` (stream sink, including `wasm-sink.ts`) and `portable/` (the `/portable` backend selector).
+
+`scripts/check-structure.ts` enforces engine isolation by path, relative to `src`: `native/**` plus `index.ts` and `portable/portable-native.ts` are native; `wasm/**` plus `wasm.ts` and `sink/wasm-sink.ts` are WASM (lists in `scripts/checks/structure/config.ts`). Neither engine imports the other, type imports included, except `portable/portable-native.ts`, which bridges native to WASM; `shared/**` imports neither engine; only `internal.ts` and `portable/portable-native.ts` (`ALLOWED_INDEX_VALUE_IMPORTERS`) take a runtime value import from `index.ts`. A file's name never decides its engine, so put a new engine module under its engine's directory.
+
+`packages/webtransport/test` mirrors this: `native/<domain>/`, `wasm/<domain>/` (exactly the set CI's `wasm` job runs and the OS matrix skips), `cross-engine/`, `parity/` (what `scripts/parity-evidence.ts` runs), `sink/`, `unit/`, `scenarios/`, `repo-gates/` (tests of the repository's own scripts and policies), and the shared `helpers/`. Test files keep their base names; put a new test in the directory of the code it covers.
+
 ## Engine boundaries and runtime invariants
 
 - **Two engines:** Native (`crates/native/`, `napi-rs` + `wtransport` + Tokio) is the primary Bun/Node/Deno backend; WASM (`crates/wasm/`, sans-IO `quinn-proto` + H3/WT with JS-owned UDP I/O) is a separate engine.

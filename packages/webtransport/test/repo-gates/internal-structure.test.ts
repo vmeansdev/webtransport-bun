@@ -107,21 +107,77 @@ describe("structural and modularity policy", () => {
 	});
 
 	it("blocks WASM TypeScript modules from importing native-only modules", () => {
-		const res = runStructure({
-			"packages/webtransport/src/wasm-helper.ts":
-				'import { loadNative } from "./native-loader.js";\nexport const x = loadNative;\n',
-		});
-		expect(res.status).toBe(1);
-		expect(res.stderr).toContain("WASM module imports native-only module");
+		for (const [file, specifier] of [
+			[
+				"packages/webtransport/src/wasm/client/helper.ts",
+				"../../native/native-loader.js",
+			],
+			["packages/webtransport/src/wasm.ts", "./index.js"],
+			["packages/webtransport/src/sink/wasm-sink.ts", "../native/addon.js"],
+		]) {
+			const res = runStructure({
+				[file as string]: `import { x } from "${specifier}";\nexport const y = x;\n`,
+			});
+			expect(res.status, file).toBe(1);
+			expect(res.stderr).toContain("WASM module imports native-only module");
+		}
 	});
 
 	it("blocks native TypeScript modules from importing WASM-only modules", () => {
+		for (const [file, specifier] of [
+			[
+				"packages/webtransport/src/native/streams/streams.ts",
+				"../../wasm/facade/wasm-webtransport.js",
+			],
+			["packages/webtransport/src/index.ts", "./wasm/api.js"],
+			["packages/webtransport/src/native/recv/helper.ts", "../../wasm.js"],
+		]) {
+			const res = runStructure({
+				[file as string]: `import { x } from "${specifier}";\nexport const y = x;\n`,
+			});
+			expect(res.status, file).toBe(1);
+			expect(res.stderr).toContain("native module imports WASM-only module");
+		}
+	});
+
+	it("lets portable/portable-native.ts alone bridge native to WASM", () => {
 		const res = runStructure({
-			"packages/webtransport/src/streams.ts":
-				'import { something } from "./wasm-webtransport.js";\nexport const x = something;\n',
+			"packages/webtransport/src/portable/portable-native.ts":
+				'import { x } from "../wasm/api.js";\nexport const y = x;\n',
 		});
-		expect(res.status).toBe(1);
-		expect(res.stderr).toContain("native module imports WASM-only module");
+		expect(res.status, res.stderr).toBe(0);
+	});
+
+	it("blocks shared modules from importing either engine, type imports included", () => {
+		for (const [specifier, engine] of [
+			["../native/addon.js", "native"],
+			["../index.js", "native"],
+			["../wasm/api.js", "WASM"],
+			["../wasm.js", "WASM"],
+		]) {
+			const res = runStructure({
+				"packages/webtransport/src/shared/helper.ts": `import type { X } from "${specifier}";\nexport type Y = X;\n`,
+			});
+			expect(res.status, specifier).toBe(1);
+			expect(res.stderr).toContain(
+				`shared module imports ${engine} engine module`,
+			);
+		}
+	});
+
+	it("classifies by directory, not by file name", () => {
+		// An index.ts or streams.ts inside the wasm tree is a wasm module, and a
+		// wasm-*.ts file outside it is not, so neither import below is an engine
+		// crossing.
+		const res = runStructure({
+			"packages/webtransport/src/wasm/session/index.ts":
+				'import { x } from "./streams.js";\nexport const y = x;\n',
+			"packages/webtransport/src/wasm/session/streams.ts":
+				"export const x = 1;\n",
+			"packages/webtransport/src/native/server/helper.ts":
+				'import { x } from "../../portable/wasm-named.js";\nexport const y = x;\n',
+		});
+		expect(res.status, res.stderr).toBe(0);
 	});
 
 	it("blocks runtime value back-edges into index.ts while allowing import type", () => {
