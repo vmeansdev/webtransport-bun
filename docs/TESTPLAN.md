@@ -87,9 +87,9 @@ recorded in `docs/release-status.json`, not here.
 
 ```bash
 bun run build:native
-bun test packages/webtransport/test/datagram-batch-delivery.test.ts
-bun test packages/webtransport/test/datagram-batch-lifecycle.test.ts
-bun test packages/webtransport/test/internal-error-propagation.test.ts
+bun test packages/webtransport/test/native/datagrams/datagram-batch-delivery.test.ts
+bun test packages/webtransport/test/native/datagrams/datagram-batch-lifecycle.test.ts
+bun test packages/webtransport/test/native/internals/internal-error-propagation.test.ts
 bun test packages/webtransport/test/repo-gates/internal-actions-policy.test.ts packages/webtransport/test/repo-gates/internal-actions-policy-release.test.ts packages/webtransport/test/repo-gates/internal-actions-policy-workflows.test.ts
 bun test tools/load/soak-addon.test.ts
 bun test tools/bench/datagram-delivery-floor.test.ts

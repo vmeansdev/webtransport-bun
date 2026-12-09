@@ -1,0 +1,70 @@
+/**
+ * `maxSessions: 1` under concurrent connects: the server never holds two
+ * sessions, and every refused client's `ready` rejects with
+ * E_LIMIT_EXCEEDED. Until 1.0.0 the native server answered a refused CONNECT
+ * with 200 and then closed it with 3992, so a client could see `ready` resolve
+ * before the close landed (about 6 rounds in 1000 with 6 concurrent clients).
+ */
+
+import { afterAll, expect, test } from "bun:test";
+import { createServer, WebTransport } from "../../../src/index.js";
+import { generateLocalhostCert } from "../../helpers/certs.js";
+import { sleep, withTimeout } from "../../helpers/harness.js";
+
+const cert = generateLocalhostCert();
+if (!cert) throw new Error("failed to generate the test certificate");
+afterAll(() => cert.cleanup());
+
+const ROUNDS = 60;
+const CLIENTS = 6;
+
+test("concurrent connects against maxSessions 1 admit exactly one", async () => {
+	const outcomes = new Map<string, number>();
+	let mostSessions = 0;
+	for (let round = 0; round < ROUNDS; round++) {
+		const server = createServer({
+			host: "127.0.0.1",
+			port: 0,
+			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+			limits: { maxSessions: 1 },
+			onSession: () => {},
+		});
+		const clients = Array.from(
+			{ length: CLIENTS },
+			() =>
+				new WebTransport(`https://127.0.0.1:${server.address.port}`, {
+					tls: { insecureSkipVerify: true },
+				}),
+		);
+		try {
+			const results = await Promise.all(
+				clients.map((client) =>
+					withTimeout(
+						client.ready.then(
+							() => "ready",
+							(error: { code?: string }) => error.code ?? "error",
+						),
+						5000,
+						"ready",
+					),
+				),
+			);
+			for (const result of results) {
+				outcomes.set(result, (outcomes.get(result) ?? 0) + 1);
+			}
+			mostSessions = Math.max(
+				mostSessions,
+				server.metricsSnapshot().sessionsActive,
+			);
+		} finally {
+			for (const client of clients) client.close();
+			await sleep(1);
+			await withTimeout(server.close(), 5000, "server close");
+		}
+	}
+	expect(mostSessions).toBe(1);
+	expect(Object.fromEntries(outcomes)).toStrictEqual({
+		ready: ROUNDS,
+		E_LIMIT_EXCEEDED: ROUNDS * (CLIENTS - 1),
+	});
+}, 120_000);

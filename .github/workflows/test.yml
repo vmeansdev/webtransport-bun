@@ -419,14 +419,14 @@ jobs:
         run: |
           for i in 1 2 3; do
             echo "RUN:$i acceptance P3-10"
-            bun test packages/webtransport/test/acceptance.test.ts -t "P3-10: moderate load completes without panic"
+            bun test packages/webtransport/test/native/hardening/acceptance.test.ts -t "P3-10: moderate load completes without panic"
           done
         timeout-minutes: 6
       - name: Flake guard (critical suite P1.2 x3)
         run: |
           for i in 1 2 3; do
             echo "RUN:$i backpressure P1.2"
-            bun test packages/webtransport/test/backpressure.test.ts -t "backpressure counters exist and have correct shape"
+            bun test packages/webtransport/test/native/session/backpressure.test.ts -t "backpressure counters exist and have correct shape"
           done
         timeout-minutes: 3
       - name: Interop (Chromium)

@@ -69,7 +69,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Note:** the close frame is sent once and not retransmitted after the drop; the peer's idle timeout covers loss. Skipping quinn's draining period is accepted.
 
 ### A3. Native datagram forwarder must not outlive its connection (P0-C)
-- **Files:** `crates/native/src/lib.rs`, `crates/native/src/session.rs` (pure helper + unit tests), `packages/webtransport/test/datagram-unread-session-release.test.ts` (new), `docs/SPEC.md` (M2).
+- **Files:** `crates/native/src/lib.rs`, `crates/native/src/session.rs` (pure helper + unit tests), `packages/webtransport/test/native/datagrams/datagram-unread-session-release.test.ts` (new), `docs/SPEC.md` (M2).
 - **Fix:** take a channel permit with `dgram_tx.try_reserve()` before `try_reserve_queued_bytes_with_session` (lib.rs:1917), so a failed permit never leaves bytes reserved. On a full channel the datagram is dropped and counted under `DatagramDropReason::QueueSession` (no new reason, so the metrics surface does not widen). The decision is a pure function in `session.rs` returning `Queued | Dropped | Closed`. The byte-budget park stays as the first line of backpressure.
 - **Tests:** Rust unit tests for the three outcomes. Bun test: server that never reads datagrams, client sends 2,300 small datagrams and closes; `sessionsActive` returns to 0, `session.closed` settles, `datagramsDropped` > 0, all within bounded waits.
 - **Not changed:** the client forwarder's select-on-notify, which is correct for the client.
@@ -144,7 +144,7 @@ These are defined once and used by several phases. A phase must not introduce a 
 - **Tests:** idle-timeout accept iteration rejects with `E_SESSION_IDLE_TIMEOUT` (not `E_INTERNAL`); a peer close ends the iteration cleanly; Rust unit tests for the mapping.
 
 ### N6b. Certificate-rotation error code (P2)
-- **Files:** `crates/native/src/server.rs` (construction sites :108-131, :179, :222 and its unit tests at :458-679), `packages/webtransport/test/tls.test.ts` (asserts `E_INTERNAL` at :474, :867, :909, :912), `docs/SPEC.md` (:336 documents `E_INTERNAL`).
+- **Files:** `crates/native/src/server.rs` (construction sites :108-131, :179, :222 and its unit tests at :458-679), `packages/webtransport/test/native/tls/tls.test.ts` (asserts `E_INTERNAL` at :474, :867, :909, :912), `docs/SPEC.md` (:336 documents `E_INTERNAL`).
 - **Fix:** a rotation refused because the certificate or key material is invalid reports `E_TLS`, exactly where `createServer` would report `E_TLS` for the same input. Refusals that are not about TLS material — an unknown name on `removeSniCert`, SNI configured without a default certificate — keep `E_INTERNAL`.
 - **Tests:** the existing Rust unit tests and `tls.test.ts` assertions are updated to the new code for bad material and left as they are for the other refusals.
 

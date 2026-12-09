@@ -4,7 +4,7 @@
  *
  * The cap is one number in this codebase. Native holds the only other copy, in
  * `crates/native/src/datagram_mirror.rs`, and
- * `packages/webtransport/test/native-datagram-mirror.test.ts` asserts the two
+ * `packages/webtransport/test/native/datagrams/native-datagram-mirror.test.ts` asserts the two
  * agree and that no third has appeared.
  */
 

@@ -68,9 +68,9 @@ bun run test:parity
 echo "[ci-local] flake guard (critical suites x3)"
 for i in 1 2 3; do
   echo "[ci-local] run:$i acceptance P3-10"
-  bun test packages/webtransport/test/acceptance.test.ts -t "P3-10: moderate load completes without panic"
+  bun test packages/webtransport/test/native/hardening/acceptance.test.ts -t "P3-10: moderate load completes without panic"
   echo "[ci-local] run:$i backpressure P1.2"
-  bun test packages/webtransport/test/backpressure.test.ts -t "backpressure counters exist and have correct shape"
+  bun test packages/webtransport/test/native/session/backpressure.test.ts -t "backpressure counters exist and have correct shape"
 done
 
 echo "[ci-local] load-addon"

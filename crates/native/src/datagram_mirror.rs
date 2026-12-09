@@ -25,7 +25,7 @@ use napi_derive::napi;
 /// emitter would surface, and in the wrong place — allows 11,111 targets.
 ///
 /// `packages/webtransport/src/native/datagrams/datagram-mirror.ts` holds the only other copy and
-/// `packages/webtransport/test/native-datagram-mirror.test.ts` asserts the two
+/// `packages/webtransport/test/native/datagrams/native-datagram-mirror.test.ts` asserts the two
 /// agree and that no third has appeared.
 pub(crate) const DATAGRAM_MIRROR_MAX: u32 = 10_000;
 
@@ -111,7 +111,7 @@ pub struct DatagramMirrorAdmission {
     /// a synchronous N-API `Err` as a JavaScript exception: it hands the error
     /// object back as the *return value*, so a `try`/`catch` around the call
     /// never runs and the caller decodes an `Error` as if it were an envelope
-    /// (observed on Bun 1.3.14, `packages/webtransport/test/native-datagram-mirror-paced.test.ts`).
+    /// (observed on Bun 1.3.14, `packages/webtransport/test/native/datagrams/native-datagram-mirror-paced.test.ts`).
     pub paced: bool,
     pub admitted: u32,
     pub refused: Uint32Array,
