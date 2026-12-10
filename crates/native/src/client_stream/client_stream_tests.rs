@@ -1529,3 +1529,161 @@ async fn stop_sending_and_dispose_release_the_kept_reservation() {
     }
     assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
 }
+
+/// How a handle lets go of its send half in the abandoned-send tests.
+#[derive(Clone, Copy, Debug)]
+enum LetGo {
+    /// The finaliser: the application dropped the stream.
+    Drop,
+    /// Deterministic teardown with no finish before it.
+    Dispose,
+}
+
+fn let_go<T: Disposable>(handle: T, how: LetGo) {
+    if let LetGo::Dispose = how {
+        handle.dispose_now();
+    }
+    drop(handle);
+}
+
+trait Disposable {
+    fn dispose_now(&self);
+}
+
+impl Disposable for Arc<ClientUniSendHandle> {
+    fn dispose_now(&self) {
+        self.dispose().expect("dispose");
+    }
+}
+
+impl Disposable for ClientBidiStreamHandle {
+    fn dispose_now(&self) {
+        self.dispose().expect("dispose");
+    }
+}
+
+async fn read_peer_exactly(recv: &mut wtransport::RecvStream, n: usize) {
+    let mut buf = vec![0u8; n];
+    tokio::time::timeout(std::time::Duration::from_secs(5), recv.read_exact(&mut buf))
+        .await
+        .expect("the peer reads the bytes within 5s")
+        .expect("read");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_uni_send_half_let_go_of_unfinished_is_reset_with_code_0() {
+    let lb = loopback_pair().await;
+    let b = send_budget(5000, 1 << 20);
+    for how in [LetGo::Drop, LetGo::Dispose] {
+        let handle = open_uni_handle(&lb, &b).await;
+        handle.write_bytes(vec![1, 2, 3]).await.expect("write");
+        let mut peer = lb.server.accept_uni().await.expect("accept uni");
+        // A reset may discard bytes still unsent, so let go once they arrived.
+        read_peer_exactly(&mut peer, 3).await;
+        let_go(handle, how);
+        let (got, outcome) = read_peer_to_end(&mut peer).await;
+        assert_eq!(
+            (got, outcome),
+            (vec![], Err(StreamFault::PeerReset(0))),
+            "{how:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_uni_send_half_ends_with_a_fin_however_it_is_let_go_of() {
+    let lb = loopback_pair().await;
+    let b = send_budget(5000, 1 << 20);
+    for how in [LetGo::Drop, LetGo::Dispose] {
+        for acked in [false, true] {
+            let handle = open_uni_handle(&lb, &b).await;
+            handle.write_bytes(vec![4, 5]).await.expect("write");
+            if acked {
+                handle.finish_wait_inner().await.expect("finish");
+            } else {
+                handle.finish().expect("finish");
+            }
+            let mut peer = lb.server.accept_uni().await.expect("accept uni");
+            let_go(handle, how);
+            let (got, outcome) = read_peer_to_end(&mut peer).await;
+            assert_eq!(
+                (got, outcome),
+                (vec![4, 5], Ok(())),
+                "{how:?} acked={acked}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bidi_send_half_let_go_of_unfinished_is_reset_with_code_0() {
+    let lb = loopback_pair().await;
+    for how in [LetGo::Drop, LetGo::Dispose] {
+        for written in [true] {
+            let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+            if written {
+                handle.write_bytes(vec![6]).await.expect("write");
+                read_peer_exactly(&mut peer_recv, 1).await;
+            }
+            let_go(handle, how);
+            let (got, outcome) = read_peer_to_end(&mut peer_recv).await;
+            assert_eq!(
+                (got, outcome),
+                (vec![], Err(StreamFault::PeerReset(0))),
+                "{how:?} written={written}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_bidi_send_half_ends_with_a_fin_however_it_is_let_go_of() {
+    let lb = loopback_pair().await;
+    for how in [LetGo::Drop, LetGo::Dispose] {
+        for acked in [false, true] {
+            let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+            handle.write_bytes(vec![7]).await.expect("write");
+            if acked {
+                handle.finish_wait_inner().await.expect("finish");
+            } else {
+                handle.finish().expect("finish");
+            }
+            let_go(handle, how);
+            let (got, outcome) = read_peer_to_end(&mut peer_recv).await;
+            assert_eq!((got, outcome), (vec![7], Ok(())), "{how:?} acked={acked}");
+        }
+    }
+}
+
+/// A drained stream still answers with a clean FIN.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_discarded_incoming_bidi_stream_finishes_its_reply() {
+    let lb = loopback_pair().await;
+    let (mut peer_send, mut peer_recv) = lb
+        .client
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    peer_send.write_all(&[1]).await.expect("announce");
+    let (send, recv) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), lb.server.accept_bi())
+            .await
+            .expect("the server sees the stream")
+            .expect("accept");
+    let (_slot, guard) = server_slot(true);
+    let mut handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+    peer_send.finish().await.expect("peer finish");
+    let mut scratch = vec![0u8; 64];
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        handle.discard_incoming(&mut scratch),
+    )
+    .await
+    .expect("drained in time")
+    .expect("drain");
+    drop(handle);
+    let (got, outcome) = read_peer_to_end(&mut peer_recv).await;
+    assert_eq!((got, outcome), (vec![], Ok(())));
+}

@@ -71,6 +71,13 @@ pub(super) static DEFERRED_READ_BRIDGES: Lazy<Arc<Semaphore>> =
 // owners and their task guards have gone away; these counters tell us whether
 // the JS-visible native handles are still retained after the facade closes.
 
+/// The application code a send half is reset with when its handle lets go
+/// of it unfinished: the handle was collected or disposed while nobody had
+/// called `finish()` or `reset()`. Dropping a quinn `SendStream` that was
+/// never finished sends a FIN, so the peer read a stream the application
+/// abandoned (or whose writer failed) as complete.
+pub(super) const ABANDONED_SEND_CODE: u32 = 0;
+
 pub(super) fn should_abort_undelivered_send(
     delivered: bool,
     finished: bool,

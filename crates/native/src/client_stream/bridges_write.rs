@@ -25,6 +25,9 @@ enum Idle {
 
 /// Drive one stream's write half until it finishes, fails or is reset.
 ///
+/// A half whose command queue closes with no finish in it was let go of
+/// unfinished, and is reset with [`ABANDONED_SEND_CODE`].
+///
 /// Every await that can block on the peer (the next command, `write_all`, the
 /// FIN ack) is raced against the out-of-band abort, so a reset takes effect
 /// even with a full command queue behind a write stalled on flow control. On
@@ -60,7 +63,11 @@ pub(super) async fn run_write_bridge(
             .await?;
             let cmd = match idle {
                 Idle::Command(Some(cmd)) => cmd,
-                Idle::Command(None) => return Ok(()),
+                // Every sender is gone and no finish was queued ahead of
+                // that: the handle was collected or disposed unfinished.
+                // Reset rather than let the drop below finish the stream,
+                // which the peer would read as complete.
+                Idle::Command(None) => return Err(ABANDONED_SEND_CODE),
                 Idle::Stopped(Ok(Some(raw))) => {
                     let code = crate::stream_fault::peer_app_code(raw.into_inner());
                     state.record_fault(StreamFault::peer_stopped(raw.into_inner()));
