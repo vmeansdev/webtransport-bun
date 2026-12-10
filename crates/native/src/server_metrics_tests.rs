@@ -201,6 +201,9 @@ fn assert_drop_identity(metrics: &ServerMetrics) {
             .load(Ordering::Relaxed)
         + metrics
             .datagrams_dropped_queue_session
+            .load(Ordering::Relaxed)
+        + metrics
+            .datagrams_dropped_transport_buffer
             .load(Ordering::Relaxed);
     assert_eq!(total, sum);
     let snap = metrics.snapshot(None);
@@ -211,6 +214,7 @@ fn assert_drop_identity(metrics: &ServerMetrics) {
             + snap.datagrams_dropped_too_large.unwrap()
             + snap.datagrams_dropped_queue_global.unwrap()
             + snap.datagrams_dropped_queue_session.unwrap()
+            + snap.datagrams_dropped_transport_buffer.unwrap()
     );
 }
 
@@ -407,4 +411,35 @@ fn reflector_counters_export_zero_and_no_histogram_until_observed() {
         .datagram_reflect_hold
         .expect("histogram after one observation");
     assert_eq!(hold.count, 1.0);
+}
+
+#[test]
+fn transport_buffer_drops_are_what_quinn_received_and_ingest_never_pulled() {
+    use super::counters::transport_buffer_drops;
+    // 1500 sent, 621 pulled before the session ended: 879 lost in quinn.
+    assert_eq!(transport_buffer_drops(1500, 621), 879);
+    assert_eq!(transport_buffer_drops(600, 600), 0);
+    assert_eq!(transport_buffer_drops(0, 0), 0);
+    // A count that could only come from a broken premise never goes negative.
+    assert_eq!(transport_buffer_drops(3, 7), 0);
+}
+
+#[test]
+fn transport_buffer_drops_join_the_dropped_total_once_per_session() {
+    use super::DatagramDropReason;
+    let metrics = ServerMetrics::default();
+    metrics.record_datagram_drop(DatagramDropReason::QueueSession);
+    metrics.record_transport_buffer_drops(1500, 621);
+    metrics.record_transport_buffer_drops(30, 30);
+    metrics.record_transport_buffer_drops(2, 5);
+    assert_eq!(
+        metrics
+            .datagrams_dropped_transport_buffer
+            .load(Ordering::Relaxed),
+        879
+    );
+    assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 880);
+    assert_drop_identity(&metrics);
+    let snap = metrics.snapshot(None);
+    assert_eq!(snap.datagrams_dropped_transport_buffer, Some(879.0));
 }

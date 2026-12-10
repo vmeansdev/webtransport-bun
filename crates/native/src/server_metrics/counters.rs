@@ -189,6 +189,23 @@ impl ServerMetrics {
         }
     }
 
+    /// Settle one ended session's transport-buffer loss: the DATAGRAM frames
+    /// its QUIC connection received that ingest never pulled. They were
+    /// dropped by quinn's receive buffer (oldest first, while ingest was
+    /// parked on a full session budget) or were still in it when the session
+    /// ended. Counted once, at the end, because quinn exposes no count of what
+    /// it still buffers: while the session lives a datagram it holds may yet
+    /// be delivered.
+    pub fn record_transport_buffer_drops(&self, frames_received: u64, pulled: u64) {
+        let lost = transport_buffer_drops(frames_received, pulled);
+        if lost == 0 {
+            return;
+        }
+        self.datagrams_dropped.fetch_add(lost, Ordering::Relaxed);
+        self.datagrams_dropped_transport_buffer
+            .fetch_add(lost, Ordering::Relaxed);
+    }
+
     pub fn record_reflect_send_error(&self, reason: ReflectSendErrorReason) {
         self.datagram_reflect_send_errors
             .fetch_add(1, Ordering::Relaxed);
@@ -221,4 +238,11 @@ impl ServerMetrics {
         session_notify.notify_waiters();
         self.datagram_capacity_notify.notify_waiters();
     }
+}
+
+/// Datagrams a session's connection received and ingest never pulled. Every
+/// pulled datagram was received first, so `pulled` cannot exceed
+/// `frames_received`; saturating keeps a broken premise from going negative.
+pub fn transport_buffer_drops(frames_received: u64, pulled: u64) -> u64 {
+    frames_received.saturating_sub(pulled)
 }
