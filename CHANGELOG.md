@@ -1168,6 +1168,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native client stream from `WebTransport.createUnidirectionalStream()`
+  whose writable refused a chunk (anything that is not a `BufferSource`) now
+  stays open while the application holds the writable, as on wasm and as a
+  native bidi stream already did: the peer's read stays pending, nothing goes
+  on the wire, and `streamsAbandoned` stays 0. The refused write errors the
+  writable, which drops its sink and with it the only reference to the
+  underlying Node stream, so the collector released the stream although the
+  application held it: the peer read the bytes written so far and then a
+  clean end of stream, which it could not tell from a complete one, and the
+  stream counted as abandoned. Each writable now keeps its Node stream alive.
+
 - A stream a native server opened with `session.createBidirectionalStream()`
   or `createUnidirectionalStream()` now gives back its slot (session and
   server `streamsActive`, `maxStreamsGlobal`, its byte reservations) when its

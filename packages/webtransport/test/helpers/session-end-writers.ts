@@ -6,6 +6,7 @@
 import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
 import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import { connect, createServer, WebTransport } from "../../src/index.js";
+import { createServer as createPortableServer } from "../../src/portable.js";
 import { createServer as createWasmServer } from "../../src/wasm/server/wasm-create-server.js";
 import { nextWithTimeout, readWithTimeout, withTimeout } from "./harness.js";
 import { loadWasmModule, wasmAvailable } from "./wasm-availability.js";
@@ -106,16 +107,39 @@ export function settle(p: Promise<unknown>, ms: number): Promise<unknown> {
 	]);
 }
 
+/** With `portable`, the server is `/portable`'s, whose sessions are W3C on both engines. */
 export async function startServer(
 	engine: Engine,
 	cleanups: (() => unknown)[],
 	idle: boolean,
+	portable = false,
 ) {
 	if (!wasm || !cert) throw new Error("wasm pkg unavailable");
 	const sessions: Loose[] = [];
 	const onSession = (s: Loose) => void sessions.push(s);
 	const tls = { certPem: cert.certPem, keyPem: cert.keyPem };
 	const lim = idle ? vanishLimits : limits;
+	if (portable) {
+		const udp =
+			engine === "wasm" ? await BunUdpTransport.bind("127.0.0.1", 0) : null;
+		const srv: Loose = await createPortableServer({
+			host: "127.0.0.1",
+			port: udp ? (udp.localPort as number) : 0,
+			tls,
+			onSession,
+			limits: { backpressureTimeoutMs: lim.backpressureTimeoutMs },
+			...(udp
+				? { backend: "wasm", wasmModule: wasm, wasmBind: async () => udp }
+				: { backend: "native" }),
+		});
+		cleanups.push(() => srv.close());
+		return {
+			srv,
+			sessions,
+			port: srv.address.port as number,
+			vanish: () => udp?.close?.(),
+		};
+	}
 	if (engine === "native") {
 		const srv = createServer({
 			host: "127.0.0.1",
