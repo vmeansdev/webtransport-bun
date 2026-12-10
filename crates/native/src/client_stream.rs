@@ -56,7 +56,7 @@ use chunk::{poll_once, resolve_batch_budget, ReadHold};
 use discard::{
     acquire_deferred_read_bridge_permit, installed_budget, mark_abandoned_receive,
     reset_unfinished_lazy_send, should_reset_on_oversized_chunk, stop_undelivered_receive,
-    write_pieces, ABANDONED_SEND_CODE, BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
+    write_pieces, BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
 };
 use idle_send::read_ended_receive_half;
 use read_batch::{
