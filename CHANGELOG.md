@@ -1169,6 +1169,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native client keeps the server's close code and reason when the server
+  closes the session as soon as it is established, e.g. `session.close({
+  code: 401, reason: "nope" })` inside a wasm server's `onSession`. The addon
+  dropped the session's handle when the session ended before the connect
+  callback took it, so `connect()` rejected with a bare `E_SESSION_CLOSED:
+  session closed during connect`, and through `new WebTransport(url)` both
+  `ready` and `closed` rejected with it. The connect now resolves and
+  `closed` carries `{ code: 401, reason: "nope" }`, as in the other three
+  client × server pairs. A close that reached JavaScript before the connect
+  result also left `closed` pending forever; it now settles.
+
 - A wasm client given `certHashBase64: ""` or `caPem: ""` (or `null`) no
   longer accepts any server certificate. Both read as omitted, so in a
   `dev-insecure` build the client fell back to accept-any, and a caller

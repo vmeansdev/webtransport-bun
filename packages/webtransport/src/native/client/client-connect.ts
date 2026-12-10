@@ -66,8 +66,8 @@ export function connectWithNative(
 ): Promise<ClientSession> {
 	return new Promise<ClientSession>((resolve, reject) => {
 		const closedResolvers = new Map<string, (info: CloseInfo) => void>();
-		// Closes that arrive before the session is handed to JavaScript, so a
-		// connect that loses that race can still report why it closed.
+		// The close and the connect result come on separate callbacks in no
+		// fixed order; a close that arrives first waits here for its session.
 		const earlyCloses = new Map<string, CloseInfo>();
 		let settled = false;
 		let timeoutHandle: any;
@@ -134,8 +134,8 @@ export function connectWithNative(
 				}
 				const handle = native.takeClientSession(handleId);
 				if (!handle) {
-					// The session closed before JavaScript could take it, e.g. a
-					// server at maxSessions closing it with E_LIMIT_EXCEEDED.
+					// Not expected: the addon keeps an established session's handle
+					// until it is taken, closed or not.
 					settleReject(
 						toWebTransportError(
 							new Error(connectRaceMessage(earlyCloses.get(handleId))),
@@ -156,11 +156,11 @@ export function connectWithNative(
 					}
 					return;
 				}
-				let closedResolve!: (info: CloseInfo) => void;
-				const closedPromise = new Promise<CloseInfo>((r) => {
-					closedResolve = r;
-				});
-				closedResolvers.set(handle.id, closedResolve);
+				const earlyClose = earlyCloses.get(handle.id);
+				earlyCloses.delete(handle.id);
+				const closedPromise = earlyClose
+					? Promise.resolve(earlyClose)
+					: new Promise<CloseInfo>((r) => closedResolvers.set(handle.id, r));
 				settleResolve(
 					new NativeClientSession(
 						handle as NativeSessionHandle,
