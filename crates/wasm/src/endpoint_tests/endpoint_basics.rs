@@ -141,7 +141,7 @@ fn endpoint_surface_helpers_and_constructor_variants() {
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let now_unix = time::OffsetDateTime::now_utc().unix_timestamp() - 60;
 
-    let (server, hash) = WtEndpoint::new_with_generated_cert_with_limits(
+    let (mut server, hash) = WtEndpoint::new_with_generated_cert_with_limits(
         caddr,
         "localhost",
         14,

@@ -101,13 +101,22 @@ impl WtEndpoint {
     }
 
     /// Give the governor the datagrams quinn has evicted from this
-    /// connection's full receive buffer since the last call. Runs at
-    /// teardown, so the count outlives the connection.
+    /// connection's full receive buffer since the last call. Runs for every
+    /// connection when a snapshot is taken and once more at teardown, so the
+    /// count is live and outlives the connection.
     pub(super) fn count_datagram_evictions(&mut self, h: ConnectionHandle) {
         let (Some(conn), Some(session)) = (self.conns.get(&h), self.sessions.get_mut(&h)) else {
             return;
         };
         Self::fold_datagram_evictions(&self.governor, conn, session);
+    }
+
+    pub(super) fn count_all_datagram_evictions(&mut self) {
+        for (h, conn) in &self.conns {
+            if let Some(session) = self.sessions.get_mut(h) {
+                Self::fold_datagram_evictions(&self.governor, conn, session);
+            }
+        }
     }
 
     fn fold_datagram_evictions(

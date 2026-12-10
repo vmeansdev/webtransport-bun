@@ -26,8 +26,8 @@ pub struct GovernorSnapshot {
     /// The share of `datagrams_dropped_count` larger than `maxDatagramSize`
     /// (native's `datagramsDroppedTooLarge`).
     pub datagrams_dropped_too_large_count: u64,
-    /// The share of `datagrams_dropped_count` quinn received and the endpoint
-    /// never read, counted when their connection is torn down.
+    /// The share of `datagrams_dropped_count` quinn evicted from a full
+    /// receive buffer, as of the endpoint's last eviction count.
     pub datagrams_dropped_transport_buffer_count: u64,
 }
 

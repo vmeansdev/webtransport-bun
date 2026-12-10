@@ -95,7 +95,8 @@ impl WtEndpoint {
             .is_some_and(|(_, c)| c.accepted_0rtt())
     }
 
-    pub fn governor_snapshot_json(&self) -> String {
+    pub fn governor_snapshot_json(&mut self) -> String {
+        self.count_all_datagram_evictions();
         let snapshot = self.governor.snapshot(0, None);
         let rate_limit_snapshot: RateLimitSnapshot = self.rate_limiter.snapshot();
         let wt_sessions_active: u64 = self

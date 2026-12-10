@@ -417,3 +417,53 @@ fn a_full_client_session_keeps_pulling_and_drops_what_does_not_fit() {
         26
     );
 }
+
+// Past the budget and quinn's receive buffer quinn evicts the oldest. A
+// snapshot reports them while the session is open and nobody reads; once the
+// session has ended every datagram sent was delivered or counted dropped (the
+// ones still buffered then arrive for no live session), and neither the end
+// nor the teardown counts an eviction twice.
+#[test]
+fn datagrams_quinn_evicts_are_counted_while_the_session_is_open() {
+    let (mut server, mut client, cid) = establish_pair_with(1, small_budget(64 * 1024, 1 << 20));
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let h = server.id_to_handle[&sconn];
+    let snapshot = |server: &mut WtEndpoint| -> serde_json::Value {
+        serde_json::from_str(&server.governor_snapshot_json()).expect("snapshot json")
+    };
+    const SENT: u64 = 1000;
+    for i in 0..SENT {
+        assert!(client.send_datagram(cid, 0, &[i as u8; 500]));
+    }
+    relay_until(&mut server, &mut client, |_| false);
+    let evicted = server.conns[&h].stats().datagrams_dropped;
+    assert!(evicted > 0, "the transport buffer must overflow");
+    let open = snapshot(&mut server);
+    assert_eq!(open["datagramsDroppedTransportBufferCount"], evicted);
+    assert_eq!(open["datagramsDroppedCount"], evicted);
+    // A second snapshot of the same evictions adds nothing.
+    assert_eq!(snapshot(&mut server)["datagramsDroppedCount"], evicted);
+
+    let mut delivered = 0u64;
+    while let Some(ev) = server.poll_event() {
+        delivered += u64::from(matches!(ev, WtEvent::Datagram { .. }));
+    }
+    assert!(client.close_wt_session(cid, 0, 0, b""));
+    for _ in 0..200 {
+        let _ = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            delivered += u64::from(matches!(ev, WtEvent::Datagram { .. }));
+        }
+    }
+    assert_eq!(server.conns.len(), 1, "the connection lingers");
+    let ended = snapshot(&mut server);
+    assert_eq!(ended["datagramsDroppedTransportBufferCount"], evicted);
+    let dropped = ended["datagramsDroppedCount"].as_u64().unwrap();
+    assert_eq!(delivered + dropped, SENT);
+
+    server.close_conn(sconn, 0, b"", Instant::now());
+    let after = server.governor.snapshot(0, None);
+    assert_eq!(after.datagrams_dropped_transport_buffer_count, evicted);
+    assert_eq!(after.datagrams_dropped_count, dropped);
+}
