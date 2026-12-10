@@ -77,11 +77,23 @@ pub(super) async fn run_write_bridge(
                 StreamCmd::Data(chunk) => {
                     // The chunk holds its byte reservation until it drops at the
                     // end of this arm, after the write completes, fails or aborts.
-                    match abortable(&state.abort, send_stream.write_all(chunk.as_bytes())).await? {
-                        Ok(()) => {}
-                        Err(e) => {
+                    let written =
+                        abortable(&state.abort, send_stream.write_all(chunk.as_bytes())).await;
+                    // On failure close the queue while the chunk still holds its
+                    // bytes: releasing them wakes writers parked on the budget,
+                    // and an open queue would take (and resolve) their data only
+                    // for the drain below to drop it unsent. The fault is
+                    // recorded first, so a woken writer reports it.
+                    match written {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => {
                             state.record_fault(StreamFault::from_write(&e));
+                            write_rx.close();
                             return Ok(());
+                        }
+                        Err(code) => {
+                            write_rx.close();
+                            return Err(code);
                         }
                     }
                 }
