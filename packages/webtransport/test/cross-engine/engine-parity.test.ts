@@ -2174,11 +2174,15 @@ async function pendingDatagramReadAtSessionEnd(
 
 /**
  * The client opens `count` bidi streams and makes one write of `size` bytes
- * on each before the server accepts any: every write resolves and the
- * server reads every byte of every stream. A write larger than the stream's
- * send window parks until the peer grants credit; with two parked writers
- * the wasm client woke each from the other's retry, a microtask loop that
- * starved the event loop until `backpressureTimeoutMs`.
+ * on each before the server accepts any, then closes it: every write and
+ * close resolves and the server reads every byte of every stream and its
+ * clean end. A write larger than the stream's send window parks until the
+ * peer grants credit; with two parked writers the wasm client woke each from
+ * the other's retry, a microtask loop that starved the event loop until
+ * `backpressureTimeoutMs`. Each stream is closed because one let go of
+ * unfinished is reset when the native collector takes it, and the reset
+ * discards whatever the server has not read yet (docs/SPEC.md, "Every stream
+ * must be finished").
  */
 async function parkedWritesComplete(
 	engine: Engine,
@@ -2194,9 +2198,14 @@ async function parkedWritesComplete(
 				await client.createBidirectionalStream()
 			).writable.getWriter();
 			writes.push(
-				outcome(() =>
-					withTimeout(writer.write(new Uint8Array(size)), WAIT_MS, "write"),
-				),
+				outcome(async () => {
+					await withTimeout(
+						writer.write(new Uint8Array(size)),
+						WAIT_MS,
+						"write",
+					);
+					await withTimeout(writer.close(), WAIT_MS, "close");
+				}),
 			);
 		}
 		const incoming = (
@@ -2212,12 +2221,11 @@ async function parkedWritesComplete(
 			reads.push(
 				outcome(async () => {
 					let bytes = 0;
-					while (bytes < size) {
+					for (;;) {
 						const x = await readWithTimeout(r, WAIT_MS, `read at ${bytes}`);
-						if (x.done) break;
+						if (x.done) return bytes;
 						bytes += x.value.length;
 					}
-					return bytes;
 				}),
 			);
 		}
