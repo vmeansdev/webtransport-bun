@@ -39,7 +39,7 @@ export interface WasmConnectOptions {
 	 * `serveOverUdp`/`wt_generate_cert`) — the browser's
 	 * `serverCertificateHashes` trust model. Without it or `caPem`, a
 	 * `dev-insecure` test build accepts ANY server certificate and the shipped
-	 * build refuses the connect. When present it must be a non-empty string.
+	 * build refuses with `E_TLS`. When present it must be a non-empty string.
 	 */
 	certHashBase64?: string;
 	/**

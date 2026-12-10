@@ -64,7 +64,12 @@ pub fn wt_new_endpoint_with_options(config_json: &str) -> String {
         Err(err) => return serde_json::json!({ "error": err }).to_string(),
     };
     if !is_server && !cfg!(feature = "dev-insecure") {
-        return serde_json::json!({ "error": "accept-any client path unavailable" }).to_string();
+        // No pin and no CA roots is missing trust material, which is E_TLS on
+        // both backends (docs/SPEC.md, TLS configuration refusals).
+        return serde_json::json!({
+            "error": "E_TLS: no certificate pin or CA roots configured, and this build has no accept-any client"
+        })
+        .to_string();
     }
     let enable_0rtt = parse_enable_0rtt(&parsed);
     let share_tickets = parse_share_process_0rtt_ticket_store(&parsed);

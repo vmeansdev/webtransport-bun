@@ -10,6 +10,7 @@ import type {
 	WasmModule,
 	WasmSessionEvents,
 } from "../../../src/wasm/endpoint/endpoint.js";
+import { WasmEndpoint } from "../../../src/wasm/endpoint/endpoint.js";
 import { makeManagedEndpoint } from "../../../src/wasm/manager/manager-ops.js";
 import {
 	E_INVALID_ARGUMENT,
@@ -51,12 +52,14 @@ const stubUdp: UdpTransport = {
 };
 
 /** Just enough engine to construct and close an endpoint, recording which constructor ran. */
-function recordingWasm() {
+function recordingWasm(endpointError?: string) {
 	const calls: string[] = [];
 	const wasm = {
 		wt_new_endpoint_with_options: () => {
 			calls.push("accept-any");
-			return JSON.stringify({ eid: 1 });
+			return JSON.stringify(
+				endpointError ? { error: endpointError } : { eid: 1 },
+			);
 		},
 		wt_new_client_with_options: (json: string) => {
 			const { caPem } = JSON.parse(json) as { caPem?: string };
@@ -115,6 +118,24 @@ describe("wasm client trust options", () => {
 		expect(build({})).toEqual(["accept-any"]);
 		expect(build({ certHashesBase64: "" })).toEqual(["pinned"]);
 		expect(build({ caPem: "" })).toEqual(["ca"]);
+	});
+
+	test("a build without an accept-any client refuses with WebTransportError E_TLS", () => {
+		const { wasm } = recordingWasm(
+			"E_TLS: no certificate pin or CA configured, and this build has no accept-any client",
+		);
+		const error = refusal(() =>
+			WasmEndpoint.create(
+				wasm,
+				stubUdp,
+				false,
+				"127.0.0.1:0",
+				"127.0.0.1:4433",
+			),
+		);
+		expect(error).toBeInstanceOf(WebTransportError);
+		expect(error.code).toBe(E_TLS);
+		expect(error.message).toStartWith("E_TLS: no certificate pin or CA");
 	});
 });
 

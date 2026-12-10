@@ -1163,6 +1163,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   `E_INVALID_ARGUMENT` naming the key before dialing. Omitting both is
   unchanged.
 
+- The shipped wasm build refuses `connectWasm` with neither a pin nor a CA
+  with `E_TLS`, the code native gives for missing trust material. It threw a
+  plain `Error` ("wt_new_endpoint failed: accept-any client path
+  unavailable") with no `E_*` code.
+
 - A native `createServer` keeps listening until `close()` even when the app
   holds no reference to the returned server. Only that object referenced the
   native handle, so once it was unreachable the garbage collector finalized

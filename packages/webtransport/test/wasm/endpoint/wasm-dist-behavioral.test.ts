@@ -4,6 +4,7 @@ import {
 	normalizeWasmEndpointOptions,
 	WasmTransportManager,
 } from "../../../src/wasm/api.js";
+import { E_TLS, WebTransportError } from "../../../src/shared/errors.js";
 import { loadWasmModule } from "../../../src/wasm.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import { wasmDistAvailable } from "../../helpers/wasm-dist-availability.js";
@@ -82,6 +83,27 @@ describe("wasm-dist behavioral (B3)", () => {
 
 			clientMgr.close();
 			server.close();
+		},
+	);
+
+	test.skipIf(!wasmDistAvailable)(
+		"connectWasm with neither a pin nor a CA rejects with E_TLS, not a plain Error",
+		async () => {
+			const wasm = await loadWasmModule();
+			const relay = new InMemoryRelay();
+			const failure = await connectWasm(
+				wasm,
+				relay.endpoint({ address: "127.0.0.1", port: 5546 }),
+				"localhost",
+				"127.0.0.1:5546",
+				"127.0.0.1:4433",
+			).then(
+				() => null,
+				(error: unknown) => error,
+			);
+			expect(failure).toBeInstanceOf(WebTransportError);
+			expect((failure as WebTransportError).code).toBe(E_TLS);
+			expect((failure as WebTransportError).message).toStartWith("E_TLS: ");
 		},
 	);
 });
