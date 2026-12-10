@@ -1168,6 +1168,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server now caps the sessions one client IP holds open at
+  `rateLimits.handshakesBurst`, as the native server always did and as the
+  docs said both engines do. It applied the option only to the handshake
+  token bucket, so once the bucket refilled the same address could open
+  sessions without limit (`{ handshakesPerSec: 2, handshakesBurst: 2 }`: two
+  held sessions, then two more admitted, `rateLimitedCount` 0). A connect past
+  the cap is now answered with HTTP 429, rejects with `E_RATE_LIMITED` on
+  either client engine and counts in `rateLimitedCount`; the slot is freed
+  when the session ends however it ends. Each session on a pooled wasm
+  connection takes its own slot, as each native session does.
+
 - A native client keeps the server's close code and reason when the server
   closes the session as soon as it is established, e.g. `session.close({
   code: 401, reason: "nope" })` inside a wasm server's `onSession`. The addon

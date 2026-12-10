@@ -1,5 +1,7 @@
 //! Per-IP / aggregate peer rate limiter core state and admission.
 
+use std::collections::HashSet;
+
 use super::*;
 
 #[derive(Debug)]
@@ -10,6 +12,12 @@ pub struct PeerRateLimiter {
     pub(super) buckets: HashMap<PeerKey, PeerBucket>,
     pub(super) prefix_buckets: HashMap<PrefixKey, PeerBucket>,
     pub(super) connection_owners: HashMap<u32, PeerKey>,
+    /// Sessions each peer address holds open, capped at `handshakesBurst` as
+    /// native caps them. Entries exist only while the count is nonzero.
+    pub(super) open_sessions: HashMap<PeerKey, u32>,
+    /// The sessions each connection holds a slot for, so a slot is released
+    /// at most once and whatever a connection still holds goes with it.
+    pub(super) session_slots: HashMap<u32, HashSet<u64>>,
     pub(super) rate_limited_handshake_count: u64,
     pub(super) rate_limited_stream_open_count: u64,
     pub(super) rate_limited_datagram_ingress_count: u64,
@@ -30,6 +38,8 @@ impl PeerRateLimiter {
             buckets: HashMap::new(),
             prefix_buckets: HashMap::new(),
             connection_owners: HashMap::new(),
+            open_sessions: HashMap::new(),
+            session_slots: HashMap::new(),
             rate_limited_handshake_count: 0,
             rate_limited_stream_open_count: 0,
             rate_limited_datagram_ingress_count: 0,
@@ -69,6 +79,7 @@ impl PeerRateLimiter {
         source: SocketAddr,
         now: Instant,
     ) -> Result<(), String> {
+        self.release_sessions_of(conn);
         if let Some(previous) = self.connection_owners.remove(&conn) {
             self.decrement_owner(previous, now);
         }
@@ -88,6 +99,7 @@ impl PeerRateLimiter {
     }
 
     pub fn release_connection(&mut self, conn: u32, now: Instant) {
+        self.release_sessions_of(conn);
         if let Some(peer) = self.connection_owners.remove(&conn) {
             self.decrement_owner(peer, now);
         }
@@ -108,6 +120,72 @@ impl PeerRateLimiter {
         self.buckets.clear();
         self.prefix_buckets.clear();
         self.connection_owners.clear();
+        self.open_sessions.clear();
+        self.session_slots.clear();
+    }
+
+    /// Take one of the peer's open-session slots for `session_id` on `conn`.
+    /// Past `handshakesBurst` open sessions from one address the session is
+    /// refused with `E_RATE_LIMITED`, as native refuses it. Taking a slot the
+    /// session already holds is a no-op.
+    pub fn acquire_session(&mut self, conn: u32, session_id: u64) -> Result<(), String> {
+        let Some(peer) = self.connection_owners.get(&conn).copied() else {
+            return Err("E_INTERNAL: missing peer ownership for session limiting".to_string());
+        };
+        if self
+            .session_slots
+            .get(&conn)
+            .is_some_and(|held| held.contains(&session_id))
+        {
+            return Ok(());
+        }
+        let open = self.open_sessions.entry(peer).or_insert(0);
+        // `handshakesBurst` is at least 1, so a refused peer's entry is never
+        // a fresh zero left behind.
+        if *open >= self.rate_limits.handshakes_burst {
+            self.bump_counter(RateLimitDimension::Handshake);
+            return Err("E_RATE_LIMITED: open sessions per IP limit reached".to_string());
+        }
+        *open += 1;
+        self.session_slots
+            .entry(conn)
+            .or_default()
+            .insert(session_id);
+        Ok(())
+    }
+
+    /// Give back the slot `session_id` holds; a no-op if it holds none.
+    pub fn release_session(&mut self, conn: u32, session_id: u64) {
+        let Some(held) = self.session_slots.get_mut(&conn) else {
+            return;
+        };
+        if !held.remove(&session_id) {
+            return;
+        }
+        if held.is_empty() {
+            self.session_slots.remove(&conn);
+        }
+        if let Some(&peer) = self.connection_owners.get(&conn) {
+            self.decrement_open_sessions(peer, 1);
+        }
+    }
+
+    fn release_sessions_of(&mut self, conn: u32) {
+        let Some(held) = self.session_slots.remove(&conn) else {
+            return;
+        };
+        if let Some(&peer) = self.connection_owners.get(&conn) {
+            self.decrement_open_sessions(peer, held.len());
+        }
+    }
+
+    fn decrement_open_sessions(&mut self, peer: PeerKey, by: usize) {
+        if let Some(open) = self.open_sessions.get_mut(&peer) {
+            *open = open.saturating_sub(u32::try_from(by).unwrap_or(u32::MAX));
+            if *open == 0 {
+                self.open_sessions.remove(&peer);
+            }
+        }
     }
 
     pub(super) fn bucket_cap(limits: &WasmLimits) -> usize {

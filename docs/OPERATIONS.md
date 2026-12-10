@@ -254,8 +254,9 @@ overload.
 
 A third limit looks like a rate but caps concurrency:
 `rateLimits.handshakesBurst` (default 40) is also the most sessions one client
-IP may hold open at once, and `handshakesBurstPerPrefix` (default 100) the
-most per /24 (IPv4) or /64 (IPv6). The slot is held until the session closes.
+IP may hold open at once on both engines (each session on a pooled wasm
+connection counts), and `handshakesBurstPerPrefix` (default 100, native only)
+the most per /24 (IPv4) or /64 (IPv6). The slot is held until the session closes.
 Over either, the dial is answered with HTTP 429 and `connect()` rejects with
 `E_RATE_LIMITED`, counted in `rateLimitedCount`. Size both for the most users
 you expect behind one address (carrier-grade NAT, offices, campuses), not for

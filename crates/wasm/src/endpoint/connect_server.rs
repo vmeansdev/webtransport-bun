@@ -78,17 +78,21 @@ impl WtEndpoint {
                 continue;
             }
 
-            // Over the per-IP handshake rate: answer 429, as native does after
-            // the QUIC handshake; clients report E_RATE_LIMITED. The client
-            // closes the connection. One handshake per connection: a further
-            // session on it (wtMaxSessions > 1) costs no handshake.
+            // Over the per-IP handshake rate, or over the sessions one IP may
+            // hold open (also `handshakesBurst`): answer 429, as native does
+            // after the QUIC handshake; clients report E_RATE_LIMITED. The
+            // client closes the connection. One handshake per connection: a
+            // further session on it (wtMaxSessions > 1) costs no handshake but
+            // does take an open-session slot, as each native session does.
             let first_connect = self.sessions.get(&h).is_some_and(|s| !s.established);
+            let session_id = u64::from(stream_id);
             let admitted = if first_connect {
                 self.rate_limiter
                     .check_connection(self.last_now, id, RateLimitDimension::Handshake)
             } else {
                 Ok(())
-            };
+            }
+            .and_then(|()| self.rate_limiter.acquire_session(id, session_id));
             match admitted {
                 Ok(()) => {}
                 Err(err) if err.starts_with("E_RATE_LIMITED") => {
@@ -125,6 +129,7 @@ impl WtEndpoint {
                 }
             }
             if active >= self.wt_max_sessions as usize {
+                self.rate_limiter.release_session(id, session_id);
                 self.set_last_error("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded");
                 let resp = self.encode_status_for_session(h, "429");
                 self.write_encoded_headers(h, stream_id, resp);
