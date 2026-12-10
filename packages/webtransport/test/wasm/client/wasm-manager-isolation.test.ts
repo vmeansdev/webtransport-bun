@@ -274,7 +274,10 @@ describe.skipIf(!wasmAvailable)("wasm session datagram overflow", () => {
 		}
 	}, 30_000);
 
-	test("retained reservations past the budget are dropped by the engine and counted", async () => {
+	// As native: a server whose session budget is full stops pulling, so the
+	// rest wait in the transport and arrive once the reservations are released
+	// (until 1.0.0 the engine read and dropped them).
+	test("retained reservations past the budget hold datagrams in the transport until released", async () => {
 		const h = await startServer(SMALL);
 		try {
 			const client = await h.connect();
@@ -300,29 +303,25 @@ describe.skipIf(!wasmAvailable)("wasm session datagram overflow", () => {
 				{ retainReservation: true },
 			);
 
-			await sendPaced(client.session, 150, 1000);
-			await waitFor(
-				() => h.serverManager.metricsSnapshot().datagramsDropped,
-				(n) => n > 0,
-				WAIT_MS,
-				10,
-				"server counted dropped datagrams",
-			);
-			const governor = JSON.parse(h.serverManager.endpoint.governorSnapshot());
-			expect(governor.datagramsDroppedCount).toBeGreaterThan(0);
+			const SENT = 150;
+			await sendPaced(client.session, SENT, 1000);
+			await Bun.sleep(200);
+			// 64 KiB takes 65 of them and then has no room for a 1200-byte one.
+			expect(delivered).toBe(65);
+			expect(h.serverManager.metricsSnapshot().datagramsDropped).toBe(0);
 			expect(serverClosed).toBe(false);
-			expect(held.length).toBeGreaterThan(0);
 
-			const before = delivered;
-			for (const r of held.splice(0)) r.release();
-			await sendPaced(client.session, 10, 1000);
 			await waitFor(
-				() => delivered,
-				(n) => n > before,
+				() => {
+					for (const r of held.splice(0)) r.release();
+					return delivered;
+				},
+				(n) => n === SENT,
 				WAIT_MS,
 				10,
-				"datagrams delivered after release",
+				"held datagrams delivered after release",
 			);
+			expect(h.serverManager.metricsSnapshot().datagramsDropped).toBe(0);
 			for (const r of held.splice(0)) r.release();
 		} finally {
 			h.cleanup();
