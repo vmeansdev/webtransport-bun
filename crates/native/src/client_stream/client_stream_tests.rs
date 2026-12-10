@@ -1852,3 +1852,94 @@ async fn letting_go_on_a_live_connection_sends_one_reset_per_half() {
     })
     .await;
 }
+
+// ----- the session's end and parked writes ------------------------------
+
+/// A send budget whose session's send half holds 512 bytes, and a chunk of
+/// another stream of the same session that fills it.
+fn session_full_of_a_sibling_chunk() -> (StreamBudget, StreamChunk) {
+    let budget = StreamBudget {
+        max_session: 1024,
+        ..send_budget(30_000, 1 << 20)
+    };
+    let sibling = budget.for_send();
+    assert!(sibling.try_reserve(512));
+    (budget, StreamChunk::new(vec![0u8; 512], Some(sibling), 512))
+}
+
+/// The control: the same bytes freed while the session lives admit the write.
+#[tokio::test(flavor = "current_thread")]
+async fn a_write_granted_bytes_freed_before_the_end_still_resolves() {
+    let (budget, sibling_chunk) = session_full_of_a_sibling_chunk();
+    let (tx, mut rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(budget));
+    let write = handle.write_bytes(vec![1u8; 256]);
+    tokio::pin!(write);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut write)
+            .await
+            .is_err(),
+        "the write parks on the full session budget"
+    );
+
+    drop(sibling_chunk);
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), write)
+        .await
+        .expect("the write settles");
+    assert!(outcome.is_ok());
+    assert!(matches!(rx.try_recv(), Ok(StreamCmd::Data(_))));
+}
+
+/// The session's end alone ends a write parked on the budget, long before its
+/// backpressure deadline, with nothing freed.
+#[tokio::test(flavor = "current_thread")]
+async fn the_sessions_end_wakes_a_write_parked_on_the_budget() {
+    let (budget, _sibling_chunk) = session_full_of_a_sibling_chunk();
+    let (tx, _rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(budget.clone()));
+    let write = handle.write_bytes(vec![1u8; 256]);
+    tokio::pin!(write);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut write)
+            .await
+            .is_err(),
+        "the write parks on the full session budget"
+    );
+
+    budget.session_metrics.lifecycle.close();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), write)
+        .await
+        .expect("the end settles the write");
+    assert_eq!(
+        outcome.map_err(|e| e.reason),
+        Err("E_SESSION_CLOSED".to_string())
+    );
+}
+
+/// A write parked on a full command queue whose chunk goes in only after the
+/// session ended does not resolve either: the queue took bytes no bridge
+/// will send.
+#[tokio::test(flavor = "current_thread")]
+async fn a_write_whose_chunk_went_in_after_the_end_fails_with_session_closed() {
+    let budget = send_budget(30_000, 1 << 20);
+    let (tx, mut rx) = parked_bridge_queue();
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(budget.clone()));
+    let write = handle.write_bytes(vec![1u8; 256]);
+    tokio::pin!(write);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut write)
+            .await
+            .is_err(),
+        "the write parks on the full queue"
+    );
+
+    budget.session_metrics.lifecycle.close();
+    rx.recv().await.expect("a queued command");
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), write)
+        .await
+        .expect("the write settles");
+    assert_eq!(
+        outcome.map_err(|e| e.reason),
+        Err("E_SESSION_CLOSED".to_string())
+    );
+}

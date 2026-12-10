@@ -140,6 +140,19 @@ pub(super) fn ended_half_error(state: Option<&WriteState>) -> napi::Error {
         .into_napi()
 }
 
+pub(super) fn session_closed_error() -> napi::Error {
+    StreamFault::Code(crate::stream_fault::E_SESSION_CLOSED).into_napi()
+}
+
+/// Fails a write whose chunk went into the queue after its session ended: the
+/// chunk is not sent, whatever the queue took.
+pub(super) fn admitted_before_end(budget: Option<&StreamBudget>) -> Result<()> {
+    match budget {
+        Some(b) if b.session_metrics.lifecycle.is_closed() => Err(session_closed_error()),
+        _ => Ok(()),
+    }
+}
+
 /// The point by which one admission step (reservation or enqueue) must finish.
 pub(super) fn admission_deadline(budget: Option<&StreamBudget>) -> Option<tokio::time::Instant> {
     budget.map(|b| {

@@ -134,10 +134,9 @@ impl ClientUniSendHandle {
             let deadline = admission_deadline(self.budget.as_ref());
             if let (Some(b), Some(deadline)) = (self.budget.as_ref(), deadline) {
                 // Reliable-stream backpressure: park until budget frees (lossless)
-                // instead of erroring, bounded by the backpressure timeout.
-                if !b.reserve_or_wait_until(sz, deadline).await {
-                    return Err(napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT"));
-                }
+                // instead of erroring, bounded by the backpressure timeout and
+                // ended by the session's end.
+                b.reserve_for_write(sz, deadline).await?;
             }
             // Build the chunk immediately after reserving so it owns the reservation:
             // the finish re-check (and a send failure) below then drop it and release
@@ -156,6 +155,8 @@ impl ClientUniSendHandle {
                 self.budget.as_ref(),
             )
             .await?;
+            // The session may have ended while the chunk went in.
+            super::state::admitted_before_end(self.budget.as_ref())?;
         }
         Ok(())
     }
