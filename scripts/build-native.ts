@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { isAbsolute, relative, resolve } from "node:path";
 
 type ReleaseToolchainPolicy = { rust?: unknown };
 
@@ -51,25 +51,31 @@ if (typeof napiCliBin !== "string") {
 	);
 }
 
-// The target dir may be shared with other checkouts (build.target-dir). Cargo
-// fingerprints the addon crate by its path relative to the workspace, which is
-// the same in every checkout, so a checkout whose sources are older than
-// another checkout's last build counts as fresh and would get that checkout's
-// addon. Always recompile the addon crate; its dependencies stay cached.
-const clean = Bun.spawnSync(
-	[
-		"rustup",
-		"run",
-		rustToolchain,
-		"cargo",
-		"clean",
-		"--release",
-		"-p",
-		"native",
-	],
-	{ cwd: root, stdout: "inherit", stderr: "inherit" },
+// A target dir outside this checkout (build.target-dir, CARGO_TARGET_DIR) may
+// be shared with other checkouts. Cargo fingerprints the addon crate by its
+// path relative to the workspace, which is the same in every checkout, so a
+// checkout whose sources are older than another checkout's last build counts
+// as fresh and would get that checkout's addon. Recompile the addon crate
+// then; its dependencies stay cached. A target dir inside the checkout is
+// this checkout's alone and keeps cargo's incremental build.
+const cargo = ["rustup", "run", rustToolchain, "cargo"];
+const metadata = Bun.spawnSync(
+	[...cargo, "metadata", "--format-version", "1", "--no-deps"],
+	{ cwd: root, stdout: "pipe", stderr: "inherit" },
 );
-if (!clean.success) process.exit(clean.exitCode ?? 1);
+if (!metadata.success) process.exit(metadata.exitCode ?? 1);
+const { target_directory: targetDir } = JSON.parse(
+	metadata.stdout.toString(),
+) as { target_directory: string };
+const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
+const fromRoot = relative(real(root), real(targetDir));
+if (fromRoot.startsWith("..") || isAbsolute(fromRoot)) {
+	const clean = Bun.spawnSync(
+		[...cargo, "clean", "--release", "-p", "native"],
+		{ cwd: root, stdout: "inherit", stderr: "inherit" },
+	);
+	if (!clean.success) process.exit(clean.exitCode ?? 1);
+}
 
 const child = Bun.spawn(
 	[

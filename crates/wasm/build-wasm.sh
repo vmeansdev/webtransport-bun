@@ -99,12 +99,18 @@ fi
 # accept-any code is compiled out, so a production artifact cannot skip cert
 # verification.
 MODE="${1:-pkg}"
-# The target dir may be shared with other checkouts (build.target-dir). Cargo
-# fingerprints this crate by its path relative to the workspace, which is the
-# same in every checkout, so a checkout whose sources are older than another
-# checkout's last build counts as fresh and would ship that checkout's module.
-# Always recompile this crate; its dependencies stay cached.
-"${CARGO[@]}" clean --release --target wasm32-unknown-unknown -p webtransport-wasm
+# A target dir outside this checkout (build.target-dir, CARGO_TARGET_DIR) may
+# be shared with other checkouts. Cargo fingerprints this crate by its path
+# relative to the workspace, which is the same in every checkout, so a checkout
+# whose sources are older than another checkout's last build counts as fresh
+# and would ship that checkout's module. Recompile this crate then; its
+# dependencies stay cached. A target dir inside the checkout is this
+# checkout's alone and keeps cargo's incremental build.
+TARGET_OUTSIDE_CHECKOUT="$("${CARGO[@]}" metadata --format-version 1 --no-deps |
+  "${JS_EVAL[@]}" 'const fs = require("fs"), path = require("path"); const real = (p) => (fs.existsSync(p) ? fs.realpathSync(p) : p); const target = JSON.parse(fs.readFileSync(0, "utf8")).target_directory; const rel = path.relative(real(process.argv[1]), real(target)); process.stdout.write(rel.startsWith("..") || path.isAbsolute(rel) ? "1" : "0");' "$(cd ../.. && pwd)")"
+if [ "$TARGET_OUTSIDE_CHECKOUT" = "1" ]; then
+  "${CARGO[@]}" clean --release --target wasm32-unknown-unknown -p webtransport-wasm
+fi
 if [ "$MODE" = "pkg" ]; then
   "${CARGO[@]}" build --release --target wasm32-unknown-unknown --features dev-insecure
 else

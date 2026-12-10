@@ -1784,3 +1784,19 @@ async fn a_parked_client_send_times_out_while_waiting_for_its_turn() {
     assert_eq!(err.reason, "E_BACKPRESSURE_TIMEOUT");
     drop(ahead);
 }
+
+#[test]
+fn the_reported_queued_bytes_add_the_stream_budget_to_the_datagram_budget() {
+    let metrics = ClientMetrics::default();
+    assert_eq!(metrics.queued_bytes_total(), 0);
+    metrics.queued_bytes.store(7, Ordering::Relaxed);
+    metrics
+        .stream_budget
+        .queued_bytes
+        .store(1000, Ordering::Relaxed);
+    metrics
+        .stream_budget
+        .queued_bytes_send
+        .store(300, Ordering::Relaxed);
+    assert_eq!(metrics.queued_bytes_total(), 1307);
+}

@@ -150,7 +150,7 @@ impl ClientSessionHandle {
             datagrams_in: self.client_metrics.datagrams_in.load(Ordering::Relaxed) as f64,
             datagrams_out: self.client_metrics.datagrams_out.load(Ordering::Relaxed) as f64,
             streams_active: self.client_metrics.streams_active.load(Ordering::Relaxed) as u32,
-            queued_bytes: self.client_metrics.queued_bytes.load(Ordering::Relaxed) as f64,
+            queued_bytes: self.client_metrics.queued_bytes_total() as f64,
             streams_abandoned: Some(
                 self.client_metrics
                     .streams_abandoned

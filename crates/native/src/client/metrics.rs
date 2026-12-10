@@ -17,7 +17,10 @@ pub struct ClientMetrics {
     /// Open uni streams in either direction, checked against
     /// `limits.max_streams_per_session_uni`.
     pub streams_uni_active: AtomicU64,
+    /// Bytes charged to the datagram budget.
     pub queued_bytes: AtomicU64,
+    /// The counters this session's stream budgets charge.
+    pub(crate) stream_budget: Arc<crate::session_registry::SessionMetrics>,
     /// Streams whose slot came back only when the garbage collector finalised
     /// a stream the application never read to the end, stopped or destroyed.
     pub streams_abandoned: AtomicU64,
@@ -30,6 +33,14 @@ impl ClientMetrics {
         if let Some(log) = &self.log {
             log.emit(event);
         }
+    }
+
+    /// What `metricsSnapshot().queuedBytes` reports: the datagram budget plus
+    /// the stream budget in both directions, as a server session sums its own.
+    pub(crate) fn queued_bytes_total(&self) -> u64 {
+        self.queued_bytes.load(Ordering::Relaxed)
+            + self.stream_budget.queued_bytes.load(Ordering::Relaxed)
+            + self.stream_budget.queued_bytes_send.load(Ordering::Relaxed)
     }
 
     /// Count a stream slot released by garbage collection, and warn on the
