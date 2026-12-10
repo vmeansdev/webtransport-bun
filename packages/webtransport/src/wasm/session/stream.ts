@@ -1,8 +1,7 @@
 import { toUint8Array } from "../../shared/buffer-source.js";
-import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
+import { checkStreamErrorCode } from "../../shared/errors.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
 import type { WasmTransportManager } from "../manager/manager.js";
-import { sessionEndedError } from "../options-defaults.js";
 import {
 	accountedReservationBytes,
 	deliverQueued,
@@ -11,6 +10,7 @@ import {
 	type WasmPayloadReservation,
 } from "../manager/reservations.js";
 import type { WasmSession } from "./session.js";
+import { SendHalf } from "./stream-send-half.js";
 import { StreamSignals } from "./stream-signals.js";
 import { writeAllToWasmStream } from "./stream-write.js";
 
@@ -35,8 +35,7 @@ export class WasmStream {
 	// handle only when BOTH halves are done, so a bidi stream that FINs its
 	// recv half can still deliver a later STOP_SENDING on its live send half.
 	private recvDone: boolean;
-	private sendDone: boolean;
-	private sendError: unknown = null;
+	private readonly send: SendHalf;
 
 	/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 	constructor(
@@ -53,7 +52,7 @@ export class WasmStream {
 		// Uni streams have only one half live: a peer-opened uni is recv-only
 		// (no send half), a self-opened uni is send-only (no recv half).
 		this.recvDone = !bidi && !incoming;
-		this.sendDone = !bidi && incoming;
+		this.send = new SendHalf(!bidi && incoming);
 	}
 
 	write(data: Uint8Array): number {
@@ -65,28 +64,22 @@ export class WasmStream {
 	 * {@link write} this never silently drops a tail. A failed write ends the
 	 * stream as on native: the send half is reset (the peer's code after its
 	 * STOP_SENDING, else 0) and later writes fail with the same error. A
-	 * refused chunk, or a write after the session ended, sends nothing.
+	 * refused chunk, or a write after finish() or the session ended, sends
+	 * nothing.
 	 */
 	async writeAll(source: Uint8Array): Promise<void> {
-		if (this.sendError && !this._isSessionEnded()) throw this.sendError;
-		try {
-			await writeAllToWasmStream(
+		const ended = () => this._isSessionEnded();
+		const run = () =>
+			writeAllToWasmStream(
 				this.mgr,
 				this.conn,
 				source,
 				(chunk) => this.write(chunk),
 				() => this.signals.stopCode,
-				() => this._isSessionEnded(),
+				ended,
 				this.session,
 			);
-		} catch (error) {
-			const live = !this.sendDone && !this._isSessionEnded();
-			if (live && !(error instanceof TypeError)) {
-				this.sendError = error;
-				this.reset(sendResetCode(error));
-			}
-			throw error;
-		}
+		await this.send.write(ended, run, (code) => this.reset(code));
 	}
 
 	pause(): void {
@@ -96,19 +89,24 @@ export class WasmStream {
 	resume(): void {
 		this.mgr.endpoint.streamResume(this.handle);
 	}
-	/** Throws `E_SESSION_CLOSED`, sending nothing, once the stream's session ended. */
-	finish(): void {
+	/**
+	 * FIN the send half. Resolves once the peer acknowledged the FIN, as on
+	 * native; rejects with `E_STOP_SENDING`, `E_STREAM_RESET` or
+	 * `E_SESSION_CLOSED` if the peer stops the half, it is reset, or the
+	 * session ends first. A second call returns the same promise, which always
+	 * carries a handler.
+	 */
+	finish(): Promise<void> {
 		this._activity.touch();
-		if (this._isSessionEnded()) throw sessionEndedError();
-		this.mgr.endpoint.streamFinish(this.handle);
-		this.sendDone = true;
-		this._maybeRelease();
+		return this.send.finish(this._isSessionEnded(), () =>
+			this.mgr.endpoint.streamFinish(this.handle),
+		);
 	}
 	/** Throws `E_INVALID_ARGUMENT`, changing nothing, unless `code` is an integer in `0..2^32-1`. */
 	reset(code: number): void {
 		this._activity.touch();
 		this.mgr.endpoint.streamReset(this.handle, checkStreamErrorCode(code));
-		this.sendDone = true;
+		this.send.reset();
 		this._maybeRelease();
 	}
 	/**
@@ -224,7 +222,12 @@ export class WasmStream {
 	/** @internal */
 	_pushStopped(code: number): void {
 		this.signals.stopped(code);
-		this.sendDone = true;
+		this.send.stopped(code);
+		this._maybeRelease();
+	}
+	/** @internal The peer acknowledged the FIN: finish() resolves. */
+	_pushFinished(): void {
+		this.send.acked();
 		this._maybeRelease();
 	}
 	/**
@@ -242,7 +245,7 @@ export class WasmStream {
 			// session ended must still observe the failure.
 			this.signals.sessionEnded();
 		}
-		this.sendDone = true;
+		this.send.sessionEnded();
 		this.mgr._releaseStream(this.handle);
 	}
 
@@ -257,7 +260,7 @@ export class WasmStream {
 
 	/** @internal Release from the manager's map once both halves are done. */
 	private _maybeRelease(): void {
-		if (this.recvDone && this.sendDone) this.mgr._releaseStream(this.handle);
+		if (this.recvDone && this.send.done) this.mgr._releaseStream(this.handle);
 	}
 
 	/** @internal Release every payload still retained before a consumer. */

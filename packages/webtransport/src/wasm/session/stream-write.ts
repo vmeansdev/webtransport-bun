@@ -11,6 +11,15 @@ import { mapStreamWriteError } from "../manager/manager-ops.js";
 import { sessionEndedError } from "../options-defaults.js";
 import type { WasmSession } from "./session.js";
 
+/** What a write or a finish reports once the peer stopped the send half. */
+export function stoppedError(code: number): WebTransportError {
+	return new WebTransportError(
+		E_STOP_SENDING,
+		`${E_STOP_SENDING}: stream stopped by peer (code ${code})`,
+		{ streamErrorCode: code },
+	);
+}
+
 export async function writeAllToWasmStream(
 	mgr: WasmTransportManager,
 	conn: number,
@@ -30,13 +39,7 @@ export async function writeAllToWasmStream(
 	while (off < data.length) {
 		if (isSessionEnded()) throw sessionEndedError();
 		const stopCode = getStopCode();
-		if (stopCode !== null) {
-			throw new WebTransportError(
-				E_STOP_SENDING,
-				`${E_STOP_SENDING}: stream stopped by peer (code ${stopCode})`,
-				{ streamErrorCode: stopCode },
-			);
-		}
+		if (stopCode !== null) throw stoppedError(stopCode);
 		const view = owned ? owned.subarray(off) : data.subarray(off);
 		const n = writeChunk(view);
 		if (n < 0) {

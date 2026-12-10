@@ -1204,8 +1204,7 @@ export declare class WasmStream {
     private buffered;
     private bufferedBytes;
     private recvDone;
-    private sendDone;
-    private sendError;
+    private readonly send;
     /** @experimental */
     constructor(mgr: WasmTransportManager,
     /** @experimental */
@@ -1217,7 +1216,7 @@ export declare class WasmStream {
     writeAll(source: Uint8Array): Promise<void>;
     pause(): void;
     resume(): void;
-    finish(): void;
+    finish(): Promise<void>;
     reset(code: number): void;
     stop(code: number): void;
     onData(cb: (data: Uint8Array, fin: boolean, reservation?: WasmPayloadReservation) => void, options?: ReservationDeliveryOptions): void;

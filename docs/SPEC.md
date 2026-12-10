@@ -788,6 +788,25 @@ same holds for an outgoing Node stream destroyed without an error before
 end of stream it could not tell from a complete one. A stream still held is
 never collected, a writable that refused a chunk included.
 
+Finishing a sending half (a W3C `writer.close()`, a Node stream's `end()`,
+the raw `WasmStream.finish()`) completes once the peer has acknowledged every
+byte and the FIN, on both engines, for streams either side opened: until then
+it stays pending and the stream keeps its slot (`streamsActive`). The ACK
+needs only the peer's transport to receive the bytes, not its application to
+read them: each write already waited for the peer's flow-control credit. The
+wait is not bounded by `backpressureTimeoutMs`. If the peer stops the half
+before acknowledging it, the finish rejects with `E_STOP_SENDING` and the
+peer's code (also when it is called after the stop); if the session ends first
+(either side closes it, the idle timeout, a lost connection) with
+`E_SESSION_CLOSED`; after a local reset with `E_STREAM_RESET`. A wasm finish
+on a session that the application closed locally rejects at once, a native
+one when the connection has closed. So after `await writer.close()` the peer's
+transport has the whole stream, although a session closed right after still
+discards whatever the peer's application had not read (see "At session end"
+below). Until 1.0.0 a wasm finish completed as soon as the FIN was queued and
+gave the slot back at once, so `await writer.close(); session.close()` lost
+the bytes still in flight.
+
 A failed write ends the stream. When a write or the closing `finish` fails
 (the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or
 promise carries that error, the send half is reset natively (RESET_STREAM

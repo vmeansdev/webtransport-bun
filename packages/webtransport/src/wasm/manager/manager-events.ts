@@ -219,6 +219,9 @@ export function buildManagerSessionEvents(
 			// Send half rejected by the peer; reads (if bidi) continue.
 			mgr.streamRegistry.streams.get(stream)?._pushStopped(code);
 		},
+		onStreamFinished: (_conn, stream) => {
+			mgr.streamRegistry.streams.get(stream)?._pushFinished();
+		},
 	};
 	return events;
 }

@@ -1179,6 +1179,21 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm `writer.close()` (and the raw `WasmStream.finish()`, which now
+  returns a promise) resolves once the peer has acknowledged every byte and
+  the FIN, as native's does and the parity matrix said; until then the
+  stream keeps its slot. It resolved as soon as the FIN was queued and freed
+  the slot at once, so `await writer.close(); session.close()` lost the bytes
+  still in flight (about 95% of a 200 KB stream on loopback). A wasm close()
+  now takes a round trip. Every other ending settles it as on native: the
+  peer's STOP_SENDING (before the ACK or before the call) rejects it with
+  `E_STOP_SENDING` and the peer's code, where it used to resolve; a local
+  reset with `E_STREAM_RESET`; the session ending first with
+  `E_SESSION_CLOSED`. Client and server, bidi and uni, against either engine
+  (`test/cross-engine/close-waits-for-fin-ack.test.ts`,
+  `test/wasm/endpoint/wasm-stream-finish-ack.test.ts`). The wasm event wire
+  version is now 4 (a `StreamFinished` event).
+
 - A wasm stream write that fails with `E_BACKPRESSURE_TIMEOUT` now ends the
   stream by reset, as native does and the docs said: the send half is reset
   with code 0, the peer's read fails with `E_STREAM_RESET` and
