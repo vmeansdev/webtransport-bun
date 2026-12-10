@@ -992,8 +992,11 @@ with a dedicated, wire-visible code and reason:
 **When it is sent.** Every path by which `server.close()` terminates a session
 uses this pair, so the peer sees one answer regardless of which one ran:
 
-- the accept loop's endpoint close, once the shutdown signal fires;
-- the registry sweep that closes each session this server still owns;
+- the registry sweep that closes each session this server still owns, and a
+  session whose handshake completes after the sweep;
+- the accept loop's endpoint close, once the shutdown signal fires and this
+  server's sessions have ended (at most 3 s, the time a close capsule gets to
+  go out);
 - the drain watchdog's abort phase, when the grace period expires with sessions
   still live;
 - the JS-side fallback in `createServerCloseContract`, which resolves the
@@ -1007,6 +1010,15 @@ The well-known codes are `3990` (idle timeout: reported locally with reason
 `3992` (the server refused the session over a limit, reason
 `E_LIMIT_EXCEEDED`) and `3993` (server closing, reason `E_SERVER_CLOSING`).
 The reason strings are exported as constants of the same names.
+
+**A session already closing keeps its own pair.** A session the application
+closed before `server.close()` (or the peer closed) is not one the server still
+owns: shutdown waits for its close to go out instead of replacing it, so the
+peer reads the application's code and reason, on both engines and through
+every server surface. Until 1.0.0 a native server's endpoint close could
+overtake an application close issued just before `server.close()`, and its
+client read `3993` / `E_SERVER_CLOSING` (pinned by
+`test/cross-engine/server-close-session-closed.test.ts`).
 
 **Why it is distinct.** `3993` sits with the other well-known server-originated
 close codes (`3990` idle timeout, `3992` limit exceeded) and answers a question

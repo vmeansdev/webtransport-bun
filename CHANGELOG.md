@@ -1186,6 +1186,18 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native server session the application closed right before
+  `server.close()` keeps its own close code and reason on the wire. The
+  shutdown closed the endpoint, and with it every connection, with
+  `3993` / `E_SERVER_CLOSING` as soon as it began, often before the session's
+  close capsule had gone out, so its client read the shutdown pair (3 of 240
+  runs before; 34 of 400 with tracing slowing the driver). The endpoint now
+  closes once the server's sessions have ended, bounded at 3 s, and a session
+  whose handshake completes after the shutdown sweep is closed with the
+  shutdown pair as the sweep would have. The wasm server was not affected
+  (0 of 2,240 runs). `test/cross-engine/server-close-session-closed.test.ts`
+  no longer accepts either pair from that client.
+
 - A native write parked on the session's shared byte budget no longer
   resolves after the session ended. When the session ended, another stream's
   write failed and its bytes went back to the budget; the parked write took

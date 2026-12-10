@@ -235,7 +235,7 @@ pub use datagram_slot::{DatagramReservation, DatagramSlot};
 pub use discard::StreamDiscardState;
 pub use lifecycle::{
     abort_session, close_all, close_all_for_owner, close_session, drain_session,
-    get_session_metrics, remove, send_goaway, SessionLifecycle,
+    get_session_metrics, reap_session, remove, send_goaway, SessionLifecycle,
 };
 pub use ops::{
     bidi_discard_state, enable_bidi_discard, enable_uni_discard, get, get_datagram_read_state,

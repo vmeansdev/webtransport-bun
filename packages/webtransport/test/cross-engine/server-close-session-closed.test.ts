@@ -4,7 +4,8 @@
  * client × server pairs. Native reports the shutdown pair it puts on the wire
  * (3993 / E_SERVER_CLOSING); wasm reports its endpoint close (0 / "endpoint
  * closed"). A session the application closed just before, or one the peer
- * closed, keeps its own pair, and the client's view is the wire pair.
+ * closed, keeps its own pair on both sides: shutdown waits for the
+ * application's close to go out rather than overwrite it.
  */
 import { describe, expect, test } from "bun:test";
 import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
@@ -195,22 +196,14 @@ describe.skipIf(!wasmAvailable)(
 								closeCode: SHUTDOWN_PAIR[serverEngine].code,
 								reason: SHUTDOWN_PAIR[serverEngine].reason,
 							});
-							// On the wire the app's close and the shutdown race: a native
-							// server's client can read either pair. Only the server side is
-							// pinned to the app's pair.
+							// Shutdown does not re-close a session the application already
+							// closed: its client reads the application's pair too.
 							const appClient = await withTimeout(
 								appClosed.closed,
 								WAIT_MS,
 								"app-closed client closed",
 							);
-							const eitherPair: CloseInfo[] = [
-								{ code: 7, reason: "bye" },
-								SHUTDOWN_PAIR[serverEngine],
-							];
-							expect(eitherPair).toContainEqual({
-								code: appClient.closeCode,
-								reason: appClient.reason,
-							});
+							expect(appClient).toEqual({ closeCode: 7, reason: "bye" });
 						} finally {
 							for (const c of cleanups.reverse()) {
 								try {

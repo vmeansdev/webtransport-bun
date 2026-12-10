@@ -120,6 +120,9 @@ pub fn close_all(code: u32, reason: &[u8]) {
 }
 
 /// Close all sessions owned by a specific server instance.
+///
+/// A session the application already closed is no longer registered, so its
+/// own close stays the one on the wire.
 pub fn close_all_for_owner(owner_server_id: u64, code: u32, reason: &[u8]) {
     let keys: Vec<String> = REGISTRY
         .iter()
@@ -127,15 +130,20 @@ pub fn close_all_for_owner(owner_server_id: u64, code: u32, reason: &[u8]) {
         .map(|entry| entry.key().clone())
         .collect();
     for key in keys {
-        mark_closed_and_notify_capacity_waiters(&key);
-        if let Some((_, state)) = REGISTRY.remove(&key) {
-            mark_state_closed_and_notify(&state);
-            // Counted here, not at teardown: a locally closed connection
-            // reports no application code, so this is the only place that
-            // knows the session was reaped rather than lost.
-            state.metrics.record_session_reaped();
-            state.conn.close(wtransport::VarInt::from_u32(code), reason);
-        }
+        reap_session(&key, code, reason);
+    }
+}
+
+/// Close one session for server shutdown, at the QUIC level.
+pub fn reap_session(session_id: &str, code: u32, reason: &[u8]) {
+    mark_closed_and_notify_capacity_waiters(session_id);
+    if let Some((_, state)) = REGISTRY.remove(session_id) {
+        mark_state_closed_and_notify(&state);
+        // Counted here, not at teardown: a locally closed connection
+        // reports no application code, so this is the only place that
+        // knows the session was reaped rather than lost.
+        state.metrics.record_session_reaped();
+        state.conn.close(wtransport::VarInt::from_u32(code), reason);
     }
 }
 
