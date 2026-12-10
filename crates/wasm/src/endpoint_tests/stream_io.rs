@@ -234,6 +234,19 @@ fn finished_bidi_streams_are_pruned() {
         }
     }
     assert_eq!(echoes, ROUNDS, "all {ROUNDS} bidi echoes should complete");
+    // The server's last FIN is retired once the client acks it, which it
+    // may delay by quinn's `max_ack_delay`.
+    for _ in 0..100 {
+        if server.stream_index.is_empty() {
+            break;
+        }
+        relay_step_addr(&mut client, &mut server, caddr);
+        relay_step_addr(&mut server, &mut client, saddr);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let now = Instant::now();
+        server.handle_timeout(now);
+        client.handle_timeout(now);
+    }
     assert!(
         client.stream_index.is_empty(),
         "client bidi stream_index should be empty after both halves finish"

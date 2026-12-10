@@ -48,17 +48,7 @@ impl WtEndpoint {
                     self.on_stream_stopped(h, id, error_code);
                 }
                 QuicEvent::Stream(StreamEvent::Finished { id }) => {
-                    // The peer acknowledged our FIN, so it has the close
-                    // capsule: release the receive half of that CONNECT stream.
-                    let closing = self
-                        .sessions
-                        .get_mut(&h)
-                        .is_some_and(|s| s.connect_stop_after_fin_ack.remove(&id));
-                    if closing {
-                        if let Some(conn) = self.conns.get_mut(&h) {
-                            let _ = conn.recv_stream(id).stop(VarInt::from_u32(0));
-                        }
-                    }
+                    self.on_stream_finished(h, id);
                 }
                 QuicEvent::DatagramReceived => {
                     self.drain_datagrams(h, now);

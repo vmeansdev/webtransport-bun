@@ -225,6 +225,35 @@ impl WtEndpoint {
         }
     }
 
+    /// The peer acknowledged every byte and the FIN of our send half. A WT
+    /// stream reports it and retires the half; quinn reports it at most once,
+    /// and never for a half that was reset (a stopped half is reset at once).
+    pub(super) fn on_stream_finished(&mut self, h: ConnectionHandle, id: StreamId) {
+        if let Some(stream) = self.stream_handle_for(h, id) {
+            let send_open = self.stream_index.contains_key(&stream)
+                && self.half_done.get(&stream).copied().unwrap_or(0) & HALF_SEND == 0;
+            if !send_open {
+                return;
+            }
+            if let Some(&conn) = self.handle_to_id.get(&h) {
+                self.push_event(WtEvent::StreamFinished { conn, stream });
+            }
+            self.mark_stream_half_done(stream, HALF_SEND);
+            return;
+        }
+        // A CONNECT stream: the peer has the close capsule, so release the
+        // receive half of a session we are closing.
+        let closing = self
+            .sessions
+            .get_mut(&h)
+            .is_some_and(|s| s.connect_stop_after_fin_ack.remove(&id));
+        if closing {
+            if let Some(conn) = self.conns.get_mut(&h) {
+                let _ = conn.recv_stream(id).stop(VarInt::from_u32(0));
+            }
+        }
+    }
+
     fn reset_stopped(&mut self, h: ConnectionHandle, id: StreamId, code: VarInt) {
         if let Some(conn) = self.conns.get_mut(&h) {
             let _ = conn.send_stream(id).reset(code);

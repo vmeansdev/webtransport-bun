@@ -74,3 +74,7 @@ mod session_end_streams;
 /// a quinn-proto assertion that kills the wasm module.
 #[path = "endpoint_tests/stream_missing_half.rs"]
 mod stream_missing_half;
+
+/// A finished send half is over only once the peer acknowledges its FIN.
+#[path = "endpoint_tests/stream_finished.rs"]
+mod stream_finished;

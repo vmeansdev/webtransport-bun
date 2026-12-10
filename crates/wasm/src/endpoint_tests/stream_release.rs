@@ -66,10 +66,13 @@ pub(super) fn assert_released(ep: &WtEndpoint, handle: u32) {
     );
 }
 
-/// Everything that settles after a stop: more rounds plus timers.
+/// Everything that settles after a stop: more rounds plus timers. Real time
+/// passes, so a delayed ACK (quinn's `max_ack_delay`, 25 ms) is sent and a
+/// FIN it acknowledges retires its send half.
 pub(super) fn settle(client: &mut WtEndpoint, server: &mut WtEndpoint) {
     for _ in 0..6 {
         pump(client, server, 20);
+        std::thread::sleep(std::time::Duration::from_millis(6));
         let now = Instant::now();
         client.handle_timeout(now);
         server.handle_timeout(now);
@@ -120,8 +123,10 @@ fn a_stopped_then_finished_peer_bidi_stream_is_released_once() {
 
     server.stream_finish(handle);
     server.stream_stop(handle, 3);
-    assert_released(&server, handle);
-    assert!(server.stream_index.is_empty());
+    assert!(
+        server.stream_index.contains_key(&handle),
+        "the send half waits for its FIN to be acked"
+    );
 
     client.stream_finish(s as u32);
     settle(&mut client, &mut server);
@@ -175,8 +180,12 @@ fn a_stopped_then_finished_local_bidi_stream_is_released_once() {
 
     server.stream_stop(handle, 4);
     server.stream_finish(handle);
-    assert_released(&server, handle);
+    assert!(
+        server.stream_index.contains_key(&handle),
+        "the send half waits for its FIN to be acked"
+    );
     settle(&mut client, &mut server);
+    assert_released(&server, handle);
     client.stream_finish(chandle);
     settle(&mut client, &mut server);
     let sev = drain(&mut server);

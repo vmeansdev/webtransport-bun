@@ -194,12 +194,17 @@ impl WtEndpoint {
 
     /// FIN the send half. A no-op for a stream with no send half (a peer-opened
     /// uni), like every op here on a half the stream does not have.
+    ///
+    /// The half is not done yet: it keeps its index entry and its stream slot
+    /// until the peer acknowledges the FIN (`StreamFinished`), stops it or it
+    /// is reset, as a native send half holds its slot until its FIN is acked.
     pub fn stream_finish(&mut self, stream: u32) {
         if let Some(&(h, sid)) = self.stream_index.get(&stream) {
             if self.has_send_half(sid) {
                 self.finish_protocol(h, sid);
+            } else {
+                self.mark_stream_half_done(stream, HALF_SEND);
             }
-            self.mark_stream_half_done(stream, HALF_SEND);
         }
     }
 
