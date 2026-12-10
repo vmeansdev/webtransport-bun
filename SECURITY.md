@@ -111,7 +111,7 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
   - scale horizontally
 
 ## Dependency policy
-- Pin wtransport (a vendored fork; see docs/FORK_MAINTENANCE.md) and the transitive QUIC/H3 dependencies (see Cargo.lock).
+- Pin wtransport and quinn-proto (vendored forks that `cargo audit` cannot see; see docs/FORK_MAINTENANCE.md) and the transitive QUIC/H3 dependencies (see Cargo.lock).
 - Monthly dependency update cadence; security patches applied promptly.
 - Respond to CVEs quickly; publish security advisories if needed.
 

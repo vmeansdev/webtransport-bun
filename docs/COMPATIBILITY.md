@@ -76,6 +76,9 @@ falling back, if it cannot be loaded.
   rev `c1888a89` of `vmeansdev/wtransport`) built from the vendored copy in
   `vendor/wtransport-fork/`. Pre-1.0, single-maintainer — see `SUPPORT.md` and
   `docs/FORK_MAINTENANCE.md`.
+- **quinn-proto (both engines):** 0.11.19 plus one commit that counts
+  received datagrams evicted from a full receive buffer, built from
+  `vendor/quinn-proto-fork/` — see `docs/FORK_MAINTENANCE.md`.
 
 ## WASM backend (`@webtransport-bun/webtransport/wasm`)
 
