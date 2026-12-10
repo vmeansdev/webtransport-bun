@@ -189,10 +189,11 @@ describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
 				// Several streams: the collector is conservative and can keep any
 				// one of them alive for a while, so the test asks for a release
 				// of at least one and checks what the peer reads on every one.
-				// The peer reads nothing until the collector has run.
-				// A written stream whose bytes the peer has not taken yet counts
-				// as abandoned only once its last byte is out, so the collection
-				// itself is what the reads wait for.
+				// The peer reads nothing until the collector has run. A written
+				// stream counts as abandoned only once its last byte is out, so
+				// the reads start on the first collection and the collector
+				// keeps running while they drain, until the count shows the
+				// native release.
 				const bytes = written ? payload() : new Uint8Array(0);
 				const readers: Loose[] = [];
 				const before = collected;
@@ -201,16 +202,14 @@ describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
 					readers.push((await acceptFirst(other, kind)).getReader());
 				}
 				await until(() => collected > before, "collector release");
-				const ends: string[] = [];
-				for (const reader of readers) ends.push(await readToEnd(reader));
+				const reads = Promise.all(readers.map(readToEnd));
 				await until(
 					() => metrics().streamsAbandoned >= 1,
 					"streamsAbandoned counts the release",
 				);
+				const ends = await reads;
 				const complete = `end ${bytes.length}`;
-				expect(
-					ends.filter((e) => e === complete).length,
-				).toBeGreaterThanOrEqual(1);
+				expect(ends).toContain(complete);
 				expect(ends.filter((e) => !e.startsWith("pending after "))).toEqual(
 					ends.filter((e) => e === complete),
 				);
