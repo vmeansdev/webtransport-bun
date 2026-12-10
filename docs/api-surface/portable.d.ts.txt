@@ -1200,6 +1200,7 @@ export declare class WasmStream {
     private bufferedBytes;
     private recvDone;
     private sendDone;
+    private sendError;
     /** @experimental */
     constructor(mgr: WasmTransportManager,
     /** @experimental */

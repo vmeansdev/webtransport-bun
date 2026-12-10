@@ -1,5 +1,5 @@
 import { toUint8Array } from "../../shared/buffer-source.js";
-import { checkStreamErrorCode } from "../../shared/errors.js";
+import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
 import type { WasmTransportManager } from "../manager/manager.js";
 import { sessionEndedError } from "../options-defaults.js";
@@ -36,6 +36,7 @@ export class WasmStream {
 	// recv half can still deliver a later STOP_SENDING on its live send half.
 	private recvDone: boolean;
 	private sendDone: boolean;
+	private sendError: unknown = null;
 
 	/** @experimental Wasm engine internals; may change in a 1.x minor (docs/SPEC.md, "Experimental surfaces"). */
 	constructor(
@@ -60,20 +61,32 @@ export class WasmStream {
 		return this.mgr.endpoint.streamWrite(this.handle, toUint8Array(data));
 	}
 	/**
-	 * Write ALL bytes, waiting out closed flow-control windows. Unlike
-	 * {@link write} (which may take less than the full chunk), this never
-	 * silently drops a tail. Rejects if the stream is closed or reset mid-write.
+	 * Write ALL bytes, waiting out closed flow-control windows; unlike
+	 * {@link write} this never silently drops a tail. A failed write ends the
+	 * stream as on native: the send half is reset (the peer's code after its
+	 * STOP_SENDING, else 0) and later writes fail with the same error. A
+	 * refused chunk, or a write after the session ended, sends nothing.
 	 */
 	async writeAll(source: Uint8Array): Promise<void> {
-		return writeAllToWasmStream(
-			this.mgr,
-			this.conn,
-			source,
-			(chunk) => this.write(chunk),
-			() => this.signals.stopCode,
-			() => this._isSessionEnded(),
-			this.session,
-		);
+		if (this.sendError && !this._isSessionEnded()) throw this.sendError;
+		try {
+			await writeAllToWasmStream(
+				this.mgr,
+				this.conn,
+				source,
+				(chunk) => this.write(chunk),
+				() => this.signals.stopCode,
+				() => this._isSessionEnded(),
+				this.session,
+			);
+		} catch (error) {
+			const live = !this.sendDone && !this._isSessionEnded();
+			if (live && !(error instanceof TypeError)) {
+				this.sendError = error;
+				this.reset(sendResetCode(error));
+			}
+			throw error;
+		}
 	}
 
 	pause(): void {

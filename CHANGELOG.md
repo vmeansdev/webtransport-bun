@@ -1179,6 +1179,20 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm stream write that fails with `E_BACKPRESSURE_TIMEOUT` now ends the
+  stream by reset, as native does and the docs said: the send half is reset
+  with code 0, the peer's read fails with `E_STREAM_RESET` and
+  `streamErrorCode` 0 after the bytes it had taken in, the stream gives back
+  its slot, and later writes fail with the same error. The write only
+  rejected: the peer's read hung after the delivered bytes and both sides
+  held the stream until the session ended, so repeated timeouts could use up
+  the stream caps. Holds for W3C writers and the raw `WasmStream.writeAll`,
+  client and server, bidi and uni, against either engine
+  (`test/cross-engine/stream-write-failure.test.ts`,
+  `test/wasm/endpoint/wasm-stream-write-failure.test.ts`). A refused chunk, a
+  write after `finish()` and a write after the session ended still send
+  nothing.
+
 - A wasm stream whose sending half the peer stopped (`STOP_SENDING`) now
   answers with `RESET_STREAM` carrying the peer's code, as native does, so
   the peer frees the stream. The wasm engine retired the half without
