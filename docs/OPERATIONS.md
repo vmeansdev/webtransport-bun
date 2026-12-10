@@ -433,6 +433,13 @@ startup on them.
   `native warning (redacted)`, a redacted client event keeps its static text and
   code, because neither names anything about the peer. Without `log` the client
   runs no log task at all.
+- **A failing `onSession`:** when the callback throws or rejects, the server
+  closes that session with code `0` / reason `E_INTERNAL` and writes one
+  `error` event to its `log`, `E_INVALID_ARGUMENT: onSession callback
+  threw|rejected: <message>` with `sessionId`, `peerIp` and `peerPort`, on both
+  engines and with or without `debug` (the message is your own code's, so it
+  is not redacted, and it never reaches the peer). Without a `log` the same
+  text goes to `console.error`. See docs/SPEC.md, "onSession failure".
 
 ## Tuning guide
 

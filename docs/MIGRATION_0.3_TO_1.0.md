@@ -45,6 +45,11 @@ specific setups.
 - [ ] **Match the new server shutdown close.** Sessions ended by
   `server.close()` report code `3993`, reason `E_SERVER_CLOSING` (was `0` /
   `"server closing"`).
+- [ ] **Catch what must not end a session inside `onSession`.** A callback
+  that throws or rejects now closes its session (code `0`, reason
+  `E_INTERNAL`); 0.3.0 left it open. Its `log` event starts
+  `E_INVALID_ARGUMENT: onSession callback` (was `E_INTERNAL: onSession
+  callback`), and without a `log` it is printed with `console.error`.
 - [ ] **Handle `closed` rejecting on the facade.** `new WebTransport(url).closed`
   rejects when the connection fails to establish; add a `catch`.
 - [ ] **Re-check `updateTls()` calls.** It is a patch now: omitted fields keep

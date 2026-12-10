@@ -120,6 +120,14 @@ changed, why, and how to migrate.
   code `3993` and reason `E_SERVER_CLOSING`, on the wire and in the local
   `closed`. 0.3.0 sent code `0` with `"server closing"` and reported
   `"server closed"` locally. Match on the new pair.
+- **A throwing or rejecting `onSession` ends its session.** The server now
+  closes that session with code `0` and reason `E_INTERNAL` and keeps serving
+  the others; 0.3.0 left it open. The exception message stays on the server:
+  the `log` event reads `E_INVALID_ARGUMENT: onSession callback
+  threw|rejected: <message>` (0.3.0: `E_INTERNAL: ...`), and a server without
+  a `log` prints it with `console.error` (0.3.0 dropped it). Catch inside
+  `onSession` anything that should not end the session, and match the new log
+  prefix. See `docs/SPEC.md`, "onSession failure".
 - **`close()` validates its argument.** `code` must be an integer in
   `0..2^32-1` and `reason` at most 1024 UTF-8 bytes, or `close()` throws
   `E_INVALID_ARGUMENT` and the session stays open; 0.3.0 wrapped the code
@@ -222,6 +230,14 @@ listed above. Entries say which candidate they compare with: the first group
 is relative to `v1.0.0-rc.5`, the second to the first release candidate
 (rc.1, which has no tag in this repository).
 
+- **A failing `onSession` closes with a fixed reason on both engines.** Up to
+  1.0.0-rc.5 a native server closed the session with code `0` and the reason
+  `onSession callback threw: <message>` (or `rejected`), sending the
+  application's exception text to the peer, and a wasm server left the session
+  open and printed the error on the console without reaching `log`. Both now
+  close with code `0` / reason `E_INTERNAL`, put the message only in the
+  server's `log` (`console.error` without one), and keep serving. Peers that
+  matched the old reason must match `E_INTERNAL`.
 - **`WebTransportSendGroup` has no public constructor.** W3C gives it none;
   `new WebTransportSendGroup(transport, id)` (and `new
   WasmWebTransportSendGroup()` on `/wasm`) now throws `TypeError: Illegal

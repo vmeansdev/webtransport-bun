@@ -944,6 +944,7 @@ event, and `streamsIdle` is still reported.
 - `close(info)` on a server session, a client session and the `WebTransport` facade, on both engines (`WasmSession`, `WasmServerSession` and `WasmWebTransport` included), validates its argument before changing any state: `code` (facade: `closeCode`) must be an integer in `0..4294967295` and `reason` a string of at most 1024 UTF-8 bytes. Anything else throws `E_INVALID_ARGUMENT` synchronously and leaves the session open. The session APIs (everything but the `WebTransport`/`WasmWebTransport` facades, `WebTransportLike` included) also refuse any key other than `code` and `reason` (`E_INVALID_ARGUMENT: unknown close info key "<key>"`), so the facade spelling `{ closeCode }` cannot pass as a close with no code; the facades ignore unknown keys as a W3C dictionary does, so `{ code }` there is code `0`. A missing, `undefined` or empty `info` means code `0` and an empty reason; a repeated valid `close()` stays a no-op. `closed` always resolves with a number `code` and a string `reason`, `""` when no reason was given or the peer sent none, on both engines. The session is marked closed only once the native close has been issued, so a native failure cannot leave it closed in JS but alive on the wire.
 - Idle timeout: `limits.idleTimeoutMs` is QUIC's idle timeout, which ends a connection that receives no packet for that long; the connection's timeout is the smaller of the two ends' values. A client sends keep-alive pings (native: every `limits.keepAliveIntervalMs`, default `idleTimeoutMs / 3`; wasm: every `min(3 s, idleTimeoutMs / 3)`), so its own timeout never ends a healthy session; a server sends none (native: unless `limits.keepAliveIntervalMs` is set; wasm takes no keep-alive option), so a server's shorter `idleTimeoutMs` ends a healthy session that has gone quiet whenever the client pings less often than that (a native client with the default 60 s timeout pings every 20 s). Both engines behave alike as server and as client, over UDP or a relay. The session then closes with `E_SESSION_IDLE_TIMEOUT` / close info: on both engines `closed` resolves with code `3990` and the bare reason `E_SESSION_IDLE_TIMEOUT` (the facade: `closeCode: 3990`), on the server and the client side. Until 1.0.0 a wasm server pinged every session itself, so its `idleTimeoutMs` only ended a session whose path had failed.
 - Server shutdown: sessions the server ends during `server.close()` close with code `3993` / reason `E_SERVER_CLOSING`. See "Server shutdown close semantics" below.
+- A failing `onSession`: when the callback throws or returns a rejected promise, the server closes that session with code `0` / reason `E_INTERNAL` and keeps serving. See "onSession failure" below.
 - Limits and rate limits must be enforced before allocating unbounded buffers.
 
 Examples (expected to work):
@@ -1003,6 +1004,50 @@ The wasm backend does not send this pair — its endpoint close is code `0` /
 reason: "endpoint closed" }`. See
 `docs/PARITY_MATRIX.md`, "Session shutdown on the wire", for the recorded
 divergence and why it stands.
+
+## onSession failure
+
+When the application's `onSession` callback throws, or returns a promise that
+rejects, the server ends that one session; every other session and the server
+itself carry on. The same holds on both engines, through the root
+`createServer`, the wasm `createServer` / `createIwaServer` and `/portable`.
+
+| Field | Value |
+|---|---|
+| Close code | `0` |
+| Close reason | `"E_INTERNAL"` |
+
+The pair is the same for a throw and a rejection, and it is all the peer
+learns: the exception's message never goes on the wire, because an
+application's error text is server-side detail. The peer's `closed` resolves
+with `{ closeCode: 0, reason: "E_INTERNAL" }` on the facade (`{ code: 0,
+reason: "E_INTERNAL" }` on a session API), and so does the failing session's
+own `closed` on the server. Code `0` because no well-known code fits: `3993`
+says the server is shutting down, which it is not.
+
+The error goes to the server's `log` callback, once, as
+`{ level: "error", msg: "E_INVALID_ARGUMENT: onSession callback threw: <message>" }`
+(`rejected` for a rejection) with `sessionId`, `peerIp` and `peerPort`, on
+both engines; a wasm server's event also carries
+`type: "session_callback_failed"`, and `/portable` delivers it with that
+`type` on wasm and `"log"` on native. A server without a `log` prints the same
+`msg`, prefixed `[webtransport] `, with `console.error` instead, so the
+failure is never dropped. On wasm a manager `onCallbackError` hook, when one is
+installed, also receives the error, and then the console is skipped.
+
+A native client can see such a session's `ready` reject with
+`E_SESSION_CLOSED` instead of settling `closed` with the pair, when the close
+reaches it before the connect has handed the session to JavaScript (the
+addon drops a closed session's handle, so the close pair is lost too). This is
+the native client's connect race, the same for any server that closes a
+session at once; a wasm server sends the close one task after `onSession`
+returns, so the peer sees the session established first, as it does from a
+native server.
+
+In 0.3.0 a throwing or rejecting `onSession` left the session open and logged
+`E_INTERNAL: onSession callback threw: <message>`. The 1.0.0 release
+candidates closed a native session with the exception's message as the
+reason, and left a wasm session open with the error printed on the console.
 
 ## Outgoing datagram batching
 

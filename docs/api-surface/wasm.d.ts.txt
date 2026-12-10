@@ -481,7 +481,6 @@ export declare function decodeSniEntry(entry: WasmSniEntry): {
     certPem: string;
     keyPem: string;
 };
-export declare function reportSessionCallbackError(manager: WasmTransportManager | null, err: unknown): void;
 export declare function loadWasmWebModule(): Promise<WasmModule>;
 
 // wasm/endpoint/endpoint-helpers.d.ts

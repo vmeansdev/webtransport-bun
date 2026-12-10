@@ -233,19 +233,24 @@ export async function createServer(
 			validityDays: tls.validityDays ?? 14,
 			...(hasPem ? { certPem, keyPem } : {}),
 			onSession: (session: WasmSession) => {
-				// A synchronous throw is contained by the pump and surfaced on
-				// the manager's callback channel. An async rejection is not, so
-				// route it to the same place instead of letting it escape as an
-				// unhandled rejection.
+				// Either failure ends this one session, as on native; the
+				// rejection is handled here so it never escapes unhandled.
+				const logging = log != null;
 				try {
 					const result = onSession(toWasmServerSession(session));
 					if (result) {
 						void Promise.resolve(result).catch((err) => {
-							reportSessionCallbackError(manager, err);
+							reportSessionCallbackError(
+								manager,
+								session,
+								"rejected",
+								err,
+								logging,
+							);
 						});
 					}
 				} catch (err) {
-					reportSessionCallbackError(manager, err);
+					reportSessionCallbackError(manager, session, "threw", err, logging);
 				}
 			},
 			log,
