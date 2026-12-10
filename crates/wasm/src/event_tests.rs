@@ -16,6 +16,7 @@ fn roundtrip(ev: WtEvent, host_token: Option<u32>) {
             WtEvent::StreamStopped { .. } => tag::STREAM_STOPPED,
             WtEvent::SessionClosed { .. } => tag::SESSION_CLOSED,
             WtEvent::SessionDraining { .. } => tag::SESSION_DRAINING,
+            WtEvent::StreamFinished { .. } => tag::STREAM_FINISHED,
         }
     );
     // Decode enough fields to prove layout (manual spot-check via re-encode equality).
@@ -88,6 +89,7 @@ fn golden_wire_roundtrip_every_variant() {
         },
         None,
     );
+    roundtrip(WtEvent::StreamFinished { conn: 8, stream: 3 }, None);
     roundtrip(
         WtEvent::SessionClosed {
             conn: 9,
@@ -285,6 +287,13 @@ fn payload_event_frames_are_pre_sized_without_reallocation() {
                 conn: 8,
                 stream: 3,
                 code: 2,
+            },
+            None,
+        ),
+        (
+            WtEvent::StreamFinished {
+                conn: 8,
+                stream: 0x4000,
             },
             None,
         ),
