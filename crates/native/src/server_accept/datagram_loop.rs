@@ -9,15 +9,24 @@ use crate::{
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
+#[allow(clippy::too_many_arguments)]
 async fn emit_session_closed(
     id: &str,
+    conn: &wtransport::Connection,
     m_dgram: &server_metrics::ServerMetrics,
+    sm_dgram: &session_registry::SessionMetrics,
     counters: &mut SessionCounters,
     closed_tx: &Option<tokio::sync::mpsc::Sender<SessionEvent>>,
     code: Option<u32>,
     reason: Option<String>,
     label: &str,
 ) {
+    // Ingest has stopped, so whatever quinn received and it never pulled is
+    // lost: settle it before the close is reported.
+    m_dgram.record_transport_buffer_drops(
+        conn.quic_connection().stats().frame_rx.datagram,
+        sm_dgram.datagrams_in.load(Ordering::Relaxed),
+    );
     m_dgram.record_session_close(code);
     counters.release();
     if let Some(ref tx) = closed_tx {
@@ -140,7 +149,7 @@ pub(super) fn spawn_datagram_receive_loop(
                             _ = owner_notified => {}
                             close_err = conn_dgram.closed() => {
                                 let (code, reason) = resolve_close_info(&conn_dgram, &close_err).await;
-                                emit_session_closed(&id, &m_dgram, &mut counters, &closed_tx, code, reason, "session closed").await;
+                                emit_session_closed(&id, &conn_dgram, &m_dgram, &sm_dgram, &mut counters, &closed_tx, code, reason, "session closed").await;
                                 return;
                             }
                         }
@@ -159,7 +168,7 @@ pub(super) fn spawn_datagram_receive_loop(
                                     code = code2;
                                     reason = reason2;
                                 }
-                                emit_session_closed(&id, &m_dgram, &mut counters, &closed_tx, code, reason, "session closed").await;
+                                emit_session_closed(&id, &conn_dgram, &m_dgram, &sm_dgram, &mut counters, &closed_tx, code, reason, "session closed").await;
                                 return;
                             }
                         };
@@ -212,14 +221,16 @@ pub(super) fn spawn_datagram_receive_loop(
                     }
                     close_err = conn_dgram.closed() => {
                         let (code, reason) = resolve_close_info(&conn_dgram, &close_err).await;
-                        emit_session_closed(&id, &m_dgram, &mut counters, &closed_tx, code, reason, "session closed").await;
+                        emit_session_closed(&id, &conn_dgram, &m_dgram, &sm_dgram, &mut counters, &closed_tx, code, reason, "session closed").await;
                         return;
                     }
                 }
             }
             emit_session_closed(
                 &id,
+                &conn_dgram,
                 &m_dgram,
+                &sm_dgram,
                 &mut counters,
                 &closed_tx,
                 None,
