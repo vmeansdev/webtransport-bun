@@ -1186,6 +1186,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm write on a stream whose peer stopped it with `WT_SESSION_GONE`
+  (a native peer does that for the streams it never accepted as its session
+  ends) now fails with `E_SESSION_CLOSED`. The engine retired the half at
+  once, so a write still waiting when the stop arrived, ahead of the close,
+  found an unknown stream and failed with `E_STREAM_RESET` (2 to 4 of 5 runs
+  against a native client in
+  `test/cross-engine/session-end-sends-no-stop.test.ts`). The half keeps its
+  slot until the session ends. Pinned by
+  `endpoint_tests/session_end_streams.rs`.
+
 - A native server W3C stream whose read, write or `close()` fails with
   `E_SESSION_CLOSED` (the connection lost, or the peer's `WT_SESSION_GONE`)
   now ends with its session: its teardown waits for the session's close as

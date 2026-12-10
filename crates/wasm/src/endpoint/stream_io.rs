@@ -131,6 +131,14 @@ impl WtEndpoint {
             self.set_last_error("E_INVALID_ARGUMENT: stream has no send half");
             return -1;
         }
+        if self
+            .half_done
+            .get(&stream)
+            .is_some_and(|bits| bits & SEND_SESSION_GONE != 0)
+        {
+            self.set_last_error("E_SESSION_CLOSED: the stream's session has ended");
+            return -1;
+        }
         // Queued protocol bytes (stream-type header) must reach the wire
         // before any payload byte; until they do the stream is blocked.
         self.flush_pending(h, sid);

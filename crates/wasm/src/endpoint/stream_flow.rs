@@ -194,7 +194,8 @@ impl WtEndpoint {
 
     /// Peer STOP_SENDING on our send half: surface the code (none for
     /// `WT_SESSION_GONE`, see `classify_peer_stream_code`), answer with
-    /// RESET_STREAM echoing it, and retire the send half. The recv half keeps
+    /// RESET_STREAM echoing it, and retire the send half (one stopped with
+    /// `WT_SESSION_GONE` waits for the session's end instead). The recv half keeps
     /// flowing. quinn leaves a stopped send half open until the application
     /// resets it, which would keep the stream and the peer's stream credit
     /// alive until the connection closes; native's quinn `SendStream` resets
@@ -211,10 +212,19 @@ impl WtEndpoint {
                 return;
             };
             self.reset_stopped(h, id, error_code);
-            if let Some(code) = code {
-                self.push_event(WtEvent::StreamStopped { conn, stream, code });
+            match code {
+                Some(code) => {
+                    self.push_event(WtEvent::StreamStopped { conn, stream, code });
+                    self.mark_stream_half_done(stream, HALF_SEND);
+                }
+                // The peer's session ended under the stream, ahead of its
+                // close reaching us: keep the half until our session ends
+                // with it, so a write meanwhile reports the session's end.
+                None if self.stream_index.contains_key(&stream) => {
+                    *self.half_done.entry(stream).or_insert(0) |= SEND_SESSION_GONE;
+                }
+                None => {}
             }
-            self.mark_stream_half_done(stream, HALF_SEND);
             return;
         }
         // No WT stream handle: a bidi request/CONNECT stream whose peer no
