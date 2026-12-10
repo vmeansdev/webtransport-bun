@@ -42,8 +42,9 @@ export class ServerSessionStreams {
 		private readonly isClosed: () => boolean,
 		/** Learns of every stream handed to the application, and of its end. */
 		private readonly idle: SessionIdleStreams,
-		/** The session's closed promise: the streams' wire teardown waits for it. */
-		private readonly wireAfter?: Promise<unknown>,
+		/** The session's closed promise: the streams' wire teardown and their
+		 * native handles' disposal wait for it. */
+		private readonly wireAfter: Promise<unknown>,
 	) {
 		this.nodeStreams = new SessionStreams(idle);
 	}
@@ -72,10 +73,17 @@ export class ServerSessionStreams {
 		}
 	}
 
-	/** Hand an opened Node stream to the session; see {@link adoptOpenedStream}. */
-	adoptNode<T extends Parameters<SessionStreams["track"]>[0]>(stream: T): T {
+	/**
+	 * Hand an opened Node stream to the session; see {@link adoptOpenedStream}.
+	 * Its native handle is disposed once the session has ended, so a stream
+	 * the application still holds gives back its slot then, not at GC.
+	 */
+	adoptNode<T extends Parameters<SessionStreams["track"]>[0]>(
+		stream: T,
+		nativeStream: NativeBidiStreamHandle | NativeSendStreamHandle,
+	): T {
 		return adoptOpenedStream(
-			() => this.nodeStreams.track(stream),
+			() => this.nodeStreams.track(stream, nativeStream),
 			this.isClosed,
 		);
 	}
@@ -111,7 +119,7 @@ export class ServerSessionStreams {
 		for (const stream of this.#webStreams)
 			stream.endWithSession(this.wireAfter);
 		this.#webStreams.clear();
-		this.nodeStreams.end();
+		this.nodeStreams.end(this.wireAfter);
 	}
 
 	#trackWeb<T>(

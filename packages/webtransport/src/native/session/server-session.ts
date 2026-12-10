@@ -236,6 +236,7 @@ export class NativeServerSession implements ServerSession {
 				handleId: nativeStream?.id ?? 0,
 				nativeHandle: nativeStream,
 			}),
+			nativeStream,
 		);
 	}
 
@@ -261,6 +262,7 @@ export class NativeServerSession implements ServerSession {
 				handleId: nativeStream?.id ?? 0,
 				nativeHandle: nativeStream,
 			}),
+			nativeStream,
 		);
 	}
 

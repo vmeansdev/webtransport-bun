@@ -1168,6 +1168,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A stream a native server opened with `session.createBidirectionalStream()`
+  or `createUnidirectionalStream()` now gives back its slot (session and
+  server `streamsActive`, `maxStreamsGlobal`, its byte reservations) when its
+  session ends, while the application still holds it, as the docs said. A held
+  bidi stream kept the slot until garbage collection, whatever the ending, and
+  a held uni stream did too unless the client closed the session: with
+  `maxStreamsGlobal: 4` and one ended session holding three, a fresh session
+  could open one stream. The session never disposed the native handles of the
+  root Node streams it created, as it does on the client and for W3C streams.
+  A held stream still fails a read or write with `E_SESSION_CLOSED`.
+
 - A native stream write whose session ends while the write is waiting on
   flow control now fails with `E_SESSION_CLOSED` (`source: "session"`, no
   `streamErrorCode`), as on wasm. It failed with `E_STREAM_RESET`, including

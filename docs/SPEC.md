@@ -776,7 +776,8 @@ ends both. On native, once the receiving half has ended by any means (read to
 the peer's end, reset by the peer, stopped, or handed to a read sink), an
 untouched sending half also ends on the peer's stop-sending without waiting
 for a write, as on wasm. On the native engine a stream dropped without any of
-these keeps its slot until the garbage collector finalises it, and is counted
+these keeps its slot until the garbage collector finalises it or its session
+closes, and one the collector took first is counted
 in `streamsAbandoned` on its session and, for a server session, on the server
 (docs/OPERATIONS.md, "Abandoned streams").
 

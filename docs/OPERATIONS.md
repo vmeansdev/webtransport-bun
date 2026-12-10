@@ -493,8 +493,13 @@ small watcher (no write queue) waits for it, and ends with the stream, its
 first write, a reset or the session.
 
 A stream the application drops without doing any of this keeps its slot until
-the JavaScript garbage collector finalises the stream object, which has no
-deadline. Enough of them make new streams on that session fail with
+the JavaScript garbage collector finalises the stream object or its session
+closes, whichever comes first; the collector has no deadline. A stream the
+application still holds gives its slot back when its session closes, whatever
+the ending (until 1.0.0 a native server's root `createBidirectionalStream()`
+stream, and its `createUnidirectionalStream()` stream when the session ended
+other than by the client's close, kept the slot, against
+`maxStreamsGlobal` too, until the object was collected). Enough of them make new streams on that session fail with
 `E_LIMIT_EXCEEDED`. Each slot released this way is counted in
 `streamsAbandoned` on the session's `metricsSnapshot()`, for server and client
 sessions alike. A server also sums its sessions in its own `streamsAbandoned`
