@@ -417,3 +417,52 @@ fn a_full_client_session_keeps_pulling_and_drops_what_does_not_fit() {
         26
     );
 }
+
+// Past the budget and quinn's receive buffer quinn drops the oldest. Once the
+// session has ended every datagram the server received was delivered or
+// counted, while its connection still lingers, and the teardown counts none
+// of them again.
+#[test]
+fn datagrams_quinn_received_and_the_server_never_read_are_counted_when_the_session_ends() {
+    let (mut server, mut client, cid) = establish_pair_with(1, small_budget(64 * 1024, 1 << 20));
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let h = server.id_to_handle[&sconn];
+    const SENT: u64 = 1000;
+    for i in 0..SENT {
+        assert!(client.send_datagram(cid, 0, &[i as u8; 500]));
+    }
+    relay_until(&mut server, &mut client, |_| false);
+    // quinn counts exactly the datagrams sent: no HTTP/3-level DATAGRAM frames.
+    assert_eq!(server.conns[&h].stats().frame_rx.datagram, SENT);
+    // The application reads only what was queued before the session ends.
+    let mut delivered = 0u64;
+    while let Some(ev) = server.poll_event() {
+        delivered += u64::from(matches!(ev, WtEvent::Datagram { .. }));
+    }
+    assert_eq!(server.governor.snapshot(0, None).datagrams_dropped_count, 0);
+
+    assert!(client.close_wt_session(cid, 0, 0, b""));
+    for _ in 0..200 {
+        let _ = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            delivered += u64::from(matches!(ev, WtEvent::Datagram { .. }));
+        }
+    }
+    assert_eq!(server.conns.len(), 1, "the connection lingers");
+    let lost = server
+        .governor
+        .snapshot(0, None)
+        .datagrams_dropped_transport_buffer_count;
+    assert!(lost > 0, "the transport buffer must overflow");
+    assert_eq!(delivered + lost, SENT);
+    assert_eq!(
+        server.governor.snapshot(0, None).datagrams_dropped_count,
+        lost
+    );
+
+    server.close_conn(sconn, 0, b"", Instant::now());
+    let after = server.governor.snapshot(0, None);
+    assert_eq!(after.datagrams_dropped_transport_buffer_count, lost);
+    assert_eq!(after.datagrams_dropped_count, lost);
+}

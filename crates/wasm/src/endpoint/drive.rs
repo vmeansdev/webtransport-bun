@@ -89,8 +89,12 @@ impl WtEndpoint {
             return;
         }
         if session_less_after_handshake(s.established, s.active_wt_count()) {
+            let last_session_just_ended = s.connect_deadline.is_none();
             s.connect_deadline.get_or_insert(now + grace);
             self.session_reservations.remove(&h);
+            if last_session_just_ended {
+                self.settle_datagram_loss(h);
+            }
         } else {
             s.connect_deadline = None;
         }
@@ -142,6 +146,7 @@ impl WtEndpoint {
 
     pub(super) fn cleanup_connection(&mut self, h: ConnectionHandle, now: Instant) {
         self.locally_closed.remove(&h);
+        self.settle_datagram_loss(h);
         if let Some(conn) = self.conns.remove(&h) {
             // quinn's Endpoint only forgets a connection (CID index, slab slot)
             // once it is told the connection drained.

@@ -132,6 +132,10 @@ pub(super) struct Session {
     /// ingress rate or the queued-byte budget), keyed by session id, for
     /// `getStats().datagrams.droppedIncoming`.
     pub(super) datagrams_dropped: HashMap<u64, u64>,
+    /// Datagrams read from quinn on this connection for a live session, and
+    /// those counted lost in quinn so far; see `settle_datagram_loss`.
+    pub(super) datagrams_pulled: u64,
+    pub(super) datagrams_lost_in_transport: u64,
 }
 
 impl Session {
