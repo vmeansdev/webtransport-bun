@@ -1186,6 +1186,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native write waiting on the session's byte budget when the connection
+  closed under its stream now fails with `E_SESSION_CLOSED`. A stream whose
+  write bridge sat idle saw the connection close without recording it, so
+  the waiting write later either resolved, its bytes taken after the
+  session's end, or, once the session let go of the handle, failed with a
+  bare `E_STREAM_RESET` (5 of 5 runs of each native-writer case with a
+  stream the peer never accepted in
+  `test/cross-engine/session-end-sends-no-stop.test.ts` before this series).
+  Pinned by `an_idle_send_half_reports_the_connection_closing_as_the_session_ending`.
+
 - A wasm server whose session's `maxQueuedBytesPerSession` cannot take one
   more `maxDatagramSize` datagram stops pulling datagrams from QUIC, as a
   native server does and docs/SPEC.md said of both engines; they wait in

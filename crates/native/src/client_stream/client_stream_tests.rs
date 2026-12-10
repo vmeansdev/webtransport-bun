@@ -1727,6 +1727,46 @@ async fn letting_go_after_the_connection_closed_sends_no_reset() {
     }
 }
 
+/// A send half whose bridge sat idle when the connection closed reports the
+/// session's end: a write after it fails with E_SESSION_CLOSED instead of
+/// resolving, and so does one after the handle was disposed (it used to find
+/// the queue closed with no cause and report E_STREAM_RESET).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_send_half_reports_the_connection_closing_as_the_session_ending() {
+    let b = send_budget(5000, 1 << 20);
+    let lb = loopback_pair().await;
+    let uni = open_uni_handle(&lb, &b).await;
+    uni.write_bytes(vec![1]).await.expect("write");
+    let (_slot, bidi, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+    bidi.write_bytes(vec![2]).await.expect("write");
+    lb.client.close(0u32.into(), b"bye");
+    lb.server.close(0u32.into(), b"bye");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        lb.client.closed().await;
+        lb.server.closed().await;
+    })
+    .await
+    .expect("closed in time");
+    // The bridges see the close on their own runtime.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let reason = |r: napi::Result<()>| r.map_err(|e| e.reason.clone());
+    let closed = Err("E_SESSION_CLOSED".to_string());
+    assert_eq!(reason(uni.write_bytes(vec![3]).await), closed, "uni");
+    assert_eq!(reason(bidi.write_bytes(vec![3]).await), closed, "bidi");
+    uni.dispose().expect("dispose");
+    bidi.dispose().expect("dispose");
+    assert_eq!(
+        reason(uni.write_bytes(vec![4]).await),
+        closed,
+        "disposed uni"
+    );
+    assert_eq!(
+        reason(bidi.write_bytes(vec![4]).await),
+        closed,
+        "disposed bidi"
+    );
+}
+
 /// The control for the test above: on a live connection the same let-go
 /// does put a RESET_STREAM on the wire.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

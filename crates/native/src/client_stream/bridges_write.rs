@@ -73,8 +73,15 @@ pub(super) async fn run_write_bridge(
                     state.record_fault(StreamFault::peer_stopped(raw.into_inner()));
                     return Err(code);
                 }
-                // Lost connection (or nothing to stop): only commands can end
-                // the bridge now.
+                // The connection closed under an idle half: its session ended.
+                // Recorded now, or a write parked on the session's budget
+                // would later find the queue closed with no cause, or have
+                // its bytes taken after the end.
+                Idle::Stopped(Err(wtransport::quinn::StoppedError::ConnectionLost(_))) => {
+                    state.record_fault(StreamFault::Code(crate::stream_fault::E_SESSION_CLOSED));
+                    return Ok(());
+                }
+                // Nothing to stop: only commands can end the bridge now.
                 Idle::Stopped(_) => {
                     watch_stop = false;
                     continue;
