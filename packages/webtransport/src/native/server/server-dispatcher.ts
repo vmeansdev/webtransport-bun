@@ -140,7 +140,18 @@ export function createServerSessionDispatcher(
 			} else if (evt.name === "session_closed" && evt.id != null) {
 				const resolve = state.closedResolvers.get(evt.id);
 				state.closedResolvers.delete(evt.id);
-				if (resolve) resolve({ code: evt.code, reason: evt.reason });
+				if (!resolve) continue;
+				// The shutdown sweep closes each connection locally, and a
+				// locally closed connection reports no code or reason. Report
+				// the pair the sweep put on the wire instead of 0 / "".
+				if (state.closing && evt.code == null && evt.reason == null) {
+					resolve({
+						code: SERVER_CLOSING_CLOSE_CODE,
+						reason: SERVER_CLOSING_CLOSE_REASON,
+					});
+				} else {
+					resolve({ code: evt.code, reason: evt.reason });
+				}
 			}
 		}
 	};

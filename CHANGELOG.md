@@ -1168,6 +1168,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A server-side session ended by `server.close()` now reports the shutdown
+  pair in its own `closed`, as the docs said: `{ code: 3993, reason:
+  "E_SERVER_CLOSING" }` on native and `{ code: 0, reason: "endpoint closed" }`
+  on wasm. Both engines resolved it with `{ code: 0, reason: "" }`: the
+  shutdown closes each connection locally, and the close event for a locally
+  closed connection settled `closed` before the shutdown pair was applied. A
+  session the application or the peer closed first keeps its own pair, and
+  what the client reads is unchanged. Closing a wasm client's own manager
+  likewise reports `{ code: 0, reason: "endpoint closed" }` for the sessions
+  it still held, where it reported `""`.
+
 - A wasm server now caps the sessions one client IP holds open at
   `rateLimits.handshakesBurst`, as the native server always did and as the
   docs said both engines do. It applied the option only to the handshake

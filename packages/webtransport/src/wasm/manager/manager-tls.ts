@@ -227,10 +227,12 @@ export function closeManagerResources(params: {
 			}
 		}
 	};
-	guard(() => params.endpoint.beginClose());
+	// Mark the sessions first: beginClose() closes every connection locally,
+	// and the close events it dispatches would settle them with 0 / "".
 	for (const session of params.sessions.values()) {
 		guard(() => session._markClosed({ code: 0, reason: "endpoint closed" }));
 	}
+	guard(() => params.endpoint.beginClose());
 	guard(() => params.rejectDatagramWaiters());
 	for (const stream of params.streams.values()) {
 		guard(() => stream._dropRetained());

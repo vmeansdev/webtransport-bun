@@ -253,9 +253,9 @@ describe("wasm manager TLS helpers", () => {
 			},
 		});
 		expect(steps).toEqual([
+			"session",
 			"beginClose",
 			"reported",
-			"session",
 			"datagrams",
 			"stream",
 			"reservation",

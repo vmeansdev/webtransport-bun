@@ -44,8 +44,9 @@ export type NativeServerSessionEvent =
 	| {
 			name: "session_closed";
 			id: string;
-			code: number;
-			reason: string;
+			// Absent when the connection was closed locally.
+			code?: number;
+			reason?: string;
 	  };
 /** @internal */
 export type NativeClientSessionEvent = {
