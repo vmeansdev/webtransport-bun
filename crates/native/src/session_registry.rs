@@ -19,6 +19,9 @@ use crate::server_metrics::ServerMetrics;
 pub struct SessionMetrics {
     pub datagrams_in: AtomicU64,
     pub datagrams_out: AtomicU64,
+    /// How much of quinn's receive-buffer eviction count for this session's
+    /// connection is already in `ServerMetrics::datagrams_dropped_transport_buffer`.
+    pub datagrams_evicted_counted: AtomicU64,
     pub streams_bidi_active: AtomicU64,
     pub streams_uni_active: AtomicU64,
     pub queued_bytes: AtomicU64,

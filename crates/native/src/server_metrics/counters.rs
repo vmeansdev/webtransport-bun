@@ -189,21 +189,19 @@ impl ServerMetrics {
         }
     }
 
-    /// Settle one ended session's transport-buffer loss: the DATAGRAM frames
-    /// its QUIC connection received that ingest never pulled. They were
-    /// dropped by quinn's receive buffer (oldest first, while ingest was
-    /// parked on a full session budget) or were still in it when the session
-    /// ended. Counted once, at the end, because quinn exposes no count of what
-    /// it still buffers: while the session lives a datagram it holds may yet
-    /// be delivered.
-    pub fn record_transport_buffer_drops(&self, frames_received: u64, pulled: u64) {
-        let lost = transport_buffer_drops(frames_received, pulled);
-        if lost == 0 {
+    /// Add a session's receive-buffer evictions that are not counted yet.
+    /// `evicted` is quinn's running `datagrams_dropped` for the session's
+    /// connection and `counted` how much of it this server already added.
+    /// A snapshot and the session's end may fold the same session at once:
+    /// the high-water mark gives each eviction to exactly one of them.
+    pub fn fold_transport_buffer_drops(&self, counted: &AtomicU64, evicted: u64) {
+        let added = evicted.saturating_sub(counted.fetch_max(evicted, Ordering::Relaxed));
+        if added == 0 {
             return;
         }
-        self.datagrams_dropped.fetch_add(lost, Ordering::Relaxed);
+        self.datagrams_dropped.fetch_add(added, Ordering::Relaxed);
         self.datagrams_dropped_transport_buffer
-            .fetch_add(lost, Ordering::Relaxed);
+            .fetch_add(added, Ordering::Relaxed);
     }
 
     pub fn record_reflect_send_error(&self, reason: ReflectSendErrorReason) {
@@ -238,11 +236,4 @@ impl ServerMetrics {
         session_notify.notify_waiters();
         self.datagram_capacity_notify.notify_waiters();
     }
-}
-
-/// Datagrams a session's connection received and ingest never pulled. Every
-/// pulled datagram was received first, so `pulled` cannot exceed
-/// `frames_received`; saturating keeps a broken premise from going negative.
-pub fn transport_buffer_drops(frames_received: u64, pulled: u64) -> u64 {
-    frames_received.saturating_sub(pulled)
 }

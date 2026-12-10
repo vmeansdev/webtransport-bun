@@ -21,11 +21,11 @@ async fn emit_session_closed(
     reason: Option<String>,
     label: &str,
 ) {
-    // Ingest has stopped, so whatever quinn received and it never pulled is
-    // lost: settle it before the close is reported.
-    m_dgram.record_transport_buffer_drops(
-        conn.quic_connection().stats().frame_rx.datagram,
-        sm_dgram.datagrams_in.load(Ordering::Relaxed),
+    // The last read of this connection's evictions: the server total keeps
+    // them once the session leaves the registry.
+    m_dgram.fold_transport_buffer_drops(
+        &sm_dgram.datagrams_evicted_counted,
+        conn.quic_connection().stats().datagrams_dropped,
     );
     m_dgram.record_session_close(code);
     counters.release();
