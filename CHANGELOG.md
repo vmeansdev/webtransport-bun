@@ -1179,6 +1179,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server whose session's `maxQueuedBytesPerSession` cannot take one
+  more `maxDatagramSize` datagram stops pulling datagrams from QUIC, as a
+  native server does and docs/SPEC.md said of both engines; they wait in
+  quinn's receive buffer and arrive once the application reads. It pulled
+  and dropped them instead: with a 4 KiB budget and 30 unread 1000-byte
+  datagrams it delivered 4 and dropped 26 where native delivered all 30. The
+  wasm receive buffer is now native's 256 KiB per connection (quinn's 1.25 MB
+  default before). A connection carrying several sessions stops pulling only
+  when all of them are full, so one session that does not read never stalls
+  its siblings. Clients keep pulling and dropping on both engines, unchanged.
+
 - A wasm `writer.close()` (and the raw `WasmStream.finish()`, which now
   returns a promise) resolves once the peer has acknowledged every byte and
   the FIN, as native's does and the parity matrix said; until then the

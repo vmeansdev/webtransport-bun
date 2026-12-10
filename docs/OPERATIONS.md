@@ -14,8 +14,11 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 - Keep maxSessions conservative initially (e.g., 200–500) until tested.
 - Keep per-session queued bytes low (<= 2 MiB).
 - Prefer backpressure over drops. Streams always apply backpressure; datagrams are
-  inherently lossy, and a full receive queue drops them (`E_QUEUE_FULL`, counted in
-  `datagramsDropped`) rather than stalling the session.
+  inherently lossy. A server whose session budget is full stops pulling them,
+  and they wait in the transport's 256 KiB per-connection receive buffer,
+  which drops its oldest past that; a datagram that reaches a full receive
+  queue is dropped (`E_QUEUE_FULL`, counted in `datagramsDropped`) rather than
+  stalling the session (docs/SPEC.md, "Receive overflow policy").
 
 ## WASM footguns (multi-session / 0-RTT / QPACK)
 
@@ -27,9 +30,12 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   manager (`manager.close()`), which ends every connection on the endpoint.
 - **Queued-byte budgets are per session.** `maxQueuedBytesPerSession` is
   charged per WebTransport session, as on native, so a session that stops
-  reading fills only its own budget: its further datagrams are dropped (and
-  counted), its streams wait, and its server `sendDatagram` calls wait, while
-  sibling sessions on the same QUIC connection keep receiving and sending.
+  reading fills only its own budget: its streams wait and its server
+  `sendDatagram` calls wait, while sibling sessions on the same QUIC
+  connection keep receiving and sending. Its further datagrams wait in QUIC
+  only while every session on the connection is full; while a sibling has
+  room they are read, and dropped (and counted) if they do not fit
+  (docs/SPEC.md, "Receive overflow policy").
   `maxQueuedBytesGlobal` bounds the sum over every session of the endpoint.
   Until 1.0.0 the budget was per QUIC connection and its sessions shared it.
 - **Stream caps are per session.** `maxStreamsPerSessionBidi` and
@@ -675,7 +681,9 @@ release candidate can be redone.
   are dropped. At 30k sessions the 64 KiB cap dropped datagrams under
   read-task contention. It is a ceiling, not an allocation: the worst case is
   256 KiB per connection that is not being read, on top of the flow-control
-  budget in "Flow-control windows" above.
+  budget in "Flow-control windows" above. The WASM engine uses the same cap
+  since 1.0.0 (quinn's default, 1.25 MB, before), now that a WASM server
+  also stops pulling datagrams while its session budget is full.
 - **The wtransport fork reads datagrams in a dedicated per-connection pump
   task** (was: inline in the connection driver's `select!`). A datagram now
   wakes only that task instead of re-polling the driver's accept and

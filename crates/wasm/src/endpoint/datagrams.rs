@@ -21,10 +21,18 @@ impl WtEndpoint {
                 self.enqueue_capacity_waiter(h);
                 return;
             }
-            // The session a datagram belongs to is only known once it has been
-            // read, so only the global budget can hold datagrams back in quinn;
-            // one that does not fit its session's budget is dropped below.
             if self.governor.available_global_event_bytes() == 0 {
+                self.enqueue_capacity_waiter(h);
+                return;
+            }
+            // A server stops pulling once its session cannot take another
+            // `maxDatagramSize` datagram, as native does: the rest wait in
+            // quinn's receive buffer until the application reads. Which session
+            // a datagram is for is known only after reading it, so a connection
+            // carrying several sessions stops only when all of them are full; a
+            // datagram for a full one read while a sibling has room is dropped
+            // below rather than left to stall the sibling.
+            if self.is_server && self.every_session_datagram_ingest_full(h, id) {
                 self.enqueue_capacity_waiter(h);
                 return;
             }
@@ -87,6 +95,18 @@ impl WtEndpoint {
                 self.count_session_datagram_dropped(h, session_id);
             }
         }
+    }
+
+    fn every_session_datagram_ingest_full(&self, h: ConnectionHandle, conn: u32) -> bool {
+        let Some(session) = self.sessions.get(&h) else {
+            return false;
+        };
+        let mut live = session.live_connect_streams().peekable();
+        live.peek().is_some()
+            && live.all(|sid| {
+                self.governor
+                    .session_datagram_ingest_full(conn, u64::from(sid))
+            })
     }
 
     fn count_session_datagram_dropped(&mut self, h: ConnectionHandle, session_id: u64) {

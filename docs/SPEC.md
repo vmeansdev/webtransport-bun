@@ -1297,12 +1297,24 @@ path.
 
 Receive overflow policy (both engines):
 
-1. When the session byte budget is full, the engine stops pulling datagrams
-   from QUIC.
-2. A datagram that has been pulled but cannot be queued for the application
-   (the incoming channel is full) is dropped and counted under
-   `datagramsDropped` (queue-session reason).
-3. Overflow never closes the connection, and the engine never awaits an
+1. When a server session's byte budget cannot take one more datagram of
+   `maxDatagramSize`, the server stops pulling datagrams from QUIC. They wait
+   in the transport's datagram receive buffer (256 KiB per connection on both
+   engines, which drops its oldest datagram to make room past that) and are
+   delivered once the application reads and frees budget. A budget smaller
+   than `maxDatagramSize` never stops the pull. A WASM connection carrying
+   several sessions (a pooling client) stops pulling only when every one of
+   its sessions is full: while one has room, a datagram read for a full
+   session is dropped if it does not fit, so a session that does not read
+   never stalls its siblings. A native session is its own connection, so the
+   case does not arise there. Until 1.0.0 a WASM server never stopped pulling
+   and dropped every datagram past the budget.
+2. A client never stops pulling: a datagram that does not fit the client
+   session's budget is dropped, on both engines.
+3. A datagram that has been pulled but cannot be queued for the application
+   (the incoming channel is full, or it does not fit the budget) is dropped
+   and counted under `datagramsDropped` (queue-session reason).
+4. Overflow never closes the connection, and the engine never awaits an
    enqueue without also watching for close, so an application that does not
    read datagrams cannot keep its session alive after the peer closes.
 

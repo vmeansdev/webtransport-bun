@@ -237,6 +237,25 @@ impl Governor {
             .saturating_sub(inner.queued_bytes_global)
     }
 
+    /// Whether one more datagram of `maxDatagramSize` would overflow this
+    /// session's queued-byte budget: the point at which a server stops pulling
+    /// datagrams from QUIC, as native does. A budget smaller than
+    /// `maxDatagramSize` never stops the pull.
+    pub fn session_datagram_ingest_full(&self, conn: u32, session_id: u64) -> bool {
+        let inner = self.inner.borrow();
+        let budget = inner.limits.max_queued_bytes_per_session;
+        let next = inner.limits.max_datagram_size;
+        if next > budget {
+            return false;
+        }
+        let queued = inner
+            .queued_bytes_per_session
+            .get(&(conn, session_id))
+            .copied()
+            .unwrap_or(0);
+        queued.saturating_add(next) > budget
+    }
+
     /// Bytes currently charged to one WebTransport session.
     pub fn session_queued_bytes(&self, conn: u32, session_id: u64) -> usize {
         self.inner
