@@ -5,11 +5,12 @@
  * rest wait in the transport's receive buffer and arrive once the application
  * reads. Until 1.0.0 a wasm server pulled and dropped them (4 of 30 delivered
  * where native delivered 30). Past the budget and that buffer the transport
- * drops the oldest, and once the session has ended every datagram the server
+ * evicts the oldest, and `datagramsDroppedTransportBuffer` counts them while
+ * the session is still open and the application is not reading (until 1.0.0
+ * native counted none). Once the session has ended every datagram the server
  * received is accounted for: delivered or counted in `datagramsDropped`, all
- * of them here in `datagramsDroppedTransportBuffer` (until 1.0.0 native
- * counted none). On paced loopback the server receives every datagram sent,
- * so the test asserts sent = delivered + datagramsDropped.
+ * of them here evictions. On paced loopback the server receives every
+ * datagram sent, so the test asserts sent = delivered + datagramsDropped.
  */
 import { describe, expect, test } from "bun:test";
 import { createServer, WebTransport } from "../../src/index.js";
@@ -199,7 +200,7 @@ describe.skipIf(!wasmAvailable)(
 				// 1000 × 500 B is past the 64 KiB budget plus the 256 KiB transport
 				// buffer, so the transport drops the oldest while the app does not
 				// read. The paced sends keep the network itself lossless.
-				test(`${client} client → ${server} server: every datagram is delivered or counted once the session ends`, async () => {
+				test(`${client} client → ${server} server: evictions are counted while the session is open, and every datagram is delivered or counted once it ends`, async () => {
 					const SENT = 1000;
 					await withPair(
 						server,
@@ -207,6 +208,15 @@ describe.skipIf(!wasmAvailable)(
 						64 * 1024,
 						async (srv, session, wt) => {
 							await send(wt, SENT, 500, 2);
+							// Nothing has read yet and the session is open.
+							const open = await settled(
+								srv,
+								(m) => m.datagramsDroppedTransportBuffer > 0,
+							);
+							expect(open.datagramsDroppedTransportBuffer).toBeGreaterThan(0);
+							expect(open.datagramsDropped).toBe(
+								open.datagramsDroppedTransportBuffer,
+							);
 							await sleep(300);
 							const delivered = await readUntilIdle(session, 300);
 							wt.close();
