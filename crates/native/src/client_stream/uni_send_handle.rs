@@ -113,7 +113,7 @@ impl ClientUniSendHandle {
 
     pub(crate) async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {
         if self.finished.load(Ordering::Acquire) {
-            return Err(napi::Error::from_reason("E_STREAM_RESET"));
+            return Err(ended_half_error(self.write_error_slot.as_deref()));
         }
         if let Some(fault) = self.write_error_slot.as_ref().and_then(|s| s.fault()) {
             return Err(fault.into_napi());
@@ -144,7 +144,7 @@ impl ClientUniSendHandle {
             // the bytes. Building it after the re-check would leak the reservation.
             let chunk = StreamChunk::new(bytes, self.budget.clone(), sz);
             if self.finished.load(Ordering::Acquire) {
-                return Err(napi::Error::from_reason("E_STREAM_RESET"));
+                return Err(ended_half_error(self.write_error_slot.as_deref()));
             }
             // On timeout or send failure the chunk drops here, releasing its
             // reservation, and nothing of it is ever written.

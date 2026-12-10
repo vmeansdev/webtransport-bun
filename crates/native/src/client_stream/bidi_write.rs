@@ -95,7 +95,7 @@ impl ClientBidiStreamHandle {
         // A finished/reset stream never accepts more data: reject deterministically
         // rather than letting a late write race into the channel behind the FIN.
         if self.finished.load(Ordering::Acquire) {
-            return Err(wt_from_reason("E_STREAM_RESET"));
+            return Err(ended_half_error(self.write_state().as_deref()));
         }
         if let Ok(slot) = self.write_error_slot.lock() {
             if let Some(fault) = slot.as_ref().and_then(|state| state.fault()) {
@@ -153,7 +153,7 @@ impl ClientBidiStreamHandle {
             // (WHATWG serializes write/close through the facade; this covers the raw
             // handle.)
             if self.finished.load(Ordering::Acquire) {
-                return Err(wt_from_reason("E_STREAM_RESET"));
+                return Err(ended_half_error(self.write_state().as_deref()));
             }
             // On timeout or send failure the chunk drops here, releasing its
             // reservation, and nothing of it is ever written.

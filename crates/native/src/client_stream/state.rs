@@ -126,12 +126,18 @@ pub(super) async fn enqueue_before(
             }
         },
     };
-    sent.map_err(|_| {
-        state
-            .and_then(WriteState::fault)
-            .unwrap_or(StreamFault::Code("E_STREAM_RESET"))
-            .into_napi()
-    })
+    sent.map_err(|_| ended_half_error(state))
+}
+
+/// Why a write on a send half that is already over fails: the recorded fault,
+/// so a half the session's end cut off reports E_SESSION_CLOSED even when a
+/// teardown reset or finish lands after it, else E_STREAM_RESET for a local
+/// reset or finish.
+pub(super) fn ended_half_error(state: Option<&WriteState>) -> napi::Error {
+    state
+        .and_then(WriteState::fault)
+        .unwrap_or(StreamFault::Code("E_STREAM_RESET"))
+        .into_napi()
 }
 
 /// The point by which one admission step (reservation or enqueue) must finish.

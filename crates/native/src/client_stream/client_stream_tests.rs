@@ -1398,6 +1398,18 @@ async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
     );
 }
 
+/// A half the session's end cut off stays E_SESSION_CLOSED when a teardown
+/// reset marks it finished afterwards; a plain local reset or finish, with no
+/// fault behind it, is still E_STREAM_RESET.
+#[test]
+fn an_ended_half_reports_its_fault_over_a_later_reset() {
+    let state = WriteState::new();
+    assert_eq!(ended_half_error(Some(&state)).reason, "E_STREAM_RESET");
+    assert_eq!(ended_half_error(None).reason, "E_STREAM_RESET");
+    state.record_fault(StreamFault::Code("E_SESSION_CLOSED"));
+    assert_eq!(ended_half_error(Some(&state)).reason, "E_SESSION_CLOSED");
+}
+
 // The chunk a JavaScript readable reads ahead of its reader waits in the
 // readable's queue: the reservation of a handle's last read stays charged to
 // all three tiers until its next read begins, and the next read keeps its own.

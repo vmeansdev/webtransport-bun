@@ -70,8 +70,8 @@ use sink_ref::{
     fire_sink_stop, release_sink_buffer_ref, sink_of, CountedRef, SinkBufferRef, SinkOpenCtx,
 };
 use state::{
-    abortable, admission_deadline, enqueue_before, release_send_slot, LazySend, ReadBridgeParts,
-    ReadErrorSlot, SendSlot, WriteErrorSlot,
+    abortable, admission_deadline, ended_half_error, enqueue_before, release_send_slot, LazySend,
+    ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot,
 };
 
 #[cfg(test)]
