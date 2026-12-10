@@ -1666,13 +1666,11 @@ fn reattaching_a_connection_id_drops_the_old_owners_slots() {
 }
 
 #[test]
-fn transport_buffer_drops_are_what_quinn_received_and_the_endpoint_never_read() {
+fn transport_buffer_drops_are_a_share_of_the_dropped_total() {
     let governor = Governor::new(WasmLimits::default()).unwrap();
     governor.count_datagram_dropped();
-    governor.count_datagrams_dropped_transport_buffer(1000, 636);
-    governor.count_datagrams_dropped_transport_buffer(30, 30);
-    // A count that could only come from a broken premise never goes negative.
-    governor.count_datagrams_dropped_transport_buffer(2, 5);
+    governor.count_datagrams_dropped_transport_buffer(364);
+    governor.count_datagrams_dropped_transport_buffer(0);
     let snapshot = governor.snapshot(0, None);
     assert_eq!(snapshot.datagrams_dropped_transport_buffer_count, 364);
     assert_eq!(snapshot.datagrams_dropped_count, 365);

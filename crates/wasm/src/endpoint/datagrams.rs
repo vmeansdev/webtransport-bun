@@ -43,14 +43,16 @@ impl WtEndpoint {
             let Some(dg) = dg else { break };
             // Demux by quarter-session-id: only deliver datagrams that map to a
             // live WT session on this connection (isolation between sessions).
-            let Some(session) = self.sessions.get_mut(&h) else {
-                continue;
-            };
-            let Some((session_id, payload)) = Self::datagram_payload_for_session(session, &dg)
+            // One for no live session (it ended, or never existed) is dropped
+            // and counted.
+            let Some((session_id, payload)) = self
+                .sessions
+                .get(&h)
+                .and_then(|session| Self::datagram_payload_for_session(session, &dg))
             else {
+                self.governor.count_datagram_dropped();
                 continue;
             };
-            session.datagrams_pulled += 1;
             // Over the per-IP ingress rate: drop this datagram and keep the
             // connection, as native does. The limiter already counted it
             // (`rateLimitedDatagramIngressCount`). Any other limiter error
@@ -98,22 +100,26 @@ impl WtEndpoint {
         }
     }
 
-    /// Count what quinn received on this connection that no live session
-    /// read and that is not counted yet: dropped by quinn's receive buffer
-    /// (oldest first) while the server was not pulling, still in it, or for a
-    /// session that had already ended. Idempotent, so it runs both when the
-    /// connection's last session ends and when it is torn down; a datagram it
-    /// counts is never read for a live session afterwards, because none is
-    /// left (a later session on the connection has another id).
-    pub(super) fn settle_datagram_loss(&mut self, h: ConnectionHandle) {
+    /// Give the governor the datagrams quinn has evicted from this
+    /// connection's full receive buffer since the last call. Runs at
+    /// teardown, so the count outlives the connection.
+    pub(super) fn count_datagram_evictions(&mut self, h: ConnectionHandle) {
         let (Some(conn), Some(session)) = (self.conns.get(&h), self.sessions.get_mut(&h)) else {
             return;
         };
-        session.datagrams_lost_in_transport +=
-            self.governor.count_datagrams_dropped_transport_buffer(
-                conn.stats().frame_rx.datagram,
-                session.datagrams_pulled + session.datagrams_lost_in_transport,
-            );
+        Self::fold_datagram_evictions(&self.governor, conn, session);
+    }
+
+    fn fold_datagram_evictions(
+        governor: &Governor,
+        conn: &quinn_proto::Connection,
+        session: &mut Session,
+    ) {
+        let evicted = conn.stats().datagrams_dropped;
+        governor.count_datagrams_dropped_transport_buffer(
+            evicted.saturating_sub(session.datagrams_evicted_counted),
+        );
+        session.datagrams_evicted_counted = evicted;
     }
 
     fn every_session_datagram_ingest_full(&self, h: ConnectionHandle, conn: u32) -> bool {
