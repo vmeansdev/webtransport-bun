@@ -2970,10 +2970,11 @@ impl Connection {
                     token_store.insert(server_name, token);
                 }
                 Frame::Datagram(datagram) => {
-                    if self
-                        .datagrams
-                        .received(datagram, &self.config.datagram_receive_buffer_size)?
-                    {
+                    if self.datagrams.received(
+                        datagram,
+                        &self.config.datagram_receive_buffer_size,
+                        &mut self.stats.datagrams_dropped,
+                    )? {
                         self.events.push_back(Event::DatagramReceived);
                     }
                 }

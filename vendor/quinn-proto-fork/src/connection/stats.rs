@@ -173,4 +173,7 @@ pub struct ConnectionStats {
     pub frame_rx: FrameStats,
     /// Statistics related to the current transmission path
     pub path: PathStats,
+    /// Received application datagrams discarded, oldest first, because the receive buffer was
+    /// full when a newer one arrived
+    pub datagrams_dropped: u64,
 }

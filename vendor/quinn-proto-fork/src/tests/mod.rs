@@ -2338,6 +2338,7 @@ fn datagram_recv_buffer_overflow() {
         pair.server_conn_mut(server_ch).poll(),
         Some(Event::DatagramReceived)
     );
+    assert_eq!(pair.server_conn_mut(server_ch).stats().datagrams_dropped, 1);
     assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), DATA2);
     assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), DATA3);
     assert_matches!(pair.server_datagrams(server_ch).recv(), None);

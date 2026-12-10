@@ -125,6 +125,7 @@ impl DatagramState {
         &mut self,
         datagram: Datagram,
         window: &Option<usize>,
+        dropped: &mut u64,
     ) -> Result<bool, TransportError> {
         let window = match window {
             None => {
@@ -145,6 +146,7 @@ impl DatagramState {
         while self.incoming.memory_used() + size_with_overhead > window {
             debug!("dropping stale datagram");
             self.recv();
+            *dropped += 1;
         }
 
         self.incoming.push_back(datagram);
