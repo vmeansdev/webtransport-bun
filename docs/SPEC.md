@@ -1026,7 +1026,7 @@ own `closed` on the server. Code `0` because no well-known code fits: `3993`
 says the server is shutting down, which it is not.
 
 The error goes to the server's `log` callback, once, as
-`{ level: "error", msg: "E_INVALID_ARGUMENT: onSession callback threw: <message>" }`
+`{ level: "error", msg: "E_INTERNAL: onSession callback threw: <message>" }`
 (`rejected` for a rejection) with `sessionId`, `peerIp` and `peerPort`, on
 both engines; a wasm server's event also carries
 `type: "session_callback_failed"`, and `/portable` delivers it with that
@@ -1040,7 +1040,7 @@ server it can leave in the same flight as the CONNECT response; every client
 still sees the session established and then closed with the pair.
 
 In 0.3.0 a throwing or rejecting `onSession` left the session open and logged
-`E_INTERNAL: onSession callback threw: <message>`. The 1.0.0 release
+the same `E_INTERNAL: onSession callback threw: <message>`. The 1.0.0 release
 candidates closed a native session with the exception's message as the
 reason, and left a wasm session open with the error printed on the console.
 

@@ -4,7 +4,7 @@
  * report the exception on the server only. Pure: loads no addon and no
  * `node:` module.
  */
-import { E_INTERNAL, E_INVALID_ARGUMENT } from "./errors.js";
+import { E_INTERNAL } from "./errors.js";
 import type { LogEvent } from "./user-log.js";
 
 /**
@@ -29,7 +29,7 @@ export function onSessionFailureEvent(
 	const detail = err instanceof Error ? err.message : String(err);
 	return {
 		level: "error",
-		msg: `${E_INVALID_ARGUMENT}: onSession callback ${how}: ${detail}`,
+		msg: `${E_INTERNAL}: onSession callback ${how}: ${detail}`,
 		...peer,
 	};
 }

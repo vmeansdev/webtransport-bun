@@ -123,11 +123,10 @@ changed, why, and how to migrate.
 - **A throwing or rejecting `onSession` ends its session.** The server now
   closes that session with code `0` and reason `E_INTERNAL` and keeps serving
   the others; 0.3.0 left it open. The exception message stays on the server:
-  the `log` event reads `E_INVALID_ARGUMENT: onSession callback
-  threw|rejected: <message>` (0.3.0: `E_INTERNAL: ...`), and a server without
-  a `log` prints it with `console.error` (0.3.0 dropped it). Catch inside
-  `onSession` anything that should not end the session, and match the new log
-  prefix. See `docs/SPEC.md`, "onSession failure".
+  the `log` event reads `E_INTERNAL: onSession callback
+  threw|rejected: <message>` as in 0.3.0, and a server without a `log` prints
+  it with `console.error` (0.3.0 dropped it). Catch inside `onSession`
+  anything that should not end the session. See `docs/SPEC.md`, "onSession failure".
 - **`close()` validates its argument.** `code` must be an integer in
   `0..2^32-1` and `reason` at most 1024 UTF-8 bytes, or `close()` throws
   `E_INVALID_ARGUMENT` and the session stays open; 0.3.0 wrapped the code

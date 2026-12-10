@@ -192,7 +192,7 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 							);
 							expect(errors).toHaveLength(1);
 							expect(errors[0]?.msg).toBe(
-								`E_INVALID_ARGUMENT: onSession callback ${failure === "throw" ? "threw" : "rejected"}: ${SECRET}`,
+								`E_INTERNAL: onSession callback ${failure === "throw" ? "threw" : "rejected"}: ${SECRET}`,
 							);
 
 							const second = await openClient(
@@ -256,7 +256,7 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 					"failing session closed",
 				);
 				expect(printed.filter((line) => line.includes(SECRET))).toEqual([
-					`[webtransport] E_INVALID_ARGUMENT: onSession callback threw: ${SECRET}`,
+					`[webtransport] E_INTERNAL: onSession callback threw: ${SECRET}`,
 				]);
 			} finally {
 				spy.mockRestore();

@@ -435,7 +435,7 @@ startup on them.
   runs no log task at all.
 - **A failing `onSession`:** when the callback throws or rejects, the server
   closes that session with code `0` / reason `E_INTERNAL` and writes one
-  `error` event to its `log`, `E_INVALID_ARGUMENT: onSession callback
+  `error` event to its `log`, `E_INTERNAL: onSession callback
   threw|rejected: <message>` with `sessionId`, `peerIp` and `peerPort`, on both
   engines and with or without `debug` (the message is your own code's, so it
   is not redacted, and it never reaches the peer). Without a `log` the same
