@@ -20,7 +20,8 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   queue is dropped (`E_QUEUE_FULL`, counted in `datagramsDropped`) rather than
   stalling the session (docs/SPEC.md, "Receive overflow policy"). The
   buffer's drops are counted in `datagramsDropped` and
-  `datagramsDroppedTransportBuffer` when the session ends, not as they happen.
+  `datagramsDroppedTransportBuffer` as they happen: a snapshot taken while a
+  session is not reading already shows them.
 
 ## WASM footguns (multi-session / 0-RTT / QPACK)
 
@@ -688,7 +689,8 @@ release candidate can be redone.
   since 1.0.0 (quinn's default, 1.25 MB, before), now that a WASM server
   also stops pulling datagrams while its session budget is full. What the
   buffer drops is counted in `datagramsDroppedTransportBuffer` (and
-  `datagramsDropped`) when the session ends, on both engines.
+  `datagramsDropped`) on both engines, live, by a counter the vendored
+  quinn-proto adds (`vendor/quinn-proto-fork/`, docs/FORK_MAINTENANCE.md).
 - **The wtransport fork reads datagrams in a dedicated per-connection pump
   task** (was: inline in the connection driver's `select!`). A datagram now
   wakes only that task instead of re-polling the driver's accept and

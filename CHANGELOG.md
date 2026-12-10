@@ -865,9 +865,11 @@ branch, relative to `v1.0.0-rc.5`.
 - **`datagramsDroppedTransportBuffer`** on the server `MetricsSnapshot`, both
   engines, and `webtransport_datagrams_dropped_transport_buffer` in
   `metricsToPrometheus()`: the share of `datagramsDropped` the transport
-  received for a server session and the server never pulled (dropped by the
-  receive buffer while the session's budget was full, or still in it at the
-  end), counted when the session ends (docs/METRICS.md).
+  evicted from a server connection's full datagram receive buffer while the
+  session's budget was full, counted live, as the evictions happen
+  (docs/METRICS.md). The count comes from a vendored quinn-proto 0.11.19
+  carrying one added counter (`vendor/quinn-proto-fork/`,
+  docs/FORK_MAINTENANCE.md).
 
 - **Idle streams: `limits.streamIdleWarningMs` and `streamsIdle`.** Both
   engines, servers and clients (default 30000 ms, 0 off). Every session's
@@ -1288,10 +1290,10 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   quinn's 256 KiB buffer then drops its oldest datagrams, which reached no
   counter: with a 64 KiB budget and 1500 unread datagrams, 879 were lost and
   `datagramsDropped` read 0, though the docs said queue-full drops are
-  counted. Both engines now count them, and the ones still buffered when the
-  session ends, in `datagramsDropped` when the session ends, so
-  once a server session has ended every datagram it received was delivered
-  or counted.
+  counted. Both engines now count them in `datagramsDropped` as they are
+  dropped, while the session is open. A wasm server also counts there a
+  datagram that arrives on a pooled connection for a session that has
+  ended, which it used to discard uncounted.
 
 - A wasm `writer.close()` (and the raw `WasmStream.finish()`, which now
   returns a promise) resolves once the peer has acknowledged every byte and
