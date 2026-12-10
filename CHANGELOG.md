@@ -1153,6 +1153,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm client given `certHashBase64: ""` or `caPem: ""` (or `null`) no
+  longer accepts any server certificate. Both read as omitted, so in a
+  `dev-insecure` build the client fell back to accept-any, and a caller
+  passing `process.env.PIN ?? ""` verified nothing; the W3C spelling of the
+  same mistake, `serverCertificateHashes: []`, was already refused. A present
+  `certHashBase64` or `caPem` must now be a non-empty string, otherwise
+  `connectWasm`, `connectWasmUnified` and `createUnifiedClient` throw
+  `E_INVALID_ARGUMENT` naming the key before dialing. Omitting both is
+  unchanged.
+
 - A native `createServer` keeps listening until `close()` even when the app
   holds no reference to the returned server. Only that object referenced the
   native handle, so once it was unreachable the garbage collector finalized

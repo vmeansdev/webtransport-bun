@@ -65,11 +65,12 @@ function acquirePooledManager(args: {
 		serverName: host,
 		requireUnreliable: opts.requireUnreliable,
 		congestionControl: opts.congestionControl,
-		tlsFingerprint: certHashBase64
-			? `cert:${certHashBase64}`
-			: caFingerprint
-				? `ca:${caFingerprint}`
-				: "accept-any",
+		tlsFingerprint:
+			certHashBase64 !== undefined
+				? `cert:${certHashBase64}`
+				: caFingerprint !== undefined
+					? `ca:${caFingerprint}`
+					: "accept-any",
 		peerAddr,
 		addr,
 		limits: normalized.limits,
@@ -207,9 +208,10 @@ async function dial(
 	let mgr: WasmTransportManager;
 	let lease: (() => void) | null = null;
 	if (allowPooling) {
-		const caFingerprint = opts.caPem
-			? await wasmCaFingerprint(opts.caPem)
-			: undefined;
+		const caFingerprint =
+			opts.caPem !== undefined
+				? await wasmCaFingerprint(opts.caPem)
+				: undefined;
 		({ mgr, lease } = acquirePooledManager({
 			createManager,
 			udp,
