@@ -26,6 +26,9 @@ pub struct GovernorSnapshot {
     /// The share of `datagrams_dropped_count` larger than `maxDatagramSize`
     /// (native's `datagramsDroppedTooLarge`).
     pub datagrams_dropped_too_large_count: u64,
+    /// The share of `datagrams_dropped_count` quinn received and the endpoint
+    /// never read, counted when their connection is torn down.
+    pub datagrams_dropped_transport_buffer_count: u64,
 }
 
 #[derive(Clone)]
@@ -84,6 +87,7 @@ pub(super) struct GovernorInner {
     pub(super) limit_exceeded_count: u64,
     pub(super) datagrams_dropped_count: u64,
     pub(super) datagrams_dropped_too_large_count: u64,
+    pub(super) datagrams_dropped_transport_buffer_count: u64,
 }
 
 impl Governor {
@@ -106,6 +110,7 @@ impl Governor {
                 limit_exceeded_count: 0,
                 datagrams_dropped_count: 0,
                 datagrams_dropped_too_large_count: 0,
+                datagrams_dropped_transport_buffer_count: 0,
             })),
         })
     }

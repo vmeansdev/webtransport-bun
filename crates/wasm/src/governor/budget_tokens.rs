@@ -113,6 +113,8 @@ impl Governor {
             limit_exceeded_count: inner.limit_exceeded_count,
             datagrams_dropped_count: inner.datagrams_dropped_count,
             datagrams_dropped_too_large_count: inner.datagrams_dropped_too_large_count,
+            datagrams_dropped_transport_buffer_count: inner
+                .datagrams_dropped_transport_buffer_count,
         }
     }
 
@@ -129,6 +131,24 @@ impl Governor {
         inner.datagrams_dropped_count = inner.datagrams_dropped_count.saturating_add(1);
         inner.datagrams_dropped_too_large_count =
             inner.datagrams_dropped_too_large_count.saturating_add(1);
+    }
+
+    /// Count as dropped the datagrams a connection's quinn state received
+    /// beyond `accounted` (those read for a live session, and those counted
+    /// here before), and return how many that was. Saturating, so it never
+    /// goes negative.
+    pub fn count_datagrams_dropped_transport_buffer(
+        &self,
+        frames_received: u64,
+        accounted: u64,
+    ) -> u64 {
+        let lost = frames_received.saturating_sub(accounted);
+        let mut inner = self.inner.borrow_mut();
+        inner.datagrams_dropped_count = inner.datagrams_dropped_count.saturating_add(lost);
+        inner.datagrams_dropped_transport_buffer_count = inner
+            .datagrams_dropped_transport_buffer_count
+            .saturating_add(lost);
+        lost
     }
 }
 

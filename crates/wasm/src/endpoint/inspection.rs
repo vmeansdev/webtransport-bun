@@ -118,6 +118,7 @@ impl WtEndpoint {
             "limitExceededCount": snapshot.limit_exceeded_count,
             "datagramsDroppedCount": snapshot.datagrams_dropped_count,
             "datagramsDroppedTooLargeCount": snapshot.datagrams_dropped_too_large_count,
+            "datagramsDroppedTransportBufferCount": snapshot.datagrams_dropped_transport_buffer_count,
             "handshakeTimeoutMs": self.handshake_timeout_ms,
             "idleTimeoutMs": self.idle_timeout_ms,
             "wtSessionsActive": wt_sessions_active,
