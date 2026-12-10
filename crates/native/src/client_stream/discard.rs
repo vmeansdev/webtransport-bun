@@ -71,21 +71,14 @@ pub(super) static DEFERRED_READ_BRIDGES: Lazy<Arc<Semaphore>> =
 // owners and their task guards have gone away; these counters tell us whether
 // the JS-visible native handles are still retained after the facade closes.
 
-/// The application code a send half is reset with when its handle lets go
-/// of it unfinished: the handle was collected or disposed while nobody had
-/// called `finish()` or `reset()`. Dropping a quinn `SendStream` that was
-/// never finished sends a FIN, so the peer read a stream the application
-/// abandoned (or whose writer failed) as complete.
-pub(super) const ABANDONED_SEND_CODE: u32 = 0;
-
 /// End a send half nobody wrote, finished or reset, as its handle lets go of
 /// it. A stream the application never received (it sat in the accept queue,
 /// or its create call lost its caller, when the session ended) is reset with
 /// `WT_SESSION_GONE` (§6), which the peer reads as the session ending (see
 /// `StreamFault::from_quic_read`); one the application held and let go of is
-/// reset with [`ABANDONED_SEND_CODE`]. Once the connection has closed
-/// neither reset reaches the wire.
-pub(super) fn reset_unfinished_lazy_send(
+/// finished, as a written half's bridge does and as quinn's drop did in
+/// 0.3.0. Once the connection has closed neither reaches the wire.
+pub(super) fn end_unfinished_lazy_send(
     lazy_send_stream: &Mutex<Option<wtransport::SendStream>>,
     delivered: bool,
 ) {
@@ -95,12 +88,11 @@ pub(super) fn reset_unfinished_lazy_send(
     let Some(mut send) = lazy.take() else {
         return;
     };
+    let send = send.quic_stream_mut();
     if delivered {
-        let _ = send.reset(ABANDONED_SEND_CODE);
+        let _ = send.finish();
     } else {
-        let _ = send
-            .quic_stream_mut()
-            .reset(crate::stream_fault::WT_SESSION_GONE.into());
+        let _ = send.reset(crate::stream_fault::WT_SESSION_GONE.into());
     }
 }
 

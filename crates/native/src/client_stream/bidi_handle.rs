@@ -88,7 +88,7 @@ impl Drop for ClientBidiStreamHandle {
                 }
             }
         }
-        reset_unfinished_lazy_send(
+        end_unfinished_lazy_send(
             &self.lazy_send_stream,
             self.delivered.load(Ordering::Acquire),
         );

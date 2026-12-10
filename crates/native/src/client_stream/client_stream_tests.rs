@@ -1622,7 +1622,7 @@ async fn a_finished_uni_send_half_ends_with_a_fin_however_it_is_let_go_of() {
 async fn a_bidi_send_half_let_go_of_unfinished_sends_every_byte_then_a_fin() {
     let lb = loopback_pair().await;
     for how in [LetGo::Drop, LetGo::Dispose] {
-        for written in [true] {
+        for written in [false, true] {
             let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
             let sent = if written { unread_payload() } else { vec![] };
             if written {
@@ -1852,7 +1852,8 @@ async fn an_undelivered_receive_half_is_stopped_with_session_gone() {
 }
 
 /// The control for the test above: on a live connection the same let-go
-/// does put a FIN on the wire, and no reset.
+/// does put a FIN on the wire, and no reset, for a written uni half and an
+/// unwritten bidi one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn letting_go_on_a_live_connection_sends_a_fin_and_no_reset() {
     let lb = loopback_pair().await;
@@ -1861,11 +1862,20 @@ async fn letting_go_on_a_live_connection_sends_a_fin_and_no_reset() {
     uni.write_bytes(vec![1]).await.expect("write");
     let mut peer = lb.server.accept_uni().await.expect("accept uni");
     read_peer_exactly(&mut peer, 1).await;
-    let before = stream_frames_sent(&lb.client);
+    let (_slot, bidi, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    let before = (
+        stream_frames_sent(&lb.client),
+        stream_frames_sent(&lb.server),
+    );
     drop(uni);
-    wait_until("the FIN sent", || stream_frames_sent(&lb.client) > before).await;
+    bidi.dispose().expect("dispose");
+    wait_until("both FINs sent", || {
+        stream_frames_sent(&lb.client) > before.0 && stream_frames_sent(&lb.server) > before.1
+    })
+    .await;
     assert_eq!(read_peer_to_end(&mut peer).await, (vec![], Ok(())));
-    assert_eq!(resets_sent(&lb.client), 0);
+    assert_eq!(read_peer_to_end(&mut peer_recv).await, (vec![], Ok(())));
+    assert_eq!((resets_sent(&lb.client), resets_sent(&lb.server)), (0, 0));
 }
 
 // ----- the session's end and parked writes ------------------------------

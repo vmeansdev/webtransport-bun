@@ -74,7 +74,7 @@ impl ClientBidiStreamHandle {
         if let Ok(mut write) = self.write_tx.lock() {
             write.take();
         }
-        reset_unfinished_lazy_send(
+        end_unfinished_lazy_send(
             &self.lazy_send_stream,
             self.delivered.load(Ordering::Acquire),
         );
