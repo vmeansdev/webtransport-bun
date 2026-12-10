@@ -5,8 +5,8 @@
  * E_SESSION_CLOSED, never E_STREAM_RESET or a clean end of stream. A Node
  * `Duplex` with buffered bytes is destroyed by its session's end; its native
  * handle is released only once the connection has closed, since an
- * unfinished send half released earlier is reset on the still-open
- * connection, and could reach the peer ahead of the session's close.
+ * unfinished send half released earlier is finished on the still-open
+ * connection, and its FIN could reach the peer ahead of the session's close.
  */
 import { describe, expect, test } from "bun:test";
 import {

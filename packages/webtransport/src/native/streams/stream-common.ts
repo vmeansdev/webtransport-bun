@@ -144,7 +144,7 @@ function disposeAfter(
 	if (!released || handles.length === 0) return;
 	// Held from now until the connection has closed: a handle collected
 	// sooner would be finalised, and an unfinished send half it let go of
-	// would be reset on the still-open connection.
+	// would be finished on the still-open connection.
 	const held = handles.map((entry) =>
 		entry instanceof WeakRef ? entry.deref() : entry,
 	);
