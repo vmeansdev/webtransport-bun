@@ -510,12 +510,12 @@ stream, and its `createUnidirectionalStream()` stream when the session ended
 other than by the client's close, kept the slot, against
 `maxStreamsGlobal` too, until the object was collected). Enough of them make new streams on that session fail with
 `E_LIMIT_EXCEEDED`. When the collector takes a stream whose sending half was
-neither finished nor reset, it resets that half with application code 0: the
-peer reads at most the bytes it took before the reset arrived (the reset
-discards the rest, even of writes that resolved), then `E_STREAM_RESET` with
-`streamErrorCode` 0 (until 1.0.0 the half was finished, and the peer read a
-clean end of stream). A session that ends first sends nothing for its
-streams: the release then runs after the connection has closed. Each slot released this way is counted in
+neither finished nor reset, it finishes that half, as 0.3.0 did: the peer
+reads every byte of the writes that resolved, then a clean end of stream.
+The peer cannot tell it from a stream the application completed, so
+`streamsAbandoned` is the only signal that one was forgotten. A session that
+ends first sends nothing for its streams, neither the FIN nor a reset: the
+release then runs after the connection has closed. Each slot released this way is counted in
 `streamsAbandoned` on the session's `metricsSnapshot()`, for server and client
 sessions alike. A server also sums its sessions in its own `streamsAbandoned`
 (`webtransport_streams_abandoned_total`) and writes one `warn` log line for the

@@ -779,15 +779,17 @@ for a write, as on wasm. On the native engine a stream dropped without any of
 these keeps its slot until the garbage collector finalises it or its session
 closes, and one the collector took first is counted
 in `streamsAbandoned` on its session and, for a server session, on the server
-(docs/OPERATIONS.md, "Abandoned streams"). The collector resets the sending
-half of such a stream, unless it was finished or reset already, with
-application code 0 (RESET_STREAM), so the peer's read fails with
-`E_STREAM_RESET` and `streamErrorCode` 0. The reset discards every byte the
-peer has not read yet, those of writes that already resolved included, so
-the peer reads at most what it took before the reset arrived; the same holds for an outgoing Node stream destroyed without an error before
-`end()`. Until 1.0.0 the half was finished instead, and the peer read a clean
-end of stream it could not tell from a complete one. A stream still held is
-never collected, a writable that refused a chunk included.
+(docs/OPERATIONS.md, "Abandoned streams"). The collector finishes the
+sending half of such a stream, unless it was finished or reset already, as
+0.3.0 did: the bytes of every write that resolved are sent, and the peer
+reads all of them, then a clean end of stream; a bidirectional stream never
+written ends with no bytes. The same holds for an outgoing unidirectional Node
+stream destroyed without an error before `end()`. The peer cannot tell such a
+stream from one the application completed, so finish every stream you mean
+to complete (`end()`, `writer.close()`) and watch `streamsAbandoned` for the
+ones you forgot. A session that ends first sends nothing for its streams,
+neither the FIN nor a reset. A stream still held is never collected, a
+writable that refused a chunk included.
 
 Finishing a sending half (a W3C `writer.close()`, a Node stream's `end()`,
 the raw `WasmStream.finish()`) completes once the peer has acknowledged every

@@ -1,10 +1,12 @@
 /**
- * A native stream the application drops unfinished, after writing to it, is
- * released by the garbage collector, and its send half is reset with
- * application code 0: the peer reads the bytes that arrived, then its read
- * fails with E_STREAM_RESET / streamErrorCode 0, on a native or a wasm peer.
- * Until 1.0.0 quinn finished the dropped half, so the peer read a clean end
- * of stream it could not tell from a complete one. Openers: the native
+ * A native stream the application drops unfinished is released by the
+ * garbage collector, and its send half is finished, as in 0.3.0: the peer
+ * reads every byte of the writes that resolved, then a clean end of stream,
+ * on a native or a wasm peer. The payload is more than the peer takes in one
+ * read and the peer reads none of it before the collector runs, the case a
+ * reset would lose: the peer's stack discards on a reset the bytes it has
+ * received but not handed to the application. A bidi stream
+ * never written ends the same way, with no bytes. Openers: the native
  * client's Node streams and W3C facade, and the native root server's Node
  * streams. Wasm has no collector release (the stream stays open until the
  * session ends), so it opens nothing here.
@@ -16,7 +18,6 @@ import {
 	type Engine,
 	type Loose,
 	openClient,
-	settle,
 	startServer,
 	WAIT_MS,
 } from "../helpers/session-end-writers.js";
@@ -24,16 +25,33 @@ import { readWithTimeout, withTimeout } from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
 
 const ENGINES: Engine[] = ["native", "wasm"];
-const BYTES = [1, 2, 3];
+const SIZE = 256 * 1024;
 const DROPPED = 3;
 const PENDING_MS = 1000;
 
-/** Opens a stream on `owner`, writes BYTES, and keeps nothing of it. */
-async function openWriteAndDrop(owner: Loose, kind: "uni" | "bidi") {
+const byteAt = (i: number) => i % 251;
+const payload = () => Uint8Array.from({ length: SIZE }, (_, i) => byteAt(i));
+
+let collected = 0;
+const collector = new FinalizationRegistry(() => {
+	collected++;
+});
+
+/**
+ * Opens a stream on `owner`, writes `bytes` unless empty, and keeps nothing
+ * of it but a note in `collector`.
+ */
+async function openWriteAndDrop(
+	owner: Loose,
+	kind: "uni" | "bidi",
+	bytes: Uint8Array,
+) {
 	const stream =
 		kind === "bidi"
 			? await owner.createBidirectionalStream()
 			: await owner.createUnidirectionalStream();
+	collector.register(stream, kind);
+	if (bytes.length === 0) return;
 	const web =
 		typeof stream.getWriter === "function"
 			? stream
@@ -42,7 +60,7 @@ async function openWriteAndDrop(owner: Loose, kind: "uni" | "bidi") {
 				: null;
 	if (web) {
 		const writer = web.getWriter();
-		await withTimeout(writer.write(Uint8Array.of(...BYTES)), WAIT_MS, "write");
+		await withTimeout(writer.write(bytes), WAIT_MS, "write");
 		writer.releaseLock();
 		return;
 	}
@@ -50,13 +68,36 @@ async function openWriteAndDrop(owner: Loose, kind: "uni" | "bidi") {
 	node.on("error", () => {});
 	await withTimeout(
 		new Promise<void>((resolve, reject) =>
-			node.write(Uint8Array.of(...BYTES), (err) =>
-				err ? reject(err) : resolve(),
-			),
+			node.write(bytes, (err) => (err ? reject(err) : resolve())),
 		),
 		WAIT_MS,
 		"write",
 	);
+}
+
+/**
+ * Reads to the end, checking every byte: "end <n>", "<code> <streamErrorCode>
+ * after <n>", or "pending after <n>" when nothing arrives for PENDING_MS (a
+ * stream the collector kept).
+ */
+async function readToEnd(reader: Loose): Promise<string> {
+	let n = 0;
+	for (;;) {
+		let next: Loose;
+		try {
+			next = await readWithTimeout(reader, PENDING_MS, "peer read");
+		} catch (error) {
+			const e = error as Loose;
+			return e?.code
+				? `${e.code} ${e.streamErrorCode} after ${n}`
+				: `pending after ${n}`;
+		}
+		if (next.done) return `end ${n}`;
+		const chunk = next.value as Uint8Array;
+		for (let i = 0; i < chunk.length; i++)
+			if (chunk[i] !== byteAt(n + i)) return `byte ${n + i} differs`;
+		n += chunk.length;
+	}
 }
 
 async function acceptFirst(owner: Loose, kind: "uni" | "bidi") {
@@ -70,10 +111,10 @@ async function acceptFirst(owner: Loose, kind: "uni" | "bidi") {
 	return kind === "bidi" ? (value as Loose).readable : value;
 }
 
-async function collectUntilAbandoned(metrics: () => Loose) {
+async function until(check: () => boolean, what: string) {
 	const deadline = Date.now() + WAIT_MS;
-	while (metrics().streamsAbandoned < 1) {
-		if (Date.now() > deadline) throw new Error("timed out: collector release");
+	while (!check()) {
+		if (Date.now() > deadline) throw new Error(`timed out: ${what}`);
 		Bun.gc(true);
 		await Bun.sleep(25);
 	}
@@ -84,22 +125,30 @@ type Case = {
 	api: ClientApi;
 	peer: Engine;
 	kind: "uni" | "bidi";
+	written: boolean;
 };
 const cases: Case[] = [];
 for (const peer of ENGINES)
-	for (const kind of ["uni", "bidi"] as const) {
-		cases.push({ opener: "client", api: "node", peer, kind });
-		cases.push({ opener: "client", api: "w3c", peer, kind });
-		cases.push({ opener: "server", api: "w3c", peer, kind });
+	for (const [kind, written] of [
+		["uni", true],
+		["bidi", true],
+		["bidi", false],
+	] as const) {
+		cases.push({ opener: "client", api: "node", peer, kind, written });
+		cases.push({ opener: "client", api: "w3c", peer, kind, written });
+		cases.push({ opener: "server", api: "w3c", peer, kind, written });
 	}
 
 describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
-	for (const { opener, api, peer, kind } of cases) {
+	for (const { opener, api, peer, kind, written } of cases) {
 		const name =
 			opener === "client"
 				? `native ${api} client → ${peer} server`
 				: `native server → ${peer} client`;
-		test(`${name}, ${kind}: the peer reads the bytes, then a reset with code 0, never a clean end`, async () => {
+		const what = written
+			? `${kind}: the peer reads every written byte, then a clean end`
+			: `${kind} never written: the peer reads a clean end`;
+		test(`${name}, ${what}`, async () => {
 			const cleanups: (() => unknown)[] = [];
 			try {
 				const serverEngine = opener === "server" ? "native" : peer;
@@ -140,33 +189,30 @@ describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
 				// Several streams: the collector is conservative and can keep any
 				// one of them alive for a while, so the test asks for a release
 				// of at least one and checks what the peer reads on every one.
+				// The peer reads nothing until the collector has run.
+				// A written stream whose bytes the peer has not taken yet counts
+				// as abandoned only once its last byte is out, so the collection
+				// itself is what the reads wait for.
+				const bytes = written ? payload() : new Uint8Array(0);
 				const readers: Loose[] = [];
+				const before = collected;
 				for (let i = 0; i < DROPPED; i++) {
-					await openWriteAndDrop(owner, kind);
-					const reader = (await acceptFirst(other, kind)).getReader();
-					const first = await readWithTimeout(reader, WAIT_MS, "peer read");
-					expect(Array.from(first.value as Uint8Array)).toEqual(BYTES);
-					readers.push(reader);
+					await openWriteAndDrop(owner, kind, bytes);
+					readers.push((await acceptFirst(other, kind)).getReader());
 				}
-				await collectUntilAbandoned(metrics);
-				const ends: unknown[] = [];
-				for (const reader of readers) {
-					const end = await settle(
-						readWithTimeout(reader, WAIT_MS, "peer end"),
-						PENDING_MS,
-					);
-					ends.push(
-						(end as Loose)?.pending
-							? "pending"
-							: (end as Loose)?.resolved
-								? "end of stream"
-								: `${(end as Loose)?.code} ${(end as Loose)?.streamErrorCode}`,
-					);
-				}
-				const resets = ends.filter((e) => e === "E_STREAM_RESET 0").length;
-				expect(resets).toBeGreaterThanOrEqual(1);
-				expect(ends.filter((e) => e !== "pending")).toEqual(
-					Array(resets).fill("E_STREAM_RESET 0"),
+				await until(() => collected > before, "collector release");
+				const ends: string[] = [];
+				for (const reader of readers) ends.push(await readToEnd(reader));
+				await until(
+					() => metrics().streamsAbandoned >= 1,
+					"streamsAbandoned counts the release",
+				);
+				const complete = `end ${bytes.length}`;
+				expect(
+					ends.filter((e) => e === complete).length,
+				).toBeGreaterThanOrEqual(1);
+				expect(ends.filter((e) => !e.startsWith("pending after "))).toEqual(
+					ends.filter((e) => e === complete),
 				);
 			} finally {
 				for (const fn of cleanups.reverse()) {

@@ -2179,10 +2179,8 @@ async function pendingDatagramReadAtSessionEnd(
  * clean end. A write larger than the stream's send window parks until the
  * peer grants credit; with two parked writers the wasm client woke each from
  * the other's retry, a microtask loop that starved the event loop until
- * `backpressureTimeoutMs`. Each stream is closed because one let go of
- * unfinished is reset when the native collector takes it, and the reset
- * discards whatever the server has not read yet (docs/SPEC.md, "Every stream
- * must be finished").
+ * `backpressureTimeoutMs`. Each stream is closed, as every stream must be
+ * (docs/SPEC.md, "Every stream must be finished").
  */
 async function parkedWritesComplete(
 	engine: Engine,
