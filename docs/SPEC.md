@@ -779,7 +779,14 @@ for a write, as on wasm. On the native engine a stream dropped without any of
 these keeps its slot until the garbage collector finalises it or its session
 closes, and one the collector took first is counted
 in `streamsAbandoned` on its session and, for a server session, on the server
-(docs/OPERATIONS.md, "Abandoned streams").
+(docs/OPERATIONS.md, "Abandoned streams"). The collector resets the sending
+half of such a stream, unless it was finished or reset already, with
+application code 0 (RESET_STREAM), so the peer's read fails with
+`E_STREAM_RESET` and `streamErrorCode` 0 after the bytes that arrived; the
+same holds for an outgoing Node stream destroyed without an error before
+`end()`. Until 1.0.0 the half was finished instead, and the peer read a clean
+end of stream it could not tell from a complete one. A stream still held is
+never collected, a writable that refused a chunk included.
 
 A failed write ends the stream. When a write or the closing `finish` fails
 (the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or

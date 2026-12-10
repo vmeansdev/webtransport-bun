@@ -1,15 +1,5 @@
 //! Unit tests for native stream handles, budgets, batching, and bridges.
 
-#[test]
-fn only_an_undelivered_untouched_send_half_is_aborted_on_drop() {
-    use super::should_abort_undelivered_send as abort;
-    assert!(abort(false, false, true));
-    assert!(!abort(true, false, true), "delivered: keep quinn's FIN");
-    assert!(!abort(false, true, true), "finished: nothing to abort");
-    assert!(!abort(false, false, false), "send half already taken");
-    assert!(!abort(true, true, false));
-}
-
 use super::*;
 use crate::stream_fault::StreamFault;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1570,6 +1560,10 @@ async fn read_peer_exactly(recv: &mut wtransport::RecvStream, n: usize) {
         .expect("read");
 }
 
+fn resets_sent(conn: &wtransport::Connection) -> u64 {
+    conn.quic_connection().stats().frame_tx.reset_stream
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_uni_send_half_let_go_of_unfinished_is_reset_with_code_0() {
     let lb = loopback_pair().await;
@@ -1619,7 +1613,7 @@ async fn a_finished_uni_send_half_ends_with_a_fin_however_it_is_let_go_of() {
 async fn a_bidi_send_half_let_go_of_unfinished_is_reset_with_code_0() {
     let lb = loopback_pair().await;
     for how in [LetGo::Drop, LetGo::Dispose] {
-        for written in [true] {
+        for written in [false, true] {
             let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
             if written {
                 handle.write_bytes(vec![6]).await.expect("write");
@@ -1655,6 +1649,17 @@ async fn a_finished_bidi_send_half_ends_with_a_fin_however_it_is_let_go_of() {
     }
 }
 
+/// Never handed to JS: the peer reads the session ending, not a reset.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_undelivered_bidi_send_half_is_reset_as_session_gone() {
+    let lb = loopback_pair().await;
+    let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    let handle = handle.pending_delivery();
+    drop(handle);
+    let (_, outcome) = read_peer_to_end(&mut peer_recv).await;
+    assert_eq!(outcome, Err(StreamFault::Code("E_SESSION_CLOSED")));
+}
+
 /// A drained stream still answers with a clean FIN.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_discarded_incoming_bidi_stream_finishes_its_reply() {
@@ -1686,4 +1691,55 @@ async fn a_discarded_incoming_bidi_stream_finishes_its_reply() {
     drop(handle);
     let (got, outcome) = read_peer_to_end(&mut peer_recv).await;
     assert_eq!((got, outcome), (vec![], Ok(())));
+}
+
+/// Session-end disposal runs once the connection has closed: letting go of
+/// an unfinished send half then puts nothing on the wire.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn letting_go_after_the_connection_closed_sends_no_reset() {
+    let b = send_budget(5000, 1 << 20);
+    for how in [LetGo::Drop, LetGo::Dispose] {
+        let lb = loopback_pair().await;
+        let uni = open_uni_handle(&lb, &b).await;
+        uni.write_bytes(vec![1]).await.expect("write");
+        let (_slot, bidi, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+        let (_slot2, written, _peer_send2, _peer_recv2) = accepted_server_bidi(&lb).await;
+        written.write_bytes(vec![2]).await.expect("write");
+        lb.client.close(0u32.into(), b"bye");
+        lb.server.close(0u32.into(), b"bye");
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            lb.client.closed().await;
+            lb.server.closed().await;
+        })
+        .await
+        .expect("closed in time");
+        let before = (resets_sent(&lb.client), resets_sent(&lb.server));
+        let_go(uni, how);
+        let_go(bidi, how);
+        let_go(written, how);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(
+            (resets_sent(&lb.client), resets_sent(&lb.server)),
+            before,
+            "{how:?}"
+        );
+        assert_eq!(before, (0, 0), "{how:?}");
+    }
+}
+
+/// The control for the test above: on a live connection the same let-go
+/// does put a RESET_STREAM on the wire.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn letting_go_on_a_live_connection_sends_one_reset_per_half() {
+    let lb = loopback_pair().await;
+    let b = send_budget(5000, 1 << 20);
+    let uni = open_uni_handle(&lb, &b).await;
+    uni.write_bytes(vec![1]).await.expect("write");
+    let (_slot, bidi, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+    drop(uni);
+    bidi.dispose().expect("dispose");
+    wait_until("both resets sent", || {
+        (resets_sent(&lb.client), resets_sent(&lb.server)) == (1, 1)
+    })
+    .await;
 }

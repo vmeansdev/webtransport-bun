@@ -74,9 +74,10 @@ impl ClientBidiStreamHandle {
         if let Ok(mut write) = self.write_tx.lock() {
             write.take();
         }
-        if let Ok(mut lazy) = self.lazy_send_stream.lock() {
-            lazy.take();
-        }
+        reset_unfinished_lazy_send(
+            &self.lazy_send_stream,
+            self.delivered.load(Ordering::Acquire),
+        );
         self.end_idle_send_watch();
         release_send_slot(&self.send_slot);
         if let Ok(mut deferred) = self.deferred_recv.lock() {

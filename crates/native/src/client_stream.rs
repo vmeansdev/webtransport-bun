@@ -54,8 +54,8 @@ use bridges_write::spawn_bidi_write_bridge_on;
 use budget::{reserve_for_recv, RecvReserveOutcome};
 use chunk::{poll_once, resolve_batch_budget, ReadHold};
 use discard::{
-    abort_undelivered_send, acquire_deferred_read_bridge_permit, installed_budget,
-    mark_abandoned_receive, should_reset_on_oversized_chunk, write_pieces, ABANDONED_SEND_CODE,
+    acquire_deferred_read_bridge_permit, installed_budget, mark_abandoned_receive,
+    reset_unfinished_lazy_send, should_reset_on_oversized_chunk, write_pieces, ABANDONED_SEND_CODE,
     BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
 };
 use idle_send::read_ended_receive_half;
@@ -76,8 +76,6 @@ use state::{
 
 #[cfg(test)]
 use bridges_write::run_write_bridge;
-#[cfg(test)]
-use discard::should_abort_undelivered_send;
 #[cfg(test)]
 use idle_send::watch_lazy_send_stop;
 #[cfg(test)]

@@ -78,38 +78,26 @@ pub(super) static DEFERRED_READ_BRIDGES: Lazy<Arc<Semaphore>> =
 /// abandoned (or whose writer failed) as complete.
 pub(super) const ABANDONED_SEND_CODE: u32 = 0;
 
-pub(super) fn should_abort_undelivered_send(
-    delivered: bool,
-    finished: bool,
-    has_lazy_send: bool,
-) -> bool {
-    !delivered && !finished && has_lazy_send
-}
-
-/// Abort the send half of a handle that is dropped without JS ever receiving it.
-///
-/// Dropping a quinn `SendStream` that was never finished sends a FIN while the
-/// connection is still up. A stream the application never accepted (it sat in
-/// the accept queue when the session ended) therefore looked, to the peer, like
-/// a stream the application had completed: the peer's pending read ended with a
-/// clean EOF. Reset it with `WT_SESSION_GONE` instead, which the peer reads as
-/// the session ending (see `StreamFault::from_quic_read`).
-pub(super) fn abort_undelivered_send(
+/// End a send half nobody wrote, finished or reset, as its handle lets go of
+/// it. A stream the application never received (it sat in the accept queue,
+/// or its create call lost its caller, when the session ended) is reset with
+/// `WT_SESSION_GONE`, which the peer reads as the session ending (see
+/// `StreamFault::from_quic_read`); one the application held and let go of is
+/// reset with [`ABANDONED_SEND_CODE`]. Once the connection has closed
+/// neither reset reaches the wire.
+pub(super) fn reset_unfinished_lazy_send(
     lazy_send_stream: &Mutex<Option<wtransport::SendStream>>,
-    delivered: &AtomicBool,
-    finished: &AtomicBool,
+    delivered: bool,
 ) {
     let Ok(mut lazy) = lazy_send_stream.lock() else {
         return;
     };
-    if !should_abort_undelivered_send(
-        delivered.load(Ordering::Acquire),
-        finished.load(Ordering::Acquire),
-        lazy.is_some(),
-    ) {
+    let Some(mut send) = lazy.take() else {
         return;
-    }
-    if let Some(mut send) = lazy.take() {
+    };
+    if delivered {
+        let _ = send.reset(ABANDONED_SEND_CODE);
+    } else {
         let _ = send
             .quic_stream_mut()
             .reset(crate::stream_fault::WT_SESSION_GONE.into());

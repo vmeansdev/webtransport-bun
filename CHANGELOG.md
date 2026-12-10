@@ -220,6 +220,17 @@ changed, why, and how to migrate.
   compiles. `TlsOptions` stays exported (it is `ServerTlsOptions` plus those
   two fields, marked `@deprecated`), so code that names it still compiles.
   Drop the two fields, or type the object as `ServerTlsOptions`.
+- **A native stream let go of unfinished is reset, not finished.** When the
+  garbage collector takes a native stream whose sending half was neither
+  finished nor reset, or an outgoing root Node stream is destroyed without an
+  error before `end()`, the half is reset with application code 0: the peer
+  reads the bytes that arrived, then `E_STREAM_RESET` with `streamErrorCode`
+  0, on native and wasm peers. 0.3.0 dropped the half, which quinn finishes,
+  so the peer read a clean end of stream it could not tell from a complete
+  one; bytes still queued were sent, where the reset may discard them.
+  Client and server, bidi and uni (an idle bidi half included). A session
+  that ends first still sends nothing for its streams. Call `end()` (or
+  `writer.close()`) on every stream you mean to complete.
 
 #### Changes between the 1.0.0 release candidates
 
