@@ -1153,6 +1153,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native `createServer` keeps listening until `close()` even when the app
+  holds no reference to the returned server. Only that object referenced the
+  native handle, so once it was unreachable the garbage collector finalized
+  the handle, the accept loop stopped and the port was released with no log
+  or error; the Getting Started and README server samples, a module-level
+  `const server = createServer(...)` nothing else touches, exited about 40 ms
+  after printing their port. The handle is now held from a successful start
+  until its native close settles, so `/portable` on native is covered too,
+  and a closed server is collectable and lets the process exit as before.
+
 - Two or more wasm stream writes parked on flow control at once no longer
   stall until `backpressureTimeoutMs`. A parked write retried after each
   endpoint pump, and its own retry pumped, so two parked writers woke each
