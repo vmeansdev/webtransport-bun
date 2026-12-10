@@ -33,10 +33,10 @@ export type MetricsSnapshot = {
 	datagramsDroppedQueueSession?: number;
 	/**
 	 * Both engines. The share of {@link datagramsDropped} the QUIC transport
-	 * received for a server session and the server never pulled: dropped by
-	 * the transport's receive buffer (oldest first) while the session's budget
-	 * was full, or still in it when the session ended. Counted when the
-	 * session ends, so it lags the loss while the session lives.
+	 * evicted, oldest first, from a server connection's full datagram receive
+	 * buffer (the server stops pulling while a session's budget is full).
+	 * Live: each snapshot includes the evictions so far on open sessions, and
+	 * those of ended sessions stay counted.
 	 */
 	datagramsDroppedTransportBuffer?: number;
 	/** Native ingest only. Park events when session slack cannot fit maxDatagramSize. */

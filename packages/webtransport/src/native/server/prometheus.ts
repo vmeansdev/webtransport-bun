@@ -96,7 +96,7 @@ export function metricsToPrometheus(
 
 	if (m.datagramsDroppedTransportBuffer !== undefined) {
 		lines.push(
-			`# HELP ${p}datagrams_dropped_transport_buffer Datagrams the transport received and the server never pulled (also in datagrams_dropped)`,
+			`# HELP ${p}datagrams_dropped_transport_buffer Datagrams the transport evicted from a full receive buffer (also in datagrams_dropped)`,
 			`# TYPE ${p}datagrams_dropped_transport_buffer counter`,
 			`${p}datagrams_dropped_transport_buffer${metricLabels} ${m.datagramsDroppedTransportBuffer}`,
 		);
