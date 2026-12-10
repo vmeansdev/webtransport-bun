@@ -12,6 +12,7 @@ import type { Duplex, Readable, Writable } from "node:stream";
 import {
 	E_SESSION_CLOSED,
 	peerStreamErrorCode,
+	sendResetCode,
 	WebTransportError,
 } from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
@@ -206,14 +207,6 @@ export function normalizeError(err: unknown): Error {
 const STREAM_ERROR_CODE_RE = /\bE_[A-Z0-9_]+/;
 
 /**
- * The code a failed write resets the send half with: the peer's own code when
- * it stopped us (STOP_SENDING echoes back as RESET_STREAM), else 0.
- */
-export function sendResetCode(err: Error): number {
-	return err instanceof WebTransportError ? (err.streamErrorCode ?? 0) : 0;
-}
-
-/**
  * A stream failure that carries its stable E_* code on `.code`, as the
  * server's web streams and the open/connect paths already do. Native
  * stream calls report failures as `E_CODE[: detail]` strings.
@@ -271,7 +264,7 @@ export function teardownNativeBidiHandle(
 			// Session teardown may already have closed the native stream.
 		}
 		try {
-			nativeHandle?.reset?.(sendError ? sendResetCode(sendError) : 0);
+			nativeHandle?.reset?.(sendResetCode(sendError));
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			console.warn(

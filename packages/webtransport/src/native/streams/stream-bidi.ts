@@ -1,5 +1,5 @@
 import { Duplex, type DuplexOptions } from "node:stream";
-import { checkStreamErrorCode } from "../../shared/errors.js";
+import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
@@ -12,7 +12,6 @@ import {
 	type SessionEndable,
 	type StopSendable,
 	type StreamHandleId,
-	sendResetCode,
 	sessionClosedError,
 	streamError,
 	teardownNativeBidiHandle,

@@ -1,12 +1,11 @@
 import { Writable, type WritableOptions } from "node:stream";
-import { checkStreamErrorCode } from "../../shared/errors.js";
+import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type Resettable,
 	type SessionEndable,
 	type StreamHandleId,
-	sendResetCode,
 	sessionClosedError,
 	type WriteErrorSource,
 	WT_RESET,
@@ -91,9 +90,7 @@ export class SendStream
 			const nativeHandle = this.#nativeHandle;
 			if (error && !this.#sessionEnded) {
 				try {
-					nativeHandle?.reset?.(
-						this.#sendError ? sendResetCode(this.#sendError) : 0,
-					);
+					nativeHandle?.reset?.(sendResetCode(this.#sendError));
 				} catch (err) {
 					const msg = err instanceof Error ? err.message : String(err);
 					console.warn(

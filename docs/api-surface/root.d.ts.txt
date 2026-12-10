@@ -328,7 +328,6 @@ export type StreamHandleId = number;
 export declare const DEFAULT_STRICT_STREAM_ERRORS: boolean;
 export declare const SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS: boolean;
 export declare function normalizeError(err: unknown): Error;
-export declare function sendResetCode(err: Error): number;
 export declare function streamError(reason: unknown): Error;
 export declare function finishNativeSendHandle(h: any, callback: (error?: Error | null) => void, fail: (reason: unknown) => void): void;
 export declare function teardownNativeBidiHandle(nativeHandle: any, shouldAbort: boolean, sendError: Error | null): void;
