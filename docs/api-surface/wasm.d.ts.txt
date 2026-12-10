@@ -76,6 +76,7 @@ export type MetricsSnapshot = {
     datagramsDroppedTooLarge?: number;
     datagramsDroppedQueueGlobal?: number;
     datagramsDroppedQueueSession?: number;
+    datagramsDroppedTransportBuffer?: number;
     datagramsSkippedQueueFull?: number;
     queuedBytesGlobal: number;
     backpressureWaitCount: number;

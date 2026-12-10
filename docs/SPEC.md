@@ -1308,7 +1308,10 @@ Receive overflow policy (both engines):
    session is dropped if it does not fit, so a session that does not read
    never stalls its siblings. A native session is its own connection, so the
    case does not arise there. Until 1.0.0 a WASM server never stopped pulling
-   and dropped every datagram past the budget.
+   and dropped every datagram past the budget. What the transport buffer
+   drops, and what is still in it when the session ends, is counted in
+   `datagramsDropped` and `datagramsDroppedTransportBuffer` when the session
+   ends (docs/METRICS.md); until 1.0.0 native counted it nowhere.
 2. A client never stops pulling: a datagram that does not fit the client
    session's budget is dropped, on both engines.
 3. A datagram that has been pulled but cannot be queued for the application

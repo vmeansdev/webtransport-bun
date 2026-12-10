@@ -860,6 +860,13 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **`datagramsDroppedTransportBuffer`** on the server `MetricsSnapshot`, both
+  engines, and `webtransport_datagrams_dropped_transport_buffer` in
+  `metricsToPrometheus()`: the share of `datagramsDropped` the transport
+  received for a server session and the server never pulled (dropped by the
+  receive buffer while the session's budget was full, or still in it at the
+  end), counted when the session ends (docs/METRICS.md).
+
 - **Idle streams: `limits.streamIdleWarningMs` and `streamsIdle`.** Both
   engines, servers and clients (default 30000 ms, 0 off). Every session's
   `metricsSnapshot()` reports `streamsIdle`, the active streams the
@@ -1189,6 +1196,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   default before). A connection carrying several sessions stops pulling only
   when all of them are full, so one session that does not read never stalls
   its siblings. Clients keep pulling and dropping on both engines, unchanged.
+
+- Datagrams the QUIC transport's receive buffer dropped while a native
+  server session's budget was full are counted. Native parks ingest and
+  quinn's 256 KiB buffer then drops its oldest datagrams, which reached no
+  counter: with a 64 KiB budget and 1500 unread datagrams, 879 were lost and
+  `datagramsDropped` read 0, though the docs said queue-full drops are
+  counted. Both engines now count them, and the ones still buffered when the
+  session ends, in `datagramsDropped` when the session ends, so
+  once a server session has ended every datagram it received was delivered
+  or counted.
 
 - A wasm `writer.close()` (and the raw `WasmStream.finish()`, which now
   returns a promise) resolves once the peer has acknowledged every byte and

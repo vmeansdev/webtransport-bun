@@ -281,6 +281,7 @@ const TYPED_METRICS_KEYS = {
 	datagramsDroppedTooLarge: true,
 	datagramsDroppedQueueGlobal: true,
 	datagramsDroppedQueueSession: true,
+	datagramsDroppedTransportBuffer: true,
 	datagramsSkippedQueueFull: true,
 	queuedBytesGlobal: true,
 	backpressureWaitCount: true,

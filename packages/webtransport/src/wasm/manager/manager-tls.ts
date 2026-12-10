@@ -91,6 +91,8 @@ export function buildManagerMetricsSnapshot(params: {
 			(rust.rateLimitedDatagramIngressCount ?? 0) +
 			(rust.datagramsDroppedCount ?? 0),
 		datagramsDroppedTooLarge: rust.datagramsDroppedTooLargeCount ?? 0,
+		datagramsDroppedTransportBuffer:
+			rust.datagramsDroppedTransportBufferCount ?? 0,
 		queuedBytesGlobal: params.queuedBytesGlobal,
 		backpressureWaitCount: params.backpressureWaitCount,
 		backpressureTimeoutCount: params.backpressureTimeoutCount,

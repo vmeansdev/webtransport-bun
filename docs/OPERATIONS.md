@@ -18,7 +18,9 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   and they wait in the transport's 256 KiB per-connection receive buffer,
   which drops its oldest past that; a datagram that reaches a full receive
   queue is dropped (`E_QUEUE_FULL`, counted in `datagramsDropped`) rather than
-  stalling the session (docs/SPEC.md, "Receive overflow policy").
+  stalling the session (docs/SPEC.md, "Receive overflow policy"). The
+  buffer's drops are counted in `datagramsDropped` and
+  `datagramsDroppedTransportBuffer` when the session ends, not as they happen.
 
 ## WASM footguns (multi-session / 0-RTT / QPACK)
 
@@ -683,7 +685,9 @@ release candidate can be redone.
   256 KiB per connection that is not being read, on top of the flow-control
   budget in "Flow-control windows" above. The WASM engine uses the same cap
   since 1.0.0 (quinn's default, 1.25 MB, before), now that a WASM server
-  also stops pulling datagrams while its session budget is full.
+  also stops pulling datagrams while its session budget is full. What the
+  buffer drops is counted in `datagramsDroppedTransportBuffer` (and
+  `datagramsDropped`) when the session ends, on both engines.
 - **The wtransport fork reads datagrams in a dedicated per-connection pump
   task** (was: inline in the connection driver's `select!`). A datagram now
   wakes only that task instead of re-polling the driver's accept and

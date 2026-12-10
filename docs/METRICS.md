@@ -25,6 +25,7 @@ every server into one group. Snapshot fields not listed here are available from
 | `webtransport_datagrams_in` | counter | Datagrams received |
 | `webtransport_datagrams_out` | counter | Datagrams sent |
 | `webtransport_datagrams_dropped` | counter | Datagrams dropped (sum of the drop causes below) |
+| `webtransport_datagrams_dropped_transport_buffer` | counter | The share of `datagrams_dropped` the transport received and the server never pulled (`datagramsDroppedTransportBuffer`), counted when the session ends |
 | `webtransport_backpressure_wait_total` | counter | Datagram sends that found the byte budget full, counted per failed reservation attempt |
 | `webtransport_backpressure_timeout_total` | counter | Times the backpressure timeout fired |
 | `webtransport_rate_limited_total` | counter | Handshakes, stream opens and incoming datagrams refused by a per-IP rate limit |
@@ -47,11 +48,12 @@ every server into one group. Snapshot fields not listed here are available from
 | streamsActive | number | Active streams (bidi + uni); a refused stream (cap or rate limit) counts on neither engine. A stream this side opened and then dropped without closing differs: native gives its slot back when the stream object is garbage-collected, wasm keeps it until the stream or its session ends, so after a collection native can read lower |
 | sessionTasksActive | number | Native: internal session tasks. WASM has no tasks: an alias of `sessionsActive`, kept because the shared snapshot type and the Prometheus export carry it |
 | streamTasksActive | number | Native: internal stream tasks. WASM has no tasks: an alias of `streamsActive`, as above |
-| datagramsIn | number | Datagrams received. Native counts dropped ones too (`datagramsDropped`); WASM counts only delivered ones |
+| datagramsIn | number | Datagrams received. Native counts dropped ones too (`datagramsDropped`); WASM counts only delivered ones. Neither counts a datagram the transport holds while the server is not pulling (a full session budget): it is counted when it is pulled, or in `datagramsDroppedTransportBuffer` if it never is |
 | datagramsOut | number | Datagrams sent |
-| datagramsDropped | number | Inbound datagrams dropped at ingest (oversize, datagram rate-limit, or queued-bytes budget). Native identity: this equals the four reason fields below when those fields are present. |
+| datagramsDropped | number | Inbound datagrams dropped: at ingest (oversize, datagram rate-limit, or queued-bytes budget), or by the transport's receive buffer before ingest pulled them (`datagramsDroppedTransportBuffer`, counted when the session ends). Native identity: this equals the five reason fields below when those fields are present. Once a server session has ended, every datagram its connection received was either delivered to the application or counted here (a datagram delivered to the session's queue that the application never read before the session ended is neither) |
 | datagramsDroppedTooLarge | number? | Inbound datagram larger than the server's `maxDatagramSize`, dropped at ingest after the rate check and counted in `datagramsDropped` too. Native and WASM (WASM up to 1.0.0-rc.5 delivered such a datagram and omitted the field). A client delivers an inbound datagram over its own `maxDatagramSize` on both engines and counts nothing. |
 | datagramsDroppedQueueSession | number? | Native ingest: per-session queued-bytes budget. Omitted on WASM. |
+| datagramsDroppedTransportBuffer | number? | Both engines: datagrams the QUIC transport received for a server session and the server never pulled, because the transport's 256 KiB per-connection receive buffer dropped them (oldest first) while the session's budget was full and ingest was not pulling, or because they were still in it when the session ended. Counted in `datagramsDropped` too. Settled when the session ends, because the transport does not say how many it still holds: while the session lives a held datagram may yet be delivered, so the loss shows up only at the end. Native settles when the session's ingest stops; a datagram arriving after that (during the closing period of a close the server started) is counted nowhere. WASM settles when the last session on the connection ends, counting what arrived for an already-ended session too, and again for anything later when the connection is torn down; a connection carrying several sessions settles them together. |
 | datagramsSkippedQueueFull | number? | Native ingest: times the session task parked `receive_datagram` because remaining session slack could not fit `maxDatagramSize`. Park events, not datagrams. Not part of the drop-reason identity. Omitted on WASM. |
 | datagramsDroppedQueueGlobal | number? | Native ingest: global queued-bytes budget. Omitted on WASM. |
 | datagramsDroppedRateLimited | number? | Native ingest: per-IP datagram ingress rate limit. Also counted in `rateLimitedCount`. Omitted on WASM. |
@@ -168,15 +170,17 @@ Use `histogram_quantile(0.99, rate(webtransport_handshake_latency_seconds_bucket
 
 ## Drop reasons (datagramsDropped)
 
-Native snapshots expose four optional ingest-reason fields; WASM exposes
-`datagramsDroppedTooLarge` alone. When all four are present (native):
+Native snapshots expose five optional reason fields; WASM exposes
+`datagramsDroppedTooLarge` and `datagramsDroppedTransportBuffer`. When all
+five are present (native):
 
-`datagramsDropped == datagramsDroppedTooLarge + datagramsDroppedQueueSession + datagramsDroppedQueueGlobal + datagramsDroppedRateLimited`
+`datagramsDropped == datagramsDroppedTooLarge + datagramsDroppedQueueSession + datagramsDroppedQueueGlobal + datagramsDroppedRateLimited + datagramsDroppedTransportBuffer`
 
 - **datagramsDroppedTooLarge**: datagram larger than `maxDatagramSize`
 - **datagramsDroppedQueueSession**: per-session queued-bytes budget
 - **datagramsDroppedQueueGlobal**: global queued-bytes budget
 - **datagramsDroppedRateLimited**: per-IP datagram ingress rate limit (also counted in `rateLimitedCount`)
+- **datagramsDroppedTransportBuffer**: received by the transport and never pulled (see the table above); counted when the session ends
 
 WASM omits the other three reason fields. Do not treat omitted-or-undefined reasons as
 zero, and do not use mixed `rateLimitedCount` (handshakes + streams + datagrams)
@@ -184,8 +188,10 @@ to attribute datagram drops. Prometheus `datagrams_dropped` remains the sum.
 
 `datagramsSkippedQueueFull` is a separate native counter of **park events**
 (ingest did not call `receive_datagram` because remaining per-session slack
-could not fit `maxDatagramSize`). It is not a fifth drop reason and is omitted
-on WASM. Do not treat omit as zero.
+could not fit `maxDatagramSize`). It is not a drop reason and is omitted
+on WASM, whose server parks the same way. Do not treat omit as zero. The
+datagrams that pile up while ingest is parked wait in the transport's receive
+buffer; those it drops are `datagramsDroppedTransportBuffer`.
 
 Send-path queued-bytes waits time out as `E_BACKPRESSURE_TIMEOUT` and do **not**
 increment `datagramsDropped`.
