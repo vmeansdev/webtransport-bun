@@ -2,6 +2,44 @@
 
 use super::*;
 
+/// Whether a session has ended, as everything attached to it sees it: the
+/// datagram paths, stream accepts and every stream's write admission read the
+/// same flag. It is set once by whatever learns of the end first (a local
+/// close, the peer's close, the connection's loss, server shutdown, a send
+/// half whose write failed because the session went) and setting it wakes
+/// everyone parked on the session, so a write waiting for budget fails with
+/// E_SESSION_CLOSED instead of waiting for bytes the end gives back.
+#[derive(Default)]
+pub struct SessionLifecycle {
+    closed: Arc<AtomicBool>,
+    notify: Arc<Notify>,
+}
+
+impl SessionLifecycle {
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.notify.notify_waiters();
+    }
+
+    /// Resolves on the next [`Self::close`]; like any `Notified`, it counts
+    /// from its creation, so create it before checking [`Self::is_closed`].
+    pub fn closing(&self) -> tokio::sync::futures::Notified<'_> {
+        self.notify.notified()
+    }
+
+    pub(crate) fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.closed)
+    }
+
+    pub(crate) fn notifier(&self) -> Arc<Notify> {
+        Arc::clone(&self.notify)
+    }
+}
+
 /// Remove session from registry. Call when connection closes.
 pub fn remove(session_id: &str) {
     mark_closed_and_notify_capacity_waiters(session_id);
@@ -108,12 +146,11 @@ fn mark_closed_and_notify_capacity_waiters(session_id: &str) {
 }
 
 fn mark_state_closed_and_notify(state: &SessionState) {
-    state
-        .datagram_lifecycle_closed
-        .store(true, Ordering::Release);
+    // Also sets `datagram_lifecycle_closed` and wakes datagram readers: they
+    // share the lifecycle's flag and notifier.
+    state.session_metrics.lifecycle.close();
     state.stream_capacity_notify.notify_waiters();
     state.datagram_capacity_notify.notify_waiters();
-    state.datagram_lifecycle_notify.notify_waiters();
     state.metrics.datagram_capacity_notify.notify_waiters();
     state.bidi_discard.wake();
     state.uni_discard.wake();

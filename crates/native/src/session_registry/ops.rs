@@ -59,8 +59,8 @@ pub fn insert(
     let session_metrics = Arc::new(SessionMetrics::default());
     let stream_capacity_notify = Arc::new(Notify::new());
     let datagram_capacity_notify = Arc::new(Notify::new());
-    let datagram_lifecycle_notify = Arc::new(Notify::new());
-    let datagram_lifecycle_closed = Arc::new(AtomicBool::new(false));
+    let datagram_lifecycle_notify = session_metrics.lifecycle.notifier();
+    let datagram_lifecycle_closed = session_metrics.lifecycle.flag();
     let bidi_discard = StreamDiscardState::new(Arc::clone(&datagram_lifecycle_closed));
     let uni_discard = StreamDiscardState::new(Arc::clone(&datagram_lifecycle_closed));
     let state = SessionState {
