@@ -586,6 +586,7 @@ export interface WasmSessionEvents {
     onStreamData?: (conn: number, stream: number, data: Uint8Array, fin: boolean, hostToken?: number) => void;
     onStreamReset?: (conn: number, stream: number, code: number) => void;
     onStreamStopped?: (conn: number, stream: number, code: number) => void;
+    onStreamFinished?: (conn: number, stream: number) => void;
 }
 export interface WasmEndpointConstructorOptions {
     limits: {
@@ -727,6 +728,10 @@ export type DecodedWasmEvent = {
     conn: number;
     stream: number;
     code: number;
+} | {
+    type: "stream-finished";
+    conn: number;
+    stream: number;
 } | {
     type: "unknown";
     tag: number;
