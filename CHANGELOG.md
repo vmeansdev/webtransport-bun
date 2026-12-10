@@ -1186,6 +1186,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `docs/SPEC.md` said ending a stream with its session sends nothing on the
+  wire. draft-ietf-webtrans-http3 §6 requires resetting and stopping the
+  session's streams with `WT_SESSION_GONE`, which wasm does on every stream
+  and native on the streams it never handed to the application; the
+  contract now says so, and that no stream code the peer could take for the
+  application's goes out. Pinned for every engine pair, the receiver as
+  client and server, uni and bidi, held with unread bytes or never accepted,
+  by `test/cross-engine/session-end-sends-no-stop.test.ts`.
+
 - A wasm write on a stream whose peer stopped it with `WT_SESSION_GONE`
   (a native peer does that for the streams it never accepted as its session
   ends) now fails with `E_SESSION_CLOSED`. The engine retired the half at
