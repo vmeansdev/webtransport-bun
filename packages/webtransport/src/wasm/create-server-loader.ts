@@ -140,17 +140,10 @@ export function reportSessionCallbackError(
 	err: unknown,
 	logging: boolean,
 ): void {
-	// onSession runs inside the endpoint's establishment dispatch, before the
-	// CONNECT response has left. Closing there puts the close in the same
-	// flight, which a native client reads as a refused connect; one task later
-	// the peer sees an established session end, as it does from a native
-	// server, whose close always trails the accept by a JS round trip.
-	setTimeout(() =>
-		session.close({
-			code: ONSESSION_FAILED_CLOSE_CODE,
-			reason: ONSESSION_FAILED_CLOSE_REASON,
-		}),
-	);
+	session.close({
+		code: ONSESSION_FAILED_CLOSE_CODE,
+		reason: ONSESSION_FAILED_CLOSE_REASON,
+	});
 	let hooked = false;
 	const hook = manager?.onCallbackError;
 	if (hook) {

@@ -168,22 +168,14 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 							const ready = await settle(first.ready, "peer ready");
 							const closed = await settle(first.closed, "peer closed");
 							expect(JSON.stringify({ ready, closed })).not.toContain(SECRET);
-							if (clientEngine === "native" && !ready.ok) {
-								// The native client's connect race: a session that closes
-								// before JavaScript takes its handle rejects `ready` without
-								// the close pair (connectRaceMessage). Rare on loopback;
-								// tolerated here so this file pins the server's behaviour.
-								expect(ready.code).toBe("E_SESSION_CLOSED");
-							} else {
-								expect(ready.ok).toBe(true);
-								expect(closed).toEqual({
-									ok: true,
-									value: {
-										closeCode: ONSESSION_FAILED_CLOSE_CODE,
-										reason: ONSESSION_FAILED_CLOSE_REASON,
-									},
-								});
-							}
+							expect(ready.ok).toBe(true);
+							expect(closed).toEqual({
+								ok: true,
+								value: {
+									closeCode: ONSESSION_FAILED_CLOSE_CODE,
+									reason: ONSESSION_FAILED_CLOSE_REASON,
+								},
+							});
 
 							const own = await withTimeout(
 								sessions[0]!.closed,
@@ -258,7 +250,11 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 					WAIT_MS,
 					"session accepted",
 				);
-				await withTimeout(failing[0]!.closed, WAIT_MS, "failing session closed");
+				await withTimeout(
+					failing[0]!.closed,
+					WAIT_MS,
+					"failing session closed",
+				);
 				expect(printed.filter((line) => line.includes(SECRET))).toEqual([
 					`[webtransport] E_INVALID_ARGUMENT: onSession callback threw: ${SECRET}`,
 				]);

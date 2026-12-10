@@ -1035,14 +1035,9 @@ both engines; a wasm server's event also carries
 failure is never dropped. On wasm a manager `onCallbackError` hook, when one is
 installed, also receives the error, and then the console is skipped.
 
-A native client can see such a session's `ready` reject with
-`E_SESSION_CLOSED` instead of settling `closed` with the pair, when the close
-reaches it before the connect has handed the session to JavaScript (the
-addon drops a closed session's handle, so the close pair is lost too). This is
-the native client's connect race, the same for any server that closes a
-session at once; a wasm server sends the close one task after `onSession`
-returns, so the peer sees the session established first, as it does from a
-native server.
+The close is sent from inside `onSession`'s failure handling, so on a wasm
+server it can leave in the same flight as the CONNECT response; every client
+still sees the session established and then closed with the pair.
 
 In 0.3.0 a throwing or rejecting `onSession` left the session open and logged
 `E_INTERNAL: onSession callback threw: <message>`. The 1.0.0 release
