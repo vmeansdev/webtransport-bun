@@ -18,6 +18,7 @@ import { StreamActivity } from "../../shared/stream-idle.js";
 import type { ErrorCode } from "../../shared/types.js";
 import type { NativeBidiStreamHandle } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
+import { endsWithSession } from "./stream-common.js";
 
 /** @internal */
 export type ServerStreamResource = {
@@ -45,9 +46,13 @@ export class ServerBidiResource implements ServerStreamResource {
 	disposed = false;
 	/** Set when the session ended before this stream finished by itself. */
 	sessionEnded = false;
-	/** The read failure (the session ending) that ended both halves; later
-	 * writes fail with it. A peer reset ends the readable alone. */
+	/** The read failure that ended both halves; later writes fail with it.
+	 * A peer reset ends the readable alone. */
 	terminalError: WebTransportError | null = null;
+	/** A read or write failed because the session is ending: the stream ends
+	 * with it (`endWithSession`), whose teardown waits for the close. Torn
+	 * down now, it could put code 0 on the wire ahead of the close. */
+	sessionGone = false;
 	readableDone = false;
 	writableDone = false;
 	/** True once the W3C readable began reading the handle (its first direct
@@ -153,7 +158,8 @@ export class ServerBidiResource implements ServerStreamResource {
 				return mapped;
 			}
 			this.terminalError ??= mapped;
-			this.release(true);
+			if (endsWithSession(err)) this.sessionGone = true;
+			else this.release(true);
 			return mapped;
 		},
 		onCancel: (reason) => this.cancel(reason),
@@ -188,7 +194,7 @@ export class ServerBidiResource implements ServerStreamResource {
 	async write(chunk: Uint8Array): Promise<void> {
 		this.activity.touch();
 		const current = this.handle;
-		if (!current || this.disposed) {
+		if (!current || this.disposed || this.sessionGone) {
 			throw (
 				this.terminalError ??
 				new WebTransportError(E_SESSION_CLOSED as ErrorCode)
@@ -200,13 +206,7 @@ export class ServerBidiResource implements ServerStreamResource {
 		try {
 			unwrapNativeVoid(await current.write(Buffer.from(bytes)));
 		} catch (err) {
-			this.writableDone = true;
-			try {
-				current.reset?.(0);
-			} catch {
-				// Session teardown may already have closed the stream.
-			}
-			this.maybeRelease();
+			this.failSend(current, err);
 			throw toWebTransportError(err);
 		}
 	}
@@ -214,8 +214,11 @@ export class ServerBidiResource implements ServerStreamResource {
 	async close(): Promise<void> {
 		this.activity.touch();
 		const current = this.handle;
-		if (!current || this.disposed) {
-			throw new WebTransportError(E_SESSION_CLOSED as ErrorCode);
+		if (!current || this.disposed || this.sessionGone) {
+			throw (
+				this.terminalError ??
+				new WebTransportError(E_SESSION_CLOSED as ErrorCode)
+			);
 		}
 		try {
 			const finish = current.finishWait ?? current.finish;
@@ -223,15 +226,26 @@ export class ServerBidiResource implements ServerStreamResource {
 			this.writableDone = true;
 			this.maybeRelease();
 		} catch (err) {
-			this.writableDone = true;
-			try {
-				current.reset?.(0);
-			} catch {
-				// Session teardown may already have closed the stream.
-			}
-			this.maybeRelease();
+			this.failSend(current, err);
 			throw toWebTransportError(err);
 		}
+	}
+
+	/** A failed write or finish resets the send half with code 0, unless the
+	 * session's end failed it: the stream then ends with the session. */
+	private failSend(current: NativeBidiStreamHandle, err: unknown): void {
+		this.writableDone = true;
+		if (endsWithSession(err)) {
+			this.sessionGone = true;
+			this.terminalError ??= toWebTransportError(err);
+			return;
+		}
+		try {
+			current.reset?.(0);
+		} catch {
+			// Session teardown may already have closed the stream.
+		}
+		this.maybeRelease();
 	}
 
 	abort(reason: unknown): void {
@@ -251,6 +265,7 @@ export class ServerBidiResource implements ServerStreamResource {
 	}
 
 	private maybeRelease(): void {
-		if (this.readableDone && this.writableDone) this.release(false);
+		if (this.readableDone && this.writableDone && !this.sessionGone)
+			this.release(false);
 	}
 }

@@ -1186,6 +1186,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native server W3C stream whose read, write or `close()` fails with
+  `E_SESSION_CLOSED` (the connection lost, or the peer's `WT_SESSION_GONE`)
+  now ends with its session: its teardown waits for the session's close as
+  every other stream's does, and later writes fail with the same error. It
+  used to stop and reset itself with code 0 at once, on a connection that
+  could still be open. Pinned by
+  `test/native/streams/server-resource-session-gone.test.ts`.
+
 - A native client Node stream that holds bytes received but unread when its
   session ends no longer stops the peer with code 0 ahead of the close: the
   session's end destroyed a unidirectional `Readable` with buffered bytes and
