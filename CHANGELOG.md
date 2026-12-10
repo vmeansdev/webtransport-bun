@@ -224,10 +224,12 @@ changed, why, and how to migrate.
   garbage collector takes a native stream whose sending half was neither
   finished nor reset, or an outgoing root Node stream is destroyed without an
   error before `end()`, the half is reset with application code 0: the peer
-  reads the bytes that arrived, then `E_STREAM_RESET` with `streamErrorCode`
-  0, on native and wasm peers. 0.3.0 dropped the half, which quinn finishes,
-  so the peer read a clean end of stream it could not tell from a complete
-  one; bytes still queued were sent, where the reset may discard them.
+  reads at most the bytes it took before the reset arrived, then
+  `E_STREAM_RESET` with `streamErrorCode` 0, on native and wasm peers. 0.3.0
+  dropped the half, which quinn finishes, so the peer read every byte written
+  and a clean end of stream it could not tell from a complete one; the reset
+  discards bytes not yet sent and bytes the peer received but has not read,
+  those of writes that already resolved included.
   Client and server, bidi and uni (an idle bidi half included). A session
   that ends first still sends nothing for its streams. Call `end()` (or
   `writer.close()`) on every stream you mean to complete.

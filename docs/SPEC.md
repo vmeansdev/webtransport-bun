@@ -782,8 +782,9 @@ in `streamsAbandoned` on its session and, for a server session, on the server
 (docs/OPERATIONS.md, "Abandoned streams"). The collector resets the sending
 half of such a stream, unless it was finished or reset already, with
 application code 0 (RESET_STREAM), so the peer's read fails with
-`E_STREAM_RESET` and `streamErrorCode` 0 after the bytes that arrived; the
-same holds for an outgoing Node stream destroyed without an error before
+`E_STREAM_RESET` and `streamErrorCode` 0. The reset discards every byte the
+peer has not read yet, those of writes that already resolved included, so
+the peer reads at most what it took before the reset arrived; the same holds for an outgoing Node stream destroyed without an error before
 `end()`. Until 1.0.0 the half was finished instead, and the peer read a clean
 end of stream it could not tell from a complete one. A stream still held is
 never collected, a writable that refused a chunk included.
