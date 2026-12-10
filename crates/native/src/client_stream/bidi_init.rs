@@ -148,6 +148,13 @@ impl ClientBidiStreamHandle {
         if let Some((recv_stream, _guard)) = pending {
             result = discard_recv_stream(recv_stream, scratch).await;
         }
+        // The drain has nothing to answer: end the reply with a FIN, which
+        // disposing an unfinished send half would turn into a reset.
+        if let Ok(mut lazy) = self.lazy_send_stream.lock() {
+            if let Some(mut send) = lazy.take() {
+                let _ = send.quic_stream_mut().finish();
+            }
+        }
         self.dispose_resources();
         self.release_live_counter();
         result
