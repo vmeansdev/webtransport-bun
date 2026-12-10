@@ -63,7 +63,7 @@ pub(super) async fn run_write_bridge(
                 Idle::Command(None) => return Ok(()),
                 Idle::Stopped(Ok(Some(raw))) => {
                     let code = crate::stream_fault::peer_app_code(raw.into_inner());
-                    state.record_fault(StreamFault::PeerStopped(code));
+                    state.record_fault(StreamFault::peer_stopped(raw.into_inner()));
                     return Err(code);
                 }
                 // Lost connection (or nothing to stop): only commands can end

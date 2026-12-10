@@ -1168,6 +1168,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native stream write whose session ends while the write is waiting on
+  flow control now fails with `E_SESSION_CLOSED` (`source: "session"`, no
+  `streamErrorCode`), as on wasm. It failed with `E_STREAM_RESET`, including
+  on the side that closed, and against a wasm peer with `E_STOP_SENDING`
+  carrying the raw `WT_SESSION_GONE` code 386759528; every later write
+  repeated that error. The native send half read a connection closing under a
+  write as a stream reset, and passed the peer's session-gone stop-sending
+  through as an application code. A peer's `STOP_SENDING` with an application
+  code on a live session still surfaces as `E_STOP_SENDING` with its code.
+
 - A server-side session ended by `server.close()` now reports the shutdown
   pair in its own `closed`, as the docs said: `{ code: 3993, reason:
   "E_SERVER_CLOSING" }` on native and `{ code: 0, reason: "endpoint closed" }`

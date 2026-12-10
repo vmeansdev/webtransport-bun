@@ -41,6 +41,17 @@ impl StreamFault {
         }
     }
 
+    /// A peer's STOP_SENDING. `WT_SESSION_GONE` here is the peer dropping the
+    /// stream because its session ended, so it reads as the session closing,
+    /// as [`Self::peer_reset`] does for the receive half.
+    pub(crate) fn peer_stopped(raw: u64) -> Self {
+        if raw == u64::from(WT_SESSION_GONE) {
+            Self::Code(E_SESSION_CLOSED)
+        } else {
+            Self::PeerStopped(peer_app_code(raw))
+        }
+    }
+
     /// The failure from quinn's chunk-level reads (deferred-direct lane).
     pub fn from_quic_read(err: &wtransport::quinn::ReadError) -> Self {
         match err {
@@ -62,11 +73,13 @@ impl StreamFault {
         }
     }
 
-    /// The failure from a write or finish on the send half.
+    /// The failure from a write or finish on the send half. A connection that
+    /// closed under the write, locally or by the peer, ended the session.
     pub fn from_write(err: &StreamWriteError) -> Self {
         match err {
-            StreamWriteError::Stopped(code) => Self::PeerStopped(peer_app_code(code.into_inner())),
-            _ => Self::Code(E_STREAM_RESET),
+            StreamWriteError::Stopped(code) => Self::peer_stopped(code.into_inner()),
+            StreamWriteError::NotConnected => Self::Code(E_SESSION_CLOSED),
+            StreamWriteError::Closed | StreamWriteError::QuicProto => Self::Code(E_STREAM_RESET),
         }
     }
 
@@ -203,9 +216,36 @@ mod tests {
             "E_STOP_SENDING: stream stopped by peer (code 44)"
         );
         assert_eq!(
-            StreamFault::from_write(&StreamWriteError::NotConnected),
-            StreamFault::Code("E_STREAM_RESET")
+            StreamFault::from_write(&StreamWriteError::Stopped(VarInt::from_u32(0x170d_7b69))),
+            StreamFault::PeerStopped(0x170d_7b69)
         );
+    }
+
+    #[test]
+    fn write_cut_off_by_the_session_ending_reads_as_the_session_closing() {
+        assert_eq!(
+            StreamFault::from_write(&StreamWriteError::NotConnected),
+            StreamFault::Code("E_SESSION_CLOSED")
+        );
+        let gone = StreamFault::from_write(&StreamWriteError::Stopped(VarInt::from_u32(
+            WT_SESSION_GONE,
+        )));
+        assert_eq!(gone, StreamFault::Code("E_SESSION_CLOSED"));
+        assert_eq!(gone.message(), "E_SESSION_CLOSED");
+        assert_eq!(
+            StreamFault::peer_stopped(u64::from(WT_SESSION_GONE)),
+            StreamFault::Code("E_SESSION_CLOSED")
+        );
+    }
+
+    #[test]
+    fn local_stream_closure_stays_a_stream_reset() {
+        for err in [StreamWriteError::Closed, StreamWriteError::QuicProto] {
+            assert_eq!(
+                StreamFault::from_write(&err),
+                StreamFault::Code("E_STREAM_RESET")
+            );
+        }
     }
 
     #[test]
