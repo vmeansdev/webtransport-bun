@@ -1179,6 +1179,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm stream whose sending half the peer stopped (`STOP_SENDING`) now
+  answers with `RESET_STREAM` carrying the peer's code, as native does, so
+  the peer frees the stream. The wasm engine retired the half without
+  resetting it, and quinn keeps a stopped half open until it is reset, so the
+  peer held the stream and its QUIC stream credit until the connection
+  closed: against a native peer a wasm client could open 213 stopped uni
+  streams and then failed with `E_LIMIT_EXCEEDED`. Writes still fail with
+  `E_STOP_SENDING` and the peer's code.
+
 - A native session closed while the application held a Node stream with
   bytes buffered but unread and an unfinished sending half no longer ends
   that stream on the wire ahead of the close. The session's end destroyed

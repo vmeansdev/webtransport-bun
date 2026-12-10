@@ -45,11 +45,7 @@ impl WtEndpoint {
                     // Peer STOP_SENDING on OUR send half: writes will fail from
                     // now on. The recv half (if any) is untouched — this is NOT
                     // an inbound reset.
-                    self.on_stream_stopped(
-                        h,
-                        id,
-                        classify_peer_stream_code(error_code.into_inner()),
-                    );
+                    self.on_stream_stopped(h, id, error_code);
                 }
                 QuicEvent::Stream(StreamEvent::Finished { id }) => {
                     // The peer acknowledged our FIN, so it has the close
