@@ -69,7 +69,8 @@ pub struct ServerMetrics {
     pub datagrams_dropped_queue_global: AtomicU64,
     pub datagrams_dropped_queue_session: AtomicU64,
     /// Received datagrams quinn evicted from a full receive buffer, folded in
-    /// when each session ends; see `fold_transport_buffer_drops`.
+    /// whenever a snapshot reads the live sessions and once more when each
+    /// session ends; see `fold_transport_buffer_drops`.
     pub datagrams_dropped_transport_buffer: AtomicU64,
     pub datagrams_skipped_queue_full: AtomicU64,
     pub queued_bytes_global: AtomicU64,
