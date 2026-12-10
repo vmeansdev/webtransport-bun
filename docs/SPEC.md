@@ -784,8 +784,12 @@ sending half of such a stream, unless it was finished or reset already, as
 0.3.0 did: the bytes of every write that resolved are sent, and the peer
 reads all of them, then a clean end of stream; a bidirectional stream never
 written ends with no bytes. The same holds for an outgoing unidirectional Node
-stream destroyed without an error before `end()`. The peer cannot tell such a
-stream from one the application completed, so finish every stream you mean
+stream destroyed without an error before `end()`. A bidirectional Node
+`Duplex` differs: `destroy()` without an error before `end()` resets its
+sending half with code 0, so the peer reads `E_STREAM_RESET` and may lose
+bytes it had not read yet; 0.3.0 finished that half. Call `end()` first to
+complete it. The peer cannot tell a stream finished this way from one the
+application completed, so finish every stream you mean
 to complete (`end()`, `writer.close()`) and watch `streamsAbandoned` for the
 ones you forgot. A session that ends first sends nothing for its streams,
 neither the FIN nor a reset. A stream still held is never collected, a
