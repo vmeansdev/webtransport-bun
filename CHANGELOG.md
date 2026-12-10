@@ -1177,6 +1177,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   write as a stream reset, and passed the peer's session-gone stop-sending
   through as an application code. A peer's `STOP_SENDING` with an application
   code on a live session still surfaces as `E_STOP_SENDING` with its code.
+  Two races at the same moment are closed too: a write parked on the byte
+  budget could resolve once the failed write ahead of it released its bytes,
+  although the bridge then dropped its data unsent, and a write that found
+  its half already reset by the session's teardown reported `E_STREAM_RESET`.
+  Both now fail with `E_SESSION_CLOSED`; a local `reset()` or `finish()` on a
+  live session still gives `E_STREAM_RESET`. Holds for client and server,
+  bidi and uni, Node streams and W3C writers, whether the session ends by
+  either side's `close()`, `server.close()` or an idle timeout. The native
+  stream sink likewise reports a peer's `WT_SESSION_GONE` reset as
+  `E_SESSION_CLOSED` instead of a RESET record with the raw code.
 
 - A server-side session ended by `server.close()` now reports the shutdown
   pair in its own `closed`, as the docs said: `{ code: 3993, reason:
