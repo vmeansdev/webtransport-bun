@@ -7,6 +7,7 @@ import { bidiDirectReadOwner } from "./stream-bidi-direct-read.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,
+	endsWithSession,
 	type Resettable,
 	type SendAbortable,
 	type SessionEndable,
@@ -111,18 +112,18 @@ export class BidiStream
 	 * A failed write or finish terminates the stream: it is destroyed with the
 	 * error, which resets the send half (echoing the peer's STOP_SENDING code
 	 * when that is the failure) and later writes fail with the same error.
-	 * Node's own handling is insufficient here: with autoDestroy off it errors
-	 * the writable without destroying it, so later writes buffer forever with
-	 * their callbacks never run. The receive half goes too: a Node `Duplex`
-	 * has one `destroy()`. Under a direct web readable (the W3C facade) only
-	 * the send half is reset: the web writable is already errored, so Node's
-	 * writable is never written again, and the readable keeps delivering.
+	 * With autoDestroy off Node only errors the writable, and later writes
+	 * would buffer forever. The receive half goes too: a `Duplex` has one
+	 * `destroy()`. Under a direct web readable (the W3C facade) only the send
+	 * half is reset, and the readable keeps delivering. A failure that is the
+	 * session's end ends the stream with it, with nothing on the wire.
 	 */
 	#failSend(err: Error): void {
 		if (this.#sendError || this.#destroyed) return;
 		this.#sendError = err;
-		if (!this.#direct) {
-			this.destroy(err);
+		if (!this.#direct || endsWithSession(err)) {
+			if (this.#direct) this[WT_SESSION_END]();
+			else this.destroy(err);
 			return;
 		}
 		try {
@@ -151,6 +152,7 @@ export class BidiStream
 				readFailed: (err) => {
 					this.#readError ??= err;
 				},
+				endWithSession: () => this[WT_SESSION_END](),
 				stopSending: (code) => this[WT_STOP_SENDING](code),
 				destroyed: () => this.destroyed,
 				destroy: () => this.destroy(),
@@ -204,9 +206,9 @@ export class BidiStream
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			// A pending native read() can keep the handle alive: abort both halves
-			// unless both Node halves completed cleanly, so no reset follows a clean
-			// FIN. Once the session ended, it disposes the handle after the close.
-			if (!this.#sessionEnded)
+			// unless both completed cleanly. Once the session ended (or a read or
+			// write found it ending), it disposes the handle after the close.
+			if (!this.#sessionEnded && !endsWithSession(error))
 				teardownNativeBidiHandle(
 					this.#nativeHandle,
 					!this.#nativeTerminationRequested &&

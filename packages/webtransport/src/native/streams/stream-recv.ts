@@ -9,6 +9,7 @@ import { StreamActivity } from "../../shared/stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,
+	endsWithSession,
 	type SessionEndable,
 	type StopSendable,
 	type StreamHandleId,
@@ -64,8 +65,9 @@ export class RecvStream
 	 * Hand the stream to a direct web readable. EOF destroys cleanly (what
 	 * autoDestroy did after "end"); a failed read sends STOP_SENDING(0) and
 	 * destroys (what `destroy(err)` did, without a Node "error" event the web
-	 * stream already carries); a cancel stops sending with the reason's code
-	 * and destroys.
+	 * stream already carries), unless the session's end failed it, when the
+	 * stream ends with the session; a cancel stops sending with the reason's
+	 * code and destroys.
 	 */
 	[WT_DIRECT_READ_OWNER](
 		mapping: DirectReadMapping,
@@ -84,10 +86,14 @@ export class RecvStream
 			},
 			onError: (err) => {
 				const mapped = mapping.toError(err);
-				try {
-					this.#nativeHandle?.stopSending?.(0);
-				} catch {
-					// Session teardown may already have closed the native stream.
+				if (endsWithSession(err)) {
+					this[WT_SESSION_END]();
+				} else {
+					try {
+						this.#nativeHandle?.stopSending?.(0);
+					} catch {
+						// Session teardown may already have closed the native stream.
+					}
 				}
 				if (!this.destroyed) this.destroy();
 				return mapped;
@@ -129,20 +135,25 @@ export class RecvStream
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
-			if (error && !this.#sessionEnded) {
-				try {
-					nativeHandle?.stopSending?.(0);
-				} catch (err) {
-					const msg = err instanceof Error ? err.message : String(err);
-					console.warn(
-						`[webtransport] unidirectional recv stream stopSending on destroy failed: ${msg}`,
-					);
+			// Ended with its session: the session disposes the handle once the
+			// connection has closed. Disposing it now would stop the unread
+			// half with code 0 on the still-open connection.
+			if (!this.#sessionEnded && !endsWithSession(error)) {
+				if (error) {
+					try {
+						nativeHandle?.stopSending?.(0);
+					} catch (err) {
+						const msg = err instanceof Error ? err.message : String(err);
+						console.warn(
+							`[webtransport] unidirectional recv stream stopSending on destroy failed: ${msg}`,
+						);
+					}
 				}
-			}
-			try {
-				nativeHandle?.dispose?.();
-			} catch {
-				// Resource disposal is best-effort during stream teardown.
+				try {
+					nativeHandle?.dispose?.();
+				} catch {
+					// Resource disposal is best-effort during stream teardown.
+				}
 			}
 			this.#nativeHandle = null;
 		}

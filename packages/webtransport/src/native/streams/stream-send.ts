@@ -3,6 +3,7 @@ import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
+	endsWithSession,
 	type Resettable,
 	type SessionEndable,
 	type StreamHandleId,
@@ -88,7 +89,8 @@ export class SendStream
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
-			if (error && !this.#sessionEnded) {
+			const withSession = this.#sessionEnded || endsWithSession(error);
+			if (error && !withSession) {
 				try {
 					nativeHandle?.reset?.(sendResetCode(this.#sendError));
 				} catch (err) {
@@ -100,7 +102,7 @@ export class SendStream
 			}
 			// Once the session ended, its streams dispose the handle after the
 			// connection closed (see BidiStream's _destroy).
-			if (!this.#sessionEnded) {
+			if (!withSession) {
 				try {
 					nativeHandle?.dispose?.();
 				} catch {

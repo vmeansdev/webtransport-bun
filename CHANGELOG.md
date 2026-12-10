@@ -1186,6 +1186,18 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native client Node stream that holds bytes received but unread when its
+  session ends no longer stops the peer with code 0 ahead of the close: the
+  session's end destroyed a unidirectional `Readable` with buffered bytes and
+  disposed its handle at once, which stopped the unread half on the
+  still-open connection (3 of 10 runs in
+  `test/cross-engine/session-end-sends-no-stop.test.ts`, as
+  `E_STOP_SENDING` code 0 on the peer's write). The handle is released after
+  the connection closed, as 1.0.0 already did for bidi and send streams. A
+  native Node stream whose read or write fails with `E_SESSION_CLOSED` (the
+  peer's `WT_SESSION_GONE` included) now ends with its session the same way,
+  instead of stopping and resetting with code 0.
+
 - A stream still in a native accept queue when its session ends is now
   stopped with `WT_SESSION_GONE`, as draft-ietf-webtrans-http3 §6 asks and
   as its send half already was reset, so the peer reads the session ending.

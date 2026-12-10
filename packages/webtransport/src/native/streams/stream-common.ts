@@ -186,6 +186,19 @@ export type DirectReadable = {
 	): NativeReadableOwner | null;
 };
 
+/**
+ * @internal Whether a stream failed because its session is ending: a read or write
+ * failing with E_SESSION_CLOSED, which the peer's WT_SESSION_GONE also reads
+ * as. Such a stream ends with its session (see {@link WT_SESSION_END}):
+ * nothing of its own goes on the wire, where a STOP_SENDING or RESET_STREAM
+ * with code 0 could reach the peer ahead of the close.
+ */
+export function endsWithSession(err: unknown): boolean {
+	if (err == null) return false;
+	const error = streamError(err);
+	return error instanceof WebTransportError && error.code === E_SESSION_CLOSED;
+}
+
 /** Stream that supports reset via WT_RESET. */
 export type Resettable = { [WT_RESET](code?: number): void };
 /** Stream that supports stopSending via WT_STOP_SENDING. */
