@@ -1186,6 +1186,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A stream still in a native accept queue when its session ends is now
+  stopped with `WT_SESSION_GONE`, as draft-ietf-webtrans-http3 §6 asks and
+  as its send half already was reset, so the peer reads the session ending.
+  Quinn's drop of the unread receive half stopped it with a raw 0, and a
+  peer's pending write failed with `E_STOP_SENDING` code 0 ahead of the
+  close (native server, session close: 5 of 5 runs with a native writer, up
+  to 3 of 5 with a wasm writer, in
+  `test/cross-engine/session-end-sends-no-stop.test.ts`). Pinned by
+  `an_undelivered_receive_half_is_stopped_with_session_gone`.
+
 - A native write waiting on the session's byte budget when the connection
   closed under its stream now fails with `E_SESSION_CLOSED`. A stream whose
   write bridge sat idle saw the connection close without recording it, so

@@ -92,6 +92,7 @@ impl Drop for ClientBidiStreamHandle {
             &self.lazy_send_stream,
             self.delivered.load(Ordering::Acquire),
         );
+        stop_undelivered_receive(&self.deferred_recv, self.delivered.load(Ordering::Acquire));
         self.release_live_counter();
     }
 }

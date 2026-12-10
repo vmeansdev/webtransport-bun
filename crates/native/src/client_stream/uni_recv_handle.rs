@@ -56,6 +56,7 @@ impl Drop for ClientUniRecvHandle {
                 || self.released.load(Ordering::Acquire)
                 || self.read_aborted.load(Ordering::Acquire),
         );
+        stop_undelivered_receive(&self.deferred_recv, self.delivered.load(Ordering::Acquire));
         self.release_live_counter();
     }
 }

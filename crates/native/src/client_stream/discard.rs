@@ -81,7 +81,7 @@ pub(super) const ABANDONED_SEND_CODE: u32 = 0;
 /// End a send half nobody wrote, finished or reset, as its handle lets go of
 /// it. A stream the application never received (it sat in the accept queue,
 /// or its create call lost its caller, when the session ended) is reset with
-/// `WT_SESSION_GONE`, which the peer reads as the session ending (see
+/// `WT_SESSION_GONE` (§6), which the peer reads as the session ending (see
 /// `StreamFault::from_quic_read`); one the application held and let go of is
 /// reset with [`ABANDONED_SEND_CODE`]. Once the connection has closed
 /// neither reset reaches the wire.
@@ -207,6 +207,28 @@ pub(super) async fn acquire_deferred_read_bridge_permit(
         permit = DEFERRED_READ_BRIDGES.clone().acquire_owned() => permit
             .map_err(|_| wt_from_reason("E_SESSION_CLOSED")),
         _ = &mut notified => Err(wt_from_reason("E_STREAM_RESET")),
+    }
+}
+
+/// Stop the receive half of a stream the application never received (it sat
+/// in the accept queue, or its accept call lost its caller, when the session
+/// ended) with `WT_SESSION_GONE`, as draft-ietf-webtrans-http3 §6 asks. Left
+/// to quinn, dropping the unread half would stop it with a raw 0 the peer
+/// cannot tell from an application's code.
+pub(super) fn stop_undelivered_receive(
+    deferred_recv: &Mutex<Option<(wtransport::RecvStream, StreamGuard)>>,
+    delivered: bool,
+) {
+    if delivered {
+        return;
+    }
+    let Ok(mut deferred) = deferred_recv.lock() else {
+        return;
+    };
+    if let Some((mut recv, _guard)) = deferred.take() {
+        let _ = recv
+            .quic_stream_mut()
+            .stop(crate::stream_fault::WT_SESSION_GONE.into());
     }
 }
 

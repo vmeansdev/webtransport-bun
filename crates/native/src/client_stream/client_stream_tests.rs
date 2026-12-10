@@ -1767,6 +1767,75 @@ async fn an_idle_send_half_reports_the_connection_closing_as_the_session_ending(
     );
 }
 
+fn stops_sent(conn: &wtransport::Connection) -> u64 {
+    conn.quic_connection().stats().frame_tx.stop_sending
+}
+
+/// Write until the peer's STOP_SENDING fails a write, within a bound.
+async fn peer_write_fault(send: &mut wtransport::SendStream) -> StreamFault {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Err(e) = send.write_all(&[0; 1024]).await {
+                return StreamFault::from_write(&e);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the peer's write fails within 5s")
+}
+
+/// A stream still in the accept queue when its session ends never reached
+/// the application: its receive half is stopped with WT_SESSION_GONE (§6),
+/// once, which the peer reads as the session ending. Quinn's drop of the
+/// unread half used to stop it with a raw 0, read as E_STOP_SENDING code 0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_undelivered_receive_half_is_stopped_with_session_gone() {
+    let lb = loopback_pair().await;
+    let timeout = std::time::Duration::from_secs(5);
+    let mut peer_uni = lb
+        .client
+        .open_uni()
+        .await
+        .expect("open")
+        .await
+        .expect("uni");
+    peer_uni.write_all(&[1]).await.expect("announce");
+    let recv = tokio::time::timeout(timeout, lb.server.accept_uni())
+        .await
+        .expect("the server sees the uni stream")
+        .expect("accept");
+    let (_uni_slot, guard) = server_slot(false);
+    drop(ClientUniRecvHandle::new_deferred(recv, guard, None));
+
+    let (mut peer_send, mut peer_recv) = lb
+        .client
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    peer_send.write_all(&[1]).await.expect("announce");
+    let (send, recv) = tokio::time::timeout(timeout, lb.server.accept_bi())
+        .await
+        .expect("the server sees the bidi stream")
+        .expect("accept");
+    let (_bidi_slot, guard) = server_slot(true);
+    drop(ClientBidiStreamHandle::new_deferred(
+        recv, send, guard, None,
+    ));
+
+    let gone = StreamFault::Code("E_SESSION_CLOSED");
+    assert_eq!(peer_write_fault(&mut peer_uni).await, gone, "uni");
+    assert_eq!(peer_write_fault(&mut peer_send).await, gone, "bidi send");
+    assert_eq!(
+        read_peer_to_end(&mut peer_recv).await,
+        (vec![], Err(gone)),
+        "bidi recv"
+    );
+    assert_eq!(stops_sent(&lb.server), 2);
+}
+
 /// The control for the test above: on a live connection the same let-go
 /// does put a RESET_STREAM on the wire.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
