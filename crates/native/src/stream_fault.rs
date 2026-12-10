@@ -83,6 +83,11 @@ impl StreamFault {
         }
     }
 
+    /// Whether the failure means the stream's session is over.
+    pub fn ends_session(self) -> bool {
+        self == Self::Code(E_SESSION_CLOSED)
+    }
+
     /// The stable `E_*` code.
     pub fn code(self) -> &'static str {
         match self {

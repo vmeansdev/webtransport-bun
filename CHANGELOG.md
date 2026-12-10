@@ -1186,6 +1186,19 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native write parked on the session's shared byte budget no longer
+  resolves after the session ended. When the session ended, another stream's
+  write failed and its bytes went back to the budget; the parked write took
+  them and resolved before its own stream noticed the end, for bytes nothing
+  sent (1 of 540 runs of the native-writer W3C-client case of
+  `test/cross-engine/session-end-sends-no-stop.test.ts`). The session now has
+  one ended flag, shared by its datagram paths and every stream budget, set by
+  whatever learns of the end first (a write bridge included) before any bytes
+  go back, and setting it wakes a write waiting for budget: a write the end
+  admits or wakes fails with `E_SESSION_CLOSED`, and so does one whose chunk
+  entered the queue after the end. Pinned by
+  `a_write_granted_bytes_the_sessions_end_freed_fails_with_session_closed`.
+
 - `docs/SPEC.md` said ending a stream with its session sends nothing on the
   wire. draft-ietf-webtrans-http3 §6 requires resetting and stopping the
   session's streams with `WT_SESSION_GONE`, which wasm does on every stream

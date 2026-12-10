@@ -1867,6 +1867,41 @@ fn session_full_of_a_sibling_chunk() -> (StreamBudget, StreamChunk) {
     (budget, StreamChunk::new(vec![0u8; 512], Some(sibling), 512))
 }
 
+/// The interleaving behind a write that resolved after its session ended: a
+/// write parked on the session's budget is granted the bytes a sibling's
+/// failed chunk frees. The sibling's bridge marks the end before the chunk
+/// drops, so the parked write fails with E_SESSION_CLOSED and queues nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn a_write_granted_bytes_the_sessions_end_freed_fails_with_session_closed() {
+    let (budget, sibling_chunk) = session_full_of_a_sibling_chunk();
+    let (tx, mut rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(budget.clone()));
+    let write = handle.write_bytes(vec![1u8; 256]);
+    tokio::pin!(write);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut write)
+            .await
+            .is_err(),
+        "the write parks on the full session budget"
+    );
+
+    sibling_chunk.end_session();
+    drop(sibling_chunk);
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), write)
+        .await
+        .expect("the write settles");
+    assert_eq!(
+        outcome.map_err(|e| e.reason),
+        Err("E_SESSION_CLOSED".to_string())
+    );
+    assert!(rx.try_recv().is_err(), "nothing was queued");
+    assert_eq!(
+        queued_send_bytes(&budget),
+        (0, 0),
+        "the grant was given back"
+    );
+}
+
 /// The control: the same bytes freed while the session lives admit the write.
 #[tokio::test(flavor = "current_thread")]
 async fn a_write_granted_bytes_freed_before_the_end_still_resolves() {
@@ -1942,4 +1977,28 @@ async fn a_write_whose_chunk_went_in_after_the_end_fails_with_session_closed() {
         outcome.map_err(|e| e.reason),
         Err("E_SESSION_CLOSED".to_string())
     );
+}
+
+/// A write bridge whose write fails because the connection closed marks the
+/// session ended: it may be the first to learn of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bridge_whose_write_the_connection_closing_failed_marks_the_session_ended() {
+    let b = send_budget(5000, 8 << 20);
+    let lb = loopback_pair().await;
+    let uni = open_uni_handle(&lb, &b).await;
+    // More than the peer's flow-control window: the bridge stays in write_all.
+    uni.write_bytes(vec![1u8; 4 << 20]).await.expect("queued");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!b.session_metrics.lifecycle.is_closed());
+
+    lb.server.close(0u32.into(), b"bye");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !b.session_metrics.lifecycle.is_closed() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the bridge marks the session ended");
+    let reason = uni.write_bytes(vec![2]).await.map_err(|e| e.reason);
+    assert_eq!(reason, Err("E_SESSION_CLOSED".to_string()));
 }

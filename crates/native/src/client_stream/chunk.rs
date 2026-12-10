@@ -63,6 +63,15 @@ impl StreamChunk {
 }
 
 impl StreamChunk {
+    /// Mark the chunk's session ended. A bridge whose write failed because the
+    /// session went calls this before the chunk drops, so a write its freed
+    /// bytes admit sees the end.
+    pub(super) fn end_session(&self) {
+        if let Some(budget) = &self.budget {
+            budget.session_metrics.lifecycle.close();
+        }
+    }
+
     /// Move this chunk's reservation out, so dropping the chunk no longer
     /// releases it: the receive half's [`ReadHold`] keeps it instead.
     pub(super) fn detach_reservation(&mut self) -> Option<HeldReservation> {

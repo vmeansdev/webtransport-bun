@@ -101,7 +101,11 @@ pub(super) async fn run_write_bridge(
                     match written {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => {
-                            state.record_fault(StreamFault::from_write(&e));
+                            let fault = StreamFault::from_write(&e);
+                            if fault.ends_session() {
+                                chunk.end_session();
+                            }
+                            state.record_fault(fault);
                             write_rx.close();
                             return Ok(());
                         }
@@ -135,7 +139,14 @@ pub(super) async fn run_write_bridge(
         let _ = send_stream.reset(code);
     }
     write_rx.close();
-    while write_rx.try_recv().is_ok() {}
+    // A chunk that went in after the session ended marks the end before its
+    // bytes free up, as a failed write does above.
+    let session_ended = state.fault().is_some_and(StreamFault::ends_session);
+    while let Ok(cmd) = write_rx.try_recv() {
+        if let (true, StreamCmd::Data(chunk)) = (session_ended, &cmd) {
+            chunk.end_session();
+        }
+    }
 }
 
 pub(super) fn spawn_bidi_write_bridge_on(
