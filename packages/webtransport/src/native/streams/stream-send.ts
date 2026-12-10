@@ -101,10 +101,14 @@ export class SendStream
 					);
 				}
 			}
-			try {
-				nativeHandle?.dispose?.();
-			} catch {
-				// Resource disposal is best-effort during stream teardown.
+			// Once the session ended, its streams dispose the handle after the
+			// connection closed (see BidiStream's _destroy).
+			if (!this.#sessionEnded) {
+				try {
+					nativeHandle?.dispose?.();
+				} catch {
+					// Resource disposal is best-effort during stream teardown.
+				}
 			}
 			this.#nativeHandle = null;
 		}

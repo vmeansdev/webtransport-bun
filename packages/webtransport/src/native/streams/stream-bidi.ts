@@ -204,17 +204,16 @@ export class BidiStream
 	): void {
 		if (!this.#destroyed) {
 			this.#destroyed = true;
-			const nativeHandle = this.#nativeHandle;
-			// A forced destroy can leave a pending native read() promise holding the
-			// N-API handle alive. Abort both halves unless both Node halves completed
-			// cleanly, so session teardown wakes that read and releases the native
-			// stream object without adding a reset to a clean FIN/finish path.
-			teardownNativeBidiHandle(
-				nativeHandle,
-				!this.#nativeTerminationRequested &&
-					Boolean(error || !this.#readableEnded || !this.#writableFinished),
-				this.#sendError,
-			);
+			// A pending native read() can keep the handle alive: abort both halves
+			// unless both Node halves completed cleanly, so no reset follows a clean
+			// FIN. Once the session ended, it disposes the handle after the close.
+			if (!this.#sessionEnded)
+				teardownNativeBidiHandle(
+					this.#nativeHandle,
+					!this.#nativeTerminationRequested &&
+						Boolean(error || !this.#readableEnded || !this.#writableFinished),
+					this.#sendError,
+				);
 			this.#nativeHandle = null;
 		}
 		callback(error);

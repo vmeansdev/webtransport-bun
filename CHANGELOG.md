@@ -1168,6 +1168,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native session closed while the application held a Node stream with
+  bytes buffered but unread and an unfinished sending half no longer ends
+  that stream on the wire ahead of the close. The session's end destroyed
+  the stream at once and released its native handle while the connection
+  was still open, so the half went out with a FIN that could reach the peer
+  before the close: the peer's pending read ended instead of failing with
+  `E_SESSION_CLOSED` (2 of 16 client and server cases in
+  `test/cross-engine/session-end-sends-no-reset.test.ts` at the previous
+  commit). The handle is now released once the connection has closed, and
+  the session holds every handle it releases that way until then.
+
 - A native client stream from `WebTransport.createUnidirectionalStream()`
   whose writable refused a chunk (anything that is not a `BufferSource`) now
   stays open while the application holds the writable, as on wasm and as a
