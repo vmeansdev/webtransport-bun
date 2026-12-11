@@ -1349,7 +1349,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   `3993` / `E_SERVER_CLOSING` as soon as it began, often before the session's
   close capsule had gone out, so its client read the shutdown pair (3 of 240
   runs before; 34 of 400 with tracing slowing the driver). The endpoint now
-  closes once the server's sessions have ended, bounded at 3 s, and a session
+  closes once the close of every session the application ended is out (its
+  capsule acknowledged, or twice the round-trip time plus 25 ms for a peer
+  that does not answer, at most 3 s), so `server.close()` stays at tens of
+  milliseconds; waiting for those sessions to end instead took about 1 s with
+  a wasm client and 3 s with a gone peer. A session
   whose handshake completes after the shutdown sweep is closed with the
   shutdown pair as the sweep would have. The wasm server was not affected
   (0 of 2,240 runs). `test/cross-engine/server-close-session-closed.test.ts`

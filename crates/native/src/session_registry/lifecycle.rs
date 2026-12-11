@@ -42,6 +42,7 @@ impl SessionLifecycle {
 
 /// Remove session from registry. Call when connection closes.
 pub fn remove(session_id: &str) {
+    super::closing::forget(session_id);
     mark_closed_and_notify_capacity_waiters(session_id);
     if let Some((_, state)) = REGISTRY.remove(session_id) {
         mark_state_closed_and_notify(&state);
@@ -68,6 +69,7 @@ pub fn close_session(session_id: &str, code: u32, reason: &str) {
     if let Some((_, state)) = REGISTRY.remove(session_id) {
         mark_state_closed_and_notify(&state);
         state.conn.close_session(code, reason);
+        super::closing::track(session_id, state.owner_server_id, state.conn.clone());
     }
 }
 

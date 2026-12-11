@@ -817,3 +817,19 @@ fn is_ready(fut: std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>) -> bool
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     fut.poll(&mut cx).is_ready()
 }
+
+#[test]
+fn a_close_flush_wait_scales_with_the_round_trip_and_is_capped() {
+    use super::closing::flush_wait;
+    use std::time::Duration;
+    assert_eq!(flush_wait(Duration::ZERO), Duration::from_millis(25));
+    assert_eq!(
+        flush_wait(Duration::from_millis(1)),
+        Duration::from_millis(27)
+    );
+    assert_eq!(
+        flush_wait(Duration::from_millis(200)),
+        Duration::from_millis(425)
+    );
+    assert_eq!(flush_wait(Duration::from_secs(10)), Duration::from_secs(3));
+}

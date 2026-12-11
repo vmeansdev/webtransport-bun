@@ -1033,9 +1033,10 @@ uses this pair, so the peer sees one answer regardless of which one ran:
 
 - the registry sweep that closes each session this server still owns, and a
   session whose handshake completes after the sweep;
-- the accept loop's endpoint close, once the shutdown signal fires and this
-  server's sessions have ended (at most 3 s, the time a close capsule gets to
-  go out);
+- the accept loop's endpoint close, once the shutdown signal fires and the
+  close of every session the application ended is out: its capsule
+  acknowledged by the peer, or after twice the connection's round-trip time
+  plus 25 ms (at most 3 s), since a peer that is gone never acknowledges;
 - the drain watchdog's abort phase, when the grace period expires with sessions
   still live;
 - the JS-side fallback in `createServerCloseContract`, which resolves the
@@ -1057,7 +1058,10 @@ peer reads the application's code and reason, on both engines and through
 every server surface. Until 1.0.0 a native server's endpoint close could
 overtake an application close issued just before `server.close()`, and its
 client read `3993` / `E_SERVER_CLOSING` (pinned by
-`test/cross-engine/server-close-session-closed.test.ts`).
+`test/cross-engine/server-close-session-closed.test.ts`). The wait does not
+outlast the capsule: it took about 1 s with a wasm client (which keeps its
+connection open after the session) and 3 s with a gone peer before 1.0.0, and
+takes tens of milliseconds now.
 
 **The peer always hears the close.** A `server.close()` called synchronously
 inside `onSession` closes the connection on the wire as any other call does,
