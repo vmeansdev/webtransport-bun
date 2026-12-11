@@ -12,7 +12,6 @@ export {
 	type Resettable,
 	type SendAbortable,
 	type SessionEndable,
-	SessionStreams,
 	type StopSendable,
 	type WriteErrorSource,
 	WT_ABORT_SEND,
@@ -22,5 +21,6 @@ export {
 	WT_STOP_SENDING,
 	WT_WRITE_ERROR,
 } from "./stream-common.js";
+export { SessionStreams } from "./session-streams.js";
 export { RecvStream, type RecvStreamOptions } from "./stream-recv.js";
 export { SendStream, type SendStreamOptions } from "./stream-send.js";

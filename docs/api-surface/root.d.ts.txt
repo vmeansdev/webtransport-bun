@@ -255,6 +255,19 @@ import type { WebTransportServer } from "../types/types-server.js";
 import type { ServerOptions } from "../types/types-server-options.js";
 export declare function createServer(opts: ServerOptions): WebTransportServer;
 
+// native/streams/session-streams.d.ts
+import type { Duplex, Readable, Writable } from "node:stream";
+import { type SessionEndable } from "./stream-common.js";
+export declare class SessionStreams {
+    #private;
+    private readonly idle?;
+    track<T extends SessionEndable & (Duplex | Writable | Readable)>(stream: T, nativeHandle?: NativeDisposable): T;
+    end(released?: Promise<unknown>): void;
+}
+export type NativeDisposable = {
+    dispose?(): unknown;
+};
+
 // native/streams/stream-bidi.d.ts
 import { Duplex, type DuplexOptions } from "node:stream";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
@@ -283,7 +296,6 @@ export declare class BidiStream extends Duplex implements Resettable, StopSendab
 }
 
 // native/streams/stream-common.d.ts
-import type { Duplex, Readable, Writable } from "node:stream";
 import { WebTransportError } from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 export declare const WT_RESET: unique symbol;
@@ -296,15 +308,7 @@ export type SessionEndable = {
     [WT_SESSION_END](): void;
 };
 export declare function sessionClosedError(): WebTransportError;
-export declare class SessionStreams {
-    #private;
-    private readonly idle?;
-    track<T extends SessionEndable & (Duplex | Writable | Readable)>(stream: T, nativeHandle?: NativeDisposable): T;
-    end(released?: Promise<unknown>): void;
-}
-export type NativeDisposable = {
-    dispose?(): unknown;
-};
+export type { NativeDisposable, StreamRegistry } from "./session-streams.js";
 export type SendAbortable = {
     [WT_ABORT_SEND](code: number): void;
 };
@@ -375,7 +379,8 @@ export declare class SendStream extends Writable implements Resettable, WriteErr
 
 // native/streams/streams.d.ts
 export { BidiStream, type BidiStreamOptions } from "./stream-bidi.js";
-export { type DirectReadable, type DirectReadMapping, type Resettable, type SendAbortable, type SessionEndable, SessionStreams, type StopSendable, type WriteErrorSource, WT_ABORT_SEND, WT_DIRECT_READ_OWNER, WT_RESET, WT_SESSION_END, WT_STOP_SENDING, WT_WRITE_ERROR, } from "./stream-common.js";
+export { type DirectReadable, type DirectReadMapping, type Resettable, type SendAbortable, type SessionEndable, type StopSendable, type WriteErrorSource, WT_ABORT_SEND, WT_DIRECT_READ_OWNER, WT_RESET, WT_SESSION_END, WT_STOP_SENDING, WT_WRITE_ERROR, } from "./stream-common.js";
+export { SessionStreams } from "./session-streams.js";
 export { RecvStream, type RecvStreamOptions } from "./stream-recv.js";
 export { SendStream, type SendStreamOptions } from "./stream-send.js";
 

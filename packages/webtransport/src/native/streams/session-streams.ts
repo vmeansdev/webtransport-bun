@@ -1,0 +1,96 @@
+import type { Duplex, Readable, Writable } from "node:stream";
+import { activityOf, type StreamActivity } from "../../shared/stream-idle.js";
+import { type SessionEndable, WT_SESSION_END } from "./stream-common.js";
+
+/**
+ * The Node streams a session handed out and that are still live, so the
+ * session can end them all with {@link WT_SESSION_END} when it ends. Held
+ * weakly: a stream the application drops must stay collectable, so its slot
+ * is still released by garbage collection (`streamsAbandoned`). A stream
+ * leaves the set once it closes; one handed out after the end is ended at once.
+ */
+export class SessionStreams {
+	#live = new Set<WeakRef<SessionEndable>>();
+	#handles = new Set<WeakRef<NativeDisposable>>();
+	#ended = false;
+	#released: Promise<unknown> | undefined;
+
+	/** @internal `idle` learns of every stream handed out, and of its end. */
+	constructor(private readonly idle?: StreamRegistry) {}
+
+	/**
+	 * `nativeHandle` is the stream's native handle, disposed once the
+	 * session's connection has closed (see {@link end}); held weakly too.
+	 */
+	track<T extends SessionEndable & (Duplex | Writable | Readable)>(
+		stream: T,
+		nativeHandle?: NativeDisposable,
+	): T {
+		if (this.#ended) {
+			stream[WT_SESSION_END]();
+			if (nativeHandle) disposeAfter(this.#released, [nativeHandle]);
+			return stream;
+		}
+		const ref = new WeakRef<SessionEndable>(stream);
+		this.#live.add(ref);
+		if (nativeHandle) this.#handles.add(new WeakRef(nativeHandle));
+		const activity = activityOf(stream);
+		stream.once("close", () => {
+			this.#live.delete(ref);
+			if (activity) this.idle?.delete(activity);
+		});
+		if (activity) this.idle?.add(activity, stream);
+		return stream;
+	}
+
+	/**
+	 * End every live stream. Once `released` settles (the session's
+	 * connection has closed, so nothing a disposed handle drops can reach the
+	 * wire) dispose every tracked native handle still alive: each one owns
+	 * the connection, so a stream the application keeps would otherwise keep
+	 * the connection and its UDP socket until garbage collection.
+	 */
+	end(released?: Promise<unknown>): void {
+		if (this.#ended) return;
+		this.#ended = true;
+		this.#released = released;
+		const live = [...this.#live];
+		this.#live.clear();
+		for (const ref of live) ref.deref()?.[WT_SESSION_END]();
+		const handles = [...this.#handles];
+		this.#handles.clear();
+		disposeAfter(released, handles);
+	}
+}
+
+/** @internal Where a session records the streams it hands out (`streamsIdle`). */
+export type StreamRegistry = {
+	add(activity: StreamActivity, owner?: object): void;
+	delete(activity: StreamActivity): void;
+};
+
+/** A native stream handle as {@link SessionStreams} disposes it. */
+export type NativeDisposable = { dispose?(): unknown };
+
+function disposeAfter(
+	released: Promise<unknown> | undefined,
+	handles: (NativeDisposable | WeakRef<NativeDisposable>)[],
+): void {
+	if (!released || handles.length === 0) return;
+	// Held from now until the connection has closed: a handle collected
+	// sooner would be finalised, and an unfinished send half it let go of
+	// would be finished on the still-open connection.
+	const held = handles.map((entry) =>
+		entry instanceof WeakRef ? entry.deref() : entry,
+	);
+	const dispose = () => {
+		for (const handle of held) {
+			try {
+				handle?.dispose?.();
+			} catch {
+				// Disposal is best-effort once the connection is gone.
+			}
+		}
+	};
+	released.then(dispose, dispose);
+}
