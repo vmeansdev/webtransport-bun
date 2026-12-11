@@ -796,8 +796,9 @@ neither the FIN nor a reset. A stream still held is never collected, a
 writable that refused a chunk included.
 
 Finishing a sending half (a W3C `writer.close()`, a Node stream's `end()`,
-the raw `WasmStream.finish()`) completes once the peer has acknowledged every
-byte and the FIN, on both engines, for streams either side opened: until then
+the raw `WasmStream.finish()`, whose FIN waits for any `writeAll()` still
+running and which rejects with that write's error if it fails) completes once
+the peer has acknowledged every byte and the FIN, on both engines, for streams either side opened: until then
 it stays pending and the stream keeps its slot (`streamsActive`). The ACK
 needs only the peer's transport to receive the bytes, not its application to
 read them: each write already waited for the peer's flow-control credit. The

@@ -18,6 +18,12 @@ export class SendHalf {
 	private stopCode: number | null = null;
 	private locallyReset = false;
 	private finishing: Promise<void> | null = null;
+	/** The FIN went out; writes from then on fail without a reset. */
+	private finSent = false;
+	/** Writes started before finish() and not settled yet. */
+	private writing = 0;
+	/** The FIN finish() holds back until those writes settle. */
+	private heldFin: (() => void) | null = null;
 	private settle: {
 		resolve: () => void;
 		reject: (error: unknown) => void;
@@ -38,21 +44,29 @@ export class SendHalf {
 		reset: (code: number) => void,
 	): Promise<void> {
 		if (this.writeError && !sessionEnded()) throw this.writeError;
+		if (this.heldFin) throw finishedError();
+		this.writing++;
 		try {
 			await run();
 		} catch (error) {
-			const live = !this.done && !this.finishing && !sessionEnded();
+			const live = !this.done && !this.finSent && !sessionEnded();
 			if (live && !(error instanceof TypeError)) {
 				this.writeError = error;
 				reset(sendResetCode(error));
 			}
 			throw error;
+		} finally {
+			this.writing--;
+			this.releaseHeldFin();
 		}
 	}
 
 	/**
-	 * The promise always carries a handler, so a caller that ignores it raises
-	 * no unhandled rejection; a second call returns the same promise.
+	 * FIN the half once every write started before this call has settled, so
+	 * the FIN follows their bytes; one that fails resets the half and this
+	 * rejects with its error. The promise always carries a handler, so a
+	 * caller that ignores it raises no unhandled rejection; a second call
+	 * returns the same promise.
 	 */
 	finish(sessionEnded: boolean, sendFin: () => void): Promise<void> {
 		if (this.finishing) return this.finishing;
@@ -66,10 +80,26 @@ export class SendHalf {
 			const error = this.endError();
 			if (error) this.settle?.reject(error);
 			else this.settle?.resolve();
+		} else if (this.writing > 0) {
+			this.heldFin = sendFin;
 		} else {
+			this.finSent = true;
 			sendFin();
 		}
 		return this.finishing;
+	}
+
+	private releaseHeldFin(): void {
+		const sendFin = this.heldFin;
+		if (!sendFin || this.writing > 0) return;
+		this.heldFin = null;
+		if (this.done) return;
+		this.finSent = true;
+		try {
+			sendFin();
+		} catch (error) {
+			this.settle?.reject(error);
+		}
 	}
 
 	/** The peer acknowledged every byte and the FIN. */
@@ -105,4 +135,12 @@ export class SendHalf {
 			`${E_STREAM_RESET}: the stream was reset`,
 		);
 	}
+}
+
+/** A write after finish() whose FIN still waits for earlier writes. */
+function finishedError(): WebTransportError {
+	return new WebTransportError(
+		E_STREAM_RESET,
+		`${E_STREAM_RESET}: write after finish()`,
+	);
 }

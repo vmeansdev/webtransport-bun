@@ -1309,6 +1309,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   `test/wasm/endpoint/wasm-stream-finish-ack.test.ts`). The wasm event wire
   version is now 4 (a `StreamFinished` event).
 
+- The raw `WasmStream.finish()` called while a `writeAll()` on the same
+  stream is still blocked on flow control now sends the FIN after that
+  write's last byte, and rejects with the write's error if it fails (the
+  half is then reset, not finished). It sent the FIN at once: the write
+  failed at the FIN's offset with `E_STREAM_RESET`, finish() resolved as
+  acknowledged, and the peer read a clean end of stream on truncated data.
+  A `writeAll()` started after finish() and before that FIN fails with
+  `E_STREAM_RESET`, as one after the FIN does. W3C writers queue their
+  writes and were not affected. Pinned by
+  `test/wasm/endpoint/wasm-stream-finish-overlap.test.ts`.
+
 - A wasm stream write that fails with `E_BACKPRESSURE_TIMEOUT` now ends the
   stream by reset, as native does and the docs said: the send half is reset
   with code 0, the peer's read fails with `E_STREAM_RESET` and

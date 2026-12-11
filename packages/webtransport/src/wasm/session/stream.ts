@@ -90,11 +90,11 @@ export class WasmStream {
 		this.mgr.endpoint.streamResume(this.handle);
 	}
 	/**
-	 * FIN the send half. Resolves once the peer acknowledged the FIN, as on
-	 * native; rejects with `E_STOP_SENDING`, `E_STREAM_RESET` or
-	 * `E_SESSION_CLOSED` if the peer stops the half, it is reset, or the
-	 * session ends first. A second call returns the same promise, which always
-	 * carries a handler.
+	 * FIN the send half after any writeAll() still running, whose failure it
+	 * rejects with. Resolves once the peer acknowledged the FIN, as on native;
+	 * rejects with `E_STOP_SENDING`, `E_STREAM_RESET` or `E_SESSION_CLOSED` if
+	 * the peer stops the half, it is reset, or the session ends first. A
+	 * second call returns the same promise, which always carries a handler.
 	 */
 	finish(): Promise<void> {
 		this._activity.touch();
