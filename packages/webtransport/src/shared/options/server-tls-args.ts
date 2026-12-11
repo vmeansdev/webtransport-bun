@@ -133,12 +133,15 @@ export function assertTlsUpdateArgument(tls: unknown): void {
 	validateUnknownSniPolicy(update.unknownSniPolicy);
 }
 
-/** A server selects certificates by SNI; `serverName` is the client's. */
+/**
+ * A server selects certificates by SNI; `serverName` is the client's. A `null`
+ * is left to the key check, which refuses it as `null` like any other option.
+ */
 export function assertNoServerName(tls: unknown, path: string): void {
 	if (
 		isPlainOptionsObject(tls) &&
 		Object.hasOwn(tls, "serverName") &&
-		tls.serverName !== undefined
+		tls.serverName != null
 	) {
 		refuse(
 			E_UNSUPPORTED_ARGUMENT,

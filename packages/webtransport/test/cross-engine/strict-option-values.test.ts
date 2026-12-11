@@ -57,13 +57,17 @@ async function invalid(call: () => unknown): Promise<WebTransportError> {
 	return error;
 }
 
+/** `null` is refused as `null`, like any option (null-options.test.ts). */
+const refusedAs = (path: string, value: unknown, rule: string) =>
+	`E_INVALID_ARGUMENT: ${path} must ${value === null ? "not be null" : rule}`;
+
 async function expectNotBoolean(
 	call: (value: unknown) => unknown,
 	path: string,
 ): Promise<void> {
 	for (const value of NOT_BOOLEANS) {
 		const error = await invalid(() => call(value));
-		expect(error.message).toBe(`E_INVALID_ARGUMENT: ${path} must be a boolean`);
+		expect(error.message).toBe(refusedAs(path, value, "be a boolean"));
 	}
 }
 
@@ -345,9 +349,7 @@ describe("server callbacks must be functions", () => {
 			test(`${name} refuses a ${path} that is not a function`, async () => {
 				for (const value of NOT_FUNCTIONS) {
 					const error = await invalid(() => create({ [path]: value }));
-					expect(error.message).toBe(
-						`E_INVALID_ARGUMENT: ${path} must be a function`,
-					);
+					expect(error.message).toBe(refusedAs(path, value, "be a function"));
 				}
 			});
 		}

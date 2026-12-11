@@ -24,7 +24,7 @@ import { E_INVALID_ARGUMENT, WebTransportError } from "../../shared/errors.js";
 import {
 	isPlainOptionsObject,
 	optionKeys,
-	unknownOptionError,
+	optionKeyError,
 } from "../../shared/options/options.js";
 
 /** §5.3: "The server ID length MUST be at least 1 octet." */
@@ -161,8 +161,8 @@ export function quicLbOptionsError(value: unknown): string | null {
 	if (!isPlainOptionsObject(value)) {
 		return "quicLb must be an object";
 	}
-	const unknownKey = unknownOptionError(value, QUIC_LB_OPTION_KEYS, "quicLb");
-	if (unknownKey !== null) return unknownKey;
+	const keyError = optionKeyError(value, QUIC_LB_OPTION_KEYS, "quicLb");
+	if (keyError !== null) return keyError;
 	const opts = value as Partial<QuicLbOptions>;
 
 	const rawId = opts.serverId;

@@ -841,6 +841,12 @@ branch, relative to `v1.0.0-rc.5`.
   `ops/prometheus-alerts.yml` fires at 40% of the default global budget (it
   fired at 80%), three alert rules were added (13 in total), and the label
   examples use `server_id`. Re-apply the file if you copied it.
+- **`null` is never an omitted option.** Any option key set to `null`, on
+  `createServer`, `connect()`, the ticket-vault functions and the TLS update
+  methods, is `E_INVALID_ARGUMENT: <path> must not be null`. 0.3.0 read
+  `createServer({ host: null })` as `0.0.0.0` and a `null` `tls.serverName` or
+  `tls.caPem` on `connect()` as omitted, and reported other `null`s as a wrong
+  type. Leave the key out (or set it to `undefined`) for the default.
 - **Not breaking, listed for completeness.** The surfaces under "Removed and
   internalized" below were never in rc.1, so no rc.1 caller can depend on
   them: the reflector, the campaign getters, `__sendPathDiagnostics`, the
@@ -1177,6 +1183,18 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   (no `rlib`, no bins) and no longer depends on `ed25519-dalek` or `rand_core`.
 
 ### Fixed
+
+- `null` means the same thing for every option on both engines and
+  `/portable`: it is refused with `E_INVALID_ARGUMENT: <path> must not be
+  null`, and only `undefined` or a missing key means "omitted". Before, the
+  wasm `createServer`, `serveOverUdp`, `createWasmServer` and
+  `normalizeWasmEndpointOptions` took `host: null`, every `rateLimits` field
+  and `congestionControl` set to `null` as their defaults, `connectWasm` took
+  `ticketStore: null` as no store, and a server `tls.serverName: null` was
+  `E_UNSUPPORTED_ARGUMENT`, while the same `null` in `limits` or a boolean was
+  refused as a wrong type. Pinned key by key for every entry point in
+  `test/cross-engine/null-options.test.ts` and across engines in
+  `engine-parity.test.ts`.
 
 - A native server session the application closed right before
   `server.close()` keeps its own close code and reason on the wire. The

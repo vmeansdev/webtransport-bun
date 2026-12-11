@@ -17,8 +17,11 @@ specific setups.
   `createServer`, `connect` and the TLS methods throw `E_INVALID_ARGUMENT`
   naming any unknown key, a non-boolean flag, or a `limits`/`rateLimits` value
   that is `null`, non-finite, negative, fractional, below its floor or above
-  its ceiling (`docs/SPEC.md`, "Accepted limit ranges"). In 0.3.0 these were
-  ignored or silently defaulted, so the fix may change effective settings.
+  its ceiling (`docs/SPEC.md`, "Accepted limit ranges"), and any option set
+  to `null` (`<path> must not be null`): leave the key out instead, as 0.3.0
+  read `host: null` as `0.0.0.0` and a `null` `tls.serverName` or `tls.caPem`
+  as omitted. In 0.3.0 these were ignored or silently defaulted, so the fix
+  may change effective settings.
   The session stream opens (`ClientSession` and `ServerSession`
   `createBidirectionalStream`/`createUnidirectionalStream`) take only
   `waitUntilAvailable`: drop a `sendOrder` or `sendGroup` passed there, which

@@ -6,7 +6,7 @@ import {
 } from "../../shared/errors.js";
 import {
 	isPlainOptionsObject,
-	unknownOptionError,
+	optionKeyError,
 } from "../../shared/options/options.js";
 import { quicLbOptionsError, quicLbOptionsToJson } from "../options/quic-lb.js";
 import {
@@ -129,12 +129,12 @@ function validateReusePortSteering(opts: ServerOptions): void {
 			if (!isPlainOptionsObject(steering)) {
 				return "reusePortSteering must be an object";
 			}
-			const unknownKey = unknownOptionError(
+			const keyError = optionKeyError(
 				steering,
 				REUSE_PORT_STEERING_OPTION_KEYS,
 				"reusePortSteering",
 			);
-			if (unknownKey !== null) return unknownKey;
+			if (keyError !== null) return keyError;
 			if (
 				typeof steering.sockArrayPinPath !== "string" ||
 				!steering.sockArrayPinPath.startsWith("/")

@@ -122,16 +122,34 @@ with their own code: `E_SINK_BAD_OPTIONS: unknown option "<path>"`.
 
 Each of those objects, and the options object itself, must be a plain object
 (an object literal or one with a `null` prototype). Only `undefined` means
-"use the default": `null`, an array, a string, a number, a `Map`, a function or
-a class instance is refused with `E_INVALID_ARGUMENT: <path> must be an
-object` (`options must be an object` for the options object itself), never
-read as omitted, on every entry point above and on both engines. Until 1.0.0
+"use the default": an array, a string, a number, a `Map`, a function or a
+class instance is refused with `E_INVALID_ARGUMENT: <path> must be an object`
+(`options must be an object` for the options object itself), never read as
+omitted, on every entry point above and on both engines. Until 1.0.0
 the `/wasm` and `/portable` entry points and the native `tls` objects took
 `null` and other non-objects as omitted, or failed on them with a raw
 `TypeError`. A server's options and its `tls` have no default, so on the
 root, wasm and `/portable` `createServer` leaving either out is the same
 `E_INVALID_ARGUMENT` (until 1.0.0 a raw `TypeError` on both engines).
 `connect()` refuses a missing or unparsable URL with `E_INVALID_ARGUMENT`.
+
+### `null` options
+
+Only `undefined` or a missing key means "omitted". Any option set to `null`,
+a container or a single field (`host`, `congestionControl`, `limits`,
+`limits.maxSessions`, `rateLimits.handshakesBurst`, `tls.serverName`,
+`ticketStore`, a callback, a boolean), is refused with `E_INVALID_ARGUMENT:
+<path> must not be null` before anything is bound or dialed, on every entry
+point listed under "Unknown option keys" on both engines and `/portable`
+(stream-sink options keep their own code, `E_SINK_BAD_OPTIONS`). Until 1.0.0
+some `null`s read as omitted and others were refused: `createServer({ host:
+null })` bound `0.0.0.0` on native, every wasm `rateLimits` field and a wasm
+server `congestionControl` took their defaults, and `connectWasm`'s
+`ticketStore` and native `tls.serverName` / `tls.caPem` were ignored; a
+refused `null` was reported as a wrong type (`must be a boolean`, `must be an
+object`, `must be a finite number`). The W3C constructors keep their own
+option rules (`docs/PARITY_MATRIX.md`). Pinned table-driven, every key of
+every entry point, by `test/cross-engine/null-options.test.ts`.
 
 The W3C-shaped constructors are the exception: `new WebTransport(url,
 options)`, `new WebTransport(session, options)` and `new WasmWebTransport(session,
@@ -150,8 +168,8 @@ wrapper's `congestionControl` reports what the session was connected with.
 ### Boolean options
 
 A boolean option is either omitted (its default) or a boolean. Any other value
-(`1`, `"no"`, `null`) throws `E_INVALID_ARGUMENT: <path> must be a boolean`
-instead of being read as truthy or falsy. This covers, on the root entrypoint,
+(`1`, `"no"`) throws `E_INVALID_ARGUMENT: <path> must be a boolean` instead of
+being read as truthy or falsy, and `null` is `<path> must not be null`. This covers, on the root entrypoint,
 `createServer`'s `tls.allowSelfSigned`, `enable0Rtt`, `allowEarlySession`,
 `enableDynamicQpack`, `reusePort` and `debug`, and the `tls.insecureSkipVerify`,
 `allowPooling`, `requireUnreliable`, `strictW3CErrors`, `enable0Rtt`,
@@ -488,7 +506,8 @@ The native names are canonical. The wasm `rateLimits` take `handshakesPerSec`,
 same way (positive integers, burst `>=` rate, errors naming the spelling given)
 and sets the same limit. Naming one limit both ways in one object throws
 `E_INVALID_ARGUMENT: rateLimits.<wasm name> and rateLimits.<native name> name
-the same limit; pass one`; a key set to `undefined` counts as absent.
+the same limit; pass one`; a key set to `undefined` counts as absent, and one
+set to `null` is `E_INVALID_ARGUMENT: rateLimits.<key> must not be null`.
 `handshakesBurstPerPrefix` is native-only. Rate limits are server admission
 control on both engines: a client (`connectWasm`, `connectWasmUnified`,
 `createUnifiedClient`) refuses the `rateLimits` key with

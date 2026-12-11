@@ -5,7 +5,7 @@ import {
 } from "../../shared/options/limit-ranges.js";
 import {
 	isPlainOptionsObject,
-	unknownOptionError,
+	optionKeyError,
 } from "../../shared/options/options.js";
 import type { ErrorCode } from "../../shared/types.js";
 import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
@@ -22,12 +22,12 @@ const EGRESS_PACER_QUEUE_MS_MAX = 5_000;
  */
 export function egressPacerOptionsError(value: unknown): string | null {
 	if (!isPlainOptionsObject(value)) return "egressPacer must be an object";
-	const unknownKey = unknownOptionError(
+	const keyError = optionKeyError(
 		value,
 		EGRESS_PACER_OPTION_KEYS,
 		"egressPacer",
 	);
-	if (unknownKey !== null) return unknownKey;
+	if (keyError !== null) return keyError;
 	const { pps, clump, queueMs } = value as Record<string, unknown>;
 	if (
 		typeof pps !== "number" ||

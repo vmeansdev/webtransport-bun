@@ -429,9 +429,17 @@ const BAD_REASONS: [string, unknown][] = [
  * accepted. `/portable` declares only three limits, so the range case goes
  * through the root entry points, which take every field.
  */
-async function rootServerAccepts(
+function rootServerAccepts(
 	engine: Engine,
 	limits: Record<string, number>,
+): Promise<Outcome> {
+	return rootServerWith(engine, { limits });
+}
+
+/** Start each engine's root server with `extra` options, then close it. */
+async function rootServerWith(
+	engine: Engine,
+	extra: Record<string, unknown>,
 ): Promise<Outcome> {
 	return outcome(async () => {
 		if (engine === "native") {
@@ -439,8 +447,8 @@ async function rootServerAccepts(
 				host: "127.0.0.1",
 				port: 0,
 				tls: nativeTls,
-				limits,
 				onSession: () => {},
+				...extra,
 			});
 			await withTimeout(server.close(), WAIT_MS, "native root close");
 			return "accepted";
@@ -452,15 +460,25 @@ async function rootServerAccepts(
 			host: addr.address,
 			port: addr.port,
 			tls: { allowSelfSigned: true },
-			limits,
 			wasm: wasmModule,
 			bind: async () => relay.endpoint(addr),
 			onSession: () => {},
+			...extra,
 		});
 		await withTimeout(server.close(), WAIT_MS, "wasm root close");
 		return "accepted";
 	});
 }
+
+/** Options set to `null` that each engine used to read as omitted. */
+const NULL_SERVER_OPTIONS: [string, Record<string, unknown>][] = [
+	["host", { host: null }],
+	["congestionControl", { congestionControl: null }],
+	["limits.maxSessions", { limits: { maxSessions: null } }],
+	["rateLimits.handshakesBurst", { rateLimits: { handshakesBurst: null } }],
+	["rateLimits.streamsPerSec", { rateLimits: { streamsPerSec: null } }],
+	["tls.serverName", { tls: { ...nativeTls, serverName: null } }],
+];
 
 /**
  * Connect two W3C clients to each engine's root server under
@@ -4290,7 +4308,7 @@ function streamIdleCases(): ParityCase[] {
 			expected: {
 				"a string":
 					"E_INVALID_ARGUMENT: limits.streamIdleWarningMs must be a finite number, got 100",
-				null: "E_INVALID_ARGUMENT: limits.streamIdleWarningMs must be a finite number, got null",
+				null: "E_INVALID_ARGUMENT: limits.streamIdleWarningMs must not be null",
 				NaN: "E_INVALID_ARGUMENT: limits.streamIdleWarningMs must be a finite number, got NaN",
 				"a negative value":
 					"E_INVALID_ARGUMENT: limits.streamIdleWarningMs must be an integer >= 0, got -1",
@@ -4379,6 +4397,27 @@ const cases: ParityCase[] = [
 	...streamCreditCases(),
 	...streamIdleCases(),
 	...waitingOpenAtSessionEndCases(),
+	{
+		name: "a server option set to null is refused naming it, never read as omitted",
+		async run(engine) {
+			const out: Record<string, Outcome> = {};
+			for (const [path, extra] of NULL_SERVER_OPTIONS) {
+				out[path] = await rootServerWith(engine, extra);
+			}
+			return out;
+		},
+		expected: Object.fromEntries(
+			NULL_SERVER_OPTIONS.map(([path]) => [
+				path,
+				{
+					error: {
+						code: "E_INVALID_ARGUMENT",
+						message: `E_INVALID_ARGUMENT: ${path} must not be null`,
+					},
+				},
+			]),
+		),
+	},
 	{
 		name: "a facade wrapping a session refuses connect-time options and reports the session's own congestion control",
 		run: (engine) =>

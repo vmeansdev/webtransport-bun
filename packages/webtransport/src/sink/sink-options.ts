@@ -1,7 +1,7 @@
 import {
 	isPlainOptionsObject,
 	optionKeys,
-	unknownOptionError,
+	optionKeyError,
 } from "../shared/options/options.js";
 import type { StreamSinkOptions } from "./sink.js";
 import type { StreamSinkFraming } from "./sink-layout.js";
@@ -39,8 +39,8 @@ export function validateStreamSinkOptions(opts: unknown): void {
 	};
 	if (opts === undefined) return;
 	if (!isPlainOptionsObject(opts)) bad("options must be an object");
-	const unknownKey = unknownOptionError(opts, STREAM_SINK_OPTION_KEYS);
-	if (unknownKey !== null) bad(unknownKey);
+	const keyError = optionKeyError(opts, STREAM_SINK_OPTION_KEYS);
+	if (keyError !== null) bad(keyError);
 	const o = opts as Record<string, unknown>;
 	if (
 		o.ringBytes !== undefined &&
@@ -77,12 +77,12 @@ export function validateStreamSinkOptions(opts: unknown): void {
 	// wrong type like any other, not a synonym for omitted.
 	if (framing === undefined) return;
 	if (!isPlainOptionsObject(framing)) bad("framing must be an object");
-	const unknownFramingKey = unknownOptionError(
+	const framingKeyError = optionKeyError(
 		framing,
 		STREAM_SINK_FRAMING_KEYS,
 		"framing",
 	);
-	if (unknownFramingKey !== null) bad(unknownFramingKey);
+	if (framingKeyError !== null) bad(framingKeyError);
 	const f = framing as Record<string, unknown>;
 	// These cross into `u32` N-API fields; range rules beyond that (header
 	// size, width fit, frame cap) stay with the native and wasm cutters.

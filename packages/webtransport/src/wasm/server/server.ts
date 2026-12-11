@@ -55,8 +55,8 @@ export function createWasmServer(
 ): WasmTransportManager {
 	assertFunctionOption(onSession, "onSession", true);
 	assertOptionsContainer(opts);
-	assertNoServerTicketStore(opts);
 	const normalized = normalizeWasmEndpointOptions(opts);
+	assertNoServerTicketStore(opts);
 	const mgr = WasmTransportManager.create(
 		wasm,
 		udp,
@@ -157,8 +157,8 @@ export async function serveOverUdp(
 	certHashBase64: string;
 	localPort: number;
 }> {
-	assertNoServerTicketStore(opts);
 	const normalized = normalizeEndpointOptions(opts, SERVE_OVER_UDP_OPTION_KEYS);
+	assertNoServerTicketStore(opts);
 	assertFunctionOption(opts.onSession, "onSession", true);
 	assertCertGenerationOptions(opts.commonName, opts.validityDays);
 	const pemFields = serveOverUdpPemPair(opts.certPem, opts.keyPem);
