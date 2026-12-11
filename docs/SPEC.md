@@ -1624,6 +1624,16 @@ A raw `WasmStream` op on a half the stream does not have changes nothing:
 a peer-opened unidirectional stream returns `-1` with
 `E_INVALID_ARGUMENT: stream has no send half`. The endpoint stays usable.
 
+The engine opens every peer stream paused: its bytes stay in the QUIC receive
+window, charged to no budget, until the host resumes it. The package's own
+sessions, servers and facades resume a peer stream when the application takes
+it. A host that drives the raw ABI (`WasmEndpoint` with its own
+`WasmSessionEvents.onStreamOpened`) must call `streamResume(stream)` on the
+endpoint (or `resume()` on its `WasmStream`) once it takes the stream;
+otherwise the stream never delivers data, and it keeps its slot and its
+stream credit. Until 1.0.0 the engine read every peer stream at once, so a
+raw-ABI host received data without resuming.
+
 An experimental surface becomes stable when this table stops listing it.
 Removing one outright still takes a major release.
 
