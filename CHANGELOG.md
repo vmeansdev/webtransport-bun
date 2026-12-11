@@ -96,6 +96,25 @@ changed, why, and how to migrate.
   where 0.3.0 failed in the addon with `E_INTERNAL`. `new WebTransport()`
   still ignores unknown keys, as W3C dictionaries do. Fix the values the error
   names.
+- **`null` is never an omitted option.** Any option key set to `null`, on
+  `createServer`, `connect()`, the ticket-vault functions and the TLS update
+  methods, is `E_INVALID_ARGUMENT: <path> must not be null`. 0.3.0 read
+  `createServer({ host: null })` as `0.0.0.0` and a `null` `tls.serverName` or
+  `tls.caPem` on `connect()` as omitted, and reported other `null`s as a wrong
+  type. Leave the key out (or set it to `undefined`) for the default.
+- **`connect()` checks `tls.serverName` and `tls.caPem`.** A `serverName`
+  that is not a non-empty string, or that the TLS stack does not take as a
+  name (a label over 63 octets, a name over 253), and a `caPem` that is not a
+  non-empty string or `Uint8Array`, or that is passed with
+  `insecureSkipVerify: true`, are `E_INVALID_ARGUMENT` before dialing, on
+  `connect()` and `new WebTransport(url)`. 0.3.0 dropped a non-string
+  `serverName` and connected to the URL host, read `caPem: ""` as no CA,
+  ignored a `caPem` beside `insecureSkipVerify`, threw a raw `TypeError` for a
+  non-string `caPem`, and reported an over-long name as `E_INTERNAL`. Pass a
+  host name or IP, and drop `caPem` where verification is skipped.
+- **`new WebTransport()` checks `strictW3CErrors`.** A value that is not a
+  boolean is `E_INVALID_ARGUMENT`; 0.3.0 read `1` or `"yes"` as `false`. Pass
+  `true` or `false`.
 - **Server `host` must be an IP address.** 0.3.0 bound `0.0.0.0` (every IPv4
   interface) for any `host` it could not parse, `"localhost"` included, while
   `address.host` echoed the string. A hostname or malformed literal now throws
@@ -567,6 +586,13 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   refuses `insecureSkipVerify` as an unknown key). To restore the old
   behavior, drop the pin; to keep the protection, drop `insecureSkipVerify`.
 
+- **`null` options, a client's `tls.serverName` and `tls.caPem`, and
+  `strictW3CErrors` are checked.** These changes are new since 1.0.0-rc.5
+  too; the 0.3.0 list above describes them ("`null` is never an omitted
+  option", "`connect()` checks `tls.serverName` and `tls.caPem`", "`new
+  WebTransport()` checks `strictW3CErrors`"). Each refusal is
+  `E_INVALID_ARGUMENT`.
+
 Relative to the first release candidate (rc.1): everything an application
 written against it can observe differently. Each entry says how to restore the
 old behavior where an escape hatch exists. The entries from "Server stream
@@ -843,25 +869,6 @@ branch, relative to `v1.0.0-rc.5`.
   `ops/prometheus-alerts.yml` fires at 40% of the default global budget (it
   fired at 80%), three alert rules were added (13 in total), and the label
   examples use `server_id`. Re-apply the file if you copied it.
-- **`null` is never an omitted option.** Any option key set to `null`, on
-  `createServer`, `connect()`, the ticket-vault functions and the TLS update
-  methods, is `E_INVALID_ARGUMENT: <path> must not be null`. 0.3.0 read
-  `createServer({ host: null })` as `0.0.0.0` and a `null` `tls.serverName` or
-  `tls.caPem` on `connect()` as omitted, and reported other `null`s as a wrong
-  type. Leave the key out (or set it to `undefined`) for the default.
-- **`connect()` checks `tls.serverName` and `tls.caPem`.** A `serverName`
-  that is not a non-empty string, or that the TLS stack does not take as a
-  name (a label over 63 octets, a name over 253), and a `caPem` that is not a
-  non-empty string or `Uint8Array`, or that is passed with
-  `insecureSkipVerify: true`, are `E_INVALID_ARGUMENT` before dialing, on
-  `connect()` and `new WebTransport(url)`. 0.3.0 dropped a non-string
-  `serverName` and connected to the URL host, read `caPem: ""` as no CA,
-  ignored a `caPem` beside `insecureSkipVerify`, threw a raw `TypeError` for a
-  non-string `caPem`, and reported an over-long name as `E_INTERNAL`. Pass a
-  host name or IP, and drop `caPem` where verification is skipped.
-- **`new WebTransport()` checks `strictW3CErrors`.** A value that is not a
-  boolean is `E_INVALID_ARGUMENT`; 0.3.0 read `1` or `"yes"` as `false`. Pass
-  `true` or `false`.
 - **Not breaking, listed for completeness.** The surfaces under "Removed and
   internalized" below were never in rc.1, so no rc.1 caller can depend on
   them: the reflector, the campaign getters, `__sendPathDiagnostics`, the
@@ -1244,8 +1251,9 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   stream: the peer reads the written bytes and a clean end, and the slot comes
   back. The session's own list of opened streams and the stream read group
   (for a readable never read) held them strongly, so they sent nothing and
-  kept their slot until the session ended. A readable the application never reads no longer keeps a read-group
-  entry; `readGroupStateSnapshot().attached` still counts it while it lives.
+  kept their slot until the session ended. A readable the application never
+  reads no longer keeps a read-group entry;
+  `readGroupStateSnapshot().attached` still counts it while it lives.
 
 - A native outgoing unidirectional Node stream destroyed without an error
   while writes are still buffered or in flight (`end(data)` then `destroy()`
@@ -2035,10 +2043,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   and the session's `getStats()` `droppedIncoming`, as native does. It
   delivered it.
 
-- Bytes a peer sent before closing the session, with or without a FIN, that
-  the application had not read yet are discarded on every receive stream and
-  the read fails with `E_SESSION_CLOSED`, on both engines and both sides
-  (`docs/SPEC.md`, session-end semantics). A native client delivered them and
+- Bytes a peer sent before closing the session, with or without a FIN, on a
+  receive stream the application was not reading (no read waiting) are
+  discarded and the next read fails with `E_SESSION_CLOSED`, on both engines
+  and both sides (`docs/SPEC.md`, session-end semantics); a stream being read
+  as its session ends is read on to its end (see "A native stream being read
+  as its session ends" above). A native client delivered them and
   the FIN, and so did a wasm client of a native server, while a wasm client of
   a wasm server and every server discarded them.
 
