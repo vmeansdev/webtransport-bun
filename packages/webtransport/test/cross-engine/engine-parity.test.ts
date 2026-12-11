@@ -2569,6 +2569,9 @@ async function facadeErrorShapes(engine: Engine, strict: boolean) {
 		out.createWritableWriteAfterClose = await shape(() =>
 			client.datagrams.createWritable().getWriter().write(Uint8Array.of(1)),
 		);
+		out.createWritableThrowsAfterClose = await shape(async () => {
+			client.datagrams.createWritable();
+		});
 		return out;
 	});
 }
@@ -2598,6 +2601,7 @@ function expectedFacadeErrorShapes(strict: boolean) {
 		createUniAfterClose: err("E_SESSION_CLOSED", "session"),
 		datagramWriteAfterClose: err("E_SESSION_CLOSED", "session"),
 		createWritableWriteAfterClose: err("E_SESSION_CLOSED", "session"),
+		createWritableThrowsAfterClose: err("E_SESSION_CLOSED", "session"),
 	};
 }
 

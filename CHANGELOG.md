@@ -1197,6 +1197,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `datagrams.createWritable()` on a closed wasm `WasmWebTransport` throws
+  `E_SESSION_CLOSED` (`InvalidStateError` under `strictW3CErrors`) at once, as
+  native and the W3C algorithm do. It used to return a writable whose first
+  write rejected.
+
 - A native client's `getStats().datagrams.droppedIncoming` counts the inbound
   datagrams it dropped, over its datagram budget or evicted from the
   transport's full receive buffer, as the wasm client does; it read a
