@@ -12,7 +12,7 @@ import {
 	type ServerSession,
 } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
-import { sleep, withTimeout } from "../../helpers/harness.js";
+import { nextWithTimeout, sleep, withTimeout } from "../../helpers/harness.js";
 
 describe("native client inbound datagram drops", () => {
 	test("metricsSnapshot counts every datagram the session dropped unread", async () => {
@@ -58,11 +58,9 @@ describe("native client inbound datagram drops", () => {
 				const iterator = client.incomingDatagrams()[Symbol.asyncIterator]();
 				let delivered = 0;
 				for (;;) {
-					const next = await withTimeout(
-						iterator.next(),
-						300,
-						"datagram",
-					).catch(() => null);
+					const next = await nextWithTimeout(iterator, 300, "datagram").catch(
+						() => null,
+					);
 					if (!next || next.done) break;
 					delivered++;
 				}
