@@ -1344,6 +1344,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   its session. For the same workload wasm read higher (27 of 30 in the
   cross-engine case).
 
+- A native server session's `handshakeConfirmed` read for the first time
+  after the session ended reads what it read while the session was open
+  (`true` without 0-RTT); it read `false`, because the addon looked the
+  session up in a registry it had already left. The addon session handle now
+  keeps its 0-RTT state, so the JavaScript latch is gone.
+
 - The wasm engine opens a peer stream paused: its bytes stay in the QUIC
   receive window, charged to no budget, until the application takes the
   stream (from `incomingBidirectionalStreams` /

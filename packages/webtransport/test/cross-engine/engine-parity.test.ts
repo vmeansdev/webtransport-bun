@@ -4827,6 +4827,35 @@ async function sessionMembers(engine: Engine) {
 	}
 }
 
+/**
+ * The 0-RTT members of a server session read for the first time after the
+ * session ended, client and server: they keep what they said while it was
+ * open (without 0-RTT: false, false, true).
+ */
+async function sessionMembersAfterEnd(engine: Engine) {
+	const pair = await rootPair(engine, {}, {}, true);
+	try {
+		const client = pair.client as unknown as Record<string, unknown> & {
+			close(): unknown;
+			closed: Promise<unknown>;
+		};
+		const server = pair.session as unknown as Record<string, unknown> & {
+			closed: Promise<unknown>;
+		};
+		client.close();
+		await withTimeout(client.closed, WAIT_MS, "client closed");
+		await withTimeout(server.closed, WAIT_MS, "server closed");
+		const read = (session: Record<string, unknown>) => ({
+			has0Rtt: session.has0Rtt,
+			accepted0Rtt: session.accepted0Rtt,
+			handshakeConfirmed: session.handshakeConfirmed,
+		});
+		return { client: read(client), server: read(server) };
+	} finally {
+		await pair.close();
+	}
+}
+
 const cases: ParityCase[] = [
 	...streamCreditCases(),
 	...streamIdleCases(),
@@ -4852,6 +4881,16 @@ const cases: ParityCase[] = [
 			),
 			serverDraining: "resolved",
 		},
+	},
+	{
+		name: "the 0-RTT members of client and server sessions read first after the session ended keep their values",
+		run: sessionMembersAfterEnd,
+		expected: Object.fromEntries(
+			["client", "server"].map((side) => [
+				side,
+				{ has0Rtt: false, accepted0Rtt: false, handshakeConfirmed: true },
+			]),
+		),
 	},
 	{
 		name: "a server congestionControl outside the three W3C values is refused the same way",

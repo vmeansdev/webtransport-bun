@@ -378,6 +378,9 @@ fn session_handle_exposes_constructor_identity() {
     assert_eq!(handle.id(), "sess-1");
     assert_eq!(handle.peer_ip(), "127.0.0.1");
     assert_eq!(handle.peer_port(), 4433);
+    // No registry entry: no 0-RTT, so the handshake was confirmed.
+    assert!(!handle.has_0rtt());
+    assert!(handle.handshake_confirmed());
 }
 
 #[test]
@@ -1138,6 +1141,30 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         .await
         .unwrap_err();
     assert!(closed.reason.contains("E_SESSION_CLOSED"));
+
+    // A handle keeps its session's 0-RTT state past the registry entry, so
+    // a session read for the first time after it ended still says whether
+    // it was accepted in 0-RTT and whether its handshake confirmed.
+    let early_id = format!("{id}-0rtt");
+    let _early = session_registry::insert(
+        early_id.clone(),
+        server_id,
+        client_conn.clone(),
+        Arc::clone(&metrics),
+        Limits::default(),
+        true,
+    );
+    let early = SessionHandle::new(early_id.clone(), "127.0.0.1".into(), 1);
+    assert!(early.has_0rtt());
+    assert!(!early.handshake_confirmed());
+    let (_, confirmed) = session_registry::zero_rtt_state(&early_id).expect("entry");
+    confirmed.store(true, Ordering::Release);
+    session_registry::remove(&early_id);
+    assert!(session_registry::zero_rtt_state(&early_id).is_none());
+    assert!(early.has_0rtt());
+    assert!(early.handshake_confirmed());
+    assert!(!handle.has_0rtt());
+    assert!(handle.handshake_confirmed());
 
     // Client-side registry insert exercises read/create error + datagram dequeue.
     let client_id = format!("{id}-client");
