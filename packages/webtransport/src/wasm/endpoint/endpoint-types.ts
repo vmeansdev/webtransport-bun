@@ -41,9 +41,8 @@ export function wasmTlsRefusalCode(message: string): ErrorCode | undefined {
 }
 
 /**
- * Map a wasm client-construction failure onto the same error codes native
- * reports, so a bad `caPem` surfaces as E_TLS on both backends rather than as
- * an opaque internal error.
+ * Map a wasm endpoint-construction failure onto native's codes (a bad `caPem`
+ * is E_TLS, an unreadable option E_INVALID_ARGUMENT, anything else E_INTERNAL).
  */
 export function clientConstructionError(
 	error: string | undefined,

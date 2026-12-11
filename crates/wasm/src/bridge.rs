@@ -92,19 +92,19 @@ fn parse_options_unix_seconds(value: Option<&serde_json::Value>) -> Result<i64, 
 fn parse_limits(value: &serde_json::Value) -> Result<WasmLimits, String> {
     let limits = value
         .get("limits")
-        .ok_or_else(|| "limits missing".to_string())?;
+        .ok_or_else(|| "E_INVALID_ARGUMENT: limits missing".to_string())?;
     let as_usize = |key: &str| -> Result<usize, String> {
         limits
             .get(key)
             .and_then(|v| v.as_u64())
             .and_then(|v| usize::try_from(v).ok())
-            .ok_or_else(|| format!("invalid limits.{key}"))
+            .ok_or_else(|| format!("E_INVALID_ARGUMENT: invalid limits.{key}"))
     };
     let as_u64 = |key: &str| -> Result<u64, String> {
         limits
             .get(key)
             .and_then(|v| v.as_u64())
-            .ok_or_else(|| format!("invalid limits.{key}"))
+            .ok_or_else(|| format!("E_INVALID_ARGUMENT: invalid limits.{key}"))
     };
     Ok(WasmLimits {
         max_sessions: as_usize("maxSessions")?,
@@ -125,13 +125,13 @@ fn parse_limits(value: &serde_json::Value) -> Result<WasmLimits, String> {
 fn parse_rate_limits(value: &serde_json::Value) -> Result<WasmRateLimits, String> {
     let limits = value
         .get("rateLimits")
-        .ok_or_else(|| "rateLimits missing".to_string())?;
+        .ok_or_else(|| "E_INVALID_ARGUMENT: rateLimits missing".to_string())?;
     let as_u32 = |key: &str| -> Result<u32, String> {
         limits
             .get(key)
             .and_then(|v| v.as_u64())
             .and_then(|v| u32::try_from(v).ok())
-            .ok_or_else(|| format!("invalid rateLimits.{key}"))
+            .ok_or_else(|| format!("E_INVALID_ARGUMENT: invalid rateLimits.{key}"))
     };
     Ok(WasmRateLimits {
         handshakes_per_sec: as_u32("handshakesPerSec")?,

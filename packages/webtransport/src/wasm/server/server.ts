@@ -1,4 +1,5 @@
-import { type WasmModule, wasmTlsRefusalCode } from "../endpoint/endpoint.js";
+import type { WasmModule } from "../endpoint/endpoint.js";
+import { clientConstructionError } from "../endpoint/endpoint-types.js";
 import { bindPortError, normalizeBindHost } from "../../shared/bind-host.js";
 import {
 	E_INVALID_ARGUMENT,
@@ -199,15 +200,11 @@ export async function serveOverUdp(
 				hashBase64?: string;
 				error?: string;
 			};
-		} catch (cause) {
-			throw new Error("wt_new_server returned invalid JSON", { cause });
+		} catch {
+			throw clientConstructionError("wt_new_server returned invalid JSON");
 		}
 		if (parsed.error || parsed.eid == null || parsed.hashBase64 == null) {
-			const refusalCode = wasmTlsRefusalCode(parsed.error ?? "");
-			if (refusalCode !== undefined) {
-				throw new WebTransportError(refusalCode, parsed.error as string);
-			}
-			throw new Error(`wt_new_server failed: ${parsed.error ?? "unknown"}`);
+			throw clientConstructionError(parsed.error);
 		}
 		// From here the wasm side owns an endpoint. Until `adopted`, nothing
 		// else will ever free it, so the catch below has to.

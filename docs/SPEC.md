@@ -116,7 +116,12 @@ entry point that takes the endpoint options (`log`), and `/portable`
 first session and `log: 5` on the first event. A `createWasmServer`,
 `connectWasm` or other wasm endpoint `addr`/`peerAddr` that is not a socket
 address (`"127.0.0.1:4433"`, `"[::1]:4433"`) throws `E_INVALID_ARGUMENT`
-naming both (until 1.0.0 a plain `Error`, "wt_new_endpoint failed").
+naming both (until 1.0.0 a plain `Error`, "wt_new_endpoint failed"). Any
+other refusal from the engine's endpoint constructor (`createWasmServer`,
+`connectWasm`, `serveOverUdp`) is a `WebTransportError` too: `E_INVALID_ARGUMENT`
+for options the engine cannot read (reachable only by bypassing
+`normalizeWasmEndpointOptions`), the TLS codes below for certificate material,
+and `E_INTERNAL` for the rest; until 1.0.0 those were plain `Error`s.
 Stream-sink options (`openReadSink`) refuse unknown keys, `framing` included,
 with their own code: `E_SINK_BAD_OPTIONS: unknown option "<path>"`.
 

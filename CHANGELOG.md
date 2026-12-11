@@ -1197,6 +1197,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A refusal from the wasm engine's endpoint constructor that carried no
+  `E_*` prefix (unreadable `limits` or `rateLimits`, a malformed config, an
+  unexpected `wt_new_server` answer) is a `WebTransportError` with a stable
+  code, `E_INVALID_ARGUMENT` for options and `E_INTERNAL` otherwise, on
+  `createWasmServer`, `connectWasm` and `serveOverUdp`; it was a plain `Error`
+  ("wt_new_endpoint failed: ..."). The engine prefixes its limit refusals with
+  `E_INVALID_ARGUMENT`.
+
 - `new WasmWebTransport(session, options)` and `new WebTransport(session,
   options)` refuse `certHashBase64` and `caPem` as connect-time options, as
   they refuse `serverCertificateHashes`; they were ignored as unknown keys, so

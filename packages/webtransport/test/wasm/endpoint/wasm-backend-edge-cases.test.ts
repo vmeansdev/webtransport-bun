@@ -148,7 +148,7 @@ describe("wasm backend modular edge cases", () => {
 		});
 		expect(() =>
 			WasmEndpoint.create(failingWasm, udp, true, "127.0.0.1:0", "0.0.0.0:0"),
-		).toThrow("wt_new_endpoint failed: boom");
+		).toThrow("E_INTERNAL: boom");
 	});
 
 	test("WasmWebTransport datagramsReadableType=bytes supports BYOB read, rejects undersized buffer, and drops post-close arrivals", async () => {
