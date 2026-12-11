@@ -51,6 +51,10 @@ pub(super) async fn run_write_bridge(
     let stopped = send_stream.quic_stream().stopped();
     tokio::pin!(stopped);
     let mut watch_stop = true;
+    // Only the connection closing ends the session from here. A peer's
+    // WT_SESSION_GONE stop on this one stream fails the stream with
+    // E_SESSION_CLOSED but leaves the session to its close.
+    let mut connection_lost = false;
     let outcome: std::result::Result<(), u32> = async {
         loop {
             let idle = abortable(&state.abort, async {
@@ -84,6 +88,7 @@ pub(super) async fn run_write_bridge(
                 // would later find the queue closed with no cause, or have
                 // its bytes taken after the end.
                 Idle::Stopped(Err(wtransport::quinn::StoppedError::ConnectionLost(_))) => {
+                    connection_lost = true;
                     state.record_fault(StreamFault::Code(crate::stream_fault::E_SESSION_CLOSED));
                     return Ok(());
                 }
@@ -107,11 +112,11 @@ pub(super) async fn run_write_bridge(
                     match written {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => {
-                            let fault = StreamFault::from_write(&e);
-                            if fault.ends_session() {
+                            if matches!(e, wtransport::error::StreamWriteError::NotConnected) {
+                                connection_lost = true;
                                 chunk.end_session();
                             }
-                            state.record_fault(fault);
+                            state.record_fault(StreamFault::from_write(&e));
                             write_rx.close();
                             return Ok(());
                         }
@@ -145,11 +150,10 @@ pub(super) async fn run_write_bridge(
         let _ = send_stream.reset(code);
     }
     write_rx.close();
-    // A chunk that went in after the session ended marks the end before its
-    // bytes free up, as a failed write does above.
-    let session_ended = state.fault().is_some_and(StreamFault::ends_session);
+    // A chunk that went in after the connection closed marks the session's end
+    // before its bytes free up, as a failed write does above.
     while let Ok(cmd) = write_rx.try_recv() {
-        if let (true, StreamCmd::Data(chunk)) = (session_ended, &cmd) {
+        if let (true, StreamCmd::Data(chunk)) = (connection_lost, &cmd) {
             chunk.end_session();
         }
     }

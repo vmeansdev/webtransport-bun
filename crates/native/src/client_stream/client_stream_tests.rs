@@ -2027,3 +2027,34 @@ async fn a_bridge_whose_write_the_connection_closing_failed_marks_the_session_en
     let reason = uni.write_bytes(vec![2]).await.map_err(|e| e.reason);
     assert_eq!(reason, Err("E_SESSION_CLOSED".to_string()));
 }
+
+/// A peer that stops one stream with the raw WT_SESSION_GONE code while the
+/// connection stays open fails that stream with E_SESSION_CLOSED, but the
+/// session is not over: only a connection that closed ends it from a bridge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bridge_the_peer_stopped_with_session_gone_leaves_the_session_open() {
+    let b = send_budget(5000, 8 << 20);
+    let lb = loopback_pair().await;
+    let uni = open_uni_handle(&lb, &b).await;
+    // More than the peer's flow-control window: the bridge stays in write_all.
+    uni.write_bytes(vec![1u8; 4 << 20]).await.expect("queued");
+    let mut peer = lb.server.accept_uni().await.expect("accept uni");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    peer.quic_stream_mut()
+        .stop(0x170d_7b68u32.into())
+        .expect("peer stop");
+
+    let reason = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Err(e) = uni.write_bytes(vec![2]).await {
+                return e.reason;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the stopped stream fails");
+    assert_eq!(reason, "E_SESSION_CLOSED");
+    assert!(!b.session_metrics.lifecycle.is_closed());
+    assert!(lb.client.quic_connection().close_reason().is_none());
+}
