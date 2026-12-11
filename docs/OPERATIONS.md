@@ -621,7 +621,18 @@ ahead of QUIC and counts it. A writer whose peer does not read sees the same
 thing on both engines: writes complete until those bounds are full, then a
 write waits and fails with `E_BACKPRESSURE_TIMEOUT` after
 `backpressureTimeoutMs`; native accepts about one stream budget more before
-it waits. A QUIC
+it waits. Known limit, both engines: `backpressureTimeoutMs` bounds how long one
+write waits, not how long the connection goes without progress, and writes
+started at once on one connection are not served evenly: a write queued
+behind its siblings can time out while the connection is busy and the peer
+reads everything. Native reaches it when the path is slower than the burst:
+64 streams each writing 256 KiB at once through a path capped at 1.5 MiB/s
+fail 30 of the 64 writes with `E_BACKPRESSURE_TIMEOUT` at 5 s. Wasm reaches
+it on loopback, its stream throughput being lower: the same 64 writes to a
+server that echoes them fail 44 to 47 of the 64 after about 5 s, each
+without a single byte accepted, where native completes all 64 in under a
+second. Raise `backpressureTimeoutMs`, or write fewer streams at once, for
+such bursts. A QUIC
 connection carrying `wtMaxSessions` sessions can therefore hold up to
 `wtMaxSessions × maxQueuedBytesPerSession` of unread bytes (4 MiB at the
 defaults of 2 sessions and 2 MiB), and `maxQueuedBytesGlobal` caps the whole
