@@ -1855,3 +1855,55 @@ async fn a_datagram_over_the_budget_is_dropped_and_counted() {
     assert_eq!(h.queued_bytes(), 2 * PAYLOAD as u64);
     assert_eq!(h.metrics.datagrams_dropped.load(Ordering::Relaxed), 3);
 }
+
+/// A peer that ends the session but keeps the QUIC connection (a wasm server
+/// does) never ends the datagram source. The forwarder must still leave on the
+/// close instead of parking in the receive until the connection goes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_close_ends_a_forwarder_parked_on_a_silent_connection() {
+    let h = DatagramTestHarness::new("silent-source", 16, 1 << 20);
+    let (done_guard, forwarder_exited) = ForwarderDoneGuard::new();
+    let tx = h.sender().clone();
+    let rx = Arc::clone(&h.rx);
+    let metrics = Arc::clone(&h.metrics);
+    let closed = Arc::clone(&h.closed);
+    let notify = Arc::clone(&h.lifecycle_notify);
+    let forwarder = tokio::spawn(async move {
+        let _done = done_guard;
+        run_client_datagram_forwarder(
+            || std::future::pending::<Option<bytes::Bytes>>(),
+            tx,
+            rx,
+            metrics,
+            1 << 20,
+            closed,
+            notify,
+        )
+        .await;
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let started = tokio::time::Instant::now();
+    timeout(
+        TEARDOWN_BOUND,
+        settle_client_receive_accounting_after_close(
+            &h.rx,
+            &h.metrics,
+            &h.closed,
+            &h.lifecycle_notify,
+            forwarder_exited,
+            || {},
+        ),
+    )
+    .await
+    .expect("teardown is bounded");
+    assert!(
+        started.elapsed() < super::FORWARDER_EXIT_WAIT / 2,
+        "the forwarder must exit on the close, took {:?}",
+        started.elapsed()
+    );
+    timeout(TEARDOWN_BOUND, forwarder)
+        .await
+        .expect("the forwarder task ends")
+        .expect("forwarder task");
+}

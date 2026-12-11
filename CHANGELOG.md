@@ -1197,6 +1197,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native client that closes its session to a wasm server ends its datagram
+  receive task at once. A wasm server ends the session but keeps the QUIC
+  connection, and the task waited for the connection, not the session: each
+  such close printed `webtransport-native: client receive forwarder did not
+  signal exit within 1s` to stderr and kept the task until the client's
+  connection was gone.
+
 - A wasm server's `server.close()` always reaches its clients. A connection
   closed while its congestion window was full of unacknowledged packets, with
   stream data still queued, never sent its CONNECTION_CLOSE: quinn-proto held

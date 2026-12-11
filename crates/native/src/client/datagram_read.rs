@@ -145,9 +145,11 @@ impl Drop for ForwarderDoneGuard {
 /// Move received datagrams onto the handle's receive channel, charging their
 /// bytes at enqueue and refunding anything charged but not handed over.
 ///
-/// `next_datagram` yields wire payloads until the connection ends. Two
+/// `next_datagram` yields wire payloads until the connection ends. Three
 /// properties make close teardown bounded:
 ///
+/// * the receive wait ends on the close as well as on the connection's end,
+///   since the session can end long before its connection does;
 /// * the sticky flag is checked with `Acquire` before each charge, which
 ///   shrinks — but does not close — the window in which a charge lands after a
 ///   drain, because check → charge → send straddles an `.await`;
@@ -177,7 +179,21 @@ pub(super) async fn run_client_datagram_forwarder<S, F>(
     F: std::future::Future<Output = Option<bytes::Bytes>>,
 {
     loop {
-        let Some(bytes) = next_datagram().await else {
+        let close_wake = lifecycle_notify.notified();
+        tokio::pin!(close_wake);
+        close_wake.as_mut().enable();
+        if closed.load(Ordering::Acquire) {
+            break;
+        }
+        // The receive is cancel-safe. A peer that ends the session but keeps
+        // the QUIC connection (a wasm server does) never ends it, so only the
+        // close can end this wait in time.
+        let received = tokio::select! {
+            biased;
+            _ = close_wake => continue,
+            received = next_datagram() => received,
+        };
+        let Some(bytes) = received else {
             break;
         };
         if closed.load(Ordering::Acquire) {
