@@ -5,9 +5,9 @@ use crate::error::from_reason as wt_from_reason;
 use crate::stream_fault::StreamFault;
 use napi::Result;
 use once_cell::sync::Lazy;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{oneshot, Notify, OwnedSemaphorePermit, Semaphore};
 
 pub(super) const BUDGET_POLL_INTERVAL: tokio::time::Duration =
     tokio::time::Duration::from_millis(50);
@@ -189,17 +189,39 @@ pub(super) async fn acquire_deferred_read_bridge_permit(
     read_abort: &Notify,
     read_aborted: &AtomicBool,
 ) -> Result<OwnedSemaphorePermit> {
+    // Armed before the flag is read; see `read_deferred_direct_batch`.
+    let notified = read_abort.notified();
+    tokio::pin!(notified);
     if read_aborted.load(Ordering::Acquire) {
         return Err(wt_from_reason("E_STREAM_RESET"));
     }
-    let notified = read_abort.notified();
-    tokio::pin!(notified);
     let _probe = await_probe::enter(&await_probe::PERMIT_WAIT);
     tokio::select! {
         permit = DEFERRED_READ_BRIDGES.clone().acquire_owned() => permit
             .map_err(|_| wt_from_reason("E_SESSION_CLOSED")),
         _ = &mut notified => Err(wt_from_reason("E_STREAM_RESET")),
     }
+}
+
+/// Stop a receive bridge that started while `stop_sending` or dispose ran.
+/// The stopper sets the abort flag and then takes `stop_tx`; a bridge whose
+/// `stop_tx` went in after that take would run unstopped with the stream in
+/// hand, so the starter re-reads the flag once its `stop_tx` is in. Returns
+/// whether the bridge was stopped here.
+pub(super) fn stop_bridge_started_after_abort(
+    stop_tx: &Mutex<Option<oneshot::Sender<u32>>>,
+    read_aborted: &AtomicBool,
+    stop_code: &AtomicU32,
+) -> bool {
+    if !read_aborted.load(Ordering::Acquire) {
+        return false;
+    }
+    if let Ok(mut guard) = stop_tx.lock() {
+        if let Some(tx) = guard.take() {
+            let _ = tx.send(stop_code.load(Ordering::Acquire));
+        }
+    }
+    true
 }
 
 /// Stop the receive half of a stream the application never received (it sat

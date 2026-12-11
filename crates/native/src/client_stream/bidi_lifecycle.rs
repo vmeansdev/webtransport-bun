@@ -57,6 +57,10 @@ impl ClientBidiStreamHandle {
             .lock()
             .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred error lock poisoned"))?
             .replace(read_error_slot.expect("receive bridge always has an error slot"));
+        if stop_bridge_started_after_abort(&self.stop_tx, &self.read_aborted, &self.read_stop_code)
+        {
+            return Err(crate::error::from_reason("E_STREAM_RESET"));
+        }
         self.read_ownership.mark_bridged();
         Ok(())
     }

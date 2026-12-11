@@ -61,6 +61,9 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
         handle.direct_ctx().ownership.direct_read_lost();
         return Ok(None);
     };
+    // Armed before the flag is read; see `read_deferred_direct_batch`.
+    let notified = handle.direct_ctx().read_abort.notified();
+    tokio::pin!(notified);
     if handle.direct_ctx().read_aborted.load(Ordering::Acquire) {
         recv_stream.stop(handle.direct_ctx().stop_code.load(Ordering::Acquire));
         drop(guard);
@@ -68,8 +71,6 @@ async fn read_deferred_direct_kept<H: ReadHandle>(
         return Err(wt_from_reason("E_STREAM_RESET"));
     }
 
-    let notified = handle.direct_ctx().read_abort.notified();
-    tokio::pin!(notified);
     // read_chunk hands out the transport's refcounted bytes: no 4 KiB
     // stack scratch inflating the boxed future, no copy-out. One quinn
     // assembler chunk per call (the coalescing read() could merge several),

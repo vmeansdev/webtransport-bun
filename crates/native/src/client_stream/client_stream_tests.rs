@@ -2058,3 +2058,50 @@ async fn a_bridge_the_peer_stopped_with_session_gone_leaves_the_session_open() {
     assert!(!b.session_metrics.lifecycle.is_closed());
     assert!(lb.client.quic_connection().close_reason().is_none());
 }
+
+/// A stop racing the start of a direct read still reaches the peer. The read
+/// used to test the abort flag before arming its abort waiter: a stop landing
+/// between the two was missed, and the read then waited on the peer with the
+/// stream in hand, so no STOP_SENDING was ever sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_racing_the_start_of_a_direct_read_reaches_the_peer() {
+    let lb = loopback_pair().await;
+    let timeout = std::time::Duration::from_secs(5);
+    for round in 0..4000u32 {
+        let mut peer = lb
+            .client
+            .open_uni()
+            .await
+            .expect("open")
+            .await
+            .expect("uni");
+        peer.write_all(&[1]).await.expect("first byte");
+        let recv = tokio::time::timeout(timeout, lb.server.accept_uni())
+            .await
+            .expect("the server sees the uni stream")
+            .expect("accept");
+        let (_slot, guard) = server_slot(false);
+        let handle = Arc::new(ClientUniRecvHandle::new_deferred(recv, guard, None));
+        handle.read_inner().await.expect("read").expect("data");
+
+        let reader = Arc::clone(&handle);
+        let read = tokio::spawn(async move { reader.read_inner().await.map(|_| ()) });
+        let stopper = Arc::clone(&handle);
+        let stop = tokio::task::spawn_blocking(move || {
+            // Sweep the stop across the read's first few hundred nanoseconds.
+            for _ in 0..(round % 64) {
+                std::hint::spin_loop();
+            }
+            stopper.stop_sending_inner(9)
+        });
+        stop.await.expect("join").expect("stop");
+        let stopped = tokio::time::timeout(timeout, peer.stopped()).await;
+        assert!(
+            stopped.is_ok(),
+            "round {round}: the peer never saw the stop"
+        );
+        let _ = tokio::time::timeout(timeout, read)
+            .await
+            .expect("the read ends");
+    }
+}

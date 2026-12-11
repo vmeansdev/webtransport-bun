@@ -1253,6 +1253,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   `test/native/streams/foreign-session-end-relay.test.ts` and
   `test/native/streams/foreign-session-end-destroy.test.ts`.
 
+- A native `stopSending` (or dispose) racing the start of a read on the same
+  receive half now always reaches the peer. The read tested the abort flag
+  before arming its abort waiter, and a read falling back to a bridge could
+  install the bridge after the stop had looked for one: in either window the
+  stop was lost, the read waited on the peer with the stream in hand, and no
+  `STOP_SENDING` was sent until the handle was released. Seen as a rare
+  "timed out waiting for stop_sending" in the soak campaign. Pinned by the
+  Rust test `a_stop_racing_the_start_of_a_direct_read_reaches_the_peer`.
+
 - A stream still in a native accept queue when its session ends is now
   stopped with `WT_SESSION_GONE`, as draft-ietf-webtrans-http3 §6 asks and
   as its send half already was reset, so the peer reads the session ending.

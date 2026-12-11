@@ -34,6 +34,12 @@ pub(super) async fn read_deferred_direct_batch(
         ctx.ownership.direct_read_lost();
         return Ok(None);
     };
+    // Armed before the flag is read: a stop that lands after the check has
+    // already called notify_waiters(), which only a Notified that exists by
+    // then sees. Armed after, the read would wait on the peer with the stream
+    // in hand and the stop would never reach the wire.
+    let notified = ctx.read_abort.notified();
+    tokio::pin!(notified);
     if ctx.read_aborted.load(Ordering::Acquire) {
         recv_stream.stop(ctx.stop_code.load(Ordering::Acquire));
         drop(guard);
@@ -44,8 +50,6 @@ pub(super) async fn read_deferred_direct_batch(
     let budget = installed_budget(ctx.budget, ctx.deferred_budget)?;
     let max_bytes = resolve_batch_budget(requested_bytes, budget.as_ref());
 
-    let notified = ctx.read_abort.notified();
-    tokio::pin!(notified);
     let _probe_direct = await_probe::enter(&await_probe::DIRECT_QUINN_READ);
     let first_len = max_bytes.min(STREAM_READ_BUFFER_BYTES);
     let result = tokio::select! {

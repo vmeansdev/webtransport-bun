@@ -55,8 +55,8 @@ use budget::{reserve_for_recv, RecvReserveOutcome};
 use chunk::{poll_once, resolve_batch_budget, ReadHold};
 use discard::{
     acquire_deferred_read_bridge_permit, end_unfinished_lazy_send, installed_budget,
-    mark_abandoned_receive, should_reset_on_oversized_chunk, stop_undelivered_receive,
-    write_pieces, BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
+    mark_abandoned_receive, should_reset_on_oversized_chunk, stop_bridge_started_after_abort,
+    stop_undelivered_receive, write_pieces, BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
 };
 use idle_send::read_ended_receive_half;
 use read_batch::{
