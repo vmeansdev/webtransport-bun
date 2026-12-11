@@ -1194,6 +1194,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- The wasm servers and `normalizeWasmEndpointOptions` refuse a
+  `congestionControl` other than `"default"`, `"throughput"` or
+  `"low-latency"` with `E_INVALID_ARGUMENT`, as native and every client do,
+  from one shared set. They took `5`, `true`, `{}` and `[]` as the default
+  (the engine reads only strings), and `normalizeWasmEndpointOptions` returned
+  any value unchanged.
+
 - `null` means the same thing for every option on both engines and
   `/portable`: it is refused with `E_INVALID_ARGUMENT: <path> must not be
   null`, and only `undefined` or a missing key means "omitted". Before, the

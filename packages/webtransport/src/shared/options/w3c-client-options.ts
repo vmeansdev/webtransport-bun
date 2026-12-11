@@ -38,11 +38,33 @@ export type W3CClientOptionSurface = {
 	}>;
 };
 
-const VALID_CONGESTION = new Set<string>([
-	"default",
-	"throughput",
-	"low-latency",
-]);
+/**
+ * The `congestionControl` values both engines take, on every entry point.
+ * @internal
+ */
+export const CONGESTION_CONTROL_VALUES: ReadonlySet<unknown> =
+	new Set<WebTransportCongestionControl>([
+		"default",
+		"throughput",
+		"low-latency",
+	]);
+
+/**
+ * Throw `E_INVALID_ARGUMENT` unless `value` is omitted or one of
+ * {@link CONGESTION_CONTROL_VALUES}.
+ * @internal
+ */
+export function assertCongestionControl(
+	value: unknown,
+	strictW3CErrors?: boolean,
+): void {
+	if (value === undefined || CONGESTION_CONTROL_VALUES.has(value)) return;
+	throw createW3CMappedError(
+		E_INVALID_ARGUMENT,
+		`E_INVALID_ARGUMENT: congestionControl must be "default", "throughput", or "low-latency", got "${String(value)}"`,
+		strictW3CErrors,
+	);
+}
 const VALID_DATAGRAMS_READABLE_TYPE = new Set<string>(["bytes", "default"]);
 
 /**
@@ -184,16 +206,7 @@ export function validateW3CClientOptions(
 			strict,
 		);
 	}
-	if (
-		opts.congestionControl !== undefined &&
-		!VALID_CONGESTION.has(opts.congestionControl)
-	) {
-		throw createW3CMappedError(
-			E_INVALID_ARGUMENT,
-			`E_INVALID_ARGUMENT: congestionControl must be "default", "throughput", or "low-latency", got "${opts.congestionControl}"`,
-			strict,
-		);
-	}
+	assertCongestionControl(opts.congestionControl, strict);
 	if (
 		opts.datagramsReadableType !== undefined &&
 		!VALID_DATAGRAMS_READABLE_TYPE.has(opts.datagramsReadableType)

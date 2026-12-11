@@ -55,12 +55,6 @@ export function egressPacerOptionsError(value: unknown): string | null {
 	return null;
 }
 
-/** @internal */
-export const VALID_CONGESTION = new Set([
-	"default",
-	"throughput",
-	"low-latency",
-]);
 /** Hard cap on advertised QPACK dynamic-table capacity (mirrors the native `MAX_QPACK_TABLE_CAPACITY`, 64 KiB). */
 const MAX_QPACK_TABLE_CAPACITY = 65536;
 

@@ -1,4 +1,5 @@
 import { limitRangeError } from "../shared/options/limit-ranges.js";
+import { assertCongestionControl } from "../shared/options/w3c-client-options.js";
 import {
 	assertBooleanOption,
 	assertFunctionOption,
@@ -240,6 +241,7 @@ export function normalizeEndpointOptions(
 	);
 	assertBooleanOption(options.enableDynamicQpack, "enableDynamicQpack");
 	assertBooleanOption(options.debug, "debug");
+	assertCongestionControl(options.congestionControl);
 	const { enable0Rtt, shareProcess0RttTicketStore, enableDynamicQpack } =
 		options;
 	const { qpackMaxTableCapacity, qpackBlockedStreams } =

@@ -4398,6 +4398,32 @@ const cases: ParityCase[] = [
 	...streamIdleCases(),
 	...waitingOpenAtSessionEndCases(),
 	{
+		name: "a server congestionControl outside the three W3C values is refused the same way",
+		async run(engine) {
+			const out: Record<string, Outcome> = {};
+			for (const value of [5, true, {}, [], "bbr", "throughput"]) {
+				out[JSON.stringify(value)] = await rootServerWith(engine, {
+					congestionControl: value,
+				});
+			}
+			return out;
+		},
+		expected: {
+			...Object.fromEntries(
+				[5, true, {}, [], "bbr"].map((value) => [
+					JSON.stringify(value),
+					{
+						error: {
+							code: "E_INVALID_ARGUMENT",
+							message: `E_INVALID_ARGUMENT: congestionControl must be "default", "throughput", or "low-latency", got "${String(value)}"`,
+						},
+					},
+				]),
+			),
+			'"throughput"': { ok: "accepted" },
+		},
+	},
+	{
 		name: "a server option set to null is refused naming it, never read as omitted",
 		async run(engine) {
 			const out: Record<string, Outcome> = {};

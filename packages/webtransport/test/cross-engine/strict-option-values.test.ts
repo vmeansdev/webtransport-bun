@@ -377,6 +377,57 @@ describe("SinkReader options", () => {
 	});
 });
 
+describe("congestionControl is one of the three W3C values on every entry point", () => {
+	const BAD = [5, true, {}, [], "bbr"];
+	const message = (value: unknown) =>
+		`E_INVALID_ARGUMENT: congestionControl must be "default", "throughput", or "low-latency", got "${String(value)}"`;
+
+	test("normalizeWasmEndpointOptions refuses anything else, as native does", async () => {
+		for (const value of BAD) {
+			const error = await invalid(() =>
+				normalizeWasmEndpointOptions(loose({ congestionControl: value })),
+			);
+			expect(error.message).toBe(message(value));
+		}
+		expect(
+			normalizeWasmEndpointOptions({ congestionControl: "throughput" })
+				.congestionControl,
+		).toBe("throughput");
+	});
+
+	test("the wasm and native servers refuse the same values", async () => {
+		for (const value of BAD) {
+			const wasmError = await invalid(() =>
+				createWasmPlugServer(
+					loose({
+						port: 4433,
+						tls: { allowSelfSigned: true },
+						wasm: noWasm,
+						bind: async () => relay.a,
+						onSession: () => {},
+						congestionControl: value,
+					}),
+				),
+			);
+			const nativeError = await invalid(() =>
+				createServer(
+					loose({
+						port: 0,
+						host: "127.0.0.1",
+						tls,
+						onSession: () => {},
+						congestionControl: value,
+					}),
+				),
+			);
+			expect([wasmError.message, nativeError.message]).toEqual([
+				message(value),
+				message(value),
+			]);
+		}
+	});
+});
+
 describe("wasm QPACK settings are refused past their cap, not clamped", () => {
 	test("qpackMaxTableCapacity: 0..65536, as on native", async () => {
 		expect(
