@@ -13,8 +13,8 @@ upstream 0.11.19 drops them with only a `debug!` log and counts nothing.
   `8192ed39`.
 
 The version stays `0.11.19` on purpose. Every workspace that uses it
-(the root one, `crates/wasm`, `vendor/wtransport-fork`) redirects crates.io's
-`quinn-proto` here with `[patch.crates-io]`, so `quinn 0.11` (through
+(the root one, `crates/wasm`, `tools/fuzz`, `vendor/wtransport-fork`)
+redirects crates.io's `quinn-proto` here with `[patch.crates-io]`, so `quinn 0.11` (through
 wtransport) and `crates/native`'s own `quinn-proto = "=0.11.19"` resolve to
 this one copy. A second quinn-proto would make the `ConnectionIdGenerator`
 that `crates/native` implements a different trait from the one quinn's
@@ -55,7 +55,7 @@ published `Cargo.lock` with the bumps listed above. CI runs it next to the wtran
    `git apply -p2 --directory=vendor/quinn-proto-fork` from the repository
    root), in its own commit.
 4. Bump the version in every `quinn-proto` pin that names it (`crates/native`
-   pins it exactly), refresh the three lockfiles with
+   pins it exactly), refresh the four lockfiles with
    `cargo update -p quinn-proto` in each workspace, and check that
    `cargo tree -i quinn-proto` still shows one copy everywhere.
 5. Update the upstream and fork commits above.
@@ -63,7 +63,7 @@ published `Cargo.lock` with the bumps listed above. CI runs it next to the wtran
 ## Dropping it
 
 When a quinn-proto release ships an equivalent counter (or upstream accepts the
-fork commit), delete this directory and the three `[patch.crates-io]`
+fork commit), delete this directory and the four `[patch.crates-io]`
 entries, switch the reads of `ConnectionStats::datagrams_dropped` to the
 upstream field, and refresh the lockfiles. Until then `cargo audit` does not
 see this crate (it is a path package), so quinn-proto advisories must be

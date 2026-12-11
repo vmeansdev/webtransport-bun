@@ -189,8 +189,8 @@ carries the published 0.11.19 crate plus one commit that adds
   Unlike wtransport it is not pinned as a git dependency: nothing in any
   manifest names the fork, so the build never needs it. Keep the branch (or
   a tag on `f8265342`) so the vendored commit can be traced and rebased.
-- The root `Cargo.toml`, `crates/wasm/Cargo.toml` and
-  `vendor/wtransport-fork/Cargo.toml` are three separate workspaces, and a
+- The root `Cargo.toml`, `crates/wasm/Cargo.toml`, `tools/fuzz/Cargo.toml`
+  and `vendor/wtransport-fork/Cargo.toml` are four separate workspaces, and a
   `[patch]` applies only in the workspace that declares it, so each has
 
   ```toml
@@ -250,7 +250,7 @@ carries the published 0.11.19 crate plus one commit that adds
    on its `format-patch`) as its own commit, and check that `diff -r` of
    `src/` against the registry copy shows exactly that commit.
 5. Move `crates/native`'s exact pin to `=X`, then run
-   `cargo update -p quinn-proto` in each of the three workspaces and confirm
+   `cargo update -p quinn-proto` in each of the four workspaces and confirm
    no other package moved and `cargo tree -i quinn-proto` shows one copy.
 6. Run the vendored suite, `cargo test --workspace`, the wasm crate's tests,
    rebuild the addon and both WASM packages, and run the canonical suites
@@ -259,7 +259,7 @@ carries the published 0.11.19 crate plus one commit that adds
 7. Re-check quinn-proto advisories by hand.
 
 When a quinn-proto release ships an equivalent counter, drop the fork:
-delete `vendor/quinn-proto-fork/` and the three `[patch.crates-io]` entries,
+delete `vendor/quinn-proto-fork/` and the four `[patch.crates-io]` entries,
 read the upstream field where `ConnectionStats::datagrams_dropped` is read
 today (`crates/native/src/session_registry/ops.rs`,
 `crates/native/src/server_accept/datagram_loop.rs`,
