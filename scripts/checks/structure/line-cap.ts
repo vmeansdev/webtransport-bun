@@ -5,6 +5,11 @@ import { isTestOnlySource, listFiles, toPosix } from "./files.ts";
 import { report } from "./report.ts";
 import { ROOT } from "./root.ts";
 
+export function countLines(text: string): number {
+	const newlines = text.split("\n").length - 1;
+	return text.length > 0 && !text.endsWith("\n") ? newlines + 1 : newlines;
+}
+
 export function checkFileSizes(): void {
 	for (const { dir, ext } of SOURCE_ROOTS) {
 		const rootDir = resolve(ROOT, dir);
@@ -12,7 +17,7 @@ export function checkFileSizes(): void {
 			const relPosix = toPosix(relative(ROOT, fullPath));
 			if (isTestOnlySource(relPosix)) continue;
 			const text = readFileSync(fullPath, "utf8");
-			const lineCount = text.split("\n").length;
+			const lineCount = countLines(text);
 			if (lineCount > DEFAULT_MAX_LINES) {
 				report(
 					relPosix,
