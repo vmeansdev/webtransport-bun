@@ -177,7 +177,7 @@ export async function serveOverUdp(
 	let eid: number | null = null;
 	try {
 		if (opts.localPort === 0 && localPort === 0) {
-			throw new Error(
+			throw invalidOption(
 				"bind() requested ephemeral port 0 but the transport did not report a bound localPort",
 			);
 		}

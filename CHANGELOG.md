@@ -1376,6 +1376,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   counters going backwards. `tlsSnapshot()` and `certHashBase64` after close
   report the last configuration instead of an empty one and an `E_TLS` throw.
 
+- A wasm `serveOverUdp` with `localPort: 0`, or `createServer` with `port:
+  0`, whose `bind()` returns a transport that does not report the port it
+  bound throws `E_INVALID_ARGUMENT` ("bind() requested ephemeral port 0 but
+  the transport did not report a bound localPort"); it was a plain `Error`.
+
 - A refusal from the wasm engine's endpoint constructor that carried no
   `E_*` prefix (unreadable `limits` or `rateLimits`, a malformed config, an
   unexpected `wt_new_server` answer) is a `WebTransportError` with a stable

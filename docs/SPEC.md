@@ -121,7 +121,11 @@ other refusal from the engine's endpoint constructor (`createWasmServer`,
 `connectWasm`, `serveOverUdp`) is a `WebTransportError` too: `E_INVALID_ARGUMENT`
 for options the engine cannot read (reachable only by bypassing
 `normalizeWasmEndpointOptions`), the TLS codes below for certificate material,
-and `E_INTERNAL` for the rest; until 1.0.0 those were plain `Error`s.
+and `E_INTERNAL` for the rest; until 1.0.0 those were plain `Error`s. A
+`serveOverUdp` `localPort: 0` (or wasm `createServer` `port: 0`) whose `bind()`
+returns a transport that does not report the port it bound is
+`E_INVALID_ARGUMENT` too, and the transport is closed (until 1.0.0 a plain
+`Error`).
 Stream-sink options (`openReadSink`) refuse unknown keys, `framing` included,
 with their own code: `E_SINK_BAD_OPTIONS: unknown option "<path>"`.
 

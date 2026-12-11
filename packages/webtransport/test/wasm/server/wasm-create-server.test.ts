@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { connectWasm } from "../../../src/wasm/api.js";
+import { WebTransportError } from "../../../src/shared/errors.js";
+import { connectWasm, serveOverUdp } from "../../../src/wasm/api.js";
 import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
 import { DirectSocketsUdpTransport } from "../../../src/wasm/transport/direct-sockets.js";
 import {
@@ -52,18 +53,51 @@ describe("wasm createServer plug-and-play", () => {
 		}
 	});
 
-	test("port 0 without a transport-reported localPort fails loudly", async () => {
+	test("port 0 without a transport-reported localPort is refused with E_INVALID_ARGUMENT", async () => {
+		const message =
+			"E_INVALID_ARGUMENT: bind() requested ephemeral port 0 but the transport did not report a bound localPort";
+		const refusal = async (call: () => Promise<unknown>) => {
+			try {
+				await call();
+				return "accepted";
+			} catch (error) {
+				if (!(error instanceof WebTransportError)) return String(error);
+				return { code: error.code, message: error.message };
+			}
+		};
 		const relay = new InMemoryRelay();
-		await expect(
-			createServer({
-				port: 0,
-				tls: { allowSelfSigned: true },
-				wasm: wasmAvailable ? wasm : ({} as never),
-				// InMemoryRelay endpoints do not report a bound port.
-				bind: async () => relay.a,
-				onSession: () => {},
-			}),
-		).rejects.toThrow(/did not report a bound localPort/);
+		let closes = 0;
+		// InMemoryRelay endpoints do not report a bound port.
+		const bind = async () => {
+			const udp = relay.endpoint({ address: "127.0.0.1", port: 9 });
+			const close = udp.close?.bind(udp);
+			udp.close = () => {
+				closes++;
+				close?.();
+			};
+			return udp;
+		};
+		expect(
+			await refusal(() =>
+				createServer({
+					port: 0,
+					tls: { allowSelfSigned: true },
+					wasm: wasmAvailable ? wasm : ({} as never),
+					bind,
+					onSession: () => {},
+				}),
+			),
+		).toEqual({ code: "E_INVALID_ARGUMENT", message });
+		expect(
+			await refusal(() =>
+				serveOverUdp(wasmAvailable ? wasm : ({} as never), bind, {
+					localPort: 0,
+					onSession: () => {},
+				}),
+			),
+		).toEqual({ code: "E_INVALID_ARGUMENT", message });
+		// The transport bind() handed over is released either way.
+		expect(closes).toBe(2);
 	});
 
 	test("rejects empty PEM without allowSelfSigned", async () => {
