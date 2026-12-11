@@ -1197,6 +1197,10 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server counts a handshake that runs out of `handshakeTimeoutMs`
+  before its CONNECT is answered in `limitExceededCount`, as native does and
+  docs/METRICS.md says; it released the slot and counted nothing.
+
 - A wasm server's `metricsSnapshot()` after `server.close()` keeps its final
   `limitExceededCount`, `rateLimitedCount`, `sniCertSelections`,
   `defaultCertSelections`, `unknownSniRejectedCount`, `datagramsDropped`,

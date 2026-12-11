@@ -118,6 +118,12 @@ impl Governor {
         }
     }
 
+    /// Count one server handshake that ran out of `handshakeTimeoutMs` before
+    /// its CONNECT was answered: an admission refused at a cap, as on native.
+    pub fn count_handshake_timed_out(&self) {
+        self.inner.borrow_mut().count_limit_exceeded();
+    }
+
     /// Count one inbound datagram dropped for a reason without a share of its
     /// own: no queue budget, over the ingress rate, or no live session.
     pub fn count_datagram_dropped(&self) {

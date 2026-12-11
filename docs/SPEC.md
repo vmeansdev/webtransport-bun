@@ -310,10 +310,11 @@ export type LimitsOptions = {
   sendWindow?: number;
 
   backpressureTimeoutMs: number;
-  /** Client: bounds connect(). Server (native): one budget per incoming
-   * connection, from its first Initial packet to the answer to its CONNECT
-   * request (QUIC + TLS + CONNECT); a handshake that runs out is dropped,
-   * releases its maxHandshakesInFlight slot and counts in limitExceededCount. */
+  /** Client: bounds connect(). Server (both engines): one budget per
+   * incoming connection, from its first Initial packet to the answer to its
+   * CONNECT request (QUIC + TLS + CONNECT); a handshake that runs out is
+   * dropped, releases its maxHandshakesInFlight slot and counts in
+   * limitExceededCount (a wasm server did not count it until 1.0.0). */
   handshakeTimeoutMs: number;
   idleTimeoutMs: number;
   /** Keep-alive ping interval, clamped below idleTimeoutMs. Client default:

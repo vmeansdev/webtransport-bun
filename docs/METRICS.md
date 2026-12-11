@@ -151,7 +151,7 @@ In addition to the shared governor fields (`sessionsActive`, queued bytes, rate-
 |-------|------|-------------|
 | wtSessionsActive | number | Live primary/extra WT sessions + client pending CONNECTs (excludes server unlatched admitted CONNECTs that still count toward admission occupied) |
 | sessionClosedCount | number | Cumulative `SessionClosed` events (extra-session / timed-out CONNECT) |
-| limitExceededCount | number | Admissions refused at `maxHandshakesInFlight`, `maxSessions`, `maxStreamsGlobal` or a per-session stream cap |
+| limitExceededCount | number | Admissions refused at `maxHandshakesInFlight`, `maxSessions`, `maxStreamsGlobal` or a per-session stream cap, and server handshakes that ran out of `handshakeTimeoutMs` (not counted until 1.0.0) |
 
 The manager's `metricsSnapshot()` maps these onto the shared fields:
 `rateLimitedCount` is `rateLimitedHandshakeCount + rateLimitedStreamOpenCount +

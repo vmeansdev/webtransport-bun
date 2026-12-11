@@ -645,6 +645,116 @@ async function countersAcrossServerClose(
 	};
 }
 
+/**
+ * A client whose first packet alone reaches a root server with
+ * `handshakeTimeoutMs: 500`: the server's `handshakesInFlight` while it
+ * waits, and its `limitExceededCount` once the deadline has passed.
+ */
+async function stalledHandshake(engine: Engine) {
+	const limits = { handshakeTimeoutMs: 500 };
+	let server: { metricsSnapshot(): Record<string, unknown> };
+	let dial: () => Promise<unknown>;
+	let close: () => Promise<void>;
+	if (engine === "native") {
+		const port = nextPort(39000, 2000);
+		const native = createNativeRootServer({
+			host: "127.0.0.1",
+			port,
+			tls: nativeTls,
+			limits,
+			onSession: () => {},
+		});
+		server = native;
+		let forwarded = false;
+		const back = await Bun.udpSocket({ socket: { data() {} } });
+		const front = await Bun.udpSocket({
+			hostname: "127.0.0.1",
+			port: 0,
+			socket: {
+				data(_socket, data) {
+					if (forwarded) return;
+					forwarded = true;
+					back.send(data, port, "127.0.0.1");
+				},
+			},
+		});
+		const client = new WebTransport(`https://127.0.0.1:${front.port}`, {
+			tls: { insecureSkipVerify: true },
+			limits,
+		});
+		dial = () => client.ready;
+		close = async () => {
+			client.close();
+			front.close();
+			back.close();
+			await withTimeout(native.close(), WAIT_MS, "native root close");
+		};
+	} else {
+		const wasm = wasmModule;
+		if (!wasm) throw new Error("wasm pkg unavailable");
+		const relay = new InMemoryRelay();
+		const serverAddr = { address: "127.0.0.1", port: nextPort(37000, 2000) };
+		const wasmServer = await createWasmRootServer({
+			host: serverAddr.address,
+			port: serverAddr.port,
+			tls: { allowSelfSigned: true },
+			limits,
+			wasm,
+			bind: async () => relay.endpoint(serverAddr),
+			onSession: () => {},
+		});
+		server = wasmServer;
+		const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
+		const inner = relay.endpoint(addr);
+		let forwarded = false;
+		const firstOnly: UdpTransport = {
+			send(data, dest) {
+				if (forwarded) return;
+				forwarded = true;
+				inner.send(data, dest);
+			},
+			onPacket: (cb) => inner.onPacket(cb),
+		};
+		const managers: { close(): void }[] = [];
+		dial = async () => {
+			const { manager } = await connectWasm(
+				wasm,
+				firstOnly,
+				"localhost",
+				`${addr.address}:${addr.port}`,
+				`${serverAddr.address}:${serverAddr.port}`,
+				{ certHashBase64: wasmServer.certHashBase64, limits },
+			);
+			managers.push(manager);
+		};
+		close = async () => {
+			for (const m of managers) m.close();
+			await withTimeout(wasmServer.close(), WAIT_MS, "wasm root close");
+		};
+	}
+	try {
+		const dialed = outcome(() => withTimeout(dial(), WAIT_MS, "stalled dial"));
+		const read = (key: string) => server.metricsSnapshot()[key];
+		let deadline = Date.now() + WAIT_MS;
+		while (read("handshakesInFlight") === 0 && Date.now() < deadline) {
+			await sleep(10);
+		}
+		const inFlightWhileWaiting = read("handshakesInFlight");
+		deadline = Date.now() + WAIT_MS;
+		while (read("handshakesInFlight") !== 0 && Date.now() < deadline) {
+			await sleep(20);
+		}
+		await dialed;
+		return {
+			inFlightWhileWaiting,
+			inFlightAfter: read("handshakesInFlight"),
+			limitExceededCount: read("limitExceededCount"),
+		};
+	} finally {
+		await close();
+	}
+}
+
 /** How a second connect fails, and whether the first session stays open. */
 async function secondIsRefused(open: () => Promise<ClientTransport>) {
 	const first = await open();
@@ -4876,6 +4986,15 @@ const cases: ParityCase[] = [
 			overSessionCap(engine, {
 				rateLimits: { handshakesPerSec: 1, handshakesBurst: 1 },
 			}),
+	},
+	{
+		name: "a server handshake that runs out of handshakeTimeoutMs counts in limitExceededCount",
+		expected: {
+			inFlightWhileWaiting: 1,
+			inFlightAfter: 0,
+			limitExceededCount: 1,
+		},
+		run: stalledHandshake,
 	},
 	{
 		name: "a closed root server keeps its cumulative counters and its TLS snapshot",
