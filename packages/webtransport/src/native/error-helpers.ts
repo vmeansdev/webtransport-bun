@@ -78,18 +78,6 @@ export function extractMessageErrorCode(msg: string): ErrorCode | undefined {
 	return startCode ?? causal ?? tokens[0];
 }
 
-/** Message for a connect whose session closed before JavaScript took it. */
-/** @internal */
-export function connectRaceMessage(close: CloseInfo | undefined): string {
-	const detail = close
-		? `session closed during connect (code ${close.code ?? "none"}, reason ${JSON.stringify(close.reason ?? "")})`
-		: "session closed during connect";
-	const reasonCode = close?.reason
-		? extractMessageErrorCode(close.reason)
-		: undefined;
-	return `${reasonCode ?? E_SESSION_CLOSED}: ${detail}`;
-}
-
 /** @internal */
 export function toWebTransportError(
 	err: unknown,
