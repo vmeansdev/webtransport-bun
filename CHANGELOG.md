@@ -1463,8 +1463,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   unexpected `wt_new_server` answer) is a `WebTransportError` with a stable
   code, `E_INVALID_ARGUMENT` for options and `E_INTERNAL` otherwise, on
   `createWasmServer`, `connectWasm` and `serveOverUdp`; it was a plain `Error`
-  ("wt_new_endpoint failed: ..."). The engine prefixes its limit refusals with
-  `E_INVALID_ARGUMENT`.
+  ("wt_new_endpoint failed: ..."). Most engine limit refusals carry
+  `E_INVALID_ARGUMENT` (an unreadable or negative `limits` or `rateLimits`
+  field, an unknown `congestionControl`); two range checks inside the engine,
+  `limits.maxDatagramSize: 0` and an `idleTimeoutMs` past the host timer
+  range, still say `E_INTERNAL`, and engine options it does not read as
+  numbers or booleans (`congestionControl: 5`, `wtMaxSessions: "x"`,
+  `enable0Rtt: "yes"`) are taken as their defaults. All of these are reachable
+  only by bypassing `normalizeWasmEndpointOptions`, which every public entry
+  point runs and which refuses them with `E_INVALID_ARGUMENT` first.
 
 - `new WasmWebTransport(session, options)` and `new WebTransport(session,
   options)` refuse `certHashBase64` and `caPem` as connect-time options, as
