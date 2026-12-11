@@ -27,13 +27,15 @@ type Outcome = { reads: string[]; streamsActive: number };
 const BODY = `
 const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 const cfg = JSON.parse(process.env.WT_CASE as string);
-const within = <T,>(p: Promise<T>, ms: number, label: string): Promise<T> =>
-	Promise.race([
-		p,
-		Bun.sleep(ms).then(() => {
-			throw new Error("timeout: " + label);
-		}),
-	]);
+// The timer is cleared once p settles: a pending one would hold the child
+// open for its full length after the work is done.
+const within = <T,>(p: Promise<T>, ms: number, label: string): Promise<T> => {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const timeout = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error("timeout: " + label)), ms);
+	});
+	return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
+};
 const bidi = cfg.variant.startsWith("bidi");
 let session: any;
 let gotStream!: (s: any) => void;
