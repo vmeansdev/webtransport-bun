@@ -1418,6 +1418,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   counters going backwards. `tlsSnapshot()` and `certHashBase64` after close
   report the last configuration instead of an empty one and an `E_TLS` throw.
 
+- `exportTicketVault()` and `importTicketVault()` check the identity fields
+  they read as `connect()` does: a non-string `tls.caPem` or a non-array
+  `serverCertificateHashes` was a raw `TypeError`, another hash algorithm or a
+  short digest a plain `Error` with `E_INTERNAL` in its message, and a
+  non-string `tls.serverName`, or `tls.caPem` beside `insecureSkipVerify`, was
+  accepted. A `serverName` or `token` argument that is not a string, a plain
+  `Error` from the addon, is `E_INVALID_ARGUMENT` too, and a `null`
+  `serverName` is `serverName must not be null` (it exported every name).
+
 - A server `tls.certPem` or `tls.keyPem` that is not a string or
   `Uint8Array` is `E_INVALID_ARGUMENT: tls.<key> must be a string or
   Uint8Array` on `/portable` `createServer` too; on the native backend it was a

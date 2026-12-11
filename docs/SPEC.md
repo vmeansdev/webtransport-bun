@@ -630,7 +630,11 @@ export function clientPoolMetricsSnapshot(): {
 `exportTicketVault()` and `importTicketVault()` read only the identity fields
 of their options (`tls`, `serverCertificateHashes`). The other keys, `log` and
 `debug` included, are accepted so one options object serves `connect()` too,
-and do nothing there.
+and do nothing there. The options get `connect()`'s checks, so a malformed
+`tls` or `serverCertificateHashes` is refused as `connect()` refuses it, and a
+`serverName` or `token` that is not a string is `E_INVALID_ARGUMENT` (an
+omitted `serverName` exports every name; `null` is `serverName must not be
+null`).
 
 #### Client log events
 
