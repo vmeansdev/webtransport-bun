@@ -23,13 +23,23 @@ impl WtEndpoint {
             return;
         }
         let now = Instant::now();
-        for _ in 0..MAX_WAITERS_WOKEN_PER_CAPACITY_CHANGE {
+        // Only the waiters queued on entry: one the drain parks again goes to
+        // the back and waits for the next capacity change, not this one.
+        let rounds = self
+            .capacity_waiters
+            .len()
+            .min(MAX_WAITERS_WOKEN_PER_CAPACITY_CHANGE);
+        for _ in 0..rounds {
             let Some(conn) = self.capacity_waiters.pop_front() else {
                 break;
             };
             let Some(&handle) = self.id_to_handle.get(&conn) else {
                 continue;
             };
+            #[cfg(test)]
+            {
+                self.capacity_waiter_visits += 1;
+            }
             self.drain_datagrams(handle, now);
             self.read_streams(handle, now);
             if self.events.len() >= MAX_PENDING_EVENTS {

@@ -347,6 +347,24 @@ fn a_full_session_leaves_datagrams_in_quinn_until_the_app_reads() {
     assert_eq!(server.governor.snapshot(0, None).datagrams_dropped_count, 0);
 }
 
+// A connection whose full session parks it again is visited once per capacity
+// change; re-popping it up to the wake cap re-read its datagrams and streams
+// for nothing each time.
+#[test]
+fn a_parked_connection_is_visited_once_per_capacity_change() {
+    let (mut server, mut client, cid) = establish_pair_with(1, small_budget(4096, 1 << 20));
+    for i in 0..30u8 {
+        assert!(client.send_datagram(cid, 0, &[i; 1000]));
+    }
+    relay_until(&mut server, &mut client, |_| false);
+    assert_eq!(server.capacity_waiters.len(), 1);
+
+    let before = server.capacity_waiter_visits;
+    server.resume_waiting_after_capacity_change();
+    assert_eq!(server.capacity_waiter_visits - before, 1);
+    assert_eq!(server.capacity_waiters.len(), 1, "still parked");
+}
+
 // A connection carrying several sessions stops pulling only when every one of
 // them is full; while a sibling has room a datagram for the full session is
 // read, and dropped if it does not fit, so it never stalls the sibling.
