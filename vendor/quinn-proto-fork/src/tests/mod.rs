@@ -2331,6 +2331,30 @@ fn datagram_send_recv() {
 }
 
 #[test]
+fn datagram_send_buffer_overflow_is_counted() {
+    let _guard = subscribe();
+    const DATA: &[u8] = &[0xAB; 100];
+    let mut transport = TransportConfig::default();
+    transport.datagram_send_buffer_size(2 * (DATA.len() + size_of::<Datagram>()));
+    let mut client_config = client_config();
+    client_config.transport_config(Arc::new(transport));
+    let mut pair = Pair::default();
+    let (client_ch, _server_ch) = pair.connect_with(client_config);
+    for _ in 0..5 {
+        pair.client_datagrams(client_ch)
+            .send(DATA.into(), true)
+            .unwrap();
+    }
+    assert_eq!(
+        pair.client_conn_mut(client_ch)
+            .stats()
+            .datagrams_dropped_outgoing,
+        3
+    );
+    assert_eq!(pair.client_conn_mut(client_ch).stats().datagrams_dropped, 0);
+}
+
+#[test]
 fn datagram_recv_buffer_overflow() {
     let _guard = subscribe();
     const PAYLOAD_WINDOW: usize = 100;

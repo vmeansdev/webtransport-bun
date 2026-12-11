@@ -248,6 +248,10 @@ pub struct SessionMetricsSnapshot {
     /// Native only. This session's streams whose slot was released by garbage
     /// collection; see `ServerMetricsSnapshot::streams_abandoned`.
     pub streams_abandoned: Option<f64>,
+    /// Native client only. Datagrams this session's sends queued (each send
+    /// resolved) that the QUIC transport then dropped unsent, oldest first,
+    /// to make room in its full datagram send buffer.
+    pub datagrams_dropped_outgoing: Option<f64>,
 }
 
 /// Client pool metrics (debug/test). Present when allowPooling is used.

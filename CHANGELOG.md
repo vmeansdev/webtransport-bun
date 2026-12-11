@@ -1197,6 +1197,16 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native client now counts the datagrams its QUIC transport drops unsent
+  from a full datagram send buffer, in the session's
+  `metricsSnapshot().datagramsDroppedOutgoing`. Unpaced sends that outrun the
+  congestion window had every `sendDatagram()` resolve while the transport
+  discarded the oldest queued ones, and no counter on either end moved (1200
+  sends to a same-process WASM server: about 140 delivered, 0 drops counted).
+  The vendored quinn-proto gains `ConnectionStats::datagrams_dropped_outgoing`
+  for it. A native server and the WASM engine still drop such datagrams
+  uncounted (docs/OPERATIONS.md, "Recommended defaults").
+
 - A native stream being read as its session ends now reaches its reader
   whole when the peer finished it: a server that writes a reply, awaits
   `close()` and closes the session at once no longer loses the reply to a

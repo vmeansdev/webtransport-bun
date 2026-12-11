@@ -27,6 +27,10 @@ pub struct ClientMetrics {
     /// Streams whose slot came back only when the garbage collector finalised
     /// a stream the application never read to the end, stopped or destroyed.
     pub streams_abandoned: AtomicU64,
+    /// Datagrams this session's sends queued that the transport then dropped
+    /// unsent, oldest first, from its full datagram send buffer: the last
+    /// value read from the connection (`latch_outgoing_drops`).
+    pub datagrams_dropped_outgoing: AtomicU64,
     /// Where this session's log events go; `None` without a log callback.
     pub(crate) log: Option<Arc<crate::client_log::ClientLog>>,
 }
@@ -44,6 +48,16 @@ impl ClientMetrics {
         self.queued_bytes.load(Ordering::Relaxed)
             + self.stream_budget.queued_bytes.load(Ordering::Relaxed)
             + self.stream_budget.queued_bytes_send.load(Ordering::Relaxed)
+    }
+
+    /// Read the connection's outgoing datagram evictions (the vendored
+    /// quinn-proto's `datagrams_dropped_outgoing`) into
+    /// `datagrams_dropped_outgoing`, which keeps the last value once the
+    /// connection is gone.
+    pub(crate) fn latch_outgoing_drops(&self, conn: &wtransport::Connection) {
+        let dropped = conn.quic_connection().stats().datagrams_dropped_outgoing;
+        self.datagrams_dropped_outgoing
+            .fetch_max(dropped, Ordering::Relaxed);
     }
 
     /// Count a stream slot released by garbage collection, and warn on the

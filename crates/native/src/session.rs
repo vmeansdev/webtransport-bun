@@ -143,6 +143,7 @@ pub(crate) fn session_metrics_snapshot_from(
             queued_bytes: (sm.queued_bytes.load(Ordering::Relaxed)
                 + sm.queued_bytes_send.load(Ordering::Relaxed)) as f64,
             streams_abandoned: Some(sm.streams_abandoned.load(Ordering::Relaxed) as f64),
+            datagrams_dropped_outgoing: None,
         }
     } else {
         crate::metrics::SessionMetricsSnapshot {
@@ -151,6 +152,7 @@ pub(crate) fn session_metrics_snapshot_from(
             streams_active: 0,
             queued_bytes: 0.0,
             streams_abandoned: Some(0.0),
+            datagrams_dropped_outgoing: None,
         }
     }
 }

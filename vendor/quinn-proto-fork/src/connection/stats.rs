@@ -176,4 +176,7 @@ pub struct ConnectionStats {
     /// Received application datagrams discarded, oldest first, because the receive buffer was
     /// full when a newer one arrived
     pub datagrams_dropped: u64,
+    /// Application datagrams queued for sending that were discarded unsent, oldest first, to
+    /// make room for a newer one in the full send buffer (`Datagrams::send` with `drop`)
+    pub datagrams_dropped_outgoing: u64,
 }

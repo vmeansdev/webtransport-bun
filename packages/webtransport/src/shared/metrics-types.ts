@@ -187,6 +187,13 @@ export type SessionMetricsSnapshot = {
 	 */
 	streamsAbandoned?: number;
 	/**
+	 * Native client only, cumulative. Datagrams this session's sends queued
+	 * (each send had resolved) that the QUIC transport then dropped unsent,
+	 * oldest first, to make room in its full datagram send buffer: sends
+	 * faster than the congestion window lets out (docs/METRICS.md).
+	 */
+	datagramsDroppedOutgoing?: number;
+	/**
 	 * Active streams of this session the application holds and has not used
 	 * for `limits.streamIdleWarningMs`, computed when the snapshot is taken:
 	 * nothing read, written, closed, aborted, cancelled, reset, stopped or

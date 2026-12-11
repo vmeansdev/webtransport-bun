@@ -22,6 +22,16 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   buffer's drops are counted in `datagramsDropped` and
   `datagramsDroppedTransportBuffer` as they happen: a snapshot taken while a
   session is not reading already shows them.
+- Sending side: a `sendDatagram()` resolves once the datagram is in the QUIC
+  transport's datagram send buffer, not once it is on the wire. Sends faster
+  than the congestion window lets out (an unpaced loop, or a peer slow to
+  acknowledge, such as a WASM server sharing the sender's JavaScript thread)
+  fill that buffer, and the transport then drops the oldest queued datagrams
+  unsent, on both engines. A native client counts them in its session's
+  `metricsSnapshot().datagramsDroppedOutgoing` (docs/METRICS.md); a native
+  server and the WASM engine do not count them yet. Pace datagram sends when
+  every one matters. This loss is not the UDP socket buffer: the datagrams
+  never leave the transport.
 
 ## WASM footguns (multi-session / 0-RTT / QPACK)
 
