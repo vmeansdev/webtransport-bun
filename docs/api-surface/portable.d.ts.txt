@@ -501,7 +501,8 @@ export declare function readConnPeer(wasm: WasmModule, eid: number, conn: number
     port: number;
 } | null;
 export declare function readConnStats(wasm: WasmModule, eid: number, conn: number, sessionId: bigint): ConnStatsSnapshot | null;
-export declare function drainEndpointTransmitsAndEvents(wasm: WasmModule, eid: number, udp: UdpTransport, events: WasmSessionEvents, releaseReservation: (token: number) => boolean, onError: ((err: unknown) => void) | null): void;
+export declare function flushEndpointTransmits(wasm: WasmModule, eid: number, udp: UdpTransport): void;
+export declare function drainEndpointTransmitsAndEvents(wasm: WasmModule, eid: number, udp: UdpTransport, events: WasmSessionEvents, releaseReservation: (token: number) => boolean, onError: ((err: unknown) => void) | null, stopped: () => boolean): void;
 export declare function updateEndpointTls(wasm: WasmModule, eid: number, closed: boolean, configJson: string): string;
 export declare function readEndpointTlsSnapshot(wasm: WasmModule, eid: number, closed: boolean): string;
 
