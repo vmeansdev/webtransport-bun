@@ -62,13 +62,23 @@ describe("handled facade stream errors", () => {
 		const writer = writable.getWriter();
 		writer.closed.catch(() => {});
 		await writer.write(new Uint8Array([1]));
-		const reader =
+		const incoming: ReadableStream<Uint8Array> | undefined =
 			kind === "bidi"
-				? session.incomingBidirectionalStreams.getReader()
-				: session.incomingUnidirectionalStreams.getReader();
-		const { value } = await readWithTimeout(reader, WAIT_MS, "incoming");
-		const incoming = kind === "bidi" ? (value as any).readable : value;
-		await (incoming as ReadableStream<Uint8Array>).cancel(41);
+				? (
+						await readWithTimeout(
+							session.incomingBidirectionalStreams.getReader(),
+							WAIT_MS,
+							"incoming",
+						)
+					).value?.readable
+				: (
+						await readWithTimeout(
+							session.incomingUnidirectionalStreams.getReader(),
+							WAIT_MS,
+							"incoming",
+						)
+					).value;
+		await incoming?.cancel(41);
 		let failure: unknown;
 		for (let i = 0; i < 200 && failure === undefined; i++) {
 			failure = await writer.write(new Uint8Array(1024)).then(
