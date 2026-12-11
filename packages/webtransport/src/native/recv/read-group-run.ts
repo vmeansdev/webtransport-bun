@@ -1,6 +1,9 @@
 import { closeByteStream, readMayBeWaiting } from "../../shared/byte-stream.js";
+import { streamBatchConfig } from "./stream-chunk-batch.js";
 import {
+	DEMAND_CREDIT,
 	diag,
+	type GroupFeedableHandle,
 	type NativeReadGroup,
 	readGroupMaxEntries,
 	type Sink,
@@ -88,4 +91,49 @@ function dispatchEntry(
 	// Bun pulls a byte stream once for several waiting reads and not again
 	// after serving one, so a read may wait without a pull to ask for it.
 	if (readMayBeWaiting(sink.controller)) hooks.onDemand(key, sink);
+}
+
+/**
+ * Start one stream's native feeder with the first pull's demand (one read).
+ * A feeder that cannot start, or ends with an error code, fails the stream.
+ */
+export function launchFeeder(opts: {
+	group: NativeReadGroup;
+	feeding: Set<number>;
+	key: number;
+	handle: GroupFeedableHandle;
+	feed: NonNullable<GroupFeedableHandle["feedReadGroup"]>;
+	fail: (err: unknown) => void;
+}): void {
+	const { group, feeding, key, handle, feed, fail } = opts;
+	try {
+		group.prepare(key, DEMAND_CREDIT);
+	} catch (err) {
+		fail(err);
+		return;
+	}
+	feeding.add(key);
+	let fed: Promise<string | null | undefined>;
+	try {
+		// The batch knob carries: 0 (off) makes the feeder loop `read()`, a
+		// budget makes it loop `readBatch(budget)`, the same chunks the direct
+		// readable's `readStreamChunk` would cross.
+		fed = feed.call(handle, group.id, key, streamBatchConfig().batchBytes);
+	} catch (err) {
+		// Forget the prepared key: no feeder will claim it.
+		group.cancel(key);
+		feeding.delete(key);
+		fail(err);
+		return;
+	}
+	fed.then(
+		(code) => {
+			feeding.delete(key);
+			if (typeof code === "string") fail(new Error(code));
+		},
+		(err: unknown) => {
+			feeding.delete(key);
+			fail(err);
+		},
+	);
 }

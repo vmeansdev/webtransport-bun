@@ -1197,6 +1197,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A W3C stream a `/portable` native server session opens and the application
+  drops is collected and finished, as the SPEC says of every dropped native
+  stream: the peer reads the written bytes and a clean end, and the slot comes
+  back. The session's own list of opened streams and the stream read group
+  (for a readable never read) held them strongly, so they sent nothing and
+  kept their slot until the session ended. A readable the application never reads no longer keeps a read-group
+  entry; `readGroupStateSnapshot().attached` still counts it while it lives.
+
 - A native outgoing unidirectional Node stream destroyed without an error
   while writes are still buffered or in flight (`end(data)` then `destroy()`
   at once) resets its sending half with code 0. It was finished, and the

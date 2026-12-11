@@ -810,7 +810,10 @@ for a write, as on wasm. On the native engine a stream dropped without any of
 these keeps its slot until the garbage collector finalises it or its session
 closes, and one the collector took first is counted
 in `streamsAbandoned` on its session and, for a server session, on the server
-(docs/OPERATIONS.md, "Abandoned streams"). The collector finishes the
+(docs/OPERATIONS.md, "Abandoned streams"). That includes the W3C streams a
+`/portable` native server session opens (until 1.0.0 the session and the
+stream read group held them until the session ended, so a dropped one kept
+its slot and sent nothing). The collector finishes the
 sending half of such a stream, unless it was finished or reset already, as
 0.3.0 did: the bytes of every write that resolved are sent, and the peer
 reads all of them, then a clean end of stream; a bidirectional stream never

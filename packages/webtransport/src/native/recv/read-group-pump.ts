@@ -4,7 +4,6 @@ import {
 	type NativeReadableOwner,
 	settleReleased,
 } from "./native-readable.js";
-import { streamBatchConfig } from "./stream-chunk-batch.js";
 import {
 	DEMAND_CREDIT,
 	type GroupFeedableHandle,
@@ -14,11 +13,15 @@ import {
 	type Sink,
 	settlePull,
 } from "./read-group-diag.js";
-import { runReadGroupPump } from "./read-group-run.js";
+import { launchFeeder, runReadGroupPump } from "./read-group-run.js";
 
 export class ReadGroupPump {
 	readonly #group: NativeReadGroup;
 	readonly #sinks = new Map<number, Sink>();
+	/** Readables not read yet, held weakly: until its first read the pump
+	 * keeps nothing of a stream, so one the application drops is collected
+	 * and its native half finished as for any dropped stream. */
+	readonly #unstarted = new Set<WeakRef<Sink>>();
 	/** Keys whose native feeder has not resolved yet (it may outlive its
 	 * sink): never reused, and the only keys a cancel is sent for. */
 	readonly #feeding = new Set<number>();
@@ -85,7 +88,12 @@ export class ReadGroupPump {
 
 	/** Streams currently attached (tests and diagnostics). */
 	get size(): number {
-		return this.#sinks.size;
+		let unstarted = 0;
+		for (const ref of this.#unstarted) {
+			if (ref.deref()) unstarted++;
+			else this.#unstarted.delete(ref);
+		}
+		return this.#sinks.size + unstarted;
 	}
 
 	/**
@@ -112,8 +120,8 @@ export class ReadGroupPump {
 	): ReadableStream<Uint8Array> {
 		const feed = handle.feedReadGroup;
 		if (typeof feed !== "function") return createNativeByteReadable(owner);
-		const key = this.#allocateKey();
 		const sink: Sink = {
+			key: 0,
 			owner,
 			controller: null,
 			started: false,
@@ -121,50 +129,36 @@ export class ReadGroupPump {
 			delivered: 0,
 			wake: null,
 		};
-		this.#sinks.set(key, sink);
-		owner.released = () => this.#released(key);
+		const unstarted = new WeakRef(sink);
+		this.#unstarted.add(unstarted);
+		// Released or cancelled before its first read.
+		let gone = false;
+		owner.released = () => {
+			if (sink.started) {
+				this.#released(sink.key);
+				return;
+			}
+			if (gone) return;
+			gone = true;
+			this.#unstarted.delete(unstarted);
+			if (sink.controller) settleReleased(owner, sink.controller);
+		};
 		const startFeeder = () => {
+			this.#unstarted.delete(unstarted);
+			const key = this.#allocateKey();
+			sink.key = key;
+			this.#sinks.set(key, sink);
 			sink.started = true;
 			owner.onRead?.();
 			this.#active++;
-			try {
-				// The first pull's demand: one read.
-				this.#group.prepare(key, DEMAND_CREDIT);
-			} catch (err) {
-				this.#fail(key, err);
-				return;
-			}
-			this.#feeding.add(key);
-			let fed: Promise<string | null | undefined>;
-			try {
-				fed = feed.call(
-					handle,
-					this.#group.id,
-					key,
-					// The batch knob carries: 0 (off) makes the feeder loop
-					// `read()`, a budget makes it loop `readBatch(budget)` — the
-					// same chunks the direct readable's `readStreamChunk` would
-					// cross.
-					streamBatchConfig().batchBytes,
-				);
-			} catch (err) {
-				// Forget the prepared key: no feeder will claim it.
-				this.#group.cancel(key);
-				this.#feeding.delete(key);
-				this.#fail(key, err);
-				return;
-			}
-			fed.then(
-				(code) => {
-					this.#feeding.delete(key);
-					// A feeder that could not start is a stream that cannot read.
-					if (typeof code === "string") this.#fail(key, new Error(code));
-				},
-				(err: unknown) => {
-					this.#feeding.delete(key);
-					this.#fail(key, err);
-				},
-			);
+			launchFeeder({
+				group: this.#group,
+				feeding: this.#feeding,
+				key,
+				handle,
+				feed,
+				fail: (err) => this.#fail(key, err),
+			});
 			this.#start();
 		};
 		return new ReadableStream<Uint8Array>(
@@ -177,17 +171,18 @@ export class ReadGroupPump {
 				// first one starts the feeder with one read's credit; later ones
 				// grant one more read unless the last one is still outstanding.
 				pull: (): Promise<void> | undefined => {
-					if (!this.#sinks.has(key)) return undefined;
 					if (!sink.started) {
+						if (gone) return undefined;
 						if (sink.owner.current() === null) {
-							this.#released(key);
+							owner.released?.();
 							return undefined;
 						}
 						const answered = pullAnswered(sink);
 						startFeeder();
 						return answered;
 					}
-					this.#demand(key, sink);
+					if (!this.#sinks.has(sink.key)) return undefined;
+					this.#demand(sink.key, sink);
 					return pullAnswered(sink);
 				},
 				cancel: (reason: unknown) => {
@@ -195,8 +190,13 @@ export class ReadGroupPump {
 					// key whose feeder has not claimed it yet is forgotten
 					// natively, and a running feeder's queued and late entries are
 					// dropped there, so nothing is left for a stopped pump.
-					if (sink.started) this.#cancelFeeder(key);
-					this.#detach(key);
+					if (sink.started) {
+						this.#cancelFeeder(sink.key);
+						this.#detach(sink.key);
+					} else {
+						gone = true;
+						this.#unstarted.delete(unstarted);
+					}
 					owner.onCancel(reason);
 				},
 			} as unknown as object,

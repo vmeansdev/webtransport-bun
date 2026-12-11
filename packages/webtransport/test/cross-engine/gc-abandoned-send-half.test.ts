@@ -121,7 +121,7 @@ async function until(check: () => boolean, what: string) {
 }
 
 type Case = {
-	opener: "client" | "server";
+	opener: "client" | "server" | "portable";
 	api: ClientApi;
 	peer: Engine;
 	kind: "uni" | "bidi";
@@ -137,6 +137,7 @@ for (const peer of ENGINES)
 		cases.push({ opener: "client", api: "node", peer, kind, written });
 		cases.push({ opener: "client", api: "w3c", peer, kind, written });
 		cases.push({ opener: "server", api: "w3c", peer, kind, written });
+		cases.push({ opener: "portable", api: "w3c", peer, kind, written });
 	}
 
 describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
@@ -144,21 +145,24 @@ describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
 		const name =
 			opener === "client"
 				? `native ${api} client → ${peer} server`
-				: `native server → ${peer} client`;
+				: opener === "portable"
+					? `native /portable server → ${peer} client`
+					: `native server → ${peer} client`;
 		const what = written
 			? `${kind}: the peer reads every written byte, then a clean end`
 			: `${kind} never written: the peer reads a clean end`;
 		test(`${name}, ${what}`, async () => {
 			const cleanups: (() => unknown)[] = [];
 			try {
-				const serverEngine = opener === "server" ? "native" : peer;
-				// The opening native server uses Node streams (root API); a
-				// peer server takes W3C streams on both engines (/portable).
+				const serverEngine = opener === "client" ? peer : "native";
+				// The opening native root server uses Node streams, the /portable
+				// one W3C streams; a peer server takes W3C streams on both engines
+				// (/portable).
 				const rig = await startServer(
 					serverEngine,
 					cleanups,
 					false,
-					opener === "client",
+					opener !== "server",
 				);
 				const client = await openClient(
 					opener === "client" ? "native" : peer,
@@ -177,14 +181,17 @@ describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
 				const session = rig.sessions[0];
 				const [owner, other] =
 					opener === "client" ? [client.wt, session] : [session, client.wt];
+				// /portable sessions do not report the native-only streamsAbandoned.
 				const metrics =
-					opener === "server"
-						? () => session.metricsSnapshot()
-						: api === "node"
-							? () => client.wt.metricsSnapshot()
-							: await client.wt
-									._getSession()
-									.then((root: Loose) => () => root.metricsSnapshot());
+					opener === "portable"
+						? null
+						: opener === "server"
+							? () => session.metricsSnapshot()
+							: api === "node"
+								? () => client.wt.metricsSnapshot()
+								: await client.wt
+										._getSession()
+										.then((root: Loose) => () => root.metricsSnapshot());
 
 				// Several streams: the collector is conservative and can keep any
 				// one of them alive for a while, so the test asks for a release
@@ -203,10 +210,11 @@ describe.skipIf(!wasmAvailable)("a native send half dropped unfinished", () => {
 				}
 				await until(() => collected > before, "collector release");
 				const reads = Promise.all(readers.map(readToEnd));
-				await until(
-					() => metrics().streamsAbandoned >= 1,
-					"streamsAbandoned counts the release",
-				);
+				if (metrics)
+					await until(
+						() => metrics().streamsAbandoned >= 1,
+						"streamsAbandoned counts the release",
+					);
 				const ends = await reads;
 				const complete = `end ${bytes.length}`;
 				expect(ends).toContain(complete);

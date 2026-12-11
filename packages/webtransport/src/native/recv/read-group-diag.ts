@@ -220,6 +220,8 @@ export function resetReadGroupDiagnostics(): void {
 }
 
 export type Sink = {
+	/** The stream's key in the group, allocated when its feeder starts. */
+	key: number;
 	owner: NativeReadableOwner;
 	controller: ByteController | null;
 	/** The feeder starts on the first pull, never at attach. */

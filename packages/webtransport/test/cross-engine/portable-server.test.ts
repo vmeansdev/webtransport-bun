@@ -151,7 +151,7 @@ describe("portable createServer", () => {
 		}
 	});
 
-	test("native streams opened for /portable free their slot when finished, and a dropped one is released with its session", async () => {
+	test("native streams opened for /portable free their slot when finished, and a dropped one is released by the collector", async () => {
 		const opened = Promise.withResolvers<ServerSession>();
 		const server = createRootServer({
 			host: "127.0.0.1",
@@ -212,19 +212,20 @@ describe("portable createServer", () => {
 			await settles(() => metrics().streamsActive === 0, "uni released");
 			expect(metrics().streamsAbandoned).toBe(0);
 
-			// Like an accepted stream, a dropped one is held by its session
-			// and released when the session ends, never by the collector.
+			// A dropped one is the collector's, as for the root Node streams:
+			// its slot comes back and it counts as abandoned, while the session
+			// lives (until 1.0.0 the session held it to its end).
 			await openAndDrop(open);
-			for (let i = 0; i < 5; i++) {
-				Bun.gc(true);
-				await Bun.sleep(25);
-			}
-			expect(metrics().streamsActive).toBe(1);
+			await settles(
+				() => metrics().streamsAbandoned === 1,
+				"dropped stream collected",
+			);
+			await settles(() => metrics().streamsActive === 0, "slot released");
 			session.close();
 			await withTimeout(session.closed, 5000, "session closed");
 			expect(metrics()).toMatchObject({
 				streamsActive: 0,
-				streamsAbandoned: 0,
+				streamsAbandoned: 1,
 			});
 		} finally {
 			wt.close();
