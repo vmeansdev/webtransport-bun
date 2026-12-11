@@ -1059,7 +1059,7 @@ export declare function normalizeWasmEndpointOptions(options?: WasmEndpointOptio
 export declare function normalizeEndpointOptions(options: WasmEndpointOptions, allowedKeys: readonly string[]): WasmNormalizedEndpointOptions;
 
 // wasm/server/server.d.ts
-import { type WasmModule } from "../endpoint/endpoint.js";
+import type { WasmModule } from "../endpoint/endpoint.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import { WasmTransportManager } from "../manager/manager.js";
 import type { WasmEndpointOptions } from "../options-defaults.js";
