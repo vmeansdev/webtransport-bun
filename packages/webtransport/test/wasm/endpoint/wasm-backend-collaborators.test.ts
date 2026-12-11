@@ -225,6 +225,7 @@ describe("wasm manager TLS helpers", () => {
 		};
 		closeManagerResources({
 			endpoint: fakeEndpoint({
+				holdReleases: () => steps.push("holdReleases"),
 				beginClose: () => {
 					steps.push("beginClose");
 					boom();
@@ -252,7 +253,10 @@ describe("wasm manager TLS helpers", () => {
 				boom();
 			},
 		});
+		// Releases are held before the sessions are marked, so none frees
+		// budget the engine would fill from the transport before the close.
 		expect(steps).toEqual([
+			"holdReleases",
 			"session",
 			"beginClose",
 			"reported",
