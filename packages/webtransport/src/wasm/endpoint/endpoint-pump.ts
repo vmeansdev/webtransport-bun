@@ -33,6 +33,7 @@ export class EndpointPump {
 	 * past backpressureTimeoutMs.
 	 */
 	private drainWaiters: ProgressWaiter[] = [];
+	private heldReleases: number[] | null = null;
 
 	constructor(
 		private wasm: WasmModule,
@@ -57,8 +58,22 @@ export class EndpointPump {
 		});
 	}
 
+	/**
+	 * Hold host releases until `beginClose()`: a release frees budget, and the
+	 * engine would pull the datagrams waiting in the transport into sessions
+	 * that are closing, counting them received and dropped. Native drops them
+	 * with the connection, uncounted.
+	 */
+	holdReleases(): void {
+		this.heldReleases ??= [];
+	}
+
 	releaseHostReservation(token: number): boolean {
 		if (this.closed || token <= 0) return false;
+		if (this.heldReleases) {
+			this.heldReleases.push(token);
+			return true;
+		}
 		const released = this.wasm.wt_release_host_reservation(this.eid, token);
 		if (released) this.pump();
 		return released;
@@ -157,6 +172,10 @@ export class EndpointPump {
 		// Gracefully CONNECTION_CLOSE every live connection and flush those
 		// frames to the wire before dropping the wasm-side state.
 		this.wasm.wt_close_all(this.eid, 0, "endpoint closed");
+		const held = this.heldReleases ?? [];
+		this.heldReleases = null;
+		for (const token of held)
+			this.wasm.wt_release_host_reservation(this.eid, token);
 		// Sent here, not through pump(): a close from inside an event callback
 		// finds a pump already running, which would defer the send past
 		// finishClose() freeing the endpoint.

@@ -215,6 +215,23 @@ describe.skipIf(!wasmAvailable)(
 					});
 				});
 
+				// The same, ended by server.close() with the session live: the
+				// datagrams the transport holds are neither received nor dropped.
+				// A wasm server pulled them into the closing session as its
+				// budget freed, counting 25 in datagramsIn and in datagramsDropped.
+				test(`${client} client → ${server} server: server.close() counts nothing for datagrams still in the transport`, async () => {
+					await withPair(server, client, 4096, async (srv, _session, wt) => {
+						await send(wt, 30, 1000, 5);
+						await sleep(300);
+						const before = srv.metricsSnapshot();
+						await withTimeout(srv.close(), WAIT_MS, "server close");
+						const m = srv.metricsSnapshot();
+						// One datagram may still land on native between the two reads.
+						expect(m.datagramsIn - before.datagramsIn).toBeLessThanOrEqual(1);
+						expect(m.datagramsDropped).toBe(0);
+					});
+				});
+
 				// 1000 × 500 B is past the 64 KiB budget plus the 256 KiB transport
 				// buffer, so the transport drops the oldest while the app does not
 				// read. The paced sends keep the network itself lossless.

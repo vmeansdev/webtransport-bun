@@ -238,7 +238,10 @@ export function closeManagerResources(params: {
 		}
 	};
 	// Mark the sessions first: beginClose() closes every connection locally,
-	// and the close events it dispatches would settle them with 0 / "".
+	// and the close events it dispatches would settle them with 0 / "". What
+	// marking them releases waits for the close, so no datagram still in the
+	// transport is pulled into a closing session.
+	guard(() => params.endpoint.holdReleases());
 	for (const session of params.sessions.values()) {
 		guard(() => session._markClosed({ code: 0, reason: "endpoint closed" }));
 	}

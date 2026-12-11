@@ -1414,7 +1414,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   waiting in the transport's receive buffer when a connection's last session
   ends; it drops them uncounted, as native does when the connection goes with
   its session. For the same workload wasm read higher (27 of 30 in the
-  cross-engine case).
+  cross-engine case). The same holds when `server.close()` ends a live
+  session: freeing the closing sessions' budget let the engine pull those
+  datagrams into them first, so 25 of 30 counted both in `datagramsIn` and in
+  `datagramsDropped` (and, under a datagram rate limit, in
+  `rateLimitedCount`); the releases now wait for the connections' close.
 
 - A native server session's `handshakeConfirmed` read for the first time
   after the session ended reads what it read while the session was open

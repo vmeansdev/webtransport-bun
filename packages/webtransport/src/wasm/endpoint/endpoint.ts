@@ -149,6 +149,11 @@ export class WasmEndpoint {
 		this.ops.closeConn(conn, code, reason);
 	}
 
+	/** Hold reservation releases until {@link beginClose}; see the pump's. */
+	holdReleases(): void {
+		this.pumper.holdReleases();
+	}
+
 	/** Begin deterministic teardown while reservation-release calls remain valid. */
 	beginClose(): void {
 		this.pumper.beginClose();
