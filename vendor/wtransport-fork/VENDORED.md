@@ -18,6 +18,7 @@ compiles this tree, not the pinned rev.
 | `350f7305` | `ConnectionError::is_tls_handshake_failure()`, so certificate failures map to `E_TLS` by the QUIC TLS error range | `wtransport/src/error.rs` |
 | `a6cd3425` | A close capsule still buffered on the CONNECT stream explains a lost connection, so a peer that closes the connection right behind the capsule (Firefox) keeps its code and reason | `wtransport/src/driver/mod.rs`, `wtransport/tests/session_close.rs` |
 | `9c5220ee` | `SessionRequest::close(code, reason)` closes the connection without answering the CONNECT, so a refused client never sees a `200` | `wtransport/src/endpoint.rs`, `wtransport/tests/session_refuse.rs` |
+| `ba7c1d6a` | `Connection::session_ended()` resolves once the driver is done with the session (a local close's capsule acknowledged or its flush given up) without waiting for the connection, so a native server's shutdown waits for an application close to get out and no longer | `wtransport/src/connection.rs`, `wtransport/src/driver/mod.rs`, `wtransport/tests/session_close.rs` |
 
 Re-vendoring a new fork revision means re-applying these changes, or upstreaming
 them to the fork first. The vendored tests need the fork's features:
