@@ -13,6 +13,7 @@ import {
 	validateWasmConnectOptions,
 	type WasmConnectOptions,
 } from "./connect-options.js";
+import { assertConnectTarget } from "./connect-target.js";
 import { WasmTransportManager } from "../manager/manager.js";
 import type { WasmNormalizedEndpointOptions } from "../options-defaults.js";
 import { awaitClientReady, sessionKey } from "../manager/reservations.js";
@@ -43,23 +44,14 @@ function acquirePooledManager(args: {
 		caFingerprint,
 	} = args;
 	let mgr: WasmTransportManager;
-	const url = (() => {
-		try {
-			return new URL(
-				authority.includes("://") ? authority : `https://${authority}`,
-			);
-		} catch {
-			return null;
-		}
-	})();
-	const host = url?.hostname ?? authority;
-	const port = url?.port
+	// `assertConnectTarget` has checked both: a host[:port] and a socket address.
+	const url = new URL(`https://${authority}`);
+	const host = url.hostname;
+	const port = url.port
 		? Number(url.port)
-		: peerAddr.includes(":")
-			? Number(peerAddr.slice(peerAddr.lastIndexOf(":") + 1))
-			: 443;
+		: Number(peerAddr.slice(peerAddr.lastIndexOf(":") + 1));
 	const key = wasmPoolKey({
-		scheme: url?.protocol?.replace(":", "") || "https",
+		scheme: "https",
 		host,
 		port,
 		serverName: host,
@@ -137,6 +129,7 @@ export async function connectWasm(
 	opts: WasmConnectOptions = {},
 ): Promise<{ session: WasmSession; manager: WasmTransportManager }> {
 	const { normalized, certHashBase64 } = validateWasmConnectOptions(opts);
+	assertConnectTarget(authority, addr, peerAddr, opts.strictW3CErrors);
 	const logger = opts.log
 		? new WasmClientLog(
 				opts.log,

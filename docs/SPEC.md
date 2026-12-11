@@ -116,7 +116,13 @@ entry point that takes the endpoint options (`log`), and `/portable`
 first session and `log: 5` on the first event. A `createWasmServer`,
 `connectWasm` or other wasm endpoint `addr`/`peerAddr` that is not a socket
 address (`"127.0.0.1:4433"`, `"[::1]:4433"`) throws `E_INVALID_ARGUMENT`
-naming both (until 1.0.0 a plain `Error`, "wt_new_endpoint failed"). Any
+naming both (until 1.0.0 a plain `Error`, "wt_new_endpoint failed"; on
+`connectWasm`, `connectWasmUnified` and `createUnifiedClient` a junk `addr`
+was accepted and a bad `peerAddr` was `E_INTERNAL`). Their `authority` must
+be a string holding a `host` or `host:port` with nothing around it (no
+scheme, path or user info), or the connect throws `E_INVALID_ARGUMENT`
+before dialing (until 1.0.0 a non-string trapped inside the wasm module, an
+empty one was `E_SESSION_CLOSED`, and a scheme or bad port `E_INTERNAL`). Any
 other refusal from the engine's endpoint constructor (`createWasmServer`,
 `connectWasm`, `serveOverUdp`) is a `WebTransportError` too: `E_INVALID_ARGUMENT`
 for options the engine cannot read (reachable only by bypassing

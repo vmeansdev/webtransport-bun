@@ -1418,6 +1418,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   counters going backwards. `tlsSnapshot()` and `certHashBase64` after close
   report the last configuration instead of an empty one and an `E_TLS` throw.
 
+- `connectWasm`, `connectWasmUnified` and `createUnifiedClient` check their
+  connect target before dialing: an `addr` or `peerAddr` that is not a socket
+  address is `E_INVALID_ARGUMENT` naming both, as on `createWasmServer` (a
+  junk `addr` connected, a bad `peerAddr` was `E_INTERNAL`), and an
+  `authority` that is not a string holding a `host` or `host:port` is
+  `E_INVALID_ARGUMENT` (a non-string trapped inside the wasm module with an
+  out-of-bounds `RuntimeError`, `""` was code `E_SESSION_CLOSED` with an
+  `E_INVALID_ARGUMENT` message, and `"https://host"` or a bad port was
+  `E_INTERNAL: quic connect rejected`). An engine refusal of the connect whose
+  message starts `E_INVALID_ARGUMENT` now carries that code.
+
 - `exportTicketVault()` and `importTicketVault()` check the identity fields
   they read as `connect()` does: a non-string `tls.caPem` or a non-array
   `serverCertificateHashes` was a raw `TypeError`, another hash algorithm or a

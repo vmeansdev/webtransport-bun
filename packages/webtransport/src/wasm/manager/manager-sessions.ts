@@ -1,5 +1,5 @@
 import type { WasmEndpoint } from "../endpoint/endpoint.js";
-import { E_SESSION_CLOSED } from "../../shared/errors.js";
+import { E_INVALID_ARGUMENT, E_SESSION_CLOSED } from "../../shared/errors.js";
 import type { WtCloseInfo } from "../../shared/shared.js";
 import { type LogEmitter, openAdditionalWasmSession } from "./manager-ops.js";
 import {
@@ -52,9 +52,13 @@ export class ManagerSessions {
 			// Rust connection exists, so `ready` would hang. Fail it eagerly.
 			const detail = endpoint.takeLastError();
 			this.host.emitLog("handshake_failed", { stage: "connectClient", detail });
+			// A refusal of the connect parameters says so in its prefix; keep
+			// the code and the message in agreement.
 			throw wasmOperationError(
 				detail,
-				E_SESSION_CLOSED,
+				detail.startsWith(`${E_INVALID_ARGUMENT}:`)
+					? E_INVALID_ARGUMENT
+					: E_SESSION_CLOSED,
 				"wasm connect failed because the endpoint rejected the connection",
 			);
 		}
