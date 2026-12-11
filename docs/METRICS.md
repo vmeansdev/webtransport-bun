@@ -30,7 +30,7 @@ every server into one group. Snapshot fields not listed here are available from
 | `webtransport_datagrams_out` | counter | Datagrams sent |
 | `webtransport_datagrams_dropped` | counter | Datagrams dropped (sum of the drop causes below) |
 | `webtransport_datagrams_dropped_transport_buffer` | counter | The share of `datagrams_dropped` the transport evicted from a full receive buffer (`datagramsDroppedTransportBuffer`), live |
-| `webtransport_backpressure_wait_total` | counter | Datagram sends that found the byte budget full, counted per failed reservation attempt |
+| `webtransport_backpressure_wait_total` | counter | Server datagram sends that found the byte budget full and waited, each counted once however often it is retried |
 | `webtransport_backpressure_timeout_total` | counter | Times the backpressure timeout fired |
 | `webtransport_rate_limited_total` | counter | Handshakes, stream opens and incoming datagrams refused by a per-IP rate limit |
 | `webtransport_limit_exceeded_total` | counter | Sessions rejected by limits |
@@ -62,7 +62,7 @@ every server into one group. Snapshot fields not listed here are available from
 | datagramsDroppedQueueGlobal | number? | Native ingest: global queued-bytes budget. Omitted on WASM. |
 | datagramsDroppedRateLimited | number? | Native ingest: per-IP datagram ingress rate limit. Also counted in `rateLimitedCount`. Omitted on WASM. |
 | queuedBytesGlobal | number | Server-wide sum of two separately capped counters: queued receive bytes (datagrams in both directions, up to `maxQueuedBytesGlobal`, plus stream receives, up to half of it) and queued stream-send bytes (up to half of it). It can therefore read at most 1.5 × `maxQueuedBytesGlobal`, and a workload that exhausts only the stream-receive budget reads 50%. See `docs/OPERATIONS.md`, "Alert rules". |
-| backpressureWaitCount | number | Server datagram sends that found the session or global byte budget full: incremented on every failed reservation attempt, so one send that waits and retries counts several times, and the attempt that then times out counts here too |
+| backpressureWaitCount | number | Server datagram sends that found the session or global byte budget full and waited: each waiting send counts once, however often it is retried and whether it is then sent or times out (docs/SPEC.md, `sendDatagram()` semantics). A send that rejects at once with `E_QUEUE_FULL` does not wait and is not counted |
 | backpressureTimeoutCount | number | Server datagram sends that waited for the full `backpressureTimeoutMs` and rejected with `E_BACKPRESSURE_TIMEOUT`. This and `backpressureWaitCount` count the same events on native and wasm (docs/SPEC.md, `sendDatagram()` semantics); client sends never wait and count in neither |
 | datagramMirrorCalls | number? | Native only: `server.sendDatagramMirror()` calls served. Never counted in `datagramSendsAsync` — the mirror hands JavaScript no promise, so it creates none of the host-loop exposure that counter names. Omitted on WASM. |
 | datagramMirrorTargets | number? | Native only: targets those mirror calls **attempted** (an over-cap tail is reported, never attempted, and is not counted here). Delivery is per-session `datagramsOut`, which the mirror increments exactly as every other send path does, so a mirrored datagram is indistinguishable from a looped one there. Omitted on WASM. |

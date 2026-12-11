@@ -1199,6 +1199,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `backpressureWaitCount` is described as it counts: each server
+  `sendDatagram()` that waits counts once, however often it is retried, on
+  both engines. `docs/METRICS.md` and the Prometheus `HELP` line of
+  `backpressure_wait_total` said every failed reservation attempt counted; the
+  `HELP` text now reads `Datagram sends that waited for byte budget`.
+
 - Two copies of the package in one process that resolve the native addon to
   different files no longer crash the process. The second copy's load crashed
   inside the addon's allocator; it is now refused, so that copy's native API

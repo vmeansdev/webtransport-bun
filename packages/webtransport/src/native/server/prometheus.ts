@@ -71,7 +71,7 @@ export function metricsToPrometheus(
 		`# HELP ${p}datagrams_dropped Datagrams dropped`,
 		`# TYPE ${p}datagrams_dropped counter`,
 		`${p}datagrams_dropped${metricLabels} ${m.datagramsDropped}`,
-		`# HELP ${p}backpressure_wait_total Failed datagram send budget reservation attempts`,
+		`# HELP ${p}backpressure_wait_total Datagram sends that waited for byte budget`,
 		`# TYPE ${p}backpressure_wait_total counter`,
 		`${p}backpressure_wait_total${metricLabels} ${m.backpressureWaitCount}`,
 		`# HELP ${p}backpressure_timeout_total Times backpressure timeout fired`,

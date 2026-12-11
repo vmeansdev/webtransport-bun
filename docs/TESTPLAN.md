@@ -45,7 +45,7 @@ Canonical release truth: `docs/release-status.json`. The suites below are the ev
 - `E_LIMIT_EXCEEDED` returned when server-created stream caps are exceeded
 - `E_QUEUE_FULL` returned on oversized datagram
 - `E_BACKPRESSURE_TIMEOUT` returned under saturation with short timeout
-- `backpressureWaitCount` and `backpressureTimeoutCount` wired to server session send_datagram: the wait counter increments on every failed budget reservation attempt, the timeout counter when the wait gives up (see backpressure.test.ts)
+- `backpressureWaitCount` and `backpressureTimeoutCount` wired to server session send_datagram: the wait counter increments once for every send that waits, however often it is retried, the timeout counter when the wait gives up (see backpressure.test.ts)
 - `fairness.test.ts` (P2.3 / P2.3-A) — compliant client recovers after rate limit; E_RATE_LIMITED + rateLimitedCount; per-IP burst enforced. **Non-starvation assertions**: compliant connects within refill window after abusive burst; high-contention (abusive hammer vs compliant retries) — compliant eventually succeeds. Per-prefix independence covered by `cargo test` rate_limit tests.
 - P3.1: `acceptance.test.ts` — latency histograms (handshake, datagram enqueue, stream open) populated after activity; `metricsToPrometheus` emits histogram metrics.
 - P3.2: `adversarial.test.ts` — connection churn, stream churn, mixed churn, edge payloads (empty/max-size datagram); no panic, metrics drain.

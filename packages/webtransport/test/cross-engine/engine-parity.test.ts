@@ -3276,6 +3276,44 @@ function datagramBudgetCases(): ParityCase[] {
 			},
 		},
 		{
+			name: "a waiting server sendDatagram counts once in backpressureWaitCount however often it is retried",
+			expected: {
+				first: {
+					result: {
+						error: {
+							code: "E_BACKPRESSURE_TIMEOUT",
+							message: "E_BACKPRESSURE_TIMEOUT",
+						},
+					},
+					timing: "after the timeout",
+				},
+				second: { ok: "undefined" },
+				counters: { wait: 2, timeout: 1 },
+			},
+			async run(engine) {
+				return withBudgetRig(
+					engine,
+					{ ...FILLABLE_BUDGET, backpressureTimeoutMs: SHORT_BACKPRESSURE_MS },
+					async (rig) => {
+						await fillServerBudget(rig);
+						const before = rig.counters();
+						const firstSend = timedSend(
+							() => rig.session.sendDatagram(new Uint8Array(1200)),
+							SHORT_BACKPRESSURE_MS,
+						);
+						await sleep(50);
+						const secondSend = rig.session.sendDatagram(new Uint8Array(50));
+						secondSend.catch(() => {});
+						const first = await firstSend;
+						const second = await outcome(() =>
+							withTimeout(secondSend, WAIT_MS, "second send"),
+						);
+						return { first, second, counters: counterDelta(rig, before) };
+					},
+				);
+			},
+		},
+		{
 			name: "a server sendDatagram larger than maxQueuedBytesPerSession fails with E_QUEUE_FULL at once and never waits",
 			expected: {
 				send: {
