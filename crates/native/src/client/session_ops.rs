@@ -147,7 +147,7 @@ impl ClientSessionHandle {
         &self,
     ) -> WtResult<crate::metrics::SessionMetricsSnapshot> {
         if let Some(conn) = self.transport.conn() {
-            self.client_metrics.latch_outgoing_drops(&conn);
+            self.client_metrics.latch_transport_drops(&conn);
         }
         Ok(crate::metrics::SessionMetricsSnapshot {
             datagrams_in: self.client_metrics.datagrams_in.load(Ordering::Relaxed) as f64,
@@ -163,6 +163,9 @@ impl ClientSessionHandle {
                 self.client_metrics
                     .datagrams_dropped_outgoing
                     .load(Ordering::Relaxed) as f64,
+            ),
+            datagrams_dropped_incoming: Some(
+                self.client_metrics.datagrams_dropped_incoming() as f64
             ),
         })
     }

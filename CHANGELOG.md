@@ -1280,6 +1280,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   for it. A native server and the WASM engine still drop such datagrams
   uncounted (docs/OPERATIONS.md, "Recommended defaults").
 
+- A native root `connect()` session counts the inbound datagrams it drops
+  before the application reads them, over its datagram budget or evicted
+  from the transport's full receive buffer, in
+  `metricsSnapshot().datagramsDroppedIncoming`, kept after close. Only the
+  `WebTransport` facade's `getStats().datagrams.droppedIncoming` reported
+  them; a root session reading 749 of 3000 datagrams showed the other 2251
+  nowhere.
+
 - A native stream being read as its session ends now reaches its reader
   whole when the peer finished it: a server that writes a reply, awaits
   `close()` and closes the session at once no longer loses the reply to a

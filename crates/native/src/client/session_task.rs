@@ -196,7 +196,7 @@ impl ClientSessionHandle {
                     (Some(code), Some(reason))
                 }
             };
-            cm.latch_outgoing_drops(&conn_closed);
+            cm.latch_transport_drops(&conn_closed);
             settle_client_receive_accounting_after_close(
                 &dgram_recv_rx,
                 &cm,

@@ -252,6 +252,10 @@ pub struct SessionMetricsSnapshot {
     /// resolved) that the QUIC transport then dropped unsent, oldest first,
     /// to make room in its full datagram send buffer.
     pub datagrams_dropped_outgoing: Option<f64>,
+    /// Native client only. Inbound datagrams this session dropped before the
+    /// application read them: over its datagram budget, or evicted from the
+    /// transport's full receive buffer.
+    pub datagrams_dropped_incoming: Option<f64>,
 }
 
 /// Client pool metrics (debug/test). Present when allowPooling is used.
