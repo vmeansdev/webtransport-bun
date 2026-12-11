@@ -391,6 +391,11 @@ jobs:
         # receive-buffer eviction counter we added to it.
         if: runner.os == 'Linux'
         run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
+      - name: cargo check (fuzz targets)
+        # tools/fuzz is its own workspace and fuzz.yml runs only on a schedule,
+        # so without this a change that breaks a fuzz target lands unnoticed.
+        if: runner.os == 'Linux'
+        run: cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins
       - name: cargo test
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
         run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace

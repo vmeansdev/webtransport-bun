@@ -32,3 +32,32 @@ describe("workflow script paths", () => {
 		expect(missing).toEqual([]);
 	});
 });
+
+type Workflow = {
+	on?: Record<string, unknown>;
+	jobs?: Record<string, { steps?: Array<{ run?: string }> }>;
+};
+
+describe("pull-request gates", () => {
+	it("compile-check the fuzz targets, whose own workflow runs only on a schedule", () => {
+		const runsOnPullRequests: string[] = [];
+		for (const file of readdirSync(WORKFLOWS).filter((f) =>
+			/\.ya?ml$/.test(f),
+		)) {
+			const workflow = Bun.YAML.parse(
+				readFileSync(join(WORKFLOWS, file), "utf8"),
+			) as Workflow;
+			if (!workflow.on || !("pull_request" in workflow.on)) continue;
+			for (const job of Object.values(workflow.jobs ?? {})) {
+				for (const step of job.steps ?? []) {
+					if (step.run) runsOnPullRequests.push(step.run);
+				}
+			}
+		}
+		expect(
+			runsOnPullRequests.some((run) =>
+				/cargo check\b.*--manifest-path tools\/fuzz\/Cargo\.toml/.test(run),
+			),
+		).toBe(true);
+	});
+});
