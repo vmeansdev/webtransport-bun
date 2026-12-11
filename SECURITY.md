@@ -174,6 +174,9 @@ wasm stack configures rustls/quinn-proto for TLS 1.3 early data:
   intentionally not used; rustls only accepts early data on the stateful path.
 - **Client:** `enable_early_data = true` with the same style of ticket store so
   a later connect can offer 0-RTT when a ticket is present.
+  It offers the newest ticket first, so after a server restart only the
+  first reconnect falls back to 1-RTT: the restarted server's tickets are
+  used from the second.
 
 ### What is protected
 - **Ticket single-use (server):** presenting a stateful session ticket consumes

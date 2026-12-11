@@ -165,13 +165,16 @@ impl ClientSessionStore for ZeroRttTicketStore {
         queue.push_back(value);
     }
 
+    // Newest first: a replaced server cannot read the old one's tickets, and
+    // taking oldest first spent every stale ticket, one full handshake each,
+    // before the ones the new server had already issued.
     fn take_tls13_ticket(
         &self,
         server_name: &ServerName<'_>,
     ) -> Option<rustls::client::Tls13ClientSessionValue> {
         let owned = server_name.to_owned();
         let mut inner = self.lock();
-        let value = inner.tickets.get_mut(&owned)?.pop_front()?;
+        let value = inner.tickets.get_mut(&owned)?.pop_back()?;
         if value.max_early_data_size() > 0 {
             *inner.early_takes.entry(owned).or_insert(0) += 1;
         }

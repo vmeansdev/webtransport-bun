@@ -1197,6 +1197,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native client with `enable0Rtt` resumes on its second connect to a
+  restarted or replaced server. It took its stored tickets oldest first, so
+  after a restart it spent every stale ticket (up to four) on a full
+  handshake each before offering one the new server had issued.
+
 - A native `new WebTransport()` stream no longer reports an error the
   application handled. A write that failed (for example `E_STOP_SENDING` or
   `E_BACKPRESSURE_TIMEOUT`) rejected its promise and also printed
