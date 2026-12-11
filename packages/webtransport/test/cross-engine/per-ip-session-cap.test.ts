@@ -38,6 +38,7 @@ const cert = wasm
 
 async function startServer(
 	engine: Engine,
+	limits: { idleTimeoutMs?: number; handshakeTimeoutMs?: number } = {},
 ): Promise<{ port: number; metrics(): Metrics; close(): Promise<void> }> {
 	if (!wasm || !cert) throw new Error("wasm pkg unavailable");
 	const tls = { certPem: cert.certPem, keyPem: cert.keyPem };
@@ -48,6 +49,7 @@ async function startServer(
 			port: 0,
 			tls,
 			rateLimits: RATE_LIMITS,
+			limits,
 			onSession,
 		});
 		return {
@@ -62,6 +64,7 @@ async function startServer(
 		port: udp.localPort as number,
 		tls,
 		rateLimits: RATE_LIMITS,
+		limits,
 		wasm,
 		bind: async () => udp,
 		onSession,
@@ -73,22 +76,38 @@ async function startServer(
 	};
 }
 
+type SessionOptions = {
+	/** Pooling refuses pins, so a pooled connect trusts the cert as a CA. */
+	allowPooling?: boolean;
+	/** Set to a function that drops the client's socket without a close. */
+	vanish?: { fn?: () => void };
+};
+
 async function openSession(
 	engine: Engine,
 	port: number,
 	cleanups: (() => unknown)[],
+	opts: SessionOptions = {},
 ): Promise<Closeable> {
 	if (!wasm || !cert) throw new Error("wasm pkg unavailable");
 	if (engine === "native") {
 		const session = await withTimeout(
-			connect(`https://127.0.0.1:${port}`, {
-				serverCertificateHashes: [
-					{
-						algorithm: "sha-256",
-						value: Buffer.from(cert.hashBase64, "base64"),
-					},
-				],
-			}),
+			connect(
+				`https://127.0.0.1:${port}`,
+				opts.allowPooling
+					? {
+							allowPooling: true,
+							tls: { caPem: cert.certPem, serverName: "localhost" },
+						}
+					: {
+							serverCertificateHashes: [
+								{
+									algorithm: "sha-256",
+									value: Buffer.from(cert.hashBase64, "base64"),
+								},
+							],
+						},
+			),
 			WAIT_MS,
 			"native connect",
 		);
@@ -97,10 +116,18 @@ async function openSession(
 	}
 	const udp = await BunUdpTransport.bind("127.0.0.1", 0);
 	cleanups.push(() => udp.close?.());
+	if (opts.vanish) opts.vanish.fn = () => udp.close?.();
 	const { session, manager } = await withTimeout(
-		connectWasm(wasm, udp, "localhost", "127.0.0.1:0", `127.0.0.1:${port}`, {
-			certHashBase64: cert.hashBase64,
-		}),
+		connectWasm(
+			wasm,
+			udp,
+			"localhost",
+			"127.0.0.1:0",
+			`127.0.0.1:${port}`,
+			opts.allowPooling
+				? { allowPooling: true, caPem: cert.certPem }
+				: { certHashBase64: cert.hashBase64 },
+		),
 		WAIT_MS,
 		"wasm connect",
 	);
@@ -167,6 +194,89 @@ describe.skipIf(!wasmAvailable)(
 							await cleanup();
 						} catch {}
 					}
+					await withTimeout(server.close(), WAIT_MS, "server close");
+				}
+			}, 20_000);
+		}
+	},
+);
+
+async function closeAll(cleanups: (() => unknown)[]) {
+	for (const cleanup of cleanups.reverse()) {
+		try {
+			await cleanup();
+		} catch {}
+	}
+}
+
+describe.skipIf(!wasmAvailable)(
+	"a held session's per-IP slot is released",
+	() => {
+		for (const serverEngine of ["native", "wasm"] as const) {
+			test(`when the idle timeout ends a vanished client's sessions (${serverEngine} server)`, async () => {
+				const server = await startServer(serverEngine, {
+					idleTimeoutMs: 3000,
+					handshakeTimeoutMs: 3000,
+				});
+				const cleanups: (() => unknown)[] = [];
+				try {
+					const sockets = [{}, {}] as { fn?: () => void }[];
+					for (const vanish of sockets)
+						await openSession("wasm", server.port, cleanups, { vanish });
+					await sleep(BUCKET_REFILL_MS);
+					expect(await connectError("wasm", server.port, cleanups)).toBe(
+						"E_RATE_LIMITED",
+					);
+					for (const vanish of sockets) vanish.fn?.();
+					await waitFor(
+						() => server.metrics().sessionsActive,
+						(active) => active === 0,
+						WAIT_MS,
+						20,
+						"idle sessions ended",
+					);
+					await sleep(BUCKET_REFILL_MS);
+					await openSession("wasm", server.port, cleanups);
+					await openSession("wasm", server.port, cleanups);
+					expect(server.metrics().sessionsActive).toBe(2);
+				} finally {
+					await closeAll(cleanups);
+					await withTimeout(server.close(), WAIT_MS, "server close");
+				}
+			}, 20_000);
+		}
+
+		for (const [client, serverEngine] of PAIRS) {
+			test(`when pooled sessions close and their connection lingers (${client} client -> ${serverEngine} server)`, async () => {
+				const server = await startServer(serverEngine);
+				const cleanups: (() => unknown)[] = [];
+				try {
+					const pooled = [
+						await openSession(client, server.port, cleanups, {
+							allowPooling: true,
+						}),
+						await openSession(client, server.port, cleanups, {
+							allowPooling: true,
+						}),
+					];
+					expect(server.metrics().sessionsActive).toBe(2);
+					for (const session of pooled) session.close();
+					await waitFor(
+						() => server.metrics().sessionsActive,
+						(active) => active === 0,
+						WAIT_MS,
+						20,
+						"pooled sessions released",
+					);
+					await sleep(BUCKET_REFILL_MS);
+					await openSession(client, server.port, cleanups);
+					await openSession(client, server.port, cleanups);
+					expect(server.metrics()).toMatchObject({
+						sessionsActive: 2,
+						rateLimitedCount: 0,
+					});
+				} finally {
+					await closeAll(cleanups);
 					await withTimeout(server.close(), WAIT_MS, "server close");
 				}
 			}, 20_000);
