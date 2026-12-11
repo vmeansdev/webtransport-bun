@@ -1197,6 +1197,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server's and `WasmTransportManager`'s `tlsSnapshot()` return only
+  their declared fields (`unknownSniPolicy`, `defaultCertPresent`,
+  `sniServerNames`, `defaultCertHashBase64`). They also carried
+  `defaultCertSelections`, `sniCertSelections` and `unknownSniRejectedCount`,
+  undeclared copies of the counters `metricsSnapshot()` reports.
+
 - `datagrams.createWritable()` on a closed wasm `WasmWebTransport` throws
   `E_SESSION_CLOSED` (`InvalidStateError` under `strictW3CErrors`) at once, as
   native and the W3C algorithm do. It used to return a writable whose first

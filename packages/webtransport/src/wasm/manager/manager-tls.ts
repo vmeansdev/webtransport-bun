@@ -143,38 +143,46 @@ export async function updateManagerTls(
 	});
 }
 
-export function readManagerTlsSnapshot(endpoint: WasmEndpoint): {
+type WasmTlsSnapshot = {
 	unknownSniPolicy: "reject" | "default";
 	defaultCertPresent: boolean;
 	sniServerNames: string[];
 	defaultCertHashBase64?: string;
-} {
+};
+
+/**
+ * The declared fields only: the engine's JSON also carries the SNI counters,
+ * which belong to `metricsSnapshot()`.
+ */
+export function readManagerTlsSnapshot(
+	endpoint: WasmEndpoint,
+): WasmTlsSnapshot {
+	const fallback: WasmTlsSnapshot = {
+		unknownSniPolicy: "reject",
+		defaultCertPresent: true,
+		sniServerNames: [],
+	};
 	const fn = (
 		endpoint as unknown as {
 			tlsSnapshot?: () => string;
 		}
 	).tlsSnapshot;
-	if (typeof fn !== "function") {
-		return {
-			unknownSniPolicy: "reject",
-			defaultCertPresent: true,
-			sniServerNames: [],
-		};
-	}
+	if (typeof fn !== "function") return fallback;
+	let raw: WasmTlsSnapshot;
 	try {
-		return JSON.parse(fn.call(endpoint)) as {
-			unknownSniPolicy: "reject" | "default";
-			defaultCertPresent: boolean;
-			sniServerNames: string[];
-			defaultCertHashBase64?: string;
-		};
+		raw = JSON.parse(fn.call(endpoint)) as WasmTlsSnapshot;
 	} catch {
-		return {
-			unknownSniPolicy: "reject",
-			defaultCertPresent: true,
-			sniServerNames: [],
-		};
+		return fallback;
 	}
+	const snapshot: WasmTlsSnapshot = {
+		unknownSniPolicy: raw.unknownSniPolicy,
+		defaultCertPresent: raw.defaultCertPresent,
+		sniServerNames: raw.sniServerNames,
+	};
+	if (raw.defaultCertHashBase64 !== undefined) {
+		snapshot.defaultCertHashBase64 = raw.defaultCertHashBase64;
+	}
+	return snapshot;
 }
 
 export function persistManagerTicketsOnClose(params: {

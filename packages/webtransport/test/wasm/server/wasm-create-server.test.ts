@@ -303,6 +303,12 @@ describe("wasm createServer plug-and-play", () => {
 			});
 			const hash = server.certHashBase64;
 			const snapshot = server.tlsSnapshot();
+			expect(Object.keys(snapshot).sort()).toEqual([
+				"defaultCertHashBase64",
+				"defaultCertPresent",
+				"sniServerNames",
+				"unknownSniPolicy",
+			]);
 			await server.close();
 			expect(server.certHashBase64).toBe(hash);
 			expect(server.tlsSnapshot()).toStrictEqual(snapshot);
