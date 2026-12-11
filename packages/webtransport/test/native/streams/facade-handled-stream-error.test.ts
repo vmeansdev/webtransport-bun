@@ -112,7 +112,7 @@ describe("handled facade stream errors", () => {
 
 const strictBody = `
 const { createServer, WebTransport } = await import(PUBLIC_MODULE);
-const { generateCertForNames } = await import(${JSON.stringify(new URL("../../helpers/certs.ts", import.meta.url).pathname)});
+const { generateCertForNames } = await import(${JSON.stringify(new URL("../../helpers/certs.ts", import.meta.url).href)});
 const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 const uncaught = [];
 process.on("uncaughtException", (e) => uncaught.push(String(e?.code ?? e)));
