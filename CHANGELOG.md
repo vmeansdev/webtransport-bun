@@ -1194,6 +1194,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `connectWasm`, `connectWasmUnified` and `createUnifiedClient` check
+  `ticketStore` before dialing: it must have `take()` and `put()`, and it
+  needs `enable0Rtt: true`, the only mode that calls it. Any value was
+  accepted, a store without `enable0Rtt` was silently unused, and a value that
+  was not a store connected and then failed `manager.close()` with a raw
+  `TypeError`.
+
 - The wasm servers and `normalizeWasmEndpointOptions` refuse a
   `congestionControl` other than `"default"`, `"throughput"` or
   `"low-latency"` with `E_INVALID_ARGUMENT`, as native and every client do,

@@ -143,6 +143,38 @@ function assertTrustText(
 	);
 }
 
+/**
+ * A store is only ever called with `enable0Rtt`, and only through `take()` and
+ * `put()`; anything else would be accepted here and then never used, or fail
+ * later inside `manager.close()`.
+ */
+function assertTicketStore(
+	store: unknown,
+	enable0Rtt: boolean,
+	strict: boolean | undefined,
+): void {
+	if (store === undefined) return;
+	const methods = store as { take?: unknown; put?: unknown } | null;
+	if (
+		typeof store !== "object" ||
+		typeof methods?.take !== "function" ||
+		typeof methods.put !== "function"
+	) {
+		throw createW3CMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: ticketStore must be an object with take() and put() methods",
+			strict,
+		);
+	}
+	if (!enable0Rtt) {
+		throw createW3CMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: ticketStore requires enable0Rtt: true",
+			strict,
+		);
+	}
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
 	let binary = "";
 	for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -184,6 +216,7 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 	);
 	assertTrustText(opts.certHashBase64, "certHashBase64", strict);
 	assertTrustText(opts.caPem, "caPem", strict);
+	assertTicketStore(opts.ticketStore, normalized.enable0Rtt === true, strict);
 	let certHashBase64 = opts.certHashBase64;
 	if (opts.serverCertificateHashes !== undefined) {
 		assertKnownEntryKeys(
