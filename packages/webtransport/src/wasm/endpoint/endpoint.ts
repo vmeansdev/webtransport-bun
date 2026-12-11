@@ -149,7 +149,7 @@ export class WasmEndpoint {
 		this.ops.closeConn(conn, code, reason);
 	}
 
-	/** Hold reservation releases until {@link beginClose}; see the pump's. */
+	/** @internal Hold reservation releases until {@link beginClose}; see the pump's. */
 	holdReleases(): void {
 		this.pumper.holdReleases();
 	}
