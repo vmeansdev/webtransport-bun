@@ -199,6 +199,11 @@ export class EndpointOps {
 		return this.wasm.wt_conn_accepted_0rtt(this.eid, conn);
 	}
 
+	handshakeConfirmed(conn: number): boolean {
+		if (this.pumper.closed) return true;
+		return this.wasm.wt_conn_handshake_confirmed?.(this.eid, conn) ?? true;
+	}
+
 	enable0Rtt(): boolean {
 		if (this.pumper.closed) return false;
 		return this.wasm.wt_enable_0rtt(this.eid);

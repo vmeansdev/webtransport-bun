@@ -88,6 +88,26 @@ export class WasmServerSession {
 		return this.#session.closed;
 	}
 
+	/**
+	 * Resolves when the peer sends WT_DRAIN_SESSION or this session starts
+	 * closing, as native `ServerSession.draining` does.
+	 */
+	get draining(): Promise<void> {
+		return this.#session.draining;
+	}
+
+	get has0Rtt(): boolean {
+		return this.#session.has0Rtt;
+	}
+
+	get accepted0Rtt(): boolean {
+		return this.#session.accepted0Rtt;
+	}
+
+	get handshakeConfirmed(): boolean {
+		return this.#session.handshakeConfirmed;
+	}
+
 	get maxDatagramSize(): number {
 		return this.#session.maxDatagramSize;
 	}

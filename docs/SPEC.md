@@ -690,7 +690,9 @@ export interface CommonSession {
   readonly peer: { ip: string; port: number };
 
   /** 0-RTT state. Without 0-RTT: has0Rtt and accepted0Rtt are false,
-   * handshakeConfirmed is true. */
+   * handshakeConfirmed is true. The /wasm `WasmSession` and
+   * `WasmServerSession` carry the same members (`id` is `String(sessionId)`);
+   * `WasmSession.drain()` returns whether the capsule was queued. */
   readonly has0Rtt: boolean;
   readonly accepted0Rtt: boolean;
   readonly handshakeConfirmed: boolean;

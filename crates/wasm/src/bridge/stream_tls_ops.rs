@@ -56,6 +56,14 @@ pub fn wt_conn_accepted_0rtt(eid: u32, conn: u32) -> bool {
         .unwrap_or(false)
 }
 
+#[wasm_bindgen]
+pub fn wt_conn_handshake_confirmed(eid: u32, conn: u32) -> bool {
+    with_endpoint_mut(eid, |endpoint| endpoint.conn_handshake_confirmed(conn))
+        .ok()
+        .flatten()
+        .unwrap_or(true)
+}
+
 /// Quinn connection stats JSON for W3C getStats(), with the endpoint's
 /// datagram drops for one session.
 #[wasm_bindgen]

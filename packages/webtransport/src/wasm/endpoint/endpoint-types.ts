@@ -178,6 +178,7 @@ export interface WasmModule {
 	wt_stream_stop(eid: number, stream: number, code: number): void;
 	wt_conn_has_0rtt(eid: number, conn: number): boolean;
 	wt_conn_accepted_0rtt(eid: number, conn: number): boolean;
+	wt_conn_handshake_confirmed?(eid: number, conn: number): boolean;
 	wt_conn_stats(eid: number, conn: number, sessionId: bigint): string;
 	/** Optional: absent on wasm packages built before the `peer` accessor landed. */
 	wt_conn_peer?(eid: number, conn: number): string;

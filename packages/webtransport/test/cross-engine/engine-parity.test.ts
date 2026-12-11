@@ -3588,12 +3588,15 @@ type StreamOpener = {
 
 /**
  * A root server and a W3C client of `engine` with their own `limits` (the
- * `/portable` server takes no uni cap). `session` is the server's end.
+ * `/portable` server takes no uni cap). `session` is the server's end. With
+ * `rootClient` the client is the engine's own session (`connect()` /
+ * `connectWasm()`) instead of the W3C facade.
  */
 async function rootPair(
 	engine: Engine,
 	serverLimits: Record<string, number>,
 	clientLimits: Record<string, number>,
+	rootClient = false,
 ) {
 	const accepted: StreamOpener[] = [];
 	const cleanup: (() => unknown)[] = [];
@@ -3611,10 +3614,18 @@ async function rootPair(
 		});
 		closeServer = () => server.close();
 		cleanup.push(closeServer);
-		client = new WebTransport(`https://127.0.0.1:${server.address.port}`, {
+		const url = `https://127.0.0.1:${server.address.port}`;
+		const clientOptions = {
 			tls: { insecureSkipVerify: true },
 			limits: clientLimits,
-		});
+		};
+		client = rootClient
+			? ((await withTimeout(
+					connectNative(url, clientOptions),
+					WAIT_MS,
+					"native connect",
+				)) as unknown as ClientTransport)
+			: new WebTransport(url, clientOptions);
 	} else {
 		if (!wasmModule) throw new Error("wasm pkg unavailable");
 		const relay = new InMemoryRelay();
@@ -3646,7 +3657,9 @@ async function rootPair(
 			"wasm client connect",
 		);
 		cleanup.unshift(() => manager.close());
-		client = new WasmWebTransport(session);
+		client = rootClient
+			? (session as unknown as ClientTransport)
+			: new WasmWebTransport(session);
 	}
 	cleanup.unshift(() => client.close());
 	const close = async () => {
@@ -4676,10 +4689,72 @@ async function portableIdleMetric(
 	});
 }
 
+/**
+ * SPEC's `CommonSession` members on the engine's own client session and on the
+ * server's session, and the server's `draining` after the client drains.
+ */
+async function sessionMembers(engine: Engine) {
+	const pair = await rootPair(engine, {}, {}, true);
+	try {
+		const client = pair.client as unknown as Record<string, unknown> & {
+			drain(): unknown;
+		};
+		const server = pair.session as unknown as Record<string, unknown>;
+		const read = (session: Record<string, unknown>) => ({
+			id:
+				typeof session.id === "string" && session.id.length > 0
+					? "non-empty string"
+					: session.id,
+			peer: typeof session.peer,
+			has0Rtt: session.has0Rtt,
+			accepted0Rtt: session.accepted0Rtt,
+			handshakeConfirmed: session.handshakeConfirmed,
+			ready: session.ready instanceof Promise,
+			closed: session.closed instanceof Promise,
+			draining: session.draining instanceof Promise,
+		});
+		const out: Record<string, unknown> = {
+			client: read(client),
+			server: read(server),
+		};
+		client.drain();
+		out.serverDraining = await withTimeout(
+			(server.draining as Promise<void>).then(() => "resolved"),
+			WAIT_MS,
+			"server draining",
+		);
+		return out;
+	} finally {
+		await pair.close();
+	}
+}
+
 const cases: ParityCase[] = [
 	...streamCreditCases(),
 	...streamIdleCases(),
 	...waitingOpenAtSessionEndCases(),
+	{
+		name: "the client and server sessions carry every CommonSession member, and a client drain() resolves the server session's draining",
+		run: sessionMembers,
+		expected: {
+			...Object.fromEntries(
+				["client", "server"].map((side) => [
+					side,
+					{
+						id: "non-empty string",
+						peer: "object",
+						has0Rtt: false,
+						accepted0Rtt: false,
+						handshakeConfirmed: true,
+						ready: true,
+						closed: true,
+						draining: true,
+					},
+				]),
+			),
+			serverDraining: "resolved",
+		},
+	},
 	{
 		name: "a server congestionControl outside the three W3C values is refused the same way",
 		async run(engine) {

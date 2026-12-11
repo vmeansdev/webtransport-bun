@@ -561,6 +561,7 @@ export interface WasmModule {
     wt_stream_stop(eid: number, stream: number, code: number): void;
     wt_conn_has_0rtt(eid: number, conn: number): boolean;
     wt_conn_accepted_0rtt(eid: number, conn: number): boolean;
+    wt_conn_handshake_confirmed?(eid: number, conn: number): boolean;
     wt_conn_stats(eid: number, conn: number, sessionId: bigint): string;
     wt_conn_peer?(eid: number, conn: number): string;
     wt_tls_snapshot?(eid: number): string;
@@ -666,6 +667,7 @@ export declare class WasmEndpoint {
     updateTls(configJson: string): string;
     tlsSnapshot(): string;
     accepted0Rtt(conn: number): boolean;
+    handshakeConfirmed(conn: number): boolean;
     enable0Rtt(): boolean;
     dumpClientTicket(serverName: string): Uint8Array | null;
     importClientTicket(serverName: string, blob: Uint8Array): boolean;
@@ -881,12 +883,13 @@ export declare function buildManagerMetricsSnapshot(params: {
     backpressureTimeoutCount: number;
 }): MetricsSnapshot;
 export declare function updateManagerTls(endpoint: WasmEndpoint, tls: WasmUpdateTlsOptions, emitLog: (type: string, fields?: Record<string, unknown>) => void): Promise<void>;
-export declare function readManagerTlsSnapshot(endpoint: WasmEndpoint): {
+type WasmTlsSnapshot = {
     unknownSniPolicy: "reject" | "default";
     defaultCertPresent: boolean;
     sniServerNames: string[];
     defaultCertHashBase64?: string;
 };
+export declare function readManagerTlsSnapshot(endpoint: WasmEndpoint): WasmTlsSnapshot;
 export declare function persistManagerTicketsOnClose(params: {
     ticketStore: TicketStoreHost | null;
     options: WasmNormalizedEndpointOptions;
@@ -919,6 +922,7 @@ export declare function closeManagerResources(params: {
     captureSnapshot: () => void;
     reportError: (err: unknown) => void;
 }): void;
+export {};
 
 // wasm/manager/manager.d.ts
 import { type TicketStoreHost, WasmEndpoint, type WasmModule } from "../endpoint/endpoint.js";
@@ -1144,6 +1148,10 @@ export declare class WasmServerSession {
         code?: number;
         reason?: string;
     }>;
+    get draining(): Promise<void>;
+    get has0Rtt(): boolean;
+    get accepted0Rtt(): boolean;
+    get handshakeConfirmed(): boolean;
     get maxDatagramSize(): number;
     get sessionId(): bigint;
     unwrap(): WasmSession;
@@ -1206,6 +1214,7 @@ export declare class WasmSession {
     /** @experimental */
     conn: number, _sessionId: bigint, configuredMaxDatagramSize: number);
     get sessionId(): bigint;
+    get id(): string;
     get backpressureTimeoutMs(): number;
     get isClosingOrClosed(): boolean;
     get peer(): {
@@ -1218,6 +1227,7 @@ export declare class WasmSession {
     get maxDatagramSize(): number;
     get has0Rtt(): boolean;
     get accepted0Rtt(): boolean;
+    get handshakeConfirmed(): boolean;
     sendDatagram(source: Uint8Array): Promise<void>;
     drain(): boolean;
     close(info?: WtCloseInfo): void;

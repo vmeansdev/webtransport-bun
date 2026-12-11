@@ -237,6 +237,10 @@ export class WasmEndpoint {
 		return this.ops.accepted0Rtt(conn);
 	}
 
+	handshakeConfirmed(conn: number): boolean {
+		return this.ops.handshakeConfirmed(conn);
+	}
+
 	enable0Rtt(): boolean {
 		return this.ops.enable0Rtt();
 	}

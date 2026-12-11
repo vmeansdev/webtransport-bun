@@ -95,6 +95,13 @@ impl WtEndpoint {
             .is_some_and(|(_, c)| c.accepted_0rtt())
     }
 
+    /// Whether the handshake has completed. A connection this endpoint no
+    /// longer holds reads true: it either completed or never carried a session.
+    pub fn conn_handshake_confirmed(&self, conn_id: u32) -> bool {
+        self.live_conn(conn_id)
+            .is_none_or(|(_, c)| !c.is_handshaking())
+    }
+
     pub fn governor_snapshot_json(&mut self) -> String {
         self.count_all_datagram_evictions();
         let snapshot = self.governor.snapshot(0, None);

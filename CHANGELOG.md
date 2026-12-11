@@ -1197,6 +1197,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `/wasm` sessions carry the members SPEC's `CommonSession` lists. A
+  `WasmServerSession` gains `draining` (the server could see a client's
+  `drain()` only through `unwrap().draining`), `has0Rtt`, `accepted0Rtt` and
+  `handshakeConfirmed`; a `connectWasm()` session gains `id` and
+  `handshakeConfirmed`. `handshakeConfirmed` is read from a new engine export,
+  `wt_conn_handshake_confirmed`, and is false only while a 0-RTT handshake is
+  still completing, as on native.
+
 - A wasm server's and `WasmTransportManager`'s `tlsSnapshot()` return only
   their declared fields (`unknownSniPolicy`, `defaultCertPresent`,
   `sniServerNames`, `defaultCertHashBase64`). They also carried
