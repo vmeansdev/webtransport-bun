@@ -759,6 +759,7 @@ export type SessionMetricsSnapshot = {
     queuedBytes: number;
     streamsAbandoned?: number;
     datagramsDroppedOutgoing?: number;
+    datagramsDroppedIncoming?: number;
     streamsIdle?: number;
 };
 

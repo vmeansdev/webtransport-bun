@@ -236,6 +236,8 @@ export function validateW3CClientOptions(
  * that is not an object; this refuses it with `E_INVALID_ARGUMENT` (a
  * non-object carries no `strictW3CErrors` to rename it), and takes only a
  * plain object, as every container of the package does.
+ *
+ * @internal
  */
 export function assertW3CDictionary(options: unknown): void {
 	if (options == null || isPlainOptionsObject(options)) return;
@@ -255,6 +257,7 @@ export type W3CWrapOptions = {
 	datagramsReadableType?: W3CDatagramsReadableType;
 };
 
+/** @internal The connect-time options a wrapping facade refuses. */
 export const CONNECT_TIME_OPTION_KEYS = [
 	"serverCertificateHashes",
 	"allowPooling",
