@@ -11,29 +11,59 @@
  * done, before it is reported, so a failure caused by a neighbour (a shared
  * fixed port, CPU starvation) is told apart from a real one.
  *
+ * With --coverage-dir each process writes its own LCOV report and the
+ * reports are merged into <dir>/lcov.info: line hits are summed per line,
+ * which is exact. Bun's LCOV carries only function counts (FNF/FNH), not
+ * which functions ran, so the merged FNH of a file is the highest any one
+ * process reached: a lower bound of the real union, never above it.
+ *
+ * So for a coverage run, name with --together the directories whose tests
+ * carry the function coverage that is floored: their files run in one
+ * process (one job of the pool, started first) and its counts are whole.
+ *
  * Usage: bun scripts/test-parallel.ts [dir=packages] [--workers N]
+ *        [--coverage-dir DIR] [--together DIR]... [--ignore GLOB]...
+ *        [-- bun test arguments]
  */
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { Glob } from "bun";
+import { mergeLcov } from "./lcov-merge.js";
 
-const args = process.argv.slice(2);
-const workersFlag = args.indexOf("--workers");
-const workers =
-	workersFlag >= 0
-		? Number(args[workersFlag + 1])
-		: Math.max(2, availableParallelism() * 2);
+const argv = process.argv.slice(2);
+const split = argv.indexOf("--");
+const args = split >= 0 ? argv.slice(0, split) : argv;
+const passthrough = split >= 0 ? argv.slice(split + 1) : [];
+const flag = (name: string): string | undefined => {
+	const at = args.indexOf(name);
+	return at >= 0 ? args[at + 1] : undefined;
+};
+const values = (name: string) => args.filter((_, i) => args[i - 1] === name);
+const together = values("--together");
+const ignored = values("--ignore").map((pattern) => new Glob(pattern));
+const flagValues = new Set([
+	...["--workers", "--coverage-dir"].map(flag).filter((v) => v !== undefined),
+	...together,
+	...values("--ignore"),
+]);
+const workers = Number(
+	flag("--workers") ?? Math.max(2, availableParallelism() * 2),
+);
+const coverageDir = flag("--coverage-dir");
 const dir =
-	args.find((a, i) => !a.startsWith("--") && i !== workersFlag + 1) ??
-	"packages";
+	args.find((a) => !a.startsWith("--") && !flagValues.has(a)) ?? "packages";
 if (!Number.isInteger(workers) || workers < 1) {
 	console.error("test-parallel: --workers needs a positive integer");
 	process.exit(2);
 }
 
+// Forward slashes on every platform, so the filters below and the "./" form
+// bun test takes as an exact path work on Windows too.
 const files = [...new Glob("**/*.test.ts").scanSync({ cwd: dir })]
+	.map((f) => join(dir, f).replaceAll("\\", "/"))
 	.filter((f) => !f.includes("node_modules/"))
-	.map((f) => join(dir, f))
+	.filter((f) => !ignored.some((glob) => glob.match(f)))
 	.sort();
 if (files.length === 0) {
 	console.error(`test-parallel: no test files under ${dir}`);
@@ -42,13 +72,30 @@ if (files.length === 0) {
 
 type Run = { code: number; output: string; seconds: number };
 
+if (coverageDir) {
+	rmSync(join(coverageDir, "parts"), { recursive: true, force: true });
+	mkdirSync(join(coverageDir, "parts"), { recursive: true });
+}
+let part = 0;
+
 async function run(paths: string[]): Promise<Run> {
 	const started = performance.now();
-	const proc = Bun.spawn(["bun", "test", ...paths], {
-		stdout: "pipe",
-		stderr: "pipe",
-		env: process.env,
-	});
+	const coverage = coverageDir
+		? [
+				"--coverage",
+				"--coverage-reporter=lcov",
+				`--coverage-dir=${join(coverageDir, "parts", String(part++))}`,
+			]
+		: [];
+	const exact = paths.map((p) => (p.startsWith("/") ? p : `./${p}`));
+	const proc = Bun.spawn(
+		[process.execPath, "test", ...coverage, ...passthrough, ...exact],
+		{
+			stdout: "pipe",
+			stderr: "pipe",
+			env: process.env,
+		},
+	);
 	const [out, err, code] = await Promise.all([
 		new Response(proc.stdout).text(),
 		new Response(proc.stderr).text(),
@@ -61,32 +108,50 @@ async function run(paths: string[]): Promise<Run> {
 	};
 }
 
+const inGroup = (file: string) =>
+	together.some((d) => file.startsWith(d.endsWith("/") ? d : `${d}/`));
+const group = files.filter(inGroup);
+const queue: string[][] = [
+	...(group.length > 0 ? [group] : []),
+	...files.filter((f) => !inGroup(f)).map((f) => [f]),
+];
 const started = performance.now();
-const queue = [...files];
-const failed: string[] = [];
+const failed: string[][] = [];
 const slowest: { file: string; seconds: number }[] = [];
 let tests = 0;
 await Promise.all(
-	Array.from({ length: Math.min(workers, files.length) }, async () => {
-		for (let file = queue.shift(); file; file = queue.shift()) {
-			const result = await run([file]);
+	Array.from({ length: Math.min(workers, queue.length) }, async () => {
+		for (let job = queue.shift(); job; job = queue.shift()) {
+			const result = await run(job);
+			const file = job.length === 1 ? (job[0] ?? "") : together.join(" + ");
 			slowest.push({ file, seconds: result.seconds });
 			tests += Number(result.output.match(/Ran (\d+) tests?/)?.[1] ?? 0);
-			if (result.code !== 0) failed.push(file);
+			if (result.code !== 0) failed.push(job);
 		}
 	}),
 );
 const poolSeconds = (performance.now() - started) / 1000;
 
 let exitCode = 0;
-for (const file of failed.sort()) {
-	const again = await run([file]);
+for (const job of failed) {
+	const name = job.length === 1 ? job[0] : together.join(" + ");
+	const again = await run(job);
 	if (again.code === 0) {
-		console.log(`passed alone, failed in the pool: ${file}`);
+		console.log(`passed alone, failed in the pool: ${name}`);
 		continue;
 	}
 	exitCode = 1;
-	console.log(`FAILED: ${file}\n${again.output}`);
+	console.log(`FAILED: ${name}\n${again.output}`);
+}
+if (coverageDir) {
+	const reports = [
+		...new Glob("parts/*/lcov.info").scanSync({ cwd: coverageDir }),
+	].map((f) => join(coverageDir, f));
+	writeFileSync(
+		join(coverageDir, "lcov.info"),
+		mergeLcov(await Promise.all(reports.map((f) => Bun.file(f).text()))),
+	);
+	console.log(`coverage: merged ${reports.length} reports`);
 }
 slowest.sort((a, b) => b.seconds - a.seconds);
 for (const { file, seconds } of slowest.slice(0, 5))

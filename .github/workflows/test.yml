@@ -423,8 +423,8 @@ jobs:
         run: >
           bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence"
           --name "bun-test-${{ runner.os }}" --
-          bun test packages/
-          --path-ignore-patterns='**/test/wasm/**'
+          bun scripts/test-parallel.ts packages
+          --ignore '**/test/wasm/**'
       - name: Flake guard (critical suite P3-10 x3)
         run: |
           for i in 1 2 3; do
