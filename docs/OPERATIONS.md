@@ -61,7 +61,9 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 - **`enable0Rtt`**: default false. Ticket stores are **per-endpoint** unless
   you set `shareProcess0RttTicketStore: true` (loopback / same-process resume
   only; the endpoints then share their TLS config, and each keeps its own
-  limits, idle timeout and congestion control). Optional `ticketStore` (JS `TicketStoreHost`) hydrates opaque client
+  limits, idle timeout and congestion control). `shareProcess0RttTicketStore:
+  true` without `enable0Rtt: true` is refused with `E_INVALID_ARGUMENT` (until
+  1.0.0 it was accepted and did nothing). Optional `ticketStore` (JS `TicketStoreHost`) hydrates opaque client
   tickets into the Rust store before connect. Manager `close()` auto-dumps when
   a store is configured; `dumpTicketsToHost(authority)` remains available for
   explicit dump after NST. Hosts: `MemoryTicketStoreHost`, `FileTicketStoreHost`

@@ -161,11 +161,11 @@ describe("wasm booleans", () => {
 
 	test("normalizeWasmEndpointOptions keeps a boolean as given", () => {
 		const n = normalizeWasmEndpointOptions({
-			enable0Rtt: false,
+			enable0Rtt: true,
 			shareProcess0RttTicketStore: true,
 			enableDynamicQpack: false,
 		});
-		expect(n.enable0Rtt).toBe(false);
+		expect(n.enable0Rtt).toBe(true);
 		expect(n.shareProcess0RttTicketStore).toBe(true);
 		expect(n.enableDynamicQpack).toBe(false);
 	});

@@ -10,9 +10,13 @@ import { describe, expect, test } from "bun:test";
 import {
 	connectWasm,
 	createUnifiedClient,
+	createWasmServer,
 	MemoryTicketStoreHost,
+	normalizeWasmEndpointOptions,
+	serveOverUdp,
 	validateWasmConnectOptions,
 } from "../../../src/wasm/api.js";
+import { createServer as createWasmRootServer } from "../../../src/wasm/server/wasm-create-server.js";
 import type { WasmModule } from "../../../src/wasm/endpoint/endpoint.js";
 import {
 	E_INVALID_ARGUMENT,
@@ -108,4 +112,81 @@ test("a store with take() and put() and enable0Rtt is accepted", () => {
 			ticketStore: new MemoryTicketStoreHost(),
 		}),
 	).not.toThrow();
+});
+
+/**
+ * `shareProcess0RttTicketStore: true` only chooses where the 0-RTT tickets
+ * live, so without `enable0Rtt: true` it is refused like a `ticketStore`, on
+ * every wasm entry point that takes the endpoint options, client and server
+ * (native has no such option and refuses it as an unknown key). Until 1.0.0
+ * it was accepted and did nothing.
+ */
+describe("shareProcess0RttTicketStore", () => {
+	const SHARE_NEEDS_0RTT =
+		"shareProcess0RttTicketStore requires enable0Rtt: true";
+	const bind = async () => relay.endpoint({ address: "127.0.0.1", port: 9 });
+	const shareEntryPoints: [
+		string,
+		(opts: Record<string, unknown>) => unknown,
+	][] = [
+		...entryPoints,
+		[
+			"normalizeWasmEndpointOptions",
+			(opts) => normalizeWasmEndpointOptions(opts),
+		],
+		[
+			"createWasmServer",
+			(opts) =>
+				createWasmServer(
+					noWasm,
+					relay.a,
+					() => {},
+					"127.0.0.1:4433",
+					"127.0.0.1:0",
+					opts,
+				),
+		],
+		[
+			"serveOverUdp",
+			(opts) =>
+				serveOverUdp(noWasm, bind, {
+					localPort: 0,
+					onSession: () => {},
+					...opts,
+				}),
+		],
+		[
+			"createServer",
+			(opts) =>
+				createWasmRootServer({
+					port: 0,
+					tls: { allowSelfSigned: true },
+					wasm: noWasm,
+					bind,
+					onSession: () => {},
+					...opts,
+				}),
+		],
+	];
+	for (const [name, call] of shareEntryPoints) {
+		test(`${name} refuses it without enable0Rtt`, async () => {
+			for (const enable0Rtt of [undefined, false]) {
+				expect(
+					await refusal(() =>
+						call({ enable0Rtt, shareProcess0RttTicketStore: true }),
+					),
+				).toEqual(invalid(SHARE_NEEDS_0RTT));
+			}
+		});
+	}
+
+	test("false, or true with enable0Rtt, passes the check", () => {
+		for (const opts of [
+			{ shareProcess0RttTicketStore: false },
+			{ enable0Rtt: true, shareProcess0RttTicketStore: true },
+		]) {
+			expect(() => normalizeWasmEndpointOptions(opts)).not.toThrow();
+			expect(() => validateWasmConnectOptions(opts)).not.toThrow();
+		}
+	});
 });

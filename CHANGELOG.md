@@ -1407,6 +1407,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   endpoint options (`limits`, `congestionControl`, unknown keys) included;
   those were named `WebTransportError`.
 
+- Every `/wasm` entry point that takes the endpoint options (`connectWasm`,
+  `connectWasmUnified`, `createUnifiedClient`, `createServer`,
+  `createWasmServer`, `serveOverUdp`, `normalizeWasmEndpointOptions`) refuses
+  `shareProcess0RttTicketStore: true` without `enable0Rtt: true` with
+  `E_INVALID_ARGUMENT`, as it refuses a `ticketStore` without it; it was
+  accepted and did nothing. Native has no such option and refuses it as an
+  unknown key.
+
 - `connectWasm`, `connectWasmUnified` and `createUnifiedClient` check
   `ticketStore` before dialing: it must have `take()` and `put()`, and it
   needs `enable0Rtt: true`, the only mode that calls it. Any value was

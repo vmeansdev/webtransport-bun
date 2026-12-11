@@ -240,6 +240,16 @@ export function normalizeEndpointOptions(
 		options.shareProcess0RttTicketStore,
 		"shareProcess0RttTicketStore",
 	);
+	// It only chooses where 0-RTT tickets live, so without 0-RTT it does nothing.
+	if (
+		options.shareProcess0RttTicketStore === true &&
+		options.enable0Rtt !== true
+	) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT,
+			"E_INVALID_ARGUMENT: shareProcess0RttTicketStore requires enable0Rtt: true",
+		);
+	}
 	assertBooleanOption(options.enableDynamicQpack, "enableDynamicQpack");
 	assertBooleanOption(options.debug, "debug");
 	const congestion = congestionControlError(options.congestionControl);

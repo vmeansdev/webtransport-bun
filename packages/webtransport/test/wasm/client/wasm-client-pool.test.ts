@@ -195,7 +195,6 @@ describe("wasm client pool key", () => {
 				{},
 				{ wtMaxSessions: 8 },
 				{ qpackMaxTableCapacity: 2048 },
-				{ shareProcess0RttTicketStore: true },
 			];
 			const managers = new Set<WasmTransportManager>();
 			let port = 7120;
