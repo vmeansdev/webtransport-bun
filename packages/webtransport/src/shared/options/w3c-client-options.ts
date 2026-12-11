@@ -22,7 +22,7 @@ import {
 } from "../errors.js";
 import type { ErrorCode, WebTransportCongestionControl } from "../types.js";
 import { congestionControlError } from "./congestion-control.js";
-import { isPlainOptionsObject } from "./options.js";
+import { isPlainOptionsObject } from "./plain-object.js";
 
 /** The `/wasm` name of {@link WebTransportCongestionControl}. */
 export type W3CCongestionControl = WebTransportCongestionControl;
