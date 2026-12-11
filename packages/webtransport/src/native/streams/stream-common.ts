@@ -58,8 +58,19 @@ export const WT_ABORT_SEND: unique symbol = Symbol("WT_ABORT_SEND");
  */
 export const WT_SESSION_END: unique symbol = Symbol("WT_SESSION_END");
 
+/**
+ * Internal: whether the stream ended with its session, so it left its native
+ * handle for the session's end to dispose once the connection closed.
+ */
+export const WT_ENDED_WITH_SESSION: unique symbol = Symbol(
+	"WT_ENDED_WITH_SESSION",
+);
+
 /** A stream its session ends explicitly; see {@link WT_SESSION_END}. */
-export type SessionEndable = { [WT_SESSION_END](): void };
+export type SessionEndable = {
+	[WT_SESSION_END](): void;
+	[WT_ENDED_WITH_SESSION](): boolean;
+};
 
 export function sessionClosedError(): WebTransportError {
 	return new WebTransportError(E_SESSION_CLOSED as ErrorCode);

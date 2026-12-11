@@ -272,7 +272,7 @@ export type NativeDisposable = {
 import { Duplex, type DuplexOptions } from "node:stream";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
-import { type DirectReadMapping, type Resettable, type SendAbortable, type SessionEndable, type StopSendable, type StreamHandleId, type WriteErrorSource, WT_ABORT_SEND, WT_DIRECT_READ_OWNER, WT_RESET, WT_SESSION_END, WT_STOP_SENDING, WT_WRITE_ERROR } from "./stream-common.js";
+import { type DirectReadMapping, type Resettable, type SendAbortable, type SessionEndable, type StopSendable, type StreamHandleId, type WriteErrorSource, WT_ABORT_SEND, WT_DIRECT_READ_OWNER, WT_ENDED_WITH_SESSION, WT_RESET, WT_SESSION_END, WT_STOP_SENDING, WT_WRITE_ERROR } from "./stream-common.js";
 export interface BidiStreamOptions extends DuplexOptions {
     handleId: StreamHandleId;
     nativeHandle?: unknown;
@@ -288,6 +288,7 @@ export declare class BidiStream extends Duplex implements Resettable, StopSendab
     _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
     [WT_WRITE_ERROR](): Error | null;
     [WT_SESSION_END](): void;
+    [WT_ENDED_WITH_SESSION](): boolean;
     [WT_RESET](code?: number): void;
     [WT_ABORT_SEND](code: number): void;
     [WT_STOP_SENDING](code?: number): void;
@@ -304,8 +305,10 @@ export declare const WT_DIRECT_READ_OWNER: unique symbol;
 export declare const WT_WRITE_ERROR: unique symbol;
 export declare const WT_ABORT_SEND: unique symbol;
 export declare const WT_SESSION_END: unique symbol;
+export declare const WT_ENDED_WITH_SESSION: unique symbol;
 export type SessionEndable = {
     [WT_SESSION_END](): void;
+    [WT_ENDED_WITH_SESSION](): boolean;
 };
 export declare function sessionClosedError(): WebTransportError;
 export type { NativeDisposable, StreamRegistry } from "./session-streams.js";
@@ -340,7 +343,7 @@ export declare function teardownNativeBidiHandle(nativeHandle: any, shouldAbort:
 import { Readable, type ReadableOptions } from "node:stream";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
-import { type DirectReadMapping, type SessionEndable, type StopSendable, type StreamHandleId, WT_DIRECT_READ_OWNER, WT_SESSION_END, WT_STOP_SENDING } from "./stream-common.js";
+import { type DirectReadMapping, type SessionEndable, type StopSendable, type StreamHandleId, WT_DIRECT_READ_OWNER, WT_ENDED_WITH_SESSION, WT_SESSION_END, WT_STOP_SENDING } from "./stream-common.js";
 export interface RecvStreamOptions extends ReadableOptions {
     handleId: StreamHandleId;
     nativeHandle?: unknown;
@@ -353,6 +356,7 @@ export declare class RecvStream extends Readable implements StopSendable, Sessio
     _read(_size: number): void;
     [WT_SESSION_END](): void;
     _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
+    [WT_ENDED_WITH_SESSION](): boolean;
     [WT_STOP_SENDING](code?: number): void;
     /** @experimental */
     openReadSink(opts?: StreamSinkOptions): StreamSinkHandle;
@@ -360,7 +364,7 @@ export declare class RecvStream extends Readable implements StopSendable, Sessio
 
 // native/streams/stream-send.d.ts
 import { Writable, type WritableOptions } from "node:stream";
-import { type Resettable, type SessionEndable, type StreamHandleId, type WriteErrorSource, WT_RESET, WT_SESSION_END, WT_WRITE_ERROR } from "./stream-common.js";
+import { type Resettable, type SessionEndable, type StreamHandleId, type WriteErrorSource, WT_RESET, WT_ENDED_WITH_SESSION, WT_SESSION_END, WT_WRITE_ERROR } from "./stream-common.js";
 export interface SendStreamOptions extends WritableOptions {
     handleId: StreamHandleId;
     nativeHandle?: unknown;
@@ -374,6 +378,7 @@ export declare class SendStream extends Writable implements Resettable, WriteErr
     _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
     [WT_WRITE_ERROR](): Error | null;
     [WT_SESSION_END](): void;
+    [WT_ENDED_WITH_SESSION](): boolean;
     [WT_RESET](code?: number): void;
 }
 

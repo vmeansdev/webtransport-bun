@@ -15,6 +15,7 @@ import {
 	type StreamHandleId,
 	sessionClosedError,
 	WT_DIRECT_READ_OWNER,
+	WT_ENDED_WITH_SESSION,
 	WT_SESSION_END,
 	WT_STOP_SENDING,
 } from "./stream-common.js";
@@ -161,6 +162,10 @@ export class RecvStream
 			this.#nativeHandle = null;
 		}
 		callback(error);
+	}
+
+	[WT_ENDED_WITH_SESSION](): boolean {
+		return this.#sessionEnded;
 	}
 
 	[WT_STOP_SENDING](code?: number): void {

@@ -1,6 +1,10 @@
 import type { Duplex, Readable, Writable } from "node:stream";
 import { activityOf, type StreamActivity } from "../../shared/stream-idle.js";
-import { type SessionEndable, WT_SESSION_END } from "./stream-common.js";
+import {
+	type SessionEndable,
+	WT_ENDED_WITH_SESSION,
+	WT_SESSION_END,
+} from "./stream-common.js";
 
 /**
  * The Node streams a session handed out and that are still live, so the
@@ -33,14 +37,23 @@ export class SessionStreams {
 		}
 		const ref = new WeakRef<SessionEndable>(stream);
 		this.#live.add(ref);
-		if (nativeHandle) this.#handles.add(new WeakRef(nativeHandle));
+		const handleRef = nativeHandle && new WeakRef(nativeHandle);
+		if (handleRef) this.#handles.add(handleRef);
 		const activity = activityOf(stream);
 		stream.once("close", () => {
 			this.#live.delete(ref);
+			// A stream that closed on its own released its handle in _destroy.
+			if (handleRef && !stream[WT_ENDED_WITH_SESSION]())
+				this.#handles.delete(handleRef);
 			if (activity) this.idle?.delete(activity);
 		});
 		if (activity) this.idle?.add(activity, stream);
 		return stream;
+	}
+
+	/** @internal Native handles held for the session's end to dispose. */
+	get trackedHandleCount(): number {
+		return this.#handles.size;
 	}
 
 	/**

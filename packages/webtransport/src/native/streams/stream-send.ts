@@ -10,6 +10,7 @@ import {
 	sessionClosedError,
 	type WriteErrorSource,
 	WT_RESET,
+	WT_ENDED_WITH_SESSION,
 	WT_SESSION_END,
 	WT_WRITE_ERROR,
 } from "./stream-common.js";
@@ -129,6 +130,10 @@ export class SendStream
 	[WT_SESSION_END](): void {
 		if (this.#sessionEnded || this.writableFinished) return;
 		this.#sessionEnded = true;
+	}
+
+	[WT_ENDED_WITH_SESSION](): boolean {
+		return this.#sessionEnded;
 	}
 
 	[WT_RESET](code?: number): void {

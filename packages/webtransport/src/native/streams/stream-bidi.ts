@@ -19,6 +19,7 @@ import {
 	type WriteErrorSource,
 	WT_ABORT_SEND,
 	WT_DIRECT_READ_OWNER,
+	WT_ENDED_WITH_SESSION,
 	WT_RESET,
 	WT_SESSION_END,
 	WT_STOP_SENDING,
@@ -71,10 +72,7 @@ export class BidiStream
 			...opts,
 			allowHalfOpen: true,
 			// autoDestroy stays false: it interferes with the separately-exposed
-			// Web Readable/Writable lifecycle. Instead we free the native handle
-			// explicitly once BOTH halves complete (see the end/finish listeners
-			// below) — previously the handle was stranded until GC on a bidi
-			// stream that completed cleanly.
+			// Web Readable/Writable lifecycle (see the end/finish listeners).
 			autoDestroy: false,
 			readableHighWaterMark: opts.readableHighWaterMark ?? 256 * 1024,
 			writableHighWaterMark: opts.writableHighWaterMark ?? 256 * 1024,
@@ -82,13 +80,10 @@ export class BidiStream
 		this.#nativeHandle = opts.nativeHandle;
 		this.#strictStreamErrors =
 			opts.strictStreamErrors ?? DEFAULT_STRICT_STREAM_ERRORS;
-		// Free the native handle when the stream completes cleanly: with
-		// autoDestroy:false, a bidi stream whose readable reaches EOF and whose
-		// writable finishes never runs _destroy() on its own, stranding the
-		// native handle until GC. Destroy once BOTH halves are done (half-open
-		// lifetimes are preserved because we wait for both events). A direct
-		// web readable reports its EOF through the same path (see
-		// WT_DIRECT_READ_OWNER), since Node's "end" never fires for it.
+		// With autoDestroy off nothing runs _destroy() once both halves
+		// completed cleanly, so the handle would wait for GC: destroy once BOTH
+		// are done (half-open lifetimes are kept). A direct web readable
+		// reports its EOF here too (WT_DIRECT_READ_OWNER); "end" never fires.
 		this.once("end", () => this.#markReadableEnded());
 		this.once("finish", () => {
 			this.#writableFinished = true;
@@ -245,6 +240,10 @@ export class BidiStream
 		if (!this.#destroyed && !this.#direct && this.readableLength > 0) {
 			this.destroy(sessionClosedError());
 		}
+	}
+
+	[WT_ENDED_WITH_SESSION](): boolean {
+		return this.#sessionEnded;
 	}
 
 	/**
