@@ -81,7 +81,7 @@ export function validateUnknownSniPolicy(
 	}
 }
 
-function hasPemText(value: unknown): boolean {
+export function hasPemText(value: unknown): boolean {
 	if (typeof value === "string") return value.trim().length > 0;
 	return value instanceof Uint8Array && value.byteLength > 0;
 }
@@ -152,10 +152,13 @@ export function assertNoServerName(tls: unknown, path: string): void {
 
 /**
  * No server verifies client certificates yet. Native refuses a non-empty
- * `caPem` in the addon with this code; the wasm server refuses it here.
+ * `caPem` in the addon with this code; the wasm server refuses it here. A
+ * wrong-typed value is still a malformed option, not an empty one.
  */
 export function assertNoServerCaPem(tls: unknown, path: string): void {
-	if (isPlainOptionsObject(tls) && hasPemText(tls.caPem)) {
+	if (!isPlainOptionsObject(tls)) return;
+	assertPemArgument(tls.caPem, `${path}caPem`);
+	if (hasPemText(tls.caPem)) {
 		refuse(E_UNSUPPORTED_ARGUMENT, `server ${path}caPem is not supported yet`);
 	}
 }

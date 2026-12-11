@@ -1400,6 +1400,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   counters going backwards. `tlsSnapshot()` and `certHashBase64` after close
   report the last configuration instead of an empty one and an `E_TLS` throw.
 
+- A server `tls.certPem` or `tls.keyPem` that is not a string or
+  `Uint8Array` is `E_INVALID_ARGUMENT: tls.<key> must be a string or
+  Uint8Array` on `/portable` `createServer` too; on the native backend it was a
+  raw `TypeError` from the PEM decoder. A wrong-typed server `tls.caPem` (`5`,
+  `{}`, `[]`) gets the same refusal on the wasm `createServer`,
+  `createIwaServer` and `/portable` on both backends, which accepted it as an
+  empty CA; the root `createServer` and `updateTls()` already refused it.
+
 - A wasm `serveOverUdp` with `localPort: 0`, or `createServer` with `port:
   0`, whose `bind()` returns a transport that does not report the port it
   bound throws `E_INVALID_ARGUMENT` ("bind() requested ephemeral port 0 but
