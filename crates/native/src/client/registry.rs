@@ -162,6 +162,15 @@ pub(crate) fn map_connecting_error(
             "E_LIMIT_EXCEEDED: server refused the connection (admission limit; retry with backoff)",
         )
         .into(),
+        // A server closing the connection before the handshake completed (a
+        // native server shutting down does) sends its application close as a
+        // bare APPLICATION_ERROR: QUIC carries no code or reason that early.
+        wtransport::error::ConnectingError::ConnectionError(
+            wtransport::error::ConnectionError::ConnectionClosed(close),
+        ) if close.is_application_close_in_handshake() => std::io::Error::other(
+            "E_SESSION_CLOSED: the server closed the connection during the handshake",
+        )
+        .into(),
         other => other.into(),
     }
 }

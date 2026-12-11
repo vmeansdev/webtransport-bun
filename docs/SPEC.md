@@ -1073,6 +1073,19 @@ The CONNECTION_CLOSE is never held back by congestion control or pacing (RFC
 window full and stream data queued sent no close at all, about once in a
 hundred runs with unfinished streams.
 
+**A connect racing `server.close()`** on a native server completes or fails
+promptly, on both client engines: `E_LIMIT_EXCEEDED` when the closing server
+refused it before taking it on (a QUIC `CONNECTION_REFUSED`, which the client
+cannot tell from an admission refusal), and `E_SESSION_CLOSED` when the server
+closed it during the connect: with `3993` / `E_SERVER_CLOSING` in its message
+after the QUIC handshake, or with no code before it, since QUIC carries none
+that early. Attempts that reached the server while its shutdown waited are
+refused rather than dropped. Until 1.0.0 a native client reported the second
+kind as `E_INTERNAL`, and an attempt that arrived during that wait was dropped
+unanswered and waited for its handshake timeout. A connect whose first packet
+reaches the server only after its socket closed still waits for its handshake
+timeout: nothing is left to answer it.
+
 **Why it is distinct.** `3993` sits with the other well-known server-originated
 close codes (`3990` idle timeout, `3992` limit exceeded) and answers a question
 the application close code `0` could not: *this session was taken down

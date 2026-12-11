@@ -62,6 +62,9 @@ pub(super) fn spawn_accept_loop(
                             VarInt::from_u32(SERVER_CLOSING_CLOSE_CODE),
                             SERVER_CLOSING_CLOSE_REASON.as_bytes(),
                         );
+                        // Attempts that arrived after the loop stopped accepting
+                        // would otherwise be dropped unanswered.
+                        server_ep.refuse_queued().await;
                         break;
                     }
                     incoming_session = incoming => {

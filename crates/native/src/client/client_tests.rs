@@ -88,6 +88,13 @@ fn non_tls_connect_failures_keep_their_codes() {
         quinn_proto::TransportErrorCode::CONNECTION_REFUSED,
     ));
     assert!(refused.starts_with("E_LIMIT_EXCEEDED: "), "{refused}");
+    let closed_early = connecting_error_message(peer_close(
+        quinn_proto::TransportErrorCode::APPLICATION_ERROR,
+    ));
+    assert!(
+        closed_early.starts_with("E_SESSION_CLOSED: "),
+        "{closed_early}"
+    );
     let rejected = connecting_error_message(wtransport::error::ConnectingError::SessionRejected);
     assert!(rejected.starts_with("E_RATE_LIMITED: "), "{rejected}");
     // A protocol violation is not a TLS failure and stays codeless (the

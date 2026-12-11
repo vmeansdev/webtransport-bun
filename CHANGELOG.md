@@ -1197,6 +1197,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A connect racing a native `server.close()` fails promptly with a stable
+  code. A native client reported a connection the server closed during the
+  QUIC handshake as `E_INTERNAL`; it is `E_SESSION_CLOSED`, as on wasm. A
+  connect that reached the server while its shutdown waited for an
+  application's close to go out was left queued and dropped unanswered, and
+  its client waited for the handshake timeout; the server now refuses it
+  (`E_LIMIT_EXCEEDED`, as any refused connect).
+
 - A native client with `enable0Rtt` resumes on its second connect to a
   restarted or replaced server. It took its stored tickets oldest first, so
   after a restart it spent every stale ticket (up to four) on a full
