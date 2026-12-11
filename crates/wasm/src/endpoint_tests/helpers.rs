@@ -303,3 +303,12 @@ pub(super) fn establish_pair_with_limits(
     assert!(established, "session must establish");
     (server, client, cid)
 }
+
+/// Do what the host does when the application takes its peer streams: resume
+/// every stream the endpoint opened paused, so their bytes flow.
+pub(super) fn accept_peer_streams(ep: &mut WtEndpoint) {
+    let paused: Vec<u32> = ep.paused.iter().copied().collect();
+    for handle in paused {
+        ep.stream_resume(handle);
+    }
+}

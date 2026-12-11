@@ -123,7 +123,15 @@ export class SessionInboundQueues {
 	}
 
 	private deliverIncoming(stream: WasmStream): void {
-		if (!this.incomingWrapped) this.session._idle.handOut(stream);
+		if (this.incomingWrapped) {
+			this.incomingCb?.(stream);
+			return;
+		}
+		this.session._idle.handOut(stream);
+		// A peer stream opens paused, its bytes held in the transport and
+		// charged to no budget, until the application takes it. Resumed
+		// first, so a callback that pauses it keeps it paused.
+		stream.resume();
 		this.incomingCb?.(stream);
 	}
 

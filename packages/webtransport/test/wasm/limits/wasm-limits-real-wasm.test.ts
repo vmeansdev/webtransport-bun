@@ -258,11 +258,23 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				maxQueuedBytesPerSession: 8,
 				maxQueuedBytesPerStream: 4,
 			});
-			new WasmWebTransport(pair.clientSession);
+			const facade = new WasmWebTransport(pair.clientSession);
+			// Taken but never read: a peer stream flows only once taken.
+			const takeBidi = readWithTimeout(
+				facade.incomingBidirectionalStreams.getReader(),
+				3_000,
+				"take bidi",
+			);
+			const takeUni = readWithTimeout(
+				facade.incomingUnidirectionalStreams.getReader(),
+				3_000,
+				"take uni",
+			);
 			const bidi = pair.serverSession.createBidirectionalStream();
 			const uni = pair.serverSession.createUnidirectionalStream();
 			await bidi.writeAll(new Uint8Array([1, 2, 3, 4]));
 			await uni.writeAll(new Uint8Array([5, 6, 7, 8]));
+			const taken = [await takeBidi, await takeUni];
 
 			const held = await waitForSnapshot(
 				pair.clientManager,
@@ -288,6 +300,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				rustQueuedBytesGlobal: 0,
 				rustHostTokensActive: 0,
 			});
+			expect(taken.every((t) => !t.done)).toBe(true);
 			pair.serverManager.close();
 		},
 		10_000,

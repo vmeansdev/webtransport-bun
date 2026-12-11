@@ -259,9 +259,10 @@ describe("wasm facade incoming streams", () => {
 
 		const payload = reservation(3);
 		incoming.pushData(new Uint8Array([1, 2, 3]), false, payload);
-		// Inbound data parks until a consumer pulls, and pauses the wasm stream
-		// so QUIC flow control throttles the peer.
-		expect(incoming.calls).toEqual(["pause"]);
+		// Taking the stream resumes it (it opened paused); inbound data then
+		// parks until a consumer pulls, and pauses the wasm stream so QUIC flow
+		// control throttles the peer.
+		expect(incoming.calls).toEqual(["resume", "pause"]);
 		expect(payload.released).toBe(false);
 
 		const inner = value.readable.getReader();
@@ -272,7 +273,7 @@ describe("wasm facade incoming streams", () => {
 		);
 		expect(chunk.value).toEqual(new Uint8Array([1, 2, 3]));
 		expect(payload.released).toBe(true);
-		expect(incoming.calls).toEqual(["pause", "resume"]);
+		expect(incoming.calls).toEqual(["resume", "pause", "resume"]);
 		inner.releaseLock();
 
 		const writer = value.writable.getWriter();
@@ -306,8 +307,9 @@ describe("wasm facade incoming streams", () => {
 		await reader.cancel();
 		expect(queuedA.calls).toEqual(["stop:0", "reset:0"]);
 		expect(queuedB.calls).toEqual(["stop:0", "reset:0"]);
-		// The already-delivered stream is the consumer's to own.
-		expect(first.calls).toEqual([]);
+		// The already-delivered stream is the consumer's to own; taking it
+		// resumed it.
+		expect(first.calls).toEqual(["resume"]);
 	});
 
 	test("cancelling incomingUnidirectionalStreams stops queued streams without resetting them", async () => {
@@ -352,7 +354,7 @@ describe("wasm facade incoming streams", () => {
 		const retained = reservation(4);
 		incoming.pushData(new Uint8Array([1, 2, 3, 4]), false, retained);
 		await readable.cancel();
-		expect(incoming.calls).toEqual(["pause", "stop:0"]);
+		expect(incoming.calls).toEqual(["resume", "pause", "stop:0"]);
 		expect(retained.released).toBe(true);
 	});
 
@@ -385,7 +387,7 @@ describe("wasm facade incoming streams", () => {
 			if (!readable) throw new Error("incoming uni stream missing");
 
 			await readable.cancel(reason);
-			expect(incoming.calls).toEqual([expected]);
+			expect(incoming.calls).toEqual(["resume", expected]);
 		}
 	});
 });
@@ -493,7 +495,7 @@ describe("wasm facade writable lifecycle", () => {
 		await expect(
 			readable.cancel({ streamErrorCode: 2 ** 32 }),
 		).rejects.toMatchObject({ code: E_INVALID_ARGUMENT });
-		expect(incoming.calls).toEqual(["stop:0"]);
+		expect(incoming.calls).toEqual(["resume", "stop:0"]);
 	});
 
 	test("an incoming readable surfaces a peer reset with the peer's code", async () => {

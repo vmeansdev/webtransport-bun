@@ -172,6 +172,9 @@ impl WtEndpoint {
             .unwrap_or(false);
         let mut final_outcome = ReadOutcome::Open;
         for _ in 0..MAX_READ_BATCHES_PER_PUMP {
+            if self.in_stream_paused(h, id) {
+                break;
+            }
             if should_wait_for_event_slots(
                 required_slots,
                 self.has_event_slot_capacity(required_slots),

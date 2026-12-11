@@ -235,21 +235,28 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 		const chain = generatedChain("localhost");
 		let echo: Uint8Array | null = null;
 		let serverRef: WasmEndpoint | null = null;
+		let clientRef: WasmEndpoint | null = null;
 		const pair = caTrustedPair(
 			chain,
 			chain.caPem,
 			{
+				// A peer stream opens paused until the host takes it.
+				onStreamOpened: (_conn, _session, stream) =>
+					serverRef?.streamResume(stream),
 				onStreamData: (_conn, stream, data) => {
 					if (data.length > 0) serverRef?.streamWrite(stream, data);
 				},
 			},
 			{
+				onStreamOpened: (_conn, _session, stream) =>
+					clientRef?.streamResume(stream),
 				onStreamData: (_conn, _stream, data) => {
 					if (data.length > 0) echo = data.slice();
 				},
 			},
 		);
 		serverRef = pair.server;
+		clientRef = pair.client;
 
 		expect(await until(pair.established)).toBe(true);
 

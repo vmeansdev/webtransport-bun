@@ -2640,6 +2640,8 @@ type BudgetRig = {
 	drops(): { dropped: number; tooLarge: number | undefined };
 	/** The server's `limitExceededCount`. */
 	limitExceeded(): number;
+	/** The server's `queuedBytesGlobal`. */
+	queuedBytesGlobal(): number;
 	close(): Promise<void>;
 };
 
@@ -2699,6 +2701,7 @@ async function startBudgetRig(
 					};
 				},
 				limitExceeded: () => server.metricsSnapshot().limitExceededCount,
+				queuedBytesGlobal: () => server.metricsSnapshot().queuedBytesGlobal,
 				close,
 			};
 		} catch (error) {
@@ -2760,6 +2763,7 @@ async function startBudgetRig(
 				};
 			},
 			limitExceeded: () => server.metricsSnapshot().limitExceededCount,
+			queuedBytesGlobal: () => server.metricsSnapshot().queuedBytesGlobal,
 			close,
 		};
 	} catch (error) {
@@ -2780,6 +2784,44 @@ async function withBudgetRig<T>(
 	} finally {
 		await rig.close();
 	}
+}
+
+/**
+ * The client opens a uni stream and a bidi stream and writes 700 and 300
+ * bytes; the server application has not taken either. What the server's
+ * session and global queues charge for them, then what the server reads once
+ * it takes the uni stream.
+ */
+async function unacceptedPeerStreams(engine: Engine) {
+	return withBudgetRig(engine, {}, async (rig) => {
+		const uni = await rig.client.createUnidirectionalStream();
+		const uniWriter = uni.getWriter();
+		const bidi = await rig.client.createBidirectionalStream();
+		const bidiWriter = bidi.writable.getWriter();
+		await withTimeout(uniWriter.write(new Uint8Array(700)), WAIT_MS, "uni");
+		await withTimeout(bidiWriter.write(new Uint8Array(300)), WAIT_MS, "bidi");
+		await sleep(400);
+		const charged = {
+			session: rig.session.metricsSnapshot().queuedBytes,
+			global: rig.queuedBytesGlobal(),
+		};
+		const incoming = (
+			rig.session as unknown as {
+				incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
+			}
+		).incomingUnidirectionalStreams.getReader();
+		const taken = await readWithTimeout(incoming, WAIT_MS, "take uni");
+		const reader = (taken.value as ReadableStream<Uint8Array>).getReader();
+		let read = 0;
+		while (read < 700) {
+			const chunk = await readWithTimeout(reader, WAIT_MS, "read uni");
+			if (chunk.done) break;
+			read += chunk.value.byteLength;
+		}
+		reader.releaseLock();
+		incoming.releaseLock();
+		return { charged, read, held: [uniWriter, bidiWriter].length };
+	});
 }
 
 /** A budget no datagram of `NEVER_FITS` bytes can ever fit. */
@@ -4986,6 +5028,11 @@ const cases: ParityCase[] = [
 			overSessionCap(engine, {
 				rateLimits: { handshakesPerSec: 1, handshakesBurst: 1 },
 			}),
+	},
+	{
+		name: "peer streams the server application has not taken are charged to no queue",
+		expected: { charged: { session: 0, global: 0 }, read: 700, held: 2 },
+		run: unacceptedPeerStreams,
 	},
 	{
 		name: "a server handshake that runs out of handshakeTimeoutMs counts in limitExceededCount",

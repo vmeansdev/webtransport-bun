@@ -285,6 +285,7 @@ fn a_grant_waits_for_a_backlogged_connect_stream_and_carries_the_newest_value() 
     for _ in 0..1000 {
         let a = relay_client_to_server(&mut client, &mut server);
         let b = relay_server_to_client(&mut server, &mut client);
+        accept_peer_streams(&mut client);
         drain(&mut client);
         drain(&mut server);
         let limit = stream_limits(&client, sid).0.unwrap();

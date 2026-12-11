@@ -57,6 +57,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				_activity: new StreamActivity(),
 				stop: () => calls.push(`stop:${id}`),
 				reset: () => calls.push(`reset:${id}`),
+				resume: () => calls.push(`resume:${id}`),
 			}) as unknown as WasmStream;
 
 		session._pushIncomingStream(stream(true, 1));
@@ -68,6 +69,8 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		const accepted: number[] = [];
 		session.onIncomingStream((value) => accepted.push(value.handle));
 		expect(accepted).toEqual([1, 2]);
+		// Handing a stream out resumes it: it opened paused.
+		expect(calls.slice(3)).toEqual(["resume:1", "resume:2"]);
 	});
 
 	test("per-stream buffered bytes keep reservations and reject limit+1", () => {

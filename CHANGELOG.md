@@ -1197,6 +1197,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- The wasm engine opens a peer stream paused: its bytes stay in the QUIC
+  receive window, charged to no budget, until the application takes the
+  stream (from `incomingBidirectionalStreams` /
+  `incomingUnidirectionalStreams` or an `onIncomingStream` callback), as on
+  native. A wasm server read them at once and counted them in `queuedBytes`
+  and `queuedBytesGlobal`, where native read 0. **Experimental** raw-ABI
+  hosts (`WasmEndpoint` with their own `onStreamOpened`) must call
+  `streamResume(stream)` to receive a peer stream's data.
+
 - A wasm server counts a handshake that runs out of `handshakeTimeoutMs`
   before its CONNECT is answered in `limitExceededCount`, as native does and
   docs/METRICS.md says; it released the slot and counted nothing.

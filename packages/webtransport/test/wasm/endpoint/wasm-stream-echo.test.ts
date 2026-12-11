@@ -52,19 +52,26 @@ describe("wasm WebTransport streams (P2)", () => {
 	test.skipIf(!wasmAvailable)("bidi stream echo", async () => {
 		let echo: Uint8Array | null = null;
 		let serverRef: WasmEndpoint | null = null;
+		let clientRef: WasmEndpoint | null = null;
 		const { server, client, conn } = await pair(
 			{
+				// A peer stream opens paused until the host takes it.
+				onStreamOpened: (_conn, _session, stream) =>
+					serverRef?.streamResume(stream),
 				onStreamData: (_conn, stream, data) => {
 					if (data.length > 0) serverRef?.streamWrite(stream, data);
 				},
 			},
 			{
+				onStreamOpened: (_conn, _session, stream) =>
+					clientRef?.streamResume(stream),
 				onStreamData: (_conn, _stream, data) => {
 					if (data.length > 0) echo = data.slice();
 				},
 			},
 		);
 		serverRef = server;
+		clientRef = client;
 
 		const stream = client.openStream(conn, 0n, true);
 		expect(stream).toBeGreaterThanOrEqual(0);
@@ -83,8 +90,11 @@ describe("wasm WebTransport streams (P2)", () => {
 	test.skipIf(!wasmAvailable)("uni stream one-way with FIN", async () => {
 		const chunks: Uint8Array[] = [];
 		let fin = false;
+		let serverRef: WasmEndpoint | null = null;
 		const { server, client, conn } = await pair(
 			{
+				onStreamOpened: (_conn, _session, stream) =>
+					serverRef?.streamResume(stream),
 				onStreamData: (_conn, _stream, data, isFin) => {
 					if (data.length > 0) chunks.push(data.slice());
 					if (isFin) fin = true;
@@ -92,6 +102,7 @@ describe("wasm WebTransport streams (P2)", () => {
 			},
 			{},
 		);
+		serverRef = server;
 
 		const stream = client.openStream(conn, 0n, false);
 		expect(stream).toBeGreaterThanOrEqual(0);
