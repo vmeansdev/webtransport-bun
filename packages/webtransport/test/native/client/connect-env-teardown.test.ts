@@ -47,7 +47,9 @@ async function withBlockedConnectWorker(
 				8000,
 				"server session",
 			);
-			return sessions[0]!;
+			const [session] = sessions;
+			if (!session) throw new Error("no server session");
+			return session;
 		});
 	} finally {
 		worker.terminate();
@@ -70,7 +72,7 @@ describe("a native session whose worker is torn down", () => {
 				"the untaken session closes",
 			);
 			expect(info.code).toBe(0);
-			expect(["", UNDELIVERED_REASON]).toContain(info.reason);
+			expect(["", UNDELIVERED_REASON]).toContain(info.reason ?? "(none)");
 		});
 	}, 20_000);
 
