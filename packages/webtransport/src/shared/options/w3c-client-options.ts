@@ -21,6 +21,7 @@ import {
 	WebTransportError,
 } from "../errors.js";
 import type { ErrorCode, WebTransportCongestionControl } from "../types.js";
+import { congestionControlError } from "./congestion-control.js";
 
 /** The `/wasm` name of {@link WebTransportCongestionControl}. */
 export type W3CCongestionControl = WebTransportCongestionControl;
@@ -38,33 +39,6 @@ export type W3CClientOptionSurface = {
 	}>;
 };
 
-/**
- * The `congestionControl` values both engines take, on every entry point.
- * @internal
- */
-export const CONGESTION_CONTROL_VALUES: ReadonlySet<unknown> =
-	new Set<WebTransportCongestionControl>([
-		"default",
-		"throughput",
-		"low-latency",
-	]);
-
-/**
- * Throw `E_INVALID_ARGUMENT` unless `value` is omitted or one of
- * {@link CONGESTION_CONTROL_VALUES}.
- * @internal
- */
-export function assertCongestionControl(
-	value: unknown,
-	strictW3CErrors?: boolean,
-): void {
-	if (value === undefined || CONGESTION_CONTROL_VALUES.has(value)) return;
-	throw createW3CMappedError(
-		E_INVALID_ARGUMENT,
-		`E_INVALID_ARGUMENT: congestionControl must be "default", "throughput", or "low-latency", got "${String(value)}"`,
-		strictW3CErrors,
-	);
-}
 const VALID_DATAGRAMS_READABLE_TYPE = new Set<string>(["bytes", "default"]);
 
 /**
@@ -215,7 +189,10 @@ export function validateW3CClientOptions(
 			strict,
 		);
 	}
-	assertCongestionControl(opts.congestionControl, strict);
+	const congestion = congestionControlError(opts.congestionControl);
+	if (congestion !== null) {
+		throw createW3CMappedError(E_INVALID_ARGUMENT, congestion, strict);
+	}
 	if (
 		opts.datagramsReadableType !== undefined &&
 		!VALID_DATAGRAMS_READABLE_TYPE.has(opts.datagramsReadableType)

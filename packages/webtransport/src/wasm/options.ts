@@ -1,5 +1,6 @@
 import { limitRangeError } from "../shared/options/limit-ranges.js";
-import { assertCongestionControl } from "../shared/options/w3c-client-options.js";
+import { E_INVALID_ARGUMENT, WebTransportError } from "../shared/errors.js";
+import { congestionControlError } from "../shared/options/congestion-control.js";
 import {
 	assertBooleanOption,
 	assertFunctionOption,
@@ -241,7 +242,10 @@ export function normalizeEndpointOptions(
 	);
 	assertBooleanOption(options.enableDynamicQpack, "enableDynamicQpack");
 	assertBooleanOption(options.debug, "debug");
-	assertCongestionControl(options.congestionControl);
+	const congestion = congestionControlError(options.congestionControl);
+	if (congestion !== null) {
+		throw new WebTransportError(E_INVALID_ARGUMENT, congestion);
+	}
 	const { enable0Rtt, shareProcess0RttTicketStore, enableDynamicQpack } =
 		options;
 	const { qpackMaxTableCapacity, qpackBlockedStreams } =

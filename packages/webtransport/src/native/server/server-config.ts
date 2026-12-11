@@ -16,10 +16,8 @@ import {
 	validateUnknownSniPolicy,
 } from "../../shared/options/server-tls-args.js";
 import type { ErrorCode } from "../../shared/types.js";
-import {
-	assertCongestionControl,
-	createW3CMappedError as createMappedError,
-} from "../../shared/options/w3c-client-options.js";
+import { congestionControlError } from "../../shared/options/congestion-control.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import {
 	assertServerBooleanOptions,
 	assertServerOptionKeys,
@@ -190,7 +188,10 @@ export function buildServerConfig(opts: ServerOptions): BuiltServerConfig {
 		);
 	}
 	validateServerTlsOptions(opts);
-	assertCongestionControl(opts.congestionControl);
+	const congestion = congestionControlError(opts.congestionControl);
+	if (congestion !== null) {
+		throw createMappedError(E_INVALID_ARGUMENT as ErrorCode, congestion);
+	}
 	validateQpackOptions(opts);
 	const bindHost = normalizeBindHost(opts.host ?? "0.0.0.0");
 	if ("error" in bindHost) {
