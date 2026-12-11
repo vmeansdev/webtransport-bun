@@ -44,6 +44,8 @@ specific setups.
 - [ ] **Match error codes, not messages, and update the ones that moved.**
   Stream errors are now `WebTransportError`s with `.code`. Codes that changed:
   admission refusals on `connect()` (`E_LIMIT_EXCEEDED`, was `E_INTERNAL`),
+  a `connect()` the server closes during the handshake (`E_SESSION_CLOSED`,
+  was `E_INTERNAL`),
   writes on a failed stream (`E_SESSION_CLOSED` / `E_STREAM_RESET`, was
   `E_INTERNAL`), idle timeout on facade incoming streams
   (`E_SESSION_IDLE_TIMEOUT`, was `E_INTERNAL`), and the TLS refusals listed in
@@ -89,7 +91,10 @@ specific setups.
   ends, and the facade's bidirectional halves fail independently. A
   bidirectional Node stream destroyed before `end()` is reset with code 0
   (0.3.0 finished it), so the peer may lose bytes it had not read: call
-  `end()` first.
+  `end()` first. An outgoing unidirectional Node stream destroyed while
+  writes are still buffered or in flight is reset with code 0 too (0.3.0
+  finished it, and the peer usually read a clean end and none of the data):
+  wait for `end()`'s callback before `destroy()`.
 - [ ] **Create send groups with `createSendGroup()`.** `new
   WebTransportSendGroup()` throws `TypeError`.
 - [ ] **Facade `sendOrder`.** A higher `sendOrder` is now sent first.

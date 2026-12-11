@@ -182,6 +182,13 @@ changed, why, and how to migrate.
 - **Admission refusals reject `connect()` with `E_LIMIT_EXCEEDED`.** A dial
   refused at the server's `maxHandshakesInFlight` rejected with a codeless
   `E_INTERNAL` in 0.3.0. Treat `E_LIMIT_EXCEEDED` as retryable.
+- **A connect the server closes during the handshake rejects with
+  `E_SESSION_CLOSED`.** QUIC carries no close code or reason that early, so
+  0.3.0 passed the bare connection error through and `connect()` rejected
+  with a codeless `E_INTERNAL`; it is now `E_SESSION_CLOSED` ("the server
+  closed the connection during the handshake"), as on wasm. A native server
+  closes connections that way when `server.close()` races their handshake.
+  Treat it as a refused connect and retry elsewhere or later.
 - **Stream errors are `WebTransportError`s with a stable code.** Client and
   server Node streams failed with plain `Error`s whose message began with the
   code; they now carry `.code`. A write on a failed stream rejects with the
@@ -200,7 +207,14 @@ changed, why, and how to migrate.
   and server streams in W3C form the two halves of a bidirectional stream are
   independent: a peer reset fails only the readable, a peer stop-sending only
   the writable, and `abort()` sends RESET_STREAM alone. A Node `Duplex` still
-  ends both halves on `WT_RESET`. Check each half's own result.
+  ends both halves on `WT_RESET`. Check each half's own result. An outgoing
+  unidirectional Node stream destroyed without an error while writes are
+  still buffered or in flight (`end(data)` then `destroy()` at once) resets
+  its sending half with code 0, so its peer reads `E_STREAM_RESET`; 0.3.0
+  finished it, and the peer usually read none of the data and a clean end of
+  stream, indistinguishable from a complete empty one. A stream destroyed
+  after its writes went out is still finished. Wait for `end()`'s callback
+  (or `finish`) before destroying it.
 - **Idle timeout ends incoming-stream iteration with a code.** The Node
   `incomingBidirectionalStreams()` / `incomingUnidirectionalStreams()`
   iterators end cleanly on an idle timeout (0.3.0 threw a nested
@@ -1255,13 +1269,6 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   reads no longer keeps a read-group entry;
   `readGroupStateSnapshot().attached` still counts it while it lives.
 
-- A native outgoing unidirectional Node stream destroyed without an error
-  while writes are still buffered or in flight (`end(data)` then `destroy()`
-  at once) resets its sending half with code 0. It was finished, and the
-  peer usually read none of the data and a clean end of stream (16 of 20
-  runs), indistinguishable from a complete empty stream. A stream destroyed
-  after its writes went out is still finished, as the collector does.
-
 - A native send half that the peer stopped with `WT_SESSION_GONE` answers
   with RESET_STREAM carrying that bare QUIC code. It mapped the code into the
   WebTransport application range first, so the reset read as an application
@@ -1269,12 +1276,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   could see it; an application code still round-trips unchanged.
 
 - A connect racing a native `server.close()` fails promptly with a stable
-  code. A native client reported a connection the server closed during the
-  QUIC handshake as `E_INTERNAL`; it is `E_SESSION_CLOSED`, as on wasm. A
-  connect that reached the server while its shutdown waited for an
+  code. A connect that reached the server while its shutdown waited for an
   application's close to go out was left queued and dropped unanswered, and
   its client waited for the handshake timeout; the server now refuses it
-  (`E_LIMIT_EXCEEDED`, as any refused connect).
+  (`E_LIMIT_EXCEEDED`, as any refused connect). The client's code for a
+  close during the handshake changed too: see "A connect the server closes
+  during the handshake rejects with `E_SESSION_CLOSED`" under "Changed
+  (breaking from 0.3.0)".
 
 - A native client with `enable0Rtt` resumes on its second connect to a
   restarted or replaced server. It took its stored tickets oldest first, so
