@@ -225,6 +225,16 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 						"NotSupportedError",
 					],
 					[
+						{ allowPooling: true, certHashBase64: "AAAA" },
+						/^E_UNSUPPORTED_ARGUMENT: certHashBase64 cannot be used with allowPooling=true$/,
+						"NotSupportedError",
+					],
+					[
+						{ allowPooling: true, enable0Rtt: true },
+						/^E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true$/,
+						"NotSupportedError",
+					],
+					[
 						{ serverCertificateHashes: [] },
 						/must be a non-empty array/,
 						"TypeError",

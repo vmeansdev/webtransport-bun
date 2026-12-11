@@ -1197,6 +1197,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `connectWasm` with `allowPooling` and a `certHashBase64` pin names
+  `certHashBase64` in its `E_UNSUPPORTED_ARGUMENT` (it named
+  `serverCertificateHashes`, which the caller had not passed) and is named
+  `NotSupportedError` like the `serverCertificateHashes` refusal; `enable0Rtt`
+  with `allowPooling` is named as `strictW3CErrors` asks, as on native.
+
 - The W3C constructors (`new WebTransport(url)`, `new WebTransport(session)`,
   `new WasmWebTransport(session)`) refuse a non-boolean `strictW3CErrors` with
   `E_INVALID_ARGUMENT`, as they refuse their other booleans; `1` or `"yes"`

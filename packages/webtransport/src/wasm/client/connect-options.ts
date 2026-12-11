@@ -245,16 +245,19 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 			.join(",");
 	}
 	const allowPooling = opts.allowPooling === true;
-	if (allowPooling && certHashBase64 !== undefined) {
-		throw new WebTransportError(
+	// A `serverCertificateHashes` pin with pooling was refused above.
+	if (allowPooling && opts.certHashBase64 !== undefined) {
+		throw createW3CMappedError(
 			E_UNSUPPORTED_ARGUMENT as ErrorCode,
-			"E_UNSUPPORTED_ARGUMENT: serverCertificateHashes cannot be used with allowPooling=true",
+			"E_UNSUPPORTED_ARGUMENT: certHashBase64 cannot be used with allowPooling=true",
+			true,
 		);
 	}
 	if (allowPooling && normalized.enable0Rtt === true) {
-		throw new WebTransportError(
+		throw createW3CMappedError(
 			E_UNSUPPORTED_ARGUMENT as ErrorCode,
 			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
+			strict,
 		);
 	}
 	if (certHashBase64 !== undefined && opts.caPem !== undefined) {
