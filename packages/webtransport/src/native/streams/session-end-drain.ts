@@ -16,6 +16,29 @@ export class SessionEndDrain {
 		return this.#finish !== undefined;
 	}
 
+	/** Settles once the drain in progress has read to its end; undefined when none is. */
+	get pending(): Promise<void> | undefined {
+		return this.active ? this.#done : undefined;
+	}
+
+	/**
+	 * Run `fn` now, or once the drain in progress has read to its end. A
+	 * Node send-half failure errors the whole `Duplex`, its readable too, so
+	 * it waits until the reader has had every byte.
+	 */
+	whenDrained(fn: () => void): void {
+		const pending = this.pending;
+		if (pending) void pending.then(fn);
+		else fn();
+	}
+
+	/** `callback`, answered through {@link whenDrained}. */
+	after(
+		callback: (error?: Error | null) => void,
+	): (error?: Error | null) => void {
+		return (error) => this.whenDrained(() => callback(error));
+	}
+
 	start(): Promise<void> {
 		this.#done ??= new Promise<void>((resolve) => {
 			this.#finish = resolve;

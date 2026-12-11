@@ -1288,16 +1288,24 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   them; a root session reading 749 of 3000 datagrams showed the other 2251
   nowhere.
 
-- A native stream being read as its session ends now reaches its reader
-  whole when the peer finished it: a server that writes a reply, awaits
-  `close()` and closes the session at once no longer loses the reply to a
-  native client (more than half the runs at 100 KB, now and then for a small
-  reply, as in the rooms example's "refuses a session that never joins"). The
-  bytes still in the transport were discarded the moment the session ended;
-  a stream with a read waiting now reads on to the peer's FIN, or to
-  `E_SESSION_CLOSED` when the peer had not finished it, before its handle is
-  let go, as wasm already delivered them. A stream nobody was reading still
-  fails with `E_SESSION_CLOSED` (docs/SPEC.md, "Streams at session end").
+- A native stream with a read in flight as its session ends now reaches its
+  reader whole when the peer finished it: a server that writes a reply,
+  awaits `close()` and closes the session at once no longer loses the reply
+  to a native client reading it in a loop (more than half the runs at 100 KB,
+  now and then for a small reply, as in the rooms example's "refuses a
+  session that never joins"). The bytes still in the transport were
+  discarded the moment the session ended; a stream with a read waiting at
+  that moment now reads on to the end of what the transport received (the
+  peer's FIN, or `E_SESSION_CLOSED` when it had not finished), before its
+  handle is let go, as wasm already delivered them. A write in flight on the
+  same bidi stream fails with `E_SESSION_CLOSED` without cutting that read
+  short: the W3C reader gets the whole reply and a clean end (it could fail
+  with `E_STREAM_RESET` and a null code), a root Node `Duplex` every byte
+  and then `E_SESSION_CLOSED`. Not covered: a reader that awaits other work
+  between reads has no read waiting at that instant and still loses the rest
+  with `E_SESSION_CLOSED` (with a 3 ms pause per chunk, most runs at 100 KB),
+  a stream nobody was reading fails the same way, and an unfinished stream
+  delivers only what had arrived (docs/SPEC.md, "Streams at session end").
 
 - A native connect whose JavaScript environment (a worker, say) is torn down
   between the established connect and its callback no longer leaves its

@@ -118,7 +118,7 @@ export class BidiStream
 		this.#sendError = err;
 		const withSession = endsWithSession(err);
 		if (withSession) this[WT_SESSION_END]();
-		if (!this.#direct) this.destroy(err);
+		if (!this.#direct) this.#drain.whenDrained(() => this.destroy(err));
 		if (!this.#direct || withSession) return;
 		try {
 			this.#nativeHandle?.reset?.(sendResetCode(err));
@@ -180,14 +180,14 @@ export class BidiStream
 		callback: (error?: Error | null) => void,
 	): void {
 		this.#activity.touch();
-		writeNodeChunk(this.#sendState(), chunk, callback, (err) =>
-			this.#failSend(err),
-		);
+		const done = this.#drain.after(callback);
+		writeNodeChunk(this.#sendState(), chunk, done, (e) => this.#failSend(e));
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
 		this.#activity.touch();
-		finishNodeWriter(this.#sendState(), callback, (err) => this.#failSend(err));
+		const done = this.#drain.after(callback);
+		finishNodeWriter(this.#sendState(), done, (e) => this.#failSend(e));
 	}
 
 	#sendState(): NodeSendState {
@@ -229,9 +229,10 @@ export class BidiStream
 	 * end first (SessionEndDrain; the promise settles then). Otherwise a
 	 * direct web readable errors with E_SESSION_CLOSED, and a Node reader at
 	 * its next read or now when bytes are buffered. Nothing goes on the wire.
+	 * Called again (a failed write ended it first), it returns that drain.
 	 */
 	[WT_SESSION_END](): Promise<void> | undefined {
-		if (this.#sessionEnded) return undefined;
+		if (this.#sessionEnded) return this.#drain.pending;
 		if (this.#readableEnded && this.#writableFinished) return undefined;
 		this.#sessionEnded = true;
 		this.#nativeTerminationRequested = true;
