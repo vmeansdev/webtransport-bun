@@ -2105,3 +2105,18 @@ async fn a_stop_racing_the_start_of_a_direct_read_reaches_the_peer() {
             .expect("the read ends");
     }
 }
+
+/// An idle send half answers the peer's STOP_SENDING with RESET_STREAM
+/// carrying the peer's own code as it came on the wire. An application code
+/// round-trips; WT_SESSION_GONE stays the bare QUIC code rather than being
+/// mapped into the application range as if an application had chosen it.
+#[test]
+fn a_stop_is_answered_with_the_peers_own_wire_code() {
+    use super::bridges_write::stop_answer_code;
+    use wtransport::proto::application_error;
+    let gone = wtransport::quinn::VarInt::from_u32(crate::stream_fault::WT_SESSION_GONE);
+    assert_eq!(stop_answer_code(gone), gone);
+    let app = wtransport::quinn::VarInt::from_u64(application_error::remap(43).into_inner())
+        .expect("varint");
+    assert_eq!(stop_answer_code(app), app);
+}

@@ -15,6 +15,14 @@ pub(super) async fn finish_send_stream(
         .map_err(|error| StreamFault::from_write(&error))
 }
 
+/// The RESET_STREAM code answering a peer's STOP_SENDING: the peer's code as
+/// it came on the wire. An application code is already in the WebTransport
+/// range; `WT_SESSION_GONE` is a bare QUIC code and must not be mapped into
+/// that range as if an application had chosen it.
+pub(super) fn stop_answer_code(raw: wtransport::quinn::VarInt) -> wtransport::quinn::VarInt {
+    raw
+}
+
 /// What ended a write bridge's wait for its next command.
 enum Idle {
     Command(Option<StreamCmd>),
@@ -79,9 +87,9 @@ pub(super) async fn run_write_bridge(
                     return Ok(());
                 }
                 Idle::Stopped(Ok(Some(raw))) => {
-                    let code = crate::stream_fault::peer_app_code(raw.into_inner());
                     state.record_fault(StreamFault::peer_stopped(raw.into_inner()));
-                    return Err(code);
+                    let _ = send_stream.quic_stream_mut().reset(stop_answer_code(raw));
+                    return Ok(());
                 }
                 // The connection closed under an idle half: its session ended.
                 // Recorded now, or a write parked on the session's budget

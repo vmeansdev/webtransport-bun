@@ -1197,6 +1197,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native send half that the peer stopped with `WT_SESSION_GONE` answers
+  with RESET_STREAM carrying that bare QUIC code. It mapped the code into the
+  WebTransport application range first, so the reset read as an application
+  code of 386759528. The peer's session had already ended, so no application
+  could see it; an application code still round-trips unchanged.
+
 - A connect racing a native `server.close()` fails promptly with a stable
   code. A native client reported a connection the server closed during the
   QUIC handshake as `E_INTERNAL`; it is `E_SESSION_CLOSED`, as on wasm. A
