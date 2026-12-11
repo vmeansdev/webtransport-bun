@@ -29,8 +29,12 @@ export class SendHalf {
 		reject: (error: unknown) => void;
 	} | null = null;
 
-	/** `done` from the start when the stream has no send half (a peer-opened uni). */
-	constructor(public done: boolean) {}
+	done: boolean;
+
+	/** `receiveOnly` for a stream with no send half (a peer-opened uni). */
+	constructor(private readonly receiveOnly: boolean) {
+		this.done = receiveOnly;
+	}
 
 	/**
 	 * Run a write. A failure ends the half as on native: it is reset with
@@ -76,6 +80,14 @@ export class SendHalf {
 		this.finishing.catch(() => {});
 		if (sessionEnded) {
 			this.settle?.reject(sessionEndedError());
+		} else if (this.receiveOnly) {
+			// As writeAll() fails there: there is no FIN to send.
+			this.settle?.reject(
+				new WebTransportError(
+					E_STREAM_RESET,
+					`${E_STREAM_RESET}: the stream has no send half`,
+				),
+			);
 		} else if (this.done) {
 			const error = this.endError();
 			if (error) this.settle?.reject(error);

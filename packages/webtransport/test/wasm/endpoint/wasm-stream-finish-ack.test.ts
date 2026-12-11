@@ -174,3 +174,36 @@ describe.skipIf(!wasmAvailable)(
 			}
 	},
 );
+
+// A peer-opened uni stream has no send half: finish() rejects as writeAll()
+// does there. It used to resolve as if a FIN had been acknowledged.
+describe.skipIf(!wasmAvailable)("raw wasm finish() without a send half", () => {
+	for (const side of ["client", "server"] as const)
+		test(`finish() on a uni stream the ${side} accepted rejects like writeAll()`, async () => {
+			const pair = await droppablePair();
+			try {
+				const peer = side === "client" ? "server" : "client";
+				const accepted: WasmStream[] = [];
+				pair.sessions[side].onIncomingStream((s) => {
+					accepted.push(s);
+				});
+				await pair.sessions[peer]
+					.createUnidirectionalStream()
+					.writeAll(Uint8Array.of(1));
+				await waitFor(
+					() => accepted.length,
+					(n) => n === 1,
+					WAIT_MS,
+				);
+				const [incoming] = accepted as [WasmStream];
+				const finished = await outcome(incoming.finish());
+				const written = await outcome(incoming.writeAll(Uint8Array.of(2)));
+				expect({ finished, written }).toEqual({
+					finished: "E_STREAM_RESET",
+					written: "E_STREAM_RESET",
+				});
+			} finally {
+				pair.close();
+			}
+		});
+});

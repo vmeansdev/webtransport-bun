@@ -1320,6 +1320,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   writes and were not affected. Pinned by
   `test/wasm/endpoint/wasm-stream-finish-overlap.test.ts`.
 
+- The raw `WasmStream.finish()` on a peer-opened unidirectional stream,
+  which has no send half, now rejects with `E_STREAM_RESET` as `writeAll()`
+  on it does. It resolved as if a FIN had been sent and acknowledged.
+  Pinned by `test/wasm/endpoint/wasm-stream-finish-ack.test.ts`.
+
 - A wasm stream write that fails with `E_BACKPRESSURE_TIMEOUT` now ends the
   stream by reset, as native does and the docs said: the send half is reset
   with code 0, the peer's read fails with `E_STREAM_RESET` and
