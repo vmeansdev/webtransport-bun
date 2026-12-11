@@ -111,6 +111,10 @@ async function relayToOpenSession(kind: "Bi" | "Uni") {
 		await Bun.sleep(100);
 		up.close({ code: 9, reason: "upstream died" });
 		const err = await withTimeout(relayed, WAIT_MS, "relay ends");
+		// Still referenced here on purpose: a source let go of unfinished is
+		// finished by the collector, and the relay then ends cleanly before
+		// the close.
+		expect(source.writableFinished).toBe(false);
 		expect((err as { code?: string })?.code).toBe("E_SESSION_CLOSED");
 		seen = await end;
 		expect(await settle(b.closed, 50)).toEqual({ pending: true });
