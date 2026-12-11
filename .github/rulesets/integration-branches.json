@@ -30,15 +30,15 @@
 				"do_not_enforce_on_create": false,
 				"required_status_checks": [
 					{
-						"context": "test (ubuntu-24.04, 1.3.14)",
+						"context": "test (ubuntu-24.04, 1.4.5)",
 						"integration_id": 15368
 					},
 					{
-						"context": "test (macos-latest, 1.3.14)",
+						"context": "test (macos-latest, 1.4.5)",
 						"integration_id": 15368
 					},
 					{
-						"context": "test (windows-latest, 1.3.14)",
+						"context": "test (windows-latest, 1.4.5)",
 						"integration_id": 15368
 					},
 					{

@@ -80,7 +80,7 @@ export function createPolicyRunner() {
 			join(root, ".github", "release-toolchain.json"),
 			JSON.stringify({
 				schemaVersion: 1,
-				bun: ["1.3.9", "1.3.14"],
+				bun: ["1.3.9", "1.3.14", "1.4.5"],
 				rust: ["1.95.0"],
 				node: ["18.20.4", "20.19.0", "22.23.1"],
 				deno: ["2.9.3"],

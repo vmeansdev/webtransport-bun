@@ -25,7 +25,7 @@ Every Linux job in every workflow runs on `ubuntu-24.04`, never `ubuntu-latest`.
 
 ### test.yml (push, pull_request, workflow_dispatch)
 
-**test** job — matrix: `{ubuntu-24.04, macos-latest, windows-latest}` × `{1.3.14}`
+**test** job — matrix: `{ubuntu-24.04, macos-latest, windows-latest}` × `{1.4.5}`
 
 Deterministic suites only; the heavy load/stress campaigns live in the
 dedicated `load` job below so shared-runner UDP contention cannot fail the
