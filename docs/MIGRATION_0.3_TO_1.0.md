@@ -22,7 +22,8 @@ specific setups.
   read `host: null` as `0.0.0.0` and a `null` `tls.serverName` or `tls.caPem`
   as omitted. A client `tls.serverName` must be a host name or IP, a
   `tls.caPem` a non-empty string or `Uint8Array`, and `tls.caPem` cannot be
-  combined with `insecureSkipVerify: true`. In 0.3.0 these were ignored or
+  combined with `insecureSkipVerify: true`. `new WebTransport()` takes only a boolean
+  `strictW3CErrors`. In 0.3.0 these were ignored or
   silently defaulted, so the fix may change effective settings.
   The session stream opens (`ClientSession` and `ServerSession`
   `createBidirectionalStream`/`createUnidirectionalStream`) take only

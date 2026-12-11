@@ -4445,6 +4445,31 @@ const cases: ParityCase[] = [
 		),
 	},
 	{
+		name: "a facade wrapping a session refuses a non-boolean strictW3CErrors",
+		run: (engine) =>
+			withRig(engine, {}, async (rig) => {
+				const refused: Record<string, Outcome> = {};
+				for (const value of [1, "yes", null]) {
+					refused[String(value)] = await outcome(async () => {
+						await rig.wrapSession({ strictW3CErrors: value });
+						return "wrapped";
+					});
+				}
+				return refused;
+			}),
+		expected: Object.fromEntries(
+			["1", "yes", "null"].map((key) => [
+				key,
+				{
+					error: {
+						code: "E_INVALID_ARGUMENT",
+						message: "E_INVALID_ARGUMENT: strictW3CErrors must be a boolean",
+					},
+				},
+			]),
+		),
+	},
+	{
 		name: "a facade wrapping a session refuses connect-time options and reports the session's own congestion control",
 		run: (engine) =>
 			withRig(engine, {}, async (rig) => {

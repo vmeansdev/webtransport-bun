@@ -185,6 +185,15 @@ export function validateW3CClientOptions(
 	strictW3CErrors?: boolean,
 ): void {
 	if (!opts) return;
+	if (
+		opts.strictW3CErrors !== undefined &&
+		typeof opts.strictW3CErrors !== "boolean"
+	) {
+		throw createW3CMappedError(
+			E_INVALID_ARGUMENT,
+			"E_INVALID_ARGUMENT: strictW3CErrors must be a boolean",
+		);
+	}
 	const strict = strictW3CErrors ?? opts.strictW3CErrors;
 	if (
 		opts.allowPooling !== undefined &&

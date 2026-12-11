@@ -1,4 +1,5 @@
 import { E_INVALID_ARGUMENT, E_UNSUPPORTED_ARGUMENT } from "../errors.js";
+import { assertOptionsContainer } from "./options.js";
 import { createW3CMappedError } from "./w3c-client-options.js";
 
 /** The keys of one `serverCertificateHashes` entry. @internal */
@@ -15,7 +16,12 @@ export function validateServerCertificateHashEntries(
 	arr: ReadonlyArray<{ algorithm: string; value: unknown }>,
 	strictW3CErrors?: boolean,
 ): void {
-	for (const entry of arr) {
+	arr.forEach((entry, i) => {
+		assertOptionsContainer(
+			entry,
+			`serverCertificateHashes[${i}]`,
+			strictW3CErrors,
+		);
 		if (entry.algorithm !== "sha-256") {
 			throw createW3CMappedError(
 				E_UNSUPPORTED_ARGUMENT,
@@ -40,5 +46,5 @@ export function validateServerCertificateHashEntries(
 				strictW3CErrors,
 			);
 		}
-	}
+	});
 }

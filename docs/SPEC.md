@@ -72,7 +72,7 @@ On supported targets (Bun/Node/Deno on macOS/Linux/Windows), the transport backe
 ## Error Model and Browser-Style Names
 
 - **Stable `E_*` codes:** All errors carry `code` (e.g. `E_TLS`, `E_HANDSHAKE_TIMEOUT`) for programmatic handling. This is preserved for backward compatibility.
-- **One option validator for both client APIs:** `connect()` and `new WebTransport()` run the same validation before anything is dialed. A malformed option (wrong type, unknown `congestionControl`, an empty `serverCertificateHashes`) is `E_INVALID_ARGUMENT`; a combination the client cannot honor is `E_UNSUPPORTED_ARGUMENT`: `allowPooling` with `serverCertificateHashes`, and (on `connect()`, the only API that takes it) `enable0Rtt` with `allowPooling`. `new WebTransport(url, options)` declares no `enable0Rtt` and ignores it, whatever its value, like any other unknown key; its `tls.insecureSkipVerify` must be a boolean, as on `connect()`.
+- **One option validator for both client APIs:** `connect()` and `new WebTransport()` run the same validation before anything is dialed. A malformed option (wrong type, unknown `congestionControl`, an empty `serverCertificateHashes`) is `E_INVALID_ARGUMENT`; a combination the client cannot honor is `E_UNSUPPORTED_ARGUMENT`: `allowPooling` with `serverCertificateHashes`, and (on `connect()`, the only API that takes it) `enable0Rtt` with `allowPooling`. `new WebTransport(url, options)` declares no `enable0Rtt` and ignores it, whatever its value, like any other unknown key; its `tls.insecureSkipVerify` and `strictW3CErrors` must be booleans and each `serverCertificateHashes` entry an object, as on `connect()` (until 1.0.0 a non-boolean `strictW3CErrors` read as `false` on all three W3C constructors, and a `null` entry threw a raw `TypeError`).
 - **Deterministic browser name for validation:** `allowPooling + serverCertificateHashes` throws with `name: "NotSupportedError"` and `code: E_UNSUPPORTED_ARGUMENT`, whether or not `strictW3CErrors` is set (W3C mandates `NotSupportedError` here).
 - **strictW3CErrors option:** When `strictW3CErrors: true` is passed to `connect()` or `new WebTransport()`, connect-path, session, and Web Streams facade errors use browser-style DOMException names while retaining `code: E_*`. Every facade error, on both engines, is a `WebTransportError` carrying its `E_*` code, named from the one table below with strict on and `WebTransportError` with it off, whatever the strictness of a session the facade wraps; `datagrams.createWritable()` on a closed transport throws `E_SESSION_CLOSED` (named `InvalidStateError` under strict, as W3C requires). Default is `false` for backward compatibility. Strict mode affects error surface only, not transport internals.
 - **Mapping rules (when strictW3CErrors):** E_TLS → NetworkError; E_HANDSHAKE_TIMEOUT/E_BACKPRESSURE_TIMEOUT → TimeoutError; E_SESSION_CLOSED/E_SESSION_IDLE_TIMEOUT → InvalidStateError; E_STREAM_RESET/E_STOP_SENDING → AbortError; E_LIMIT_EXCEEDED/E_QUEUE_FULL/E_RATE_LIMITED → QuotaExceededError; E_INVALID_ARGUMENT → TypeError; E_UNSUPPORTED_ARGUMENT → NotSupportedError; E_INTERNAL → OperationError.
@@ -174,8 +174,10 @@ being read as truthy or falsy, and `null` is `<path> must not be null`. This cov
 `enableDynamicQpack`, `reusePort` and `debug`, and the `tls.insecureSkipVerify`,
 `allowPooling`, `requireUnreliable`, `strictW3CErrors`, `enable0Rtt`,
 `enableDynamicQpack` and `debug` options of `connect()`, `exportTicketVault()` and
-`importTicketVault()`, and `tls.insecureSkipVerify` on `new WebTransport(url,
-options)`; on `/wasm`, `enable0Rtt`, `shareProcess0RttTicketStore`,
+`importTicketVault()`, `tls.insecureSkipVerify` on `new WebTransport(url,
+options)`, and `strictW3CErrors` on `new WebTransport(url, options)`,
+`new WebTransport(session, options)` and `new WasmWebTransport(session,
+options)` (where `null` is `must be a boolean` too); on `/wasm`, `enable0Rtt`, `shareProcess0RttTicketStore`,
 `enableDynamicQpack` and `debug` wherever the endpoint options are accepted,
 `allowPooling`, `requireUnreliable` and `strictW3CErrors` on `connectWasm`,
 `connectWasmUnified` and `createUnifiedClient`, and `createServer`'s

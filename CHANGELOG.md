@@ -857,6 +857,9 @@ branch, relative to `v1.0.0-rc.5`.
   ignored a `caPem` beside `insecureSkipVerify`, threw a raw `TypeError` for a
   non-string `caPem`, and reported an over-long name as `E_INTERNAL`. Pass a
   host name or IP, and drop `caPem` where verification is skipped.
+- **`new WebTransport()` checks `strictW3CErrors`.** A value that is not a
+  boolean is `E_INVALID_ARGUMENT`; 0.3.0 read `1` or `"yes"` as `false`. Pass
+  `true` or `false`.
 - **Not breaking, listed for completeness.** The surfaces under "Removed and
   internalized" below were never in rc.1, so no rc.1 caller can depend on
   them: the reflector, the campaign getters, `__sendPathDiagnostics`, the
@@ -1193,6 +1196,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   (no `rlib`, no bins) and no longer depends on `ed25519-dalek` or `rand_core`.
 
 ### Fixed
+
+- The W3C constructors (`new WebTransport(url)`, `new WebTransport(session)`,
+  `new WasmWebTransport(session)`) refuse a non-boolean `strictW3CErrors` with
+  `E_INVALID_ARGUMENT`, as they refuse their other booleans; `1` or `"yes"`
+  read as `false`. `new WebTransport(url)` refuses a `serverCertificateHashes`
+  entry that is not an object as `connect()` does; `[null]` threw a raw
+  `TypeError` and `[5]` was `E_UNSUPPORTED_ARGUMENT`.
 
 - With `strictW3CErrors: true`, `connectWasm` names every option refusal as
   native `connect()` does (`TypeError` for `E_INVALID_ARGUMENT`), the
