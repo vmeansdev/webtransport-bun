@@ -52,7 +52,13 @@ const ENDINGS: Ending[] = [
 	"peer vanishes",
 ];
 
-type Case = { server: Engine; client: Engine; api: ClientApi; ending: Ending };
+type Case = {
+	server: Engine;
+	client: Engine;
+	api: ClientApi;
+	ending: Ending;
+	portable?: boolean;
+};
 const cases: Case[] = [];
 for (const server of ENGINES)
 	for (const client of ENGINES)
@@ -69,16 +75,27 @@ for (const server of ENGINES)
 					continue;
 				cases.push({ server, client, api, ending });
 			}
+// The /portable server's sessions are W3C sessions over either backend.
+for (const server of ENGINES)
+	for (const client of ENGINES)
+		for (const ending of ENDINGS.filter((e) => e !== "peer vanishes"))
+			cases.push({ server, client, api: "w3c", ending, portable: true });
 
 describe.skipIf(!wasmAvailable)(
 	"a write blocked on flow control when its session ends",
 	() => {
 		for (const c of cases) {
-			test(`${c.client} ${c.api} client → ${c.server} server, ${c.ending}`, async () => {
+			const server = c.portable ? `/portable ${c.server}` : c.server;
+			test(`${c.client} ${c.api} client → ${server} server, ${c.ending}`, async () => {
 				const cleanups: (() => unknown)[] = [];
 				const vanish = c.ending === "peer vanishes";
 				try {
-					const server = await startServer(c.server, cleanups, vanish);
+					const server = await startServer(
+						c.server,
+						cleanups,
+						vanish,
+						c.portable,
+					);
 					const client = await openClient(
 						c.client,
 						c.api,
