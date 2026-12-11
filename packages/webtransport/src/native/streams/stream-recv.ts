@@ -115,6 +115,7 @@ export class RecvStream
 		readNativeIntoNode(this, this.#nativeHandle, {
 			sessionEnded: () => this.#sessionEnded,
 			destroyed: () => this.#destroyed,
+			endWithSession: () => this[WT_SESSION_END](),
 		});
 	}
 
@@ -137,8 +138,10 @@ export class RecvStream
 			const nativeHandle = this.#nativeHandle;
 			// Ended with its session: the session disposes the handle once the
 			// connection has closed. Disposing it now would stop the unread
-			// half with code 0 on the still-open connection.
-			if (!this.#sessionEnded && !endsWithSession(error)) {
+			// half with code 0 on the still-open connection. An E_SESSION_CLOSED
+			// passed in from elsewhere (pipeline() relaying another session's
+			// end) is not this session's end and aborts like any other error.
+			if (!this.#sessionEnded) {
 				if (error) {
 					try {
 						nativeHandle?.stopSending?.(0);

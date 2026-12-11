@@ -1242,6 +1242,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   peer's `WT_SESSION_GONE` included) now ends with its session the same way,
   instead of stopping and resetting with code 0.
 
+- A native Node stream destroyed with an `E_SESSION_CLOSED` that came from
+  another session now resets (and a receive half stops sending) as for any
+  other error. The rule above keyed on the code of the error handed to
+  `destroy()`, so `pipeline(streamOfA, streamOfB)` with session A ending
+  left B's stream without a reset, and B's peer, its session still open,
+  read a clean end of stream on truncated data. Only the stream's own
+  session ending, or its own native read, write or finish failing with
+  `E_SESSION_CLOSED`, ends it with the session. Pinned by
+  `test/native/streams/foreign-session-end-relay.test.ts` and
+  `test/native/streams/foreign-session-end-destroy.test.ts`.
+
 - A stream still in a native accept queue when its session ends is now
   stopped with `WT_SESSION_GONE`, as draft-ietf-webtrans-http3 §6 asks and
   as its send half already was reset, so the peer reads the session ending.

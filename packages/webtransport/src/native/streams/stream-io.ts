@@ -10,6 +10,7 @@ import { activityOf } from "../../shared/stream-idle.js";
 import type { NativeSendStreamHandle } from "../addon-stream-types.js";
 import {
 	finishNativeSendHandle,
+	endsWithSession,
 	normalizeError,
 	SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS,
 	sessionClosedError,
@@ -44,11 +45,17 @@ export function reportUnhandledStreamErrors(
  * One Node `_read` from a native handle: E_SESSION_CLOSED once the session
  * ended, EOF once the handle is gone, else one native crossing and one push.
  * The stream counts as waited on (not idle) until the crossing is answered.
+ * A read that fails with E_SESSION_CLOSED calls `endWithSession` before the
+ * stream is destroyed, so the stream ends with its session.
  */
 export function readNativeIntoNode(
 	stream: Readable,
 	h: unknown,
-	state: { sessionEnded(): boolean; destroyed(): boolean },
+	state: {
+		sessionEnded(): boolean;
+		destroyed(): boolean;
+		endWithSession(): void;
+	},
 ): void {
 	if (state.sessionEnded()) {
 		stream.destroy(sessionClosedError());
@@ -58,6 +65,11 @@ export function readNativeIntoNode(
 		stream.push(null);
 		return;
 	}
+	const fail = (reason: unknown) => {
+		const err = streamError(reason);
+		if (endsWithSession(err)) state.endWithSession();
+		stream.destroy(err);
+	};
 	let activity = activityOf(stream);
 	activity?.engage();
 	const answered = () => {
@@ -77,7 +89,7 @@ export function readNativeIntoNode(
 			// Never-reject sentinel: a string result IS an error code
 			// (see unwrapNativeValue) — never deliverable as payload.
 			if (typeof buf === "string") {
-				stream.destroy(streamError(buf));
+				fail(buf);
 				return;
 			}
 			if (buf && !state.destroyed()) stream.push(buf);
@@ -85,9 +97,8 @@ export function readNativeIntoNode(
 		})
 		.catch((err: unknown) => {
 			answered();
-			stream.destroy(
-				state.sessionEnded() ? sessionClosedError() : streamError(err),
-			);
+			if (state.sessionEnded()) stream.destroy(sessionClosedError());
+			else fail(err);
 		});
 }
 

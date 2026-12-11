@@ -61,16 +61,20 @@ export class SendStream
 		callback: (error?: Error | null) => void,
 	): void {
 		this.#activity.touch();
-		writeNodeChunk(this.#sendState(), chunk, callback, (err) => {
-			this.#sendError = err;
-		});
+		writeNodeChunk(this.#sendState(), chunk, callback, (err) =>
+			this.#failSend(err),
+		);
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
 		this.#activity.touch();
-		finishNodeWriter(this.#sendState(), callback, (err) => {
-			this.#sendError = err;
-		});
+		finishNodeWriter(this.#sendState(), callback, (err) => this.#failSend(err));
+	}
+
+	/** A write or finish the session's end failed ends the stream with it. */
+	#failSend(err: Error): void {
+		this.#sendError = err;
+		if (endsWithSession(err)) this[WT_SESSION_END]();
 	}
 
 	/** No `sendError`: a failed write destroys this stream (autoDestroy). */
@@ -89,7 +93,10 @@ export class SendStream
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
-			const withSession = this.#sessionEnded || endsWithSession(error);
+			// Only this stream's own session ending skips the reset: an
+			// E_SESSION_CLOSED passed in from elsewhere (pipeline() relaying
+			// another session's end) must not leave the peer a clean FIN.
+			const withSession = this.#sessionEnded;
 			if (error && !withSession) {
 				try {
 					nativeHandle?.reset?.(sendResetCode(this.#sendError));

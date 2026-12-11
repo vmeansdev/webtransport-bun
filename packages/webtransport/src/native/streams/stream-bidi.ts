@@ -121,11 +121,10 @@ export class BidiStream
 	#failSend(err: Error): void {
 		if (this.#sendError || this.#destroyed) return;
 		this.#sendError = err;
-		if (!this.#direct || endsWithSession(err)) {
-			if (this.#direct) this[WT_SESSION_END]();
-			else this.destroy(err);
-			return;
-		}
+		const withSession = endsWithSession(err);
+		if (withSession) this[WT_SESSION_END]();
+		if (!this.#direct) this.destroy(err);
+		if (!this.#direct || withSession) return;
 		try {
 			this.#nativeHandle?.reset?.(sendResetCode(err));
 		} catch {
@@ -172,6 +171,7 @@ export class BidiStream
 		readNativeIntoNode(this, this.#nativeHandle, {
 			sessionEnded: () => this.#sessionEnded,
 			destroyed: () => this.#destroyed,
+			endWithSession: () => this[WT_SESSION_END](),
 		});
 	}
 
@@ -208,7 +208,7 @@ export class BidiStream
 			// A pending native read() can keep the handle alive: abort both halves
 			// unless both completed cleanly. Once the session ended (or a read or
 			// write found it ending), it disposes the handle after the close.
-			if (!this.#sessionEnded && !endsWithSession(error))
+			if (!this.#sessionEnded)
 				teardownNativeBidiHandle(
 					this.#nativeHandle,
 					!this.#nativeTerminationRequested &&
