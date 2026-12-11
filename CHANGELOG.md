@@ -1351,7 +1351,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   native. A wasm server read them at once and counted them in `queuedBytes`
   and `queuedBytesGlobal`, where native read 0. **Experimental** raw-ABI
   hosts (`WasmEndpoint` with their own `onStreamOpened`) must call
-  `streamResume(stream)` to receive a peer stream's data.
+  `streamResume(stream)` to receive a peer stream's data. Until taken, such
+  a stream also keeps its WebTransport stream credit, as it keeps its slot,
+  however its peer ends it: a wasm server granted a wasm client new credit
+  for a stream the client had finished and stopped but the application had
+  not taken, then refused the client's next stream over the cap anyway
+  (`test/cross-engine/never-accepted-stream-slot.test.ts`).
 
 - A wasm server counts a handshake that runs out of `handshakeTimeoutMs`
   before its CONNECT is answered in `limitExceededCount`, as native does and
