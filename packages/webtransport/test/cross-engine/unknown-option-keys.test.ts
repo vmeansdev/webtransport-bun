@@ -81,6 +81,11 @@ describe("native createServer", () => {
 		],
 		["limits.maxSesions", serverBase({ limits: { maxSesions: 10 } })],
 		["rateLimits.bogus", serverBase({ rateLimits: { bogus: 1 } })],
+		// The addon's legacy alias of handshakesBurst is not an option.
+		[
+			"rateLimits.handshakesBurstTokens",
+			serverBase({ rateLimits: { handshakesBurstTokens: 10 } }),
+		],
 		["egressPacer.bogus", serverBase({ egressPacer: { pps: 1000, bogus: 1 } })],
 		[
 			"quicLb.bogus",
@@ -250,6 +255,10 @@ describe("wasm endpoint options", () => {
 		[
 			"rateLimits.handshakesBurstPerPrefix",
 			{ rateLimits: { handshakesBurstPerPrefix: 10 } },
+		],
+		[
+			"rateLimits.handshakesBurstTokens",
+			{ rateLimits: { handshakesBurstTokens: 10 } },
 		],
 		["streamReceiveWindow", { streamReceiveWindow: 1 }],
 		// Native-only: the wasm engine has no keep-alive option
