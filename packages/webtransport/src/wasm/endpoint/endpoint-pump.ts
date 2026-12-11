@@ -1,5 +1,8 @@
 import type { UdpTransport } from "../transport/wasm-relay.js";
-import { drainEndpointTransmitsAndEvents } from "./endpoint-helpers.js";
+import {
+	drainEndpointTransmitsAndEvents,
+	flushEndpointTransmits,
+} from "./endpoint-helpers.js";
 import {
 	formatAddr,
 	type WasmModule,
@@ -105,6 +108,7 @@ export class EndpointPump {
 			this.events,
 			(token) => this.releaseHostReservation(token),
 			this.onError(),
+			() => this.closed,
 		);
 		const wake = this.wakeWaiters;
 		this.wakeWaiters = false;
@@ -144,6 +148,10 @@ export class EndpointPump {
 		// Gracefully CONNECTION_CLOSE every live connection and flush those
 		// frames to the wire before dropping the wasm-side state.
 		this.wasm.wt_close_all(this.eid, 0, "endpoint closed");
+		// Sent here, not through pump(): a close from inside an event callback
+		// finds a pump already running, which would defer the send past
+		// finishClose() freeing the endpoint.
+		flushEndpointTransmits(this.wasm, this.eid, this.udp);
 		this.pump();
 	}
 

@@ -1197,6 +1197,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server's `server.close()` called synchronously inside `onSession`
+  puts the CONNECTION_CLOSE on the wire. The close arrived while the endpoint
+  was already dispatching events, so its send waited for that dispatch to end,
+  by which time the endpoint had been freed: the client's `closed` waited for
+  its idle timeout.
+
 - `/wasm` sessions carry the members SPEC's `CommonSession` lists. A
   `WasmServerSession` gains `draining` (the server could see a client's
   `drain()` only through `unwrap().draining`), `has0Rtt`, `accepted0Rtt` and

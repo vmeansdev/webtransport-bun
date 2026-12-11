@@ -1059,6 +1059,12 @@ overtake an application close issued just before `server.close()`, and its
 client read `3993` / `E_SERVER_CLOSING` (pinned by
 `test/cross-engine/server-close-session-closed.test.ts`).
 
+**The peer always hears the close.** A `server.close()` called synchronously
+inside `onSession` closes the connection on the wire as any other call does,
+for all four client × server pairs (until 1.0.0 a wasm server freed its
+endpoint before the close left, so its client's `closed` waited for the idle
+timeout; pinned by `test/cross-engine/server-close-in-onsession.test.ts`).
+
 **Why it is distinct.** `3993` sits with the other well-known server-originated
 close codes (`3990` idle timeout, `3992` limit exceeded) and answers a question
 the application close code `0` could not: *this session was taken down

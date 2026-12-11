@@ -55,13 +55,10 @@ export function readConnStats(
 	}
 }
 
-export function drainEndpointTransmitsAndEvents(
+export function flushEndpointTransmits(
 	wasm: WasmModule,
 	eid: number,
 	udp: UdpTransport,
-	events: WasmSessionEvents,
-	releaseReservation: (token: number) => boolean,
-	onError: ((err: unknown) => void) | null,
 ): void {
 	const out = wasm.wt_poll_transmits(eid);
 	let off = 0;
@@ -81,7 +78,25 @@ export function drainEndpointTransmitsAndEvents(
 		udp.send(out.subarray(off, off + len), parseDest(dest));
 		off += len;
 	}
-	for (let ev = wasm.wt_poll_event(eid); ev; ev = wasm.wt_poll_event(eid)) {
+}
+
+/**
+ * Send what the engine queued, then dispatch its events. `stopped` ends the
+ * event loop once a callback has freed the endpoint.
+ */
+export function drainEndpointTransmitsAndEvents(
+	wasm: WasmModule,
+	eid: number,
+	udp: UdpTransport,
+	events: WasmSessionEvents,
+	releaseReservation: (token: number) => boolean,
+	onError: ((err: unknown) => void) | null,
+	stopped: () => boolean,
+): void {
+	flushEndpointTransmits(wasm, eid, udp);
+	while (!stopped()) {
+		const ev = wasm.wt_poll_event(eid);
+		if (!ev) break;
 		// A throwing user callback must not abort the drain loop (skipping
 		// later events, e.g. Closed) or unwind into the UDP data handler.
 		try {
