@@ -782,7 +782,7 @@ instead.
 | `WEBTRANSPORT_METRICS_PREFIX` | `webtransport_` | Name prefix used by `metricsToPrometheus` (`METRICS_PREFIX`) |
 | `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1` | off | Also write native `warn`/`error` log events straight to stderr, bypassing the bounded log channel (so they survive a connect storm) |
 | `WEBTRANSPORT_VERBOSE_PANICS=1` | off | Print the payload of a contained native task panic, not just the one-line notice |
-| `WEBTRANSPORT_STRICT_STREAM_ERRORS=1` | off | Rethrow a stream error that has no `error` listener (as an uncaught exception) instead of only warning; per-stream `strictStreamErrors` overrides it |
+| `WEBTRANSPORT_STRICT_STREAM_ERRORS=1` | off | Rethrow a stream error that has no `error` listener (as an uncaught exception) instead of only warning; per-stream `strictStreamErrors` overrides it. Node streams only: a W3C facade stream reports its errors through its rejected promises and never warns or rethrows |
 | `WEBTRANSPORT_SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS=1` | off | Silence the `unhandled ... stream error` warning for streams with no `error` listener |
 | `WEBTRANSPORT_SUPPRESS_READY_REJECTION_WARN=1` | off | Silence the warning when a facade closed during connect later sees `ready` reject |
 | `WEBTRANSPORT_SUPPRESS_RUNTIME_VERSION_WARN=1` | off | Silence the startup warning for Bun versions with the known `WritableStream` leak |

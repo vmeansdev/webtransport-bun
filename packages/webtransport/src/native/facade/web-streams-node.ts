@@ -17,7 +17,10 @@ import type { ErrorCode } from "../../shared/types.js";
 import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import { toWebTransportError } from "../error-helpers.js";
 import type { ClientSession } from "../types/types-session.js";
-import { nodeWritableToWebWritable } from "./web-streams-node-writable.js";
+import {
+	adoptNodeStreamErrors,
+	nodeWritableToWebWritable,
+} from "./web-streams-node-writable.js";
 
 /** @internal */
 export interface WebTransportStreamHost {
@@ -193,6 +196,7 @@ export function nodeReadableToWebReadable(
 	strictW3CErrors = false,
 	destroyOnCancel = true,
 ): ReadableStream<Uint8Array> {
+	adoptNodeStreamErrors(r);
 	const direct = directNativeReadable(
 		r,
 		onReadBytes,

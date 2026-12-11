@@ -1197,6 +1197,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native `new WebTransport()` stream no longer reports an error the
+  application handled. A write that failed (for example `E_STOP_SENDING` or
+  `E_BACKPRESSURE_TIMEOUT`) rejected its promise and also printed
+  `[webtransport] unhandled ... stream error`, and under
+  `WEBTRANSPORT_STRICT_STREAM_ERRORS=1` threw an uncaught exception, because
+  the check looked for an `error` listener on a Node stream the application
+  cannot reach. The facade now owns those errors: they surface only through
+  the web stream's promises.
+
 - A native client that closes its session to a wasm server ends its datagram
   receive task at once. A wasm server ends the session but keeps the QUIC
   connection, and the task waited for the connection, not the session: each

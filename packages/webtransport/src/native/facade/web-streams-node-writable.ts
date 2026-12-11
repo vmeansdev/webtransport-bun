@@ -1,4 +1,4 @@
-import type { Writable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import { toUint8Array } from "../../shared/buffer-source.js";
 import {
 	E_STREAM_RESET,
@@ -42,6 +42,21 @@ function writeFailureCause(w: Writable, err: Error): Error {
  */
 const nodeWritables = new WeakMap<WritableStream<Uint8Array>, Writable>();
 
+const facadeOwned = new WeakSet<Writable | Readable>();
+
+/**
+ * A web stream reports the Node stream's errors through its own rejected
+ * promises, and the application cannot reach the Node stream to listen on it.
+ * Listening here keeps an error the application handled through those
+ * promises from being reported as an unhandled stream error.
+ * @internal
+ */
+export function adoptNodeStreamErrors(stream: Writable | Readable): void {
+	if (facadeOwned.has(stream)) return;
+	facadeOwned.add(stream);
+	stream.on("error", () => {});
+}
+
 /** @internal */
 export function nodeWritableToWebWritable(
 	w: Writable,
@@ -50,6 +65,7 @@ export function nodeWritableToWebWritable(
 	onWriteBytes?: (bytes: number) => void,
 	strictW3CErrors = false,
 ): WritableStream<Uint8Array> {
+	adoptNodeStreamErrors(w);
 	const resettable = w as unknown as Partial<Resettable>;
 	const writable = new WritableStream<Uint8Array>({
 		async write(chunk) {
