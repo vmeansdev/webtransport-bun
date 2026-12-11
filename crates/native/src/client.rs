@@ -8,6 +8,7 @@ mod connect_napi;
 mod datagram_line;
 mod datagram_read;
 mod datagrams;
+mod env_teardown;
 mod metrics;
 mod registry;
 mod resolver;

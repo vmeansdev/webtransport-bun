@@ -1914,3 +1914,29 @@ async fn a_close_ends_a_forwarder_parked_on_a_silent_connection() {
         .expect("the forwarder task ends")
         .expect("forwarder task");
 }
+
+/// A connect whose callback never ran because its JavaScript environment was
+/// torn down leaves a handle nobody will take: the environment's teardown
+/// closes it and drops it from the registry. A taken one is left alone.
+#[test]
+fn an_environment_teardown_closes_the_handles_it_never_took() {
+    use super::env_teardown::{note_taken, note_untaken, release_env};
+    let untaken = DatagramTestHarness::new("teardown-untaken", 1, 1024);
+    let taken = DatagramTestHarness::new("teardown-taken", 1, 1024);
+    let (untaken_closed, taken_closed) = (Arc::clone(&untaken.closed), Arc::clone(&taken.closed));
+    let env_key = 0x5eed_usize;
+    for handle in [untaken.handle, taken.handle] {
+        assert!(!insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle).poison_recovered);
+    }
+    note_untaken("teardown-untaken", env_key);
+    note_untaken("teardown-taken", env_key);
+    note_taken("teardown-taken");
+
+    release_env(env_key);
+
+    let registry = CLIENT_HANDLE_REGISTRY.lock().expect("registry lock");
+    assert!(registry.get("teardown-untaken").is_none());
+    assert!(untaken_closed.load(Ordering::Relaxed));
+    assert!(registry.get("teardown-taken").is_some());
+    assert!(!taken_closed.load(Ordering::Relaxed));
+}

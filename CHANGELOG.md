@@ -1197,6 +1197,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native connect whose JavaScript environment (a worker, say) is torn down
+  between the established connect and its callback no longer leaves its
+  session open in the addon. Nothing would ever take the handle, so the
+  session and its connection lived on until the peer's idle timeout or the
+  process exit; the environment's teardown now closes it with code 0.
+
 - A W3C stream a `/portable` native server session opens and the application
   drops is collected and finished, as the SPEC says of every dropped native
   stream: the peer reads the written bytes and a clean end, and the slot comes

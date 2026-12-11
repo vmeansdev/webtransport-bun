@@ -122,6 +122,7 @@ pub(super) fn handle_connect_callback_status(success_id: Option<&str>, status: n
         return;
     }
     if let Some(handle_id) = success_id {
+        super::env_teardown::note_taken(handle_id);
         let removal = remove_client_registry_entry(handle_id);
         if removal.poison_recovered {
             report_client_registry_recovery("connect callback cleanup", handle_id);

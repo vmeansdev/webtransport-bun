@@ -8,7 +8,7 @@ use super::{
 use crate::error::from_upstream_error as wt_from_upstream_error;
 use crate::CLIENT_RUNTIME;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction, ThreadsafeFunctionCallMode};
-use napi::{JsFunction, Result};
+use napi::{Env, JsFunction, Result};
 use napi_derive::napi;
 
 /// Connect to a WebTransport server. Calls callback(err, handleId) when done.
@@ -18,16 +18,22 @@ use napi_derive::napi;
 /// released once the connect fails or its session ends.
 #[napi]
 pub fn connect(
+    env: Env,
     url: String,
     opts_json: String,
     on_closed: JsFunction,
     callback: JsFunction,
     log: Option<JsFunction>,
 ) -> Result<()> {
-    crate::panic_guard::catch_panic(|| connect_inner(url, opts_json, on_closed, callback, log))
+    let mut env = env;
+    let env_key = super::env_teardown::watch_env(&mut env)?;
+    crate::panic_guard::catch_panic(|| {
+        connect_inner(env_key, url, opts_json, on_closed, callback, log)
+    })
 }
 
 fn connect_inner(
+    env_key: usize,
     url: String,
     opts_json: String,
     on_closed: JsFunction,
@@ -121,6 +127,7 @@ fn connect_inner(
                     if insertion.poison_recovered {
                         report_client_registry_recovery("connect registry insert", &id);
                     }
+                    super::env_teardown::note_untaken(&id, env_key);
                     id
                 },
             ) {
@@ -153,6 +160,7 @@ pub fn take_client_session(handle_id: String) -> Result<Option<ClientSessionHand
 }
 
 fn take_client_session_inner(handle_id: String) -> Result<Option<ClientSessionHandle>> {
+    super::env_teardown::note_taken(&handle_id);
     let mut reg = CLIENT_HANDLE_REGISTRY
         .lock()
         .map_err(|_| napi::Error::from_reason("registry lock poisoned"))?;
