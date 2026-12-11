@@ -2,7 +2,9 @@
  * `end(data)` then `destroy()` at once on a native client's Node uni stream:
  * the destroy can come before the data reaches the addon. The peer must then
  * see the stream fail, never a clean end of stream after fewer bytes than
- * were written. All bytes and a clean end is fine.
+ * were written. All bytes and a clean end is fine, and so is a stream the
+ * peer never sees: a reset that overtakes the stream's header leaves the
+ * server nothing to hand to the application.
  */
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import type { Writable } from "node:stream";
@@ -20,6 +22,8 @@ import { readWithTimeout, sleep, withTimeout } from "../../helpers/harness.js";
 const WAIT_MS = 5000;
 const SIZE = 64 * 1024;
 const ROUNDS = 20;
+/** How long the server waits for one more stream before it stops accepting. */
+const ARRIVAL_MS = 1000;
 
 let cert: GeneratedCert | null;
 beforeAll(() => {
@@ -71,9 +75,19 @@ describe("native uni end(data) then destroy()", () => {
 				stream.on("error", () => {});
 				stream.end(Buffer.alloc(SIZE, 7));
 				stream.destroy();
-				const { value } = await readWithTimeout(incoming, WAIT_MS, "incoming");
-				outcomes.push(await readOutcome(value!));
 			}
+			// Judge every stream that reached the server; the accept that
+			// finds none left times out and ends the loop.
+			for (;;) {
+				const next = await readWithTimeout(
+					incoming,
+					ARRIVAL_MS,
+					"incoming",
+				).catch(() => null);
+				if (!next?.value) break;
+				outcomes.push(await readOutcome(next.value));
+			}
+			expect(outcomes.length).toBeGreaterThan(0);
 			const truncated = outcomes.filter(
 				(o) => o.startsWith("end ") && o !== `end ${SIZE}`,
 			);
