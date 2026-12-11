@@ -461,7 +461,10 @@ describe("portable createServer", () => {
 			expect(err).toBeInstanceOf(WebTransportError);
 			expect(err).toMatchObject({
 				code: "E_INVALID_ARGUMENT",
-				message: `E_INVALID_ARGUMENT: backend must be "native" or "wasm", got ${JSON.stringify(backend)}`,
+				message:
+					backend === null
+						? "E_INVALID_ARGUMENT: backend must not be null"
+						: `E_INVALID_ARGUMENT: backend must be "native" or "wasm", got ${JSON.stringify(backend)}`,
 			});
 		}
 	});
