@@ -1251,9 +1251,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   write retried on every pump of the endpoint, so 64 writes of 256 KiB made
   about 320,000 empty writes, and with the server echoing them back 21 to 35
   of the 64 failed with `E_BACKPRESSURE_TIMEOUT` after 5 s without a byte
-  accepted; all 64 now complete in about 4 s, and in about 11 s through a
-  1.5 MiB/s path where the same burst failed 34 of 64. `docs/OPERATIONS.md`
-  states how each engine shares send capacity and the limit native keeps.
+  accepted; all 64 now complete in about 4 s (wasm client and server on
+  loopback). The writes are still served whole, one after another, so the
+  last of a larger burst can still time out: through a 1.5 MiB/s path a
+  wasm client's 64 writes complete in about 11 s to a native server, but 18
+  or 19 of them still fail at 5 s to a wasm server (46 failed before), and
+  128 writers echoed on loopback lost 0 to 46. `docs/OPERATIONS.md` states
+  how each engine shares send capacity, the measured cases, and the limit
+  each engine keeps.
   The raw `WasmEndpoint.waitForProgress(maxMs?, since?)` takes the time the
   caller last got bytes in, which orders the parked writes.
 

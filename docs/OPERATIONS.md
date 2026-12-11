@@ -630,12 +630,22 @@ shared out:
 
 - **Wasm** offers it to one parked write at a time, the one that has waited
   longest since it last got bytes in; a write that gets bytes in wakes the
-  next, and a write that gets none ends the turn. A write waits past the
-  timeout only if the path cannot give every parked write some bytes within
-  it. Measured on loopback, 64 streams each writing 256 KiB at once to a
-  server that drains them: all 64 in about 2.2 s; echoed back and read: all
-  64 in about 3.8 s; through a path capped at 1.5 MiB/s: all 64 in about
-  11.2 s, the path's minimum being 10.7 s. Until 1.0.0 every parked write
+  next, and a write that gets none ends the turn. A write that gets its
+  turn usually takes the capacity until it is done, so writes complete
+  whole, one after another, and a write at the back of the queue gets no
+  bytes until those ahead of it finish: it fails with
+  `E_BACKPRESSURE_TIMEOUT` once the writes ahead of it need longer than
+  `backpressureTimeoutMs` to finish, however much the path carries in that
+  time. Measured, a WASM client with 64 streams each writing 256 KiB at once:
+  to a WASM server on loopback that drains them, all 64 in about 2.1 s;
+  echoed back and read, all 64 in about 3.5 to 3.8 s; through a path capped
+  at 1.5 MiB/s, all 64 in about 10.7 s to a native server (the path's minimum
+  being 10.7 s), but to a WASM server 45 or 46 of 64 completed and 18 or 19
+  failed at 5 s (3 runs). With 128 such writers echoed on loopback 0, 19 and
+  46 of 128 failed at 5 s (3 runs), with 96 none (2 runs). The order in
+  which concurrent writes are served is unchanged for now; size bursts so
+  the writes ahead of the last can finish within the timeout, or raise
+  `backpressureTimeoutMs`. Until 1.0.0 every parked write
   retried on every pump of the endpoint (about 320,000 empty writes for those
   16 MiB, half the JS thread), and the echo case failed 21 to 35 of the 64
   writes with `E_BACKPRESSURE_TIMEOUT` after 5 s.
