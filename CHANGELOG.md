@@ -1270,7 +1270,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   between the established connect and its callback no longer leaves its
   session open in the addon. Nothing would ever take the handle, so the
   session and its connection lived on until the peer's idle timeout or the
-  process exit; the environment's teardown now closes it with code 0.
+  process exit; the environment's teardown now closes it with code 0. The
+  close comes when the environment is actually torn down: Bun's
+  `worker.terminate()` stops a worker blocked in `Atomics.wait` or idle on
+  its event loop within milliseconds, but can leave one running synchronous
+  JavaScript for seconds, and the session stays open until it stops.
 
 - A W3C stream a `/portable` native server session opens and the application
   drops is collected and finished, as the SPEC says of every dropped native
