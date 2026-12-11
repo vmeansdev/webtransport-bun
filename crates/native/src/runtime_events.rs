@@ -151,16 +151,43 @@ pub(crate) fn emit_log(
 }
 
 pub(crate) fn report_tsfn_status(context: &str, status: napi::Status) {
-    if status != napi::Status::Ok {
-        #[cfg(test)]
-        {
-            TSFN_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        }
-        eprintln!(
-            "webtransport-native: {} callback delivery failed: {:?}",
-            context, status
-        );
+    if status == napi::Status::Ok {
+        return;
     }
+    #[cfg(test)]
+    {
+        TSFN_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(message) = tsfn_status_message(context, status, log_expected_closes()) {
+        eprintln!("{message}");
+    }
+}
+
+/// What a failed callback delivery prints. `Closing` means the callback's
+/// JavaScript environment is being torn down (a worker terminated with a live
+/// session): expected, so it prints only when expected closes are asked for.
+pub(crate) fn tsfn_status_message(
+    context: &str,
+    status: napi::Status,
+    log_expected: bool,
+) -> Option<String> {
+    match status {
+        napi::Status::Ok => None,
+        napi::Status::Closing if !log_expected => None,
+        napi::Status::Closing => Some(format!(
+            "webtransport-native: {context} callback not delivered: environment closing (expected)"
+        )),
+        _ => Some(format!(
+            "webtransport-native: {context} callback delivery failed: {status:?}"
+        )),
+    }
+}
+
+fn log_expected_closes() -> bool {
+    std::env::var("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES")
+        .ok()
+        .as_deref()
+        == Some("1")
 }
 
 pub(crate) fn report_channel_failure(context: &str) {
@@ -176,11 +203,7 @@ pub(crate) fn report_channel_closed(context: &str) {
     {
         CHANNEL_DELIVERY_FAILURE_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    if std::env::var("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES")
-        .ok()
-        .as_deref()
-        == Some("1")
-    {
+    if log_expected_closes() {
         eprintln!("webtransport-native: {} channel closed (expected)", context);
     }
 }

@@ -128,11 +128,19 @@ pub(super) fn handle_connect_callback_status(success_id: Option<&str>, status: n
             report_client_registry_recovery("connect callback cleanup", handle_id);
         }
         if let Some(handle) = removal.value {
-            handle.initiate_close(
-                0,
-                format!("E_INTERNAL: connect callback delivery failed: {:?}", status),
-            );
+            handle.initiate_close(0, connect_callback_close_reason(status));
         }
+    }
+}
+
+/// The reason a connect whose callback could not be delivered closes with.
+/// `Closing` is the environment's teardown (see `env_teardown`), which closes
+/// quietly like the cleanup hook does; anything else is an internal failure.
+pub(super) fn connect_callback_close_reason(status: napi::Status) -> String {
+    if status == napi::Status::Closing {
+        String::new()
+    } else {
+        format!("E_INTERNAL: connect callback delivery failed: {status:?}")
     }
 }
 

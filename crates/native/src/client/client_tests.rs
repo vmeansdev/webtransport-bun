@@ -745,9 +745,21 @@ async fn delivery_failure_removes_registry_entry_and_signals_close() {
         .is_none());
     close_rx.changed().await.expect("close signal");
     let (code, reason) = close_rx.borrow().clone();
-    assert_eq!(code, 0);
-    assert!(reason.contains("E_INTERNAL: connect callback delivery failed"));
-    assert!(reason.contains("Closing"));
+    // The environment is going away, as on the cleanup-hook path: a quiet
+    // close, not an internal error sent to the peer.
+    assert_eq!((code, reason.as_str()), (0, ""));
+}
+
+#[test]
+fn a_connect_callback_that_fails_for_another_reason_closes_with_e_internal() {
+    assert_eq!(
+        super::registry::connect_callback_close_reason(napi::Status::QueueFull),
+        "E_INTERNAL: connect callback delivery failed: QueueFull"
+    );
+    assert_eq!(
+        super::registry::connect_callback_close_reason(napi::Status::Closing),
+        ""
+    );
 }
 
 #[test]

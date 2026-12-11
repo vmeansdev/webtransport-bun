@@ -1299,7 +1299,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   close comes when the environment is actually torn down: Bun's
   `worker.terminate()` stops a worker blocked in `Atomics.wait` or idle on
   its event loop within milliseconds, but can leave one running synchronous
-  JavaScript for seconds, and the session stays open until it stops.
+  JavaScript for seconds, and the session stays open until it stops. The
+  close is quiet whichever path takes it: a connect whose callback the
+  closing environment refuses no longer sends the peer the reason
+  `E_INTERNAL: connect callback delivery failed: Closing`, and a callback
+  refused that way no longer prints `webtransport-native: on_closed callback
+  delivery failed: Closing` to stderr for every torn-down worker with a
+  session (set `WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES=1` to see it); any
+  other delivery failure is still printed.
 
 - A W3C stream a `/portable` native server session opens and the application
   drops is collected and finished, as the SPEC says of every dropped native

@@ -2,18 +2,13 @@
  * A worker torn down with a native session open: whether it took the session
  * or was torn down between the established connect and its callback, the
  * addon closes the session with the worker's environment instead of keeping
- * it, and its connection, for the life of the process.
+ * it, and its connection, for the life of the process. The teardown is an
+ * expected one, so nothing is printed to the application's stderr.
  */
 import { describe, expect, it } from "bun:test";
 import { createServer, type ServerSession } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
 import { sleep, withTimeout } from "../../helpers/harness.js";
-
-// The connect callback cannot be delivered to a worker that is already gone,
-// so a terminate that lands before the connect is established ends the
-// session down that path instead of the teardown hook's.
-const UNDELIVERED_REASON =
-	"E_INTERNAL: connect callback delivery failed: Closing";
 
 async function withBlockedConnectWorker(
 	take: boolean,
@@ -71,8 +66,9 @@ describe("a native session whose worker is torn down", () => {
 				3000,
 				"the untaken session closes",
 			);
-			expect(info.code).toBe(0);
-			expect(["", UNDELIVERED_REASON]).toContain(info.reason ?? "(none)");
+			// Whether the teardown hook or the undeliverable connect callback
+			// closes it, the close is quiet: no E_INTERNAL reason for the peer.
+			expect(info).toEqual({ code: 0, reason: "" });
 		});
 	}, 20_000);
 
@@ -88,4 +84,28 @@ describe("a native session whose worker is torn down", () => {
 			expect(info).toEqual({ code: 0, reason: "" });
 		});
 	}, 20_000);
+
+	it("prints nothing to stderr for the teardown", async () => {
+		const child = Bun.spawn(
+			[
+				process.execPath,
+				new URL("../../helpers/worker-teardown-child.ts", import.meta.url)
+					.pathname,
+			],
+			{ stdout: "pipe", stderr: "pipe", env: process.env },
+		);
+		const exited = await withTimeout(child.exited, 30_000, "child exits").catch(
+			(error) => {
+				child.kill();
+				throw error;
+			},
+		);
+		const stdout = await new Response(child.stdout).text();
+		const stderr = await new Response(child.stderr).text();
+		expect({ exited, stdout }).toEqual({
+			exited: 0,
+			stdout: `${JSON.stringify({ code: 0, reason: "" })}\n`.repeat(2),
+		});
+		expect(stderr).not.toContain("webtransport-native");
+	}, 40_000);
 });

@@ -85,6 +85,31 @@ fn report_tsfn_status_counts_failures_only() {
     assert_eq!(TSFN_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed), 2);
 }
 
+#[test]
+fn a_callback_refused_because_its_environment_is_closing_is_reported_only_on_request() {
+    // A worker torn down with a live session refuses every queued callback
+    // with Closing: an expected teardown, so the application's stderr stays
+    // quiet unless expected closes are asked for. Any other status is printed.
+    assert_eq!(
+        crate::tsfn_status_message("on_closed", napi::Status::Closing, false),
+        None
+    );
+    assert_eq!(
+        crate::tsfn_status_message("on_closed", napi::Status::Closing, true).as_deref(),
+        Some(
+            "webtransport-native: on_closed callback not delivered: environment closing (expected)"
+        )
+    );
+    assert_eq!(
+        crate::tsfn_status_message("on_closed", napi::Status::QueueFull, false).as_deref(),
+        Some("webtransport-native: on_closed callback delivery failed: QueueFull")
+    );
+    assert_eq!(
+        crate::tsfn_status_message("on_closed", napi::Status::Ok, true),
+        None
+    );
+}
+
 static CHANNEL_COUNTER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 #[test]
