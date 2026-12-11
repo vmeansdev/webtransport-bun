@@ -115,6 +115,15 @@ changed, why, and how to migrate.
 - **`new WebTransport()` checks `strictW3CErrors`.** A value that is not a
   boolean is `E_INVALID_ARGUMENT`; 0.3.0 read `1` or `"yes"` as `false`. Pass
   `true` or `false`.
+- **`new WebTransport()` checks the shape of its options and `tls`.** An
+  options argument that is not a plain object (`5`, `"x"`, an array, a
+  function), on `new WebTransport(url, options)` and `new
+  WebTransport(session, options)`, and a `tls` that is not a plain object
+  (`null` included, as for `limits`) on the URL constructor, are
+  `E_INVALID_ARGUMENT: options must be an object` / `tls must be an object`,
+  where WebIDL throws a `TypeError`. 0.3.0 read them as omitted, so a
+  misplaced `tls` silently dialed with default verification. `undefined` and
+  `null` options still mean none. Pass an object literal.
 - **Server `host` must be an IP address.** 0.3.0 bound `0.0.0.0` (every IPv4
   interface) for any `host` it could not parse, `"localhost"` included, while
   `address.host` echoed the string. A hostname or malformed literal now throws

@@ -163,7 +163,14 @@ every entry point, by `test/cross-engine/null-options.test.ts`.
 The W3C-shaped constructors are the exception: `new WebTransport(url,
 options)`, `new WebTransport(session, options)` and `new WasmWebTransport(session,
 options)` ignore unknown keys, at the top level and inside `tls` and `limits`,
-as a W3C dictionary does (`docs/PARITY_MATRIX.md`). Pass the same options to
+as a W3C dictionary does (`docs/PARITY_MATRIX.md`). Their options argument
+follows WebIDL's dictionary conversion: `undefined` and `null` mean no
+options, and anything else that is not a plain object (`5`, `"x"`, an array,
+a function) is refused with `E_INVALID_ARGUMENT: options must be an object`,
+where WebIDL throws a `TypeError`. On the URL constructor the package's own
+containers keep the package rule, `null` included: `tls` and `limits` that
+are not plain objects are `E_INVALID_ARGUMENT: tls must be an object` (until
+1.0.0 a non-object options argument or `tls` was read as omitted). Pass the same options to
 `connect()` to have them checked.
 
 The two that wrap a session that is already connected take only the options

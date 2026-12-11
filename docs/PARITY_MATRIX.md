@@ -84,7 +84,11 @@ declared in `WebTransportOptions`, so TypeScript rejects them in an options
 literal; plain JavaScript callers should know they are ignored like any other
 unknown key. Both W3C constructors ignore unknown keys, inside `tls` and
 `limits` too; every other options object of the package refuses them with
-`E_INVALID_ARGUMENT` (`docs/SPEC.md`, "Unknown option keys").
+`E_INVALID_ARGUMENT` (`docs/SPEC.md`, "Unknown option keys"). An options
+argument that is not an object is a `WebTransportError` with
+`E_INVALID_ARGUMENT` where WebIDL throws a `TypeError` (no `strictW3CErrors`
+can be read from it to rename it); unlike WebIDL, an array or a function is
+refused too rather than read as an empty dictionary.
 
 | W3C member | Kind | Status | Notes |
 |---|---|---|---|

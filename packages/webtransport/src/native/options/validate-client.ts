@@ -3,7 +3,10 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "../../shared/errors.js";
-import { assertBooleanOption } from "../../shared/options/options.js";
+import {
+	assertBooleanOption,
+	isPlainOptionsObject,
+} from "../../shared/options/options.js";
 import { validateServerCertificateHashEntries } from "../../shared/options/server-certificate-hashes.js";
 import type { ErrorCode } from "../../shared/types.js";
 import {
@@ -130,6 +133,11 @@ function validateClientTls(
 	tls: ClientTls | undefined,
 	strictW3CErrors?: boolean,
 ): void {
+	// connect()'s key check has already refused a null `tls`; the W3C
+	// constructor reaches here with it and refuses it as it does `limits`.
+	if (tls !== undefined && !isPlainOptionsObject(tls)) {
+		throw invalidClientOption("tls must be an object", strictW3CErrors);
+	}
 	assertBooleanOption(
 		tls?.insecureSkipVerify,
 		"tls.insecureSkipVerify",

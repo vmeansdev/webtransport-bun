@@ -92,3 +92,56 @@ describe("serverCertificateHashes entries", () => {
 		});
 	}
 });
+
+// WebIDL converts `undefined` and `null` to an empty dictionary and throws a
+// TypeError for any other non-object; the package gives that refusal its
+// E_INVALID_ARGUMENT code and, like
+// every container it declares, takes only a plain object. `tls` is a package
+// member, so it follows the container rule `limits` already follows there.
+describe("non-object options and tls", () => {
+	const withOptions: [string, (options: unknown) => unknown][] = [
+		["new WebTransport(url)", (o) => new WebTransport(URL, o as never)],
+		[
+			"new WebTransport(session)",
+			(o) => new WebTransport(noSession, o as never),
+		],
+		[
+			"new WasmWebTransport(session)",
+			(o) => new WasmWebTransport(noSession, o as never),
+		],
+	];
+	for (const [name, build] of withOptions) {
+		test(`${name} refuses a non-object options argument`, () => {
+			for (const options of [5, "x", true, [], () => {}, new Map()]) {
+				expect(refusal(() => build(options))).toEqual(
+					invalid("options must be an object"),
+				);
+			}
+		});
+	}
+
+	test("new WebTransport(url) reads a null options argument as omitted", () => {
+		expect(refusal(() => new WebTransport(URL, null as never))).toBe(
+			"accepted",
+		);
+	});
+
+	test("new WebTransport(url) refuses a non-object tls as connect() does", async () => {
+		for (const tls of [5, "x", true, [], () => {}, null]) {
+			expect(
+				refusal(() => new WebTransport(URL, { limits, tls } as never)),
+			).toEqual(invalid("tls must be an object"));
+			if (tls === null) continue;
+			let caught: unknown;
+			try {
+				await connect(URL, { limits, tls } as never);
+			} catch (error) {
+				caught = error;
+			}
+			const { code, message } = caught as WebTransportError;
+			expect({ code, message } as unknown).toEqual(
+				invalid("tls must be an object"),
+			);
+		}
+	});
+});
