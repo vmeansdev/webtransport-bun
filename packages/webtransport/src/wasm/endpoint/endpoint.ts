@@ -156,6 +156,8 @@ export class WasmEndpoint {
 
 	/** Finish teardown after the manager has released every retained payload. */
 	finishClose(): void {
+		this.pumper.beginClose();
+		this.ops.captureClosedSnapshots();
 		this.pumper.finishClose();
 	}
 

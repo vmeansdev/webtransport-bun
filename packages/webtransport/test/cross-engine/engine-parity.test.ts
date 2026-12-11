@@ -493,12 +493,14 @@ async function overSessionCap(
 	} = { limits: { maxSessions: 1 } },
 	scenario: (
 		open: () => Promise<ClientTransport>,
+		server: RootServerView,
 	) => Promise<unknown> = secondIsRefused,
 ) {
 	const { limits, rateLimits } = refusal;
 	const clients: ClientTransport[] = [];
 	let open: () => Promise<ClientTransport>;
 	let close: () => Promise<void>;
+	let view: RootServerView;
 	if (engine === "native") {
 		const port = nextPort(39000, 2000);
 		const server = createNativeRootServer({
@@ -518,6 +520,12 @@ async function overSessionCap(
 			return wt;
 		};
 		close = () => withTimeout(server.close(), WAIT_MS, "native root close");
+		view = {
+			metricsSnapshot: () => server.metricsSnapshot(),
+			tlsSnapshot: () => server.tlsSnapshot(),
+			setUnknownSniPolicy: (policy) => server.setUnknownSniPolicy(policy),
+			close,
+		};
 	} else {
 		const wasm = wasmModule;
 		if (!wasm) throw new Error("wasm pkg unavailable");
@@ -557,13 +565,84 @@ async function overSessionCap(
 			for (const m of managers) m.close();
 			await withTimeout(server.close(), WAIT_MS, "wasm root close");
 		};
+		view = {
+			metricsSnapshot: () => server.metricsSnapshot(),
+			tlsSnapshot: () => server.tlsSnapshot(),
+			setUnknownSniPolicy: (policy) => server.setUnknownSniPolicy(policy),
+			close: () => withTimeout(server.close(), WAIT_MS, "wasm root close"),
+		};
 	}
 	try {
-		return await scenario(open);
+		return await scenario(open, view);
 	} finally {
 		for (const c of clients) c.close();
 		await close();
 	}
+}
+
+type RootServerView = {
+	metricsSnapshot(): Record<string, unknown>;
+	tlsSnapshot(): { sniServerNames: string[]; unknownSniPolicy: string };
+	setUnknownSniPolicy(policy: "reject" | "default"): Promise<void>;
+	close(): Promise<void>;
+};
+
+const CUMULATIVE_SERVER_COUNTERS = [
+	"limitExceededCount",
+	"rateLimitedCount",
+	"defaultCertSelections",
+	"sniCertSelections",
+	"unknownSniRejectedCount",
+	"datagramsDropped",
+	"datagramsDroppedTooLarge",
+	"datagramsDroppedTransportBuffer",
+] as const;
+
+/**
+ * Under `maxSessions: 1`, `maxDatagramSize: 500` and a burst of two
+ * handshakes: a session, a connect over the cap, a connect over the rate and
+ * one oversize datagram, then `unknownSniPolicy` set to "default". The
+ * cumulative server counters and the TLS snapshot before and after
+ * `server.close()`.
+ */
+async function countersAcrossServerClose(
+	open: () => Promise<ClientTransport>,
+	server: RootServerView,
+) {
+	const first = await open();
+	const refusals = [await outcome(() => open()), await outcome(() => open())];
+	const writer = first.datagrams.writable.getWriter();
+	await writer.write(new Uint8Array(900));
+	writer.releaseLock();
+	const counters = () => {
+		const m = server.metricsSnapshot();
+		return Object.fromEntries(CUMULATIVE_SERVER_COUNTERS.map((k) => [k, m[k]]));
+	};
+	const deadline = Date.now() + WAIT_MS;
+	while (counters().datagramsDroppedTooLarge === 0 && Date.now() < deadline) {
+		await sleep(20);
+	}
+	await server.setUnknownSniPolicy("default");
+	const tls = () => {
+		const { sniServerNames, unknownSniPolicy } = server.tlsSnapshot();
+		return { sniServerNames, unknownSniPolicy };
+	};
+	const before = { counters: counters(), tls: tls() };
+	await server.close();
+	const m = server.metricsSnapshot();
+	const gauges = Object.fromEntries(
+		[
+			"sessionsActive",
+			"handshakesInFlight",
+			"streamsActive",
+			"queuedBytesGlobal",
+		].map((k) => [k, m[k]]),
+	);
+	return {
+		refusals: refusals.map((r) => ("error" in r ? r.error.code : "connected")),
+		before,
+		after: { counters: counters(), gauges, tls: await outcome(tls) },
+	};
 }
 
 /** How a second connect fails, and whether the first session stays open. */
@@ -4797,6 +4876,45 @@ const cases: ParityCase[] = [
 			overSessionCap(engine, {
 				rateLimits: { handshakesPerSec: 1, handshakesBurst: 1 },
 			}),
+	},
+	{
+		name: "a closed root server keeps its cumulative counters and its TLS snapshot",
+		expected: (() => {
+			const counters = {
+				limitExceededCount: 1,
+				rateLimitedCount: 1,
+				defaultCertSelections: 3,
+				sniCertSelections: 0,
+				unknownSniRejectedCount: 0,
+				datagramsDropped: 1,
+				datagramsDroppedTooLarge: 1,
+				datagramsDroppedTransportBuffer: 0,
+			};
+			const tls = { sniServerNames: [], unknownSniPolicy: "default" };
+			return {
+				refusals: ["E_LIMIT_EXCEEDED", "E_RATE_LIMITED"],
+				before: { counters, tls },
+				after: {
+					counters,
+					gauges: {
+						sessionsActive: 0,
+						handshakesInFlight: 0,
+						streamsActive: 0,
+						queuedBytesGlobal: 0,
+					},
+					tls: { ok: tls },
+				},
+			};
+		})(),
+		run: (engine) =>
+			overSessionCap(
+				engine,
+				{
+					limits: { maxSessions: 1, maxDatagramSize: 500 },
+					rateLimits: { handshakesPerSec: 1, handshakesBurst: 2 },
+				},
+				countersAcrossServerClose,
+			),
 	},
 	{
 		name: "an inbound datagram over the server's maxDatagramSize is dropped and counted in datagramsDropped and datagramsDroppedTooLarge",

@@ -8,9 +8,24 @@ import {
 import type { EndpointPump } from "./endpoint-pump.js";
 import type { WasmModule } from "./endpoint-types.js";
 
+/** Governor fields that describe live state, not a running total. */
+const GOVERNOR_GAUGES = [
+	"sessionsActive",
+	"handshakesInFlight",
+	"streamsActiveGlobal",
+	"queuedBytesGlobal",
+	"hostTokensActive",
+	"rateLimitBucketCount",
+	"rateLimitPrefixBucketCount",
+	"wtSessionsActive",
+];
+
 export class EndpointOps {
 	datagramSendError = "";
 	streamWriteError = "";
+	/** The last governor and TLS snapshots, taken just before the eid is freed. */
+	private closedGovernor: string | null = null;
+	private closedTls: string | null = null;
 
 	constructor(
 		public wasm: WasmModule,
@@ -24,8 +39,30 @@ export class EndpointOps {
 	}
 
 	governorSnapshot(): string {
-		if (this.pumper.closed) return "{}";
+		if (this.pumper.closed) return this.closedGovernor ?? "{}";
 		return this.wasm.wt_governor_snapshot(this.eid);
+	}
+
+	/**
+	 * Keep the counters a closed endpoint can no longer be asked for, so a
+	 * scrape after close reads the final totals instead of zero. Live gauges
+	 * read 0: nothing is in flight once the endpoint is gone.
+	 */
+	captureClosedSnapshots(): void {
+		if (this.pumper.closed || this.closedGovernor !== null) return;
+		try {
+			const governor = JSON.parse(this.governorSnapshot()) as Record<
+				string,
+				unknown
+			>;
+			for (const key of GOVERNOR_GAUGES) {
+				if (key in governor) governor[key] = 0;
+			}
+			this.closedGovernor = JSON.stringify(governor);
+		} catch {
+			this.closedGovernor = "{}";
+		}
+		this.closedTls = this.tlsSnapshot();
 	}
 
 	closeConn(conn: number, code = 0, reason = ""): void {
@@ -153,6 +190,7 @@ export class EndpointOps {
 	}
 
 	tlsSnapshot(): string {
+		if (this.pumper.closed && this.closedTls !== null) return this.closedTls;
 		return readEndpointTlsSnapshot(this.wasm, this.eid, this.pumper.closed);
 	}
 

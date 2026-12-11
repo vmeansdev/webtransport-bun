@@ -291,6 +291,25 @@ describe("wasm createServer plug-and-play", () => {
 	);
 
 	test.skipIf(!wasmAvailable)(
+		"a closed server still reports its certificate hash and TLS snapshot",
+		async () => {
+			const relay = new InMemoryRelay();
+			const server = await createServer({
+				port: 4433,
+				tls: { allowSelfSigned: true },
+				wasm,
+				bind: async () => relay.a,
+				onSession: () => {},
+			});
+			const hash = server.certHashBase64;
+			const snapshot = server.tlsSnapshot();
+			await server.close();
+			expect(server.certHashBase64).toBe(hash);
+			expect(server.tlsSnapshot()).toStrictEqual(snapshot);
+		},
+	);
+
+	test.skipIf(!wasmAvailable)(
 		"PEM path: atomic cert at construction; hash matches tlsSnapshot",
 		async () => {
 			const generated = JSON.parse(

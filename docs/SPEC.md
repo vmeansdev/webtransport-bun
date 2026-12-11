@@ -544,7 +544,7 @@ even when its value is `undefined`.
 - `removeSniCert()` removes one SNI hostname mapping in place. An unknown name is refused with `E_INVALID_ARGUMENT` on native and wasm alike (on wasm also for `updateTls({ sniRemove })`, which then applies nothing).
 - The SNI map holds at most 1024 entries; going over is `E_LIMIT_EXCEEDED` and leaves the live map unchanged.
 - `setUnknownSniPolicy()` changes only unknown-SNI behavior in place.
-- `tlsSnapshot()` returns sorted active SNI hostnames in canonical ASCII form plus the current `unknownSniPolicy`.
+- `tlsSnapshot()` returns sorted active SNI hostnames in canonical ASCII form plus the current `unknownSniPolicy`. After `server.close()` it returns the last configuration on both engines (and a wasm server's `certHashBase64` the last default hash; until 1.0.0 a closed wasm server reported an empty configuration and its `certHashBase64` threw `E_TLS`).
 - Operators should review configured Unicode hostnames for homograph/confusable risk; IDNA normalization makes names protocol-correct, not human-safe.
 - `tls.sni` and `unknownSniPolicy` require a non-empty default `certPem` / `keyPem`; they do not participate in the dev self-signed fallback path.
 

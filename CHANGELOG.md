@@ -1197,6 +1197,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server's `metricsSnapshot()` after `server.close()` keeps its final
+  `limitExceededCount`, `rateLimitedCount`, `sniCertSelections`,
+  `defaultCertSelections`, `unknownSniRejectedCount`, `datagramsDropped`,
+  `datagramsDroppedTooLarge` and `datagramsDroppedTransportBuffer`, as native
+  does; they read 0 once the endpoint was freed, so a last scrape showed the
+  counters going backwards. `tlsSnapshot()` and `certHashBase64` after close
+  report the last configuration instead of an empty one and an `E_TLS` throw.
+
 - A refusal from the wasm engine's endpoint constructor that carried no
   `E_*` prefix (unreadable `limits` or `rateLimits`, a malformed config, an
   unexpected `wt_new_server` answer) is a `WebTransportError` with a stable

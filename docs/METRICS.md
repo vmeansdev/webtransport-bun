@@ -83,6 +83,15 @@ every server into one group. Snapshot fields not listed here are available from
 | datagramEnqueueLatency | HistogramSnapshot? | Server `sendDatagram()` enqueue duration histogram; see "Latency histograms" below. Native only; omitted on WASM |
 | streamOpenLatency | HistogramSnapshot? | Server stream-open duration histogram; see "Latency histograms" below. Native only; omitted on WASM |
 
+After `server.close()` resolves, the snapshot keeps the final value of every
+cumulative counter on both engines (`datagramsIn`, `datagramsOut`, the
+`datagramsDropped` family, `rateLimitedCount`, `limitExceededCount`, the SNI
+counters and the backpressure counters), and the live gauges
+(`sessionsActive`, `handshakesInFlight`, `streamsActive`, `queuedBytesGlobal`)
+read 0. Until 1.0.0 a WASM server read its engine-held counters (every one
+above except `datagramsIn`, `datagramsOut` and the backpressure counters) as 0
+once closed.
+
 ### Diagnostic fields
 
 `nativeSessionRegistryEntries`, `nativeTrackedTasks`, `nativeRateLimitEntries`,
