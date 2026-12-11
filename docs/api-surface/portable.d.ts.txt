@@ -644,7 +644,7 @@ export declare class WasmEndpoint {
     releaseHostReservation(token: number): boolean;
     takeLastError(): string;
     governorSnapshot(): string;
-    waitForProgress(maxMs?: number): Promise<void>;
+    waitForProgress(maxMs?: number, since?: number): Promise<void>;
     pump(): void;
     closeConn(conn: number, code?: number, reason?: string): void;
     beginClose(): void;

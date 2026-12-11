@@ -136,8 +136,8 @@ export class WasmEndpoint {
 		return this.ops.governorSnapshot();
 	}
 
-	waitForProgress(maxMs = 50): Promise<void> {
-		return this.pumper.waitForProgress(maxMs);
+	waitForProgress(maxMs?: number, since?: number): Promise<void> {
+		return this.pumper.waitForProgress(maxMs, since);
 	}
 
 	pump(): void {

@@ -1220,6 +1220,18 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Concurrent wasm stream writes on one connection share freed send capacity
+  in turn: the endpoint wakes the write that has waited longest since it last
+  got bytes in, and each write that gets bytes in wakes the next. Every parked
+  write retried on every pump of the endpoint, so 64 writes of 256 KiB made
+  about 320,000 empty writes, and with the server echoing them back 21 to 35
+  of the 64 failed with `E_BACKPRESSURE_TIMEOUT` after 5 s without a byte
+  accepted; all 64 now complete in about 4 s, and in about 11 s through a
+  1.5 MiB/s path where the same burst failed 34 of 64. `docs/OPERATIONS.md`
+  states how each engine shares send capacity and the limit native keeps.
+  The raw `WasmEndpoint.waitForProgress(maxMs?, since?)` takes the time the
+  caller last got bytes in, which orders the parked writes.
+
 - `backpressureWaitCount` is described as it counts: each server
   `sendDatagram()` that waits counts once, however often it is retried, on
   both engines. `docs/METRICS.md` and the Prometheus `HELP` line of
