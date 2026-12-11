@@ -147,6 +147,15 @@ export function teardownStreamErrorCode(reason: unknown): {
 	}
 }
 
+/**
+ * @internal The code a failed write resets the send half with, on both engines: the
+ * peer's own code when it stopped us (STOP_SENDING echoes back as
+ * RESET_STREAM), else 0.
+ */
+export function sendResetCode(err: unknown): number {
+	return err instanceof WebTransportError ? (err.streamErrorCode ?? 0) : 0;
+}
+
 const PEER_STREAM_ERROR_RE =
 	/\b(?:E_STREAM_RESET: stream reset|E_STOP_SENDING: stream stopped) by peer \(code (\d+)\)/;
 

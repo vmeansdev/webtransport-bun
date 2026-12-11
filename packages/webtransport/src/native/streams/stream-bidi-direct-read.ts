@@ -5,6 +5,7 @@ import {
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import {
 	type DirectReadMapping,
+	endsWithSession,
 	normalizeError,
 	sessionClosedError,
 } from "./stream-common.js";
@@ -18,6 +19,8 @@ export type BidiDirectReadHost = {
 	readableEnded(): void;
 	/** A read failed for good: remember why (later writes fail with it). */
 	readFailed(err: Error): void;
+	/** A read found the session ending: the stream ends with it. */
+	endWithSession(): void;
 	stopSending(code: number): void;
 	destroyed(): boolean;
 	destroy(): void;
@@ -27,7 +30,8 @@ export type BidiDirectReadHost = {
  * Hand a bidi stream's receive half to a direct web readable. EOF frees the
  * handle once the writable has finished too, and so does the peer's
  * RESET_STREAM, which ends only the receive half (W3C); the writable stays
- * usable. Any other failed read (the session ending) destroys the stream and
+ * usable. A read the session's end failed ends the stream with its session,
+ * which sends nothing for it; any other failed read destroys the stream and
  * so aborts both halves, and later writes fail with the read error (it is not
  * re-emitted as a Node "error" event: the web stream carries it, as the async
  * iterator's listener used to absorb it). A cancel sends STOP_SENDING and,
@@ -54,7 +58,8 @@ export function bidiDirectReadOwner(
 				return mapped;
 			}
 			host.readFailed(normalizeError(mapped));
-			host.destroy();
+			if (endsWithSession(err)) host.endWithSession();
+			else host.destroy();
 			return mapped;
 		},
 		onCancel: (reason) => {

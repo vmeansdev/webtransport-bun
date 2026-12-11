@@ -1,7 +1,6 @@
 //! ClientBidiStreamHandle write, lazy write-bridge spawn, reset, and finish paths.
 
 use super::*;
-use crate::error::from_reason as wt_from_reason;
 use crate::error::WtResult;
 use crate::stream_fault::StreamFault;
 use napi::Result;
@@ -95,7 +94,7 @@ impl ClientBidiStreamHandle {
         // A finished/reset stream never accepts more data: reject deterministically
         // rather than letting a late write race into the channel behind the FIN.
         if self.finished.load(Ordering::Acquire) {
-            return Err(wt_from_reason("E_STREAM_RESET"));
+            return Err(ended_half_error(self.write_state().as_deref()));
         }
         if let Ok(slot) = self.write_error_slot.lock() {
             if let Some(fault) = slot.as_ref().and_then(|state| state.fault()) {
@@ -129,10 +128,9 @@ impl ClientBidiStreamHandle {
             let deadline = admission_deadline(budget.as_ref());
             if let (Some(b), Some(deadline)) = (budget.as_ref(), deadline) {
                 // Reliable-stream backpressure: park until budget frees (lossless)
-                // instead of erroring, bounded by the backpressure timeout.
-                if !b.reserve_or_wait_until(sz, deadline).await {
-                    return Err(wt_from_reason("E_BACKPRESSURE_TIMEOUT"));
-                }
+                // instead of erroring, bounded by the backpressure timeout and
+                // ended by the session's end.
+                b.reserve_for_write(sz, deadline).await?;
             }
             // Build the chunk NOW, immediately after reserving, so it owns the
             // reservation: every early return below (the finish re-check, a send
@@ -153,7 +151,7 @@ impl ClientBidiStreamHandle {
             // (WHATWG serializes write/close through the facade; this covers the raw
             // handle.)
             if self.finished.load(Ordering::Acquire) {
-                return Err(wt_from_reason("E_STREAM_RESET"));
+                return Err(ended_half_error(self.write_state().as_deref()));
             }
             // On timeout or send failure the chunk drops here, releasing its
             // reservation, and nothing of it is ever written.
@@ -165,6 +163,8 @@ impl ClientBidiStreamHandle {
                 budget.as_ref(),
             )
             .await?;
+            // The session may have ended while the chunk went in.
+            super::state::admitted_before_end(budget.as_ref())?;
         }
         Ok(())
     }

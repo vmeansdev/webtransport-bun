@@ -37,14 +37,16 @@ export interface WasmConnectOptions {
 	/**
 	 * Comma-separated base64 SHA-256 cert hashes to pin (the `hashBase64` from
 	 * `serveOverUdp`/`wt_generate_cert`) — the browser's
-	 * `serverCertificateHashes` trust model. STRONGLY recommended: without it
-	 * the client accepts ANY server certificate.
+	 * `serverCertificateHashes` trust model. Without it or `caPem`, a
+	 * `dev-insecure` test build accepts ANY server certificate and the shipped
+	 * build refuses with `E_TLS`. When present it must be a non-empty string.
 	 */
 	certHashBase64?: string;
 	/**
 	 * PEM bundle of CA roots to verify the server's chain against, as an
 	 * alternative to `certHashBase64` pinning. Mutually exclusive with it, and
-	 * the only roots trusted — wasm has no system trust store.
+	 * the only roots trusted — wasm has no system trust store. When present it
+	 * must be a non-empty string.
 	 */
 	caPem?: string;
 	limits?: WasmLimitsOptions;
@@ -122,6 +124,25 @@ export const WASM_CONNECT_OPTION_KEYS = optionKeys<WasmConnectOptions>()([
 	"debug",
 ]);
 
+/**
+ * Only an omitted trust option means "no pin" / "no CA". A present one that
+ * holds no pin or no PEM text would otherwise read as omitted and fall back
+ * to the accept-any client of a dev build.
+ */
+function assertTrustText(
+	value: unknown,
+	key: "certHashBase64" | "caPem",
+	strict: boolean | undefined,
+): void {
+	if (value === undefined) return;
+	if (typeof value === "string" && value.trim().length > 0) return;
+	throw createW3CMappedError(
+		E_INVALID_ARGUMENT as ErrorCode,
+		`E_INVALID_ARGUMENT: ${key} must be a non-empty string; omit it to pass no ${key === "caPem" ? "CA" : "pin"}`,
+		strict,
+	);
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
 	let binary = "";
 	for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -161,6 +182,8 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 		},
 		strict,
 	);
+	assertTrustText(opts.certHashBase64, "certHashBase64", strict);
+	assertTrustText(opts.caPem, "caPem", strict);
 	let certHashBase64 = opts.certHashBase64;
 	if (opts.serverCertificateHashes !== undefined) {
 		assertKnownEntryKeys(
@@ -182,7 +205,7 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 			.join(",");
 	}
 	const allowPooling = opts.allowPooling === true;
-	if (allowPooling && certHashBase64) {
+	if (allowPooling && certHashBase64 !== undefined) {
 		throw new WebTransportError(
 			E_UNSUPPORTED_ARGUMENT as ErrorCode,
 			"E_UNSUPPORTED_ARGUMENT: serverCertificateHashes cannot be used with allowPooling=true",
@@ -194,7 +217,7 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
 		);
 	}
-	if (certHashBase64 && opts.caPem) {
+	if (certHashBase64 !== undefined && opts.caPem !== undefined) {
 		throw new WebTransportError(
 			E_INVALID_ARGUMENT as ErrorCode,
 			"E_INVALID_ARGUMENT: certHashBase64 and caPem are mutually exclusive",

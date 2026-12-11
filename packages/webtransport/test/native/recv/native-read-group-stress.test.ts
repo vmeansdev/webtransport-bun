@@ -342,7 +342,10 @@ const stalledBody = `${guardSrc}
 	session.close();
 	await guard(session.closed.catch(() => undefined), 10_000, "server session closed");
 	let after = __TESTING__.readGroupStateSnapshotForTests();
-	for (let i = 0; i < 100 && (after.attached > 0 || after.feeding > 0); i++) {
+	// The pump keeps draining what is still queued after the last stream
+	// detaches, one entry per crossing here: wait for the queue too.
+	const unsettled = (s) => Object.values(s).some((n) => n > 0);
+	for (let i = 0; i < 100 && unsettled(after); i++) {
 		await Bun.sleep(20);
 		after = __TESTING__.readGroupStateSnapshotForTests();
 	}

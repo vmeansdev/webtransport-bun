@@ -11,6 +11,10 @@ consumer of `@webtransport-bun/webtransport` inherits that engine risk:
 protocol/security fixes may require coordinated upgrades of this package and
 the fork together.
 
+Both engines also build `quinn-proto` 0.11.19 from a vendored copy carrying
+one added counter (`vendor/quinn-proto-fork/`), so a quinn-proto fix reaches
+this package only when that copy is re-vendored; see the same document.
+
 ## What we support
 
 Support is claimed only after `docs/release-status.json` records

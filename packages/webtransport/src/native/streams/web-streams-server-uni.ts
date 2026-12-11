@@ -17,7 +17,7 @@ import { WT_STOP_SENDING } from "./streams.js";
 import type { ErrorCode } from "../../shared/types.js";
 import type { NativeRecvStreamHandle } from "../addon-types.js";
 import { toWebTransportError } from "../error-helpers.js";
-import type { StreamRegistry } from "./stream-common.js";
+import { endsWithSession, type StreamRegistry } from "./stream-common.js";
 import type { WebTransportReceiveStream } from "../types/types-session.js";
 import {
 	createServerIncomingStreamLoop,
@@ -113,7 +113,9 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 		onPullEnd: () => this.activity.disengage(),
 		onEnd: () => this.release(false),
 		onError: (err) => {
-			this.release(true);
+			// A read the session's end failed ends with the session, whose
+			// teardown waits for the close (see ServerBidiResource.sessionGone).
+			if (!endsWithSession(err)) this.release(true);
 			return toWebTransportError(err);
 		},
 		onCancel: (reason) => this.cancel(reason),

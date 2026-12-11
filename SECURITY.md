@@ -55,7 +55,7 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
 - maxQueuedBytes global/per-session/per-stream
 - maxDatagramSize cap
 3. Rate limits per peer IP and per prefix
-- RateLimitOptions: per-IP handshakesBurst, per-prefix handshakesBurstPerPrefix (/24 IPv4, /64 IPv6). Both also cap the sessions open at once from that IP or prefix (defaults 40 and 100)
+- RateLimitOptions: per-IP handshakesBurst, per-prefix handshakesBurstPerPrefix (/24 IPv4, /64 IPv6). Both also cap the sessions open at once from that IP or prefix (defaults 40 and 100); the per-prefix limit is native-only
 - Over-rate traffic is refused, not punished: a handshake is refused, a stream open is reset, and a datagram over the ingress rate, or one that does not fit the queued-byte budget, is dropped and counted in `datagramsDropped` (the rate case also in `rateLimitedCount`). The session survives, on both the native and wasm engines.
 - The handshake token bucket and the per-IP / per-prefix session caps are
   charged once the QUIC and TLS handshake has finished and the CONNECT
@@ -111,7 +111,7 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
   - scale horizontally
 
 ## Dependency policy
-- Pin wtransport (a vendored fork; see docs/FORK_MAINTENANCE.md) and the transitive QUIC/H3 dependencies (see Cargo.lock).
+- Pin wtransport and quinn-proto (vendored forks that `cargo audit` cannot see; see docs/FORK_MAINTENANCE.md) and the transitive QUIC/H3 dependencies (see Cargo.lock).
 - Monthly dependency update cadence; security patches applied promptly.
 - Respond to CVEs quickly; publish security advisories if needed.
 

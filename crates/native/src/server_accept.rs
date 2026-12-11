@@ -123,8 +123,9 @@ pub(crate) fn spawn_wtransport_server(
                 };
                 handshake::spawn_accept_loop(
                     server,
-                    shutdown_rx,
+                    shutdown_rx.clone(),
                     handshake::AcceptCtx {
+                        shutdown: shutdown_rx,
                         owner_server_id,
                         metrics,
                         limits,

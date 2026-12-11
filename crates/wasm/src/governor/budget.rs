@@ -26,6 +26,9 @@ pub struct GovernorSnapshot {
     /// The share of `datagrams_dropped_count` larger than `maxDatagramSize`
     /// (native's `datagramsDroppedTooLarge`).
     pub datagrams_dropped_too_large_count: u64,
+    /// The share of `datagrams_dropped_count` quinn evicted from a full
+    /// receive buffer, as of the endpoint's last eviction count.
+    pub datagrams_dropped_transport_buffer_count: u64,
 }
 
 #[derive(Clone)]
@@ -84,6 +87,7 @@ pub(super) struct GovernorInner {
     pub(super) limit_exceeded_count: u64,
     pub(super) datagrams_dropped_count: u64,
     pub(super) datagrams_dropped_too_large_count: u64,
+    pub(super) datagrams_dropped_transport_buffer_count: u64,
 }
 
 impl Governor {
@@ -106,6 +110,7 @@ impl Governor {
                 limit_exceeded_count: 0,
                 datagrams_dropped_count: 0,
                 datagrams_dropped_too_large_count: 0,
+                datagrams_dropped_transport_buffer_count: 0,
             })),
         })
     }
@@ -235,6 +240,25 @@ impl Governor {
             .limits
             .max_queued_bytes_global
             .saturating_sub(inner.queued_bytes_global)
+    }
+
+    /// Whether one more datagram of `maxDatagramSize` would overflow this
+    /// session's queued-byte budget: the point at which a server stops pulling
+    /// datagrams from QUIC, as native does. A budget smaller than
+    /// `maxDatagramSize` never stops the pull.
+    pub fn session_datagram_ingest_full(&self, conn: u32, session_id: u64) -> bool {
+        let inner = self.inner.borrow();
+        let budget = inner.limits.max_queued_bytes_per_session;
+        let next = inner.limits.max_datagram_size;
+        if next > budget {
+            return false;
+        }
+        let queued = inner
+            .queued_bytes_per_session
+            .get(&(conn, session_id))
+            .copied()
+            .unwrap_or(0);
+        queued.saturating_add(next) > budget
     }
 
     /// Bytes currently charged to one WebTransport session.

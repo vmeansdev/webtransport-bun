@@ -113,7 +113,7 @@ impl ClientUniSendHandle {
 
     pub(crate) async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {
         if self.finished.load(Ordering::Acquire) {
-            return Err(napi::Error::from_reason("E_STREAM_RESET"));
+            return Err(ended_half_error(self.write_error_slot.as_deref()));
         }
         if let Some(fault) = self.write_error_slot.as_ref().and_then(|s| s.fault()) {
             return Err(fault.into_napi());
@@ -134,17 +134,16 @@ impl ClientUniSendHandle {
             let deadline = admission_deadline(self.budget.as_ref());
             if let (Some(b), Some(deadline)) = (self.budget.as_ref(), deadline) {
                 // Reliable-stream backpressure: park until budget frees (lossless)
-                // instead of erroring, bounded by the backpressure timeout.
-                if !b.reserve_or_wait_until(sz, deadline).await {
-                    return Err(napi::Error::from_reason("E_BACKPRESSURE_TIMEOUT"));
-                }
+                // instead of erroring, bounded by the backpressure timeout and
+                // ended by the session's end.
+                b.reserve_for_write(sz, deadline).await?;
             }
             // Build the chunk immediately after reserving so it owns the reservation:
             // the finish re-check (and a send failure) below then drop it and release
             // the bytes. Building it after the re-check would leak the reservation.
             let chunk = StreamChunk::new(bytes, self.budget.clone(), sz);
             if self.finished.load(Ordering::Acquire) {
-                return Err(napi::Error::from_reason("E_STREAM_RESET"));
+                return Err(ended_half_error(self.write_error_slot.as_deref()));
             }
             // On timeout or send failure the chunk drops here, releasing its
             // reservation, and nothing of it is ever written.
@@ -156,6 +155,8 @@ impl ClientUniSendHandle {
                 self.budget.as_ref(),
             )
             .await?;
+            // The session may have ended while the chunk went in.
+            super::state::admitted_before_end(self.budget.as_ref())?;
         }
         Ok(())
     }

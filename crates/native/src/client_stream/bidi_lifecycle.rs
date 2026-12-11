@@ -57,6 +57,10 @@ impl ClientBidiStreamHandle {
             .lock()
             .map_err(|_| napi::Error::from_reason("E_INTERNAL: deferred error lock poisoned"))?
             .replace(read_error_slot.expect("receive bridge always has an error slot"));
+        if stop_bridge_started_after_abort(&self.stop_tx, &self.read_aborted, &self.read_stop_code)
+        {
+            return Err(crate::error::from_reason("E_STREAM_RESET"));
+        }
         self.read_ownership.mark_bridged();
         Ok(())
     }
@@ -74,9 +78,10 @@ impl ClientBidiStreamHandle {
         if let Ok(mut write) = self.write_tx.lock() {
             write.take();
         }
-        if let Ok(mut lazy) = self.lazy_send_stream.lock() {
-            lazy.take();
-        }
+        end_unfinished_lazy_send(
+            &self.lazy_send_stream,
+            self.delivered.load(Ordering::Acquire),
+        );
         self.end_idle_send_watch();
         release_send_slot(&self.send_slot);
         if let Ok(mut deferred) = self.deferred_recv.lock() {

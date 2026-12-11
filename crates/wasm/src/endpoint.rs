@@ -116,6 +116,10 @@ pub struct WtEndpoint {
     /// packet or timer touched.
     #[cfg(test)]
     pub(super) drive_counts: HashMap<ConnectionHandle, u64>,
+    /// Capacity waiters popped and re-driven, so tests can assert how often
+    /// a capacity change visits a parked connection.
+    #[cfg(test)]
+    pub(super) capacity_waiter_visits: u64,
     /// WT stream handles the consumer paused: their recv data stays in quinn's
     /// buffer (exerting QUIC flow control on the sender) until resumed.
     pub(super) paused: HashSet<u32>,

@@ -14,9 +14,9 @@ use crate::client_stream::StreamBudget;
 use crate::server_metrics::ServerMetrics;
 use crate::CLIENT_RUNTIME;
 use napi::threadsafe_function::{ErrorStrategy, ThreadsafeFunction};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};
+use tokio::sync::{mpsc, watch, Mutex as TokioMutex};
 
 impl ClientSessionHandle {
     #[allow(clippy::too_many_arguments)]
@@ -49,8 +49,9 @@ impl ClientSessionHandle {
             log: log.clone(),
             ..ClientMetrics::default()
         });
-        let closed_flag = Arc::new(AtomicBool::new(false));
-        let lifecycle_notify = Arc::new(Notify::new());
+        // The session's one ended flag: its stream budgets read it too.
+        let closed_flag = cm.stream_budget.lifecycle.flag();
+        let lifecycle_notify = cm.stream_budget.lifecycle.notifier();
 
         let budget_metrics = Arc::new(ServerMetrics::default());
         let session_metrics = Arc::clone(&cm.stream_budget);

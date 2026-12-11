@@ -1,4 +1,9 @@
-# Maintaining the wtransport fork dependency
+# Maintaining the forked dependencies
+
+This project builds two forked dependencies from vendored copies in
+`vendor/`: `wtransport` (native engine only, most of this page) and
+`quinn-proto` (both engines; see
+[The vendored quinn-proto fork](#the-vendored-quinn-proto-fork) at the end).
 
 The native backend depends on a **fork** of `wtransport`, not the crates.io
 release, because upstream 0.7.1 has neither 0-RTT support, the WebTransport
@@ -115,8 +120,9 @@ cargo test --locked -p wtransport --features dangerous-configuration,self-signed
 
 That includes `wtransport/tests/zero_rtt.rs`, `session_close.rs`,
 `session_drain.rs`, `qpack_dynamic.rs` and the datagram-pump tests. Run the
-same command in `vendor/wtransport-fork/` after changing the vendored tree:
-webtransport-bun CI runs **neither** the fork's suite nor the vendored copy's.
+same command in `vendor/wtransport-fork/` after changing the vendored tree.
+webtransport-bun CI runs the vendored copy's suite (`test.yml`, Linux) but not
+the fork repository's.
 
 Cadence: at minimum whenever upstream ships a correctness or security fix that
 touches the transport/H3/TLS paths, and opportunistically otherwise so the
@@ -168,3 +174,93 @@ then, the obligations above hold.
    rebuild the native addon and run the canonical suites.
 8. Manually re-check advisories for wtransport/quinn/rustls, since `cargo audit`
    will not.
+
+## The vendored quinn-proto fork
+
+Both engines report `datagramsDroppedTransportBuffer`, the received datagrams
+quinn-proto evicts from a full receive buffer, live. Upstream quinn-proto
+0.11.19 evicts them with only a `debug!` log, so `vendor/quinn-proto-fork/`
+carries the published 0.11.19 crate plus one commit that adds
+`ConnectionStats::datagrams_dropped`.
+
+- Upstream: `quinn-rs/quinn` tag `quinn-proto-0.11.19` (`8192ed39`).
+- Fork: [`vmeansdev/quinn`](https://github.com/vmeansdev/quinn), branch
+  `feat/datagram-drop-stats` at `f8265342`, that one commit on top of the tag.
+  Unlike wtransport it is not pinned as a git dependency: nothing in any
+  manifest names the fork, so the build never needs it. Keep the branch (or
+  a tag on `f8265342`) so the vendored commit can be traced and rebased.
+- The root `Cargo.toml`, `crates/wasm/Cargo.toml`, `tools/fuzz/Cargo.toml`
+  and `vendor/wtransport-fork/Cargo.toml` are four separate workspaces, and a
+  `[patch]` applies only in the workspace that declares it, so each has
+
+  ```toml
+  [patch.crates-io]
+  quinn-proto = { path = "…/vendor/quinn-proto-fork" }
+  ```
+
+  The vendored crate keeps version `0.11.19` so that `quinn 0.11` (through
+  wtransport), `crates/native`'s exact `quinn-proto = "=0.11.19"` pin and
+  `crates/wasm` all resolve to it. Two quinn-protos in one graph would make
+  the `ConnectionIdGenerator` that `crates/native` implements a different
+  trait from the one quinn accepts. `cargo tree -i quinn-proto` in each
+  workspace must show one copy, a path package with no `source` line in the
+  lockfile.
+- `git log -- vendor/quinn-proto-fork` shows the verbatim import, then the
+  fork commit, then a `Cargo.lock`-only commit that moves rustls and
+  rustls-webpki past RustSec advisories; `vendor/quinn-proto-fork/VENDORED.md` records them and how to
+  regenerate the tree.
+
+### Standing obligations
+
+- **Advisories are watched by hand.** `cargo audit` (`test.yml`, the
+  `security` job of `release.yml`, `trivy.yml` and `scripts/test_ci_local.sh`,
+  over the root and `crates/wasm` lockfiles) matches registry packages only,
+  and a path package is not one: a RustSec advisory against `quinn-proto`
+  will **not** fail it. The same holds for Dependabot. Trivy's filesystem
+  scans do read `vendor/quinn-proto-fork/Cargo.lock`, the published crate's
+  own lock with advisory-affected entries bumped (it pins the crate's test and optional dependencies, and is used
+  only by the vendored suite), so an advisory there can fail them without
+  touching what ships. Watch RustSec and GitHub advisories for
+  `quinn-proto` along with the wtransport list above; a `cargo audit` pass
+  says nothing about it.
+- **A quinn-proto release is not picked up.** `cargo update` cannot move a
+  path package, so a fix upstream ships in a new quinn-proto version reaches
+  this project only by re-vendoring (below).
+- **The suite runs in CI.** `test.yml` runs
+  `cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml`
+  (Linux) next to the wtransport fork's suite, as does
+  `scripts/test_ci_local.sh`, against that `Cargo.lock`.
+- **Do not edit the vendored tree beyond the fork commit.** The one exception
+  is `Cargo.lock`, which may be bumped to clear an advisory against a test or
+  optional dependency (record it in `VENDORED.md`). A further source change
+  belongs on the fork branch first, so the vendored tree stays "published
+  crate + fork commits".
+
+### Rebasing onto a new quinn-proto release
+
+1. In a clone of the fork, tag the current tip, then rebase
+   `feat/datagram-drop-stats` onto the upstream `quinn-proto-X` tag and run
+   quinn-proto's suite there (`cargo test -p quinn-proto`).
+2. Push the fork (a maintainer action; agents do not push).
+3. Replace `vendor/quinn-proto-fork/` with the published `quinn-proto-X`
+   crate (`src/`, `Cargo.toml`, `Cargo.lock`, licences), keep `VENDORED.md`,
+   and re-add the empty `[workspace]` table to `Cargo.toml`. Commit that
+   verbatim import on its own.
+4. Apply the fork commit (`git apply -p2 --directory=vendor/quinn-proto-fork`
+   on its `format-patch`) as its own commit, and check that `diff -r` of
+   `src/` against the registry copy shows exactly that commit.
+5. Move `crates/native`'s exact pin to `=X`, then run
+   `cargo update -p quinn-proto` in each of the four workspaces and confirm
+   no other package moved and `cargo tree -i quinn-proto` shows one copy.
+6. Run the vendored suite, `cargo test --workspace`, the wasm crate's tests,
+   rebuild the addon and both WASM packages, and run the canonical suites
+   (`test/cross-engine/datagram-receive-overflow.test.ts` covers the
+   counter on both engines).
+7. Re-check quinn-proto advisories by hand.
+
+When a quinn-proto release ships an equivalent counter, drop the fork:
+delete `vendor/quinn-proto-fork/` and the four `[patch.crates-io]` entries,
+read the upstream field where `ConnectionStats::datagrams_dropped` is read
+today (`crates/native/src/session_registry/ops.rs`,
+`crates/native/src/server_accept/datagram_loop.rs`,
+`crates/wasm/src/endpoint/datagrams.rs`), and refresh the lockfiles.

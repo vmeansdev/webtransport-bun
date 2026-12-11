@@ -104,7 +104,7 @@ pub(super) async fn watch_lazy_send_stop(
         Ok(mut lazy) => {
             let taken = lazy.take();
             if taken.is_some() {
-                state.record_fault(StreamFault::PeerStopped(code));
+                state.record_fault(StreamFault::peer_stopped(raw.into_inner()));
             }
             taken
         }

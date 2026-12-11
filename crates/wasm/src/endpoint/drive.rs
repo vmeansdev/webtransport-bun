@@ -45,24 +45,10 @@ impl WtEndpoint {
                     // Peer STOP_SENDING on OUR send half: writes will fail from
                     // now on. The recv half (if any) is untouched — this is NOT
                     // an inbound reset.
-                    self.on_stream_stopped(
-                        h,
-                        id,
-                        classify_peer_stream_code(error_code.into_inner()),
-                    );
+                    self.on_stream_stopped(h, id, error_code);
                 }
                 QuicEvent::Stream(StreamEvent::Finished { id }) => {
-                    // The peer acknowledged our FIN, so it has the close
-                    // capsule: release the receive half of that CONNECT stream.
-                    let closing = self
-                        .sessions
-                        .get_mut(&h)
-                        .is_some_and(|s| s.connect_stop_after_fin_ack.remove(&id));
-                    if closing {
-                        if let Some(conn) = self.conns.get_mut(&h) {
-                            let _ = conn.recv_stream(id).stop(VarInt::from_u32(0));
-                        }
-                    }
+                    self.on_stream_finished(h, id);
                 }
                 QuicEvent::DatagramReceived => {
                     self.drain_datagrams(h, now);
@@ -156,6 +142,7 @@ impl WtEndpoint {
 
     pub(super) fn cleanup_connection(&mut self, h: ConnectionHandle, now: Instant) {
         self.locally_closed.remove(&h);
+        self.count_datagram_evictions(h);
         if let Some(conn) = self.conns.remove(&h) {
             // quinn's Endpoint only forgets a connection (CID index, slab slot)
             // once it is told the connection drained.

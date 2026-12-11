@@ -6,6 +6,13 @@ import type { WasmModule } from "./endpoint/endpoint.js";
 import { decodePem } from "../shared/options/server-tls-args.js";
 import type { UdpTransport } from "./transport/wasm-relay.js";
 import type { WasmServerSession } from "./server/wasm-server-session.js";
+import type { WasmSession } from "./session/session.js";
+import {
+	ONSESSION_FAILED_CLOSE_CODE,
+	ONSESSION_FAILED_CLOSE_REASON,
+	onSessionFailureEvent,
+	reportOnSessionFailure,
+} from "../shared/onsession-failure.js";
 
 /** One SNI mapping: a server name and the PEM pair to serve for it. */
 export type WasmSniEntry = {
@@ -118,26 +125,47 @@ export function decodeSniEntry(entry: WasmSniEntry): {
 }
 
 /**
- * Surface a failure thrown or rejected by the user's `onSession` callback on
- * the manager's callback channel, matching how the pump reports a synchronous
- * throw. Falls back to the console when no hook is installed, or before the
- * manager exists.
+ * End the session whose `onSession` callback threw or rejected, as the native
+ * server does: the fixed close pair on the wire, the exception text in
+ * the server's `log` only (as a `session_callback_failed` event). A manager
+ * `onCallbackError` hook, when installed, still gets the error; with neither a
+ * log nor a hook it goes to the console rather than nowhere.
+ *
+ * @internal
  */
 export function reportSessionCallbackError(
 	manager: WasmTransportManager | null,
+	session: WasmSession,
+	how: "threw" | "rejected",
 	err: unknown,
+	logging: boolean,
 ): void {
+	session.close({
+		code: ONSESSION_FAILED_CLOSE_CODE,
+		reason: ONSESSION_FAILED_CLOSE_REASON,
+	});
+	let hooked = false;
 	const hook = manager?.onCallbackError;
 	if (hook) {
 		try {
 			hook.call(manager, err);
-			return;
+			hooked = true;
 		} catch {
-			// The hook itself threw — fall through to the console so the
-			// original failure is not swallowed.
+			// The hook itself threw; report the original failure below.
 		}
 	}
-	console.error("wasm createServer: onSession callback failed:", err);
+	if (hooked && !logging) return;
+	const { peer } = session;
+	reportOnSessionFailure(
+		manager && logging
+			? (event) => manager.emitLog("session_callback_failed", event)
+			: null,
+		onSessionFailureEvent(how, err, {
+			sessionId: String(session.sessionId),
+			peerIp: peer.ip,
+			peerPort: peer.port,
+		}),
+	);
 }
 
 /**

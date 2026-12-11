@@ -1,9 +1,9 @@
 //! Events surfaced from the bridge to JS, plus a compact wire form for poll_event.
 //!
-//! Wire version 3 (see `PRODUCTION_BUILD.json` `eventWireVersion`): session_id on
+//! Wire version 4 (see `PRODUCTION_BUILD.json` `eventWireVersion`): session_id on
 //! session-scoped events, `SessionClosed` tag 9 carrying the peer's close reason,
-//! and `SessionDraining` tag 10. Hosts should treat a mismatch as a
-//! build/packaging error (no runtime negotiation this round).
+//! `SessionDraining` tag 10, and `StreamFinished` tag 11. Hosts should treat a
+//! mismatch as a build/packaging error (no runtime negotiation this round).
 use crate::varint;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +45,10 @@ pub enum WtEvent {
     /// The peer sent STOP_SENDING for our send half of a stream: further
     /// writes will fail. The recv half (if any) is unaffected.
     StreamStopped { conn: u32, stream: u32, code: u32 },
+    /// The peer acknowledged every byte and the FIN of our send half: the
+    /// stream's `finish` is complete. Not raised for a send half that was
+    /// reset or stopped first, nor for one whose session ended first.
+    StreamFinished { conn: u32, stream: u32 },
     /// A WebTransport session closed; the QUIC connection stays up. `reason` is
     /// the peer's `WT_CLOSE_SESSION` reason (empty when it sent none, or when
     /// the session ended without a capsule). `detail` is the local engine's
@@ -75,6 +79,7 @@ pub mod tag {
     pub const STREAM_STOPPED: u8 = 8;
     pub const SESSION_CLOSED: u8 = 9;
     pub const SESSION_DRAINING: u8 = 10;
+    pub const STREAM_FINISHED: u8 = 11;
 }
 
 fn varint_width(value: u64) -> usize {
@@ -144,6 +149,7 @@ fn encoded_capacity_hint(event: &WtEvent, host_token: Option<u32>) -> usize {
             add(detail.len());
         }
         WtEvent::SessionDraining { session_id, .. } => add(varint_width(*session_id)),
+        WtEvent::StreamFinished { stream, .. } => add(varint_width(*stream as u64)),
     }
     capacity
 }
@@ -160,6 +166,7 @@ impl WtEvent {
             | WtEvent::StreamData { conn, .. }
             | WtEvent::StreamReset { conn, .. }
             | WtEvent::StreamStopped { conn, .. }
+            | WtEvent::StreamFinished { conn, .. }
             | WtEvent::SessionClosed { conn, .. }
             | WtEvent::SessionDraining { conn, .. } => *conn,
         }
@@ -261,6 +268,11 @@ impl WtEvent {
                 out.push(tag::SESSION_DRAINING);
                 varint::encode(*conn as u64, &mut out);
                 varint::encode(*session_id, &mut out);
+            }
+            WtEvent::StreamFinished { conn, stream } => {
+                out.push(tag::STREAM_FINISHED);
+                varint::encode(*conn as u64, &mut out);
+                varint::encode(*stream as u64, &mut out);
             }
         }
         out

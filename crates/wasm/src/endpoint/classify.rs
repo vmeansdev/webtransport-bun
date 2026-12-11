@@ -210,6 +210,9 @@ pub(super) const HALF_SEND: u8 = 2;
 /// Set on a peer stream that was counted against its session's stream credit;
 /// its credit is given back when both halves are done.
 pub(super) const STREAM_COUNTED: u8 = 4;
+/// Set on a send half the peer stopped with `WT_SESSION_GONE`: its session is
+/// ending, so the half is kept until it does and a write reports that.
+pub(super) const SEND_SESSION_GONE: u8 = 8;
 /// Client keep-alive ping cadence — well under the idle timeout so a healthy
 /// client session never idles out on its own timer.
 pub(super) const KEEP_ALIVE_INTERVAL_MS: u64 = 3_000;

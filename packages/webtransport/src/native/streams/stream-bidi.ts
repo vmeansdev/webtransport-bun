@@ -1,5 +1,5 @@
 import { Duplex, type DuplexOptions } from "node:stream";
-import { checkStreamErrorCode } from "../../shared/errors.js";
+import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
 import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
@@ -7,18 +7,19 @@ import { bidiDirectReadOwner } from "./stream-bidi-direct-read.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,
+	endsWithSession,
 	type Resettable,
 	type SendAbortable,
 	type SessionEndable,
 	type StopSendable,
 	type StreamHandleId,
-	sendResetCode,
 	sessionClosedError,
 	streamError,
 	teardownNativeBidiHandle,
 	type WriteErrorSource,
 	WT_ABORT_SEND,
 	WT_DIRECT_READ_OWNER,
+	WT_ENDED_WITH_SESSION,
 	WT_RESET,
 	WT_SESSION_END,
 	WT_STOP_SENDING,
@@ -71,10 +72,7 @@ export class BidiStream
 			...opts,
 			allowHalfOpen: true,
 			// autoDestroy stays false: it interferes with the separately-exposed
-			// Web Readable/Writable lifecycle. Instead we free the native handle
-			// explicitly once BOTH halves complete (see the end/finish listeners
-			// below) — previously the handle was stranded until GC on a bidi
-			// stream that completed cleanly.
+			// Web Readable/Writable lifecycle (see the end/finish listeners).
 			autoDestroy: false,
 			readableHighWaterMark: opts.readableHighWaterMark ?? 256 * 1024,
 			writableHighWaterMark: opts.writableHighWaterMark ?? 256 * 1024,
@@ -82,13 +80,10 @@ export class BidiStream
 		this.#nativeHandle = opts.nativeHandle;
 		this.#strictStreamErrors =
 			opts.strictStreamErrors ?? DEFAULT_STRICT_STREAM_ERRORS;
-		// Free the native handle when the stream completes cleanly: with
-		// autoDestroy:false, a bidi stream whose readable reaches EOF and whose
-		// writable finishes never runs _destroy() on its own, stranding the
-		// native handle until GC. Destroy once BOTH halves are done (half-open
-		// lifetimes are preserved because we wait for both events). A direct
-		// web readable reports its EOF through the same path (see
-		// WT_DIRECT_READ_OWNER), since Node's "end" never fires for it.
+		// With autoDestroy off nothing runs _destroy() once both halves
+		// completed cleanly, so the handle would wait for GC: destroy once BOTH
+		// are done (half-open lifetimes are kept). A direct web readable
+		// reports its EOF here too (WT_DIRECT_READ_OWNER); "end" never fires.
 		this.once("end", () => this.#markReadableEnded());
 		this.once("finish", () => {
 			this.#writableFinished = true;
@@ -112,20 +107,19 @@ export class BidiStream
 	 * A failed write or finish terminates the stream: it is destroyed with the
 	 * error, which resets the send half (echoing the peer's STOP_SENDING code
 	 * when that is the failure) and later writes fail with the same error.
-	 * Node's own handling is insufficient here: with autoDestroy off it errors
-	 * the writable without destroying it, so later writes buffer forever with
-	 * their callbacks never run. The receive half goes too: a Node `Duplex`
-	 * has one `destroy()`. Under a direct web readable (the W3C facade) only
-	 * the send half is reset: the web writable is already errored, so Node's
-	 * writable is never written again, and the readable keeps delivering.
+	 * With autoDestroy off Node only errors the writable, and later writes
+	 * would buffer forever. The receive half goes too: a `Duplex` has one
+	 * `destroy()`. Under a direct web readable (the W3C facade) only the send
+	 * half is reset, and the readable keeps delivering. A failure that is the
+	 * session's end ends the stream with it, with nothing on the wire.
 	 */
 	#failSend(err: Error): void {
 		if (this.#sendError || this.#destroyed) return;
 		this.#sendError = err;
-		if (!this.#direct) {
-			this.destroy(err);
-			return;
-		}
+		const withSession = endsWithSession(err);
+		if (withSession) this[WT_SESSION_END]();
+		if (!this.#direct) this.destroy(err);
+		if (!this.#direct || withSession) return;
 		try {
 			this.#nativeHandle?.reset?.(sendResetCode(err));
 		} catch {
@@ -152,6 +146,7 @@ export class BidiStream
 				readFailed: (err) => {
 					this.#readError ??= err;
 				},
+				endWithSession: () => this[WT_SESSION_END](),
 				stopSending: (code) => this[WT_STOP_SENDING](code),
 				destroyed: () => this.destroyed,
 				destroy: () => this.destroy(),
@@ -171,6 +166,7 @@ export class BidiStream
 		readNativeIntoNode(this, this.#nativeHandle, {
 			sessionEnded: () => this.#sessionEnded,
 			destroyed: () => this.#destroyed,
+			endWithSession: () => this[WT_SESSION_END](),
 		});
 	}
 
@@ -204,17 +200,16 @@ export class BidiStream
 	): void {
 		if (!this.#destroyed) {
 			this.#destroyed = true;
-			const nativeHandle = this.#nativeHandle;
-			// A forced destroy can leave a pending native read() promise holding the
-			// N-API handle alive. Abort both halves unless both Node halves completed
-			// cleanly, so session teardown wakes that read and releases the native
-			// stream object without adding a reset to a clean FIN/finish path.
-			teardownNativeBidiHandle(
-				nativeHandle,
-				!this.#nativeTerminationRequested &&
-					Boolean(error || !this.#readableEnded || !this.#writableFinished),
-				this.#sendError,
-			);
+			// A pending native read() can keep the handle alive: abort both halves
+			// unless both completed cleanly. Once the session ended (or a read or
+			// write found it ending), it disposes the handle after the close.
+			if (!this.#sessionEnded)
+				teardownNativeBidiHandle(
+					this.#nativeHandle,
+					!this.#nativeTerminationRequested &&
+						Boolean(error || !this.#readableEnded || !this.#writableFinished),
+					this.#sendError,
+				);
 			this.#nativeHandle = null;
 		}
 		callback(error);
@@ -245,6 +240,10 @@ export class BidiStream
 		if (!this.#destroyed && !this.#direct && this.readableLength > 0) {
 			this.destroy(sessionClosedError());
 		}
+	}
+
+	[WT_ENDED_WITH_SESSION](): boolean {
+		return this.#sessionEnded;
 	}
 
 	/**

@@ -59,6 +59,7 @@ When `allowPooling: true`, the runtime uses **endpoint-level pooling**:
   - **Lifetime.** A pooled manager that has been closed leaves the pool and is never handed out again. Each pooled connect holds a lease on its manager until its session closes (or the connect fails); eviction closes only idle managers (no lease, no live session), least recently used first. At the cap (32) with every manager in use, a connect that needs a new endpoint fails with `E_LIMIT_EXCEEDED`.
   - **Transport ownership.** After option validation `connectWasm` owns the `UdpTransport` it was given. A new manager closes it when the manager closes (explicitly, by eviction, or on a failed connect); on a pool hit the caller's unused transport is closed before `connectWasm` returns, and the pooled manager keeps its own. Validation errors are thrown before ownership moves. A manager that is not pooled closes itself, and releases its transport, once its QUIC connection has ended (the engine ends it one handshake timeout after the last session closes), so a program that only calls `session.close()` can exit; it is a single-connection manager. A pooled manager stays in the pool, with its socket, until it is closed or evicted.
   - **W3C connect-time options.** `connectWasm`, and through it `connectWasmUnified` / `createUnifiedClient`, takes the W3C options native takes on `new WebTransport(url, options)` and applies them to the connection: `allowPooling`, `requireUnreliable`, `congestionControl`, and `serverCertificateHashes` (the W3C array `serverCertificateHashes(cert)` returns; it pins exactly those SHA-256 digests, like `certHashBase64`). They are checked before anything is dialed, with the native constructor's validator, messages and `strictW3CErrors` names, so an invalid option leaves nothing established on the server: `allowPooling` with a pin is `E_UNSUPPORTED_ARGUMENT` named `NotSupportedError`, an empty array, a non-32-byte digest or a pin beside `certHashBase64` or `caPem` is `E_INVALID_ARGUMENT`, another algorithm `E_UNSUPPORTED_ARGUMENT`. `createUnifiedClient`'s wasm args are `connectWasmUnified`'s positional arguments plus every `WasmConnectOptions` field, `caPem` included.
+  - **Trust options.** `certHashBase64` (comma-separated base64 SHA-256 pins) or `caPem` (the PEM CA roots to verify against, the only roots trusted) decides how a wasm client trusts the server; they are mutually exclusive. Only omitting a key means "no pin" or "no CA": a present `certHashBase64` or `caPem` must be a non-empty string, and `""`, a whitespace-only string, `null` or a non-string is `E_INVALID_ARGUMENT` naming the key, refused before anything is dialed on `connectWasm`, `connectWasmUnified` and `createUnifiedClient`. With neither key (nor `serverCertificateHashes`) the test build (`crates/wasm/pkg`, `dev-insecure`) accepts any server certificate, and the shipped build, which has no accept-any client, refuses with `E_TLS`. Until 1.0.0 an empty or `null` value read as omitted, so a test build accepted any certificate for `certHashBase64: ""`, and the shipped build's refusal was a plain `Error` with no code.
   - **Ticket store (client).** `ticketStore.take()` that rejects or does not settle within `limits.handshakeTimeoutMs` degrades the connect to a full handshake (no 0-RTT) and is reported through the manager's callback-error reporting (`onCallbackError`, `takeResourceError()`); a `put()` that rejects or does not settle within the same bound cannot hang `manager.close()`, which rejects and reports. A wasm server rejects `ticketStore` with `E_UNSUPPORTED_ARGUMENT` (it is a client-ticket option; the server keeps its ticket keys inside the engine).
 - **Terminology:** Use "endpoint pooling" (reuse of `Endpoint`) — not "connection pooling" or "session pooling."
 
@@ -523,7 +524,7 @@ Server construction and TLS management errors:
 
 - `createServer()` throws synchronously, and the TLS methods reject, with a `WebTransportError` whose `code` is the stable `E_*` (never a raw Node-API error).
 - `port` must be an integer in `0..65535` (`0` picks an ephemeral port); anything else, including a missing `port`, is `E_INVALID_ARGUMENT`. The same rule holds on every server entry point, wasm `createServer` and `serveOverUdp` (`localPort`) included, and so does the `host` rule (an IP literal; `serveOverUdp`'s `localAddress`): until 1.0.0 `serveOverUdp` passed `localPort: "0"` and `localAddress: "localhost"` through and `localPort: -1` reached Bun's bind as a raw `TypeError`. Other malformed options are `E_INVALID_ARGUMENT` too, and an option this build or platform cannot honor is `E_UNSUPPORTED_ARGUMENT`.
-- TLS configuration refusals follow one rule on native and wasm. `E_TLS`: the certificate/key/CA material itself is missing, unparseable, mismatched or unusable (no certificate in the PEM, a key that does not match the certificate, a required `certPem`/`keyPem` absent). `E_INVALID_ARGUMENT`: the request is malformed (an invalid, duplicate or unknown `serverName`, an invalid `unknownSniPolicy`, malformed update JSON, SNI entries without an explicit default certificate, a `certPem` without a `keyPem` or the reverse on the root, `/portable` and wasm `createServer` alike (and in `updateCert()` / `updateTls()`), a client `serverCertificateHashes` (`certHashBase64` on wasm) together with `caPem`, a native client `serverCertificateHashes` together with `tls.insecureSkipVerify: true` (the wasm client has no skip-verify option), an unparsable client URL). `E_LIMIT_EXCEEDED`: an SNI map over its 1024-entry cap, on native and wasm alike (`createServer`, `updateTls`, `replaceSniCerts`, or an `upsertSniCert` of a new name); replacing an existing name at the cap is allowed. `E_UNSUPPORTED_ARGUMENT`: the build or endpoint cannot honor the option (a non-empty server `tls.caPem` and a server `tls.serverName`, on `createServer` and `updateTls()` of both engines and on `/portable` `createServer`, which declares neither but refuses them with this code rather than as unknown keys; a wasm endpoint with no live TLS resolver). A TLS method argument of the wrong type (a missing or non-object argument, a PEM that is not a string or `Uint8Array`, a non-array `sni`/`sniUpsert`/`sniRemove`/`replaceSniCerts` argument, a non-string `serverName`, `setUnknownSniPolicy(undefined)`) is `E_INVALID_ARGUMENT` on both engines, never `E_INTERNAL`. `E_INTERNAL` is kept for genuine internal failures only.
+- TLS configuration refusals follow one rule on native and wasm. `E_TLS`: the certificate/key/CA material itself is missing, unparseable, mismatched or unusable (no certificate in the PEM, a key that does not match the certificate, a required `certPem`/`keyPem` absent, a wasm client with neither a pin nor `caPem` in the shipped build, which has no accept-any client). `E_INVALID_ARGUMENT`: the request is malformed (an invalid, duplicate or unknown `serverName`, an invalid `unknownSniPolicy`, malformed update JSON, SNI entries without an explicit default certificate, a `certPem` without a `keyPem` or the reverse on the root, `/portable` and wasm `createServer` alike (and in `updateCert()` / `updateTls()`), a client `serverCertificateHashes` (`certHashBase64` on wasm) together with `caPem`, a wasm client `certHashBase64` or `caPem` that is present but not a non-empty string, a native client `serverCertificateHashes` together with `tls.insecureSkipVerify: true` (the wasm client has no skip-verify option), an unparsable client URL). `E_LIMIT_EXCEEDED`: an SNI map over its 1024-entry cap, on native and wasm alike (`createServer`, `updateTls`, `replaceSniCerts`, or an `upsertSniCert` of a new name); replacing an existing name at the cap is allowed. `E_UNSUPPORTED_ARGUMENT`: the build or endpoint cannot honor the option (a non-empty server `tls.caPem` and a server `tls.serverName`, on `createServer` and `updateTls()` of both engines and on `/portable` `createServer`, which declares neither but refuses them with this code rather than as unknown keys; a wasm endpoint with no live TLS resolver). A TLS method argument of the wrong type (a missing or non-object argument, a PEM that is not a string or `Uint8Array`, a non-array `sni`/`sniUpsert`/`sniRemove`/`replaceSniCerts` argument, a non-string `serverName`, `setUnknownSniPolicy(undefined)`) is `E_INVALID_ARGUMENT` on both engines, never `E_INTERNAL`. `E_INTERNAL` is kept for genuine internal failures only.
 - A server that cannot start (for example the port is already in use) is `E_INTERNAL` with a `server startup failed` message.
 - `unknownSniPolicy` other than `"reject"` or `"default"` is `E_INVALID_ARGUMENT`, in `createServer()`, `updateTls()` and `setUnknownSniPolicy()` alike; the policy in force is left unchanged.
 - A rotation (`updateCert()`, `updateTls()`, `replaceSniCerts()`, `upsertSniCert()`) refused because the certificate or key material is invalid (unparseable PEM, no certificate or key in the PEM, a key that does not match the certificate, an unsupported key type, a certificate the TLS stack rejects, or an SNI entry with such material) rejects with `E_TLS`, the same code `createServer()` reports for the same input. The message keeps its `tls rotation failed` / `certificate rotation failed` wording and the live identity is left unchanged. A refusal that is about the request rather than the material (an unknown name passed to `removeSniCert()`, an invalid or duplicate `serverName`, an invalid TLS config JSON, SNI management without an explicit default certificate) rejects with `E_INVALID_ARGUMENT`, and `tls.caPem` with `E_UNSUPPORTED_ARGUMENT`, both with a `tls rotation failed` message on native. On a closed server the TLS methods reject with `E_SESSION_CLOSED`. Earlier candidates reported every refused rotation, including invalid material, as `E_INTERNAL`; invalid material is `E_TLS` and a malformed request is `E_INVALID_ARGUMENT`.
@@ -775,9 +776,44 @@ ends both. On native, once the receiving half has ended by any means (read to
 the peer's end, reset by the peer, stopped, or handed to a read sink), an
 untouched sending half also ends on the peer's stop-sending without waiting
 for a write, as on wasm. On the native engine a stream dropped without any of
-these keeps its slot until the garbage collector finalises it, and is counted
+these keeps its slot until the garbage collector finalises it or its session
+closes, and one the collector took first is counted
 in `streamsAbandoned` on its session and, for a server session, on the server
-(docs/OPERATIONS.md, "Abandoned streams").
+(docs/OPERATIONS.md, "Abandoned streams"). The collector finishes the
+sending half of such a stream, unless it was finished or reset already, as
+0.3.0 did: the bytes of every write that resolved are sent, and the peer
+reads all of them, then a clean end of stream; a bidirectional stream never
+written ends with no bytes. The same holds for an outgoing unidirectional Node
+stream destroyed without an error before `end()`. A bidirectional Node
+`Duplex` differs: `destroy()` without an error before `end()` resets its
+sending half with code 0, so the peer reads `E_STREAM_RESET` and may lose
+bytes it had not read yet; 0.3.0 finished that half. Call `end()` first to
+complete it. The peer cannot tell a stream finished this way from one the
+application completed, so finish every stream you mean
+to complete (`end()`, `writer.close()`) and watch `streamsAbandoned` for the
+ones you forgot. A session that ends first sends nothing for its streams,
+neither the FIN nor a reset. A stream still held is never collected, a
+writable that refused a chunk included.
+
+Finishing a sending half (a W3C `writer.close()`, a Node stream's `end()`,
+the raw `WasmStream.finish()`, whose FIN waits for any `writeAll()` still
+running and which rejects with that write's error if it fails) completes once
+the peer has acknowledged every byte and the FIN, on both engines, for streams either side opened: until then
+it stays pending and the stream keeps its slot (`streamsActive`). The ACK
+needs only the peer's transport to receive the bytes, not its application to
+read them: each write already waited for the peer's flow-control credit. The
+wait is not bounded by `backpressureTimeoutMs`. If the peer stops the half
+before acknowledging it, the finish rejects with `E_STOP_SENDING` and the
+peer's code (also when it is called after the stop); if the session ends first
+(either side closes it, the idle timeout, a lost connection) with
+`E_SESSION_CLOSED`; after a local reset with `E_STREAM_RESET`. A wasm finish
+on a session that the application closed locally rejects at once, a native
+one when the connection has closed. So after `await writer.close()` the peer's
+transport has the whole stream, although a session closed right after still
+discards whatever the peer's application had not read (see "At session end"
+below). Until 1.0.0 a wasm finish completed as soon as the FIN was queued and
+gave the slot back at once, so `await writer.close(); session.close()` lost
+the bytes still in flight.
 
 A failed write ends the stream. When a write or the closing `finish` fails
 (the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or
@@ -937,12 +973,13 @@ event, and `streamsIdle` is still reported.
 - Incoming datagrams are delivered via AsyncIterable on both server/client sessions. See "Incoming datagram delivery" below for the delivery contract and the native batching knob.
 - Incoming streams are delivered as ReadableStream properties on `ServerSession` and as AsyncIterable methods on `ClientSession`.
 - On session close, iterators/streams must terminate promptly.
-- At session end (peer close, idle timeout or local `close()`) every receive stream, on the server and on the client and on both engines, that has not delivered its end to the application errors with `E_SESSION_CLOSED` (or `E_STREAM_RESET` if the peer reset it first); bytes received but not yet read are discarded, and so is a FIN the transport received but the application has not read yet: data the peer sent, even with its FIN, before closing the session is lost unless the application read it to the end first. This is the W3C cleanup algorithm, which errors every receive stream of the session (erroring a `ReadableStream` drops its queue). Only a delivered FIN closes a readable normally, and a local `cancel()` still resolves. A FIN that arrives after the reader took every byte before it counts as delivered on both engines: the readable reads one chunk ahead of its reader ("Read-ahead", below), so it reaches the FIN and closes before the session ends (until 1.0.0 native left such a FIN unread and the next read failed with `E_SESSION_CLOSED`). Holds with the read group on or off. On both engines a read, a write or a writable `close()` on a stream whose session has ended (closed locally or by the peer) fails with `E_SESSION_CLOSED` (`source: "session"`, `streamErrorCode: null`), on the server and on the client, whether or not a read was pending when the session ended and however long after; no write resolves once the session has ended. The peer's `WT_SESSION_GONE` stream resets and its stop-sending of streams it never accepted, which go with the close, are not surfaced as `E_STREAM_RESET` / `E_STOP_SENDING`. A later write fails with the same error again. The native root Node streams (`ClientSession` / `ServerSession` `Duplex`, `Writable` and `Readable`) follow the same rule: a write, `end()` or read after the session ended fails with `E_SESSION_CLOSED`. A local `close()` ends the session for its streams when it returns, on every role and both engines: a write made right after `close()`, before `closed` settles, fails with `E_SESSION_CLOSED` (until 1.0.0 the native sessions ended their streams only when `closed` settled, so such a write resolved). Ending a stream with its session sends nothing on the wire (no FIN, STOP_SENDING or RESET_STREAM), so the peer sees the session end, never a stream reset racing ahead of it. On the native client, every stream the session handed out lets go of its native handle, and so of the QUIC connection and the UDP socket the `connect()` bound, once that connection has closed (at most 5 s after the session ended), even while the application still holds the stream objects; until 1.0.0 a held stream kept the socket bound until it was garbage-collected. Known limit on wasm: a peer that resets a stream with `WT_SESSION_GONE` and never closes the session leaves a read on that stream pending until the session ends, at the latest at the idle timeout.
+- At session end (peer close, idle timeout or local `close()`) every receive stream, on the server and on the client and on both engines, that has not delivered its end to the application errors with `E_SESSION_CLOSED` (or `E_STREAM_RESET` if the peer reset it first); bytes received but not yet read are discarded, and so is a FIN the transport received but the application has not read yet: data the peer sent, even with its FIN, before closing the session is lost unless the application read it to the end first. This is the W3C cleanup algorithm, which errors every receive stream of the session (erroring a `ReadableStream` drops its queue). Only a delivered FIN closes a readable normally, and a local `cancel()` still resolves. A FIN that arrives after the reader took every byte before it counts as delivered on both engines: the readable reads one chunk ahead of its reader ("Read-ahead", below), so it reaches the FIN and closes before the session ends (until 1.0.0 native left such a FIN unread and the next read failed with `E_SESSION_CLOSED`). Holds with the read group on or off. On both engines a read, a write or a writable `close()` on a stream whose session has ended (closed locally or by the peer) fails with `E_SESSION_CLOSED` (`source: "session"`, `streamErrorCode: null`), on the server and on the client, whether or not a read was pending when the session ended and however long after, and also when the write was already waiting on flow control or on the byte budget as the session ended (until 1.0.0 such a native write failed with `E_STREAM_RESET`, or against a wasm peer with `E_STOP_SENDING` and the raw code 386759528, and one parked on the budget could resolve although its bytes were never sent); no write resolves once the session has ended. The peer's `WT_SESSION_GONE` stream resets and its stop-sending of streams it never accepted, which go with the close, are not surfaced as `E_STREAM_RESET` / `E_STOP_SENDING`. A later write fails with the same error again. The native root Node streams (`ClientSession` / `ServerSession` `Duplex`, `Writable` and `Readable`) follow the same rule: a write, `end()` or read after the session ended fails with `E_SESSION_CLOSED`. A local `close()` ends the session for its streams when it returns, on every role and both engines: a write made right after `close()`, before `closed` settles, fails with `E_SESSION_CLOSED` (until 1.0.0 the native sessions ended their streams only when `closed` settled, so such a write resolved). Ending a stream with its session sends no FIN and no stream code the peer could take for the application's, so the peer sees the session end, never a stream reset racing ahead of it: a stream the application holds is left to the session's close, and the only per-stream frames are the `WT_SESSION_GONE` RESET_STREAM and STOP_SENDING that draft-ietf-webtrans-http3 §6 asks for (wasm sends them on every stream of the ended session, since its connection may outlive the session; native on the streams the application never received, still in the accept queue, and leaves the rest to the connection's close). Both engines read `WT_SESSION_GONE` as the session ending, so the peer's pending read, write or writable `close()` fails with `E_SESSION_CLOSED`. A read or write the session's end fails (`E_SESSION_CLOSED`) ends its stream with the session the same way, with nothing on the wire. That is decided by the stream's own session and its own native calls, never by the error handed to a native Node stream's `destroy()`: a stream destroyed with another session's `E_SESSION_CLOSED` (a `pipeline()` relaying a stream of a session that ended into one of a session still open) resets its sending half and stops its receiving half as for any other error, so the peer on the open session never reads a clean end of stream on truncated data. Until 1.0.0 a native receive half the application held with bytes buffered but unread, or never accepted, was stopped with code 0 as the session ended, a native server stream whose read or write the session's end failed was stopped and reset with code 0, and a wasm writer read a native peer's `WT_SESSION_GONE` stop as `E_STREAM_RESET`: the peer's pending write could fail with `E_STOP_SENDING` code 0 or `E_STREAM_RESET` instead of `E_SESSION_CLOSED` (pinned for every engine pair by `test/cross-engine/session-end-sends-no-stop.test.ts`). On the native client, every stream the session handed out lets go of its native handle, and so of the QUIC connection and the UDP socket the `connect()` bound, once that connection has closed (at most 5 s after the session ended), even while the application still holds the stream objects; until 1.0.0 a held stream kept the socket bound until it was garbage-collected. Known limit on wasm: a peer that resets a stream with `WT_SESSION_GONE` and never closes the session leaves a read on that stream pending until the session ends, at the latest at the idle timeout; one that stops a sending half with it fails every write on that half with `E_SESSION_CLOSED`, and the half keeps its stream slot until the session ends.
 - Node stream backpressure:
 * writing beyond buffer returns `false`, then `'drain'` fires when writable resumes.
-- `close(info)` on a server session, a client session and the `WebTransport` facade, on both engines (`WasmSession`, `WasmServerSession` and `WasmWebTransport` included), validates its argument before changing any state: `code` (facade: `closeCode`) must be an integer in `0..4294967295` and `reason` a string of at most 1024 UTF-8 bytes. Anything else throws `E_INVALID_ARGUMENT` synchronously and leaves the session open. The session APIs (everything but the `WebTransport`/`WasmWebTransport` facades, `WebTransportLike` included) also refuse any key other than `code` and `reason` (`E_INVALID_ARGUMENT: unknown close info key "<key>"`), so the facade spelling `{ closeCode }` cannot pass as a close with no code; the facades ignore unknown keys as a W3C dictionary does, so `{ code }` there is code `0`. A missing, `undefined` or empty `info` means code `0` and an empty reason; a repeated valid `close()` stays a no-op. `closed` always resolves with a number `code` and a string `reason`, `""` when no reason was given or the peer sent none, on both engines. The session is marked closed only once the native close has been issued, so a native failure cannot leave it closed in JS but alive on the wire.
+- `close(info)` on a server session, a client session and the `WebTransport` facade, on both engines (`WasmSession`, `WasmServerSession` and `WasmWebTransport` included), validates its argument before changing any state: `code` (facade: `closeCode`) must be an integer in `0..4294967295` and `reason` a string of at most 1024 UTF-8 bytes. Anything else throws `E_INVALID_ARGUMENT` synchronously and leaves the session open. The session APIs (everything but the `WebTransport`/`WasmWebTransport` facades, `WebTransportLike` included) also refuse any key other than `code` and `reason` (`E_INVALID_ARGUMENT: unknown close info key "<key>"`), so the facade spelling `{ closeCode }` cannot pass as a close with no code; the facades ignore unknown keys as a W3C dictionary does, so `{ code }` there is code `0`. A missing, `undefined` or empty `info` means code `0` and an empty reason; a repeated valid `close()` stays a no-op. `closed` always resolves with a number `code` and a string `reason`, `""` when no reason was given or the peer sent none, on both engines. That holds for a session the peer closes as soon as it is established (a server calling `close()` inside `onSession`): `connect()` and `ready` resolve and `closed` carries the peer's pair, for all four client × server pairs (until 1.0.0 a native client of a wasm server rejected both with a bare `E_SESSION_CLOSED: session closed during connect` and lost the pair). The session is marked closed only once the native close has been issued, so a native failure cannot leave it closed in JS but alive on the wire.
 - Idle timeout: `limits.idleTimeoutMs` is QUIC's idle timeout, which ends a connection that receives no packet for that long; the connection's timeout is the smaller of the two ends' values. A client sends keep-alive pings (native: every `limits.keepAliveIntervalMs`, default `idleTimeoutMs / 3`; wasm: every `min(3 s, idleTimeoutMs / 3)`), so its own timeout never ends a healthy session; a server sends none (native: unless `limits.keepAliveIntervalMs` is set; wasm takes no keep-alive option), so a server's shorter `idleTimeoutMs` ends a healthy session that has gone quiet whenever the client pings less often than that (a native client with the default 60 s timeout pings every 20 s). Both engines behave alike as server and as client, over UDP or a relay. The session then closes with `E_SESSION_IDLE_TIMEOUT` / close info: on both engines `closed` resolves with code `3990` and the bare reason `E_SESSION_IDLE_TIMEOUT` (the facade: `closeCode: 3990`), on the server and the client side. Until 1.0.0 a wasm server pinged every session itself, so its `idleTimeoutMs` only ended a session whose path had failed.
 - Server shutdown: sessions the server ends during `server.close()` close with code `3993` / reason `E_SERVER_CLOSING`. See "Server shutdown close semantics" below.
+- A failing `onSession`: when the callback throws or returns a rejected promise, the server closes that session with code `0` / reason `E_INTERNAL` and keeps serving. See "onSession failure" below.
 - Limits and rate limits must be enforced before allocating unbounded buffers.
 
 Examples (expected to work):
@@ -963,8 +1000,11 @@ with a dedicated, wire-visible code and reason:
 **When it is sent.** Every path by which `server.close()` terminates a session
 uses this pair, so the peer sees one answer regardless of which one ran:
 
-- the accept loop's endpoint close, once the shutdown signal fires;
-- the registry sweep that closes each session this server still owns;
+- the registry sweep that closes each session this server still owns, and a
+  session whose handshake completes after the sweep;
+- the accept loop's endpoint close, once the shutdown signal fires and this
+  server's sessions have ended (at most 3 s, the time a close capsule gets to
+  go out);
 - the drain watchdog's abort phase, when the grace period expires with sessions
   still live;
 - the JS-side fallback in `createServerCloseContract`, which resolves the
@@ -978,6 +1018,15 @@ The well-known codes are `3990` (idle timeout: reported locally with reason
 `3992` (the server refused the session over a limit, reason
 `E_LIMIT_EXCEEDED`) and `3993` (server closing, reason `E_SERVER_CLOSING`).
 The reason strings are exported as constants of the same names.
+
+**A session already closing keeps its own pair.** A session the application
+closed before `server.close()` (or the peer closed) is not one the server still
+owns: shutdown waits for its close to go out instead of replacing it, so the
+peer reads the application's code and reason, on both engines and through
+every server surface. Until 1.0.0 a native server's endpoint close could
+overtake an application close issued just before `server.close()`, and its
+client read `3993` / `E_SERVER_CLOSING` (pinned by
+`test/cross-engine/server-close-session-closed.test.ts`).
 
 **Why it is distinct.** `3993` sits with the other well-known server-originated
 close codes (`3990` idle timeout, `3992` limit exceeded) and answers a question
@@ -1002,6 +1051,45 @@ The wasm backend does not send this pair — its endpoint close is code `0` /
 reason: "endpoint closed" }`. See
 `docs/PARITY_MATRIX.md`, "Session shutdown on the wire", for the recorded
 divergence and why it stands.
+
+## onSession failure
+
+When the application's `onSession` callback throws, or returns a promise that
+rejects, the server ends that one session; every other session and the server
+itself carry on. The same holds on both engines, through the root
+`createServer`, the wasm `createServer` / `createIwaServer` and `/portable`.
+
+| Field | Value |
+|---|---|
+| Close code | `0` |
+| Close reason | `"E_INTERNAL"` |
+
+The pair is the same for a throw and a rejection, and it is all the peer
+learns: the exception's message never goes on the wire, because an
+application's error text is server-side detail. The peer's `closed` resolves
+with `{ closeCode: 0, reason: "E_INTERNAL" }` on the facade (`{ code: 0,
+reason: "E_INTERNAL" }` on a session API), and so does the failing session's
+own `closed` on the server. Code `0` because no well-known code fits: `3993`
+says the server is shutting down, which it is not.
+
+The error goes to the server's `log` callback, once, as
+`{ level: "error", msg: "E_INTERNAL: onSession callback threw: <message>" }`
+(`rejected` for a rejection) with `sessionId`, `peerIp` and `peerPort`, on
+both engines; a wasm server's event also carries
+`type: "session_callback_failed"`, and `/portable` delivers it with that
+`type` on wasm and `"log"` on native. A server without a `log` prints the same
+`msg`, prefixed `[webtransport] `, with `console.error` instead, so the
+failure is never dropped. On wasm a manager `onCallbackError` hook, when one is
+installed, also receives the error, and then the console is skipped.
+
+The close is sent from inside `onSession`'s failure handling, so on a wasm
+server it can leave in the same flight as the CONNECT response; every client
+still sees the session established and then closed with the pair.
+
+In 0.3.0 a throwing or rejecting `onSession` left the session open and logged
+the same `E_INTERNAL: onSession callback threw: <message>`. The 1.0.0 release
+candidates closed a native session with the exception's message as the
+reason, and left a wasm session open with the error printed on the console.
 
 ## Outgoing datagram batching
 
@@ -1229,12 +1317,30 @@ path.
 
 Receive overflow policy (both engines):
 
-1. When the session byte budget is full, the engine stops pulling datagrams
-   from QUIC.
-2. A datagram that has been pulled but cannot be queued for the application
-   (the incoming channel is full) is dropped and counted under
-   `datagramsDropped` (queue-session reason).
-3. Overflow never closes the connection, and the engine never awaits an
+1. When a server session's byte budget cannot take one more datagram of
+   `maxDatagramSize`, the server stops pulling datagrams from QUIC. They wait
+   in the transport's datagram receive buffer (256 KiB per connection on both
+   engines, which drops its oldest datagram to make room past that) and are
+   delivered once the application reads and frees budget. A budget smaller
+   than `maxDatagramSize` never stops the pull. A WASM connection carrying
+   several sessions (a pooling client) stops pulling only when every one of
+   its sessions is full: while one has room, a datagram read for a full
+   session is dropped if it does not fit, so a session that does not read
+   never stalls its siblings. A native session is its own connection, so the
+   case does not arise there. Until 1.0.0 a WASM server never stopped pulling
+   and dropped every datagram past the budget. What the transport buffer
+   drops is counted in `datagramsDropped` and
+   `datagramsDroppedTransportBuffer` as it happens, while the session is
+   open (docs/METRICS.md); until 1.0.0 native counted it nowhere. A datagram
+   still in the buffer when the session ends is delivered nowhere: native
+   does not count it, a WASM server counts it in `datagramsDropped` (not in
+   `datagramsDroppedTransportBuffer`).
+2. A client never stops pulling: a datagram that does not fit the client
+   session's budget is dropped, on both engines.
+3. A datagram that has been pulled but cannot be queued for the application
+   (the incoming channel is full, or it does not fit the budget) is dropped
+   and counted under `datagramsDropped` (queue-session reason).
+4. Overflow never closes the connection, and the engine never awaits an
    enqueue without also watching for close, so an application that does not
    read datagrams cannot keep its session alive after the peer closes.
 

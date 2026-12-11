@@ -61,6 +61,7 @@ fuzz_target!(|data: &[u8]| {
         },
         WtEvent::StreamReset { conn, stream, code },
         WtEvent::StreamStopped { conn, stream, code },
+        WtEvent::StreamFinished { conn, stream },
     ];
 
     for event in events {

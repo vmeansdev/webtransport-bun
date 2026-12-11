@@ -34,11 +34,12 @@ fuzz_target!(|data: &[u8]| {
     let conn = u32::try_from(u16_at(data, 24)).unwrap_or(0);
     let stream = u32::try_from(u16_at(data, 26)).unwrap_or(0);
     let bytes = u16_at(data, 28);
+    let session = u16_at(data, 31) as u64;
     let _handshake = governor.reserve_handshake();
     let _session = governor.reserve_session(conn);
-    let _bidi = governor.reserve_stream(conn, stream, StreamKind::Bidi);
-    let _uni = governor.reserve_stream(conn, stream.wrapping_add(1), StreamKind::Uni);
-    if let Ok(reservation) = governor.reserve_event_bytes(conn, Some(stream), bytes) {
+    let _bidi = governor.reserve_stream(conn, session, StreamKind::Bidi);
+    let _uni = governor.reserve_stream(conn, session, StreamKind::Uni);
+    if let Ok(reservation) = governor.reserve_event_bytes(conn, session, Some(stream), bytes) {
         if data.get(30).copied().unwrap_or(0) & 1 == 1 {
             if let Ok(token) = governor.transfer_to_host(reservation) {
                 let _ = governor.release_host_token(token);

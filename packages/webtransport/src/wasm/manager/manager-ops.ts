@@ -33,7 +33,7 @@ export function makeManagedEndpoint(params: {
 	caPem?: string;
 }): WasmEndpoint {
 	const constructorOptions: WasmEndpointConstructorOptions = params.options;
-	if (!params.isServer && params.caPem) {
+	if (!params.isServer && params.caPem !== undefined) {
 		return WasmEndpoint.createCaVerifiedClient(
 			params.wasm,
 			params.udp,
@@ -44,7 +44,7 @@ export function makeManagedEndpoint(params: {
 			params.events,
 		);
 	}
-	if (!params.isServer && params.certHashesBase64) {
+	if (!params.isServer && params.certHashesBase64 !== undefined) {
 		return WasmEndpoint.createPinnedClient(
 			params.wasm,
 			params.udp,

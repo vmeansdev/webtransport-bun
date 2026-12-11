@@ -54,9 +54,9 @@ use bridges_write::spawn_bidi_write_bridge_on;
 use budget::{reserve_for_recv, RecvReserveOutcome};
 use chunk::{poll_once, resolve_batch_budget, ReadHold};
 use discard::{
-    abort_undelivered_send, acquire_deferred_read_bridge_permit, installed_budget,
-    mark_abandoned_receive, should_reset_on_oversized_chunk, write_pieces, BUDGET_POLL_INTERVAL,
-    STREAM_CHANNEL_CAPACITY,
+    acquire_deferred_read_bridge_permit, end_unfinished_lazy_send, installed_budget,
+    mark_abandoned_receive, should_reset_on_oversized_chunk, stop_bridge_started_after_abort,
+    stop_undelivered_receive, write_pieces, BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
 };
 use idle_send::read_ended_receive_half;
 use read_batch::{
@@ -70,14 +70,12 @@ use sink_ref::{
     fire_sink_stop, release_sink_buffer_ref, sink_of, CountedRef, SinkBufferRef, SinkOpenCtx,
 };
 use state::{
-    abortable, admission_deadline, enqueue_before, release_send_slot, LazySend, ReadBridgeParts,
-    ReadErrorSlot, SendSlot, WriteErrorSlot,
+    abortable, admission_deadline, ended_half_error, enqueue_before, release_send_slot, LazySend,
+    ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot,
 };
 
 #[cfg(test)]
 use bridges_write::run_write_bridge;
-#[cfg(test)]
-use discard::should_abort_undelivered_send;
 #[cfg(test)]
 use idle_send::watch_lazy_send_stop;
 #[cfg(test)]

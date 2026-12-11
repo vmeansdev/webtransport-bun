@@ -23,6 +23,11 @@ pub(super) fn quic_stream_concurrency(per_session_cap: usize, max_sessions: u64)
 
 pub(super) const QUIC_VARINT_MAX: u64 = (1 << 62) - 1;
 
+/// Inbound datagrams quinn holds for a connection while the server is not
+/// pulling (its session budget is full), dropping the oldest past it: native's
+/// cap (`H1B_DATAGRAM_RECEIVE_BUFFER_BYTES`), not quinn's 1.25 MB default.
+pub(super) const DATAGRAM_RECEIVE_BUFFER_BYTES: usize = 256 * 1024;
+
 /// Smallest QUIC stream window: HTTP/3's own streams (the CONNECT request,
 /// SETTINGS, QPACK) share the windows with stream data and must always fit,
 /// or a tiny byte budget would stall the handshake.
@@ -74,6 +79,7 @@ impl TransportSettings {
         tc.stream_receive_window(VarInt::from_u64(self.stream_window).unwrap_or(VarInt::MAX));
         tc.receive_window(VarInt::from_u64(connection_window).unwrap_or(VarInt::MAX));
         tc.send_window(connection_window);
+        tc.datagram_receive_buffer_size(Some(DATAGRAM_RECEIVE_BUFFER_BYTES));
         self.congestion_control.apply(&mut tc);
         Arc::new(tc)
     }

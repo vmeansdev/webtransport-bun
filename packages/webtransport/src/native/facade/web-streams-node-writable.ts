@@ -33,6 +33,15 @@ function writeFailureCause(w: Writable, err: Error): Error {
 	);
 }
 
+/**
+ * Each web writable's Node stream, kept alive by the writable alone. A write
+ * that throws (a chunk that is not a BufferSource) errors the writable, which
+ * then drops its sink and with it the only other reference to the Node
+ * stream: the collector would release a stream the application still holds,
+ * and the native finaliser end it on the wire.
+ */
+const nodeWritables = new WeakMap<WritableStream<Uint8Array>, Writable>();
+
 /** @internal */
 export function nodeWritableToWebWritable(
 	w: Writable,
@@ -42,7 +51,7 @@ export function nodeWritableToWebWritable(
 	strictW3CErrors = false,
 ): WritableStream<Uint8Array> {
 	const resettable = w as unknown as Partial<Resettable>;
-	return new WritableStream<Uint8Array>({
+	const writable = new WritableStream<Uint8Array>({
 		async write(chunk) {
 			const bytes = toUint8Array(chunk);
 			const run = () =>
@@ -92,4 +101,6 @@ export function nodeWritableToWebWritable(
 			if (error) throw error;
 		},
 	});
+	nodeWritables.set(writable, w);
+	return writable;
 }

@@ -21,6 +21,26 @@ pub struct SinkWireError {
     pub aux: u32,
 }
 
+impl SinkWireError {
+    /// A peer reset with an application code becomes a RESET record carrying
+    /// it; anything else, the peer's `WT_SESSION_GONE` reset included, means
+    /// the session ended under the stream.
+    fn from_quic_read(err: &wtransport::quinn::ReadError) -> Self {
+        match crate::stream_fault::StreamFault::from_quic_read(err) {
+            crate::stream_fault::StreamFault::PeerReset(app) => Self {
+                kind: RecordType::Reset,
+                code: "E_STREAM_RESET",
+                aux: app,
+            },
+            fault => Self {
+                kind: RecordType::Error,
+                code: fault.code(),
+                aux: 0,
+            },
+        }
+    }
+}
+
 impl SinkSource {
     pub(super) async fn read(
         &mut self,
@@ -30,16 +50,7 @@ impl SinkSource {
             Self::Quic(recv) => match recv.quic_stream_mut().read_chunk(max, true).await {
                 Ok(Some(chunk)) => Ok(Some(chunk.bytes)),
                 Ok(None) => Ok(None),
-                Err(wtransport::quinn::ReadError::Reset(code)) => Err(SinkWireError {
-                    kind: RecordType::Reset,
-                    code: "E_STREAM_RESET",
-                    aux: crate::stream_fault::peer_app_code(code.into_inner()),
-                }),
-                Err(_) => Err(SinkWireError {
-                    kind: RecordType::Error,
-                    code: "E_SESSION_CLOSED",
-                    aux: 0,
-                }),
+                Err(err) => Err(SinkWireError::from_quic_read(&err)),
             },
             #[cfg(test)]
             Self::Test(rx) => match rx.recv().await {
@@ -101,5 +112,36 @@ impl SinkStop {
 impl Default for SinkStop {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wtransport::quinn::{ReadError, VarInt};
+
+    #[test]
+    fn peer_reset_keeps_its_application_code() {
+        let mapped = wtransport::proto::application_error::remap(42).into_inner();
+        let err = SinkWireError::from_quic_read(&ReadError::Reset(
+            VarInt::from_u64(mapped).expect("mapped code is a varint"),
+        ));
+        assert_eq!(err.kind, RecordType::Reset);
+        assert_eq!((err.code, err.aux), ("E_STREAM_RESET", 42));
+    }
+
+    #[test]
+    fn session_gone_reset_reads_as_the_session_closing() {
+        let gone = VarInt::from_u32(crate::stream_fault::WT_SESSION_GONE);
+        let err = SinkWireError::from_quic_read(&ReadError::Reset(gone));
+        assert_eq!(err.kind, RecordType::Error);
+        assert_eq!((err.code, err.aux), ("E_SESSION_CLOSED", 0));
+    }
+
+    #[test]
+    fn a_closed_stream_reads_as_the_session_closing() {
+        let err = SinkWireError::from_quic_read(&ReadError::ClosedStream);
+        assert_eq!(err.kind, RecordType::Error);
+        assert_eq!((err.code, err.aux), ("E_SESSION_CLOSED", 0));
     }
 }

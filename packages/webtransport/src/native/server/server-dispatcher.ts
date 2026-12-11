@@ -2,6 +2,12 @@ import {
 	SERVER_CLOSING_CLOSE_CODE,
 	SERVER_CLOSING_CLOSE_REASON,
 } from "./server-close.js";
+import {
+	ONSESSION_FAILED_CLOSE_CODE,
+	ONSESSION_FAILED_CLOSE_REASON,
+	onSessionFailureEvent,
+	reportOnSessionFailure,
+} from "../../shared/onsession-failure.js";
 import type { CloseInfo } from "../../shared/types.js";
 import type { NativeAddon, NativeServerSessionEvent } from "../addon-types.js";
 import { NativeServerSession } from "../session/server-session.js";
@@ -60,6 +66,21 @@ export function createServerSessionDispatcher(
 			// owed to anyone.
 		}
 	};
+	const failSession = (
+		session: NativeServerSession,
+		how: "threw" | "rejected",
+		err: unknown,
+		peer: { sessionId: string; peerIp: string; peerPort: number },
+	): void => {
+		session.close({
+			code: ONSESSION_FAILED_CLOSE_CODE,
+			reason: ONSESSION_FAILED_CLOSE_REASON,
+		});
+		reportOnSessionFailure(
+			opts.log ? emitUserLog : null,
+			onSessionFailureEvent(how, err, peer),
+		);
+	};
 	const onSessionEvents = (events: NativeServerSessionEvent[]): void => {
 		for (const evt of events) {
 			if (
@@ -94,40 +115,23 @@ export function createServerSessionDispatcher(
 					backpressureTimeoutMs,
 					idle,
 				);
+				const peer = {
+					sessionId: evt.id,
+					peerIp: evt.peerIp,
+					peerPort: evt.peerPort,
+				};
 				state.activeOnSessionCallbacks++;
 				let maybePromise: void | Promise<void>;
 				try {
 					maybePromise = opts.onSession(session);
 				} catch (err) {
-					const msg = err instanceof Error ? err.message : String(err);
-					session.close({
-						code: 0,
-						reason: `onSession callback threw: ${msg}`,
-					});
-					emitUserLog({
-						level: "error",
-						msg: `E_INVALID_ARGUMENT: onSession callback threw: ${msg}`,
-						sessionId: evt.id,
-						peerIp: evt.peerIp,
-						peerPort: evt.peerPort,
-					});
+					failSession(session, "threw", err, peer);
 					onSessionCallbackDone();
 					continue;
 				}
 				if (maybePromise && typeof maybePromise.then === "function") {
 					maybePromise.then(onSessionCallbackDone, (err) => {
-						const msg = err instanceof Error ? err.message : String(err);
-						session.close({
-							code: 0,
-							reason: `onSession callback rejected: ${msg}`,
-						});
-						emitUserLog({
-							level: "error",
-							msg: `E_INVALID_ARGUMENT: onSession callback rejected: ${msg}`,
-							sessionId: evt.id,
-							peerIp: evt.peerIp,
-							peerPort: evt.peerPort,
-						});
+						failSession(session, "rejected", err, peer);
 						onSessionCallbackDone();
 					});
 				} else {
@@ -136,7 +140,18 @@ export function createServerSessionDispatcher(
 			} else if (evt.name === "session_closed" && evt.id != null) {
 				const resolve = state.closedResolvers.get(evt.id);
 				state.closedResolvers.delete(evt.id);
-				if (resolve) resolve({ code: evt.code, reason: evt.reason });
+				if (!resolve) continue;
+				// The shutdown sweep closes each connection locally, and a
+				// locally closed connection reports no code or reason. Report
+				// the pair the sweep put on the wire instead of 0 / "".
+				if (state.closing && evt.code == null && evt.reason == null) {
+					resolve({
+						code: SERVER_CLOSING_CLOSE_CODE,
+						reason: SERVER_CLOSING_CLOSE_REASON,
+					});
+				} else {
+					resolve({ code: evt.code, reason: evt.reason });
+				}
 			}
 		}
 	};

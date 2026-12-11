@@ -113,10 +113,13 @@ impl Governor {
             limit_exceeded_count: inner.limit_exceeded_count,
             datagrams_dropped_count: inner.datagrams_dropped_count,
             datagrams_dropped_too_large_count: inner.datagrams_dropped_too_large_count,
+            datagrams_dropped_transport_buffer_count: inner
+                .datagrams_dropped_transport_buffer_count,
         }
     }
 
-    /// Count one inbound datagram dropped for lack of queue budget.
+    /// Count one inbound datagram dropped for a reason without a share of its
+    /// own: no queue budget, over the ingress rate, or no live session.
     pub fn count_datagram_dropped(&self) {
         let mut inner = self.inner.borrow_mut();
         inner.datagrams_dropped_count = inner.datagrams_dropped_count.saturating_add(1);
@@ -129,6 +132,16 @@ impl Governor {
         inner.datagrams_dropped_count = inner.datagrams_dropped_count.saturating_add(1);
         inner.datagrams_dropped_too_large_count =
             inner.datagrams_dropped_too_large_count.saturating_add(1);
+    }
+
+    /// Count `evicted` received datagrams quinn discarded from a full receive
+    /// buffer; they are dropped datagrams too.
+    pub fn count_datagrams_dropped_transport_buffer(&self, evicted: u64) {
+        let mut inner = self.inner.borrow_mut();
+        inner.datagrams_dropped_count = inner.datagrams_dropped_count.saturating_add(evicted);
+        inner.datagrams_dropped_transport_buffer_count = inner
+            .datagrams_dropped_transport_buffer_count
+            .saturating_add(evicted);
     }
 }
 

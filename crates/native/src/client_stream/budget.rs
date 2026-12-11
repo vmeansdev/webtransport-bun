@@ -143,6 +143,47 @@ impl StreamBudget {
             let _ = tokio::time::timeout(wait, notified).await;
         }
     }
+
+    /// [`Self::reserve_or_wait_until`] for a write, which the session's end
+    /// fails: bytes freed by writes the end cut off must not admit a parked
+    /// write whose data no bridge would send.
+    pub(super) async fn reserve_for_write(
+        &self,
+        n: u64,
+        deadline: tokio::time::Instant,
+    ) -> napi::Result<()> {
+        let session = &self.session_metrics.lifecycle;
+        loop {
+            let closing = session.closing();
+            tokio::pin!(closing);
+            let notified = self.capacity_notify.notified();
+            tokio::pin!(notified);
+            if session.is_closed() {
+                return Err(super::state::session_closed_error());
+            }
+            if self.try_reserve(n) {
+                // Bytes the end freed were released after the flag was set.
+                if session.is_closed() {
+                    self.release(n);
+                    return Err(super::state::session_closed_error());
+                }
+                return Ok(());
+            }
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                self.note_backpressure_timeout();
+                return Err(crate::error::from_reason("E_BACKPRESSURE_TIMEOUT"));
+            }
+            let wait = (deadline - now).min(BUDGET_POLL_INTERVAL);
+            let _ = tokio::time::timeout(wait, async {
+                tokio::select! {
+                    _ = &mut notified => {}
+                    _ = &mut closing => {}
+                }
+            })
+            .await;
+        }
+    }
 }
 
 pub(super) enum RecvReserveOutcome {
@@ -217,9 +258,12 @@ impl StreamBudget {
         }
     }
 
+    /// Acquire on success pairs with the Release in [`Self::release`]: a
+    /// reservation granted from released bytes also sees what the releaser did
+    /// before releasing them, such as marking the session ended.
     pub(super) fn try_counter(counter: &AtomicU64, n: u64, max: u64) -> bool {
         counter
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| {
+            .fetch_update(Ordering::AcqRel, Ordering::Relaxed, |c| {
                 c.checked_add(n)
                     .and_then(|next| (next <= max).then_some(next))
             })
@@ -245,9 +289,9 @@ impl StreamBudget {
     }
 
     pub fn release(&self, n: u64) {
-        self.stream_queued.fetch_sub(n, Ordering::Relaxed);
-        self.session_counter().fetch_sub(n, Ordering::Relaxed);
-        self.global_counter().fetch_sub(n, Ordering::Relaxed);
+        self.stream_queued.fetch_sub(n, Ordering::Release);
+        self.session_counter().fetch_sub(n, Ordering::Release);
+        self.global_counter().fetch_sub(n, Ordering::Release);
         // Wake any recv loop parked waiting for budget headroom.
         self.capacity_notify.notify_waiters();
     }

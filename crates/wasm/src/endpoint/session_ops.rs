@@ -127,6 +127,7 @@ impl WtEndpoint {
                 let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
             }
         }
+        self.rate_limiter.release_session(conn_id, u64::from(sid));
         // Forget the CONNECT stream so it stops counting toward admission.
         self.retire_in_stream(h, sid);
         self.reset_session_streams(h, session_id);

@@ -35,9 +35,10 @@ export function streamWritable(
 			}
 			return run();
 		},
-		close() {
+		// Resolves once the peer acknowledged the FIN, as on native.
+		async close() {
 			try {
-				stream.finish();
+				await stream.finish();
 			} catch (error) {
 				throw named(error);
 			}

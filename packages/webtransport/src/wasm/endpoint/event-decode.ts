@@ -11,6 +11,7 @@ const EVENT = {
 	STREAM_STOPPED: 8,
 	SESSION_CLOSED: 9,
 	SESSION_DRAINING: 10,
+	STREAM_FINISHED: 11,
 } as const;
 
 function decodeVarintSafe(
@@ -91,6 +92,7 @@ export type DecodedWasmEvent =
 	  }
 	| { type: "stream-reset"; conn: number; stream: number; code: number }
 	| { type: "stream-stopped"; conn: number; stream: number; code: number }
+	| { type: "stream-finished"; conn: number; stream: number }
 	| { type: "unknown"; tag: number };
 
 // Host-token recovery on failure: a malformed (null) or unknown-tag event
@@ -259,6 +261,11 @@ export function decodeWasmEvent(ev: Uint8Array): DecodedWasmEvent | null {
 				stream,
 				code: codeResult[0],
 			};
+		}
+		case EVENT.STREAM_FINISHED: {
+			const streamResult = decodeVarintSafe(ev, off);
+			if (!streamResult) return null;
+			return { type: "stream-finished", conn, stream: streamResult[0] };
 		}
 		default:
 			return { type: "unknown", tag };

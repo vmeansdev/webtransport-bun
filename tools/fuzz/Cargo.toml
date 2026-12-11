@@ -71,3 +71,9 @@ bench = false
 
 [workspace]
 members = ["."]
+
+# quinn-proto 0.11.19 plus the datagram drop counter crates/wasm reads; see
+# vendor/quinn-proto-fork/VENDORED.md. A [patch] only applies in the workspace
+# that declares it, and this crate is its own workspace.
+[patch.crates-io]
+quinn-proto = { path = "../../vendor/quinn-proto-fork" }

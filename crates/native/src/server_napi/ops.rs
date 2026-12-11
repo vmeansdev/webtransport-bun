@@ -61,6 +61,9 @@ impl ServerHandle {
                 .state
                 .lock()
                 .map_err(|_| napi::Error::from_reason("E_INTERNAL: server state lock poisoned"))?;
+            // First, so the counters read below include the live sessions'
+            // receive-buffer evictions it folds in.
+            let quic = crate::session_registry::owner_quic_aggregate(self.server_id);
             let mut snapshot = self
                 .metrics
                 .snapshot(Some(state.tls_resolver.metrics_snapshot()));
@@ -83,7 +86,6 @@ impl ServerHandle {
                 crate::stream_sink::SINK_DROPPED_RECORDS_TOTAL
                     .load(std::sync::atomic::Ordering::Relaxed) as f64,
             );
-            let quic = crate::session_registry::owner_quic_aggregate(self.server_id);
             snapshot.quic_sessions = Some(quic.sessions as f64);
             snapshot.quic_udp_datagrams_received = Some(quic.udp_datagrams_received as f64);
             snapshot.quic_udp_datagrams_sent = Some(quic.udp_datagrams_sent as f64);

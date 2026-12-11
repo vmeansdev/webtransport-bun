@@ -76,6 +76,7 @@ export type MetricsSnapshot = {
     datagramsDroppedTooLarge?: number;
     datagramsDroppedQueueGlobal?: number;
     datagramsDroppedQueueSession?: number;
+    datagramsDroppedTransportBuffer?: number;
     datagramsSkippedQueueFull?: number;
     queuedBytesGlobal: number;
     backpressureWaitCount: number;
@@ -481,7 +482,6 @@ export declare function decodeSniEntry(entry: WasmSniEntry): {
     certPem: string;
     keyPem: string;
 };
-export declare function reportSessionCallbackError(manager: WasmTransportManager | null, err: unknown): void;
 export declare function loadWasmWebModule(): Promise<WasmModule>;
 
 // wasm/endpoint/endpoint-helpers.d.ts
@@ -589,6 +589,7 @@ export interface WasmSessionEvents {
     onStreamData?: (conn: number, stream: number, data: Uint8Array, fin: boolean, hostToken?: number) => void;
     onStreamReset?: (conn: number, stream: number, code: number) => void;
     onStreamStopped?: (conn: number, stream: number, code: number) => void;
+    onStreamFinished?: (conn: number, stream: number) => void;
 }
 export interface WasmEndpointConstructorOptions {
     limits: {
@@ -730,6 +731,10 @@ export type DecodedWasmEvent = {
     conn: number;
     stream: number;
     code: number;
+} | {
+    type: "stream-finished";
+    conn: number;
+    stream: number;
 } | {
     type: "unknown";
     tag: number;
@@ -1244,7 +1249,7 @@ export declare class WasmStream {
     private buffered;
     private bufferedBytes;
     private recvDone;
-    private sendDone;
+    private readonly send;
     /** @experimental */
     constructor(mgr: WasmTransportManager,
     /** @experimental */
@@ -1256,7 +1261,7 @@ export declare class WasmStream {
     writeAll(source: Uint8Array): Promise<void>;
     pause(): void;
     resume(): void;
-    finish(): void;
+    finish(): Promise<void>;
     reset(code: number): void;
     stop(code: number): void;
     onData(cb: (data: Uint8Array, fin: boolean, reservation?: WasmPayloadReservation) => void, options?: ReservationDeliveryOptions): void;

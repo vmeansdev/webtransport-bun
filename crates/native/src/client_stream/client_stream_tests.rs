@@ -1,15 +1,5 @@
 //! Unit tests for native stream handles, budgets, batching, and bridges.
 
-#[test]
-fn only_an_undelivered_untouched_send_half_is_aborted_on_drop() {
-    use super::should_abort_undelivered_send as abort;
-    assert!(abort(false, false, true));
-    assert!(!abort(true, false, true), "delivered: keep quinn's FIN");
-    assert!(!abort(false, true, true), "finished: nothing to abort");
-    assert!(!abort(false, false, false), "send half already taken");
-    assert!(!abort(true, true, false));
-}
-
 use super::*;
 use crate::stream_fault::StreamFault;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -1398,6 +1388,18 @@ async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
     );
 }
 
+/// A half the session's end cut off stays E_SESSION_CLOSED when a teardown
+/// reset marks it finished afterwards; a plain local reset or finish, with no
+/// fault behind it, is still E_STREAM_RESET.
+#[test]
+fn an_ended_half_reports_its_fault_over_a_later_reset() {
+    let state = WriteState::new();
+    assert_eq!(ended_half_error(Some(&state)).reason, "E_STREAM_RESET");
+    assert_eq!(ended_half_error(None).reason, "E_STREAM_RESET");
+    state.record_fault(StreamFault::Code("E_SESSION_CLOSED"));
+    assert_eq!(ended_half_error(Some(&state)).reason, "E_SESSION_CLOSED");
+}
+
 // The chunk a JavaScript readable reads ahead of its reader waits in the
 // readable's queue: the reservation of a handle's last read stays charged to
 // all three tiers until its next read begins, and the next read keeps its own.
@@ -1516,4 +1518,590 @@ async fn stop_sending_and_dispose_release_the_kept_reservation() {
         assert_eq!(stream_queued.load(Ordering::Relaxed), 0);
     }
     assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
+}
+
+/// How a handle lets go of its send half in the abandoned-send tests.
+#[derive(Clone, Copy, Debug)]
+enum LetGo {
+    /// The finaliser: the application dropped the stream.
+    Drop,
+    /// Deterministic teardown with no finish before it.
+    Dispose,
+}
+
+fn let_go<T: Disposable>(handle: T, how: LetGo) {
+    if let LetGo::Dispose = how {
+        handle.dispose_now();
+    }
+    drop(handle);
+}
+
+trait Disposable {
+    fn dispose_now(&self);
+}
+
+impl Disposable for Arc<ClientUniSendHandle> {
+    fn dispose_now(&self) {
+        self.dispose().expect("dispose");
+    }
+}
+
+impl Disposable for ClientBidiStreamHandle {
+    fn dispose_now(&self) {
+        self.dispose().expect("dispose");
+    }
+}
+
+async fn read_peer_exactly(recv: &mut wtransport::RecvStream, n: usize) {
+    let mut buf = vec![0u8; n];
+    tokio::time::timeout(std::time::Duration::from_secs(5), recv.read_exact(&mut buf))
+        .await
+        .expect("the peer reads the bytes within 5s")
+        .expect("read");
+}
+
+fn resets_sent(conn: &wtransport::Connection) -> u64 {
+    conn.quic_connection().stats().frame_tx.reset_stream
+}
+
+/// STREAM frames sent, a FIN alone included.
+fn stream_frames_sent(conn: &wtransport::Connection) -> u64 {
+    conn.quic_connection().stats().frame_tx.stream
+}
+
+/// More than the peer takes in one read, all of it written (the writes
+/// resolved) before the handle lets go and before the peer reads any of it.
+fn unread_payload() -> Vec<u8> {
+    (0..256 * 1024).map(|i| (i % 251) as u8).collect()
+}
+
+/// The peer reads every byte of the resolved writes, then a clean end: the
+/// half is finished, not reset, which would discard the bytes the peer has
+/// not read yet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_uni_send_half_let_go_of_unfinished_sends_every_byte_then_a_fin() {
+    let lb = loopback_pair().await;
+    let b = send_budget(5000, 1 << 20);
+    for how in [LetGo::Drop, LetGo::Dispose] {
+        let handle = open_uni_handle(&lb, &b).await;
+        handle.write_bytes(unread_payload()).await.expect("write");
+        let mut peer = lb.server.accept_uni().await.expect("accept uni");
+        let_go(handle, how);
+        let (got, outcome) = read_peer_to_end(&mut peer).await;
+        assert_eq!(outcome, Ok(()), "{how:?}");
+        assert!(got == unread_payload(), "{how:?}: {} bytes", got.len());
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_uni_send_half_ends_with_a_fin_however_it_is_let_go_of() {
+    let lb = loopback_pair().await;
+    let b = send_budget(5000, 1 << 20);
+    for how in [LetGo::Drop, LetGo::Dispose] {
+        for acked in [false, true] {
+            let handle = open_uni_handle(&lb, &b).await;
+            handle.write_bytes(vec![4, 5]).await.expect("write");
+            if acked {
+                handle.finish_wait_inner().await.expect("finish");
+            } else {
+                handle.finish().expect("finish");
+            }
+            let mut peer = lb.server.accept_uni().await.expect("accept uni");
+            let_go(handle, how);
+            let (got, outcome) = read_peer_to_end(&mut peer).await;
+            assert_eq!(
+                (got, outcome),
+                (vec![4, 5], Ok(())),
+                "{how:?} acked={acked}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bidi_send_half_let_go_of_unfinished_sends_every_byte_then_a_fin() {
+    let lb = loopback_pair().await;
+    for how in [LetGo::Drop, LetGo::Dispose] {
+        for written in [false, true] {
+            let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+            let sent = if written { unread_payload() } else { vec![] };
+            if written {
+                handle.write_bytes(sent.clone()).await.expect("write");
+            }
+            let_go(handle, how);
+            let (got, outcome) = read_peer_to_end(&mut peer_recv).await;
+            assert_eq!(outcome, Ok(()), "{how:?} written={written}");
+            assert!(
+                got == sent,
+                "{how:?} written={written}: {} bytes",
+                got.len()
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_finished_bidi_send_half_ends_with_a_fin_however_it_is_let_go_of() {
+    let lb = loopback_pair().await;
+    for how in [LetGo::Drop, LetGo::Dispose] {
+        for acked in [false, true] {
+            let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+            handle.write_bytes(vec![7]).await.expect("write");
+            if acked {
+                handle.finish_wait_inner().await.expect("finish");
+            } else {
+                handle.finish().expect("finish");
+            }
+            let_go(handle, how);
+            let (got, outcome) = read_peer_to_end(&mut peer_recv).await;
+            assert_eq!((got, outcome), (vec![7], Ok(())), "{how:?} acked={acked}");
+        }
+    }
+}
+
+/// Never handed to JS: the peer reads the session ending, not a reset.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_undelivered_bidi_send_half_is_reset_as_session_gone() {
+    let lb = loopback_pair().await;
+    let (_slot, handle, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    let handle = handle.pending_delivery();
+    drop(handle);
+    let (_, outcome) = read_peer_to_end(&mut peer_recv).await;
+    assert_eq!(outcome, Err(StreamFault::Code("E_SESSION_CLOSED")));
+}
+
+/// A drained stream still answers with a clean FIN.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_discarded_incoming_bidi_stream_finishes_its_reply() {
+    let lb = loopback_pair().await;
+    let (mut peer_send, mut peer_recv) = lb
+        .client
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    peer_send.write_all(&[1]).await.expect("announce");
+    let (send, recv) =
+        tokio::time::timeout(std::time::Duration::from_secs(5), lb.server.accept_bi())
+            .await
+            .expect("the server sees the stream")
+            .expect("accept");
+    let (_slot, guard) = server_slot(true);
+    let mut handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+    peer_send.finish().await.expect("peer finish");
+    let mut scratch = vec![0u8; 64];
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        handle.discard_incoming(&mut scratch),
+    )
+    .await
+    .expect("drained in time")
+    .expect("drain");
+    drop(handle);
+    let (got, outcome) = read_peer_to_end(&mut peer_recv).await;
+    assert_eq!((got, outcome), (vec![], Ok(())));
+}
+
+/// Session-end disposal runs once the connection has closed: letting go of
+/// an unfinished send half then puts nothing on the wire, neither a reset
+/// nor the FIN it gets on a live connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn letting_go_after_the_connection_closed_sends_nothing() {
+    let b = send_budget(5000, 1 << 20);
+    for how in [LetGo::Drop, LetGo::Dispose] {
+        let lb = loopback_pair().await;
+        let uni = open_uni_handle(&lb, &b).await;
+        uni.write_bytes(vec![1]).await.expect("write");
+        let (_slot, bidi, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+        let (_slot2, written, _peer_send2, _peer_recv2) = accepted_server_bidi(&lb).await;
+        written.write_bytes(vec![2]).await.expect("write");
+        lb.client.close(0u32.into(), b"bye");
+        lb.server.close(0u32.into(), b"bye");
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            lb.client.closed().await;
+            lb.server.closed().await;
+        })
+        .await
+        .expect("closed in time");
+        let sent = || {
+            (
+                resets_sent(&lb.client),
+                resets_sent(&lb.server),
+                stream_frames_sent(&lb.client),
+                stream_frames_sent(&lb.server),
+            )
+        };
+        let before = sent();
+        let_go(uni, how);
+        let_go(bidi, how);
+        let_go(written, how);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(sent(), before, "{how:?}");
+        assert_eq!((before.0, before.1), (0, 0), "{how:?}");
+    }
+}
+
+/// A send half whose bridge sat idle when the connection closed reports the
+/// session's end: a write after it fails with E_SESSION_CLOSED instead of
+/// resolving, and so does one after the handle was disposed (it used to find
+/// the queue closed with no cause and report E_STREAM_RESET).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_idle_send_half_reports_the_connection_closing_as_the_session_ending() {
+    let b = send_budget(5000, 1 << 20);
+    let lb = loopback_pair().await;
+    let uni = open_uni_handle(&lb, &b).await;
+    uni.write_bytes(vec![1]).await.expect("write");
+    let (_slot, bidi, _peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+    bidi.write_bytes(vec![2]).await.expect("write");
+    lb.client.close(0u32.into(), b"bye");
+    lb.server.close(0u32.into(), b"bye");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        lb.client.closed().await;
+        lb.server.closed().await;
+    })
+    .await
+    .expect("closed in time");
+    // The bridges see the close on their own runtime.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let reason = |r: napi::Result<()>| r.map_err(|e| e.reason.clone());
+    let closed = Err("E_SESSION_CLOSED".to_string());
+    assert_eq!(reason(uni.write_bytes(vec![3]).await), closed, "uni");
+    assert_eq!(reason(bidi.write_bytes(vec![3]).await), closed, "bidi");
+    uni.dispose().expect("dispose");
+    bidi.dispose().expect("dispose");
+    assert_eq!(
+        reason(uni.write_bytes(vec![4]).await),
+        closed,
+        "disposed uni"
+    );
+    assert_eq!(
+        reason(bidi.write_bytes(vec![4]).await),
+        closed,
+        "disposed bidi"
+    );
+}
+
+fn stops_sent(conn: &wtransport::Connection) -> u64 {
+    conn.quic_connection().stats().frame_tx.stop_sending
+}
+
+/// Write until the peer's STOP_SENDING fails a write, within a bound.
+async fn peer_write_fault(send: &mut wtransport::SendStream) -> StreamFault {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Err(e) = send.write_all(&[0; 1024]).await {
+                return StreamFault::from_write(&e);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the peer's write fails within 5s")
+}
+
+/// A stream still in the accept queue when its session ends never reached
+/// the application: its receive half is stopped with WT_SESSION_GONE (§6),
+/// once, which the peer reads as the session ending. Quinn's drop of the
+/// unread half used to stop it with a raw 0, read as E_STOP_SENDING code 0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_undelivered_receive_half_is_stopped_with_session_gone() {
+    let lb = loopback_pair().await;
+    let timeout = std::time::Duration::from_secs(5);
+    let mut peer_uni = lb
+        .client
+        .open_uni()
+        .await
+        .expect("open")
+        .await
+        .expect("uni");
+    peer_uni.write_all(&[1]).await.expect("announce");
+    let recv = tokio::time::timeout(timeout, lb.server.accept_uni())
+        .await
+        .expect("the server sees the uni stream")
+        .expect("accept");
+    let (_uni_slot, guard) = server_slot(false);
+    drop(ClientUniRecvHandle::new_deferred(recv, guard, None));
+
+    let (mut peer_send, mut peer_recv) = lb
+        .client
+        .open_bi()
+        .await
+        .expect("open")
+        .await
+        .expect("bidi");
+    peer_send.write_all(&[1]).await.expect("announce");
+    let (send, recv) = tokio::time::timeout(timeout, lb.server.accept_bi())
+        .await
+        .expect("the server sees the bidi stream")
+        .expect("accept");
+    let (_bidi_slot, guard) = server_slot(true);
+    drop(ClientBidiStreamHandle::new_deferred(
+        recv, send, guard, None,
+    ));
+
+    let gone = StreamFault::Code("E_SESSION_CLOSED");
+    assert_eq!(peer_write_fault(&mut peer_uni).await, gone, "uni");
+    assert_eq!(peer_write_fault(&mut peer_send).await, gone, "bidi send");
+    assert_eq!(
+        read_peer_to_end(&mut peer_recv).await,
+        (vec![], Err(gone)),
+        "bidi recv"
+    );
+    assert_eq!(stops_sent(&lb.server), 2);
+}
+
+/// The control for the test above: on a live connection the same let-go
+/// does put a FIN on the wire, and no reset, for a written uni half and an
+/// unwritten bidi one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn letting_go_on_a_live_connection_sends_a_fin_and_no_reset() {
+    let lb = loopback_pair().await;
+    let b = send_budget(5000, 1 << 20);
+    let uni = open_uni_handle(&lb, &b).await;
+    uni.write_bytes(vec![1]).await.expect("write");
+    let mut peer = lb.server.accept_uni().await.expect("accept uni");
+    read_peer_exactly(&mut peer, 1).await;
+    let (_slot, bidi, _peer_send, mut peer_recv) = accepted_server_bidi(&lb).await;
+    let before = (
+        stream_frames_sent(&lb.client),
+        stream_frames_sent(&lb.server),
+    );
+    drop(uni);
+    bidi.dispose().expect("dispose");
+    wait_until("both FINs sent", || {
+        stream_frames_sent(&lb.client) > before.0 && stream_frames_sent(&lb.server) > before.1
+    })
+    .await;
+    assert_eq!(read_peer_to_end(&mut peer).await, (vec![], Ok(())));
+    assert_eq!(read_peer_to_end(&mut peer_recv).await, (vec![], Ok(())));
+    assert_eq!((resets_sent(&lb.client), resets_sent(&lb.server)), (0, 0));
+}
+
+// ----- the session's end and parked writes ------------------------------
+
+/// A send budget whose session's send half holds 512 bytes, and a chunk of
+/// another stream of the same session that fills it.
+fn session_full_of_a_sibling_chunk() -> (StreamBudget, StreamChunk) {
+    let budget = StreamBudget {
+        max_session: 1024,
+        ..send_budget(30_000, 1 << 20)
+    };
+    let sibling = budget.for_send();
+    assert!(sibling.try_reserve(512));
+    (budget, StreamChunk::new(vec![0u8; 512], Some(sibling), 512))
+}
+
+/// The interleaving behind a write that resolved after its session ended: a
+/// write parked on the session's budget is granted the bytes a sibling's
+/// failed chunk frees. The sibling's bridge marks the end before the chunk
+/// drops, so the parked write fails with E_SESSION_CLOSED and queues nothing.
+#[tokio::test(flavor = "current_thread")]
+async fn a_write_granted_bytes_the_sessions_end_freed_fails_with_session_closed() {
+    let (budget, sibling_chunk) = session_full_of_a_sibling_chunk();
+    let (tx, mut rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(budget.clone()));
+    let write = handle.write_bytes(vec![1u8; 256]);
+    tokio::pin!(write);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut write)
+            .await
+            .is_err(),
+        "the write parks on the full session budget"
+    );
+
+    sibling_chunk.end_session();
+    drop(sibling_chunk);
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), write)
+        .await
+        .expect("the write settles");
+    assert_eq!(
+        outcome.map_err(|e| e.reason),
+        Err("E_SESSION_CLOSED".to_string())
+    );
+    assert!(rx.try_recv().is_err(), "nothing was queued");
+    assert_eq!(
+        queued_send_bytes(&budget),
+        (0, 0),
+        "the grant was given back"
+    );
+}
+
+/// The control: the same bytes freed while the session lives admit the write.
+#[tokio::test(flavor = "current_thread")]
+async fn a_write_granted_bytes_freed_before_the_end_still_resolves() {
+    let (budget, sibling_chunk) = session_full_of_a_sibling_chunk();
+    let (tx, mut rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(budget));
+    let write = handle.write_bytes(vec![1u8; 256]);
+    tokio::pin!(write);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut write)
+            .await
+            .is_err(),
+        "the write parks on the full session budget"
+    );
+
+    drop(sibling_chunk);
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), write)
+        .await
+        .expect("the write settles");
+    assert!(outcome.is_ok());
+    assert!(matches!(rx.try_recv(), Ok(StreamCmd::Data(_))));
+}
+
+/// The session's end alone ends a write parked on the budget, long before its
+/// backpressure deadline, with nothing freed.
+#[tokio::test(flavor = "current_thread")]
+async fn the_sessions_end_wakes_a_write_parked_on_the_budget() {
+    let (budget, _sibling_chunk) = session_full_of_a_sibling_chunk();
+    let (tx, _rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(budget.clone()));
+    let write = handle.write_bytes(vec![1u8; 256]);
+    tokio::pin!(write);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut write)
+            .await
+            .is_err(),
+        "the write parks on the full session budget"
+    );
+
+    budget.session_metrics.lifecycle.close();
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), write)
+        .await
+        .expect("the end settles the write");
+    assert_eq!(
+        outcome.map_err(|e| e.reason),
+        Err("E_SESSION_CLOSED".to_string())
+    );
+}
+
+/// A write parked on a full command queue whose chunk goes in only after the
+/// session ended does not resolve either: the queue took bytes no bridge
+/// will send.
+#[tokio::test(flavor = "current_thread")]
+async fn a_write_whose_chunk_went_in_after_the_end_fails_with_session_closed() {
+    let budget = send_budget(30_000, 1 << 20);
+    let (tx, mut rx) = parked_bridge_queue();
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(budget.clone()));
+    let write = handle.write_bytes(vec![1u8; 256]);
+    tokio::pin!(write);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), &mut write)
+            .await
+            .is_err(),
+        "the write parks on the full queue"
+    );
+
+    budget.session_metrics.lifecycle.close();
+    rx.recv().await.expect("a queued command");
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), write)
+        .await
+        .expect("the write settles");
+    assert_eq!(
+        outcome.map_err(|e| e.reason),
+        Err("E_SESSION_CLOSED".to_string())
+    );
+}
+
+/// A write bridge whose write fails because the connection closed marks the
+/// session ended: it may be the first to learn of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bridge_whose_write_the_connection_closing_failed_marks_the_session_ended() {
+    let b = send_budget(5000, 8 << 20);
+    let lb = loopback_pair().await;
+    let uni = open_uni_handle(&lb, &b).await;
+    // More than the peer's flow-control window: the bridge stays in write_all.
+    uni.write_bytes(vec![1u8; 4 << 20]).await.expect("queued");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(!b.session_metrics.lifecycle.is_closed());
+
+    lb.server.close(0u32.into(), b"bye");
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !b.session_metrics.lifecycle.is_closed() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the bridge marks the session ended");
+    let reason = uni.write_bytes(vec![2]).await.map_err(|e| e.reason);
+    assert_eq!(reason, Err("E_SESSION_CLOSED".to_string()));
+}
+
+/// A peer that stops one stream with the raw WT_SESSION_GONE code while the
+/// connection stays open fails that stream with E_SESSION_CLOSED, but the
+/// session is not over: only a connection that closed ends it from a bridge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bridge_the_peer_stopped_with_session_gone_leaves_the_session_open() {
+    let b = send_budget(5000, 8 << 20);
+    let lb = loopback_pair().await;
+    let uni = open_uni_handle(&lb, &b).await;
+    // More than the peer's flow-control window: the bridge stays in write_all.
+    uni.write_bytes(vec![1u8; 4 << 20]).await.expect("queued");
+    let mut peer = lb.server.accept_uni().await.expect("accept uni");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    peer.quic_stream_mut()
+        .stop(0x170d_7b68u32.into())
+        .expect("peer stop");
+
+    let reason = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Err(e) = uni.write_bytes(vec![2]).await {
+                return e.reason;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the stopped stream fails");
+    assert_eq!(reason, "E_SESSION_CLOSED");
+    assert!(!b.session_metrics.lifecycle.is_closed());
+    assert!(lb.client.quic_connection().close_reason().is_none());
+}
+
+/// A stop racing the start of a direct read still reaches the peer. The read
+/// used to test the abort flag before arming its abort waiter: a stop landing
+/// between the two was missed, and the read then waited on the peer with the
+/// stream in hand, so no STOP_SENDING was ever sent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_racing_the_start_of_a_direct_read_reaches_the_peer() {
+    let lb = loopback_pair().await;
+    let timeout = std::time::Duration::from_secs(5);
+    for round in 0..4000u32 {
+        let mut peer = lb
+            .client
+            .open_uni()
+            .await
+            .expect("open")
+            .await
+            .expect("uni");
+        peer.write_all(&[1]).await.expect("first byte");
+        let recv = tokio::time::timeout(timeout, lb.server.accept_uni())
+            .await
+            .expect("the server sees the uni stream")
+            .expect("accept");
+        let (_slot, guard) = server_slot(false);
+        let handle = Arc::new(ClientUniRecvHandle::new_deferred(recv, guard, None));
+        handle.read_inner().await.expect("read").expect("data");
+
+        let reader = Arc::clone(&handle);
+        let read = tokio::spawn(async move { reader.read_inner().await.map(|_| ()) });
+        let stopper = Arc::clone(&handle);
+        let stop = tokio::task::spawn_blocking(move || {
+            // Sweep the stop across the read's first few hundred nanoseconds.
+            for _ in 0..(round % 64) {
+                std::hint::spin_loop();
+            }
+            stopper.stop_sending_inner(9)
+        });
+        stop.await.expect("join").expect("stop");
+        let stopped = tokio::time::timeout(timeout, peer.stopped()).await;
+        assert!(
+            stopped.is_ok(),
+            "round {round}: the peer never saw the stop"
+        );
+        let _ = tokio::time::timeout(timeout, read)
+            .await
+            .expect("the read ends");
+    }
 }

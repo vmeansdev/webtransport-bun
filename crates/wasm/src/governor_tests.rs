@@ -1544,3 +1544,134 @@ fn token_bucket_refill_ignores_sub_quantum_elapsed_interval() {
     bucket.refill(t0 + Duration::from_nanos(1), cfg);
     assert_eq!(bucket.tokens_fp, before);
 }
+
+fn session_cap_limiter(burst: u32) -> PeerRateLimiter {
+    PeerRateLimiter::new(
+        WasmRateLimits {
+            handshakes_per_sec: 1,
+            handshakes_burst: burst,
+            ..WasmRateLimits::default()
+        },
+        &WasmLimits::default(),
+    )
+    .expect("rate limiter")
+}
+
+#[test]
+fn open_sessions_per_ip_are_capped_at_handshakes_burst() {
+    let now = Instant::now();
+    let mut limiter = session_cap_limiter(2);
+    let a = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 4000));
+    let a_other_port = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 4001));
+    limiter.attach_connection(1, a, now).expect("attach");
+    limiter
+        .attach_connection(2, a_other_port, now)
+        .expect("attach");
+
+    assert_eq!(limiter.acquire_session(1, 0), Ok(()));
+    // A second session on the same connection counts too, as on native.
+    assert_eq!(limiter.acquire_session(1, 4), Ok(()));
+    assert_eq!(
+        limiter.acquire_session(2, 0),
+        Err("E_RATE_LIMITED: open sessions per IP limit reached".to_string())
+    );
+    assert_eq!(limiter.snapshot().rate_limited_handshake_count, 1);
+
+    limiter.release_session(1, 4);
+    assert_eq!(limiter.acquire_session(2, 0), Ok(()));
+    assert_eq!(
+        limiter.open_sessions.get(&PeerKey::from_socket_addr(a)),
+        Some(&2)
+    );
+}
+
+#[test]
+fn session_slot_is_released_once_and_reacquire_is_idempotent() {
+    let now = Instant::now();
+    let mut limiter = session_cap_limiter(2);
+    let a = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 4000));
+    limiter.attach_connection(1, a, now).expect("attach");
+    limiter.attach_connection(2, a, now).expect("attach");
+
+    assert_eq!(limiter.acquire_session(1, 0), Ok(()));
+    assert_eq!(limiter.acquire_session(1, 0), Ok(()));
+    assert_eq!(limiter.acquire_session(2, 0), Ok(()));
+    limiter.release_session(1, 0);
+    limiter.release_session(1, 0);
+    limiter.release_session(1, 8);
+    // Connection 2's slot survives the repeated releases on connection 1.
+    assert_eq!(
+        limiter.open_sessions.get(&PeerKey::from_socket_addr(a)),
+        Some(&1)
+    );
+    assert_eq!(limiter.acquire_session(1, 0), Ok(()));
+    assert!(limiter.acquire_session(1, 4).is_err());
+}
+
+#[test]
+fn releasing_a_connection_frees_every_slot_it_still_holds() {
+    let now = Instant::now();
+    let mut limiter = session_cap_limiter(2);
+    let a = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 4000));
+    limiter.attach_connection(1, a, now).expect("attach");
+    assert_eq!(limiter.acquire_session(1, 0), Ok(()));
+    assert_eq!(limiter.acquire_session(1, 4), Ok(()));
+
+    limiter.release_connection(1, now);
+    assert!(limiter.open_sessions.is_empty());
+    assert!(limiter.session_slots.is_empty());
+    limiter.release_session(1, 0);
+
+    limiter.attach_connection(2, a, now).expect("attach");
+    assert_eq!(limiter.acquire_session(2, 0), Ok(()));
+    assert_eq!(limiter.acquire_session(2, 4), Ok(()));
+}
+
+#[test]
+fn open_session_caps_are_independent_per_ip() {
+    let now = Instant::now();
+    let mut limiter = session_cap_limiter(1);
+    let a = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 4000));
+    let b = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 2), 4000));
+    let a_mapped = SocketAddr::new(
+        IpAddr::V6(Ipv4Addr::new(192, 0, 2, 1).to_ipv6_mapped()),
+        4002,
+    );
+    limiter.attach_connection(1, a, now).expect("attach");
+    limiter.attach_connection(2, b, now).expect("attach");
+    limiter.attach_connection(3, a_mapped, now).expect("attach");
+
+    assert_eq!(limiter.acquire_session(1, 0), Ok(()));
+    assert_eq!(limiter.acquire_session(2, 0), Ok(()));
+    // The IPv4-mapped form of `a` is the same peer.
+    assert!(limiter.acquire_session(3, 0).is_err());
+    assert_eq!(
+        limiter.acquire_session(9, 0),
+        Err("E_INTERNAL: missing peer ownership for session limiting".to_string())
+    );
+}
+
+#[test]
+fn reattaching_a_connection_id_drops_the_old_owners_slots() {
+    let now = Instant::now();
+    let mut limiter = session_cap_limiter(1);
+    let a = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 1), 4000));
+    let b = SocketAddr::from((Ipv4Addr::new(192, 0, 2, 2), 4000));
+    limiter.attach_connection(1, a, now).expect("attach");
+    assert_eq!(limiter.acquire_session(1, 0), Ok(()));
+    limiter.attach_connection(1, b, now).expect("attach");
+    assert!(limiter.open_sessions.is_empty());
+    limiter.attach_connection(2, a, now).expect("attach");
+    assert_eq!(limiter.acquire_session(2, 0), Ok(()));
+}
+
+#[test]
+fn transport_buffer_drops_are_a_share_of_the_dropped_total() {
+    let governor = Governor::new(WasmLimits::default()).unwrap();
+    governor.count_datagram_dropped();
+    governor.count_datagrams_dropped_transport_buffer(364);
+    governor.count_datagrams_dropped_transport_buffer(0);
+    let snapshot = governor.snapshot(0, None);
+    assert_eq!(snapshot.datagrams_dropped_transport_buffer_count, 364);
+    assert_eq!(snapshot.datagrams_dropped_count, 365);
+}

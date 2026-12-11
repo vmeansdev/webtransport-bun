@@ -45,6 +45,11 @@ specific setups.
 - [ ] **Match the new server shutdown close.** Sessions ended by
   `server.close()` report code `3993`, reason `E_SERVER_CLOSING` (was `0` /
   `"server closing"`).
+- [ ] **Catch what must not end a session inside `onSession`.** A callback
+  that throws or rejects now closes its session (code `0`, reason
+  `E_INTERNAL`); 0.3.0 left it open. Its `log` event still starts
+  `E_INTERNAL: onSession callback`, and without a `log` it is printed with
+  `console.error`.
 - [ ] **Handle `closed` rejecting on the facade.** `new WebTransport(url).closed`
   rejects when the connection fails to establish; add a `catch`.
 - [ ] **Re-check `updateTls()` calls.** It is a patch now: omitted fields keep
@@ -75,7 +80,10 @@ specific setups.
   longer declared.
 - [ ] **Re-test stream teardown paths.** A failed write now destroys the Node
   stream, `reset()` is immediate, unread bytes are discarded when a session
-  ends, and the facade's bidirectional halves fail independently.
+  ends, and the facade's bidirectional halves fail independently. A
+  bidirectional Node stream destroyed before `end()` is reset with code 0
+  (0.3.0 finished it), so the peer may lose bytes it had not read: call
+  `end()` first.
 - [ ] **Create send groups with `createSendGroup()`.** `new
   WebTransportSendGroup()` throws `TypeError`.
 - [ ] **Facade `sendOrder`.** A higher `sendOrder` is now sent first.

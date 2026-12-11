@@ -49,6 +49,7 @@ pub(super) async fn drive_accepted_session(
     limits: limits::Limits,
     rate_limits: rate_limit::RateLimits,
     stx: Option<tokio::sync::mpsc::Sender<SessionEvent>>,
+    shutdown: tokio::sync::watch::Receiver<()>,
 ) {
     let peer_ip_addr = peer_addr.ip();
     let id: Arc<str> = format!(
@@ -74,6 +75,17 @@ pub(super) async fn drive_accepted_session(
         limits.clone(),
         is_0rtt,
     );
+
+    // Registered after `server.close()` swept the registry: close it as the
+    // sweep would have. Checked after the insert, so a signal not seen yet
+    // comes before a sweep that finds the entry.
+    if shutdown.has_changed().unwrap_or(true) {
+        session_registry::reap_session(
+            &id,
+            crate::SERVER_CLOSING_CLOSE_CODE,
+            crate::SERVER_CLOSING_CLOSE_REASON.as_bytes(),
+        );
+    }
 
     let session_counters = SessionCounters {
         id: id.clone(),

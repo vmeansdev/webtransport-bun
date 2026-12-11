@@ -386,6 +386,11 @@ jobs:
         # never runs the driver tests that cover our local changes to it.
         if: runner.os == 'Linux'
         run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
+      - name: cargo test (vendored quinn-proto fork)
+        # vendor/quinn-proto-fork is its own workspace too; its suite covers the
+        # receive-buffer eviction counter we added to it.
+        if: runner.os == 'Linux'
+        run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
       - name: cargo test
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
         run: bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name "cargo-test-${{ runner.os }}" -- cargo test --workspace

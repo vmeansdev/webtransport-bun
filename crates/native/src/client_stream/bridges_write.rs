@@ -25,6 +25,12 @@ enum Idle {
 
 /// Drive one stream's write half until it finishes, fails or is reset.
 ///
+/// A half whose command queue closes with no finish in it was let go of
+/// unfinished (collected or disposed): it is finished once every queued chunk
+/// is written, so the peer reads every byte of a resolved write, as when
+/// quinn finishes a dropped stream. After the connection closed that finish
+/// puts nothing on the wire.
+///
 /// Every await that can block on the peer (the next command, `write_all`, the
 /// FIN ack) is raced against the out-of-band abort, so a reset takes effect
 /// even with a full command queue behind a write stalled on flow control. On
@@ -45,6 +51,10 @@ pub(super) async fn run_write_bridge(
     let stopped = send_stream.quic_stream().stopped();
     tokio::pin!(stopped);
     let mut watch_stop = true;
+    // Only the connection closing ends the session from here. A peer's
+    // WT_SESSION_GONE stop on this one stream fails the stream with
+    // E_SESSION_CLOSED but leaves the session to its close.
+    let mut connection_lost = false;
     let outcome: std::result::Result<(), u32> = async {
         loop {
             let idle = abortable(&state.abort, async {
@@ -60,14 +70,29 @@ pub(super) async fn run_write_bridge(
             .await?;
             let cmd = match idle {
                 Idle::Command(Some(cmd)) => cmd,
-                Idle::Command(None) => return Ok(()),
+                // Every sender is gone and no finish was queued ahead of
+                // that: the handle was collected or disposed unfinished, and
+                // every chunk queued before it has been written. A reset
+                // would make the peer discard bytes it has not read yet.
+                Idle::Command(None) => {
+                    let _ = send_stream.quic_stream_mut().finish();
+                    return Ok(());
+                }
                 Idle::Stopped(Ok(Some(raw))) => {
                     let code = crate::stream_fault::peer_app_code(raw.into_inner());
-                    state.record_fault(StreamFault::PeerStopped(code));
+                    state.record_fault(StreamFault::peer_stopped(raw.into_inner()));
                     return Err(code);
                 }
-                // Lost connection (or nothing to stop): only commands can end
-                // the bridge now.
+                // The connection closed under an idle half: its session ended.
+                // Recorded now, or a write parked on the session's budget
+                // would later find the queue closed with no cause, or have
+                // its bytes taken after the end.
+                Idle::Stopped(Err(wtransport::quinn::StoppedError::ConnectionLost(_))) => {
+                    connection_lost = true;
+                    state.record_fault(StreamFault::Code(crate::stream_fault::E_SESSION_CLOSED));
+                    return Ok(());
+                }
+                // Nothing to stop: only commands can end the bridge now.
                 Idle::Stopped(_) => {
                     watch_stop = false;
                     continue;
@@ -77,11 +102,27 @@ pub(super) async fn run_write_bridge(
                 StreamCmd::Data(chunk) => {
                     // The chunk holds its byte reservation until it drops at the
                     // end of this arm, after the write completes, fails or aborts.
-                    match abortable(&state.abort, send_stream.write_all(chunk.as_bytes())).await? {
-                        Ok(()) => {}
-                        Err(e) => {
+                    let written =
+                        abortable(&state.abort, send_stream.write_all(chunk.as_bytes())).await;
+                    // On failure close the queue while the chunk still holds its
+                    // bytes: releasing them wakes writers parked on the budget,
+                    // and an open queue would take (and resolve) their data only
+                    // for the drain below to drop it unsent. The fault is
+                    // recorded first, so a woken writer reports it.
+                    match written {
+                        Ok(Ok(())) => {}
+                        Ok(Err(e)) => {
+                            if matches!(e, wtransport::error::StreamWriteError::NotConnected) {
+                                connection_lost = true;
+                                chunk.end_session();
+                            }
                             state.record_fault(StreamFault::from_write(&e));
+                            write_rx.close();
                             return Ok(());
+                        }
+                        Err(code) => {
+                            write_rx.close();
+                            return Err(code);
                         }
                     }
                 }
@@ -109,7 +150,13 @@ pub(super) async fn run_write_bridge(
         let _ = send_stream.reset(code);
     }
     write_rx.close();
-    while write_rx.try_recv().is_ok() {}
+    // A chunk that went in after the connection closed marks the session's end
+    // before its bytes free up, as a failed write does above.
+    while let Ok(cmd) = write_rx.try_recv() {
+        if let (true, StreamCmd::Data(chunk)) = (connection_lost, &cmd) {
+            chunk.end_session();
+        }
+    }
 }
 
 pub(super) fn spawn_bidi_write_bridge_on(

@@ -27,9 +27,10 @@ export async function finalizeProductionWasm(): Promise<void> {
 		profile: "release",
 		devInsecure: false,
 		targets: ["nodejs", "web"],
-		// WtEvent wire v3: session_id on session-scoped events, SessionClosed
-		// tag 9 carrying the close reason, SessionDraining tag 10.
-		eventWireVersion: 3,
+		// WtEvent wire v4: session_id on session-scoped events, SessionClosed
+		// tag 9 carrying the close reason, SessionDraining tag 10,
+		// StreamFinished tag 11.
+		eventWireVersion: 4,
 	};
 	await writeFile(
 		path.join(wasmDistDir, "PRODUCTION_BUILD.json"),
@@ -59,9 +60,9 @@ export async function assertProductionWasm(): Promise<void> {
 	if (marker.profile !== "release" || marker.devInsecure !== false) {
 		throw new Error("WASM production provenance marker is invalid");
 	}
-	if (marker.eventWireVersion !== 3) {
+	if (marker.eventWireVersion !== 4) {
 		throw new Error(
-			`WASM eventWireVersion mismatch: expected 3, got ${String(marker.eventWireVersion)}`,
+			`WASM eventWireVersion mismatch: expected 4, got ${String(marker.eventWireVersion)}`,
 		);
 	}
 	const nodePackage = JSON.parse(

@@ -33,9 +33,12 @@ if ! cargo audit --version 2>/dev/null | grep -q "cargo-audit $CARGO_AUDIT_VERSI
   cargo install cargo-audit --locked --version "$CARGO_AUDIT_VERSION"
 fi
 
-# The vendored fork is its own workspace; the step above does not reach it.
+# The vendored forks are their own workspaces; the step above does not reach them.
 echo "[ci-local] cargo test (vendored wtransport fork)"
 cargo +"$RUST_TOOLCHAIN" test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
+
+echo "[ci-local] cargo test (vendored quinn-proto fork)"
+cargo +"$RUST_TOOLCHAIN" test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
 
 echo "[ci-local] cargo audit"
 cargo +"$RUST_TOOLCHAIN" audit

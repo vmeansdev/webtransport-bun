@@ -234,6 +234,19 @@ fn finished_bidi_streams_are_pruned() {
         }
     }
     assert_eq!(echoes, ROUNDS, "all {ROUNDS} bidi echoes should complete");
+    // The server's last FIN is retired once the client acks it, which it
+    // may delay by quinn's `max_ack_delay`.
+    for _ in 0..100 {
+        if server.stream_index.is_empty() {
+            break;
+        }
+        relay_step_addr(&mut client, &mut server, caddr);
+        relay_step_addr(&mut server, &mut client, saddr);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let now = Instant::now();
+        server.handle_timeout(now);
+        client.handle_timeout(now);
+    }
     assert!(
         client.stream_index.is_empty(),
         "client bidi stream_index should be empty after both halves finish"
@@ -381,10 +394,14 @@ fn emit_stream_reset_and_stopped_helpers_push_events() {
     endpoint.index_insert(42, h, sid, 0);
 
     endpoint.emit_stream_reset(h, sid, 7);
-    endpoint.on_stream_stopped(h, sid, Some(9));
+    endpoint.on_stream_stopped(h, sid, remap_wt_app_error(9));
     // Unknown stream id is a no-op.
     endpoint.emit_stream_reset(h, StreamId::new(Side::Client, Dir::Bi, 9), 1);
-    endpoint.on_stream_stopped(h, StreamId::new(Side::Client, Dir::Bi, 9), Some(1));
+    endpoint.on_stream_stopped(
+        h,
+        StreamId::new(Side::Client, Dir::Bi, 9),
+        remap_wt_app_error(1),
+    );
 
     let events: Vec<_> = endpoint.events.drain(..).collect();
     assert!(events.iter().any(|e| matches!(

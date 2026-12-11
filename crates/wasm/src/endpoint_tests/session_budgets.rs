@@ -298,3 +298,190 @@ fn a_closed_session_frees_its_max_sessions_slot_while_its_connection_lingers() {
     let _cc = establish_client_at(&mut server, c, saddr);
     assert_eq!(sessions_active(&server), 2);
 }
+
+fn queued_datagrams(s: &WtEndpoint) -> Vec<Vec<u8>> {
+    s.events
+        .iter()
+        .filter_map(|ev| match ev {
+            WtEvent::Datagram { data, .. } => Some(data.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+// Native's server stops pulling datagrams once its session cannot take one of
+// maxDatagramSize; the rest wait in quinn and arrive once the app reads.
+#[test]
+fn a_full_session_leaves_datagrams_in_quinn_until_the_app_reads() {
+    let (mut server, mut client, cid) = establish_pair_with(1, small_budget(4096, 1 << 20));
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let session = server_primary_session(&server);
+    for i in 0..30u8 {
+        assert!(client.send_datagram(cid, 0, &[i; 1000]));
+    }
+    relay_until(&mut server, &mut client, |_| false);
+
+    assert_eq!(
+        queued_datagrams(&server).len(),
+        3,
+        "3000 B leave no room for 1200"
+    );
+    assert_eq!(server.governor.session_queued_bytes(sconn, session), 3000);
+    assert_eq!(server.governor.snapshot(0, None).datagrams_dropped_count, 0);
+    assert_eq!(server.capacity_waiters.len(), 1);
+
+    let mut delivered = Vec::new();
+    for _ in 0..400 {
+        while let Some(ev) = server.poll_event() {
+            if let WtEvent::Datagram { data, .. } = ev {
+                delivered.push(data[0]);
+            }
+        }
+        if delivered.len() == 30 {
+            break;
+        }
+        let _ = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+    }
+    assert_eq!(delivered, (0..30u8).collect::<Vec<_>>());
+    assert_eq!(server.governor.snapshot(0, None).datagrams_dropped_count, 0);
+}
+
+// A connection whose full session parks it again is visited once per capacity
+// change; re-popping it up to the wake cap re-read its datagrams and streams
+// for nothing each time.
+#[test]
+fn a_parked_connection_is_visited_once_per_capacity_change() {
+    let (mut server, mut client, cid) = establish_pair_with(1, small_budget(4096, 1 << 20));
+    for i in 0..30u8 {
+        assert!(client.send_datagram(cid, 0, &[i; 1000]));
+    }
+    relay_until(&mut server, &mut client, |_| false);
+    assert_eq!(server.capacity_waiters.len(), 1);
+
+    let before = server.capacity_waiter_visits;
+    server.resume_waiting_after_capacity_change();
+    assert_eq!(server.capacity_waiter_visits - before, 1);
+    assert_eq!(server.capacity_waiters.len(), 1, "still parked");
+}
+
+// A connection carrying several sessions stops pulling only when every one of
+// them is full; while a sibling has room a datagram for the full session is
+// read, and dropped if it does not fit, so it never stalls the sibling.
+#[test]
+fn a_pooled_connection_stops_pulling_only_when_every_session_is_full() {
+    let (mut server, mut client, cid, sconn, first, second) =
+        establish_two_sessions(small_budget(2000, 1 << 20));
+    let hold = |server: &WtEndpoint, session: u64| {
+        let held = server
+            .governor
+            .reserve_event_bytes(sconn, session, None, 1000)
+            .unwrap();
+        server.governor.transfer_to_host(held).unwrap()
+    };
+    let dropped = |s: &WtEndpoint, session: u64| {
+        s.sessions
+            .values()
+            .next()
+            .and_then(|sess| sess.datagrams_dropped.get(&session).copied())
+            .unwrap_or(0)
+    };
+    let _first_held = hold(&server, first);
+
+    assert!(client.send_datagram(cid, first, &[1u8; 1100]));
+    assert!(client.send_datagram(cid, second, b"sib"));
+    assert!(relay_until(&mut server, &mut client, |s| {
+        queued_datagrams(s).contains(&b"sib".to_vec()) && dropped(s, first) == 1
+    }));
+
+    let second_held = hold(&server, second);
+    assert!(client.send_datagram(cid, second, b"parked"));
+    relay_until(&mut server, &mut client, |_| false);
+    assert!(!queued_datagrams(&server).contains(&b"parked".to_vec()));
+    assert_eq!((dropped(&server, first), dropped(&server, second)), (1, 0));
+    assert_eq!(server.capacity_waiters.len(), 1);
+
+    assert!(server.release_host_token(second_held));
+    assert!(relay_until(&mut server, &mut client, |s| {
+        queued_datagrams(s).contains(&b"parked".to_vec())
+    }));
+    assert_eq!(dropped(&server, second), 0);
+}
+
+// A client keeps pulling and drops what does not fit, as a native client does.
+#[test]
+fn a_full_client_session_keeps_pulling_and_drops_what_does_not_fit() {
+    let (mut server, mut client, _cid) = establish_pair_with(1, |_, client| {
+        client.governor = Governor::new(WasmLimits {
+            max_queued_bytes_per_session: 4096,
+            max_queued_bytes_per_stream: 4096,
+            ..WasmLimits::default()
+        })
+        .unwrap();
+    });
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let session = server_primary_session(&server);
+    for i in 0..30u8 {
+        assert!(server.send_datagram(sconn, session, &[i; 1000]));
+    }
+    for _ in 0..400 {
+        let _ = relay_server_to_client(&mut server, &mut client)
+            | relay_client_to_server(&mut client, &mut server);
+        while server.poll_event().is_some() {}
+    }
+    assert_eq!(queued_datagrams(&client).len(), 4);
+    assert_eq!(
+        client.governor.snapshot(0, None).datagrams_dropped_count,
+        26
+    );
+}
+
+// Past the budget and quinn's receive buffer quinn evicts the oldest. A
+// snapshot reports them while the session is open and nobody reads; once the
+// session has ended every datagram sent was delivered or counted dropped (the
+// ones still buffered then arrive for no live session), and neither the end
+// nor the teardown counts an eviction twice.
+#[test]
+fn datagrams_quinn_evicts_are_counted_while_the_session_is_open() {
+    let (mut server, mut client, cid) = establish_pair_with(1, small_budget(64 * 1024, 1 << 20));
+    let sconn = *server.id_to_handle.keys().next().unwrap();
+    let h = server.id_to_handle[&sconn];
+    let snapshot = |server: &mut WtEndpoint| -> serde_json::Value {
+        serde_json::from_str(&server.governor_snapshot_json()).expect("snapshot json")
+    };
+    const SENT: u64 = 1000;
+    for i in 0..SENT {
+        assert!(client.send_datagram(cid, 0, &[i as u8; 500]));
+    }
+    relay_until(&mut server, &mut client, |_| false);
+    let evicted = server.conns[&h].stats().datagrams_dropped;
+    assert!(evicted > 0, "the transport buffer must overflow");
+    let open = snapshot(&mut server);
+    assert_eq!(open["datagramsDroppedTransportBufferCount"], evicted);
+    assert_eq!(open["datagramsDroppedCount"], evicted);
+    // A second snapshot of the same evictions adds nothing.
+    assert_eq!(snapshot(&mut server)["datagramsDroppedCount"], evicted);
+
+    let mut delivered = 0u64;
+    while let Some(ev) = server.poll_event() {
+        delivered += u64::from(matches!(ev, WtEvent::Datagram { .. }));
+    }
+    assert!(client.close_wt_session(cid, 0, 0, b""));
+    for _ in 0..200 {
+        let _ = relay_client_to_server(&mut client, &mut server)
+            | relay_server_to_client(&mut server, &mut client);
+        while let Some(ev) = server.poll_event() {
+            delivered += u64::from(matches!(ev, WtEvent::Datagram { .. }));
+        }
+    }
+    assert_eq!(server.conns.len(), 1, "the connection lingers");
+    let ended = snapshot(&mut server);
+    assert_eq!(ended["datagramsDroppedTransportBufferCount"], evicted);
+    let dropped = ended["datagramsDroppedCount"].as_u64().unwrap();
+    assert_eq!(delivered + dropped, SENT);
+
+    server.close_conn(sconn, 0, b"", Instant::now());
+    let after = server.governor.snapshot(0, None);
+    assert_eq!(after.datagrams_dropped_transport_buffer_count, evicted);
+    assert_eq!(after.datagrams_dropped_count, dropped);
+}

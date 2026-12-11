@@ -132,6 +132,9 @@ pub(super) struct Session {
     /// ingress rate or the queued-byte budget), keyed by session id, for
     /// `getStats().datagrams.droppedIncoming`.
     pub(super) datagrams_dropped: HashMap<u64, u64>,
+    /// How much of quinn's receive-buffer eviction count for this connection
+    /// the governor already has; see `count_datagram_evictions`.
+    pub(super) datagrams_evicted_counted: u64,
 }
 
 impl Session {

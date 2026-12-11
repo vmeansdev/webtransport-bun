@@ -62,7 +62,7 @@ describe("lifecycle", () => {
 				() =>
 					logs.some(
 						(line) =>
-							line.includes("E_INVALID_ARGUMENT: onSession callback threw") &&
+							line.includes("E_INTERNAL: onSession callback threw") &&
 							line.includes("sync boom"),
 					),
 				5000,
@@ -100,9 +100,8 @@ describe("lifecycle", () => {
 				() =>
 					logs.some(
 						(line) =>
-							line.includes(
-								"E_INVALID_ARGUMENT: onSession callback rejected",
-							) && line.includes("async boom"),
+							line.includes("E_INTERNAL: onSession callback rejected") &&
+							line.includes("async boom"),
 					),
 				5000,
 			);

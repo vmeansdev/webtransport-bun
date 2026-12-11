@@ -120,6 +120,13 @@ changed, why, and how to migrate.
   code `3993` and reason `E_SERVER_CLOSING`, on the wire and in the local
   `closed`. 0.3.0 sent code `0` with `"server closing"` and reported
   `"server closed"` locally. Match on the new pair.
+- **A throwing or rejecting `onSession` ends its session.** The server now
+  closes that session with code `0` and reason `E_INTERNAL` and keeps serving
+  the others; 0.3.0 left it open. The exception message stays on the server:
+  the `log` event reads `E_INTERNAL: onSession callback
+  threw|rejected: <message>` as in 0.3.0, and a server without a `log` prints
+  it with `console.error` (0.3.0 dropped it). Catch inside `onSession`
+  anything that should not end the session. See `docs/SPEC.md`, "onSession failure".
 - **`close()` validates its argument.** `code` must be an integer in
   `0..2^32-1` and `reason` at most 1024 UTF-8 bytes, or `close()` throws
   `E_INVALID_ARGUMENT` and the session stays open; 0.3.0 wrapped the code
@@ -222,6 +229,14 @@ listed above. Entries say which candidate they compare with: the first group
 is relative to `v1.0.0-rc.5`, the second to the first release candidate
 (rc.1, which has no tag in this repository).
 
+- **A failing `onSession` closes with a fixed reason on both engines.** Up to
+  1.0.0-rc.5 a native server closed the session with code `0` and the reason
+  `onSession callback threw: <message>` (or `rejected`), sending the
+  application's exception text to the peer, and a wasm server left the session
+  open and printed the error on the console without reaching `log`. Both now
+  close with code `0` / reason `E_INTERNAL`, put the message only in the
+  server's `log` (`console.error` without one), and keep serving. Peers that
+  matched the old reason must match `E_INTERNAL`.
 - **`WebTransportSendGroup` has no public constructor.** W3C gives it none;
   `new WebTransportSendGroup(transport, id)` (and `new
   WasmWebTransportSendGroup()` on `/wasm`) now throws `TypeError: Illegal
@@ -508,7 +523,8 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   writable, `abort()` sends RESET_STREAM alone, and a refused chunk sends
   nothing. The native handle's `reset()` resets the sending half only; a Node
   `Duplex` keeps ending both halves on `WT_RESET`, `destroy()` and a failed
-  read or write. A native bidirectional stream now holds its slot until both
+  read or write; `destroy()` before `end()` resets the sending half with code
+  0 where 0.3.0 finished it, so call `end()` first to complete the stream. A native bidirectional stream now holds its slot until both
   halves are done (it was released when the readable ended, while the writable
   could still be open); a writable that is never ended keeps it, except that
   once a read has seen the peer end the readable, an untouched writable is also
@@ -834,6 +850,15 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **`datagramsDroppedTransportBuffer`** on the server `MetricsSnapshot`, both
+  engines, and `webtransport_datagrams_dropped_transport_buffer` in
+  `metricsToPrometheus()`: the share of `datagramsDropped` the transport
+  evicted from a server connection's full datagram receive buffer while the
+  session's budget was full, counted live, as the evictions happen
+  (docs/METRICS.md). The count comes from a vendored quinn-proto 0.11.19
+  carrying one added counter (`vendor/quinn-proto-fork/`,
+  docs/FORK_MAINTENANCE.md).
+
 - **Idle streams: `limits.streamIdleWarningMs` and `streamsIdle`.** Both
   engines, servers and clients (default 30000 ms, 0 off). Every session's
   `metricsSnapshot()` reports `streamsIdle`, the active streams the
@@ -1152,6 +1177,295 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   (no `rlib`, no bins) and no longer depends on `ed25519-dalek` or `rand_core`.
 
 ### Fixed
+
+- A native server session the application closed right before
+  `server.close()` keeps its own close code and reason on the wire. The
+  shutdown closed the endpoint, and with it every connection, with
+  `3993` / `E_SERVER_CLOSING` as soon as it began, often before the session's
+  close capsule had gone out, so its client read the shutdown pair (3 of 240
+  runs before; 34 of 400 with tracing slowing the driver). The endpoint now
+  closes once the server's sessions have ended, bounded at 3 s, and a session
+  whose handshake completes after the shutdown sweep is closed with the
+  shutdown pair as the sweep would have. The wasm server was not affected
+  (0 of 2,240 runs). `test/cross-engine/server-close-session-closed.test.ts`
+  no longer accepts either pair from that client.
+
+- A native write parked on the session's shared byte budget no longer
+  resolves after the session ended. When the session ended, another stream's
+  write failed and its bytes went back to the budget; the parked write took
+  them and resolved before its own stream noticed the end, for bytes nothing
+  sent (1 of 540 runs of the native-writer W3C-client case of
+  `test/cross-engine/session-end-sends-no-stop.test.ts`). The session now has
+  one ended flag, shared by its datagram paths and every stream budget, set by
+  whatever learns of the end first (a write bridge included) before any bytes
+  go back, and setting it wakes a write waiting for budget: a write the end
+  admits or wakes fails with `E_SESSION_CLOSED`, and so does one whose chunk
+  entered the queue after the end. Pinned by
+  `a_write_granted_bytes_the_sessions_end_freed_fails_with_session_closed`.
+
+- `docs/SPEC.md` said ending a stream with its session sends nothing on the
+  wire. draft-ietf-webtrans-http3 §6 requires resetting and stopping the
+  session's streams with `WT_SESSION_GONE`, which wasm does on every stream
+  and native on the streams it never handed to the application; the
+  contract now says so, and that no stream code the peer could take for the
+  application's goes out. Pinned for every engine pair, the receiver as
+  client and server, uni and bidi, held with unread bytes or never accepted,
+  by `test/cross-engine/session-end-sends-no-stop.test.ts`.
+
+- A wasm write on a stream whose peer stopped it with `WT_SESSION_GONE`
+  (a native peer does that for the streams it never accepted as its session
+  ends) now fails with `E_SESSION_CLOSED`. The engine retired the half at
+  once, so a write still waiting when the stop arrived, ahead of the close,
+  found an unknown stream and failed with `E_STREAM_RESET` (2 to 4 of 5 runs
+  against a native client in
+  `test/cross-engine/session-end-sends-no-stop.test.ts`). The half keeps its
+  slot until the session ends. Pinned by
+  `endpoint_tests/session_end_streams.rs`.
+
+- A native server W3C stream whose read, write or `close()` fails with
+  `E_SESSION_CLOSED` (the connection lost, or the peer's `WT_SESSION_GONE`)
+  now ends with its session: its teardown waits for the session's close as
+  every other stream's does, and later writes fail with the same error. It
+  used to stop and reset itself with code 0 at once, on a connection that
+  could still be open. Pinned by
+  `test/native/streams/server-resource-session-gone.test.ts`.
+
+- A native client Node stream that holds bytes received but unread when its
+  session ends no longer stops the peer with code 0 ahead of the close: the
+  session's end destroyed a unidirectional `Readable` with buffered bytes and
+  disposed its handle at once, which stopped the unread half on the
+  still-open connection (3 of 10 runs in
+  `test/cross-engine/session-end-sends-no-stop.test.ts`, as
+  `E_STOP_SENDING` code 0 on the peer's write). The handle is released after
+  the connection closed, as 1.0.0 already did for bidi and send streams. A
+  native Node stream whose read or write fails with `E_SESSION_CLOSED` (the
+  peer's `WT_SESSION_GONE` included) now ends with its session the same way,
+  instead of stopping and resetting with code 0.
+
+- A native Node stream destroyed with an `E_SESSION_CLOSED` that came from
+  another session now resets (and a receive half stops sending) as for any
+  other error. The rule above keyed on the code of the error handed to
+  `destroy()`, so `pipeline(streamOfA, streamOfB)` with session A ending
+  left B's stream without a reset, and B's peer, its session still open,
+  read a clean end of stream on truncated data. Only the stream's own
+  session ending, or its own native read, write or finish failing with
+  `E_SESSION_CLOSED`, ends it with the session. Pinned by
+  `test/native/streams/foreign-session-end-relay.test.ts` and
+  `test/native/streams/foreign-session-end-destroy.test.ts`.
+
+- A native `stopSending` (or dispose) racing the start of a read on the same
+  receive half now always reaches the peer. The read tested the abort flag
+  before arming its abort waiter, and a read falling back to a bridge could
+  install the bridge after the stop had looked for one: in either window the
+  stop was lost, the read waited on the peer with the stream in hand, and no
+  `STOP_SENDING` was sent until the handle was released. Seen as a rare
+  "timed out waiting for stop_sending" in the soak campaign. Pinned by the
+  Rust test `a_stop_racing_the_start_of_a_direct_read_reaches_the_peer`.
+
+- A stream still in a native accept queue when its session ends is now
+  stopped with `WT_SESSION_GONE`, as draft-ietf-webtrans-http3 §6 asks and
+  as its send half already was reset, so the peer reads the session ending.
+  Quinn's drop of the unread receive half stopped it with a raw 0, and a
+  peer's pending write failed with `E_STOP_SENDING` code 0 ahead of the
+  close (native server, session close: 5 of 5 runs with a native writer, up
+  to 3 of 5 with a wasm writer, in
+  `test/cross-engine/session-end-sends-no-stop.test.ts`). Pinned by
+  `an_undelivered_receive_half_is_stopped_with_session_gone`.
+
+- A native write waiting on the session's byte budget when the connection
+  closed under its stream now fails with `E_SESSION_CLOSED`. A stream whose
+  write bridge sat idle saw the connection close without recording it, so
+  the waiting write later either resolved, its bytes taken after the
+  session's end, or, once the session let go of the handle, failed with a
+  bare `E_STREAM_RESET` (5 of 5 runs of each native-writer case with a
+  stream the peer never accepted in
+  `test/cross-engine/session-end-sends-no-stop.test.ts` before this series).
+  Pinned by `an_idle_send_half_reports_the_connection_closing_as_the_session_ending`.
+
+- A wasm server whose session's `maxQueuedBytesPerSession` cannot take one
+  more `maxDatagramSize` datagram stops pulling datagrams from QUIC, as a
+  native server does and docs/SPEC.md said of both engines; they wait in
+  quinn's receive buffer and arrive once the application reads. It pulled
+  and dropped them instead: with a 4 KiB budget and 30 unread 1000-byte
+  datagrams it delivered 4 and dropped 26 where native delivered all 30. The
+  wasm receive buffer is now native's 256 KiB per connection (quinn's 1.25 MB
+  default before). A connection carrying several sessions stops pulling only
+  when all of them are full, so one session that does not read never stalls
+  its siblings. Clients keep pulling and dropping on both engines, unchanged.
+
+- Datagrams the QUIC transport's receive buffer dropped while a native
+  server session's budget was full are counted. Native parks ingest and
+  quinn's 256 KiB buffer then drops its oldest datagrams, which reached no
+  counter: with a 64 KiB budget and 1500 unread datagrams, 879 were lost and
+  `datagramsDropped` read 0, though the docs said queue-full drops are
+  counted. Both engines now count them in `datagramsDropped` as they are
+  dropped, while the session is open. A wasm server also counts there a
+  datagram that arrives on a pooled connection for a session that has
+  ended, which it used to discard uncounted.
+
+- A wasm `writer.close()` (and the raw `WasmStream.finish()`, which now
+  returns a promise) resolves once the peer has acknowledged every byte and
+  the FIN, as native's does and the parity matrix said; until then the
+  stream keeps its slot. It resolved as soon as the FIN was queued and freed
+  the slot at once, so `await writer.close(); session.close()` lost the bytes
+  still in flight (about 95% of a 200 KB stream on loopback). A wasm close()
+  now takes a round trip. Every other ending settles it as on native: the
+  peer's STOP_SENDING (before the ACK or before the call) rejects it with
+  `E_STOP_SENDING` and the peer's code, where it used to resolve; a local
+  reset with `E_STREAM_RESET`; the session ending first with
+  `E_SESSION_CLOSED`. Client and server, bidi and uni, against either engine
+  (`test/cross-engine/close-waits-for-fin-ack.test.ts`,
+  `test/wasm/endpoint/wasm-stream-finish-ack.test.ts`). The wasm event wire
+  version is now 4 (a `StreamFinished` event).
+
+- The raw `WasmStream.finish()` called while a `writeAll()` on the same
+  stream is still blocked on flow control now sends the FIN after that
+  write's last byte, and rejects with the write's error if it fails (the
+  half is then reset, not finished). It sent the FIN at once: the write
+  failed at the FIN's offset with `E_STREAM_RESET`, finish() resolved as
+  acknowledged, and the peer read a clean end of stream on truncated data.
+  A `writeAll()` started after finish() and before that FIN fails with
+  `E_STREAM_RESET`, as one after the FIN does. W3C writers queue their
+  writes and were not affected. Pinned by
+  `test/wasm/endpoint/wasm-stream-finish-overlap.test.ts`.
+
+- The raw `WasmStream.finish()` on a peer-opened unidirectional stream,
+  which has no send half, now rejects with `E_STREAM_RESET` as `writeAll()`
+  on it does. It resolved as if a FIN had been sent and acknowledged.
+  Pinned by `test/wasm/endpoint/wasm-stream-finish-ack.test.ts`.
+
+- A wasm stream write that fails with `E_BACKPRESSURE_TIMEOUT` now ends the
+  stream by reset, as native does and the docs said: the send half is reset
+  with code 0, the peer's read fails with `E_STREAM_RESET` and
+  `streamErrorCode` 0 after the bytes it had taken in, the stream gives back
+  its slot, and later writes fail with the same error. The write only
+  rejected: the peer's read hung after the delivered bytes and both sides
+  held the stream until the session ended, so repeated timeouts could use up
+  the stream caps. Holds for W3C writers and the raw `WasmStream.writeAll`,
+  client and server, bidi and uni, against either engine
+  (`test/cross-engine/stream-write-failure.test.ts`,
+  `test/wasm/endpoint/wasm-stream-write-failure.test.ts`). A refused chunk, a
+  write after `finish()` and a write after the session ended still send
+  nothing.
+
+- A wasm stream whose sending half the peer stopped (`STOP_SENDING`) now
+  answers with `RESET_STREAM` carrying the peer's code, as native does, so
+  the peer frees the stream. The wasm engine retired the half without
+  resetting it, and quinn keeps a stopped half open until it is reset, so the
+  peer held the stream and its QUIC stream credit until the connection
+  closed: against a native peer a wasm client could open 213 stopped uni
+  streams and then failed with `E_LIMIT_EXCEEDED`. Writes still fail with
+  `E_STOP_SENDING` and the peer's code.
+
+- A native session closed while the application held a Node stream with
+  bytes buffered but unread and an unfinished sending half no longer ends
+  that stream on the wire ahead of the close. The session's end destroyed
+  the stream at once and released its native handle while the connection
+  was still open, so the half went out with a FIN that could reach the peer
+  before the close: the peer's pending read ended instead of failing with
+  `E_SESSION_CLOSED` (2 of 16 client and server cases in
+  `test/cross-engine/session-end-sends-no-reset.test.ts` at the previous
+  commit). The handle is now released once the connection has closed, and
+  the session holds every handle it releases that way until then.
+
+- A native client stream from `WebTransport.createUnidirectionalStream()`
+  whose writable refused a chunk (anything that is not a `BufferSource`) now
+  stays open while the application holds the writable, as on wasm: the peer's read stays pending, nothing goes
+  on the wire, and `streamsAbandoned` stays 0. The refused write errors the
+  writable, which drops its sink and with it the only reference to the
+  underlying Node stream, so the collector released the stream although the
+  application held it: the peer read the bytes written so far and then a
+  clean end of stream, which it could not tell from a complete one, and the
+  stream counted as abandoned. Each writable now keeps its Node stream alive.
+
+- A stream a native server opened with `session.createBidirectionalStream()`
+  or `createUnidirectionalStream()` now gives back its slot (session and
+  server `streamsActive`, `maxStreamsGlobal`, its byte reservations) when its
+  session ends, while the application still holds it, as the docs said. A held
+  bidi stream kept the slot until garbage collection, whatever the ending, and
+  a held uni stream did too unless the client closed the session: with
+  `maxStreamsGlobal: 4` and one ended session holding three, a fresh session
+  could open one stream. The session never disposed the native handles of the
+  root Node streams it created, as it does on the client and for W3C streams.
+  A held stream still fails a read or write with `E_SESSION_CLOSED`.
+
+- A native stream write whose session ends while the write is waiting on
+  flow control now fails with `E_SESSION_CLOSED` (`source: "session"`, no
+  `streamErrorCode`), as on wasm. It failed with `E_STREAM_RESET`, including
+  on the side that closed, and against a wasm peer with `E_STOP_SENDING`
+  carrying the raw `WT_SESSION_GONE` code 386759528; every later write
+  repeated that error. The native send half read a connection closing under a
+  write as a stream reset, and passed the peer's session-gone stop-sending
+  through as an application code. A peer's `STOP_SENDING` with an application
+  code on a live session still surfaces as `E_STOP_SENDING` with its code.
+  Two races at the same moment are closed too: a write parked on the byte
+  budget could resolve once the failed write ahead of it released its bytes,
+  although the bridge then dropped its data unsent, and a write that found
+  its half already reset by the session's teardown reported `E_STREAM_RESET`.
+  Both now fail with `E_SESSION_CLOSED`; a local `reset()` or `finish()` on a
+  live session still gives `E_STREAM_RESET`. Holds for client and server,
+  bidi and uni, Node streams and W3C writers, whether the session ends by
+  either side's `close()`, `server.close()` or an idle timeout. The native
+  stream sink likewise reports a peer's `WT_SESSION_GONE` reset as
+  `E_SESSION_CLOSED` instead of a RESET record with the raw code.
+
+- A server-side session ended by `server.close()` now reports the shutdown
+  pair in its own `closed`, as the docs said: `{ code: 3993, reason:
+  "E_SERVER_CLOSING" }` on native and `{ code: 0, reason: "endpoint closed" }`
+  on wasm. Both engines resolved it with `{ code: 0, reason: "" }`: the
+  shutdown closes each connection locally, and the close event for a locally
+  closed connection settled `closed` before the shutdown pair was applied. A
+  session the application or the peer closed first keeps its own pair, and
+  what the client reads is unchanged. Closing a wasm client's own manager
+  likewise reports `{ code: 0, reason: "endpoint closed" }` for the sessions
+  it still held, where it reported `""`.
+
+- A wasm server now caps the sessions one client IP holds open at
+  `rateLimits.handshakesBurst`, as the native server always did and as the
+  docs said both engines do. It applied the option only to the handshake
+  token bucket, so once the bucket refilled the same address could open
+  sessions without limit (`{ handshakesPerSec: 2, handshakesBurst: 2 }`: two
+  held sessions, then two more admitted, `rateLimitedCount` 0). A connect past
+  the cap is now answered with HTTP 429, rejects with `E_RATE_LIMITED` on
+  either client engine and counts in `rateLimitedCount`; the slot is freed
+  when the session ends however it ends. Each session on a pooled wasm
+  connection takes its own slot, as each native session does.
+
+- A native client keeps the server's close code and reason when the server
+  closes the session as soon as it is established, e.g. `session.close({
+  code: 401, reason: "nope" })` inside a wasm server's `onSession`. The addon
+  dropped the session's handle when the session ended before the connect
+  callback took it, so `connect()` rejected with a bare `E_SESSION_CLOSED:
+  session closed during connect`, and through `new WebTransport(url)` both
+  `ready` and `closed` rejected with it. The connect now resolves and
+  `closed` carries `{ code: 401, reason: "nope" }`, as in the other three
+  client × server pairs. A close that reached JavaScript before the connect
+  result also left `closed` pending forever; it now settles.
+
+- A wasm client given `certHashBase64: ""` or `caPem: ""` (or `null`) no
+  longer accepts any server certificate. Both read as omitted, so in a
+  `dev-insecure` build the client fell back to accept-any, and a caller
+  passing `process.env.PIN ?? ""` verified nothing; the W3C spelling of the
+  same mistake, `serverCertificateHashes: []`, was already refused. A present
+  `certHashBase64` or `caPem` must now be a non-empty string, otherwise
+  `connectWasm`, `connectWasmUnified` and `createUnifiedClient` throw
+  `E_INVALID_ARGUMENT` naming the key before dialing. Omitting both is
+  unchanged.
+
+- The shipped wasm build refuses `connectWasm` with neither a pin nor a CA
+  with `E_TLS`, the code native gives for missing trust material. It threw a
+  plain `Error` ("wt_new_endpoint failed: accept-any client path
+  unavailable") with no `E_*` code.
+
+- A native `createServer` keeps listening until `close()` even when the app
+  holds no reference to the returned server. Only that object referenced the
+  native handle, so once it was unreachable the garbage collector finalized
+  the handle, the accept loop stopped and the port was released with no log
+  or error; the Getting Started and README server samples, a module-level
+  `const server = createServer(...)` nothing else touches, exited about 40 ms
+  after printing their port. The handle is now held from a successful start
+  until its native close settles, so `/portable` on native is covered too,
+  and a closed server is collectable and lets the process exit as before.
 
 - Two or more wasm stream writes parked on flow control at once no longer
   stall until `backpressureTimeoutMs`. A parked write retried after each

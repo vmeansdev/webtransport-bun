@@ -189,6 +189,21 @@ impl ServerMetrics {
         }
     }
 
+    /// Add a session's receive-buffer evictions that are not counted yet.
+    /// `evicted` is quinn's running `datagrams_dropped` for the session's
+    /// connection and `counted` how much of it this server already added.
+    /// A snapshot and the session's end may fold the same session at once:
+    /// the high-water mark gives each eviction to exactly one of them.
+    pub fn fold_transport_buffer_drops(&self, counted: &AtomicU64, evicted: u64) {
+        let added = evicted.saturating_sub(counted.fetch_max(evicted, Ordering::Relaxed));
+        if added == 0 {
+            return;
+        }
+        self.datagrams_dropped.fetch_add(added, Ordering::Relaxed);
+        self.datagrams_dropped_transport_buffer
+            .fetch_add(added, Ordering::Relaxed);
+    }
+
     pub fn record_reflect_send_error(&self, reason: ReflectSendErrorReason) {
         self.datagram_reflect_send_errors
             .fetch_add(1, Ordering::Relaxed);

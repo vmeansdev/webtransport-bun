@@ -193,34 +193,80 @@ impl WtEndpoint {
     }
 
     /// Peer STOP_SENDING on our send half: surface the code (none for
-    /// `WT_SESSION_GONE`, see `classify_peer_stream_code`) and retire the send
-    /// half. The recv half keeps flowing.
+    /// `WT_SESSION_GONE`, see `classify_peer_stream_code`), answer with
+    /// RESET_STREAM echoing it, and retire the send half (one stopped with
+    /// `WT_SESSION_GONE` waits for the session's end instead). The recv half keeps
+    /// flowing. quinn leaves a stopped send half open until the application
+    /// resets it, which would keep the stream and the peer's stream credit
+    /// alive until the connection closes; native's quinn `SendStream` resets
+    /// with the peer's code too.
     pub(super) fn on_stream_stopped(
         &mut self,
         h: ConnectionHandle,
         id: StreamId,
-        code: Option<u32>,
+        error_code: VarInt,
     ) {
+        let code = classify_peer_stream_code(error_code.into_inner());
         if let Some(stream) = self.stream_handle_for(h, id) {
             let Some(&conn) = self.handle_to_id.get(&h) else {
                 return;
             };
-            if let Some(code) = code {
-                self.push_event(WtEvent::StreamStopped { conn, stream, code });
+            self.reset_stopped(h, id, error_code);
+            match code {
+                Some(code) => {
+                    self.push_event(WtEvent::StreamStopped { conn, stream, code });
+                    self.mark_stream_half_done(stream, HALF_SEND);
+                }
+                // The peer's session ended under the stream, ahead of its
+                // close reaching us: keep the half until our session ends
+                // with it, so a write meanwhile reports the session's end.
+                None if self.stream_index.contains_key(&stream) => {
+                    *self.half_done.entry(stream).or_insert(0) |= SEND_SESSION_GONE;
+                }
+                None => {}
+            }
+            return;
+        }
+        // No WT stream handle: a bidi request/CONNECT stream whose peer no
+        // longer wants our send half (it stopped it when it ended the session).
+        if id.dir() == Dir::Bi {
+            let code = code.unwrap_or(crate::wt_error::WT_SESSION_GONE);
+            self.reset_stopped(h, id, VarInt::from_u32(code));
+        }
+    }
+
+    /// The peer acknowledged every byte and the FIN of our send half. A WT
+    /// stream reports it and retires the half; quinn reports it at most once,
+    /// and never for a half that was reset (a stopped half is reset at once).
+    pub(super) fn on_stream_finished(&mut self, h: ConnectionHandle, id: StreamId) {
+        if let Some(stream) = self.stream_handle_for(h, id) {
+            let send_open = self.stream_index.contains_key(&stream)
+                && self.half_done.get(&stream).copied().unwrap_or(0) & HALF_SEND == 0;
+            if !send_open {
+                return;
+            }
+            if let Some(&conn) = self.handle_to_id.get(&h) {
+                self.push_event(WtEvent::StreamFinished { conn, stream });
             }
             self.mark_stream_half_done(stream, HALF_SEND);
             return;
         }
-        let code = code.unwrap_or(crate::wt_error::WT_SESSION_GONE);
-        // No WT stream handle: a bidi request/CONNECT stream whose peer no
-        // longer wants our send half (it stopped it when it ended the session).
-        // quinn leaves a stopped send half open until the application resets
-        // it, which would keep the bidi stream and its credit alive for good.
-        if id.dir() != Dir::Bi {
-            return;
+        // A CONNECT stream: the peer has the close capsule, so release the
+        // receive half of a session we are closing.
+        let closing = self
+            .sessions
+            .get_mut(&h)
+            .is_some_and(|s| s.connect_stop_after_fin_ack.remove(&id));
+        if closing {
+            if let Some(conn) = self.conns.get_mut(&h) {
+                let _ = conn.recv_stream(id).stop(VarInt::from_u32(0));
+            }
         }
+    }
+
+    fn reset_stopped(&mut self, h: ConnectionHandle, id: StreamId, code: VarInt) {
         if let Some(conn) = self.conns.get_mut(&h) {
-            let _ = conn.send_stream(id).reset(VarInt::from_u32(code));
+            let _ = conn.send_stream(id).reset(code);
         }
         if let Some(s) = self.sessions.get_mut(&h) {
             s.pending_out.remove(&id);

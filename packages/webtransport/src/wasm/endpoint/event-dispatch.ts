@@ -91,6 +91,9 @@ export function dispatchDecodedWasmEvent(
 		case "stream-stopped":
 			events.onStreamStopped?.(decoded.conn, decoded.stream, decoded.code);
 			return;
+		case "stream-finished":
+			events.onStreamFinished?.(decoded.conn, decoded.stream);
+			return;
 		case "unknown":
 			return;
 	}

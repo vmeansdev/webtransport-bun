@@ -201,6 +201,9 @@ fn assert_drop_identity(metrics: &ServerMetrics) {
             .load(Ordering::Relaxed)
         + metrics
             .datagrams_dropped_queue_session
+            .load(Ordering::Relaxed)
+        + metrics
+            .datagrams_dropped_transport_buffer
             .load(Ordering::Relaxed);
     assert_eq!(total, sum);
     let snap = metrics.snapshot(None);
@@ -211,6 +214,7 @@ fn assert_drop_identity(metrics: &ServerMetrics) {
             + snap.datagrams_dropped_too_large.unwrap()
             + snap.datagrams_dropped_queue_global.unwrap()
             + snap.datagrams_dropped_queue_session.unwrap()
+            + snap.datagrams_dropped_transport_buffer.unwrap()
     );
 }
 
@@ -407,4 +411,58 @@ fn reflector_counters_export_zero_and_no_histogram_until_observed() {
         .datagram_reflect_hold
         .expect("histogram after one observation");
     assert_eq!(hold.count, 1.0);
+}
+
+#[test]
+fn transport_buffer_drops_fold_only_what_is_new_since_the_last_read() {
+    use super::DatagramDropReason;
+    let metrics = ServerMetrics::default();
+    let session = AtomicU64::new(0);
+    metrics.record_datagram_drop(DatagramDropReason::QueueSession);
+    metrics.fold_transport_buffer_drops(&session, 300);
+    // A second read of the same running count adds nothing.
+    metrics.fold_transport_buffer_drops(&session, 300);
+    metrics.fold_transport_buffer_drops(&session, 879);
+    // A stale read that lost a race to a newer one adds nothing either.
+    metrics.fold_transport_buffer_drops(&session, 500);
+    // A second session's evictions keep their own mark.
+    let other = AtomicU64::new(0);
+    metrics.fold_transport_buffer_drops(&other, 21);
+    assert_eq!(
+        metrics
+            .datagrams_dropped_transport_buffer
+            .load(Ordering::Relaxed),
+        900
+    );
+    assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 901);
+    assert_drop_identity(&metrics);
+    let snap = metrics.snapshot(None);
+    assert_eq!(snap.datagrams_dropped_transport_buffer, Some(900.0));
+}
+
+#[test]
+fn concurrent_transport_buffer_folds_count_each_eviction_once() {
+    let metrics = Arc::new(ServerMetrics::default());
+    let session = Arc::new(AtomicU64::new(0));
+    let readers: Vec<_> = (0..4)
+        .map(|_| {
+            let metrics = Arc::clone(&metrics);
+            let session = Arc::clone(&session);
+            thread::spawn(move || {
+                for evicted in 0..=1000 {
+                    metrics.fold_transport_buffer_drops(&session, evicted);
+                }
+            })
+        })
+        .collect();
+    for reader in readers {
+        reader.join().unwrap();
+    }
+    assert_eq!(
+        metrics
+            .datagrams_dropped_transport_buffer
+            .load(Ordering::Relaxed),
+        1000
+    );
+    assert_drop_identity(&metrics);
 }

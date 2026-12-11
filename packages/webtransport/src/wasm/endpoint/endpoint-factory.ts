@@ -7,6 +7,7 @@ import {
 	type WasmEndpointConstructorOptions,
 	type WasmModule,
 	type WasmSessionEvents,
+	wasmTlsRefusalCode,
 } from "./endpoint-types.js";
 
 export type EndpointFactory<T> = (
@@ -75,6 +76,9 @@ export function createEndpointWithFactory<T>(
 				E_INVALID_ARGUMENT,
 				`E_INVALID_ARGUMENT: addr and peerAddr must be socket addresses such as "127.0.0.1:4433" or "[::1]:4433", got ${JSON.stringify(addr)} and ${JSON.stringify(peerAddr)}`,
 			);
+		}
+		if (wasmTlsRefusalCode(parsed.error ?? "") !== undefined) {
+			throw clientConstructionError(parsed.error);
 		}
 		throw new Error(
 			`wt_new_endpoint failed: ${parsed.error ?? "unknown error"}`,

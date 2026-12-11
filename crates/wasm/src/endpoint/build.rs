@@ -97,6 +97,8 @@ impl WtEndpoint {
             last_now: Instant::now(),
             #[cfg(test)]
             drive_counts: HashMap::new(),
+            #[cfg(test)]
+            capacity_waiter_visits: 0,
             paused: HashSet::new(),
             half_done: HashMap::new(),
             next_stream: 1,

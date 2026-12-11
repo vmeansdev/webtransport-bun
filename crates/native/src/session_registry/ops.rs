@@ -6,11 +6,15 @@ pub fn owner_of(session_id: &str) -> Option<u64> {
     REGISTRY.get(session_id).map(|entry| entry.owner_server_id)
 }
 
-/// Sum quinn transport counters over the sessions this server currently owns.
+/// Sum quinn transport counters over the sessions this server currently owns,
+/// and fold each one's receive-buffer evictions into the server's
+/// `datagrams_dropped_transport_buffer`.
 ///
 /// One registry pass, `conn.stats()` per entry (a cheap copy of quinn's own
-/// counter struct). LIVE sessions only — see [`crate::metrics::QuicAggregate`]
-/// for why the result is a boundary sample rather than a lifetime total.
+/// counter struct). The sums cover LIVE sessions only — see
+/// [`crate::metrics::QuicAggregate`] for why they are a boundary sample rather
+/// than a lifetime total. The evictions are a lifetime total: each session's
+/// end folds them one last time.
 pub fn owner_quic_aggregate(owner_server_id: u64) -> crate::metrics::QuicAggregate {
     let mut agg = crate::metrics::QuicAggregate::default();
     for entry in REGISTRY.iter() {
@@ -18,7 +22,12 @@ pub fn owner_quic_aggregate(owner_server_id: u64) -> crate::metrics::QuicAggrega
         if state.owner_server_id != owner_server_id {
             continue;
         }
-        agg.accumulate(&state.conn.quic_connection().stats());
+        let stats = state.conn.quic_connection().stats();
+        state.metrics.fold_transport_buffer_drops(
+            &state.session_metrics.datagrams_evicted_counted,
+            stats.datagrams_dropped,
+        );
+        agg.accumulate(&stats);
     }
     agg
 }
@@ -59,8 +68,8 @@ pub fn insert(
     let session_metrics = Arc::new(SessionMetrics::default());
     let stream_capacity_notify = Arc::new(Notify::new());
     let datagram_capacity_notify = Arc::new(Notify::new());
-    let datagram_lifecycle_notify = Arc::new(Notify::new());
-    let datagram_lifecycle_closed = Arc::new(AtomicBool::new(false));
+    let datagram_lifecycle_notify = session_metrics.lifecycle.notifier();
+    let datagram_lifecycle_closed = session_metrics.lifecycle.flag();
     let bidi_discard = StreamDiscardState::new(Arc::clone(&datagram_lifecycle_closed));
     let uni_discard = StreamDiscardState::new(Arc::clone(&datagram_lifecycle_closed));
     let state = SessionState {

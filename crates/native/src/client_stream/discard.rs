@@ -5,9 +5,9 @@ use crate::error::from_reason as wt_from_reason;
 use crate::stream_fault::StreamFault;
 use napi::Result;
 use once_cell::sync::Lazy;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{oneshot, Notify, OwnedSemaphorePermit, Semaphore};
 
 pub(super) const BUDGET_POLL_INTERVAL: tokio::time::Duration =
     tokio::time::Duration::from_millis(50);
@@ -71,41 +71,28 @@ pub(super) static DEFERRED_READ_BRIDGES: Lazy<Arc<Semaphore>> =
 // owners and their task guards have gone away; these counters tell us whether
 // the JS-visible native handles are still retained after the facade closes.
 
-pub(super) fn should_abort_undelivered_send(
-    delivered: bool,
-    finished: bool,
-    has_lazy_send: bool,
-) -> bool {
-    !delivered && !finished && has_lazy_send
-}
-
-/// Abort the send half of a handle that is dropped without JS ever receiving it.
-///
-/// Dropping a quinn `SendStream` that was never finished sends a FIN while the
-/// connection is still up. A stream the application never accepted (it sat in
-/// the accept queue when the session ended) therefore looked, to the peer, like
-/// a stream the application had completed: the peer's pending read ended with a
-/// clean EOF. Reset it with `WT_SESSION_GONE` instead, which the peer reads as
-/// the session ending (see `StreamFault::from_quic_read`).
-pub(super) fn abort_undelivered_send(
+/// End a send half nobody wrote, finished or reset, as its handle lets go of
+/// it. A stream the application never received (it sat in the accept queue,
+/// or its create call lost its caller, when the session ended) is reset with
+/// `WT_SESSION_GONE` (§6), which the peer reads as the session ending (see
+/// `StreamFault::from_quic_read`); one the application held and let go of is
+/// finished, as a written half's bridge does and as quinn's drop did in
+/// 0.3.0. Once the connection has closed neither reaches the wire.
+pub(super) fn end_unfinished_lazy_send(
     lazy_send_stream: &Mutex<Option<wtransport::SendStream>>,
-    delivered: &AtomicBool,
-    finished: &AtomicBool,
+    delivered: bool,
 ) {
     let Ok(mut lazy) = lazy_send_stream.lock() else {
         return;
     };
-    if !should_abort_undelivered_send(
-        delivered.load(Ordering::Acquire),
-        finished.load(Ordering::Acquire),
-        lazy.is_some(),
-    ) {
+    let Some(mut send) = lazy.take() else {
         return;
-    }
-    if let Some(mut send) = lazy.take() {
-        let _ = send
-            .quic_stream_mut()
-            .reset(crate::stream_fault::WT_SESSION_GONE.into());
+    };
+    let send = send.quic_stream_mut();
+    if delivered {
+        let _ = send.finish();
+    } else {
+        let _ = send.reset(crate::stream_fault::WT_SESSION_GONE.into());
     }
 }
 
@@ -202,16 +189,60 @@ pub(super) async fn acquire_deferred_read_bridge_permit(
     read_abort: &Notify,
     read_aborted: &AtomicBool,
 ) -> Result<OwnedSemaphorePermit> {
+    // Armed before the flag is read; see `read_deferred_direct_batch`.
+    let notified = read_abort.notified();
+    tokio::pin!(notified);
     if read_aborted.load(Ordering::Acquire) {
         return Err(wt_from_reason("E_STREAM_RESET"));
     }
-    let notified = read_abort.notified();
-    tokio::pin!(notified);
     let _probe = await_probe::enter(&await_probe::PERMIT_WAIT);
     tokio::select! {
         permit = DEFERRED_READ_BRIDGES.clone().acquire_owned() => permit
             .map_err(|_| wt_from_reason("E_SESSION_CLOSED")),
         _ = &mut notified => Err(wt_from_reason("E_STREAM_RESET")),
+    }
+}
+
+/// Stop a receive bridge that started while `stop_sending` or dispose ran.
+/// The stopper sets the abort flag and then takes `stop_tx`; a bridge whose
+/// `stop_tx` went in after that take would run unstopped with the stream in
+/// hand, so the starter re-reads the flag once its `stop_tx` is in. Returns
+/// whether the bridge was stopped here.
+pub(super) fn stop_bridge_started_after_abort(
+    stop_tx: &Mutex<Option<oneshot::Sender<u32>>>,
+    read_aborted: &AtomicBool,
+    stop_code: &AtomicU32,
+) -> bool {
+    if !read_aborted.load(Ordering::Acquire) {
+        return false;
+    }
+    if let Ok(mut guard) = stop_tx.lock() {
+        if let Some(tx) = guard.take() {
+            let _ = tx.send(stop_code.load(Ordering::Acquire));
+        }
+    }
+    true
+}
+
+/// Stop the receive half of a stream the application never received (it sat
+/// in the accept queue, or its accept call lost its caller, when the session
+/// ended) with `WT_SESSION_GONE`, as draft-ietf-webtrans-http3 §6 asks. Left
+/// to quinn, dropping the unread half would stop it with a raw 0 the peer
+/// cannot tell from an application's code.
+pub(super) fn stop_undelivered_receive(
+    deferred_recv: &Mutex<Option<(wtransport::RecvStream, StreamGuard)>>,
+    delivered: bool,
+) {
+    if delivered {
+        return;
+    }
+    let Ok(mut deferred) = deferred_recv.lock() else {
+        return;
+    };
+    if let Some((mut recv, _guard)) = deferred.take() {
+        let _ = recv
+            .quic_stream_mut()
+            .stop(crate::stream_fault::WT_SESSION_GONE.into());
     }
 }
 

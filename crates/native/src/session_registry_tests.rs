@@ -794,9 +794,26 @@ fn every_close_path_fires_the_dedicated_datagram_lifecycle_notify() {
         .and_then(|body| body.split("\n}").next())
         .expect("mark_state_closed_and_notify must be parseable");
     assert_eq!(
-        body.matches("datagram_lifecycle_notify.notify_waiters()")
-            .count(),
+        body.matches("session_metrics.lifecycle.close()").count(),
         1,
-        "the single close funnel must wake read-side lifecycle waiters"
+        "the single close funnel must close the session's lifecycle"
     );
+    // The registry's read-side notifier and flag are the lifecycle's own, so
+    // closing the lifecycle wakes those waiters.
+    let ops = include_str!("session_registry/ops.rs");
+    assert!(ops.contains("datagram_lifecycle_notify = session_metrics.lifecycle.notifier()"));
+    assert!(ops.contains("datagram_lifecycle_closed = session_metrics.lifecycle.flag()"));
+    let lifecycle = SessionLifecycle::default();
+    let notify = lifecycle.notifier();
+    let woken = notify.notified();
+    tokio::pin!(woken);
+    lifecycle.close();
+    assert!(is_ready(woken.as_mut()));
+    assert!(lifecycle.flag().load(Ordering::Acquire));
+}
+
+fn is_ready(fut: std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>) -> bool {
+    use std::future::Future;
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    fut.poll(&mut cx).is_ready()
 }

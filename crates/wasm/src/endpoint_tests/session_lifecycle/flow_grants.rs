@@ -186,6 +186,12 @@ fn churn_through_a_small_window(bidi: bool) {
         if seen_by_server == TOTAL && server.stream_index.is_empty() {
             break;
         }
+        // A finished bidi half is released once its FIN is acked, and the
+        // client delays that ACK by up to quinn's `max_ack_delay`.
+        std::thread::sleep(Duration::from_millis(5));
+        let now = Instant::now();
+        server.handle_timeout(now);
+        client.handle_timeout(now);
     }
     pump(&mut client, &mut server, 40);
     let (b, u) = stream_limits(&client, sid);
@@ -258,8 +264,10 @@ fn a_grant_waits_for_a_backlogged_connect_stream_and_carries_the_newest_value() 
     };
     assert!(backlogged(&server));
 
+    // Reset, not finished: a finished half is released only once its FIN is
+    // acked, and this window lets nothing through.
     for (stream, _) in &streams[..3] {
-        server.stream_finish(*stream);
+        server.stream_reset(*stream, 0);
     }
     assert_eq!(recv_of(&server, sid).released(true), 3);
     let now = Instant::now();
@@ -312,7 +320,7 @@ fn nothing_is_granted_after_the_session_is_closed() {
     pump(&mut client, &mut server, 40);
     let streams = opened_streams(&drain(&mut server));
     for (stream, _) in &streams[..3] {
-        server.stream_finish(*stream);
+        server.stream_reset(*stream, 0);
     }
     assert_eq!(recv_of(&server, sid).released(true), 3);
 

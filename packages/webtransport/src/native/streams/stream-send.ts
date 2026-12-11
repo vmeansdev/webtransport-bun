@@ -1,15 +1,16 @@
 import { Writable, type WritableOptions } from "node:stream";
-import { checkStreamErrorCode } from "../../shared/errors.js";
+import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
+	endsWithSession,
 	type Resettable,
 	type SessionEndable,
 	type StreamHandleId,
-	sendResetCode,
 	sessionClosedError,
 	type WriteErrorSource,
 	WT_RESET,
+	WT_ENDED_WITH_SESSION,
 	WT_SESSION_END,
 	WT_WRITE_ERROR,
 } from "./stream-common.js";
@@ -61,16 +62,20 @@ export class SendStream
 		callback: (error?: Error | null) => void,
 	): void {
 		this.#activity.touch();
-		writeNodeChunk(this.#sendState(), chunk, callback, (err) => {
-			this.#sendError = err;
-		});
+		writeNodeChunk(this.#sendState(), chunk, callback, (err) =>
+			this.#failSend(err),
+		);
 	}
 
 	override _final(callback: (error?: Error | null) => void): void {
 		this.#activity.touch();
-		finishNodeWriter(this.#sendState(), callback, (err) => {
-			this.#sendError = err;
-		});
+		finishNodeWriter(this.#sendState(), callback, (err) => this.#failSend(err));
+	}
+
+	/** A write or finish the session's end failed ends the stream with it. */
+	#failSend(err: Error): void {
+		this.#sendError = err;
+		if (endsWithSession(err)) this[WT_SESSION_END]();
 	}
 
 	/** No `sendError`: a failed write destroys this stream (autoDestroy). */
@@ -89,11 +94,13 @@ export class SendStream
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
-			if (error && !this.#sessionEnded) {
+			// Only this stream's own session ending skips the reset: an
+			// E_SESSION_CLOSED passed in from elsewhere (pipeline() relaying
+			// another session's end) must not leave the peer a clean FIN.
+			const withSession = this.#sessionEnded;
+			if (error && !withSession) {
 				try {
-					nativeHandle?.reset?.(
-						this.#sendError ? sendResetCode(this.#sendError) : 0,
-					);
+					nativeHandle?.reset?.(sendResetCode(this.#sendError));
 				} catch (err) {
 					const msg = err instanceof Error ? err.message : String(err);
 					console.warn(
@@ -101,10 +108,14 @@ export class SendStream
 					);
 				}
 			}
-			try {
-				nativeHandle?.dispose?.();
-			} catch {
-				// Resource disposal is best-effort during stream teardown.
+			// Once the session ended, its streams dispose the handle after the
+			// connection closed (see BidiStream's _destroy).
+			if (!withSession) {
+				try {
+					nativeHandle?.dispose?.();
+				} catch {
+					// Resource disposal is best-effort during stream teardown.
+				}
 			}
 			this.#nativeHandle = null;
 		}
@@ -119,6 +130,10 @@ export class SendStream
 	[WT_SESSION_END](): void {
 		if (this.#sessionEnded || this.writableFinished) return;
 		this.#sessionEnded = true;
+	}
+
+	[WT_ENDED_WITH_SESSION](): boolean {
+		return this.#sessionEnded;
 	}
 
 	[WT_RESET](code?: number): void {

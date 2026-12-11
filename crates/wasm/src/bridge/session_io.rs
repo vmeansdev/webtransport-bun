@@ -108,7 +108,7 @@ pub fn wt_take_last_error(eid: u32) -> String {
 
 #[wasm_bindgen]
 pub fn wt_governor_snapshot(eid: u32) -> String {
-    match with_endpoint(eid, WtEndpoint::governor_snapshot_json) {
+    match with_endpoint_mut(eid, WtEndpoint::governor_snapshot_json) {
         Ok(Some(snapshot)) => snapshot,
         Ok(None) => "{}".to_string(),
         Err(error) => serde_json::json!({ "error": error }).to_string(),

@@ -19,3 +19,9 @@ wtransport = { git = "https://github.com/vmeansdev/wtransport", rev = "c1888a890
 # (verbatim c1888a89 plus scoped commits); see vendor/wtransport-fork/VENDORED.md.
 [patch."https://github.com/vmeansdev/wtransport"]
 wtransport = { path = "vendor/wtransport-fork/wtransport" }
+
+# quinn-proto 0.11.19 plus one reviewed commit that counts received datagrams
+# evicted from a full receive buffer; see vendor/quinn-proto-fork/VENDORED.md.
+# Same version, so quinn and crates/native's exact pin resolve to this copy.
+[patch.crates-io]
+quinn-proto = { path = "vendor/quinn-proto-fork" }

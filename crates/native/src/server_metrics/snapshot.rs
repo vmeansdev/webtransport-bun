@@ -36,6 +36,10 @@ impl ServerMetrics {
             datagrams_dropped_queue_session: Some(
                 self.datagrams_dropped_queue_session.load(Ordering::Relaxed) as f64,
             ),
+            datagrams_dropped_transport_buffer: Some(
+                self.datagrams_dropped_transport_buffer
+                    .load(Ordering::Relaxed) as f64,
+            ),
             datagrams_skipped_queue_full: Some(
                 self.datagrams_skipped_queue_full.load(Ordering::Relaxed) as f64,
             ),
@@ -139,8 +143,11 @@ impl ServerMetrics {
             self.datagrams_dropped_rate_limited.load(Ordering::Relaxed)
                 + self.datagrams_dropped_too_large.load(Ordering::Relaxed)
                 + self.datagrams_dropped_queue_global.load(Ordering::Relaxed)
-                + self.datagrams_dropped_queue_session.load(Ordering::Relaxed),
-            "native datagram drop identity: total must equal the four ingest reasons",
+                + self.datagrams_dropped_queue_session.load(Ordering::Relaxed)
+                + self
+                    .datagrams_dropped_transport_buffer
+                    .load(Ordering::Relaxed),
+            "native datagram drop identity: total must equal the five drop reasons",
         );
         snap
     }

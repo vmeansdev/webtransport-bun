@@ -19,6 +19,9 @@ use crate::server_metrics::ServerMetrics;
 pub struct SessionMetrics {
     pub datagrams_in: AtomicU64,
     pub datagrams_out: AtomicU64,
+    /// How much of quinn's receive-buffer eviction count for this session's
+    /// connection is already in `ServerMetrics::datagrams_dropped_transport_buffer`.
+    pub datagrams_evicted_counted: AtomicU64,
     pub streams_bidi_active: AtomicU64,
     pub streams_uni_active: AtomicU64,
     pub queued_bytes: AtomicU64,
@@ -32,6 +35,8 @@ pub struct SessionMetrics {
     pub datagram_bytes_waiting: AtomicU64,
     /// Datagram sends that may wait, in the order they were made.
     pub datagram_send_line: DatagramSendLine,
+    /// Whether the session has ended; every stream budget reaches it here.
+    pub lifecycle: SessionLifecycle,
 }
 
 impl SessionMetrics {
@@ -194,8 +199,10 @@ pub struct SessionState {
     /// Deliberately not `datagram_capacity_notify`: that one fires on every
     /// send-capacity release, so a parked reader sharing it would wake and
     /// re-arm proportionally to the send rate on the datagram hot path.
+    /// The notifier of `session_metrics.lifecycle`.
     pub datagram_lifecycle_notify: Arc<Notify>,
-    /// Sticky lifecycle state closes the lost-wake window around registry removal.
+    /// Sticky lifecycle state closes the lost-wake window around registry
+    /// removal. The flag of `session_metrics.lifecycle`.
     pub datagram_lifecycle_closed: Arc<AtomicBool>,
     /// Native-only direct-consume state for accepted bidi streams.
     pub bidi_discard: StreamDiscardState,
@@ -231,7 +238,7 @@ pub use datagram_slot::{DatagramReservation, DatagramSlot};
 pub use discard::StreamDiscardState;
 pub use lifecycle::{
     abort_session, close_all, close_all_for_owner, close_session, drain_session,
-    get_session_metrics, remove, send_goaway,
+    get_session_metrics, reap_session, remove, send_goaway, SessionLifecycle,
 };
 pub use ops::{
     bidi_discard_state, enable_bidi_discard, enable_uni_discard, get, get_datagram_read_state,

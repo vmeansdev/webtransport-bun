@@ -9,11 +9,13 @@ import { StreamActivity } from "../../shared/stream-idle.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,
+	endsWithSession,
 	type SessionEndable,
 	type StopSendable,
 	type StreamHandleId,
 	sessionClosedError,
 	WT_DIRECT_READ_OWNER,
+	WT_ENDED_WITH_SESSION,
 	WT_SESSION_END,
 	WT_STOP_SENDING,
 } from "./stream-common.js";
@@ -64,8 +66,9 @@ export class RecvStream
 	 * Hand the stream to a direct web readable. EOF destroys cleanly (what
 	 * autoDestroy did after "end"); a failed read sends STOP_SENDING(0) and
 	 * destroys (what `destroy(err)` did, without a Node "error" event the web
-	 * stream already carries); a cancel stops sending with the reason's code
-	 * and destroys.
+	 * stream already carries), unless the session's end failed it, when the
+	 * stream ends with the session; a cancel stops sending with the reason's
+	 * code and destroys.
 	 */
 	[WT_DIRECT_READ_OWNER](
 		mapping: DirectReadMapping,
@@ -84,10 +87,14 @@ export class RecvStream
 			},
 			onError: (err) => {
 				const mapped = mapping.toError(err);
-				try {
-					this.#nativeHandle?.stopSending?.(0);
-				} catch {
-					// Session teardown may already have closed the native stream.
+				if (endsWithSession(err)) {
+					this[WT_SESSION_END]();
+				} else {
+					try {
+						this.#nativeHandle?.stopSending?.(0);
+					} catch {
+						// Session teardown may already have closed the native stream.
+					}
 				}
 				if (!this.destroyed) this.destroy();
 				return mapped;
@@ -109,6 +116,7 @@ export class RecvStream
 		readNativeIntoNode(this, this.#nativeHandle, {
 			sessionEnded: () => this.#sessionEnded,
 			destroyed: () => this.#destroyed,
+			endWithSession: () => this[WT_SESSION_END](),
 		});
 	}
 
@@ -129,24 +137,35 @@ export class RecvStream
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
-			if (error && !this.#sessionEnded) {
-				try {
-					nativeHandle?.stopSending?.(0);
-				} catch (err) {
-					const msg = err instanceof Error ? err.message : String(err);
-					console.warn(
-						`[webtransport] unidirectional recv stream stopSending on destroy failed: ${msg}`,
-					);
+			// Ended with its session: the session disposes the handle once the
+			// connection has closed. Disposing it now would stop the unread
+			// half with code 0 on the still-open connection. An E_SESSION_CLOSED
+			// passed in from elsewhere (pipeline() relaying another session's
+			// end) is not this session's end and aborts like any other error.
+			if (!this.#sessionEnded) {
+				if (error) {
+					try {
+						nativeHandle?.stopSending?.(0);
+					} catch (err) {
+						const msg = err instanceof Error ? err.message : String(err);
+						console.warn(
+							`[webtransport] unidirectional recv stream stopSending on destroy failed: ${msg}`,
+						);
+					}
 				}
-			}
-			try {
-				nativeHandle?.dispose?.();
-			} catch {
-				// Resource disposal is best-effort during stream teardown.
+				try {
+					nativeHandle?.dispose?.();
+				} catch {
+					// Resource disposal is best-effort during stream teardown.
+				}
 			}
 			this.#nativeHandle = null;
 		}
 		callback(error);
+	}
+
+	[WT_ENDED_WITH_SESSION](): boolean {
+		return this.#sessionEnded;
 	}
 
 	[WT_STOP_SENDING](code?: number): void {

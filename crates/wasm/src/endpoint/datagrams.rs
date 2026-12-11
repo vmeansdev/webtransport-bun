@@ -21,10 +21,18 @@ impl WtEndpoint {
                 self.enqueue_capacity_waiter(h);
                 return;
             }
-            // The session a datagram belongs to is only known once it has been
-            // read, so only the global budget can hold datagrams back in quinn;
-            // one that does not fit its session's budget is dropped below.
             if self.governor.available_global_event_bytes() == 0 {
+                self.enqueue_capacity_waiter(h);
+                return;
+            }
+            // A server stops pulling once its session cannot take another
+            // `maxDatagramSize` datagram, as native does: the rest wait in
+            // quinn's receive buffer until the application reads. Which session
+            // a datagram is for is known only after reading it, so a connection
+            // carrying several sessions stops only when all of them are full; a
+            // datagram for a full one read while a sibling has room is dropped
+            // below rather than left to stall the sibling.
+            if self.is_server && self.every_session_datagram_ingest_full(h, id) {
                 self.enqueue_capacity_waiter(h);
                 return;
             }
@@ -35,11 +43,14 @@ impl WtEndpoint {
             let Some(dg) = dg else { break };
             // Demux by quarter-session-id: only deliver datagrams that map to a
             // live WT session on this connection (isolation between sessions).
-            let Some(session) = self.sessions.get(&h) else {
-                continue;
-            };
-            let Some((session_id, payload)) = Self::datagram_payload_for_session(session, &dg)
+            // One for no live session (it ended, or never existed) is dropped
+            // and counted.
+            let Some((session_id, payload)) = self
+                .sessions
+                .get(&h)
+                .and_then(|session| Self::datagram_payload_for_session(session, &dg))
             else {
+                self.governor.count_datagram_dropped();
                 continue;
             };
             // Over the per-IP ingress rate: drop this datagram and keep the
@@ -87,6 +98,49 @@ impl WtEndpoint {
                 self.count_session_datagram_dropped(h, session_id);
             }
         }
+    }
+
+    /// Give the governor the datagrams quinn has evicted from this
+    /// connection's full receive buffer since the last call. Runs for every
+    /// connection when a snapshot is taken and once more at teardown, so the
+    /// count is live and outlives the connection.
+    pub(super) fn count_datagram_evictions(&mut self, h: ConnectionHandle) {
+        let (Some(conn), Some(session)) = (self.conns.get(&h), self.sessions.get_mut(&h)) else {
+            return;
+        };
+        Self::fold_datagram_evictions(&self.governor, conn, session);
+    }
+
+    pub(super) fn count_all_datagram_evictions(&mut self) {
+        for (h, conn) in &self.conns {
+            if let Some(session) = self.sessions.get_mut(h) {
+                Self::fold_datagram_evictions(&self.governor, conn, session);
+            }
+        }
+    }
+
+    fn fold_datagram_evictions(
+        governor: &Governor,
+        conn: &quinn_proto::Connection,
+        session: &mut Session,
+    ) {
+        let evicted = conn.stats().datagrams_dropped;
+        governor.count_datagrams_dropped_transport_buffer(
+            evicted.saturating_sub(session.datagrams_evicted_counted),
+        );
+        session.datagrams_evicted_counted = evicted;
+    }
+
+    fn every_session_datagram_ingest_full(&self, h: ConnectionHandle, conn: u32) -> bool {
+        let Some(session) = self.sessions.get(&h) else {
+            return false;
+        };
+        let mut live = session.live_connect_streams().peekable();
+        live.peek().is_some()
+            && live.all(|sid| {
+                self.governor
+                    .session_datagram_ingest_full(conn, u64::from(sid))
+            })
     }
 
     fn count_session_datagram_dropped(&mut self, h: ConnectionHandle, session_id: u64) {

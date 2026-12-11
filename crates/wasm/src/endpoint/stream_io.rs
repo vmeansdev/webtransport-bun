@@ -131,6 +131,14 @@ impl WtEndpoint {
             self.set_last_error("E_INVALID_ARGUMENT: stream has no send half");
             return -1;
         }
+        if self
+            .half_done
+            .get(&stream)
+            .is_some_and(|bits| bits & SEND_SESSION_GONE != 0)
+        {
+            self.set_last_error("E_SESSION_CLOSED: the stream's session has ended");
+            return -1;
+        }
         // Queued protocol bytes (stream-type header) must reach the wire
         // before any payload byte; until they do the stream is blocked.
         self.flush_pending(h, sid);
@@ -194,12 +202,17 @@ impl WtEndpoint {
 
     /// FIN the send half. A no-op for a stream with no send half (a peer-opened
     /// uni), like every op here on a half the stream does not have.
+    ///
+    /// The half is not done yet: it keeps its index entry and its stream slot
+    /// until the peer acknowledges the FIN (`StreamFinished`), stops it or it
+    /// is reset, as a native send half holds its slot until its FIN is acked.
     pub fn stream_finish(&mut self, stream: u32) {
         if let Some(&(h, sid)) = self.stream_index.get(&stream) {
             if self.has_send_half(sid) {
                 self.finish_protocol(h, sid);
+            } else {
+                self.mark_stream_half_done(stream, HALF_SEND);
             }
-            self.mark_stream_half_done(stream, HALF_SEND);
         }
     }
 

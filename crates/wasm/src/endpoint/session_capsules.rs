@@ -197,6 +197,7 @@ impl WtEndpoint {
             }
             None => return,
         };
+        self.rate_limiter.release_session(conn, u64::from(sid));
         if !live {
             return;
         }

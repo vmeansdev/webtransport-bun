@@ -88,7 +88,11 @@ impl Drop for ClientBidiStreamHandle {
                 }
             }
         }
-        abort_undelivered_send(&self.lazy_send_stream, &self.delivered, &self.finished);
+        end_unfinished_lazy_send(
+            &self.lazy_send_stream,
+            self.delivered.load(Ordering::Acquire),
+        );
+        stop_undelivered_receive(&self.deferred_recv, self.delivered.load(Ordering::Acquire));
         self.release_live_counter();
     }
 }

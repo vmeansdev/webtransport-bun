@@ -20,6 +20,7 @@ function sanitizePromLabelName(k: string): string {
  * Convert MetricsSnapshot to Prometheus exposition format (text).
  * Gauges: sessions_active, handshakes_in_flight, streams_active, session_tasks_active, stream_tasks_active, queued_bytes_global.
  * Counters: datagrams_in, datagrams_out, datagrams_dropped, backpressure_wait_total, backpressure_timeout_total, rate_limited_total, limit_exceeded_total.
+ * When the snapshot has it: datagrams_dropped_transport_buffer (a share of datagrams_dropped).
  *
  * @example
  * ```ts
@@ -93,6 +94,13 @@ export function metricsToPrometheus(
 		`${p}tls_unknown_sni_rejected_total${metricLabels} ${m.unknownSniRejectedCount}`,
 	];
 
+	if (m.datagramsDroppedTransportBuffer !== undefined) {
+		lines.push(
+			`# HELP ${p}datagrams_dropped_transport_buffer Datagrams the transport evicted from a full receive buffer (also in datagrams_dropped)`,
+			`# TYPE ${p}datagrams_dropped_transport_buffer counter`,
+			`${p}datagrams_dropped_transport_buffer${metricLabels} ${m.datagramsDroppedTransportBuffer}`,
+		);
+	}
 	if (m.streamsAbandoned !== undefined) {
 		lines.push(
 			`# HELP ${p}streams_abandoned_total Streams released by garbage collection (application stream leak)`,

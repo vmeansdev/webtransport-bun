@@ -47,6 +47,18 @@ import { sessionIdleOptions } from "../session/session-idle.js";
 import type { WebTransportServer } from "../types/types-server.js";
 import type { ServerOptions } from "../types/types-server-options.js";
 
+// The returned server object is the only thing that references a native
+// handle, and finalizing the handle stops the accept loop and releases the
+// event-loop reference. An app that never touches `server` again (the Getting
+// Started sample) would lose its listener to the next GC, so every handle is
+// held here from a successful start until its native close settles.
+const LIVE_SERVERS = new Set<object>();
+
+/** @internal */
+export function liveServerCountForTests(): number {
+	return LIVE_SERVERS.size;
+}
+
 /**
  * Create an in-process WebTransport server.
  *
@@ -189,9 +201,13 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 			return decodeMirrorReports(handle.readMirrorReports?.(bounded) ?? []);
 		},
 		close: createServerCloseContract({
-			closeNative: () => {
+			closeNative: async () => {
 				state.closing = true;
-				return handle.close();
+				try {
+					await handle.close();
+				} finally {
+					LIVE_SERVERS.delete(handle);
+				}
 			},
 			resolveOwnedSessions: (info) => {
 				for (const [id, resolve] of state.closedResolvers) {
@@ -213,5 +229,6 @@ export function createServer(opts: ServerOptions): WebTransportServer {
 		onSessionEvents,
 		() => state.closedResolvers.size,
 	);
+	LIVE_SERVERS.add(handle);
 	return server;
 }

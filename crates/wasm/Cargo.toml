@@ -47,3 +47,9 @@ opt-level = "s"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(wt_ship_production)'] }
+
+# The counted-evictions quinn-proto the native build uses; see
+# vendor/quinn-proto-fork/VENDORED.md. A [patch] only applies in the workspace
+# that declares it, and this crate is its own workspace.
+[patch.crates-io]
+quinn-proto = { path = "../../vendor/quinn-proto-fork" }

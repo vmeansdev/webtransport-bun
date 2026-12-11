@@ -8,14 +8,13 @@
  * to avoid name collisions with Node stream methods.
  */
 
-import type { Duplex, Readable, Writable } from "node:stream";
 import {
 	E_SESSION_CLOSED,
 	peerStreamErrorCode,
+	sendResetCode,
 	WebTransportError,
 } from "../../shared/errors.js";
 import type { NativeReadableOwner } from "../recv/native-readable.js";
-import { activityOf, type StreamActivity } from "../../shared/stream-idle.js";
 import type { ErrorCode } from "../../shared/types.js";
 
 /**
@@ -59,100 +58,25 @@ export const WT_ABORT_SEND: unique symbol = Symbol("WT_ABORT_SEND");
  */
 export const WT_SESSION_END: unique symbol = Symbol("WT_SESSION_END");
 
+/**
+ * Internal: whether the stream ended with its session, so it left its native
+ * handle for the session's end to dispose once the connection closed.
+ */
+export const WT_ENDED_WITH_SESSION: unique symbol = Symbol(
+	"WT_ENDED_WITH_SESSION",
+);
+
 /** A stream its session ends explicitly; see {@link WT_SESSION_END}. */
-export type SessionEndable = { [WT_SESSION_END](): void };
+export type SessionEndable = {
+	[WT_SESSION_END](): void;
+	[WT_ENDED_WITH_SESSION](): boolean;
+};
 
 export function sessionClosedError(): WebTransportError {
 	return new WebTransportError(E_SESSION_CLOSED as ErrorCode);
 }
 
-/**
- * The Node streams a session handed out and that are still live, so the
- * session can end them all with {@link WT_SESSION_END} when it ends. Held
- * weakly: a stream the application drops must stay collectable, so its slot
- * is still released by garbage collection (`streamsAbandoned`). A stream
- * leaves the set once it closes; one handed out after the end is ended at once.
- */
-export class SessionStreams {
-	#live = new Set<WeakRef<SessionEndable>>();
-	#handles = new Set<WeakRef<NativeDisposable>>();
-	#ended = false;
-	#released: Promise<unknown> | undefined;
-
-	/** @internal `idle` learns of every stream handed out, and of its end. */
-	constructor(private readonly idle?: StreamRegistry) {}
-
-	/**
-	 * `nativeHandle` is the stream's native handle, disposed once the
-	 * session's connection has closed (see {@link end}); held weakly too.
-	 */
-	track<T extends SessionEndable & (Duplex | Writable | Readable)>(
-		stream: T,
-		nativeHandle?: NativeDisposable,
-	): T {
-		if (this.#ended) {
-			stream[WT_SESSION_END]();
-			if (nativeHandle) disposeAfter(this.#released, [nativeHandle]);
-			return stream;
-		}
-		const ref = new WeakRef<SessionEndable>(stream);
-		this.#live.add(ref);
-		if (nativeHandle) this.#handles.add(new WeakRef(nativeHandle));
-		const activity = activityOf(stream);
-		stream.once("close", () => {
-			this.#live.delete(ref);
-			if (activity) this.idle?.delete(activity);
-		});
-		if (activity) this.idle?.add(activity, stream);
-		return stream;
-	}
-
-	/**
-	 * End every live stream. Once `released` settles (the session's
-	 * connection has closed, so nothing a disposed handle drops can reach the
-	 * wire) dispose every tracked native handle still alive: each one owns
-	 * the connection, so a stream the application keeps would otherwise keep
-	 * the connection and its UDP socket until garbage collection.
-	 */
-	end(released?: Promise<unknown>): void {
-		if (this.#ended) return;
-		this.#ended = true;
-		this.#released = released;
-		const live = [...this.#live];
-		this.#live.clear();
-		for (const ref of live) ref.deref()?.[WT_SESSION_END]();
-		const handles = [...this.#handles];
-		this.#handles.clear();
-		disposeAfter(released, handles);
-	}
-}
-
-/** @internal Where a session records the streams it hands out (`streamsIdle`). */
-export type StreamRegistry = {
-	add(activity: StreamActivity, owner?: object): void;
-	delete(activity: StreamActivity): void;
-};
-
-/** A native stream handle as {@link SessionStreams} disposes it. */
-export type NativeDisposable = { dispose?(): unknown };
-
-function disposeAfter(
-	released: Promise<unknown> | undefined,
-	handles: (NativeDisposable | WeakRef<NativeDisposable>)[],
-): void {
-	if (!released || handles.length === 0) return;
-	const dispose = () => {
-		for (const entry of handles) {
-			const handle = entry instanceof WeakRef ? entry.deref() : entry;
-			try {
-				handle?.dispose?.();
-			} catch {
-				// Disposal is best-effort once the connection is gone.
-			}
-		}
-	};
-	released.then(dispose, dispose);
-}
+export type { NativeDisposable, StreamRegistry } from "./session-streams.js";
 
 /** A Node stream whose sending half can be aborted on its own. */
 export type SendAbortable = { [WT_ABORT_SEND](code: number): void };
@@ -180,6 +104,19 @@ export type DirectReadable = {
 	): NativeReadableOwner | null;
 };
 
+/**
+ * @internal Whether a stream failed because its session is ending: a read or write
+ * failing with E_SESSION_CLOSED, which the peer's WT_SESSION_GONE also reads
+ * as. Such a stream ends with its session (see {@link WT_SESSION_END}):
+ * nothing of its own goes on the wire, where a STOP_SENDING or RESET_STREAM
+ * with code 0 could reach the peer ahead of the close.
+ */
+export function endsWithSession(err: unknown): boolean {
+	if (err == null) return false;
+	const error = streamError(err);
+	return error instanceof WebTransportError && error.code === E_SESSION_CLOSED;
+}
+
 /** Stream that supports reset via WT_RESET. */
 export type Resettable = { [WT_RESET](code?: number): void };
 /** Stream that supports stopSending via WT_STOP_SENDING. */
@@ -199,14 +136,6 @@ export function normalizeError(err: unknown): Error {
 }
 
 const STREAM_ERROR_CODE_RE = /\bE_[A-Z0-9_]+/;
-
-/**
- * The code a failed write resets the send half with: the peer's own code when
- * it stopped us (STOP_SENDING echoes back as RESET_STREAM), else 0.
- */
-export function sendResetCode(err: Error): number {
-	return err instanceof WebTransportError ? (err.streamErrorCode ?? 0) : 0;
-}
 
 /**
  * A stream failure that carries its stable E_* code on `.code`, as the
@@ -266,7 +195,7 @@ export function teardownNativeBidiHandle(
 			// Session teardown may already have closed the native stream.
 		}
 		try {
-			nativeHandle?.reset?.(sendError ? sendResetCode(sendError) : 0);
+			nativeHandle?.reset?.(sendResetCode(sendError));
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			console.warn(

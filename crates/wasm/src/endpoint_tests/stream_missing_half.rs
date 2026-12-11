@@ -159,6 +159,50 @@ fn ops_after_the_peer_stopped_the_send_half_are_harmless() {
     assert_usable(&mut client, &mut server, cid);
 }
 
+/// A peer's STOP_SENDING is answered with RESET_STREAM, uni and bidi alike:
+/// quinn would otherwise keep the stopped send half, and the peer the stream
+/// and its stream credit, until the connection closes.
+#[test]
+fn a_send_half_the_peer_stopped_is_reset() {
+    let (mut server, mut client, cid, sconn, sid) = pair();
+    for bidi in [false, true] {
+        let h = server.open_stream(sconn, sid, bidi) as u32;
+        let (sh, qsid) = server.stream_index[&h];
+        assert_eq!(server.stream_write(h, b"hi"), 2);
+        pump(&mut client, &mut server, 40);
+        let peer = opened_handle(&drain(&mut client));
+        let ch = client.stream_index[&peer].0;
+        client.stream_stop(peer, 4);
+        settle(&mut client, &mut server);
+        let sent = server
+            .conns
+            .get_mut(&sh)
+            .unwrap()
+            .send_stream(qsid)
+            .write(b"x");
+        assert_eq!(
+            sent,
+            Err(quinn_proto::WriteError::ClosedStream),
+            "bidi {bidi}"
+        );
+        let peer_recv = client
+            .conns
+            .get_mut(&ch)
+            .unwrap()
+            .recv_stream(qsid)
+            .received_reset();
+        assert!(
+            peer_recv.is_err(),
+            "the peer still holds the stream (bidi {bidi})"
+        );
+        if bidi {
+            client.stream_finish(peer);
+        }
+    }
+    assert_all_released(&mut client, &mut server, sconn);
+    assert_usable(&mut client, &mut server, cid);
+}
+
 #[test]
 fn ops_on_streams_whose_header_is_still_queued_are_harmless() {
     let (mut server, mut client, cid, sconn, sid) = pair();

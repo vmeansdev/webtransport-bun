@@ -12,3 +12,8 @@ unused_qualifications = "warn"
 manual_is_variant_and = "warn"
 manual_let_else = "warn"
 unnecessary_cast = "deny"
+
+# Added by webtransport-bun: build the fork's own tests against the vendored
+# quinn-proto the product compiles; see ../quinn-proto-fork/VENDORED.md.
+[patch.crates-io]
+quinn-proto = { path = "../quinn-proto-fork" }

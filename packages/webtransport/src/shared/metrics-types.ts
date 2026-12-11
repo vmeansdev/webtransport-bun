@@ -31,6 +31,14 @@ export type MetricsSnapshot = {
 	datagramsDroppedTooLarge?: number;
 	datagramsDroppedQueueGlobal?: number;
 	datagramsDroppedQueueSession?: number;
+	/**
+	 * Both engines. The share of {@link datagramsDropped} the QUIC transport
+	 * evicted, oldest first, from a server connection's full datagram receive
+	 * buffer (the server stops pulling while a session's budget is full).
+	 * Live: each snapshot includes the evictions so far on open sessions, and
+	 * those of ended sessions stay counted.
+	 */
+	datagramsDroppedTransportBuffer?: number;
 	/** Native ingest only. Park events when session slack cannot fit maxDatagramSize. */
 	datagramsSkippedQueueFull?: number;
 

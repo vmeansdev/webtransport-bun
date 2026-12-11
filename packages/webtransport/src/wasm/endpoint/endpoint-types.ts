@@ -254,6 +254,8 @@ export interface WasmSessionEvents {
 	onStreamReset?: (conn: number, stream: number, code: number) => void;
 	/** Peer STOP_SENDING on our send half; the recv half is unaffected. */
 	onStreamStopped?: (conn: number, stream: number, code: number) => void;
+	/** The peer acknowledged every byte and the FIN of our send half. */
+	onStreamFinished?: (conn: number, stream: number) => void;
 }
 
 export interface WasmEndpointConstructorOptions {

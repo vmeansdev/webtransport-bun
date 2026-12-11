@@ -89,6 +89,11 @@ pub(super) fn remove_client_registry_entry(
     remove_registry_entry(&CLIENT_HANDLE_REGISTRY, handle_id)
 }
 
+/// Marks the session closed and queues its close for JavaScript. A handle the
+/// connect callback has not taken yet stays in the registry: the session was
+/// established, so the callback still hands it over and its `closed` reports
+/// this close. Only `take_client_session` and a failed callback delivery
+/// remove entries.
 pub(super) fn finalize_client_terminal_state(
     handle_id: &str,
     closed_flag: &AtomicBool,
@@ -98,10 +103,6 @@ pub(super) fn finalize_client_terminal_state(
     on_closed: Option<&ThreadsafeFunction<ClientSessionClosed, ErrorStrategy::Fatal>>,
 ) {
     mark_client_closed_and_notify(closed_flag, lifecycle_notify);
-    let removal = remove_client_registry_entry(handle_id);
-    if removal.poison_recovered {
-        report_client_registry_recovery("finalize", handle_id);
-    }
     if let Some(tsfn) = on_closed {
         let status = tsfn.call(
             ClientSessionClosed {
