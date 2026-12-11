@@ -25,6 +25,7 @@ import {
 	createW3CMappedError,
 	validateW3CClientOptions,
 	type W3CClientOptionSurface,
+	withW3CBrowserName,
 } from "../../shared/options/w3c-client-options.js";
 import { normalizeEndpointOptions } from "../options.js";
 import type {
@@ -196,10 +197,16 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 	assertOptionsContainer(opts);
 	// `log` and `debug` here are the client log, not the endpoint's ops log.
 	const { log, debug, ...endpointOptions } = opts;
-	const normalized = normalizeEndpointOptions(
-		endpointOptions,
-		WASM_CONNECT_OPTION_KEYS,
-	);
+	let normalized: WasmNormalizedEndpointOptions;
+	try {
+		normalized = normalizeEndpointOptions(
+			endpointOptions,
+			WASM_CONNECT_OPTION_KEYS,
+		);
+	} catch (error) {
+		// A client names its refusals as `strictW3CErrors` asks, as native does.
+		throw withW3CBrowserName(error, opts.strictW3CErrors === true);
+	}
 	assertBooleanOption(opts.strictW3CErrors, "strictW3CErrors");
 	const strict = opts.strictW3CErrors;
 	assertFunctionOption(log, "log", false, strict);

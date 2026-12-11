@@ -1194,6 +1194,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- With `strictW3CErrors: true`, `connectWasm` names every option refusal as
+  native `connect()` does (`TypeError` for `E_INVALID_ARGUMENT`), the
+  endpoint options (`limits`, `congestionControl`, unknown keys) included;
+  those were named `WebTransportError`.
+
 - `connectWasm`, `connectWasmUnified` and `createUnifiedClient` check
   `ticketStore` before dialing: it must have `take()` and `put()`, and it
   needs `enable0Rtt: true`, the only mode that calls it. Any value was
