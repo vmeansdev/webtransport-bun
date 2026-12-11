@@ -66,8 +66,8 @@ async function tryConnectOnce(
 describe("fairness and abuse resistance (P2.3)", () => {
 	it("compliant client recovers after rate limit: tokens refill, new connections succeed", async () => {
 		const { port, server } = trackedCreateServerWithPortRetry(
-			34900,
-			2000,
+			12100,
+			1000,
 			(port) => ({
 				port,
 				tls: { certPem: "", keyPem: "" },
@@ -129,8 +129,8 @@ describe("fairness and abuse resistance (P2.3)", () => {
 
 	it("rate limit returns E_RATE_LIMITED and increments rateLimitedCount", async () => {
 		const { port, server } = trackedCreateServerWithPortRetry(
-			34900,
-			2000,
+			12100,
+			1000,
 			(port) => ({
 				port,
 				tls: { certPem: "", keyPem: "" },
@@ -178,8 +178,8 @@ describe("fairness and abuse resistance (P2.3)", () => {
 	it("per-IP burst: at most burst connections succeed, excess rejected with rate limit", async () => {
 		const burst = 3;
 		const { port, server } = trackedCreateServerWithPortRetry(
-			34900,
-			2000,
+			12100,
+			1000,
 			(port) => ({
 				port,
 				tls: { certPem: "", keyPem: "" },
@@ -223,8 +223,8 @@ describe("fairness and abuse resistance (P2.3)", () => {
 		it("compliant connects within refill window after abusive burst (tokens refill, no permanent starvation)", async () => {
 			const burst = 2;
 			const { port, server } = trackedCreateServerWithPortRetry(
-				34900,
-				2000,
+				12100,
+				1000,
 				(port) => ({
 					port,
 					tls: { certPem: "", keyPem: "" },
@@ -271,8 +271,8 @@ describe("fairness and abuse resistance (P2.3)", () => {
 
 		it("high-contention: abusive hammer vs compliant retries; compliant eventually succeeds", async () => {
 			const { port, server } = trackedCreateServerWithPortRetry(
-				34900,
-				2000,
+				12100,
+				1000,
 				(port) => ({
 					port,
 					tls: { certPem: "", keyPem: "" },

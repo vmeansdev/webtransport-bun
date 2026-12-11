@@ -34,7 +34,7 @@ afterAll(async () => {
 
 async function wasmServer(limits: Record<string, number> = {}) {
 	const relay = new InMemoryRelay();
-	const addr = { address: "127.0.0.1", port: nextPort(39000, 1000) };
+	const addr = { address: "127.0.0.1", port: nextPort(11100, 500) };
 	const server = await createWasmServer({
 		host: addr.address,
 		port: addr.port,
@@ -47,7 +47,7 @@ async function wasmServer(limits: Record<string, number> = {}) {
 	cleanup.push(() => server.close());
 	const connect = async (
 		opts: Record<string, unknown>,
-		local = { address: "127.0.0.1", port: nextPort(40000, 1000) },
+		local = { address: "127.0.0.1", port: nextPort(11600, 500) },
 	) => {
 		const { session, manager } = await withTimeout(
 			connectWasm(
@@ -130,7 +130,7 @@ describe.skipIf(!wasmAvailable)("wasm client log events", () => {
 			certHashBase64: undefined,
 			limits: { maxStreamsPerSessionUni: 0 },
 		};
-		const local = { address: "127.0.0.1", port: nextPort(40000, 1000) };
+		const local = { address: "127.0.0.1", port: nextPort(11600, 500) };
 		const sa = await connect({ ...pooled, log: a.log }, local);
 		const sb = await connect({ ...pooled, log: b.log }, local);
 		expect(managers.get(sa)).toBe(managers.get(sb));

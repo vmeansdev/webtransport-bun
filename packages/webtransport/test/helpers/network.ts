@@ -8,6 +8,16 @@ export function nextPort(base: number, spread: number): number {
 	if (!Number.isInteger(base) || !Number.isInteger(spread) || spread <= 0) {
 		throw new Error(`nextPort: invalid range base=${base} spread=${spread}`);
 	}
+	if (base < 1024) {
+		throw new Error(`nextPort: base=${base} is a privileged port`);
+	}
+	// Linux hands out ephemeral ports from 32768, so a fixed port there can
+	// already be held by some outgoing socket.
+	if (base + spread > 32768) {
+		throw new Error(
+			`nextPort: range ${base}..${base + spread - 1} reaches the ephemeral range (32768+)`,
+		);
+	}
 
 	const key = `${base}:${spread}`;
 	let start = rangeOffsets.get(key);
