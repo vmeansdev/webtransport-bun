@@ -1197,6 +1197,15 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server's `server.close()` always reaches its clients. A connection
+  closed while its congestion window was full of unacknowledged packets, with
+  stream data still queued, never sent its CONNECTION_CLOSE: quinn-proto held
+  the close packet to congestion control and pacing, and the wasm endpoint
+  frees the connection at shutdown, so the client's `closed` and pending reads
+  waited for its idle timeout (about 1 run in 100 with unfinished streams on
+  loopback). The vendored quinn-proto now exempts a closing connection's
+  packet, as RFC 9002 section 7 requires; native servers use the same copy.
+
 - A wasm server's `server.close()` called synchronously inside `onSession`
   puts the CONNECTION_CLOSE on the wire. The close arrived while the endpoint
   was already dispatching events, so its send waited for that dispatch to end,

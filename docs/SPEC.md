@@ -1064,6 +1064,10 @@ inside `onSession` closes the connection on the wire as any other call does,
 for all four client × server pairs (until 1.0.0 a wasm server freed its
 endpoint before the close left, so its client's `closed` waited for the idle
 timeout; pinned by `test/cross-engine/server-close-in-onsession.test.ts`).
+The CONNECTION_CLOSE is never held back by congestion control or pacing (RFC
+9002 section 7): until 1.0.0 a wasm server that shut down with its congestion
+window full and stream data queued sent no close at all, about once in a
+hundred runs with unfinished streams.
 
 **Why it is distinct.** `3993` sits with the other well-known server-originated
 close codes (`3990` idle timeout, `3992` limit exceeded) and answers a question

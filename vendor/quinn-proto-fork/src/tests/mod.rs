@@ -591,6 +591,37 @@ fn congestion() {
 }
 
 #[test]
+fn close_is_not_blocked_by_congestion_control() {
+    let _guard = subscribe();
+    let mut pair = Pair::default();
+    let (client_ch, _) = pair.connect();
+    let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
+    let mut queued = 0;
+    while queued < 1 << 20 {
+        queued += pair.client_send(client_ch, s).write(&[42; 1024]).unwrap();
+    }
+    let now = pair.time;
+    let conn = pair.client_conn_mut(client_ch);
+    let mut buf = Vec::new();
+    // Packets that are never acknowledged fill the congestion window, with
+    // stream data still queued behind it.
+    loop {
+        buf.clear();
+        if conn.poll_transmit(now, 1, &mut buf).is_none() {
+            break;
+        }
+    }
+    assert!(conn.bytes_in_flight() > 0);
+
+    conn.close(now, VarInt(42), Bytes::new());
+    buf.clear();
+    assert!(
+        conn.poll_transmit(now, 1, &mut buf).is_some(),
+        "the CONNECTION_CLOSE goes out at once"
+    );
+}
+
+#[test]
 fn high_latency_handshake() {
     let _guard = subscribe();
     let mut pair = Pair::default();
