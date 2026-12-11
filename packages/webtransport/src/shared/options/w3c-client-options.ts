@@ -255,7 +255,7 @@ export type W3CWrapOptions = {
 	datagramsReadableType?: W3CDatagramsReadableType;
 };
 
-const CONNECT_TIME_OPTION_KEYS = [
+export const CONNECT_TIME_OPTION_KEYS = [
 	"serverCertificateHashes",
 	"allowPooling",
 	"requireUnreliable",

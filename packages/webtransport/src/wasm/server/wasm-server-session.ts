@@ -1,6 +1,10 @@
 import type { WasmSession } from "../api.js";
 import { assertKnownKeys } from "../../shared/options/options.js";
 import {
+	CONNECT_TIME_OPTION_KEYS,
+	validateW3CWrapOptions,
+} from "../../shared/options/w3c-client-options.js";
+import {
 	WasmWebTransport,
 	type WasmWebTransportOptions,
 	type WebTransportBidirectionalStream,
@@ -41,6 +45,15 @@ export class WasmServerSession {
 	#incomingDatagrams: AsyncIterable<Uint8Array> | null = null;
 
 	constructor(session: WasmSession, options: WasmWebTransportOptions = {}) {
+		// Not a W3C constructor: null and unknown keys are refused as on every
+		// package option, and the facade's own checks run now rather than on
+		// the first stream the session opens.
+		assertKnownKeys(options, [
+			"strictW3CErrors",
+			"datagramsReadableType",
+			...CONNECT_TIME_OPTION_KEYS,
+		]);
+		validateW3CWrapOptions(options);
 		this.#session = session;
 		this.#options = options;
 	}

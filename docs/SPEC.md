@@ -180,7 +180,12 @@ connect-time option (`congestionControl`, `allowPooling`, `requireUnreliable`,
 options `certHashBase64` and `caPem`, which until 1.0.0 were ignored there as
 unknown keys) is refused with
 `E_INVALID_ARGUMENT: <option> cannot apply to an existing session; pass it when
-connecting`, on both engines; pass it to `connect()` / `connectWasm`. The
+connecting`, on both engines; pass it to `connect()` / `connectWasm`.
+`toWasmServerSession(session, options)` (and `new WasmServerSession`) runs the
+same checks when called, and, being no W3C constructor, refuses `null`, a
+non-object and unknown keys as every package option does (until 1.0.0 it
+checked nothing and the facade refused a bad option on the first stream
+open). The
 wrapper's `congestionControl` reports what the session was connected with.
 
 ### Boolean options

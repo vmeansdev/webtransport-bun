@@ -324,6 +324,15 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   it pins exactly those digests, is refused beside `certHashBase64`, `caPem`
   or `allowPooling` (`NotSupportedError`, as in W3C), and checks each entry
   as native does (`sha-256`, 32 bytes).
+- **`toWasmServerSession(session, options)` checks its options when called.**
+  Up to 1.0.0-rc.5 it (and `new WasmServerSession`) accepted any value and the
+  facade underneath refused a bad one only on the first stream the session
+  opened, while `sendDatagram()` worked; `null` was a raw `TypeError` there.
+  It now refuses, with `E_INVALID_ARGUMENT` before returning, everything
+  `new WasmWebTransport(session, options)` refuses, and, as a package function
+  rather than a W3C constructor, `null` (`options must not be null`), a
+  non-object and unknown keys. Pass only `strictW3CErrors` and
+  `datagramsReadableType`.
 
 - **The `/wasm` server treats SNI names exactly as the native server does.**
   Up to 1.0.0-rc.5 it compared names ASCII-case-insensitively, kept the last of

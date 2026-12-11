@@ -193,3 +193,54 @@ describe("WasmServerSession native-shaped surface", () => {
 		},
 	);
 });
+
+describe("toWasmServerSession options", () => {
+	const fake = {
+		sessionId: 7n,
+		peer: { ip: "127.0.0.1", port: 4433 },
+	} as unknown as WasmSession;
+	const refusal = (options: unknown): unknown => {
+		try {
+			toWasmServerSession(fake, options as never);
+			return "accepted";
+		} catch (error) {
+			const { code, message } = error as { code?: string; message: string };
+			return { code, message };
+		}
+	};
+	const invalid = (message: string) => ({
+		code: "E_INVALID_ARGUMENT",
+		message: `E_INVALID_ARGUMENT: ${message}`,
+	});
+
+	// Checked when called, as `/portable` checks its `wasmOptions` at startup,
+	// not on the first stream the session opens.
+	test("refuses what the facade refuses, when called", () => {
+		expect(refusal({ strictW3CErrors: 1 })).toEqual(
+			invalid("strictW3CErrors must be a boolean"),
+		);
+		expect(refusal({ datagramsReadableType: "Bytes" })).toEqual(
+			invalid(
+				'datagramsReadableType must be "bytes" or "default", got "Bytes"',
+			),
+		);
+		for (const key of ["certHashBase64", "congestionControl", "tls"]) {
+			expect(refusal({ [key]: "x" })).toEqual(
+				invalid(
+					`${key} cannot apply to an existing session; pass it when connecting`,
+				),
+			);
+		}
+	});
+
+	test("refuses null, non-objects and unknown keys like every package option", () => {
+		expect(refusal(null)).toEqual(invalid("options must not be null"));
+		expect(refusal(5)).toEqual(invalid("options must be an object"));
+		expect(refusal({ bogus: 1 })).toEqual(invalid('unknown option "bogus"'));
+		expect(refusal({ strictW3CErrors: null })).toEqual(
+			invalid("strictW3CErrors must not be null"),
+		);
+		expect(refusal({ strictW3CErrors: true })).toBe("accepted");
+		expect(refusal(undefined)).toBe("accepted");
+	});
+});
