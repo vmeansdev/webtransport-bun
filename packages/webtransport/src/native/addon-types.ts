@@ -52,8 +52,9 @@ export type NativeServerSessionEvent =
 export type NativeClientSessionEvent = {
 	name: "session_closed";
 	id: string;
-	code: number;
-	reason: string;
+	/** Absent when the connection ended with no close code or reason to report. */
+	code?: number;
+	reason?: string;
 };
 /** @internal */
 export type {
