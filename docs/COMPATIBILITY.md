@@ -68,6 +68,16 @@ repository itself, outside any `node_modules` directory. Setting
 `WEBTRANSPORT_NATIVE_ADDON_PATH` loads exactly that file and fails, without
 falling back, if it cannot be loaded.
 
+A process (or worker thread) loads the addon from one file only. Two copies
+loaded from different paths crash the process, each bringing its own native
+allocator, so once one copy is loaded a second copy of the package that
+resolves the addon to another path does not load it: its native API throws
+`Native addon not loaded`, with a candidate error that starts `another copy of
+the native addon is already loaded in this process from <path>`. Install the
+package once, or point every copy at the same file with
+`WEBTRANSPORT_NATIVE_ADDON_PATH`. Separate worker threads are not checked
+against each other.
+
 ## Node-API
 
 - Addon is built with napi-rs (Node-API). Avoid unstable N-API features.

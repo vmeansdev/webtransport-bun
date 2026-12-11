@@ -6,7 +6,6 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { createRequire } from "node:module";
 import { createServer, openReadSink, WT_RESET } from "../../src/index.js";
 import { __TESTING__ } from "../../src/internal.js";
 import {
@@ -17,9 +16,7 @@ import {
 import { nextWithTimeout } from "../helpers/harness.js";
 import { connectWithRetry, nextPort } from "../helpers/network.js";
 
-const addon = __TESTING__.tryLoadNativeAddonForTests(
-	createRequire(import.meta.url),
-).addon as { sinkBufferRefsLiveForTests?: () => number } | undefined;
+const addon = __TESTING__.nativeAddonForTests as { sinkBufferRefsLiveForTests?: () => number } | undefined;
 
 function liveRefs(): number {
 	const read = addon?.sinkBufferRefsLiveForTests;

@@ -1,16 +1,16 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { E_INTERNAL, WebTransportError } from "../shared/errors.js";
 import {
+	type AddonCopyRegistry,
 	candidateAddonPaths,
 	detectLibc,
-	devAddonDir,
-	legacyDevBinaries,
 	moduleDirOf,
 	NATIVE_ADDON_OVERRIDE_ENV,
 	resolveNativeTarget,
+	singleAddonCopy,
 	unsupportedPlatformMessage,
 } from "./native-loader.js";
 import { configureReadGroup, type NativeReadGroup } from "./recv/read-group.js";
@@ -42,9 +42,6 @@ const NATIVE_MODULE_DIR = resolve(
 	moduleDirOf(fileURLToPath(import.meta.url)),
 	"..",
 );
-// Only the test helper's default search uses this; the real load goes through
-// NATIVE_CANDIDATES, which gates the development directory on the workspace.
-const NATIVE_DEV_DIR = devAddonDir(NATIVE_MODULE_DIR);
 const NATIVE_CANDIDATES = candidateAddonPaths({
 	moduleDir: NATIVE_MODULE_DIR,
 	platform: PLATFORM,
@@ -57,8 +54,8 @@ const NATIVE_CANDIDATES = candidateAddonPaths({
 /** @internal */
 export function tryLoadNativeAddon(
 	requireFn: RequireLike,
-	bases: string[] = [NATIVE_DEV_DIR],
-	candidates: string[] = legacyDevBinaries(PLATFORM, ARCH),
+	bases: string[],
+	candidates: string[],
 	explicitRequests: string[] = [],
 ): NativeLoadResult {
 	const failures: NativeLoadFailure[] = [];
@@ -114,8 +111,29 @@ export function buildNativeAddonLoadErrorMessage(
 	return `Native addon not loaded. Candidate load errors:\n${details}${suffix}`;
 }
 
-const nativeLoad = tryLoadNativeAddon(
+// Shared by every copy of this module in the process (a second install of the
+// package, or src next to dist), so all of them see the one loaded addon path.
+const ADDON_COPY_REGISTRY: AddonCopyRegistry = ((
+	globalThis as Record<symbol, AddonCopyRegistry | undefined>
+)[Symbol.for("@webtransport-bun/webtransport.native-addon")] ??= {});
+
+function realpathOrResolved(path: string): string {
+	try {
+		return realpathSync(path);
+	} catch {
+		return resolve(path);
+	}
+}
+
+/** @internal */
+export const requireNativeAddon: RequireLike = singleAddonCopy(
 	_require,
+	ADDON_COPY_REGISTRY,
+	realpathOrResolved,
+);
+
+const nativeLoad = tryLoadNativeAddon(
+	requireNativeAddon,
 	[],
 	[],
 	NATIVE_CANDIDATES.paths,
@@ -124,6 +142,9 @@ const nativeLoad = tryLoadNativeAddon(
 export const native = nativeLoad.addon as NativeAddon | undefined;
 /** @internal */
 export const nativeLoadFailures = nativeLoad.failures;
+/** @internal */
+export const nativeAddonPath = (): string | undefined =>
+	ADDON_COPY_REGISTRY.path;
 {
 	// Cross-stream delivery (read-group.ts), on unless
 	// WEBTRANSPORT_STREAM_READ_GROUP=0; an addon without the

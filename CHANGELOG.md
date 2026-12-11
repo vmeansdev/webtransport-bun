@@ -1197,6 +1197,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Two copies of the package in one process that resolve the native addon to
+  different files no longer crash the process. The second copy's load crashed
+  inside the addon's allocator; it is now refused, so that copy's native API
+  throws `Native addon not loaded` with a candidate error naming the path
+  already loaded (`docs/COMPATIBILITY.md`). Copies that resolve to the same
+  file share it as before.
+
 - A native client now counts the datagrams its QUIC transport drops unsent
   from a full datagram send buffer, in the session's
   `metricsSnapshot().datagramsDroppedOutgoing`. Unpaced sends that outrun the

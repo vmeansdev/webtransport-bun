@@ -155,3 +155,31 @@ export function devAddonDir(moduleDir: string): string {
 export function moduleDirOf(moduleFile: string): string {
 	return dirname(moduleFile);
 }
+
+export type AddonCopyRegistry = { path?: string };
+
+/**
+ * Two copies of the addon from different files crash the process on load
+ * (each brings its own allocator), so once one copy is loaded any other path
+ * is refused with an error that names both. The same file loads again freely:
+ * the runtime's module cache returns the instance already loaded.
+ */
+export function singleAddonCopy(
+	requireFn: (id: string) => unknown,
+	registry: AddonCopyRegistry,
+	realpath: (path: string) => string,
+): (id: string) => unknown {
+	return (request) => {
+		const path = realpath(request);
+		if (registry.path !== undefined && registry.path !== path) {
+			throw new Error(
+				`another copy of the native addon is already loaded in this process from ${registry.path}; ` +
+					`loading a second copy from ${path} would crash the process. ` +
+					`Import the package from one location, or set ${NATIVE_ADDON_OVERRIDE_ENV} to ${registry.path}`,
+			);
+		}
+		const addon = requireFn(request);
+		registry.path = path;
+		return addon;
+	};
+}

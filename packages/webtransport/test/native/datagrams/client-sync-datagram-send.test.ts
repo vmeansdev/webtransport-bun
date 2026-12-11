@@ -15,15 +15,12 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { createRequire } from "node:module";
 import { connect, createServer } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
 import { generateCertForNames } from "../../helpers/certs.js";
 import { forEachWithTimeout } from "../../helpers/harness.js";
 
-const addon = __TESTING__.tryLoadNativeAddonForTests(
-	createRequire(import.meta.url),
-).addon;
+const addon = __TESTING__.nativeAddonForTests;
 
 describe("client promise-free datagram send", () => {
 	it("is implemented on the native client session handle", () => {

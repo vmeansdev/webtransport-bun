@@ -13,9 +13,12 @@ import {
 	buildNativeAddonLoadErrorMessage,
 	native,
 	nativeAddonOverrideRequestsFromEnv,
+	nativeAddonPath,
+	requireNativeAddon,
 	tryLoadNativeAddon,
 } from "./native/addon.js";
 import { connectWithNative } from "./native/client/client-connect.js";
+import { singleAddonCopy } from "./native/native-loader.js";
 import { NativeClientSession } from "./native/session/client-session.js";
 import {
 	createIncomingDatagramIterator,
@@ -214,6 +217,10 @@ export const __TESTING__ = {
 	createServerIncomingBidiStreamsForTests: createServerIncomingBidiStreams,
 	createServerIncomingUniStreamsForTests: createServerIncomingUniStreams,
 	tryLoadNativeAddonForTests: tryLoadNativeAddon,
+	nativeAddonForTests: native,
+	nativeAddonPathForTests: nativeAddonPath,
+	requireNativeAddonForTests: requireNativeAddon,
+	singleAddonCopyForTests: singleAddonCopy,
 	buildNativeAddonLoadErrorMessageForTests: buildNativeAddonLoadErrorMessage,
 	nativeAddonOverrideRequestsFromEnvForTests:
 		nativeAddonOverrideRequestsFromEnv,
