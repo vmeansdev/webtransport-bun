@@ -82,11 +82,15 @@ impl ClientSessionHandle {
         if self.closed.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        Ok(self
-            .transport
-            .conn()
-            .as_ref()
-            .map(crate::metrics::quic_stats_from_conn))
+        let budget_drops = self
+            .client_metrics
+            .datagrams_dropped
+            .load(Ordering::Relaxed);
+        Ok(self.transport.conn().as_ref().map(|conn| {
+            let mut stats = crate::metrics::quic_stats_from_conn(conn);
+            stats.datagrams_dropped_incoming += budget_drops as f64;
+            stats
+        }))
     }
 
     /// Resolves once the session's QUIC connection has closed (at most

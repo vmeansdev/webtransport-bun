@@ -55,4 +55,6 @@ export interface QuicConnectionStats {
 	/** @internal UDP datagrams emitted/consumed by QUIC. */
 	udpDatagramsReceived?: number | null;
 	maxDatagramSize?: number | null;
+	/** @internal Inbound datagrams dropped before the application read them. */
+	datagramsDroppedIncoming?: number | null;
 }

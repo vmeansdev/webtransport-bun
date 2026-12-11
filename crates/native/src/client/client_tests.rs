@@ -1816,3 +1816,42 @@ fn the_reported_queued_bytes_add_the_stream_budget_to_the_datagram_budget() {
         .store(300, Ordering::Relaxed);
     assert_eq!(metrics.queued_bytes_total(), 1307);
 }
+
+/// A datagram that does not fit the session's datagram budget is dropped and
+/// counted, so `getStats().datagrams.droppedIncoming` can report it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_datagram_over_the_budget_is_dropped_and_counted() {
+    let h = DatagramTestHarness::new("budget-drop-count", 16, 2 * PAYLOAD as u64);
+    let wire = Arc::new(TokioMutex::new({
+        let (wire_tx, wire_rx) = mpsc::channel::<bytes::Bytes>(8);
+        for tag in 0..5u8 {
+            wire_tx.try_send(payload(tag)).expect("wire slot");
+        }
+        drop(wire_tx);
+        wire_rx
+    }));
+    let tx = h.sender().clone();
+    let rx = Arc::clone(&h.rx);
+    let metrics = Arc::clone(&h.metrics);
+    let closed = Arc::clone(&h.closed);
+    let notify = Arc::clone(&h.lifecycle_notify);
+    timeout(
+        TEARDOWN_BOUND,
+        run_client_datagram_forwarder(
+            move || {
+                let source = Arc::clone(&wire);
+                async move { source.lock().await.recv().await }
+            },
+            tx,
+            rx,
+            metrics,
+            2 * PAYLOAD as u64,
+            closed,
+            notify,
+        ),
+    )
+    .await
+    .expect("the forwarder runs its source dry");
+    assert_eq!(h.queued_bytes(), 2 * PAYLOAD as u64);
+    assert_eq!(h.metrics.datagrams_dropped.load(Ordering::Relaxed), 3);
+}

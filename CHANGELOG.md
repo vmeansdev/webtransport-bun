@@ -1197,6 +1197,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native client's `getStats().datagrams.droppedIncoming` counts the inbound
+  datagrams it dropped, over its datagram budget or evicted from the
+  transport's full receive buffer, as the wasm client does; it read a
+  hardcoded 0. The transport share is read from the vendored quinn-proto's
+  per-connection counter when `getStats()` is called, so nothing is added per
+  datagram.
+
 - A wasm server no longer counts in `datagramsDropped` the datagrams still
   waiting in the transport's receive buffer when a connection's last session
   ends; it drops them uncounted, as native does when the connection goes with

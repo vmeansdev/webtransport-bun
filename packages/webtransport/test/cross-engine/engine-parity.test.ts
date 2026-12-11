@@ -2807,7 +2807,9 @@ async function unacceptedPeerStreams(engine: Engine) {
 		};
 		const incoming = (
 			rig.session as unknown as {
-				incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
+				incomingUnidirectionalStreams: ReadableStream<
+					ReadableStream<Uint8Array>
+				>;
 			}
 		).incomingUnidirectionalStreams.getReader();
 		const taken = await readWithTimeout(incoming, WAIT_MS, "take uni");
@@ -2821,6 +2823,50 @@ async function unacceptedPeerStreams(engine: Engine) {
 		reader.releaseLock();
 		incoming.releaseLock();
 		return { charged, read, held: [uniWriter, bidiWriter].length };
+	});
+}
+
+/**
+ * A client with a 4096-byte session budget that does not read while the
+ * server sends 30 paced 1000-byte datagrams; then it reads what it kept.
+ * Every datagram is either delivered or counted in the client's
+ * `getStats().datagrams.droppedIncoming`.
+ */
+async function clientDatagramDrops(engine: Engine) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.wrapSession(
+			{},
+			{
+				maxQueuedBytesPerSession: 4096,
+				maxQueuedBytesPerStream: 4096,
+			},
+		);
+		const session = await rig.session();
+		const SENT = 30;
+		for (let i = 0; i < SENT; i++) {
+			await session.sendDatagram(new Uint8Array(1000).fill(i));
+			await sleep(5);
+		}
+		await sleep(300);
+		const reader = client.datagrams.readable.getReader();
+		let delivered = 0;
+		for (;;) {
+			const next = await readWithTimeout(reader, 300, "datagram").catch(
+				() => null,
+			);
+			if (!next || next.done) break;
+			delivered++;
+		}
+		reader.releaseLock();
+		const stats = await withTimeout<{
+			datagrams?: { droppedIncoming?: number };
+		}>(client.getStats(), WAIT_MS, "getStats");
+		const dropped = stats.datagrams?.droppedIncoming ?? 0;
+		return {
+			accounted: delivered + dropped,
+			someDropped: dropped > 0,
+			someDelivered: delivered > 0,
+		};
 	});
 }
 
@@ -5028,6 +5074,11 @@ const cases: ParityCase[] = [
 			overSessionCap(engine, {
 				rateLimits: { handshakesPerSec: 1, handshakesBurst: 1 },
 			}),
+	},
+	{
+		name: "a client counts every inbound datagram it drops in getStats().datagrams.droppedIncoming",
+		expected: { accounted: 30, someDropped: true, someDelivered: true },
+		run: clientDatagramDrops,
 	},
 	{
 		name: "peer streams the server application has not taken are charged to no queue",

@@ -185,6 +185,7 @@ pub(super) async fn run_client_datagram_forwarder<S, F>(
         }
         let sz = bytes.len() as u64;
         if !try_reserve_client_queued_bytes(&metrics, budget_bytes, sz) {
+            metrics.datagrams_dropped.fetch_add(1, Ordering::Relaxed);
             continue;
         }
 

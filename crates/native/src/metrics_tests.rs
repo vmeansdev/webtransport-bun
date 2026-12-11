@@ -12,6 +12,7 @@ fn quic_stats_snapshot_maps_raw_datagram_stages_exactly() {
     raw.udp_rx.bytes = 37;
     raw.path.sent_packets = 41;
     raw.path.lost_packets = 43;
+    raw.datagrams_dropped = 47;
 
     let mapped = quic_stats_from_snapshot(&raw, Some(1_200));
 
@@ -25,6 +26,7 @@ fn quic_stats_snapshot_maps_raw_datagram_stages_exactly() {
     assert_eq!(mapped.packets_lost, 43.0);
     assert_eq!(mapped.max_datagram_size, Some(1_200));
     assert_eq!(mapped.rtt_ms, 2.5);
+    assert_eq!(mapped.datagrams_dropped_incoming, 47.0);
 }
 
 #[test]
