@@ -30,7 +30,7 @@ pub mod varint;
 pub mod verify;
 pub mod wt_error;
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", test))]
 mod bridge;
 
 // The spike's loopback handshake is a native regression test; its helpers

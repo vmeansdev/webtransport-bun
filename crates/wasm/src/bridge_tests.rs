@@ -120,22 +120,30 @@ fn recv_packet_rejects_invalid_source_without_peer_fallback() {
     assert!(!error.contains("5544"));
 
     REGISTRY.with(|registry| {
-        let registry = registry.borrow();
-        let endpoint = registry.get(&eid).expect("endpoint still registered");
+        let mut registry = registry.borrow_mut();
+        let endpoint = registry.get_mut(&eid).expect("endpoint still registered");
         let snapshot: serde_json::Value =
             serde_json::from_str(&endpoint.governor_snapshot_json()).expect("snapshot json");
         assert_eq!(
             snapshot,
             serde_json::json!({
                 "sessionsActive": 0,
+                "wtSessionsActive": 0,
                 "handshakesInFlight": 0,
                 "streamsActiveGlobal": 0,
                 "queuedBytesGlobal": 0,
                 "hostTokensActive": 0,
                 "rateLimitBucketCount": 0,
+                "rateLimitPrefixBucketCount": 0,
                 "rateLimitedHandshakeCount": 0,
+                "rateLimitedByPrefixCount": 0,
                 "rateLimitedStreamOpenCount": 0,
                 "rateLimitedDatagramIngressCount": 0,
+                "datagramsDroppedCount": 0,
+                "datagramsDroppedTooLargeCount": 0,
+                "datagramsDroppedTransportBufferCount": 0,
+                "limitExceededCount": 0,
+                "sessionClosedCount": 0,
                 "handshakeTimeoutMs": 10000,
                 "idleTimeoutMs": 60000,
             })

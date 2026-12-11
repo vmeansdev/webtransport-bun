@@ -2,7 +2,8 @@
 //!
 //! Browsers are single-threaded; the registry is a thread-local map keyed by an
 //! integer handle so JS holds only plain numbers, never Rust pointers.
-#![cfg(target_arch = "wasm32")]
+//! Compiled for wasm32, and for the host under `cargo test` so its unit tests
+//! run in the ordinary test gate.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
