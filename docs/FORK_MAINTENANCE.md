@@ -206,7 +206,8 @@ carries the published 0.11.19 crate plus one commit that adds
   workspace must show one copy, a path package with no `source` line in the
   lockfile.
 - `git log -- vendor/quinn-proto-fork` shows the verbatim import, then the
-  fork commit; `vendor/quinn-proto-fork/VENDORED.md` records both and how to
+  fork commit, then a `Cargo.lock`-only commit that moves rustls and
+  rustls-webpki past RustSec advisories; `vendor/quinn-proto-fork/VENDORED.md` records them and how to
   regenerate the tree.
 
 ### Standing obligations
@@ -217,7 +218,7 @@ carries the published 0.11.19 crate plus one commit that adds
   and a path package is not one: a RustSec advisory against `quinn-proto`
   will **not** fail it. The same holds for Dependabot. Trivy's filesystem
   scans do read `vendor/quinn-proto-fork/Cargo.lock`, the published crate's
-  own lock (it pins the crate's test and optional dependencies, and is used
+  own lock with advisory-affected entries bumped (it pins the crate's test and optional dependencies, and is used
   only by the vendored suite), so an advisory there can fail them without
   touching what ships. Watch RustSec and GitHub advisories for
   `quinn-proto` along with the wtransport list above; a `cargo audit` pass
@@ -228,8 +229,10 @@ carries the published 0.11.19 crate plus one commit that adds
 - **The suite runs in CI.** `test.yml` runs
   `cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml`
   (Linux) next to the wtransport fork's suite, as does
-  `scripts/test_ci_local.sh`, against the published crate's own `Cargo.lock`.
-- **Do not edit the vendored tree beyond the fork commit.** A further change
+  `scripts/test_ci_local.sh`, against that `Cargo.lock`.
+- **Do not edit the vendored tree beyond the fork commit.** The one exception
+  is `Cargo.lock`, which may be bumped to clear an advisory against a test or
+  optional dependency (record it in `VENDORED.md`). A further source change
   belongs on the fork branch first, so the vendored tree stays "published
   crate + fork commits".
 

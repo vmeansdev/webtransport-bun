@@ -80,7 +80,10 @@ specific setups.
   longer declared.
 - [ ] **Re-test stream teardown paths.** A failed write now destroys the Node
   stream, `reset()` is immediate, unread bytes are discarded when a session
-  ends, and the facade's bidirectional halves fail independently.
+  ends, and the facade's bidirectional halves fail independently. A
+  bidirectional Node stream destroyed before `end()` is reset with code 0
+  (0.3.0 finished it), so the peer may lose bytes it had not read: call
+  `end()` first.
 - [ ] **Create send groups with `createSendGroup()`.** `new
   WebTransportSendGroup()` throws `TypeError`.
 - [ ] **Facade `sendOrder`.** A higher `sendOrder` is now sent first.

@@ -523,7 +523,8 @@ is relative to `v1.0.0-rc.5`, the second to the first release candidate
   writable, `abort()` sends RESET_STREAM alone, and a refused chunk sends
   nothing. The native handle's `reset()` resets the sending half only; a Node
   `Duplex` keeps ending both halves on `WT_RESET`, `destroy()` and a failed
-  read or write. A native bidirectional stream now holds its slot until both
+  read or write; `destroy()` before `end()` resets the sending half with code
+  0 where 0.3.0 finished it, so call `end()` first to complete the stream. A native bidirectional stream now holds its slot until both
   halves are done (it was released when the readable ended, while the writable
   could still be open); a writable that is never ended keeps it, except that
   once a read has seen the peer end the readable, an untouched writable is also
@@ -1333,8 +1334,7 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 - A native client stream from `WebTransport.createUnidirectionalStream()`
   whose writable refused a chunk (anything that is not a `BufferSource`) now
-  stays open while the application holds the writable, as on wasm and as a
-  native bidi stream already did: the peer's read stays pending, nothing goes
+  stays open while the application holds the writable, as on wasm: the peer's read stays pending, nothing goes
   on the wire, and `streamsAbandoned` stays 0. The refused write errors the
   writable, which drops its sink and with it the only reference to the
   underlying Node stream, so the collector released the stream although the

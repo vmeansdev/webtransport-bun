@@ -1331,7 +1331,9 @@ Receive overflow policy (both engines):
    drops is counted in `datagramsDropped` and
    `datagramsDroppedTransportBuffer` as it happens, while the session is
    open (docs/METRICS.md); until 1.0.0 native counted it nowhere. A datagram
-   still in the buffer when the session ends is not counted.
+   still in the buffer when the session ends is delivered nowhere: native
+   does not count it, a WASM server counts it in `datagramsDropped` (not in
+   `datagramsDroppedTransportBuffer`).
 2. A client never stops pulling: a datagram that does not fit the client
    session's budget is dropped, on both engines.
 3. A datagram that has been pulled but cannot be queued for the application
