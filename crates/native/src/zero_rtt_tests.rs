@@ -354,12 +354,7 @@ async fn fresh_config_per_connect_never_resumes() {
     conn2.close(wtransport::VarInt::from_u32(0), b"done");
 }
 
-async fn connect_and_hold(
-    tls: &rustls::ClientConfig,
-    url: &str,
-    store: &ZeroRttTicketStore,
-    server: &ServerName<'static>,
-) -> bool {
+async fn connect_and_hold(tls: &rustls::ClientConfig, url: &str) -> bool {
     let endpoint = wtransport::Endpoint::client(client_config_with_tls(tls.clone())).expect("ep");
     let conn = endpoint.connect_0rtt(url).await.expect("connect");
     let accepted = conn.handshake_confirmed().await;
@@ -381,20 +376,20 @@ async fn a_replaced_server_resumes_on_the_second_connect() {
     let (old_shutdown, old_port) = start_0rtt_server();
     let old_url = format!("https://127.0.0.1:{}/", old_port);
     for _ in 0..3 {
-        connect_and_hold(&tls, &old_url, &store, &server).await;
+        connect_and_hold(&tls, &old_url).await;
     }
     assert!(store.ticket_count(&server) >= 2, "stale tickets to spend");
     drop(old_shutdown);
 
     let (_shutdown, port) = start_0rtt_server();
     let url = format!("https://127.0.0.1:{}/", port);
-    let first = connect_and_hold(&tls, &url, &store, &server).await;
+    let first = connect_and_hold(&tls, &url).await;
     assert!(
         !first,
         "the new server cannot accept an old server's ticket"
     );
     let takes_before = store.early_take_count(&server);
-    let second = connect_and_hold(&tls, &url, &store, &server).await;
+    let second = connect_and_hold(&tls, &url).await;
     assert!(
         store.early_take_count(&server) > takes_before,
         "0-RTT offered"

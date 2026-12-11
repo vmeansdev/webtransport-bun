@@ -1871,7 +1871,7 @@ async fn a_close_ends_a_forwarder_parked_on_a_silent_connection() {
     let forwarder = tokio::spawn(async move {
         let _done = done_guard;
         run_client_datagram_forwarder(
-            || std::future::pending::<Option<bytes::Bytes>>(),
+            std::future::pending::<Option<bytes::Bytes>>,
             tx,
             rx,
             metrics,
