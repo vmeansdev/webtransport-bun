@@ -7,7 +7,7 @@
  * finish() returned at once and the stream left its session before a byte of
  * the FIN was acknowledged.
  * The W3C writers and the other engine are covered by
- * test/cross-engine/close-waits-for-fin-ack.test.ts.
+ * test/cross-engine/close-waits-for-fin-ack-{native,wasm}-server.test.ts.
  */
 import { describe, expect, test } from "bun:test";
 import {

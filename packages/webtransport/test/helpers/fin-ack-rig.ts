@@ -1,5 +1,5 @@
 /**
- * Rig for test/cross-engine/close-waits-for-fin-ack.test.ts: a `/portable`
+ * Rig for test/cross-engine/close-waits-for-fin-ack-*-server.test.ts: a `/portable`
  * server and a W3C client of either engine that talk through a loopback UDP
  * forwarder whose two directions can be cut and restored, and streams of each
  * kind opened by either side with a reader on the other.

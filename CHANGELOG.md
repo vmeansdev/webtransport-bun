@@ -1708,7 +1708,7 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   `E_STOP_SENDING` and the peer's code, where it used to resolve; a local
   reset with `E_STREAM_RESET`; the session ending first with
   `E_SESSION_CLOSED`. Client and server, bidi and uni, against either engine
-  (`test/cross-engine/close-waits-for-fin-ack.test.ts`,
+  (`test/cross-engine/close-waits-for-fin-ack-{native,wasm}-server.test.ts`,
   `test/wasm/endpoint/wasm-stream-finish-ack.test.ts`). The wasm event wire
   version is now 4 (a `StreamFinished` event).
 
