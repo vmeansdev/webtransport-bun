@@ -156,7 +156,12 @@ a container or a single field (`host`, `congestionControl`, `limits`,
 `ticketStore`, a callback, a boolean), is refused with `E_INVALID_ARGUMENT:
 <path> must not be null` before anything is bound or dialed, on every entry
 point listed under "Unknown option keys" on both engines and `/portable`
-(stream-sink options keep their own code, `E_SINK_BAD_OPTIONS`). Until 1.0.0
+(stream-sink options keep their own code, `E_SINK_BAD_OPTIONS`). The same
+message answers a `null` argument or list entry of the server TLS methods
+(`updateTls(null)` is `tls must not be null`, `removeSniCert(null)`
+`serverName must not be null`, `sniRemove: [null]` `sniRemove[0] must not be
+null`) and a `null` `log` or `debug` on `connectWasm` and
+`connectWasmUnified`, where they were reported as a wrong type. Until 1.0.0
 some `null`s read as omitted and others were refused: `createServer({ host:
 null })` bound `0.0.0.0` on native, every wasm `rateLimits` field and a wasm
 server `congestionControl` took their defaults, and `connectWasm`'s

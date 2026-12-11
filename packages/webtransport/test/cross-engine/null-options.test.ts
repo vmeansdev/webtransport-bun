@@ -140,9 +140,9 @@ function register(sweep: Sweep): void {
 					const error = await refusal(() => sweep.call(opts));
 					expect(error).toBeInstanceOf(WebTransportError);
 					const { code, message } = error as WebTransportError;
-					expect({ code, namesKey: message.includes(path) }).toEqual({
+					expect({ code, message }).toEqual({
 						code: E_INVALID_ARGUMENT,
-						namesKey: true,
+						message: expect.stringContaining(`${path} must not be null`),
 					});
 				});
 			}
@@ -264,7 +264,40 @@ function registerTlsUpdates(
 		call: live((s, opts) => s.replaceSniCerts(opts.sni as never)),
 		containers: [["sni[0]", keys.sni, { sni: [sniEntry] }]],
 	});
+	// The methods' own arguments and list entries follow the same rule.
+	describe("null arguments and list entries", () => {
+		const cases: Array<[string, (s: TlsUpdatable) => unknown]> = [
+			["tls", (s) => s.updateTls(null as never)],
+			["tls", (s) => s.updateCert(null as never)],
+			["entry", (s) => s.upsertSniCert(null as never)],
+			["sni", (s) => s.replaceSniCerts(null as never)],
+			["sni[0]", (s) => s.replaceSniCerts([null] as never)],
+			["sni[0]", (s) => s.updateTls({ sni: [null] } as never)],
+			["sniUpsert[0]", (s) => s.updateTls({ sniUpsert: [null] } as never)],
+			["sniRemove[0]", (s) => s.updateTls({ sniRemove: [null] } as never)],
+			["serverName", (s) => (s as Removable).removeSniCert(null as never)],
+			[
+				"unknownSniPolicy",
+				(s) => (s as Removable).setUnknownSniPolicy(null as never),
+			],
+		];
+		for (const [path, call] of cases) {
+			test(`refuses ${call.toString().replace(/\s+/g, " ")}`, async () => {
+				const error = await refusal(() => call(server()));
+				const { code, message } = error as WebTransportError;
+				expect({ code, message }).toEqual({
+					code: E_INVALID_ARGUMENT,
+					message: `E_INVALID_ARGUMENT: ${path} must not be null`,
+				});
+			});
+		}
+	});
 }
+
+type Removable = Pick<
+	WebTransportServer,
+	"removeSniCert" | "setUnknownSniPolicy"
+>;
 
 describe("native server TLS updates", () => {
 	let server: WebTransportServer;

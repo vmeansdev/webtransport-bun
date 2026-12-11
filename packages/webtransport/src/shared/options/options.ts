@@ -116,7 +116,7 @@ export function assertKnownKeys(
 /**
  * Throw `E_INVALID_ARGUMENT: <path> must be a boolean` unless `value` is
  * `undefined` (the default) or a boolean. `1`, `"no"` and `null` are refused,
- * never coerced.
+ * never coerced; `null` as `<path> must not be null`.
  */
 export function assertBooleanOption(
 	value: unknown,
@@ -126,14 +126,15 @@ export function assertBooleanOption(
 	if (value === undefined || typeof value === "boolean") return;
 	throw createW3CMappedError(
 		E_INVALID_ARGUMENT,
-		`E_INVALID_ARGUMENT: ${path} must be a boolean`,
+		`E_INVALID_ARGUMENT: ${path} must ${value === null ? "not be null" : "be a boolean"}`,
 		strictW3CErrors,
 	);
 }
 
 /**
  * Throw `E_INVALID_ARGUMENT: <path> must be a function` unless `value` is a
- * function, or `undefined` when the callback is optional.
+ * function, or `undefined` when the callback is optional; `null` is `<path>
+ * must not be null`.
  */
 export function assertFunctionOption(
 	value: unknown,
@@ -144,7 +145,7 @@ export function assertFunctionOption(
 	if (typeof value === "function" || (value === undefined && !required)) return;
 	throw createW3CMappedError(
 		E_INVALID_ARGUMENT,
-		`E_INVALID_ARGUMENT: ${path} must be a function`,
+		`E_INVALID_ARGUMENT: ${path} must ${value === null ? "not be null" : "be a function"}`,
 		strictW3CErrors,
 	);
 }

@@ -98,7 +98,9 @@ changed, why, and how to migrate.
   names.
 - **`null` is never an omitted option.** Any option key set to `null`, on
   `createServer`, `connect()`, the ticket-vault functions and the TLS update
-  methods, is `E_INVALID_ARGUMENT: <path> must not be null`. 0.3.0 read
+  methods (their own arguments and list entries included, such as
+  `updateTls(null)`, `removeSniCert(null)` or `sniRemove: [null]`), is
+  `E_INVALID_ARGUMENT: <path> must not be null`. 0.3.0 read
   `createServer({ host: null })` as `0.0.0.0` and a `null` `tls.serverName` or
   `tls.caPem` on `connect()` as omitted, and reported other `null`s as a wrong
   type. Leave the key out (or set it to `undefined`) for the default.

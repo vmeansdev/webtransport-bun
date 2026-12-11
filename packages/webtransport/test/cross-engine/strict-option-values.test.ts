@@ -532,7 +532,7 @@ describe("createWasmServer positional arguments", () => {
 				createWasmServer(noWasm, relay.a, loose(onSession)),
 			);
 			expect(error.message).toBe(
-				"E_INVALID_ARGUMENT: onSession must be a function",
+				`E_INVALID_ARGUMENT: onSession must ${onSession === null ? "not be null" : "be a function"}`,
 			);
 		}
 	});
