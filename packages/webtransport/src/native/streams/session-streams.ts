@@ -59,9 +59,10 @@ export class SessionStreams {
 	/**
 	 * End every live stream. Once `released` settles (the session's
 	 * connection has closed, so nothing a disposed handle drops can reach the
-	 * wire) dispose every tracked native handle still alive: each one owns
-	 * the connection, so a stream the application keeps would otherwise keep
-	 * the connection and its UDP socket until garbage collection.
+	 * wire) and every stream that reads on to its end did, dispose every
+	 * tracked native handle still alive: each one owns the connection, so a
+	 * stream the application keeps would otherwise keep the connection and
+	 * its UDP socket until garbage collection.
 	 */
 	end(released?: Promise<unknown>): void {
 		if (this.#ended) return;
@@ -69,10 +70,19 @@ export class SessionStreams {
 		this.#released = released;
 		const live = [...this.#live];
 		this.#live.clear();
-		for (const ref of live) ref.deref()?.[WT_SESSION_END]();
+		const drains: unknown[] = [];
+		for (const ref of live) {
+			const drained = ref.deref()?.[WT_SESSION_END]();
+			if (drained) drains.push(drained);
+		}
 		const handles = [...this.#handles];
 		this.#handles.clear();
-		disposeAfter(released, handles);
+		disposeAfter(
+			released && drains.length > 0
+				? Promise.allSettled([released, ...drains])
+				: released,
+			handles,
+		);
 	}
 }
 

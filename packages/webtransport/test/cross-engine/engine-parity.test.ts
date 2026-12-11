@@ -1594,6 +1594,66 @@ async function finAfterLastReadAtSessionEnd(engine: Engine, sender: Side) {
 	});
 }
 
+const WAITED_BYTES = 256 * 1024;
+
+/**
+ * The peer reads a `kind` stream the `sender` opened, a read always waiting,
+ * while the sender writes 256 KiB, finishes the stream (`fin`, awaiting its
+ * acknowledgement) or not, and closes the session at once. What the reader
+ * got and how its reading ended.
+ */
+async function waitingReaderAtSessionEnd(
+	engine: Engine,
+	sender: Side,
+	kind: "bidi" | "uni",
+	fin: boolean,
+) {
+	return withRig(engine, {}, async (rig) => {
+		const client = await rig.open();
+		const session = await rig.session();
+		const [from, to] =
+			sender === "server" ? [session, client] : [client, session];
+		const writable =
+			kind === "uni"
+				? await from.createUnidirectionalStream()
+				: (await from.createBidirectionalStream()).writable;
+		const writer = writable.getWriter();
+		await writer.write(Uint8Array.of(1));
+		const incoming =
+			kind === "uni"
+				? to.incomingUnidirectionalStreams
+				: to.incomingBidirectionalStreams;
+		const accepted = await readWithTimeout(
+			(incoming as ReadableStream<unknown>).getReader(),
+			WAIT_MS,
+			"accept",
+		);
+		if (accepted.done) throw new Error("no incoming stream");
+		const readable = (
+			kind === "uni"
+				? accepted.value
+				: (accepted.value as { readable: ReadableStream<Uint8Array> }).readable
+		) as ReadableStream<Uint8Array>;
+		const reader = readable.getReader();
+		let bytes = 0;
+		const end = streamOutcome(async () => {
+			for (;;) {
+				const { done, value } = await readWithTimeout(reader, WAIT_MS, "read");
+				if (done) return "FIN";
+				bytes += value.byteLength;
+			}
+		});
+		await writer.write(new Uint8Array(WAITED_BYTES - 1).fill(6));
+		if (fin) await withTimeout(writer.close(), WAIT_MS, "sender close");
+		if (sender === "server") session.close({ code: 3 });
+		else client.close({ closeCode: 3 });
+		const ended = await end;
+		await withTimeout(session.closed, WAIT_MS, "server closed");
+		await withTimeout(client.closed, WAIT_MS, "client closed");
+		return fin ? { bytes, end: ended } : { end: ended };
+	});
+}
+
 /**
  * A server with `maxDatagramSize: 500` and a client that allows 1200: the
  * client sends 500-, 501- and 900-byte datagrams. What the server delivers
@@ -5439,6 +5499,22 @@ const cases: ParityCase[] = [
 			expected: { first: 100, end: { ok: "FIN" } },
 			run: (engine) => finAfterLastReadAtSessionEnd(engine, sender),
 		}),
+	),
+	...(["server", "client"] as const).flatMap((sender) =>
+		(["bidi", "uni"] as const).flatMap((kind) => [
+			{
+				name: `a ${kind} stream the ${sender} finished just before closing the session reaches a waiting reader whole, ending cleanly`,
+				expected: { bytes: WAITED_BYTES, end: { ok: "FIN" } },
+				run: (engine: Engine) =>
+					waitingReaderAtSessionEnd(engine, sender, kind, true),
+			},
+			{
+				name: `a ${kind} stream the ${sender} left unfinished when it closed the session fails a waiting reader with E_SESSION_CLOSED, never a clean end`,
+				expected: { end: SESSION_CLOSED },
+				run: (engine: Engine) =>
+					waitingReaderAtSessionEnd(engine, sender, kind, false),
+			},
+		]),
 	),
 	{
 		name: "a peer stream over the server's stream cap is refused with STOP_SENDING code 0",

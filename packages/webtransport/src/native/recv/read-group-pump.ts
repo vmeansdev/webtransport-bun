@@ -12,6 +12,7 @@ import {
 	pullAnswered,
 	type Sink,
 	settlePull,
+	startDrain,
 } from "./read-group-diag.js";
 import { launchFeeder, runReadGroupPump } from "./read-group-run.js";
 
@@ -134,14 +135,12 @@ export class ReadGroupPump {
 		// Released or cancelled before its first read.
 		let gone = false;
 		owner.released = () => {
-			if (sink.started) {
-				this.#released(sink.key);
-				return;
-			}
-			if (gone) return;
+			if (sink.started) return this.#released(sink.key);
+			if (gone) return false;
 			gone = true;
 			this.#unstarted.delete(unstarted);
 			if (sink.controller) settleReleased(owner, sink.controller);
+			return false;
 		};
 		const startFeeder = () => {
 			this.#unstarted.delete(unstarted);
@@ -224,14 +223,21 @@ export class ReadGroupPump {
 		if (this.#feeding.has(key)) this.#group.cancel(key);
 	}
 
-	/** The owner released the handle: detach, stop the feeder, settle. */
-	#released(key: number): void {
+	/**
+	 * The owner released the handle: detach, stop the feeder, settle. When
+	 * the session ended while the feeder's read was outstanding, the feeder
+	 * instead reads on to the stream's end (see `released` in
+	 * native-readable.ts) and true is returned.
+	 */
+	#released(key: number): boolean {
 		const sink = this.#sinks.get(key);
-		if (!sink) return;
+		if (!sink) return false;
+		if (startDrain(sink)) return true;
 		// Cancel first: see the readable's cancel.
 		if (sink.started) this.#cancelFeeder(key);
 		this.#detach(key);
 		if (sink.controller) settleReleased(sink.owner, sink.controller);
+		return false;
 	}
 
 	#detach(key: number): Sink | undefined {
@@ -272,7 +278,7 @@ export class ReadGroupPump {
 			group: this.#group,
 			isActive: () => this.#active > 0 || this.#queued() > 0,
 			getSink: (key) => this.#sinks.get(key),
-			onReleased: (key) => this.#released(key),
+			onReleased: (key) => void this.#released(key),
 			onDetach: (key) => this.#detach(key),
 			onFail: (key, err, stopFeeder) => this.#fail(key, err, stopFeeder),
 			onDemand: (key, sink) => this.#demand(key, sink),

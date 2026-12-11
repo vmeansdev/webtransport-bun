@@ -19,6 +19,7 @@ import {
 	WT_SESSION_END,
 	WT_STOP_SENDING,
 } from "./stream-common.js";
+import { SessionEndDrain } from "./session-end-drain.js";
 import {
 	openNodeReadSink,
 	readNativeIntoNode,
@@ -45,6 +46,7 @@ export class RecvStream
 	#directReadStarted = false;
 	#strictStreamErrors = DEFAULT_STRICT_STREAM_ERRORS;
 	readonly #activity = new StreamActivity(this);
+	readonly #drain = new SessionEndDrain();
 
 	constructor(opts: RecvStreamOptions) {
 		super({
@@ -76,7 +78,9 @@ export class RecvStream
 		if (this.#direct || !this.#nativeHandle || this.#destroyed) return null;
 		this.#direct = {
 			current: () =>
-				this.#destroyed || this.#sessionEnded ? null : this.#nativeHandle,
+				this.#destroyed || (this.#sessionEnded && !this.#drain.active)
+					? null
+					: this.#nativeHandle,
 			releasedError: () =>
 				this.#sessionEnded ? mapping.toError(sessionClosedError()) : undefined,
 			onRead: () => {
@@ -111,29 +115,36 @@ export class RecvStream
 
 	override _read(_size: number): void {
 		this.#activity.touch();
-		// The web readable owns the stream; see BidiStream._read.
-		if (this.#direct) return;
-		readNativeIntoNode(this, this.#nativeHandle, {
-			sessionEnded: () => this.#sessionEnded,
+		// The web readable or the drain owns the stream; see BidiStream._read.
+		if (this.#direct || this.#drain.active) return;
+		this.#drain.trackNodeRead(this.#readNode());
+	}
+
+	#readNode() {
+		return readNativeIntoNode(this, this.#nativeHandle, {
+			sessionEnded: () => this.#sessionEnded && !this.#drain.active,
 			destroyed: () => this.#destroyed,
 			endWithSession: () => this[WT_SESSION_END](),
 		});
 	}
 
 	/** See BidiStream's WT_SESSION_END: same rule for the receive half alone. */
-	[WT_SESSION_END](): void {
-		if (this.#sessionEnded || this.#destroyed || this.readableEnded) return;
+	[WT_SESSION_END](): Promise<void> | undefined {
+		if (this.#sessionEnded || this.#destroyed || this.readableEnded)
+			return undefined;
 		this.#sessionEnded = true;
-		this.#direct?.released?.();
-		if (!this.#direct && this.readableLength > 0) {
-			this.destroy(sessionClosedError());
-		}
+		if (this.#direct)
+			return this.#direct.released?.() ? this.#drain.start() : undefined;
+		const drained = this.#drain.drainNode(() => this.#readNode());
+		if (!drained && this.readableLength > 0) this.destroy(sessionClosedError());
+		return drained;
 	}
 
 	override _destroy(
 		error: Error | null,
 		callback: (error?: Error | null) => void,
 	): void {
+		this.#drain.finish();
 		if (!this.#destroyed) {
 			this.#destroyed = true;
 			const nativeHandle = this.#nativeHandle;
@@ -171,7 +182,7 @@ export class RecvStream
 	[WT_STOP_SENDING](code?: number): void {
 		const stopCode = checkStreamErrorCode(code);
 		this.#activity.touch();
-		this.#nativeHandle?.stopSending(stopCode);
+		if (!this.#sessionEnded) this.#nativeHandle?.stopSending(stopCode);
 	}
 
 	/**

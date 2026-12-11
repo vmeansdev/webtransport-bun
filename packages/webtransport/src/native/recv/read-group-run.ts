@@ -90,7 +90,8 @@ function dispatchEntry(
 	settlePull(sink);
 	// Bun pulls a byte stream once for several waiting reads and not again
 	// after serving one, so a read may wait without a pull to ask for it.
-	if (readMayBeWaiting(sink.controller)) hooks.onDemand(key, sink);
+	if (sink.draining || readMayBeWaiting(sink.controller))
+		hooks.onDemand(key, sink);
 }
 
 /**

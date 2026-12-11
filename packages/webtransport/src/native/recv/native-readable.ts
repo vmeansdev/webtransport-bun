@@ -55,8 +55,14 @@ export type NativeReadableOwner = {
 	 * the stream, or the direct pull); the owner calls it whenever it
 	 * releases the handle (dispose, reset, session close), so the readable
 	 * settles at once — dropping a chunk read ahead into its queue — and a
-	 * stream attached but never read does not stay in the group's pump. */
-	released?: () => void;
+	 * stream attached but never read does not stay in the group's pump.
+	 * Returns true instead when the release is the session's end
+	 * (`releasedError` is set) and a read was waiting: the readable then
+	 * keeps reading the handle, without waiting for demand, until the read
+	 * that ends the stream (`onEnd` or `onError`), so a stream the peer
+	 * finished reaches its reader whole. The owner keeps `current()` live
+	 * and the handle undisposed until then. */
+	released?: () => boolean | void;
 	/** Bytes about to be delivered (connection statistics). */
 	onBytes?: (bytes: number) => void;
 	/** A read is outstanding (a pull) until `onPullEnd`, when it is answered:
@@ -109,6 +115,8 @@ type PullState = {
 	ended: boolean;
 	/** The read in flight, if any: the pull's own, or the one read ahead. */
 	reading: Promise<void> | undefined;
+	/** The session ended while a read waited: read on to the stream's end. */
+	draining: boolean;
 };
 
 /**
@@ -161,7 +169,8 @@ function readOnce(
 			if (value.byteLength === 0) return readOnce(owner, controller, state);
 			owner.onBytes?.(value.byteLength);
 			controller.enqueue(value);
-			if (readMayBeWaiting(controller)) readAhead(owner, controller, state);
+			if (state.draining || readMayBeWaiting(controller))
+				readAhead(owner, controller, state);
 			return undefined;
 		},
 		(err: unknown) => {
@@ -237,17 +246,28 @@ export function createNativeByteReadable(
 		cancelled: false,
 		ended: false,
 		reading: undefined,
+		draining: false,
 	};
 	return new ReadableStream<Uint8Array>(
 		{
 			type: "bytes",
 			// Settle when the owner releases the handle, so a chunk read ahead
-			// into the queue is not served after the session ended.
+			// into the queue is not served after the session ended, unless a
+			// read was waiting as the session ended (see `released`).
 			start: (controller: ByteController) => {
 				owner.released = () => {
-					if (!state.cancelled && !state.ended) {
-						settleReleased(owner, controller);
+					if (state.cancelled || state.ended) return false;
+					if (
+						!state.draining &&
+						state.reading &&
+						owner.releasedError?.() !== undefined
+					) {
+						state.draining = true;
+						return true;
 					}
+					state.ended = true;
+					settleReleased(owner, controller);
+					return false;
 				};
 			},
 			pull: (controller: ByteController) => pull(owner, controller, state),

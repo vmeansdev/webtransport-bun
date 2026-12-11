@@ -1197,6 +1197,17 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native stream being read as its session ends now reaches its reader
+  whole when the peer finished it: a server that writes a reply, awaits
+  `close()` and closes the session at once no longer loses the reply to a
+  native client (more than half the runs at 100 KB, now and then for a small
+  reply, as in the rooms example's "refuses a session that never joins"). The
+  bytes still in the transport were discarded the moment the session ended;
+  a stream with a read waiting now reads on to the peer's FIN, or to
+  `E_SESSION_CLOSED` when the peer had not finished it, before its handle is
+  let go, as wasm already delivered them. A stream nobody was reading still
+  fails with `E_SESSION_CLOSED` (docs/SPEC.md, "Streams at session end").
+
 - A native connect whose JavaScript environment (a worker, say) is torn down
   between the established connect and its callback no longer leaves its
   session open in the addon. Nothing would ever take the handle, so the

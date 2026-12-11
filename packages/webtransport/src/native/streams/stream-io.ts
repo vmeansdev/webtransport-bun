@@ -41,12 +41,17 @@ export function reportUnhandledStreamErrors(
 	});
 }
 
+/** How one Node read from a native handle ended: "data" when more may follow. */
+export type NodeReadStatus = "data" | "done";
+
 /**
  * One Node `_read` from a native handle: E_SESSION_CLOSED once the session
  * ended, EOF once the handle is gone, else one native crossing and one push.
  * The stream counts as waited on (not idle) until the crossing is answered.
  * A read that fails with E_SESSION_CLOSED calls `endWithSession` before the
- * stream is destroyed, so the stream ends with its session.
+ * stream is destroyed, so the stream ends with its session. While the stream
+ * drains after its session ended (`sessionEnded()` false), a read pushes
+ * what it got as on a live session.
  */
 export function readNativeIntoNode(
 	stream: Readable,
@@ -56,19 +61,20 @@ export function readNativeIntoNode(
 		destroyed(): boolean;
 		endWithSession(): void;
 	},
-): void {
+): Promise<NodeReadStatus> {
 	if (state.sessionEnded()) {
 		stream.destroy(sessionClosedError());
-		return;
+		return Promise.resolve("done");
 	}
 	if (!h || state.destroyed()) {
 		stream.push(null);
-		return;
+		return Promise.resolve("done");
 	}
-	const fail = (reason: unknown) => {
+	const fail = (reason: unknown): NodeReadStatus => {
 		const err = streamError(reason);
 		if (endsWithSession(err)) state.endWithSession();
 		stream.destroy(err);
+		return "done";
 	};
 	let activity = activityOf(stream);
 	activity?.engage();
@@ -79,27 +85,44 @@ export function readNativeIntoNode(
 	// One crossing, one push: batching enlarges the chunk and never turns a
 	// single push into a loop, so `push() === false` still stops the reader
 	// exactly where it did before.
-	readStreamChunk(h as Parameters<typeof readStreamChunk>[0])
-		.then((buf: Uint8Array | string | null) => {
+	return readStreamChunk(h as Parameters<typeof readStreamChunk>[0])
+		.then((buf: Uint8Array | string | null): NodeReadStatus => {
 			answered();
 			if (state.sessionEnded()) {
 				stream.destroy(sessionClosedError());
-				return;
+				return "done";
 			}
 			// Never-reject sentinel: a string result IS an error code
 			// (see unwrapNativeValue) — never deliverable as payload.
-			if (typeof buf === "string") {
-				fail(buf);
-				return;
+			if (typeof buf === "string") return fail(buf);
+			if (buf && !state.destroyed()) {
+				stream.push(buf);
+				return "data";
 			}
-			if (buf && !state.destroyed()) stream.push(buf);
-			else stream.push(null);
+			stream.push(null);
+			return "done";
 		})
-		.catch((err: unknown) => {
+		.catch((err: unknown): NodeReadStatus => {
 			answered();
-			if (state.sessionEnded()) stream.destroy(sessionClosedError());
-			else fail(err);
+			if (!state.sessionEnded()) return fail(err);
+			stream.destroy(sessionClosedError());
+			return "done";
 		});
+}
+
+/**
+ * Read a Node stream's native handle on to its end after the session ended
+ * while a read was waiting (`inFlight`): every chunk is pushed whatever the
+ * buffer holds, then the end, or the stream fails with the read's error
+ * (E_SESSION_CLOSED when the peer had not finished it). `read` is
+ * {@link readNativeIntoNode} with the stream's state.
+ */
+export async function drainNativeIntoNode(
+	inFlight: Promise<NodeReadStatus>,
+	read: () => Promise<NodeReadStatus>,
+): Promise<void> {
+	let status = await inFlight;
+	while (status === "data") status = await read();
 }
 
 /** @internal What a native Node stream's `_write` and `_final` check first. */
