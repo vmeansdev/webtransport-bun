@@ -20,7 +20,9 @@ specific setups.
   its ceiling (`docs/SPEC.md`, "Accepted limit ranges"), and any option set
   to `null` (`<path> must not be null`): leave the key out instead, as 0.3.0
   read `host: null` as `0.0.0.0` and a `null` `tls.serverName` or `tls.caPem`
-  as omitted. A client `tls.serverName` must be a host name or IP, a
+  as omitted. A client `tls.serverName` must be a DNS host name (not an IP
+  literal and without a port: it is the SNI only, and the client dials the
+  URL host), a
   `tls.caPem` a non-empty string or `Uint8Array`, and `tls.caPem` cannot be
   combined with `insecureSkipVerify: true`. `new WebTransport()` takes only a boolean
   `strictW3CErrors`, an options argument that is a plain object (or

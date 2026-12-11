@@ -4,7 +4,8 @@
  * `connect()` and `new WebTransport(url)` alike. Until 1.0.0 a non-string
  * `serverName` was dropped (the connect used the URL host), a non-string
  * `caPem` threw a raw `TypeError` from `TextDecoder`, and a `serverName` no
- * TLS stack accepts as a name was `E_INTERNAL`.
+ * TLS stack accepts as a name was `E_INTERNAL`, and one holding an IP literal
+ * or a port changed where the client dialed.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -69,6 +70,26 @@ for (const [name, open] of openers) {
 				expect(result).toMatchObject({ code: E_INVALID_ARGUMENT });
 				expect((result as { message: string }).message).toStartWith(
 					"E_INVALID_ARGUMENT: invalid serverName",
+				);
+			}
+		});
+
+		test("refuses a tls.serverName that is not a DNS name, which would move the dial", async () => {
+			// An IP literal (in any spelling the URL parser reads as one) or a
+			// port became the dial target instead of the URL host, or was
+			// E_INTERNAL; serverName is the SNI only.
+			for (const serverName of [
+				"127.0.0.1",
+				"0x7f.1",
+				"2130706433",
+				"[::1]",
+				"::1",
+				"alt.test:1",
+				"localhost:443",
+			]) {
+				const result = await refusal(() => open({ serverName }));
+				expect(result).toEqual(
+					invalid(`invalid serverName for SNI: ${serverName}`),
 				);
 			}
 		});

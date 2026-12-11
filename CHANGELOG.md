@@ -104,14 +104,19 @@ changed, why, and how to migrate.
   type. Leave the key out (or set it to `undefined`) for the default.
 - **`connect()` checks `tls.serverName` and `tls.caPem`.** A `serverName`
   that is not a non-empty string, or that the TLS stack does not take as a
-  name (a label over 63 octets, a name over 253), and a `caPem` that is not a
+  DNS name (a label over 63 octets, a name over 253, an IP literal such as
+  `127.0.0.1`, `[::1]` or `0x7f.1`, a name with a port such as
+  `localhost:443`), and a `caPem` that is not a
   non-empty string or `Uint8Array`, or that is passed with
   `insecureSkipVerify: true`, are `E_INVALID_ARGUMENT` before dialing, on
   `connect()` and `new WebTransport(url)`. 0.3.0 dropped a non-string
   `serverName` and connected to the URL host, read `caPem: ""` as no CA,
   ignored a `caPem` beside `insecureSkipVerify`, threw a raw `TypeError` for a
-  non-string `caPem`, and reported an over-long name as `E_INTERNAL`. Pass a
-  host name or IP, and drop `caPem` where verification is skipped.
+  non-string `caPem`, reported an over-long name as `E_INTERNAL`, dialed an
+  IP-literal `serverName` instead of the URL host (`[::1]` was `E_INTERNAL`),
+  and dropped a port from it. `serverName` is the SNI only; the client always
+  dials the URL host. Pass a DNS host name, and drop `caPem` where
+  verification is skipped.
 - **`new WebTransport()` checks `strictW3CErrors`.** A value that is not a
   boolean is `E_INVALID_ARGUMENT`; 0.3.0 read `1` or `"yes"` as `false`. Pass
   `true` or `false`.

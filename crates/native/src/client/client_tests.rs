@@ -501,8 +501,50 @@ fn a_server_name_rustls_refuses_is_an_invalid_argument() {
             "{err}"
         );
     }
-    super::connect_url_and_resolver("https://localhost:4433/", Some("127.0.0.1"))
-        .expect("an IP literal is a server name");
+}
+
+#[test]
+fn a_server_name_that_would_change_the_dial_target_is_an_invalid_argument() {
+    // An IP literal (in any spelling the URL parser normalises to one) would
+    // become the URL host, which wtransport dials without the resolver; a port
+    // would be dropped or dialed. serverName is the SNI only.
+    for name in [
+        "127.0.0.1",
+        "127.0.0.1:1",
+        "0x7f.1",
+        "2130706433",
+        "[::1]",
+        "::1",
+        "alt.test:1",
+        "localhost:443",
+        "a.test/x",
+    ] {
+        let err =
+            super::connect_url_and_resolver("https://[::1]:4433/", Some(name)).expect_err(name);
+        assert!(
+            err.starts_with("E_INVALID_ARGUMENT: invalid serverName"),
+            "{name:?} gave {err}"
+        );
+    }
+    for name in [
+        "alt.test",
+        "localhost",
+        "WT.Example",
+        "a-b.c",
+        "xn--bcher-kva.example",
+    ] {
+        let (url, resolver) =
+            super::connect_url_and_resolver("https://[::1]:4433/", Some(name)).expect(name);
+        assert_eq!(url, format!("https://{}:4433/", name.to_ascii_lowercase()));
+        assert_eq!(
+            connect_destination_ip(&url, resolver.as_ref()),
+            Some("::1".parse::<std::net::IpAddr>().expect("v6"))
+        );
+    }
+    // A Unicode name is sent as its A-label, as before.
+    let (url, _) = super::connect_url_and_resolver("https://[::1]:4433/", Some("bücher.example"))
+        .expect("an IDN name");
+    assert_eq!(url, "https://xn--bcher-kva.example:4433/");
 }
 
 #[test]
