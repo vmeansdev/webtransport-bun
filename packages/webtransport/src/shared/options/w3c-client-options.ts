@@ -269,6 +269,9 @@ const CONNECT_TIME_OPTION_KEYS = [
 	"congestionControl",
 	"tls",
 	"limits",
+	// The wasm client's trust options: a facade cannot re-pin a connection.
+	"certHashBase64",
+	"caPem",
 ] as const;
 
 /**

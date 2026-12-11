@@ -1197,6 +1197,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- `new WasmWebTransport(session, options)` and `new WebTransport(session,
+  options)` refuse `certHashBase64` and `caPem` as connect-time options, as
+  they refuse `serverCertificateHashes`; they were ignored as unknown keys, so
+  a caller could believe a wrapped session was pinned.
+
 - `connectWasm` with `allowPooling` and a `certHashBase64` pin names
   `certHashBase64` in its `E_UNSUPPORTED_ARGUMENT` (it named
   `serverCertificateHashes`, which the caller had not passed) and is named

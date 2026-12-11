@@ -2431,6 +2431,8 @@ const CONNECT_TIME_OPTIONS: [string, unknown][] = [
 	],
 	["tls", { insecureSkipVerify: true }],
 	["limits", { maxDatagramSize: 1000 }],
+	["certHashBase64", "AAAA"],
+	["caPem", "-----BEGIN CERTIFICATE-----"],
 ];
 
 type BudgetSession = {

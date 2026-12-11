@@ -160,7 +160,9 @@ as a W3C dictionary does (`docs/PARITY_MATRIX.md`). Pass the same options to
 The two that wrap a session that is already connected take only the options
 that apply to the facade, `strictW3CErrors` and `datagramsReadableType`. A
 connect-time option (`congestionControl`, `allowPooling`, `requireUnreliable`,
-`serverCertificateHashes`, `tls`, `limits`) is refused with
+`serverCertificateHashes`, `tls`, `limits`, and the wasm client's trust
+options `certHashBase64` and `caPem`, which until 1.0.0 were ignored there as
+unknown keys) is refused with
 `E_INVALID_ARGUMENT: <option> cannot apply to an existing session; pass it when
 connecting`, on both engines; pass it to `connect()` / `connectWasm`. The
 wrapper's `congestionControl` reports what the session was connected with.
