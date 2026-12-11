@@ -15,8 +15,9 @@ import {
 } from "../../helpers/wasm-availability.js";
 
 // The cross-engine parity of these events (same scenario table, same
-// `{ level, msg }` sequence) is pinned in engine-parity.test.ts; this file
-// covers what that table cannot: debug fields, pooled routing, a throwing
+// `{ level, msg }` sequence) is pinned in
+// cross-engine/engine-parity-session.test.ts; this file covers what that
+// table cannot: debug fields, pooled routing, a throwing
 // callback, a native server's shutdown, option validation and process exit.
 
 const WAIT_MS = 5000;

@@ -2,7 +2,8 @@
  * `streamsIdle` on the native Node streams `connect()` hands out: a stream
  * whose `_read` is waiting on the transport (flowing, or a `read()` asked for)
  * is not idle, however long the peer stays quiet; one nobody reads is. The
- * W3C readables of both engines are pinned by test/engine-parity.test.ts.
+ * W3C readables of both engines are pinned by
+ * test/cross-engine/engine-parity-stream-idle.test.ts.
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";

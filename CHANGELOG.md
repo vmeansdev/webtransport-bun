@@ -1566,7 +1566,7 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   `E_UNSUPPORTED_ARGUMENT`, while the same `null` in `limits` or a boolean was
   refused as a wrong type. Pinned key by key for every entry point in
   `test/cross-engine/null-options.test.ts` and across engines in
-  `engine-parity.test.ts`.
+  `engine-parity-options.test.ts`.
 
 - A native server session the application closed right before
   `server.close()` keeps its own close code and reason on the wire. The
