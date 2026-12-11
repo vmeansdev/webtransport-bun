@@ -226,7 +226,12 @@ register({
 
 type TlsUpdatable = Pick<
 	WebTransportServer,
-	"updateTls" | "updateCert" | "upsertSniCert" | "replaceSniCerts"
+	| "updateTls"
+	| "updateCert"
+	| "upsertSniCert"
+	| "replaceSniCerts"
+	| "removeSniCert"
+	| "setUnknownSniPolicy"
 >;
 
 function registerTlsUpdates(
@@ -275,11 +280,8 @@ function registerTlsUpdates(
 			["sni[0]", (s) => s.updateTls({ sni: [null] } as never)],
 			["sniUpsert[0]", (s) => s.updateTls({ sniUpsert: [null] } as never)],
 			["sniRemove[0]", (s) => s.updateTls({ sniRemove: [null] } as never)],
-			["serverName", (s) => (s as Removable).removeSniCert(null as never)],
-			[
-				"unknownSniPolicy",
-				(s) => (s as Removable).setUnknownSniPolicy(null as never),
-			],
+			["serverName", (s) => s.removeSniCert(null as never)],
+			["unknownSniPolicy", (s) => s.setUnknownSniPolicy(null as never)],
 		];
 		for (const [path, call] of cases) {
 			test(`refuses ${call.toString().replace(/\s+/g, " ")}`, async () => {
@@ -293,11 +295,6 @@ function registerTlsUpdates(
 		}
 	});
 }
-
-type Removable = Pick<
-	WebTransportServer,
-	"removeSniCert" | "setUnknownSniPolicy"
->;
 
 describe("native server TLS updates", () => {
 	let server: WebTransportServer;

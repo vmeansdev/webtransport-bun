@@ -45,9 +45,10 @@ function udp(): UdpTransport & { closed: number } {
 
 type Target = { authority: unknown; addr?: unknown; peerAddr?: unknown };
 
+type Call = (target: Target, u: UdpTransport) => unknown;
 const ENTRY_POINTS: Record<
-	string,
-	(target: Target, u: UdpTransport) => unknown
+	"connectWasm" | "connectWasmUnified" | "createUnifiedClient",
+	Call
 > = {
 	connectWasm: (t, u) =>
 		connectWasm(
