@@ -20,8 +20,10 @@ specific setups.
   its ceiling (`docs/SPEC.md`, "Accepted limit ranges"), and any option set
   to `null` (`<path> must not be null`): leave the key out instead, as 0.3.0
   read `host: null` as `0.0.0.0` and a `null` `tls.serverName` or `tls.caPem`
-  as omitted. In 0.3.0 these were ignored or silently defaulted, so the fix
-  may change effective settings.
+  as omitted. A client `tls.serverName` must be a host name or IP, a
+  `tls.caPem` a non-empty string or `Uint8Array`, and `tls.caPem` cannot be
+  combined with `insecureSkipVerify: true`. In 0.3.0 these were ignored or
+  silently defaulted, so the fix may change effective settings.
   The session stream opens (`ClientSession` and `ServerSession`
   `createBidirectionalStream`/`createUnidirectionalStream`) take only
   `waitUntilAvailable`: drop a `sendOrder` or `sendGroup` passed there, which

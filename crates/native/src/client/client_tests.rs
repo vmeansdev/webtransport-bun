@@ -483,6 +483,22 @@ fn an_unusable_server_name_override_is_an_invalid_argument() {
 }
 
 #[test]
+fn a_server_name_rustls_refuses_is_an_invalid_argument() {
+    let label = "a".repeat(60);
+    let long = [label.as_str(); 5].join(".");
+    for name in ["a".repeat(300), "a".repeat(64), long] {
+        let err = super::connect_url_and_resolver("https://localhost:4433/", Some(&name))
+            .expect_err("not a DNS name rustls takes");
+        assert!(
+            err.starts_with("E_INVALID_ARGUMENT: invalid serverName"),
+            "{err}"
+        );
+    }
+    super::connect_url_and_resolver("https://localhost:4433/", Some("127.0.0.1"))
+        .expect("an IP literal is a server name");
+}
+
+#[test]
 fn a_bracketed_ipv6_url_host_is_nameable_without_an_override() {
     let (url, resolver) =
         super::connect_url_and_resolver("https://[::1]:4433/", None).expect("v6 form");

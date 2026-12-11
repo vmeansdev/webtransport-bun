@@ -847,6 +847,16 @@ branch, relative to `v1.0.0-rc.5`.
   `createServer({ host: null })` as `0.0.0.0` and a `null` `tls.serverName` or
   `tls.caPem` on `connect()` as omitted, and reported other `null`s as a wrong
   type. Leave the key out (or set it to `undefined`) for the default.
+- **`connect()` checks `tls.serverName` and `tls.caPem`.** A `serverName`
+  that is not a non-empty string, or that the TLS stack does not take as a
+  name (a label over 63 octets, a name over 253), and a `caPem` that is not a
+  non-empty string or `Uint8Array`, or that is passed with
+  `insecureSkipVerify: true`, are `E_INVALID_ARGUMENT` before dialing, on
+  `connect()` and `new WebTransport(url)`. 0.3.0 dropped a non-string
+  `serverName` and connected to the URL host, read `caPem: ""` as no CA,
+  ignored a `caPem` beside `insecureSkipVerify`, threw a raw `TypeError` for a
+  non-string `caPem`, and reported an over-long name as `E_INTERNAL`. Pass a
+  host name or IP, and drop `caPem` where verification is skipped.
 - **Not breaking, listed for completeness.** The surfaces under "Removed and
   internalized" below were never in rc.1, so no rc.1 caller can depend on
   them: the reflector, the campaign getters, `__sendPathDiagnostics`, the

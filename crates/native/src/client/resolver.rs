@@ -92,8 +92,13 @@ pub(super) fn connect_url_and_resolver(
                 None => StaticSocketResolver::Host(format!("{host}:{port}")),
             };
             let mut p = parsed.clone();
-            p.set_host(Some(sni))
-                .map_err(|_| format!("E_INVALID_ARGUMENT: invalid serverName for SNI: {}", sni))?;
+            let invalid = || format!("E_INVALID_ARGUMENT: invalid serverName for SNI: {}", sni);
+            p.set_host(Some(sni)).map_err(|_| invalid())?;
+            // The URL parser takes names rustls refuses (a label over 63 octets,
+            // a name over 253), which would otherwise fail later as E_INTERNAL.
+            if let Some(url::Host::Domain(name)) = p.host() {
+                rustls::pki_types::ServerName::try_from(name).map_err(|_| invalid())?;
+            }
             (p.to_string(), Some(resolver))
         }
         _ => (url.to_string(), None),
