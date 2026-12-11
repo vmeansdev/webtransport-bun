@@ -6,6 +6,8 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
 	connectWasm,
 	createUnifiedClient,
@@ -175,6 +177,26 @@ describe("native connect", () => {
 			await expectUnknownKey(() => connect(url, loose(opts)), path);
 		});
 	}
+
+	test("the 0.3.0 pin shape gets the refusal CHANGELOG quotes", async () => {
+		const error = await expectUnknownKey(
+			() =>
+				connect(
+					url,
+					loose({
+						serverCertificateHashes: [
+							{ algorithm: "sha-256", valueBase64: "AAAA" },
+						],
+					}),
+				),
+			"serverCertificateHashes[0].valueBase64",
+		);
+		const changelog = readFileSync(
+			join(import.meta.dir, "..", "..", "..", "..", "CHANGELOG.md"),
+			"utf8",
+		).replace(/\s+/g, " ");
+		expect(changelog).toContain(`The old shape throws \`${error.message}\``);
+	});
 
 	test("strictW3CErrors gives the refusal its browser name", async () => {
 		const error = await expectUnknownKey(

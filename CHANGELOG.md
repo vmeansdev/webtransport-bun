@@ -34,8 +34,10 @@ changed, why, and how to migrate.
   `{ algorithm: "sha-256", valueBase64: string }`; they are now
   `{ algorithm: "sha-256", value: BufferSource }`, the shape
   `new WebTransport()` and the W3C spec already used, so one pin list works for
-  both. The old shape throws `E_INVALID_ARGUMENT: serverCertificateHashes entry
-  value must be BufferSource`. Migrate with
+  both. The old shape throws `E_INVALID_ARGUMENT: unknown option
+  "serverCertificateHashes[0].valueBase64"` (`new WebTransport()`, which
+  ignores unknown keys, throws `E_INVALID_ARGUMENT: serverCertificateHashes
+  entry value must be BufferSource` for it). Migrate with
   `value: Buffer.from(valueBase64, "base64")`.
 - **`ErrorCode` has more members.** `E_INVALID_ARGUMENT`,
   `E_UNSUPPORTED_ARGUMENT` and `E_SERVER_CLOSING` were added, and the union
