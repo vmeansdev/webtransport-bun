@@ -8,8 +8,12 @@ Use `metricsToPrometheus(snapshot, labels?)` to produce Prometheus exposition fo
 
 It emits exactly these series (prefix `webtransport_`, overridable with
 `WEBTRANSPORT_METRICS_PREFIX`; `labels` such as `{ server_id: "main" }` are added to
-every series). Label names are emitted exactly as given (no camelCase
-conversion), and the shipped alert rules in `ops/prometheus-alerts.yml`
+every series). A valid label name is emitted as given (no camelCase
+conversion); in any other name every character outside `[A-Za-z0-9_]` becomes
+`_`, and a name that then starts with a digit gets a leading `_` (`server-id`
+becomes `server_id`, `9x` becomes `_9x`). Two names that end up equal (say
+`server-id` and `server_id`) give a series with a duplicate label, which
+Prometheus rejects, so pass valid names. The shipped alert rules in `ops/prometheus-alerts.yml`
 aggregate `by (server_id)`: use `server_id`, or those aggregations collapse
 every server into one group. Snapshot fields not listed here are available from
 `metricsSnapshot()` only.
