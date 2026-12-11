@@ -16,7 +16,9 @@ import {
 import { nextWithTimeout } from "../helpers/harness.js";
 import { connectWithRetry, nextPort } from "../helpers/network.js";
 
-const addon = __TESTING__.nativeAddonForTests as { sinkBufferRefsLiveForTests?: () => number } | undefined;
+const addon = __TESTING__.nativeAddonForTests as
+	| { sinkBufferRefsLiveForTests?: () => number }
+	| undefined;
 
 function liveRefs(): number {
 	const read = addon?.sinkBufferRefsLiveForTests;
