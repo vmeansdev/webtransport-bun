@@ -98,7 +98,10 @@ export class SendStream
 			// E_SESSION_CLOSED passed in from elsewhere (pipeline() relaying
 			// another session's end) must not leave the peer a clean FIN.
 			const withSession = this.#sessionEnded;
-			if (error && !withSession) {
+			// Bytes still buffered or in flight are discarded by the destroy:
+			// finishing would hand the peer a clean end of truncated data.
+			const discardsWrites = this.writableLength > 0;
+			if ((error || discardsWrites) && !withSession) {
 				try {
 					nativeHandle?.reset?.(sendResetCode(this.#sendError));
 				} catch (err) {

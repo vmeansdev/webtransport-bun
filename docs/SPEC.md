@@ -815,7 +815,12 @@ sending half of such a stream, unless it was finished or reset already, as
 0.3.0 did: the bytes of every write that resolved are sent, and the peer
 reads all of them, then a clean end of stream; a bidirectional stream never
 written ends with no bytes. The same holds for an outgoing unidirectional Node
-stream destroyed without an error before `end()`. A bidirectional Node
+stream destroyed without an error before `end()`, once every write it took
+has gone out; one destroyed with writes still buffered or in flight (for
+example `end(data)` then `destroy()` at once) resets its sending half with
+code 0 instead, so the peer never reads a clean end of truncated data (until
+1.0.0 it was finished, and its peer usually read no bytes and a clean end).
+A bidirectional Node
 `Duplex` differs: `destroy()` without an error before `end()` resets its
 sending half with code 0, so the peer reads `E_STREAM_RESET` and may lose
 bytes it had not read yet; 0.3.0 finished that half. Call `end()` first to

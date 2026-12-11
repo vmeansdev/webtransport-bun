@@ -1197,6 +1197,13 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A native outgoing unidirectional Node stream destroyed without an error
+  while writes are still buffered or in flight (`end(data)` then `destroy()`
+  at once) resets its sending half with code 0. It was finished, and the
+  peer usually read none of the data and a clean end of stream (16 of 20
+  runs), indistinguishable from a complete empty stream. A stream destroyed
+  after its writes went out is still finished, as the collector does.
+
 - A native send half that the peer stopped with `WT_SESSION_GONE` answers
   with RESET_STREAM carrying that bare QUIC code. It mapped the code into the
   WebTransport application range first, so the reset read as an application
