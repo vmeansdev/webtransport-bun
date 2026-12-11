@@ -197,6 +197,24 @@ describe.skipIf(!wasmAvailable)(
 					});
 				});
 
+				// The session holds about four of the 30 and the transport the rest
+				// when the client ends the session. Native drops the transport's
+				// with the connection and counts nothing; wasm does the same.
+				test(`${client} client → ${server} server: datagrams still in the transport when the session ends are counted nowhere`, async () => {
+					await withPair(server, client, 4096, async (srv, session, wt) => {
+						await send(wt, 30, 1000, 5);
+						await sleep(300);
+						wt.close();
+						await withTimeout(session.closed, WAIT_MS, "server session closed");
+						await sleep(300);
+						const m = srv.metricsSnapshot();
+						expect({
+							dropped: m.datagramsDropped,
+							transportBuffer: m.datagramsDroppedTransportBuffer,
+						}).toEqual({ dropped: 0, transportBuffer: 0 });
+					});
+				});
+
 				// 1000 × 500 B is past the 64 KiB budget plus the 256 KiB transport
 				// buffer, so the transport drops the oldest while the app does not
 				// read. The paced sends keep the network itself lossless.

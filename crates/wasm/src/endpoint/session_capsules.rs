@@ -203,6 +203,7 @@ impl WtEndpoint {
         }
         self.release_connect_stream(h, sid);
         self.reset_session_streams(h, u64::from(sid));
+        self.discard_unread_datagrams(h);
         self.push_session_closed(conn, u64::from(sid), code, reason, detail);
     }
 

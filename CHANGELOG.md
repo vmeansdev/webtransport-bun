@@ -1197,6 +1197,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- A wasm server no longer counts in `datagramsDropped` the datagrams still
+  waiting in the transport's receive buffer when a connection's last session
+  ends; it drops them uncounted, as native does when the connection goes with
+  its session. For the same workload wasm read higher (27 of 30 in the
+  cross-engine case).
+
 - The wasm engine opens a peer stream paused: its bytes stay in the QUIC
   receive window, charged to no budget, until the application takes the
   stream (from `incomingBidirectionalStreams` /
