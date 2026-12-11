@@ -43,7 +43,8 @@ export type ServerOptions = {
 	 * so by default `onSession` is deferred until the request is no longer
 	 * replayable. Opt in only when the callback's pre-confirmation work is
 	 * strictly idempotent; it can still gate side effects on
-	 * `session.handshakeConfirmed`. No effect unless `enable0Rtt` is set.
+	 * `session.handshakeConfirmed`. Requires `enable0Rtt: true`; `true` without it
+	 * throws `E_INVALID_ARGUMENT`.
 	 */
 	allowEarlySession?: boolean;
 

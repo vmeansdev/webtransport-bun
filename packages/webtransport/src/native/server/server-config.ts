@@ -180,6 +180,14 @@ function validateReusePortSteering(opts: ServerOptions): void {
 export function buildServerConfig(opts: ServerOptions): BuiltServerConfig {
 	assertServerOptionKeys(opts);
 	assertServerBooleanOptions(opts);
+	// Only a 0-RTT session arrives before its handshake is confirmed, so
+	// without 0-RTT the option would change nothing.
+	if (opts.allowEarlySession === true && opts.enable0Rtt !== true) {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: allowEarlySession requires enable0Rtt: true",
+		);
+	}
 	const portError = bindPortError(opts.port);
 	if (portError !== undefined) {
 		throw createMappedError(

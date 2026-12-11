@@ -1428,6 +1428,12 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   accepted and did nothing. Native has no such option and refuses it as an
   unknown key.
 
+- Native `createServer` refuses `allowEarlySession: true` without
+  `enable0Rtt: true` with `E_INVALID_ARGUMENT`; it was accepted and did
+  nothing, since only a 0-RTT session can reach `onSession` before its
+  handshake is confirmed. The wasm and `/portable` servers have no such
+  option and refuse it as an unknown key.
+
 - `connectWasm`, `connectWasmUnified` and `createUnifiedClient` check
   `ticketStore` before dialing: it must have `take()` and `put()`, and it
   needs `enable0Rtt: true`, the only mode that calls it. Any value was

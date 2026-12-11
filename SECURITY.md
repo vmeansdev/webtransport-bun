@@ -155,7 +155,7 @@ attacker who captured it can replay.
 
 - **Session delivery is deferred by default.** A 0-RTT session reaches `onSession` only
   once the handshake is confirmed and the request is no longer replayable.
-  `allowEarlySession: true` delivers it earlier; set it only when everything `onSession`
+  `allowEarlySession: true` (which requires `enable0Rtt: true`) delivers it earlier; set it only when everything `onSession`
   does before `session.handshakeConfirmed` is true is strictly idempotent, and gate side
   effects on that flag.
 - **Visibility.** Sessions report `has0Rtt` (early data was used), `accepted0Rtt` and
