@@ -142,7 +142,9 @@ fn finished_streams_are_pruned() {
             client.stream_finish(s as u32);
             opened += 1;
         }
-        if fins == ROUNDS {
+        // A send half is held until its FIN is acknowledged, and the last
+        // ack can trail the server's FIN event by a delayed-ack timer.
+        if fins == ROUNDS && client.stream_index.is_empty() {
             break;
         }
         if !a && !b {
