@@ -12,7 +12,7 @@
  * fixed port, CPU starvation) is told apart from a real one.
  *
  * With --coverage-dir each process writes its own LCOV report and the
- * reports are merged into <dir>/lcov.info: line hits are summed per line,
+ * reports from successful attempts are merged into <dir>/lcov.info. Line hits are summed per line,
  * which is exact. Bun's LCOV carries only function counts (FNF/FNH), not
  * which functions ran, so the merged FNH of a file is the highest any one
  * process reached: a lower bound of the real union, never above it.
@@ -70,9 +70,10 @@ if (files.length === 0) {
 	process.exit(2);
 }
 
-type Run = { code: number; output: string; seconds: number };
+type Run = { code: number; output: string; seconds: number; tests: number };
 
 if (coverageDir) {
+	rmSync(join(coverageDir, "lcov.info"), { force: true });
 	rmSync(join(coverageDir, "parts"), { recursive: true, force: true });
 	mkdirSync(join(coverageDir, "parts"), { recursive: true });
 }
@@ -80,12 +81,11 @@ let part = 0;
 
 async function run(paths: string[]): Promise<Run> {
 	const started = performance.now();
-	const coverage = coverageDir
-		? [
-				"--coverage",
-				"--coverage-reporter=lcov",
-				`--coverage-dir=${join(coverageDir, "parts", String(part++))}`,
-			]
+	const attemptDir = coverageDir
+		? join(coverageDir, "parts", String(part++))
+		: undefined;
+	const coverage = attemptDir
+		? ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${attemptDir}`]
 		: [];
 	const exact = paths.map((p) => (p.startsWith("/") ? p : `./${p}`));
 	const proc = Bun.spawn(
@@ -101,9 +101,15 @@ async function run(paths: string[]): Promise<Run> {
 		new Response(proc.stderr).text(),
 		proc.exited,
 	]);
+	if (attemptDir && code !== 0) {
+		rmSync(attemptDir, { recursive: true, force: true });
+	}
+	const output = out + err;
+	const summary = [...output.matchAll(/^Ran (\d+) tests?\b/gm)].at(-1);
 	return {
 		code,
-		output: out + err,
+		output,
+		tests: Number(summary?.[1] ?? 0),
 		seconds: (performance.now() - started) / 1000,
 	};
 }
@@ -125,8 +131,8 @@ await Promise.all(
 			const result = await run(job);
 			const file = job.length === 1 ? (job[0] ?? "") : together.join(" + ");
 			slowest.push({ file, seconds: result.seconds });
-			tests += Number(result.output.match(/Ran (\d+) tests?/)?.[1] ?? 0);
-			if (result.code !== 0) failed.push(job);
+			if (result.code === 0) tests += result.tests;
+			else failed.push(job);
 		}
 	}),
 );
@@ -136,6 +142,7 @@ let exitCode = 0;
 for (const job of failed) {
 	const name = job.length === 1 ? job[0] : together.join(" + ");
 	const again = await run(job);
+	tests += again.tests;
 	if (again.code === 0) {
 		console.log(`passed alone, failed in the pool: ${name}`);
 		continue;
