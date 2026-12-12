@@ -2492,6 +2492,7 @@ async function runSegment(): Promise<void> {
 			let pass = true;
 			let load: LoadClientSummary | undefined;
 			let rotationFingerprint: string | undefined;
+			const phaseDurationSec = Math.max(5, Math.floor(phase.durationMs / 1000));
 			try {
 				switch (phase.name) {
 					case "steady-state":
@@ -2507,7 +2508,7 @@ async function runSegment(): Promise<void> {
 								"--sessions",
 								String(Math.max(50, Math.floor(SESSIONS * 0.6))),
 								"--duration",
-								String(Math.max(45, Math.floor(phase.durationMs / 1000))),
+								String(phaseDurationSec),
 								"--datagrams-per-sec",
 								String(Math.max(DATAGRAMS_PER_SEC * 2, 1000)),
 								"--streams-per-sec",
@@ -2528,7 +2529,7 @@ async function runSegment(): Promise<void> {
 									Math.ceil(
 										Math.max(50, Math.floor(SESSIONS * 0.6)) *
 											Math.max(STREAMS_PER_SEC * 2, 10) *
-											Math.max(45, Math.floor(phase.durationMs / 1000)) *
+											phaseDurationSec *
 											0.6,
 									),
 								),
@@ -2554,7 +2555,7 @@ async function runSegment(): Promise<void> {
 								"--sessions",
 								String(Math.max(20, Math.floor(SESSIONS * 0.2))),
 								"--duration",
-								String(Math.max(45, Math.floor(phase.durationMs / 1000))),
+								String(phaseDurationSec),
 								"--datagrams-per-sec",
 								"0",
 								"--streams-per-sec",
@@ -2582,7 +2583,7 @@ async function runSegment(): Promise<void> {
 								"--sessions",
 								String(Math.max(40, Math.floor(SESSIONS * 0.35))),
 								"--duration",
-								String(Math.max(45, Math.floor(phase.durationMs / 1000))),
+								String(phaseDurationSec),
 								"--hold-ms",
 								"1000",
 								"--max-session-errors",
@@ -2609,7 +2610,7 @@ async function runSegment(): Promise<void> {
 								"--sessions",
 								String(Math.max(30, Math.floor(SESSIONS * 0.25))),
 								"--duration",
-								String(Math.max(45, Math.floor(phase.durationMs / 1000))),
+								String(phaseDurationSec),
 								"--datagrams-per-sec",
 								String(Math.max(50, Math.floor(DATAGRAMS_PER_SEC * 0.4))),
 								"--streams-per-sec",
