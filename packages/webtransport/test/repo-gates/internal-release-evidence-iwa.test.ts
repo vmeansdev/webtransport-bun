@@ -1,7 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import { validateClaimProof } from "../../../../scripts/release-claims.ts";
 import { scrubFile } from "../../../../scripts/release-evidence-lib.ts";
-import { publishedIwaEvidence } from "../../../../tools/interop/iwa-evidence.mjs";
+import {
+	iwaBrowserEvidence,
+	publishedIwaEvidence,
+} from "../../../../tools/interop/iwa-evidence.mjs";
 import {
 	iwaEvidence,
 	PROJECT_ROOT,
@@ -62,6 +65,46 @@ describe("signed IWA browser evidence", () => {
 
 	it("continues to accept a v1 pair with base64 certificate fingerprints", () => {
 		expect(problems(...pair)).toEqual([]);
+	});
+
+	it("requires Playwright to select each registered browser without an executable override", () => {
+		const browserExecutable = "/opt/browser/chrome";
+		expect(
+			problems(
+				[chromiumName, { ...chromium, browserExecutable }],
+				[betaName, beta],
+			).join("\n"),
+		).toContain("browserExecutable");
+		expect(
+			problems(
+				[chromiumName, chromium],
+				[betaName, scrub({ ...beta, browserExecutable })],
+			).join("\n"),
+		).toContain("browserExecutable");
+		expect(
+			problems(
+				[chromiumName, { ...chromium, browserExecutable: undefined }],
+				[betaName, { ...beta, browserExecutable: null }],
+			),
+		).toEqual([]);
+	});
+
+	it("records the executable actually selected for local diagnostics", () => {
+		const executablePath = "/opt/browser/chrome";
+		expect(iwaBrowserEvidence({})).toEqual({
+			browserChannel: "playwright-chromium",
+			browserExecutable: null,
+		});
+		for (const channel of ["chrome-beta", "chrome"])
+			expect(iwaBrowserEvidence({ channel })).toEqual({
+				browserChannel: channel,
+				browserExecutable: null,
+			});
+		for (const channel of [undefined, "chrome-beta"])
+			expect(iwaBrowserEvidence({ channel, executablePath })).toEqual({
+				browserChannel: "custom-executable",
+				browserExecutable: executablePath,
+			});
 	});
 
 	it("publishes the bytes of a leading-slash pin intact through host-path redaction", () => {

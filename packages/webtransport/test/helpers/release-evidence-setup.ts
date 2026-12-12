@@ -519,6 +519,7 @@ export function iwaEvidence(
 		signedBundleSha256: createHash("sha256").update("bundle").digest("hex"),
 		browserVersion: "142.0.7444.0",
 		browserChannel,
+		browserExecutable: null,
 		localNetworkPermission: "pregranted-for-automated-proof",
 		playwrightVersion: "1.58.2",
 	};

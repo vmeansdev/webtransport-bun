@@ -62,6 +62,10 @@ Intact v1 base64 fingerprints remain valid. If host-path redaction consumes a
 leading-slash v1 fingerprint, dispatch `iwa.yml` on a candidate containing the
 v2 producer to obtain fresh evidence.
 
+Playwright selects its default Chromium and the `chrome-beta` channel for the
+release pair. Setting `WT_IWA_BROWSER_EXECUTABLE` records a `custom-executable`
+local diagnostic, including when a channel was also supplied.
+
 ### Content is allowlisted
 
 Each proof kind in `docs/release-claims.json` declares the files its bundle may

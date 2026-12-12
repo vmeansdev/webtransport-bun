@@ -1,5 +1,15 @@
 import { Buffer } from "node:buffer";
 
+/** @param {{ channel?: string, executablePath?: string }} launchOptions */
+export function iwaBrowserEvidence({ channel, executablePath }) {
+	return {
+		browserChannel: executablePath
+			? "custom-executable"
+			: (channel ?? "playwright-chromium"),
+		browserExecutable: executablePath ?? null,
+	};
+}
+
 function fingerprintHex(value, version, field) {
 	if (typeof value === "string") {
 		if (version === 2 && /^[0-9a-f]{64}$/.test(value)) return value;
