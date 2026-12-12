@@ -25,7 +25,7 @@
  *        [--coverage-dir DIR] [--together DIR]... [--ignore GLOB]...
  *        [-- bun test arguments]
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 import { Glob } from "bun";
@@ -158,8 +158,9 @@ if (coverageDir) {
 		join(coverageDir, "lcov.info"),
 		mergeLcov(
 			await Promise.all(reports.map((f) => Bun.file(f).text())),
-			resolve(import.meta.dir, ".."),
-			process.cwd(),
+			// Windows can preserve a junction or DOS short name in the child's cwd.
+			realpathSync.native(resolve(import.meta.dir, "..")),
+			realpathSync.native(process.cwd()),
 		),
 	);
 	rmSync(join(coverageDir, "parts"), { recursive: true, force: true });

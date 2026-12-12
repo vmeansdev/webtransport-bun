@@ -6,6 +6,7 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,7 +60,11 @@ test("uses the producer's Windows checkout and emits slash-separated LCOV paths"
 test("an isolated retry supplies the reported test count and its own coverage", () => {
 	const fixture = mkdtempSync(join(tmpdir(), "wt-runner-retry-"));
 	try {
-		const scripts = join(fixture, "scripts");
+		const checkout = join(fixture, "checkout");
+		const alias = join(fixture, "linked-checkout");
+		mkdirSync(checkout);
+		symlinkSync(checkout, alias, "junction");
+		const scripts = join(checkout, "scripts");
 		mkdirSync(scripts);
 		for (const file of ["test-parallel.ts", "lcov-merge.ts"]) {
 			copyFileSync(
@@ -67,10 +72,11 @@ test("an isolated retry supplies the reported test count and its own coverage", 
 				join(scripts, file),
 			);
 		}
-		const tests = join(fixture, "tests");
+		const tests = join(checkout, "tests");
 		mkdirSync(tests);
 		writeFileSync(join(tests, "first-only.ts"), "export const result = 1;");
 		writeFileSync(join(tests, "retry-only.ts"), "export const result = 2;");
+		writeFileSync(join(fixture, "outside.ts"), "export const result = 3;");
 		writeFileSync(
 			join(tests, "retry.test.ts"),
 			`
@@ -78,8 +84,9 @@ import { expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 if (existsSync("attempted")) {
     const { result } = await import("./retry-only.ts");
+    const outside = await import("../../outside.ts");
     test("retry", () => expect(result).toBe(2));
-    test("second assertion", () => expect(result + 1).toBe(3));
+    test("second assertion", () => expect(result + 1).toBe(outside.result));
 } else {
     writeFileSync("attempted", "1");
     const { result } = await import("./first-only.ts");
@@ -98,7 +105,7 @@ if (existsSync("attempted")) {
 				"coverage",
 			],
 			{
-				cwd: fixture,
+				cwd: alias,
 				encoding: "utf8",
 				timeout: 15_000,
 			},
@@ -107,9 +114,10 @@ if (existsSync("attempted")) {
 		expect(run.stdout).toContain("passed alone, failed in the pool");
 		expect(run.stdout).toMatch(/coverage: merged 1 reports?\b/);
 		expect(run.stdout).toMatch(/test-parallel: 2 tests in 1 files?\b/);
-		const lcov = readFileSync(join(fixture, "coverage", "lcov.info"), "utf8");
+		const lcov = readFileSync(join(checkout, "coverage", "lcov.info"), "utf8");
 		expect(lcov).toContain("SF:tests/retry-only.ts");
 		expect(lcov).not.toContain("first-only.ts");
+		expect(lcov).not.toContain("outside.ts");
 	} finally {
 		rmSync(fixture, { recursive: true, force: true });
 	}
