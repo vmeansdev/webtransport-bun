@@ -28,6 +28,7 @@ type Release = {
 };
 type Run = {
 	databaseId: number;
+	event: string;
 	headSha: string;
 	status: string;
 	conclusion: string;
@@ -312,9 +313,15 @@ if (group === "run") {
 	const run = state.runs[subject as string];
 	if (!run) fail("HTTP 404: run not found");
 	if (command === "view") {
-		const { artifacts: _artifacts, artifactListing: _listing, ...view } = run;
+		const fields = new Set(flag("--json")?.split(","));
 		save();
-		console.log(JSON.stringify(view));
+		console.log(
+			JSON.stringify(
+				Object.fromEntries(
+					Object.entries(run).filter(([key]) => fields.has(key)),
+				),
+			),
+		);
 		process.exit(0);
 	}
 	if (command === "download") {
