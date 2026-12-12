@@ -18,14 +18,14 @@ release date is set.
 `bun scripts/promote-release-status.ts` succeeds. `scale-10k-multisource` is
 `gaRequired: false`.
 
-## Current state on 2026-12-12
+## Current state on 2026-12-13
 
 `docs/release-status.json` is bound to no candidate (`candidate.commit: null`,
 readiness `pending`) and every claim is `pending` with no evidence IDs.
 
-The branch has exceeded the Linux 20-session cold-start cap of 13.1 MiB on
-both arm64 and hosted x64. The service-ready recovery comparator passed in
-those runs. The campaign ledger has 0 of 20 mandatory claims passed.
+At `659f9c4f`, ten fresh glibc Linux arm64 processes passed the unchanged
+20-session cold-start cap of 13.1 MiB across Bun 1.3.14 and 1.4.5.
+The hosted Ubuntu x64 PR run and all ten arm64 service-ready checks passed. The campaign ledger has 0 of 20 mandatory claims passed.
 [12 December remediation audit](GA-1.0.0-remediation-audit-2026-12-12.md)
 
 Why: all previously recorded evidence was bound to the pre-rewrite candidate

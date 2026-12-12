@@ -1,6 +1,6 @@
 # 1.0.0 remediation and release audit, 12 December 2026
 
-**Hold the release.** The 20-session Linux cold-start memory check has repeatedly exceeded its published limit. The release ledger also requires a frozen candidate and its evidence.
+**Hold the release.** The corrected Linux arm64 build passed ten fresh cold-start trials on 13 December. The release ledger also requires a frozen candidate and its evidence.
 
 Round four reviewed `ace1dc6a` on `development`. The independent audit reviewed `d307739d` on PR #40. Both original reports preserve the findings at their respective revisions. This follow-up records what changed, which checks exercised the changes, and what still prevents release. [Round four](GA-1.0.0-audit-round-4-2026-12-12.md) · [Independent audit](GA-1.0.0-independent-audit-2026-12-12.md) · [PR #40](https://github.com/vmeansdev/webtransport-bun/pull/40)
 
@@ -103,6 +103,15 @@ The Windows jobs at `033b1a49` then counted the retry correctly but merged no so
 The IWA runner also labeled a locally selected stable Chrome executable as Playwright Chromium. Executable overrides now produce a custom-browser diagnostic and are ineligible for the two-channel release claim. A fresh signed bundle passed locally in Playwright Chromium 159 and installed Chrome Stable 158. The registered release pair uses Playwright Chromium and Chrome Beta. [Browser identity correction](https://github.com/vmeansdev/webtransport-bun/commit/8238b924)
 
 ## Linux cold-start memory
+
+At `659f9c4f`, the glibc Linux arm64 source build uses the system allocator, requests relief with `malloc_trim(0)`, and compiles the addon for size with whole-program link-time optimization. The system allocator alone measured 15.148–15.582 MiB in three Bun 1.4.5 runs. An intermediate size profile measured 13.922–13.976 MiB in three further runs. The production build below used the default worker counts, the existing charge metric and sampling points, and the same 20-session workload and 13.1 MiB cap.
+
+| Bun on glibc Linux arm64 | Cold-to-post-close growth across five fresh processes (MiB) |
+|---|---|
+| 1.4.5 | 12.242, 12.387, 11.918, 12.539, 11.859 |
+| 1.3.14 | 7.438, 8.047, 8.031, 7.285, 5.062 |
+
+All 200 sessions completed. Each service-ready recovery ratio passed, all recorded post-close native owner counts were zero, and no trial reported a failure or requested review. The addon from `bun run build:native` had SHA-256 `06c6991625858bda08b64ec49c47c498c1f97b2347ea1ae40aa810305deede46`. Hosted Ubuntu x64 recorded 9.070 MiB on the PR and 10.340 MiB on the branch dispatch. These are branch measurements. The candidate ledger remains pending. [PR load job](https://github.com/vmeansdev/webtransport-bun/actions/runs/49041088499/job/150847406145) · [Branch load job](https://github.com/vmeansdev/webtransport-bun/actions/runs/49041272684/job/150848015528)
 
 At `a8e35150` both Ubuntu x64 runs were within the cap. The PR measured 12.215 MiB and the branch dispatch measured 12.320 MiB. On Linux arm64, six fresh processes used the same release-mode native binary and 20-session workload, with 1,000 datagrams and five streams per second per session for 15 seconds. All 120 sessions met the workload criteria, the service-ready ratios stayed below 1.25, and every recorded post-close owner gauge returned to zero. Bun 1.4.5 exceeded the cold-start cap in all three trials. The mapping breakdown from its first trial attributed 11.070 MiB to anonymous mappings, 5.656 MiB to Bun, 3.613 MiB to the addon and 0.188 MiB to other files. The owner of the retained anonymous pages remains unresolved. [PR measurement](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021201445/job/150782994039) · [Branch measurement](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232788/job/150783101911)
 
