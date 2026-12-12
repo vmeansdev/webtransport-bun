@@ -1,0 +1,5 @@
+name: "webtransport-bun CodeQL config"
+
+paths-ignore:
+  - "vendor/**"
+  - "tools/fuzz/**"
