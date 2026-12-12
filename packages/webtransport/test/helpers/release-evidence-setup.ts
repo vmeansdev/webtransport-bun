@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RegisteredClaim } from "../../../../scripts/release-claims.ts";
+import { cargoFuzzTargets } from "../../../../tools/fuzz/targets.ts";
 
 export const PROJECT_ROOT = join(import.meta.dir, "..", "..", "..", "..");
 export const CLI = join(PROJECT_ROOT, "scripts", "release-evidence.ts");
@@ -516,31 +517,116 @@ export function iwaEvidence(commit: string) {
 	};
 }
 
+/** Test-only report for the fake GitHub Actions run and proof mutations. */
 export function fuzzSmoke() {
+	const cargo = ["rustup", "run", "1.95.0", "cargo"];
+	const crashRoot = ".release-evidence/fuzz/crashes";
+	const result = (
+		command: string[],
+		stdout: string,
+		stderr: string,
+		durationMs: number,
+		timeoutMs: number,
+	) => ({
+		command,
+		exitCode: 0,
+		stdout,
+		stderr,
+		stdoutBytes: Buffer.byteLength(stdout),
+		stderrBytes: Buffer.byteLength(stderr),
+		durationMs,
+		timeoutMs,
+		timedOut: false,
+		timeoutSignal: null as string | null,
+		drainTimeoutMs: 2000,
+		drainDurationMs: 0.1,
+		drainTimedOut: false,
+	});
 	return {
 		createdAt: "2026-10-29T10:00:00.000Z",
-		fixedDurationSecs: 60,
+		fixedDurationSecs: 30,
 		toolchain: {
 			rust: "1.95.0",
-			cargo: "cargo 1.95.0 (a1b2c3d4e 2026-07-01)",
+			cargo: "cargo 1.95.0 (f2d3ce0bd 2026-03-21)",
 			cargoFuzz: "cargo-fuzz 0.13.1",
 			llvmSymbolizer: "[redacted-host-path]",
 		},
-		corpora: [
-			{
-				target: "h3_frame",
-				files: [{ path: "tools/fuzz/corpora/h3/a", bytes: 12 }],
-			},
-		],
+		corpora: cargoFuzzTargets.map(({ name, corpus, seeds }) => ({
+			target: String(name),
+			files: seeds.map((seed) => ({
+				path: `tools/fuzz/corpora/${corpus}/${seed}`,
+				bytes: 12,
+			})),
+		})),
 		commandResults: [
-			{
-				command: ["cargo", "fuzz", "run", "h3_frame"],
-				exitCode: 0,
-				timedOut: false,
-			},
+			...cargoFuzzTargets.map(({ name, corpus }) =>
+				result(
+					[
+						...cargo,
+						"fuzz",
+						"run",
+						name,
+						"--fuzz-dir",
+						".",
+						"--sanitizer",
+						"none",
+						`<repo>/tools/fuzz/corpora/${corpus}`,
+						"--",
+						"-max_total_time=30",
+						`-artifact_prefix=<repo>/${crashRoot}/${name}/`,
+						"-timeout=10",
+						"-rss_limit_mb=4096",
+						"-print_final_stats=1",
+					],
+					"",
+					"Done 31000 runs in 31 second(s)\nstat::number_of_executed_units: 31000",
+					31_150,
+					60_000,
+				),
+			),
+			result(
+				[
+					...cargo,
+					"test",
+					"--manifest-path",
+					"crates/wasm/Cargo.toml",
+					"parsers_never_panic",
+					"--",
+					"--nocapture",
+				],
+				[
+					"running 2 tests",
+					"test h3::tests::parsers_never_panic_on_random_input ... ok",
+					"test h3::tests::parsers_never_panic_on_structured_adversarial_input ... ok",
+					"test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 517 filtered out; finished in 0.22s",
+				].join("\n"),
+				"",
+				400,
+				60_000,
+			),
+			result(
+				[
+					"bun",
+					"test",
+					"packages/webtransport/test/wasm/limits/wasm-limits.test.ts",
+					"--test-name-pattern",
+					"WASM event decoder property harness",
+				],
+				"bun test v1.4.5 (a7733435c)",
+				[
+					"(pass) wasm resource governor (Task 6 RED) > WASM event decoder property harness ignores arbitrary and malformed payloads without throwing [2.16ms]",
+					"(pass) wasm resource governor (Task 6 RED) > WASM event decoder property harness preserves host-token release on dropped malformed events [0.09ms]",
+					" 2 pass",
+					" 6 filtered out",
+					" 0 fail",
+					"Ran 2 tests across 1 file. [21.00ms]",
+				].join("\n"),
+				25,
+				30_000,
+			),
 		],
-		crashRoot: ".release-evidence/fuzz/crashes",
-		failures: [],
+		crashRoot,
+		failures: [] as string[],
 	};
 }
 

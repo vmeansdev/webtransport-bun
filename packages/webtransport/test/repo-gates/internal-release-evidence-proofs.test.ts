@@ -584,7 +584,25 @@ describe("evidence content allowlist", () => {
 		).toContain("opaque run");
 	});
 
-	it("accepts real output of every proof kind", () => {
+	it("accepts representative tool output under each claim’s content schema", () => {
+		const smoke = fuzzSmoke();
+		// Previously published reports can contain the complete tool log.
+		const h3 = smoke.commandResults.find((result) =>
+			result.command.includes("h3_frames"),
+		);
+		if (!h3) throw new Error("H3 fixture command is missing");
+		h3.stderr = [
+			"   Compiling ring v0.17.8",
+			"    Finished `release` profile [optimized + debuginfo] target(s) in 1m 02s",
+			"     Running `target/x86_64-unknown-linux-gnu/release/h3_frames -max_total_time=30 -timeout=10`",
+			"INFO: Running with entropic power schedule (0xFF, 100).",
+			"INFO: Seed: 3141592653",
+			"INFO: Loaded 1 modules   (12345 inline 8-bit counters): 12345 [0x55d5c8a0b2c0, 0x55d5c8a0e2f1),",
+			"#2\tINITED cov: 1234 ft: 2345 corp: 12/1024b exec/s: 0 rss: 31Mb",
+			"#65536\tpulse  cov: 1301 ft: 2511 corp: 40/3Kb lim: 4096 exec/s: 21845 rss: 64Mb",
+			h3.stderr,
+		].join("\n");
+		h3.stderrBytes = Buffer.byteLength(h3.stderr);
 		const cases: [string, { name: string; data: Uint8Array }[]][] = [
 			[
 				"native-local-gates",
@@ -596,51 +614,7 @@ describe("evidence content allowlist", () => {
 				"chromium-native-interop",
 				[member("interop-evidence/interop-evidence.json", playwrightReport())],
 			],
-			[
-				"fuzz-gates",
-				[
-					member("fuzz/release-smoke.json", {
-						...fuzzSmoke(),
-						commandResults: [
-							{
-								command: [
-									"rustup",
-									"run",
-									"1.95.0",
-									"cargo",
-									"fuzz",
-									"run",
-									"h3_frame",
-									"--fuzz-dir",
-									".",
-								],
-								exitCode: 0,
-								stdout: "",
-								stderr: [
-									"   Compiling ring v0.17.8",
-									"    Finished `release` profile [optimized + debuginfo] target(s) in 1m 02s",
-									"     Running `target/x86_64-unknown-linux-gnu/release/h3_frame -max_total_time=60 -timeout=10`",
-									"INFO: Running with entropic power schedule (0xFF, 100).",
-									"INFO: Seed: 3141592653",
-									"INFO: Loaded 1 modules   (12345 inline 8-bit counters): 12345 [0x55d5c8a0b2c0, 0x55d5c8a0e2f1),",
-									"#2\tINITED cov: 1234 ft: 2345 corp: 12/1024b exec/s: 0 rss: 31Mb",
-									"#65536\tpulse  cov: 1301 ft: 2511 corp: 40/3Kb lim: 4096 exec/s: 21845 rss: 64Mb",
-									"Done 1310720 runs in 61 second(s)",
-								].join("\n"),
-								stdoutBytes: 0,
-								stderrBytes: 600,
-								durationMs: 61234.5,
-								timeoutMs: 90000,
-								timedOut: false,
-								timeoutSignal: null,
-								drainTimeoutMs: 5000,
-								drainDurationMs: 1.2,
-								drainTimedOut: false,
-							},
-						],
-					}),
-				],
-			],
+			["fuzz-gates", [member("fuzz/release-smoke.json", smoke)]],
 			[
 				"coverage-gates",
 				[

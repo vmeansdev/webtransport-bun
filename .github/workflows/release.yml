@@ -146,12 +146,12 @@ jobs:
           bun -e '
             const addon = process.env.WEBTRANSPORT_NATIVE_ADDON_PATH;
             if (!addon || !addon.startsWith(process.env.RUNNER_TEMP + "/shipped-prebuilds/")) {
-              throw new Error(`override not pointing at the downloaded prebuild: ${addon}`);
+              throw new Error("override not pointing at the downloaded prebuild: " + addon);
             }
-            const pkg = await import(`${process.cwd()}/packages/webtransport/src/index.ts`);
+            const pkg = await import("./packages/webtransport/src/index.ts");
             // Throws "Native addon not loaded" if the override did not load.
             pkg.releaseNativeMemory();
-            console.log(`package loaded the shipped addon ${addon}`);
+            console.log("package loaded the shipped addon", addon);
           '
       - name: Build wasm
         run: bun run build:wasm
@@ -210,12 +210,12 @@ jobs:
           bun -e '
             const addon = process.env.WEBTRANSPORT_NATIVE_ADDON_PATH;
             if (!addon || !addon.startsWith(process.env.RUNNER_TEMP + "/shipped-prebuilds/")) {
-              throw new Error(`override not pointing at the downloaded prebuild: ${addon}`);
+              throw new Error("override not pointing at the downloaded prebuild: " + addon);
             }
-            const pkg = await import(`${process.cwd()}/packages/webtransport/src/index.ts`);
+            const pkg = await import("./packages/webtransport/src/index.ts");
             // Throws "Native addon not loaded" if the override did not load.
             pkg.releaseNativeMemory();
-            console.log(`package loaded the shipped addon ${addon}`);
+            console.log("package loaded the shipped addon", addon);
           '
       - name: Interop (Chromium)
         run: |
@@ -261,7 +261,7 @@ jobs:
         run: |
           sym="$(command -v llvm-symbolizer || true)"
           if [ -z "$sym" ]; then
-            sym="$(ls -1 /usr/lib/llvm-*/bin/llvm-symbolizer 2>/dev/null | sort -V | tail -1)"
+            sym="$(find /usr/lib -maxdepth 3 -path '/usr/lib/llvm-*/bin/llvm-symbolizer' -executable -print | sort -V | tail -1)"
           fi
           if [ -z "$sym" ]; then
             sudo apt-get update -q && sudo apt-get install -y -q llvm
@@ -283,12 +283,14 @@ jobs:
         run: rustup run 1.95.0 cargo fuzz build --fuzz-dir . --sanitizer none
       - name: Release fuzz smoke
         run: bun run fuzz:release-smoke
+      - name: Validate the public fuzz report
+        run: bun scripts/release-evidence.ts scan --schema fuzz-release-smoke --input .release-evidence/fuzz/release-smoke.json
       - name: Upload fuzz evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
         with:
           name: fuzz-evidence
           path: |
-            .release-evidence/fuzz/
+            .release-evidence/fuzz/release-smoke.json
             tools/fuzz/corpora/
           if-no-files-found: error
           retention-days: 90

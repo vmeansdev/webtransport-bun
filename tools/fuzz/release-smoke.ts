@@ -10,6 +10,11 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fuzzReportProblems } from "../../scripts/release-evidence/claims/fuzz-proof.ts";
+import { fuzzCompletionOutput, publicFuzzReport } from "./release-report.ts";
+import { cargoFuzzTargets } from "./targets.ts";
+
+export { cargoFuzzTargets };
 
 const ROOT = resolve(import.meta.dir, "../..");
 const CORPUS_ROOT = resolve(import.meta.dir, "corpora");
@@ -22,17 +27,6 @@ const FIXED_DURATION_SECS = Number(
 );
 const RELEASE_TOOLCHAIN_PATH = resolve(ROOT, ".github/release-toolchain.json");
 const DEFAULT_DRAIN_TIMEOUT_MS = 2_000;
-
-export const cargoFuzzTargets = [
-	{ name: "h3_frames", corpus: "h3" },
-	{ name: "qpack_huffman", corpus: "qpack" },
-	{ name: "der_metadata", corpus: "der" },
-	{ name: "cert_pin_policy", corpus: "pin" },
-	{ name: "handle_allocator", corpus: "handle" },
-	{ name: "endpoint_event_dispatch", corpus: "event" },
-	{ name: "event_encode", corpus: "bridge" },
-	{ name: "limit_arithmetic", corpus: "limits" },
-] as const;
 
 type CommandResult = {
 	command: string[];
@@ -324,16 +318,23 @@ export async function runCommand(
 	};
 }
 
-function writeArtifact(payload: unknown) {
+function writeArtifact(payload: unknown, successful = false) {
 	mkdirSync(dirname(ARTIFACT_PATH), { recursive: true });
-	writeFileSync(ARTIFACT_PATH, JSON.stringify(payload, null, 2));
+	if (!successful) {
+		writeFileSync(ARTIFACT_PATH, JSON.stringify(payload, null, 2));
+		return;
+	}
+	const bytes = publicFuzzReport(payload, ROOT);
+	const problems = fuzzReportProblems(
+		JSON.parse(new TextDecoder().decode(bytes)),
+	);
+	if (problems.length) throw new Error(problems.join("\n"));
+	writeFileSync(ARTIFACT_PATH, bytes);
 }
 
 async function main() {
-	if (!Number.isFinite(FIXED_DURATION_SECS) || FIXED_DURATION_SECS <= 0) {
-		throw new Error(
-			"FUZZ_SMOKE_DURATION_SECS must be a positive finite number",
-		);
+	if (!Number.isSafeInteger(FIXED_DURATION_SECS) || FIXED_DURATION_SECS <= 0) {
+		throw new Error("FUZZ_SMOKE_DURATION_SECS must be a positive integer");
 	}
 
 	const toolchain = releaseRustToolchain();
@@ -370,9 +371,15 @@ async function main() {
 
 	for (const target of cargoFuzzTargets) {
 		const corpusDirectory = resolve(CORPUS_ROOT, target.corpus);
-		if (corpusFiles(corpusDirectory).length === 0) {
+		const missingSeeds = target.seeds.filter((seed) => {
+			const stat = statSync(join(corpusDirectory, seed), {
+				throwIfNoEntry: false,
+			});
+			return !stat?.isFile() || stat.size === 0;
+		});
+		if (missingSeeds.length > 0) {
 			failures.push(
-				`${target.name}: checked-in corpus ${corpusDirectory} is empty`,
+				`${target.name}: missing or empty fixed corpus seeds: ${missingSeeds.join(", ")}`,
 			);
 			continue;
 		}
@@ -405,6 +412,10 @@ async function main() {
 			timeoutMs: fuzzCommandTimeoutMs,
 			libFuzzer: true,
 		});
+		if (result.exitCode === 0 && !result.timedOut) {
+			result.stdout = fuzzCompletionOutput(result.stdout);
+			result.stderr = fuzzCompletionOutput(result.stderr);
+		}
 		commandResults.push(result);
 		if (result.timedOut) {
 			failures.push(
@@ -490,7 +501,7 @@ async function main() {
 		crashRoot: resolve(EVIDENCE_ROOT, "crashes").replace(`${ROOT}/`, ""),
 		failures,
 	};
-	writeArtifact(artifact);
+	writeArtifact(artifact, failures.length === 0);
 
 	if (failures.length > 0) {
 		console.error("fuzz-release-smoke: FAIL");

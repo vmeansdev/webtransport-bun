@@ -42,7 +42,7 @@ is refused:
 | command records (`scripts/generate-release-evidence.ts`) | local gates, wasm protocol gates, runtime consumers, cross-platform matrix, supply-chain provenance | every record exit 0 at the candidate commit; the claim's commands (e.g. `cargo test` and `bun test`) or platforms present |
 | Playwright JSON report | Chromium native/wasm interop | `expected > 0`, no unexpected/flaky/errors, every spec ok; from a GitHub Actions run |
 | `fault-matrix.json` + its Playwright report | fault matrix | `status: passed`, `sourceCommit` = candidate, exactly the registered profiles in order, each payload round-tripped and its fault actually injected (loss → dropped, duplication → duplicated, reordering → reordered, delay/jitter → delayed, burst → burstDropped, black hole → blackHoled); the report passes as above; from a GitHub Actions run |
-| `release-smoke.json` | fuzz gates | no failures, every command exit 0 in time, non-empty corpora; from a GitHub Actions run |
+| `release-smoke.json` | fuzz gates | The eight registered targets used their respective corpora, completed the requested duration and reported positive execution counts. Both property commands ran passing tests. All ten commands exited successfully within their watchdogs in the producing GitHub Actions run. |
 | llvm-cov + Bun LCOV reports | coverage gates | `scripts/check-llvm-cov-floors.py` re-run over the bundled reports passes; from a GitHub Actions run |
 | soak aggregate | soak 24h / 72h | `status: pass`, candidate commit, every segment passed, the full duration |
 | `run-iwa.mjs` evidence | IWA Direct Sockets | every functional check of `validateEvidence`, `sourceCommit` = candidate |

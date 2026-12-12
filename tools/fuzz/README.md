@@ -41,9 +41,10 @@ Lifecycle property tests (close while writing, reset storms) plus the Bun-side
 Task 14 promotes fuzzing from a README-only follow-up into an explicit release
 gate:
 
-- `bun run fuzz:release-smoke` verifies the checked-in fixed regression corpus
-  under `tools/fuzz/corpora/**` is present and retains both the corpora and the
-  crash directory under `.release-evidence/fuzz/`.
+- `bun run fuzz:release-smoke` checks the nine fixed seeds under
+  `tools/fuzz/corpora/` before exercising their targets. A successful CI job
+  uploads the corpora alongside the validated JSON report. Local crash files
+  are written under `.release-evidence/fuzz/crashes/`.
 - The cargo-fuzz targets cover H3 frames, QPACK/Huffman decoding, DER metadata
   parsing, the client certificate pin policy (14-day validity window and
   P-256/ECDSA-SHA256 gating, with the verification time fuzzed alongside the
@@ -55,7 +56,10 @@ gate:
 - When `cargo-fuzz` or `llvm-symbolizer` is missing for the pinned release
   toolchain, the smoke runner fails with an artifacted tooling blocker instead
   of silently claiming fuzz coverage.
-- Every spawned command has an outer watchdog; timeout state is artifacted in
-  `commandResults`.
+- Every spawned command has an outer watchdog. The report records its arguments,
+  exit status, timeout and original output byte counts in `commandResults`.
+  Successful libFuzzer runs retain their final duration and numeric execution
+  statistics. Failure diagnostics retain the command output. Both workflows
+  scan the public report before uploading it.
 
 Artifacts default to `.release-evidence/fuzz/release-smoke.json`.

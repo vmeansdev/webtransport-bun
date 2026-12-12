@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { contentProblems } from "../../scripts/release-evidence-content.ts";
+import { fuzzCompletionOutput, publicFuzzReport } from "./release-report.ts";
 import { printableOutput, runCommand } from "./release-smoke.ts";
 
 describe("Task 14 fuzz release smoke", () => {
@@ -143,6 +145,52 @@ describe("Task 14 fuzz release smoke", () => {
 		expect(settledInMs).toBeLessThan(2_000);
 	});
 
+	test("publishes completed work without copying a generated fuzz dictionary", () => {
+		const final = [
+			"Done 10765036 runs in 31 second(s)",
+			"stat::number_of_executed_units: 10765036",
+			"stat::peak_rss_mb:              46",
+		];
+		const stderr = [
+			"###### Recommended dictionary. ######",
+			String.raw`"*\206H,=\004\003\002" # Uses: 2468`,
+			String.raw`"*\206H\316\035U\023\002" # Uses: 2217`,
+			"###### End of recommended dictionary. ######",
+			...final,
+			"stat::unknown: free text",
+		].join("\n");
+		expect(fuzzCompletionOutput(stderr)).toBe(final.join("\n"));
+		const command = ["/home/runner/work/repo/tools/fuzz/corpora/der"];
+		const data = publicFuzzReport(
+			{
+				createdAt: "2026-12-12T18:00:00.000Z",
+				fixedDurationSecs: 30,
+				commandResults: [
+					{
+						command,
+						exitCode: 0,
+						timedOut: false,
+						stderr: fuzzCompletionOutput(stderr),
+						stderrBytes: stderr.length,
+					},
+				],
+				failures: [],
+			},
+			"/home/runner/work/repo",
+		);
+		const proof = JSON.parse(new TextDecoder().decode(data));
+		expect(proof.commandResults[0].command).toEqual([
+			"<repo>/tools/fuzz/corpora/der",
+		]);
+		expect(proof.commandResults[0].stderrBytes).toBe(stderr.length);
+		expect(
+			contentProblems(
+				[{ name: "release-smoke.json", data }],
+				[{ match: "release-smoke.json", schema: "fuzz-release-smoke" }],
+			),
+		).toEqual([]);
+	});
+
 	test("names release fuzz coverage after the production code paths it actually executes", () => {
 		const manifest = readFileSync(
 			resolve(import.meta.dir, "Cargo.toml"),
@@ -200,6 +248,20 @@ describe("Task 14 fuzz release smoke", () => {
 		expect(fuzzWorkflow).toContain("workflow_dispatch:");
 		expect(fuzzWorkflow).toContain("bun run fuzz:release-smoke");
 		expect(fuzzWorkflow).toContain("retention-days: 90");
+		for (const workflow of [releaseWorkflow, fuzzWorkflow]) {
+			const smoke = workflow.indexOf("run: bun run fuzz:release-smoke");
+			const scan = workflow.indexOf(
+				"scan --schema fuzz-release-smoke --input .release-evidence/fuzz/release-smoke.json",
+				smoke,
+			);
+			expect(scan).toBeGreaterThan(smoke);
+			expect(
+				workflow.indexOf("- name: Upload fuzz evidence", smoke),
+			).toBeGreaterThan(scan);
+			expect(workflow.slice(scan)).toContain(
+				".release-evidence/fuzz/release-smoke.json\n            tools/fuzz/corpora/",
+			);
+		}
 		expect(packageJson).toContain('"fuzz:release-smoke"');
 	});
 
