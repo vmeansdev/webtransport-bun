@@ -531,5 +531,260 @@
         "forwarderMaxDelayMs": 1312
       }
     ]
+  },
+  "afterCreditShareLivenessFix": {
+    "note": "liveness fix of the connection-credit sharing (vendored quinn-proto, commit fe56ab5e); every run started at 1-minute load under 3.9",
+    "createdAt": "2026-12-12T08:12:36.867Z",
+    "runtime": "bun 1.4.5",
+    "platform": "darwin/arm64",
+    "commit": "d815423cb8e4d616ecab3acd2cab066875f92a09",
+    "results": [
+      {
+        "preflight": "check-load: load 2.22 on 10 cores",
+        "case": "x",
+        "serverLimits": {
+          "maxQueuedBytesPerStream": 262144,
+          "maxQueuedBytesPerSession": 2097152,
+          "maxQueuedBytesGlobal": 3145728,
+          "backpressureTimeoutMs": 5000
+        },
+        "pathRateBytesPerSec": 1572864,
+        "load": [
+          2.22,
+          2.27
+        ],
+        "parked": {
+          "sessions": 4,
+          "writes": 16,
+          "writesOk": 16,
+          "streamsComplete": 8,
+          "failCodes": {},
+          "failAtMs": null,
+          "lastWriteDoneMs": 2218,
+          "longestGapMs": {
+            "p50": 356,
+            "max": 496,
+            "overHalfTimeout": 0
+          }
+        },
+        "supply": {
+          "writes": 2059,
+          "failed": 0,
+          "failCodes": []
+        },
+        "peakQueuedBytesGlobal": 1572864,
+        "queuedBytesGlobalAfterClose": 0,
+        "forwarderMaxDelayMs": 1327
+      },
+      {
+        "preflight": "check-load: load 2.27 on 10 cores",
+        "case": "x",
+        "serverLimits": {
+          "maxQueuedBytesPerStream": 262144,
+          "maxQueuedBytesPerSession": 2097152,
+          "maxQueuedBytesGlobal": 3145728,
+          "backpressureTimeoutMs": 5000
+        },
+        "pathRateBytesPerSec": 1572864,
+        "load": [
+          2.27,
+          2.38
+        ],
+        "parked": {
+          "sessions": 4,
+          "writes": 16,
+          "writesOk": 16,
+          "streamsComplete": 8,
+          "failCodes": {},
+          "failAtMs": null,
+          "lastWriteDoneMs": 2068,
+          "longestGapMs": {
+            "p50": 334,
+            "max": 348,
+            "overHalfTimeout": 0
+          }
+        },
+        "supply": {
+          "writes": 2060,
+          "failed": 0,
+          "failCodes": []
+        },
+        "peakQueuedBytesGlobal": 1572864,
+        "queuedBytesGlobalAfterClose": 0,
+        "forwarderMaxDelayMs": 1325
+      },
+      {
+        "preflight": "check-load: load 2.38 on 10 cores",
+        "case": "x",
+        "serverLimits": {
+          "maxQueuedBytesPerStream": 262144,
+          "maxQueuedBytesPerSession": 2097152,
+          "maxQueuedBytesGlobal": 3145728,
+          "backpressureTimeoutMs": 5000
+        },
+        "pathRateBytesPerSec": 1572864,
+        "load": [
+          2.38,
+          2.56
+        ],
+        "parked": {
+          "sessions": 4,
+          "writes": 16,
+          "writesOk": 16,
+          "streamsComplete": 8,
+          "failCodes": {},
+          "failAtMs": null,
+          "lastWriteDoneMs": 2230,
+          "longestGapMs": {
+            "p50": 388,
+            "max": 388,
+            "overHalfTimeout": 0
+          }
+        },
+        "supply": {
+          "writes": 2060,
+          "failed": 0,
+          "failCodes": []
+        },
+        "peakQueuedBytesGlobal": 1572864,
+        "queuedBytesGlobalAfterClose": 0,
+        "forwarderMaxDelayMs": 1294
+      },
+      {
+        "preflight": "check-load: load 2.56 on 10 cores",
+        "case": "x-stalled",
+        "serverLimits": {
+          "maxQueuedBytesPerStream": 262144,
+          "maxQueuedBytesPerSession": 2097152,
+          "maxQueuedBytesGlobal": 3145728,
+          "backpressureTimeoutMs": 5000
+        },
+        "pathRateBytesPerSec": 1572864,
+        "load": [
+          2.56,
+          2.71
+        ],
+        "parked": {
+          "sessions": 4,
+          "writes": 16,
+          "writesOk": 16,
+          "streamsComplete": 8,
+          "failCodes": {},
+          "failAtMs": null,
+          "lastWriteDoneMs": 2064,
+          "longestGapMs": {
+            "p50": 335,
+            "max": 335,
+            "overHalfTimeout": 0
+          }
+        },
+        "supply": {
+          "writes": 1015,
+          "failed": 0,
+          "failCodes": []
+        },
+        "stalled": {
+          "pinnedBytes": 1032192,
+          "writes": 3,
+          "failed": 2,
+          "failCodes": [
+            "E_BACKPRESSURE_TIMEOUT"
+          ]
+        },
+        "peakQueuedBytesGlobal": 1572864,
+        "queuedBytesGlobalAfterClose": 0,
+        "forwarderMaxDelayMs": 1293
+      },
+      {
+        "preflight": "check-load: load 2.49 on 10 cores",
+        "case": "x-stalled",
+        "serverLimits": {
+          "maxQueuedBytesPerStream": 262144,
+          "maxQueuedBytesPerSession": 2097152,
+          "maxQueuedBytesGlobal": 3145728,
+          "backpressureTimeoutMs": 5000
+        },
+        "pathRateBytesPerSec": 1572864,
+        "load": [
+          2.49,
+          2.9
+        ],
+        "parked": {
+          "sessions": 4,
+          "writes": 16,
+          "writesOk": 16,
+          "streamsComplete": 8,
+          "failCodes": {},
+          "failAtMs": null,
+          "lastWriteDoneMs": 2064,
+          "longestGapMs": {
+            "p50": 343,
+            "max": 346,
+            "overHalfTimeout": 0
+          }
+        },
+        "supply": {
+          "writes": 1002,
+          "failed": 0,
+          "failCodes": []
+        },
+        "stalled": {
+          "pinnedBytes": 1032192,
+          "writes": 3,
+          "failed": 2,
+          "failCodes": [
+            "E_BACKPRESSURE_TIMEOUT"
+          ]
+        },
+        "peakQueuedBytesGlobal": 1572864,
+        "queuedBytesGlobalAfterClose": 0,
+        "forwarderMaxDelayMs": 1327
+      },
+      {
+        "preflight": "check-load: load 2.90 on 10 cores",
+        "case": "x-stalled",
+        "serverLimits": {
+          "maxQueuedBytesPerStream": 262144,
+          "maxQueuedBytesPerSession": 2097152,
+          "maxQueuedBytesGlobal": 3145728,
+          "backpressureTimeoutMs": 5000
+        },
+        "pathRateBytesPerSec": 1572864,
+        "load": [
+          2.9,
+          2.69
+        ],
+        "parked": {
+          "sessions": 4,
+          "writes": 16,
+          "writesOk": 16,
+          "streamsComplete": 8,
+          "failCodes": {},
+          "failAtMs": null,
+          "lastWriteDoneMs": 2075,
+          "longestGapMs": {
+            "p50": 341,
+            "max": 341,
+            "overHalfTimeout": 0
+          }
+        },
+        "supply": {
+          "writes": 1013,
+          "failed": 0,
+          "failCodes": []
+        },
+        "stalled": {
+          "pinnedBytes": 1032192,
+          "writes": 3,
+          "failed": 2,
+          "failCodes": [
+            "E_BACKPRESSURE_TIMEOUT"
+          ]
+        },
+        "peakQueuedBytesGlobal": 1572864,
+        "queuedBytesGlobalAfterClose": 0,
+        "forwarderMaxDelayMs": 1326
+      }
+    ]
   }
 }
