@@ -1,6 +1,10 @@
 # 1.0.0 Release-Readiness Audit — Round 4 (`ace1dc6a` / `development`, 2026-12-12)
 
-For the disposition of these findings and the subsequent gate runs, see the [remediation audit](GA-1.0.0-remediation-audit-2026-12-12.md).
+This report preserves the findings at `ace1dc6a`. The independent audit at
+`d307739d` recovered the expected hidden-directory artifacts and verified
+typed-view BYOB delivery on Bun, Node and Deno. It found a different P0 in
+the release attachment scanner. The follow-up records the fixes and current
+release holds. [Independent comparison](GA-1.0.0-independent-audit-2026-12-12.md#comparison-with-round-four) · [Remediation audit](GA-1.0.0-remediation-audit-2026-12-12.md)
 
 Four parallel adversarial audits were executed against `development` at `ace1dc6a` (after PRs #35–#39):
 1. **Native Engine & Vendored Forks** (`crates/native/`, `vendor/quinn-proto-fork/`, `vendor/wtransport-fork/`)

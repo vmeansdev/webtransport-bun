@@ -1302,6 +1302,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- Native sessions release tracking records when the garbage collector reclaims
+  their streams. A native `/portable` server now releases a stream handle at
+  connection close even if the application keeps its read sink. Holding either
+  half of an open bidirectional stream keeps it visible in `streamsIdle`.
+- If a native session closes during an incoming stream accept, the client
+  iterator and server readable end cleanly. The browser-shaped client reports
+  the documented idle-timeout error when that was the cause. The session
+  disposes the undelivered handle after the wire closes.
 - No stream is starved of connection flow-control credit by streams that
   wrote after it. When the peer's connection window held writes back, the
   vendored quinn-proto woke the waiting streams last in, first out and the

@@ -582,17 +582,21 @@ first; a client session writes the same line to its `connect()` `log` callback,
 once per session, when it has one. The count should stay at zero;
 anything above it is a stream leak in the application.
 
-Server streams in W3C form are the exception: the incoming streams of a root
-`ServerSession` and every stream of a `/portable` session on the native engine
-are held by their session, so a dropped one keeps its slot until the session
-closes and is never counted in `streamsAbandoned`.
+A native server retains incoming W3C streams it accepts on either the root
+`ServerSession` or `/portable` surface. Dropping one leaves its slot held
+until the stream or session ends. The collector can release streams a native
+`/portable` server opens itself. For an unfinished send half, the peer reads
+every byte from completed writes and then receives FIN. The native session
+and server count the abandoned stream. Holding just the readable or writable
+half keeps a bidirectional stream visible to the idle-stream check. If the
+application keeps only a read sink, the server releases its native stream
+handle when the connection closes.
 
-The wasm engine follows that rule for every stream, incoming or created, on
-servers and clients: the session holds each stream object, so garbage
-collection never runs for a dropped one and it keeps its slot until the
-stream ends on the wire (both halves, as above) or the session closes. There
-is nothing to count, so wasm sessions and servers have no
-`streamsAbandoned`; watch `streamsActive` against the caps instead.
+Wasm sessions on both servers and clients retain every stream they open or
+accept. A dropped stream keeps its slot until it ends on the wire or the
+session closes. A bidirectional stream ends once both halves finish.
+To monitor slot use on wasm, compare `streamsActive`
+with the configured caps. The `streamsAbandoned` counter is native-only.
 
 The recommended signal on both engines is the idle-stream check
 (`limits.streamIdleWarningMs`, default 30000 ms; docs/SPEC.md, "Idle
