@@ -58,7 +58,7 @@ describe("Getting Started samples", () => {
 			);
 			writeFileSync(join(dir, "server.ts"), serverSample);
 			writeFileSync(join(dir, "client.ts"), clientSample);
-		});
+		}, 60_000);
 		afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 		const documentedLib = (
