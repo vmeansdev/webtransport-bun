@@ -11,7 +11,7 @@ import {
 	opaqueRunReason,
 } from "../../../../scripts/release-evidence-content.ts";
 import { scrubFile } from "../../../../scripts/release-evidence-lib.ts";
-import { pruneReportMetadata } from "../../../../tools/interop/evidence-privacy.ts";
+import { sanitizeReport } from "../../../../tools/interop/evidence-sanitizer.ts";
 import { RELEASE_FAULT_PROFILES } from "../../../../tools/interop/udp-fault-proxy.ts";
 
 import {
@@ -155,6 +155,65 @@ describe("fault-matrix proof", () => {
 		).toContain("report:");
 		const extra = { ...faultMatrixEvidence(commit), env: { HOME: "/x" } };
 		expect(check(extra)).not.toBe("");
+	});
+});
+
+describe("native command proof", () => {
+	const commit = "0123456789abcdef0123456789abcdef01234567";
+	const gates = nativeGates(commit);
+	const claim = committedClaim("native-local-gates");
+	const expected = gates["commands/bun-test.json"].command;
+	const check = (command: string[]) => {
+		const members = Object.entries({
+			...gates,
+			"commands/bun-test.json": { ...gates["commands/bun-test.json"], command },
+		}).map(([name, value]) => ({
+			name,
+			data: new TextEncoder().encode(JSON.stringify(value)),
+		}));
+		return validateClaimProof(claim, {
+			commit,
+			producerKind: "github-actions",
+			members,
+			root: PROJECT_ROOT,
+		});
+	};
+
+	it("requires the actual argv and refuses narrower suites and other executables", () => {
+		expect(check(expected)).toEqual([]);
+		for (const command of [
+			[expected.join(" ")],
+			["echo", ...expected],
+			["bun", "test", "packages"],
+			expected.slice(0, -2),
+			[...expected.slice(0, -1), "**/test/**"],
+			[...expected, "--ignore", "**/native/**"],
+		])
+			expect(check(command).join("\n")).toContain("no command record runs");
+	});
+
+	it("publishes the precise exclusion glob and still rejects host paths inside arguments", () => {
+		const scrubArgv = (command: string[]) =>
+			scrubFile(
+				"commands/bun-test.json",
+				new TextEncoder().encode(
+					JSON.stringify({ ...gates["commands/bun-test.json"], command }),
+				),
+				{ repoRoots: [], redactHostPaths: false, forbiddenLiterals: [] },
+			);
+		const result = scrubArgv(expected);
+		expect(result.ok).toBe(true);
+		if (!result.ok) throw new Error(result.problems.join("\n"));
+		expect(JSON.parse(new TextDecoder().decode(result.data)).command).toEqual(
+			expected,
+		);
+		for (const extra of [
+			"/tmp/checkout",
+			"**/test/wasm/**/home/runner",
+			"prefix=**/test/wasm/**/srv/runner",
+		]) {
+			expect(scrubArgv([...expected, extra]).ok).toBe(false);
+		}
 	});
 });
 
@@ -366,45 +425,61 @@ describe("evidence content allowlist", () => {
 			expect(opaqueRunReason(line), line).toBeUndefined();
 	});
 
-	it("refuses CI git metadata in a Playwright report until the sanitizer prunes it", () => {
+	it("projects native, WASM and fault reporter configuration before release scanning", () => {
 		const report = playwrightReport();
-		const withGit = {
-			...report,
-			config: {
-				...report.config,
-				metadata: {
-					actualWorkers: 1,
-					ci: {
-						commitHash: commit,
-						buildHref: "https://github.com/x/y/actions/runs/1",
-					},
-					gitCommit: {
-						author: {
-							name: "Someone",
-							email: "someone@example.invalid",
-							time: 1,
-						},
-					},
+		const metadata = {
+			actualWorkers: 1,
+			ci: {
+				commitHash: commit,
+				buildHref: "https://github.com/x/y/actions/runs/1",
+			},
+			gitCommit: {
+				author: {
+					name: "Someone",
+					email: "someone@example.invalid",
+					time: 1,
 				},
 			},
 		};
-		expect(
-			contentProblems(
-				[member("r/interop.json", withGit)],
-				filesFor("chromium-native-interop"),
-			).join("\n"),
-		).toContain("unknown field");
-		expect(
-			contentProblems(
-				[
-					member(
-						"r/interop.json",
-						pruneReportMetadata(structuredClone(withGit)),
-					),
+		const raw = {
+			...report,
+			config: {
+				...report.config,
+				metadata,
+				argv: [
+					"/opt/runner/playwright",
+					"test",
+					"--grep",
+					"private case selection",
 				],
-				filesFor("chromium-native-interop"),
-			),
-		).toEqual([]);
+				failOnFlakyTests: false,
+				filteredProjects: [
+					{
+						metadata,
+						use: { launchOptions: { args: ["--profile=personal"] } },
+					},
+				],
+				projects: report.config.projects.map((project) => ({
+					...project,
+					metadata,
+					extraConfig: "private project option",
+				})),
+			},
+		};
+		const clean = sanitizeReport(raw);
+		expect(clean).toEqual(report);
+		for (const [claim, name] of [
+			["chromium-native-interop", "interop-evidence.json"],
+			["chromium-wasm-interop", "interop-evidence-wasm.json"],
+			["fault-matrix", "fault-matrix-report.json"],
+		] as const) {
+			expect(
+				contentProblems([member(name, raw)], filesFor(claim)).join("\n"),
+			).toContain("unknown field");
+			expect(contentProblems([member(name, clean)], filesFor(claim))).toEqual(
+				[],
+			);
+		}
 	});
 
 	it("accepts Playwright's serialized webServer.wait and nothing inside it", () => {

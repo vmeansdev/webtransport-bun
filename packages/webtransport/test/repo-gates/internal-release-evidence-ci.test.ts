@@ -8,6 +8,7 @@ import {
 	type RegisteredClaim,
 	validateRegistry,
 } from "../../../../scripts/release-claims.ts";
+import { runSourceProblem } from "../../../../scripts/release-evidence-lib.ts";
 
 import {
 	CLI,
@@ -42,6 +43,30 @@ setDefaultTimeout(60_000);
 afterEach(cleanupTemp);
 
 describe("release evidence lifecycle", () => {
+	it("binds registered push, dispatch and scheduled runs to their candidate checkout", () => {
+		const commit = "a".repeat(40);
+		for (const event of ["push", "workflow_dispatch", "schedule"]) {
+			expect(
+				runSourceProblem({ event, headSha: commit }, commit),
+			).toBeUndefined();
+			expect(
+				runSourceProblem({ event, headSha: "b".repeat(40) }, commit),
+			).toContain("not the candidate");
+		}
+		// The separate workflow_run publisher consumes a release run's artifacts.
+		// The registered producer for the package proof is that original release run.
+		for (const event of [
+			"pull_request",
+			"pull_request_target",
+			"workflow_run",
+			undefined,
+		]) {
+			expect(runSourceProblem({ event, headSha: commit }, commit)).toContain(
+				"exact candidate checkout",
+			);
+		}
+	});
+
 	it("upload is a dry run by default and never creates a release unasked", () => {
 		const fixture = makeFixture();
 		cli(fixture, "bind", "--commit", fixture.commit, "--tag", TAG);
@@ -132,6 +157,12 @@ describe("release evidence lifecycle", () => {
 				{ conclusion: "failure" },
 				artifact,
 			);
+			state.runs["14"] = runView(
+				fixture,
+				14,
+				{ event: "pull_request" },
+				artifact,
+			);
 		});
 		const fetch = (id: string) =>
 			cli(
@@ -150,6 +181,11 @@ describe("release evidence lifecycle", () => {
 		const failedRun = fetch("13");
 		expect(failedRun.status).toBe(1);
 		expect(failedRun.stderr).toContain("concluded failure");
+		const merged = fetch("14");
+		expect(merged.status).toBe(1);
+		expect(merged.stderr).toContain(
+			"event pull_request does not establish an exact candidate checkout",
+		);
 		const ok = fetch("11");
 		expect(ok.status, ok.stderr).toBe(0);
 		const entry = manifest(fixture).entries[0];
@@ -348,8 +384,10 @@ describe("release evidence lifecycle", () => {
 		).toBe(0);
 		expect(cli(fixture, "verify", "--integrity-only").status).toBe(0);
 		writeState(fixture, (state) => {
-			(state.runs["55"] as Record<string, unknown>).path =
-				".github/workflows/scratch.yml";
+			Object.assign(state.runs["55"] as Record<string, unknown>, {
+				path: ".github/workflows/scratch.yml",
+				event: "pull_request",
+			});
 		});
 		const moved = cli(fixture, "verify", "--integrity-only");
 		expect(moved.status).toBe(1);
@@ -357,6 +395,9 @@ describe("release evidence lifecycle", () => {
 			"ran .github/workflows/scratch.yml, not .github/workflows/fuzz.yml",
 		);
 		expect(moved.stderr).toContain("does not accept this producer");
+		expect(moved.stderr).toContain(
+			"event pull_request does not establish an exact candidate checkout",
+		);
 	});
 
 	it("refuses a producer whose workflow at the candidate is not the reviewed one", () => {

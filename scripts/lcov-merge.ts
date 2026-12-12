@@ -1,3 +1,5 @@
+import { posix, win32 } from "node:path";
+
 /**
  * Merge Bun LCOV reports written by separate test processes.
  *
@@ -8,13 +10,35 @@
  */
 type FileCoverage = { lines: Map<number, number>; fnf: number; fnh: number };
 
-export function mergeLcov(reports: string[]): string {
+/** Bun reports source names relative to the test process's working directory
+ * or as absolute paths. Only files within the checkout belong to its coverage. */
+export function mergeLcov(
+	reports: string[],
+	repoRoot: string,
+	reportCwd = repoRoot,
+): string {
+	const paths = /^(?:[A-Z]:|[/\\]{2})/i.test(repoRoot) ? win32 : posix;
 	const files = new Map<string, FileCoverage>();
 	for (const report of reports) {
 		let current: FileCoverage | undefined;
-		for (const line of report.split("\n")) {
+		for (const line of report.split(/\r?\n/)) {
 			if (line.startsWith("SF:")) {
-				const name = line.slice(3);
+				current = undefined;
+				const source = line.slice(3);
+				if (!source || (paths === posix && /^(?:[A-Z]:|\\|\/\/)/i.test(source)))
+					continue;
+				const relative = paths.relative(
+					repoRoot,
+					paths.resolve(reportCwd, source),
+				);
+				if (
+					!relative ||
+					relative === ".." ||
+					relative.startsWith(`..${paths.sep}`) ||
+					paths.isAbsolute(relative)
+				)
+					continue;
+				const name = relative.split(paths.sep).join("/");
 				current = files.get(name) ?? { lines: new Map(), fnf: 0, fnh: 0 };
 				files.set(name, current);
 				continue;

@@ -64,14 +64,16 @@ const EMBEDDED_ABSOLUTE_PATH_PATTERN = new RegExp(
 );
 
 /**
- * Genuinely public protocol values that are path-shaped. Kept as exact strings
- * so the exemption cannot widen into a subtree escape hatch.
+ * Genuinely public, path-shaped values. Match the entire value so an appended
+ * or embedded host path never inherits the exemption.
  */
 const PUBLIC_VALUE_ALLOWLIST: ReadonlySet<string> = new Set([
 	"/",
 	"/cert-hash",
 	"/close-events",
 	"/execution-identity",
+	// The native unit-test runner records this repository-relative exclusion.
+	"**/test/wasm/**",
 ]);
 
 export const REDACTED_VALUE = "[redacted-host-path]";
@@ -728,33 +730,4 @@ export function findEncodedPayloadViolations(
 			violations.push({ pointer: "/ (strings joined)", reason: joined });
 	}
 	return violations;
-}
-
-/**
- * Playwright's JSON report records `config.metadata` (and each project's
- * copy): on CI that includes `gitCommit` (author and committer names and
- * e-mail addresses, the commit subject and body) and `ci` links. None of it
- * is evidence and the author identity is personal data, so a report keeps
- * only `actualWorkers` there. Applied at the generation boundary
- * (evidence-sanitizer.ts); the release evidence content schema refuses
- * anything else.
- */
-export function pruneReportMetadata(document: unknown): unknown {
-	if (document === null || typeof document !== "object") return document;
-	const config = (document as { config?: unknown }).config;
-	if (config === null || typeof config !== "object") return document;
-	const prune = (holder: Record<string, unknown>) => {
-		const metadata = holder.metadata;
-		if (metadata === null || typeof metadata !== "object") return;
-		const workers = (metadata as { actualWorkers?: unknown }).actualWorkers;
-		holder.metadata =
-			typeof workers === "number" ? { actualWorkers: workers } : {};
-	};
-	prune(config as Record<string, unknown>);
-	const projects = (config as { projects?: unknown }).projects;
-	if (Array.isArray(projects))
-		for (const project of projects)
-			if (project !== null && typeof project === "object")
-				prune(project as Record<string, unknown>);
-	return document;
 }

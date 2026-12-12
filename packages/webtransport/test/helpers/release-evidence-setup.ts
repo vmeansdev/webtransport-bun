@@ -193,7 +193,16 @@ export const REGISTRY: { schemaVersion: 1; claims: RegisteredClaim[] } = {
 			gaRequired: true,
 			proof: {
 				kind: "command-records",
-				commandPatterns: ["cargo test", "bun test"],
+				requiredCommands: [
+					["cargo", "test", "--workspace"],
+					[
+						"bun",
+						"scripts/test-parallel.ts",
+						"packages",
+						"--ignore",
+						"**/test/wasm/**",
+					],
+				],
 				files: [
 					{ match: "commands/*.json", schema: "command-record" },
 					{ match: "summary.json", schema: "command-summary" },
@@ -452,13 +461,14 @@ export function nativeGates(commit: string) {
 		"commands/cargo-test.json": commandRecord(commit, "cargo-test", [
 			"cargo",
 			"test",
-			"-p",
-			"native",
+			"--workspace",
 		]),
 		"commands/bun-test.json": commandRecord(commit, "bun-test", [
 			"bun",
-			"test",
-			"packages/",
+			"scripts/test-parallel.ts",
+			"packages",
+			"--ignore",
+			"**/test/wasm/**",
 		]),
 		"summary.json": {
 			schemaVersion: 1,
@@ -774,6 +784,7 @@ export function runView(
 	if (!workflow) throw new Error(`no fixture workflow ${workflowName}`);
 	return {
 		databaseId: id,
+		event: "push",
 		headSha: fixture.commit,
 		status: "completed",
 		conclusion: "success",

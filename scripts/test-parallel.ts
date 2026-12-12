@@ -27,7 +27,7 @@
  */
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Glob } from "bun";
 import { mergeLcov } from "./lcov-merge.js";
 
@@ -149,7 +149,11 @@ if (coverageDir) {
 	].map((f) => join(coverageDir, f));
 	writeFileSync(
 		join(coverageDir, "lcov.info"),
-		mergeLcov(await Promise.all(reports.map((f) => Bun.file(f).text()))),
+		mergeLcov(
+			await Promise.all(reports.map((f) => Bun.file(f).text())),
+			resolve(import.meta.dir, ".."),
+			process.cwd(),
+		),
 	);
 	rmSync(join(coverageDir, "parts"), { recursive: true, force: true });
 	console.log(`coverage: merged ${reports.length} reports`);

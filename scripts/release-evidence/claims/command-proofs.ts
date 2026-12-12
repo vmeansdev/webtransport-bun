@@ -53,9 +53,18 @@ export function commandRecords(
 				`${name}: summary recordCount does not match the bundled records`,
 			);
 	}
-	const joined = records.map((r) =>
-		Array.isArray(r.doc.command) ? r.doc.command.join(" ") : "",
-	);
+	const commands = records.map(({ doc }) => doc.command).filter(Array.isArray);
+	for (const expected of spec.requiredCommands ?? []) {
+		if (
+			!commands.some(
+				(argv) =>
+					argv.length === expected.length &&
+					argv.every((arg, index) => arg === expected[index]),
+			)
+		)
+			problems.push(`no command record runs ${JSON.stringify(expected)}`);
+	}
+	const joined = commands.map((argv) => argv.join(" "));
 	for (const pattern of spec.commandPatterns ?? []) {
 		if (!joined.some((command) => command.includes(pattern)))
 			problems.push(`no command record runs ${JSON.stringify(pattern)}`);

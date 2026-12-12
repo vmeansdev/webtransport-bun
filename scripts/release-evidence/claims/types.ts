@@ -35,6 +35,8 @@ export type ProofKind =
 	| {
 			kind: "command-records";
 			minRecords?: number;
+			/** Each invocation must match a record's complete argument vector. */
+			requiredCommands?: string[][];
 			commandPatterns?: string[];
 			platforms?: string[];
 	  }

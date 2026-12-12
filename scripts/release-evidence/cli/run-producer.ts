@@ -6,6 +6,7 @@ import {
 	listRunArtifacts,
 	producerPolicyFailures,
 	registryTextAt,
+	runSourceProblem,
 	runWorkflowPath,
 } from "../../release-evidence-lib.ts";
 
@@ -40,11 +41,12 @@ export function verifiedRunProducer(
 			"--repo",
 			repository,
 			"--json",
-			"databaseId,headSha,status,conclusion,workflowName,attempt,jobs",
+			"databaseId,event,headSha,status,conclusion,workflowName,attempt,jobs",
 		],
 		root,
 	) as {
 		databaseId: number;
+		event: string;
 		headSha: string;
 		status: string;
 		conclusion: string;
@@ -58,10 +60,8 @@ export function verifiedRunProducer(
 		throw new Error(
 			`run ${runId} is workflow ${run.workflowName}, not ${workflow}`,
 		);
-	if (run.headSha !== commit)
-		throw new Error(
-			`run ${runId} built ${run.headSha}, not the candidate ${commit}`,
-		);
+	const sourceProblem = runSourceProblem(run, commit);
+	if (sourceProblem) throw new Error(`run ${runId} ${sourceProblem}`);
 	if (run.status === "completed") {
 		if (status === "passed" && run.conclusion !== "success")
 			throw new Error(

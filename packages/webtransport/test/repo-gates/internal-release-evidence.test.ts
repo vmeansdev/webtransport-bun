@@ -608,7 +608,7 @@ describe("manifest and claim registry contract", () => {
 		];
 		expect(
 			validateClaimProof(native, ctx(partial, "github-actions")).join("\n"),
-		).toContain("bun test");
+		).toContain("scripts/test-parallel.ts");
 		// ...and command records are tool output: never accepted from --local.
 		expect(validateClaimProof(native, ctx(partial)).join("\n")).toContain(
 			"GitHub Actions run",
