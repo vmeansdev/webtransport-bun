@@ -5,6 +5,7 @@
  * it, and its connection, for the life of the process. The teardown is an
  * expected one, so nothing is printed to the application's stderr.
  */
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "bun:test";
 import { createServer, type ServerSession } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
@@ -89,8 +90,9 @@ describe("a native session whose worker is torn down", () => {
 		const child = Bun.spawn(
 			[
 				process.execPath,
-				new URL("../../helpers/worker-teardown-child.ts", import.meta.url)
-					.pathname,
+				fileURLToPath(
+					new URL("../../helpers/worker-teardown-child.ts", import.meta.url),
+				),
 			],
 			{ stdout: "pipe", stderr: "pipe", env: process.env },
 		);
