@@ -33,7 +33,7 @@ import {
 	type IsolatedRssSample,
 	parseProcessRssMb,
 } from "./isolated-rss-wrapper.ts";
-import { evaluateCycleRepeat } from "./rss-cycle-repeat.ts";
+import { type CycleSample, evaluateCycleRepeat } from "./rss-cycle-repeat.ts";
 
 const TEMP_ROOTS: string[] = [];
 
@@ -640,6 +640,36 @@ describe("Task 14 distributed scale evidence", () => {
 			"overload phase did not recover to its steady-state gauge baseline",
 		]);
 	});
+
+	test("records the actual purge result in each cycle of both allocator arms", async () => {
+		const root = mkdtempSync(join(tmpdir(), "webtransport-cycle-relief-"));
+		TEMP_ROOTS.push(root);
+		for (const disabled of [false, true]) {
+			const artifact = join(root, disabled ? "disabled.json" : "enabled.json");
+			const completed = await runCommandWithBoundedOutput(
+				[process.execPath, "tools/load/rss-cycle-repeat.ts"],
+				{
+					env: {
+						LOAD_SCALE_ARTIFACT_OUT: artifact,
+						WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF: disabled ? "1" : "0",
+					},
+					outerTimeoutMs: 15_000,
+				},
+			);
+			expect(completed.timedOut).toBe(false);
+			const result = JSON.parse(readFileSync(artifact, "utf8")) as {
+				warmup: CycleSample;
+				cycles: CycleSample[];
+			};
+			expect(result.cycles).toHaveLength(3);
+			for (const sample of [result.warmup, ...result.cycles]) {
+				expect(sample.allocatorRelief?.applied).toBe(!disabled);
+				expect(sample.allocatorRelief?.refusedReason).toBe(
+					disabled ? "disabled" : null,
+				);
+			}
+		}
+	}, 40_000);
 
 	test("fails the 3-cycle repeat when post-close RSS grows across cycles", () => {
 		expect(

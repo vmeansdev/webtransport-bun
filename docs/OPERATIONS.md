@@ -998,7 +998,7 @@ falls back to its default. The process is never aborted.
 | `WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS` | off | `1` arms per-process incoming-datagram batch counters, readable only through `__TESTING__` (JavaScript side, read at module load) |
 | `WEBTRANSPORT_STREAM_BATCH_DIAGNOSTICS` | off | `1` accumulates per-process stream-chunk crossing counters, readable only through `__TESTING__` (JavaScript side) |
 | `WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN` | on | `0` copies every received client datagram instead of retaining large transport buffers |
-| `WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF` | off | `1` skips the allocator purge after a drained server close (a leak falsifier for RSS campaigns) |
+| `WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF` | off | `1` disables the explicit mimalloc purge in `releaseNativeMemory()`, including the purge-disabled RSS campaign and cycle controls |
 
 Two cases are refused at `createServer` rather than replaced by a default,
 because the request itself cannot be honoured. Both fail with a recoverable

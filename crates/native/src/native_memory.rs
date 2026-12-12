@@ -1,21 +1,14 @@
-//! Best-effort allocator residency release after a fully drained server close.
+//! Best-effort native allocator collection for explicit `releaseNativeMemory()` calls.
 //!
-//! DISPROVEN FOR THIS WORKLOAD (2026-08-03, macOS): a pre-registered on/off
-//! A/B at the same SHA — two runs per arm on both the 4-session strict smoke
-//! and the 200-session drain-all lane — measured a median post-close RSS
-//! improvement of 0.086 MB (smoke) and 0.047 MB (200-session) against a
-//! 1.0 MB retention gate. `malloc_zone_pressure_relief(NULL, 0)` reported
-//! ~0 bytes released: the post-close residual is not reclaimable free pages
-//! in the default malloc zones (Bun's JS heap uses mimalloc, and quinn's
-//! buffers were not sitting in releasable spans). The close-path wiring was
-//! therefore reverted; this module and its tests remain as the recorded
-//! implementation and disproof so the experiment is not silently repeated.
+//! The addon uses mimalloc. Each call collects on the calling thread and dispatches
+//! one collection task to each of the server and client runtimes. The RSS campaign
+//! invokes the export before each comparator sample. The cycle driver invokes it
+//! after each server close and records whether collection ran.
 //!
-//! If a platform or allocator change makes this worth retrying, rerun the
-//! same A/B before wiring it back in. It must only ever run after the drain
-//! seam reports zero logical work, close success must never depend on it, and
-//! the reported byte figure is allocator-reported — NOT verified against RSS
-//! and never a retain/reject criterion on its own.
+//! An earlier macOS experiment called `malloc_zone_pressure_relief` during server
+//! close. Its median RSS improvement was 0.086 MB at four sessions and 0.047 MB
+//! at 200 sessions, below the 1.0 MB retention gate. Server close releases its
+//! transport resources independently of this optional allocator operation.
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResidencyRelief {
@@ -26,11 +19,9 @@ pub struct ResidencyRelief {
     pub refused_reason: Option<&'static str>,
 }
 
-/// Release idle allocator pages once a server close has fully drained.
-///
-/// `drained` must come from the post-drain seam (zero sessions, tasks, and
-/// gauges). When it is false the call refuses instead of touching the
-/// allocator, which doubles as the drain-ordering observable for tests.
+/// Collect free pages on this thread. A caller that requires a fully drained
+/// workload can pass its drain result here. The explicit N-API operation also
+/// supports live traffic and requests collection unconditionally.
 pub fn release_drained_residency(drained: bool) -> ResidencyRelief {
     if std::env::var_os("WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF").is_some_and(|v| v == "1") {
         return ResidencyRelief {
