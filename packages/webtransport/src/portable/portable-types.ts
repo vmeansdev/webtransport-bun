@@ -104,6 +104,10 @@ export interface PortableServerSession {
 		datagramsOut: number;
 		streamsActive: number;
 		queuedBytes: number;
+		/** Stream writes that had to wait to be taken, once per write. */
+		streamWriteWaitCount: number;
+		/** Stream writes that failed with `E_BACKPRESSURE_TIMEOUT`. */
+		streamWriteTimeoutCount: number;
 		/** Active streams unused for `limits.streamIdleWarningMs`. */
 		streamsIdle?: number;
 	};

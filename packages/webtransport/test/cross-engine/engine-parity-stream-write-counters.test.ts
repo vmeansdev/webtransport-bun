@@ -18,6 +18,7 @@ import {
 	type Side,
 	streamOutcome,
 	WAIT_MS,
+	withRig,
 } from "../helpers/engine-parity-rig.js";
 import { readWithTimeout, sleep, withTimeout } from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
@@ -174,7 +175,32 @@ function streamWriteCounterCases(): ParityCase[] {
 	]);
 }
 
-const cases = streamWriteCounterCases();
+/** A `/portable` server session reports the same counters. */
+const portableCase: ParityCase = {
+	name: "a /portable server session counts a stream write that times out",
+	expected: {
+		write: "E_BACKPRESSURE_TIMEOUT",
+		session: { wait: 1, timeout: 1 },
+	},
+	run: (engine) =>
+		withRig(
+			engine,
+			{ limits: { backpressureTimeoutMs: TIMEOUT_MS } },
+			async (rig) => {
+				const client = await rig.open();
+				const session = await rig.session();
+				await openWritten(client, 1);
+				const accepted = await acceptNext(
+					session.incomingBidirectionalStreams.getReader() as never,
+				);
+				const writer = accepted.writable.getWriter();
+				const result = code(await write(writer, 32 * BIG));
+				return { write: result, session: counts(session.metricsSnapshot()) };
+			},
+		),
+};
+
+const cases = [...streamWriteCounterCases(), portableCase];
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {
