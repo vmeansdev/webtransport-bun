@@ -398,6 +398,7 @@ jobs:
         run: cd tools/interop && bun run playwright test -c playwright.fault.config.ts
         timeout-minutes: 20
       - name: Verify and collect the fault-matrix evidence
+        id: validate_fault
         if: always()
         run: |
           cd tools/interop
@@ -406,12 +407,14 @@ jobs:
           bun ../../scripts/release-evidence.ts scan --schema fault-matrix-evidence --input "$RUNNER_TEMP/fault-evidence/fault-matrix.json"
           cp fault-matrix-report.json "$RUNNER_TEMP/fault-evidence/"
       - name: Upload fault-matrix evidence
-        if: always()
+        if: success() && steps.validate_fault.outcome == 'success'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
         with:
           name: release-evidence-fault-matrix
-          path: ${{ runner.temp }}/fault-evidence/
-          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/fault-evidence/fault-matrix.json
+            ${{ runner.temp }}/fault-evidence/fault-matrix-report.json
+          if-no-files-found: error
           retention-days: 90
 
   test:

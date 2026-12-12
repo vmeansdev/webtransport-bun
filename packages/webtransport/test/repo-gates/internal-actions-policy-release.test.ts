@@ -581,6 +581,29 @@ describe("GitHub Actions release policy", () => {
 			"verify-evidence.ts --interop fault-matrix-report.json",
 		);
 		expect(faultJob).toContain("name: release-evidence-fault-matrix");
+		const faultSteps = parseWorkflow(test).jobs?.["fault-matrix"]?.steps ?? [];
+		const validation = faultSteps.findIndex(
+			(step) => step.id === "validate_fault",
+		);
+		const upload = faultSteps.findIndex(
+			(step) => step.name === "Upload fault-matrix evidence",
+		);
+		expect(validation).toBeGreaterThanOrEqual(0);
+		expect(upload).toBeGreaterThan(validation);
+		expect(faultSteps[upload]?.if).toBe(
+			"success() && steps.validate_fault.outcome == 'success'",
+		);
+		const artifact = faultSteps[upload]?.with as {
+			path: string;
+			"if-no-files-found": string;
+		};
+		const checkedPaths = artifact.path.trim().split("\n");
+		const directory = "$" + "{{ runner.temp }}/fault-evidence/";
+		expect(checkedPaths).toEqual([
+			directory + "fault-matrix.json",
+			directory + "fault-matrix-report.json",
+		]);
+		expect(artifact["if-no-files-found"]).toBe("error");
 		const faultConfig = readFileSync(
 			join(PROJECT_ROOT, "tools", "interop", "playwright.fault.config.ts"),
 			"utf8",
