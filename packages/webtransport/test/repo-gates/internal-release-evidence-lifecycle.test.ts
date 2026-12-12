@@ -72,7 +72,7 @@ describe("release evidence lifecycle", () => {
 				.entries.map((e) => e.asset)
 				.sort(),
 		).toEqual([
-			"evidence-iwa-direct-sockets-iwa-42-1.json",
+			"evidence-iwa-direct-sockets-iwa-42-1.tar.gz",
 			"evidence-native-local-gates-test-41-1.tar.gz",
 		]);
 		expect(readState(fixture).releases[TAG]?.isPrerelease).toBe(true);
@@ -90,7 +90,7 @@ describe("release evidence lifecycle", () => {
 			readiness: "ready",
 		});
 		expect(manifest(fixture).promotion?.assets.map((a) => a.name)).toEqual([
-			"evidence-iwa-direct-sockets-iwa-42-1.json",
+			"evidence-iwa-direct-sockets-iwa-42-1.tar.gz",
 			"evidence-native-local-gates-test-41-1.tar.gz",
 		]);
 		const locked = cli(fixture, "verify", "--require-ready");

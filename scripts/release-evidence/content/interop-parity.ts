@@ -18,6 +18,9 @@ import {
 	text,
 } from "./schema-builders.ts";
 
+// The v1 producer wrote base64 pins. The v2 producer emits lowercase hex.
+const iwaFingerprint = oneOf(sha256, str({ kind: "base64", bytes: 32 }));
+
 export const iwaEvidence = obj(
 	{
 		schemaVersion: int,
@@ -44,8 +47,8 @@ export const iwaEvidence = obj(
 		reconnects: arr(obj({ attempt: int, payload: ident(64) }), 16),
 		certificateRotation: obj({
 			oldPinRejected: bool,
-			oldHash: str({ kind: "base64", bytes: 32 }),
-			newHash: str({ kind: "base64", bytes: 32 }),
+			oldHash: iwaFingerprint,
+			newHash: iwaFingerprint,
 			payload: ident(64),
 		}),
 		browser: text(400),
@@ -55,7 +58,7 @@ export const iwaEvidence = obj(
 		unsignedBundlePath: path(),
 		unsignedBundleSha256: sha256,
 		browserVersion: ident(64),
-		browserChannel: ident(64),
+		browserChannel: lit("playwright-chromium", "chrome-beta"),
 		browserExecutable: nullable(path()),
 		localNetworkPermission: ident(64),
 		playwrightVersion: ident(32),
@@ -68,10 +71,8 @@ export const iwaEvidence = obj(
 		"signedBundlePath",
 		"unsignedBundlePath",
 		"browserExecutable",
-		"browserChannel",
 		"localNetworkPermission",
 		"playwrightVersion",
-		"signedBundleSha256",
 		"unsignedBundleSha256",
 		"browserVersion",
 	],

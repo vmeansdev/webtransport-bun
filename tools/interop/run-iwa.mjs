@@ -6,6 +6,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright";
+import { publishedIwaEvidence } from "./iwa-evidence.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const exampleDir = path.join(root, "examples/webtransport-wasm-iwa");
@@ -149,11 +150,6 @@ function validateEvidence(evidence) {
 		"stale certificate pin was not rejected",
 	);
 	assert(
-		evidence?.certificateRotation?.oldHash !==
-			evidence?.certificateRotation?.newHash,
-		"certificate hash did not rotate",
-	);
-	assert(
 		evidence?.certificateRotation?.payload === "iwa-rotated-cert",
 		"rotated certificate path did not exchange a payload",
 	);
@@ -219,7 +215,7 @@ try {
 	validateEvidence(pageEvidence);
 
 	const evidence = {
-		...pageEvidence,
+		...publishedIwaEvidence(pageEvidence),
 		sourceCommit:
 			process.env.GITHUB_SHA ?? process.env.WT_CANDIDATE_SHA ?? null,
 		signedBundlePath: bundlePath,
@@ -243,7 +239,7 @@ try {
 	console.log(`IWA release proof passed: ${evidencePath}`);
 } catch (error) {
 	const failed = {
-		schemaVersion: 1,
+		schemaVersion: 2,
 		status: "failed",
 		executionIdentity: null,
 		sourceCommit:

@@ -33,7 +33,7 @@ import {
 import {
 	cleanupTemp,
 	FAKE_TOKEN,
-	iwaEvidence,
+	iwaEvidencePair,
 	nativeGates,
 	PROJECT_ROOT,
 	playwrightReport,
@@ -537,6 +537,10 @@ describe("manifest and claim registry contract", () => {
 		});
 		const native = registered("native-local-gates");
 		const iwa = registered("iwa-direct-sockets");
+		const iwaMembers = (sha: string) =>
+			Object.entries(iwaEvidencePair(sha)).map(([name, value]) =>
+				json(name, value),
+			);
 		const interop = registered("chromium-native-interop");
 		expect(
 			validateClaimProof(native, ctx([json("x.json", {})])).length,
@@ -559,24 +563,15 @@ describe("manifest and claim registry contract", () => {
 		expect(
 			validateClaimProof(
 				iwa,
-				ctx(
-					[json("evidence.json", iwaEvidence("f".repeat(40)))],
-					"github-actions",
-				),
+				ctx(iwaMembers("f".repeat(40)), "github-actions"),
 			).join("\n"),
 		).toContain("sourceCommit");
 		// IWA proof is tool output: only a fetched iwa.yml artifact counts.
 		expect(
-			validateClaimProof(
-				iwa,
-				ctx([json("evidence.json", iwaEvidence(commit))]),
-			).join("\n"),
+			validateClaimProof(iwa, ctx(iwaMembers(commit))).join("\n"),
 		).toContain("GitHub Actions run");
 		expect(
-			validateClaimProof(
-				iwa,
-				ctx([json("evidence.json", iwaEvidence(commit))], "github-actions"),
-			),
+			validateClaimProof(iwa, ctx(iwaMembers(commit), "github-actions")),
 		).toEqual([]);
 		// A Playwright report carries no commit: only an Actions run binds it.
 		expect(

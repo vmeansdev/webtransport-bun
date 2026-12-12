@@ -45,7 +45,7 @@ is refused:
 | `release-smoke.json` | fuzz gates | The eight registered targets used their respective corpora, completed the requested duration and reported positive execution counts. Both property commands ran passing tests. All ten commands exited successfully within their watchdogs in the producing GitHub Actions run. |
 | llvm-cov + Bun LCOV reports | coverage gates | `scripts/check-llvm-cov-floors.py` re-run over the bundled reports passes; from a GitHub Actions run |
 | soak aggregate | soak 24h / 72h | `status: pass`, candidate commit, every segment passed, the full duration |
-| `run-iwa.mjs` evidence | IWA Direct Sockets | every functional check of `validateEvidence`, `sourceCommit` = candidate |
+| `run-iwa.mjs` evidence | IWA Direct Sockets | Playwright Chromium and Chrome Beta each pass every functional check at the candidate commit and report the same signed bundle SHA-256. |
 | `candidate-identity.json` | package artifact | bound to the candidate and the release workflow run |
 | distributed-scale artifact | scale 10k (not GA-blocking) | promotable, `source.sha` = candidate, ≥ 10 000 sessions |
 | review record `{kind: "review", commit, reviewer, scope, verdict: "pass", findings: {P0..P4: 0}}` | auto-review | all counts zero |
@@ -56,6 +56,11 @@ The native unit proof matches the full recorded argument vector for
 For an exact checkout, dispatch the test and coverage workflows on the candidate
 tag. A pull request can test a synthetic merge commit even when the run's head
 field names the branch.
+
+The v2 IWA producer writes the two certificate fingerprints as lowercase hex.
+Intact v1 base64 fingerprints remain valid. If host-path redaction consumes a
+leading-slash v1 fingerprint, dispatch `iwa.yml` on a candidate containing the
+v2 producer to obtain fresh evidence.
 
 ### Content is allowlisted
 

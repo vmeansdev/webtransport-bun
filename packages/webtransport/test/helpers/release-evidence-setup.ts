@@ -482,9 +482,12 @@ export function nativeGates(commit: string) {
 	};
 }
 
-export function iwaEvidence(commit: string) {
+export function iwaEvidence(
+	commit: string,
+	browserChannel = "playwright-chromium",
+) {
 	return {
-		schemaVersion: 1,
+		schemaVersion: 2,
 		status: "passed",
 		executionIdentity: "browser-iwa-direct-sockets",
 		protocol: "isolated-app:",
@@ -504,16 +507,27 @@ export function iwaEvidence(commit: string) {
 		})),
 		certificateRotation: {
 			oldPinRejected: true,
-			oldHash: "p3Lq8Wc0zZ1Hn5uR2o7yJx4tKbV9mA6sGdEfIhUjNkM=",
-			newHash: "Qw9Er7Ty5Ui3Op1As2Df4Gh6Jk8Lz0Xc+Vb/Nm1Qa2W=",
+			oldHash: createHash("sha256")
+				.update(`old pin ${browserChannel}`)
+				.digest("hex"),
+			newHash: createHash("sha256")
+				.update(`new pin ${browserChannel}`)
+				.digest("hex"),
 			payload: "iwa-rotated-cert",
 		},
 		sourceCommit: commit,
 		signedBundleSha256: createHash("sha256").update("bundle").digest("hex"),
 		browserVersion: "142.0.7444.0",
-		browserChannel: "chrome-beta",
+		browserChannel,
 		localNetworkPermission: "pregranted-for-automated-proof",
 		playwrightVersion: "1.58.2",
+	};
+}
+
+export function iwaEvidencePair(commit: string) {
+	return {
+		"evidence.json": iwaEvidence(commit, "playwright-chromium"),
+		"evidence-chrome-beta.json": iwaEvidence(commit, "chrome-beta"),
 	};
 }
 
@@ -885,14 +899,11 @@ export function runView(
 }
 
 /** IWA evidence the way iwa.yml uploads it, fetched from that run. */
-export function fetchIwa(
-	fixture: Fixture,
-	runId = 42,
-	evidence: unknown = iwaEvidence(fixture.commit),
-) {
-	const artifact = writeTree(temp("wt-evidence-iwa-"), {
-		".release-evidence/iwa/evidence.json": evidence,
-		".release-evidence/iwa/origin.txt": "isolated-app://fixture\n",
+export function fetchIwa(fixture: Fixture, runId = 42) {
+	const artifact = temp("wt-evidence-iwa-");
+	writeTree(join(artifact, ".release-evidence", "iwa"), {
+		...iwaEvidencePair(fixture.commit),
+		"origin.txt": "isolated-app://fixture\n",
 	});
 	const name = `iwa-proof-${fixture.commit}`;
 	writeState(fixture, (state) => {
@@ -913,6 +924,9 @@ export function fetchIwa(
 		name,
 		"--select",
 		".release-evidence/iwa/evidence.json",
+		"--select",
+		".release-evidence/iwa/evidence-chrome-beta.json",
+		"--redact-host-paths",
 		"--claim",
 		"iwa-direct-sockets",
 		"--id",

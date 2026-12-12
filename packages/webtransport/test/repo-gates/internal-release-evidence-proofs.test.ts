@@ -19,6 +19,7 @@ import {
 	commandRecord,
 	fuzzSmoke,
 	iwaEvidence,
+	iwaEvidencePair,
 	nativeGates,
 	PROJECT_ROOT,
 	playwrightReport,
@@ -753,7 +754,9 @@ describe("evidence content allowlist", () => {
 			],
 			[
 				"iwa-direct-sockets",
-				[member("iwa/evidence.json", iwaEvidence(commit))],
+				Object.entries(iwaEvidencePair(commit)).map(([name, record]) =>
+					member(`iwa/${name}`, record),
+				),
 			],
 			[
 				"auto-review-zero-p0-p4",

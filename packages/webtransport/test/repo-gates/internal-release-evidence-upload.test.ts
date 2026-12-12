@@ -272,7 +272,7 @@ describe("release evidence lifecycle", () => {
 			);
 			expect(upload.stderr, what).toContain(message);
 			expect(upload.stderr, what).toContain(
-				"withdrawn: evidence-iwa-direct-sockets-iwa-42-1.json",
+				"withdrawn: evidence-iwa-direct-sockets-iwa-42-1.tar.gz",
 			);
 			const state = readState(fixture);
 			expect(

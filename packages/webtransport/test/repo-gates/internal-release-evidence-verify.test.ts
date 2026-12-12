@@ -33,11 +33,12 @@ describe("release evidence lifecycle", () => {
 	it("always hashes downloaded assets, even when the API omits digests", () => {
 		const fixture = makeFixture();
 		readyCandidate(fixture);
-		const name = "evidence-iwa-direct-sockets-iwa-42-1.json";
+		const name = "evidence-iwa-direct-sockets-iwa-42-1.tar.gz";
 		const path = join(releaseDir(fixture), name);
-		const original = readFileSync(path, "utf8");
+		const downloaded = readFileSync(path);
 		// Same size, different bytes; the release API reports no digest.
-		writeFileSync(path, original.replace("iwa-datagram", "iwa-datagrxm"));
+		downloaded.writeUInt8(downloaded.readUInt8(0) ^ 1, 0);
+		writeFileSync(path, downloaded);
 		writeState(fixture, (state) => {
 			(state.releases[TAG] as FakeRelease).omitDigests = true;
 		});

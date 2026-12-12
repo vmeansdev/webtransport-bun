@@ -19,7 +19,7 @@ import {
 	fetchIwa,
 	fuzzSmoke,
 	inputDir,
-	iwaEvidence,
+	iwaEvidencePair,
 	makeFixture,
 	manifest,
 	nativeGates,
@@ -500,9 +500,7 @@ describe("release evidence lifecycle", () => {
 			fixture,
 			"iwa-direct-sockets",
 			"iwa-direct-sockets-local-1",
-			writeTree(inputDir(fixture, "iwa"), {
-				"evidence.json": iwaEvidence(fixture.commit),
-			}),
+			writeTree(inputDir(fixture, "iwa"), iwaEvidencePair(fixture.commit)),
 		);
 		expect(local.status).toBe(1);
 		expect(local.stderr).toContain("GitHub Actions run");
