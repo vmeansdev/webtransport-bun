@@ -89,6 +89,16 @@ impl LatencyProbe {
     }
 }
 
+pub(super) fn session_load_pending(
+    elapsed: Duration,
+    duration: Duration,
+    first_datagram_due: Option<Duration>,
+) -> bool {
+    // A stream tick may win select at the exact end of a one-period workload.
+    // Finish the first datagram already due in that window, exactly once.
+    elapsed < duration || first_datagram_due.is_some_and(|due| due <= duration)
+}
+
 /// Deadline generator shared by both arrival profiles.
 ///
 /// Both profiles are the same machine with different `(period, burst)`: uniform

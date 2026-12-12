@@ -48,16 +48,6 @@ fn is_admission_refusal(reason: &wtransport::error::ConnectionError) -> bool {
     )
 }
 
-pub(super) fn session_load_pending(
-    elapsed: Duration,
-    duration: Duration,
-    first_datagram_due: Option<Duration>,
-) -> bool {
-    // A stream tick may win select at the exact end of a one-period workload.
-    // Finish the first datagram already due in that window, exactly once.
-    elapsed < duration || first_datagram_due.is_some_and(|due| due <= duration)
-}
-
 pub(super) async fn run_session(
     conn: wtransport::Connection,
     duration: Duration,
