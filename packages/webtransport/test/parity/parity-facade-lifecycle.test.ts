@@ -17,7 +17,6 @@ import {
 	type ParityHarness,
 	type ParityServerSession,
 	skipWasmParityIfUnavailable,
-	wasmParityReady,
 } from "../helpers/parity-backend.js";
 
 const TOKEN_DATAGRAM_TIMEOUT_MS = 5000;
@@ -168,23 +167,22 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			expect("closeCode" in closeInfo || "reason" in closeInfo).toBe(true);
 		});
 
-		test("toWebTransport wraps ClientSession with same lifecycle shape", async () => {
-			// toWebTransport wraps a native ClientSession; no wasm equivalent exists.
-			if (isWasmParityBackend()) {
-				expect(wasmParityReady()).toBe(true);
-				return;
-			}
-			const session = await connectWithRetry(harness.url, {
-				tls: { insecureSkipVerify: true },
-			});
-			const wt = toWebTransport(session);
-			await wt.ready;
-			expect(wt.closed).toBeDefined();
-			expect(wt.draining).toBeDefined();
-			session.close();
-			const info = await wt.closed;
-			expect(info).toBeDefined();
-		});
+		test.skipIf(isWasmParityBackend())(
+			"toWebTransport wraps ClientSession with same lifecycle shape",
+			async () => {
+				// toWebTransport wraps a native ClientSession; no wasm equivalent exists.
+				const session = await connectWithRetry(harness.url, {
+					tls: { insecureSkipVerify: true },
+				});
+				const wt = toWebTransport(session);
+				await wt.ready;
+				expect(wt.closed).toBeDefined();
+				expect(wt.draining).toBeDefined();
+				session.close();
+				const info = await wt.closed;
+				expect(info).toBeDefined();
+			},
+		);
 
 		test("WebTransport.datagrams exists (readable + writable)", async () => {
 			const wt = await harness.open();
@@ -201,64 +199,61 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			wt.close();
 		});
 
-		test("incomingDatagrams iterator terminates when session closes", async () => {
-			// connectWithRetry yields a native ClientSession; no wasm equivalent.
-			if (isWasmParityBackend()) {
-				expect(wasmParityReady()).toBe(true);
-				return;
-			}
-			const session = await connectWithRetry(harness.url, {
-				tls: { insecureSkipVerify: true },
-			});
-			session.close({ code: 1000, reason: "termination test" });
-			const count = (
-				await collectWithTimeout(
-					session.incomingDatagrams(),
-					5000,
-					"parity facade lifecycle incoming datagrams termination",
-				)
-			).length;
-			expect(count).toBe(0);
-		});
+		test.skipIf(isWasmParityBackend())(
+			"incomingDatagrams iterator terminates when session closes",
+			async () => {
+				// connectWithRetry yields a native ClientSession; no wasm equivalent.
+				const session = await connectWithRetry(harness.url, {
+					tls: { insecureSkipVerify: true },
+				});
+				session.close({ code: 1000, reason: "termination test" });
+				const count = (
+					await collectWithTimeout(
+						session.incomingDatagrams(),
+						5000,
+						"parity facade lifecycle incoming datagrams termination",
+					)
+				).length;
+				expect(count).toBe(0);
+			},
+		);
 
-		test("incomingBidirectionalStreams iterator terminates when session closes", async () => {
-			// connectWithRetry yields a native ClientSession; no wasm equivalent.
-			if (isWasmParityBackend()) {
-				expect(wasmParityReady()).toBe(true);
-				return;
-			}
-			const session = await connectWithRetry(harness.url, {
-				tls: { insecureSkipVerify: true },
-			});
-			session.close({ code: 1000, reason: "bidi termination test" });
-			const count = (
-				await collectWithTimeout(
-					session.incomingBidirectionalStreams(),
-					5000,
-					"parity facade lifecycle incoming bidi termination",
-				)
-			).length;
-			expect(count).toBe(0);
-		});
+		test.skipIf(isWasmParityBackend())(
+			"incomingBidirectionalStreams iterator terminates when session closes",
+			async () => {
+				// connectWithRetry yields a native ClientSession; no wasm equivalent.
+				const session = await connectWithRetry(harness.url, {
+					tls: { insecureSkipVerify: true },
+				});
+				session.close({ code: 1000, reason: "bidi termination test" });
+				const count = (
+					await collectWithTimeout(
+						session.incomingBidirectionalStreams(),
+						5000,
+						"parity facade lifecycle incoming bidi termination",
+					)
+				).length;
+				expect(count).toBe(0);
+			},
+		);
 
-		test("incomingUnidirectionalStreams iterator terminates when session closes", async () => {
-			// connectWithRetry yields a native ClientSession; no wasm equivalent.
-			if (isWasmParityBackend()) {
-				expect(wasmParityReady()).toBe(true);
-				return;
-			}
-			const session = await connectWithRetry(harness.url, {
-				tls: { insecureSkipVerify: true },
-			});
-			session.close({ code: 1000, reason: "uni termination test" });
-			const count = (
-				await collectWithTimeout(
-					session.incomingUnidirectionalStreams(),
-					5000,
-					"parity facade lifecycle incoming uni termination",
-				)
-			).length;
-			expect(count).toBe(0);
-		});
+		test.skipIf(isWasmParityBackend())(
+			"incomingUnidirectionalStreams iterator terminates when session closes",
+			async () => {
+				// connectWithRetry yields a native ClientSession; no wasm equivalent.
+				const session = await connectWithRetry(harness.url, {
+					tls: { insecureSkipVerify: true },
+				});
+				session.close({ code: 1000, reason: "uni termination test" });
+				const count = (
+					await collectWithTimeout(
+						session.incomingUnidirectionalStreams(),
+						5000,
+						"parity facade lifecycle incoming uni termination",
+					)
+				).length;
+				expect(count).toBe(0);
+			},
+		);
 	},
 );

@@ -779,7 +779,7 @@ const cases: ParityCase[] = [
 			...(scenario === "a server shutdown"
 				? {
 						knownDivergence:
-							'wasm server.close() sends code 0 "endpoint closed", not 3993 E_SERVER_CLOSING (PARITY_MATRIX, Session shutdown on the wire); test/wasm-client-log.test.ts pins the wasm client against a native server',
+							'wasm server.close() sends code 0 "endpoint closed", not 3993 E_SERVER_CLOSING (PARITY_MATRIX, Session shutdown on the wire); test/wasm/client/wasm-client-log.test.ts pins the wasm client against a native server',
 					}
 				: {}),
 			expected: LOG_EXPECTED[scenario],

@@ -7,9 +7,6 @@
  * reader is slow but never stalls, and no wall-clock throttle sits on the
  * path. Each case asserts completion only: no write fails and no stream is
  * stopped.
- *
- * Cases the current code is known to fail are test.todo, named with the
- * phase of the native send-admission series expected to turn them green.
  */
 import { describe, expect, test } from "bun:test";
 import {
@@ -271,8 +268,6 @@ const times = (n: number, size: number) => new Array<number>(n).fill(size);
 type Case = {
 	name: string;
 	run(engine: Engine): Promise<Outcome>;
-	/** Known red on this engine today: the phase expected to fix it. */
-	todo?: Partial<Record<Engine, string>>;
 };
 
 const each = (streams: number, sizes: number[]) =>
@@ -348,9 +343,7 @@ describe.skipIf(!wasmAvailable)(
 						readErrors: [],
 					});
 				};
-				const why = c.todo?.[engine];
-				if (why) test.todo(`${name} [${why}]`, fn, 30_000);
-				else test(name, fn, 30_000);
+				test(name, fn, 30_000);
 			}
 		}
 	},

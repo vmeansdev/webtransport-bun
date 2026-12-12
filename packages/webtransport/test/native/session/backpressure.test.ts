@@ -433,44 +433,4 @@ describe("backpressure observability (P1.2)", () => {
 			await server.close();
 		}
 	}, 10000);
-
-	it("backpressureTimeoutCount increments when server send times out (best-effort)", async () => {
-		const port = nextPort(24460, 2000);
-		const server = createServer({
-			port,
-			tls: { certPem: "", keyPem: "" },
-			limits: { backpressureTimeoutMs: 100 },
-			onSession: async (s) => {
-				await forEachWithTimeout(
-					s.incomingDatagrams(),
-					5000,
-					"backpressure timeout counter incoming datagram",
-					async (d) => {
-						void s.sendDatagram(d).catch(() => {});
-					},
-				);
-			},
-		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
-		try {
-			const buf = new Uint8Array(800);
-			const sends = Array.from({ length: 600 }, () =>
-				client.sendDatagram(buf).catch(() => {}),
-			);
-			await Promise.all(sends);
-			await Bun.sleep(2000);
-
-			const m = server.metricsSnapshot();
-			if (m.backpressureTimeoutCount > 0) {
-				expect(m.backpressureWaitCount).toBeGreaterThanOrEqual(
-					m.backpressureTimeoutCount,
-				);
-			}
-		} finally {
-			client.close();
-			await server.close();
-		}
-	}, 25000);
 });

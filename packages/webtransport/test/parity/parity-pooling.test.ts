@@ -11,7 +11,6 @@ import {
 	isWasmParityBackend,
 	type ParityHarness,
 	skipWasmParityIfUnavailable,
-	wasmParityReady,
 } from "../helpers/parity-backend.js";
 
 describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
@@ -26,21 +25,7 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 		}
 	}
 
-	/**
-	 * A pooled connect cannot complete against the wasm harness: pooling forbids
-	 * serverCertificateHashes, and a wasm client has no insecureSkipVerify and
-	 * no usable CA root for this self-signed loopback server. Wasm pooled reuse
-	 * is covered behaviorally in wasm-parity-helpers.test.ts
-	 * ("allowPooling reuses the endpoint manager across compatible connects").
-	 */
-	function skipPooledConnectOnWasm(): boolean {
-		if (!isWasmParityBackend()) return false;
-		expect(wasmParityReady()).toBe(true);
-		return true;
-	}
-
 	test("allowPooling: true with identical options reuses pooled endpoint (pool hit)", async () => {
-		if (skipPooledConnectOnWasm()) return;
 		await withHarness(async (harness) => {
 			const before = harness.poolMetrics();
 			await harness.openAndClose({ allowPooling: true });
@@ -118,7 +103,6 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 	});
 
 	test("different endpoint limits do not reuse (idleTimeoutMs differs)", async () => {
-		if (skipPooledConnectOnWasm()) return;
 		await withHarness(async (harness) => {
 			const before = harness.poolMetrics();
 			await harness.openAndClose({
@@ -135,7 +119,6 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 	});
 
 	test("same non-default congestionControl reuses pooled endpoint", async () => {
-		if (skipPooledConnectOnWasm()) return;
 		await withHarness(async (harness) => {
 			const before = harness.poolMetrics();
 			await harness.openAndClose({
@@ -168,36 +151,35 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 		});
 	});
 
-	test("failed pooled connects evict broken entries instead of poisoning the pool", async () => {
-		// Native-only: this asserts the dedicated `evictBroken` counter, which
-		// the wasm pool does not keep separately (it has one `evictions` total).
-		if (isWasmParityBackend()) {
-			expect(wasmParityReady()).toBe(true);
-			return;
-		}
-		const port = nextPort(16511, 1000);
-		const url = `https://127.0.0.1:${port}`;
-		const harness = await createParityHarness({ onSession: () => {} });
-		const before = harness.poolMetrics();
+	test.skipIf(isWasmParityBackend())(
+		"native failed pooled connects increment evictBroken",
+		async () => {
+			// Native-only: this asserts the dedicated `evictBroken` counter, which
+			// the wasm pool does not keep separately (it has one `evictions` total).
+			const port = nextPort(16511, 1000);
+			const url = `https://127.0.0.1:${port}`;
+			const harness = await createParityHarness({ onSession: () => {} });
+			const before = harness.poolMetrics();
 
-		try {
-			for (let attempt = 0; attempt < 3; attempt++) {
-				const wt = new WebTransport(url, {
-					allowPooling: true,
-					tls: { insecureSkipVerify: true },
-					limits: { handshakeTimeoutMs: 100 },
-				});
-				await expect(wt.ready).rejects.toThrow(/E_HANDSHAKE_TIMEOUT/);
-				wt.close();
-				await wt.closed.catch(() => {});
+			try {
+				for (let attempt = 0; attempt < 3; attempt++) {
+					const wt = new WebTransport(url, {
+						allowPooling: true,
+						tls: { insecureSkipVerify: true },
+						limits: { handshakeTimeoutMs: 100 },
+					});
+					await expect(wt.ready).rejects.toThrow(/E_HANDSHAKE_TIMEOUT/);
+					wt.close();
+					await wt.closed.catch(() => {});
+				}
+
+				const after = harness.poolMetrics();
+				expect(after.evictBroken).toBeGreaterThanOrEqual(
+					(before.evictBroken ?? 0) + 1,
+				);
+			} finally {
+				await harness.close();
 			}
-
-			const after = harness.poolMetrics();
-			expect(after.evictBroken).toBeGreaterThanOrEqual(
-				(before.evictBroken ?? 0) + 1,
-			);
-		} finally {
-			await harness.close();
-		}
-	});
+		},
+	);
 });

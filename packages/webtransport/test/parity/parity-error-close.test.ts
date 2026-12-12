@@ -237,67 +237,64 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			}
 		});
 
-		test("closed rejects (not resolves) when the connection fails to establish", async () => {
-			// Needs a real unreachable UDP endpoint; the wasm harness runs over an
-			// in-memory relay with no way to address a dead peer.
-			if (isWasmParityBackend()) {
-				expect(wasmParityReady()).toBe(true);
-				return;
-			}
-			// Port 1 is unbindable/unreachable — connect must fail. Per W3C both
-			// ready and closed reject with the same error, so a consumer can tell a
-			// failed connect from a clean close.
-			const wt = new WebTransport("https://127.0.0.1:1", {
-				tls: { insecureSkipVerify: true },
-				limits: { handshakeTimeoutMs: 1500 },
-			});
-			await expect(wt.ready).rejects.toBeInstanceOf(WebTransportError);
-			await expect(wt.closed).rejects.toBeInstanceOf(WebTransportError);
-		});
+		test.skipIf(isWasmParityBackend())(
+			"closed rejects (not resolves) when the connection fails to establish",
+			async () => {
+				// Needs a real unreachable UDP endpoint; the wasm harness runs over an
+				// in-memory relay with no way to address a dead peer.
+				// Port 1 is unbindable/unreachable — connect must fail. Per W3C both
+				// ready and closed reject with the same error, so a consumer can tell a
+				// failed connect from a clean close.
+				const wt = new WebTransport("https://127.0.0.1:1", {
+					tls: { insecureSkipVerify: true },
+					limits: { handshakeTimeoutMs: 1500 },
+				});
+				await expect(wt.ready).rejects.toBeInstanceOf(WebTransportError);
+				await expect(wt.closed).rejects.toBeInstanceOf(WebTransportError);
+			},
+		);
 
-		test("draining resolves (does not hang) when the session closes without a local close()", async () => {
-			// Same reason as above: the failed-connect trigger needs a real socket.
-			if (isWasmParityBackend()) {
-				expect(wasmParityReady()).toBe(true);
-				return;
-			}
-			// `draining` must resolve when the session enters its closing phase from
-			// something other than a local close() — here a failed connect settles
-			// `closed`, which resolves `draining`. Previously it only resolved via
-			// local close() and would hang forever otherwise.
-			const wt = new WebTransport("https://127.0.0.1:1", {
-				tls: { insecureSkipVerify: true },
-				limits: { handshakeTimeoutMs: 1500 },
-			});
-			wt.closed.catch(() => {});
-			wt.ready.catch(() => {});
-			await expect(
-				Promise.race([
-					wt.draining,
-					new Promise((_, reject) =>
-						setTimeout(() => reject(new Error("draining hung")), 5000),
-					),
-				]),
-			).resolves.toBeUndefined();
-		});
+		test.skipIf(isWasmParityBackend())(
+			"draining resolves (does not hang) when the session closes without a local close()",
+			async () => {
+				// Same reason as above: the failed-connect trigger needs a real socket.
+				// `draining` must resolve when the session enters its closing phase from
+				// something other than a local close() — here a failed connect settles
+				// `closed`, which resolves `draining`. Previously it only resolved via
+				// local close() and would hang forever otherwise.
+				const wt = new WebTransport("https://127.0.0.1:1", {
+					tls: { insecureSkipVerify: true },
+					limits: { handshakeTimeoutMs: 1500 },
+				});
+				wt.closed.catch(() => {});
+				wt.ready.catch(() => {});
+				await expect(
+					Promise.race([
+						wt.draining,
+						new Promise((_, reject) =>
+							setTimeout(() => reject(new Error("draining hung")), 5000),
+						),
+					]),
+				).resolves.toBeUndefined();
+			},
+		);
 
-		test("connect failure: observing only closed (never awaiting ready) does not leak an unhandled rejection", async () => {
-			// Same reason as above: the failed-connect trigger needs a real socket.
-			if (isWasmParityBackend()) {
-				expect(wasmParityReady()).toBe(true);
-				return;
-			}
-			// Both #ready and #closed reject on connect failure; awaiting only one
-			// must not leave the other as an unhandled rejection (process-aborting
-			// under --unhandled-rejections=strict).
-			const wt = new WebTransport("https://127.0.0.1:1", {
-				tls: { insecureSkipVerify: true },
-				limits: { handshakeTimeoutMs: 1500 },
-			});
-			await expect(wt.closed).rejects.toBeInstanceOf(WebTransportError);
-			// Give any unhandled-rejection microtask a tick to fire before the test ends.
-			await Bun.sleep(50);
-		});
+		test.skipIf(isWasmParityBackend())(
+			"connect failure: observing only closed (never awaiting ready) does not leak an unhandled rejection",
+			async () => {
+				// Same reason as above: the failed-connect trigger needs a real socket.
+				// Both #ready and #closed reject on connect failure; awaiting only one
+				// must not leave the other as an unhandled rejection (process-aborting
+				// under --unhandled-rejections=strict).
+				const wt = new WebTransport("https://127.0.0.1:1", {
+					tls: { insecureSkipVerify: true },
+					limits: { handshakeTimeoutMs: 1500 },
+				});
+				await expect(wt.closed).rejects.toBeInstanceOf(WebTransportError);
+				// Give any unhandled-rejection microtask a tick to fire before the test ends.
+				await Bun.sleep(50);
+			},
+		);
 
 		test("createBidirectionalStream applies sendOrder and validates sendGroup ownership", async () => {
 			const wt = await harness.open();
