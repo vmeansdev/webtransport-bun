@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::mpsc;
 
 /// Something the application asked the driver to send on the session's behalf.
@@ -14,98 +14,179 @@ pub(super) enum SessionCommand {
     GoAway,
 }
 
+// Each kind has a slot. A pending drain can be repeated after it is taken;
+// GOAWAY and close are each accepted once for the lifetime of the connection.
+#[derive(Debug, Default)]
+struct CommandState {
+    drain_pending: bool,
+    goaway_requested: bool,
+    closed: bool,
+}
+
+impl CommandState {
+    fn lock(state: &Mutex<Self>) -> MutexGuard<'_, Self> {
+        state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct SessionCommands {
-    advisories: mpsc::Sender<SessionCommand>,
-    close_slot: Mutex<Option<mpsc::OwnedPermit<SessionCommand>>>,
+    sender: mpsc::Sender<SessionCommand>,
+    state: Arc<Mutex<CommandState>>,
+}
+
+pub(super) struct SessionCommandReceiver {
+    receiver: mpsc::Receiver<SessionCommand>,
+    state: Arc<Mutex<CommandState>>,
 }
 
 impl SessionCommands {
-    pub(super) fn channel() -> (Self, mpsc::Receiver<SessionCommand>) {
-        const ADVISORY_CAPACITY: usize = 4;
-        let (advisories, receiver) = mpsc::channel(ADVISORY_CAPACITY + 1);
-        // Reserve capacity before publishing the sender. A permit takes its
-        // place in the FIFO when sent, after any advisories already accepted.
-        let close_slot = advisories
-            .clone()
-            .try_reserve_owned()
-            .expect("fresh session command channel has a free close slot");
+    pub(super) fn channel() -> (Self, SessionCommandReceiver) {
+        let (sender, receiver) = mpsc::channel(3);
+        let state = Arc::<Mutex<CommandState>>::default();
         (
             Self {
-                advisories,
-                close_slot: Mutex::new(Some(close_slot)),
+                sender,
+                state: Arc::clone(&state),
             },
-            receiver,
+            SessionCommandReceiver { receiver, state },
         )
     }
 
     pub(super) fn drain(&self) {
-        let _ = self.advisories.try_send(SessionCommand::Drain);
+        let mut state = CommandState::lock(&self.state);
+        if !state.closed && !state.drain_pending {
+            state.drain_pending = true;
+            self.enqueue(SessionCommand::Drain);
+        }
     }
 
     pub(super) fn goaway(&self) {
-        let _ = self.advisories.try_send(SessionCommand::GoAway);
+        let mut state = CommandState::lock(&self.state);
+        if !state.closed && !state.goaway_requested {
+            state.goaway_requested = true;
+            self.enqueue(SessionCommand::GoAway);
+        }
     }
 
     pub(super) fn close(&self, error_code: u32, reason: &str) {
-        let slot = self
-            .close_slot
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        if let Some(slot) = slot {
-            slot.send(SessionCommand::Close {
+        let mut state = CommandState::lock(&self.state);
+        if !state.closed {
+            state.closed = true;
+            self.enqueue(SessionCommand::Close {
                 error_code,
                 reason: reason.to_owned(),
             });
         }
+    }
+
+    fn enqueue(&self, command: SessionCommand) {
+        match self.sender.try_send(command) {
+            Ok(()) | Err(mpsc::error::TrySendError::Closed(_)) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                unreachable!("at most one command of each kind can be pending")
+            }
+        }
+    }
+}
+
+impl SessionCommandReceiver {
+    pub(super) async fn recv(&mut self) -> Option<SessionCommand> {
+        let command = self.receiver.recv().await?;
+        if matches!(command, SessionCommand::Drain) {
+            CommandState::lock(&self.state).drain_pending = false;
+        }
+        Some(command)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::sync::mpsc::error::TryRecvError;
+    use std::time::Duration;
+    use tokio::time::timeout;
 
-    #[test]
-    fn four_accepted_advisories_keep_their_order_before_close() {
+    async fn receive(receiver: &mut SessionCommandReceiver) -> Option<SessionCommand> {
+        timeout(Duration::from_secs(1), receiver.recv())
+            .await
+            .expect("session command receive timed out")
+    }
+
+    #[tokio::test]
+    async fn repeated_drains_leave_room_for_goaway_and_first_close_in_order() {
         let (commands, mut receiver) = SessionCommands::channel();
-        commands.drain();
+        for _ in 0..4 {
+            commands.drain();
+        }
         commands.goaway();
-        commands.goaway();
-        commands.drain();
-        assert_eq!(commands.advisories.capacity(), 0);
-
         commands.close(42, "finished");
-        assert!(matches!(receiver.try_recv(), Ok(SessionCommand::Drain)));
-        assert!(matches!(receiver.try_recv(), Ok(SessionCommand::GoAway)));
-        assert!(matches!(receiver.try_recv(), Ok(SessionCommand::GoAway)));
-        assert!(matches!(receiver.try_recv(), Ok(SessionCommand::Drain)));
-        assert!(
-            matches!(receiver.try_recv(), Ok(SessionCommand::Close { error_code: 42, reason }) if reason == "finished")
-        );
-        assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
-    }
-
-    #[test]
-    fn first_close_keeps_its_code_and_reason_across_repeated_calls() {
-        let (commands, mut receiver) = SessionCommands::channel();
-        commands.close(7, "first");
-        commands.close(8, "before delivery");
-        assert!(
-            matches!(receiver.try_recv(), Ok(SessionCommand::Close { error_code: 7, reason }) if reason == "first")
-        );
-        commands.close(9, "after delivery");
-        assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
-    }
-
-    #[test]
-    fn dropping_the_sender_releases_the_unused_close_slot() {
-        let (commands, mut receiver) = SessionCommands::channel();
+        commands.close(43, "second");
         drop(commands);
         assert!(matches!(
-            receiver.try_recv(),
-            Err(TryRecvError::Disconnected)
+            receive(&mut receiver).await,
+            Some(SessionCommand::Drain)
         ));
+        assert!(matches!(
+            receive(&mut receiver).await,
+            Some(SessionCommand::GoAway)
+        ));
+        assert!(
+            matches!(receive(&mut receiver).await, Some(SessionCommand::Close { error_code: 42, reason }) if reason == "finished")
+        );
+        assert!(receive(&mut receiver).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn repeated_goaways_leave_room_for_drain_and_close_in_order() {
+        let (commands, mut receiver) = SessionCommands::channel();
+        for _ in 0..4 {
+            commands.goaway();
+        }
+        commands.drain();
+        commands.close(7, "finished");
+        drop(commands);
+        assert!(matches!(
+            receive(&mut receiver).await,
+            Some(SessionCommand::GoAway)
+        ));
+        assert!(matches!(
+            receive(&mut receiver).await,
+            Some(SessionCommand::Drain)
+        ));
+        assert!(
+            matches!(receive(&mut receiver).await, Some(SessionCommand::Close { error_code: 7, reason }) if reason == "finished")
+        );
+        assert!(receive(&mut receiver).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn only_drain_can_be_repeated_after_dequeue_and_before_close() {
+        let (commands, mut receiver) = SessionCommands::channel();
+        commands.drain();
+        commands.goaway();
+        assert!(matches!(
+            receive(&mut receiver).await,
+            Some(SessionCommand::Drain)
+        ));
+        commands.drain();
+        assert!(matches!(
+            receive(&mut receiver).await,
+            Some(SessionCommand::GoAway)
+        ));
+        commands.goaway();
+        assert!(matches!(
+            receive(&mut receiver).await,
+            Some(SessionCommand::Drain)
+        ));
+        commands.close(7, "first");
+        commands.drain();
+        assert!(
+            matches!(receive(&mut receiver).await, Some(SessionCommand::Close { error_code: 7, reason }) if reason == "first")
+        );
+        commands.close(8, "after delivery");
+        drop(commands);
+        assert!(receive(&mut receiver).await.is_none());
     }
 }

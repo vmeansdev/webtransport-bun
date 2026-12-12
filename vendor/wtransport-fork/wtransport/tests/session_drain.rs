@@ -96,6 +96,33 @@ async fn a_prompt_goaway_still_names_the_request_after_this_session() -> Result<
     Ok(())
 }
 
+#[tokio::test]
+async fn prompt_drains_leave_room_for_the_session_goaway() -> Result<()> {
+    let (_server, client, session) = connected_with(|session| {
+        for _ in 0..4 {
+            session.drain_session();
+        }
+        session.send_goaway();
+    })
+    .await?;
+
+    // Either advisory can wake draining(). Wait for the GOAWAY itself.
+    let id = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(id) = client.peer_goaway_id() {
+                break id;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await?;
+    assert_eq!(
+        id.into_inner(),
+        session.session_id().into_varint().into_inner() + 4
+    );
+    Ok(())
+}
+
 /// Asking twice changes nothing. A second `GOAWAY` may only lower the identifier, so
 /// repeating one this endpoint has already sent is not something to put on the wire: a
 /// client that saw a higher identifier arrive would be right to end the connection.

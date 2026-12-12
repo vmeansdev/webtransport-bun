@@ -17,7 +17,7 @@ use crate::stream::OpeningUniStream;
 use crate::zerortt::ZeroRtt;
 use crate::SessionId;
 use crate::VarInt;
-use session_commands::{SessionCommand, SessionCommands};
+use session_commands::{SessionCommand, SessionCommandReceiver, SessionCommands};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -517,7 +517,7 @@ mod worker {
         qpack_decoder_state: QpackDecoderState,
         qpack_encoder_state: QpackEncoderState,
         connect_stream: ConnectStream,
-        session_commands: mpsc::Receiver<SessionCommand>,
+        session_commands: SessionCommandReceiver,
         goaway_sent: bool,
         qpack_max_table_capacity: u64,
     }
@@ -562,7 +562,7 @@ mod worker {
         pub fn new(
             quic_connection: quinn::Connection,
             ready: Ready,
-            session_commands: mpsc::Receiver<SessionCommand>,
+            session_commands: SessionCommandReceiver,
             draining: Draining,
             driver_result: SharedResultSet<DriverError>,
             zero_rtt: ZeroRtt,
@@ -695,6 +695,9 @@ mod worker {
                 .then(|| DatagramPump::spawn(&self.quic_connection, &self.ready_datagrams));
 
             loop {
+                // Registration hands CONNECT to the worker before exposing Connection.
+                // Leave early commands queued until this worker installs the stream.
+                let session_registered = !self.connect_stream.is_empty();
                 let step: Result<(), DriverError> = tokio::select! {
                     result = Self::accept_uni(&self.quic_connection,
                                               &ready_uni_h3_streams.0,
@@ -764,7 +767,7 @@ mod worker {
                         Err(error)
                     }
 
-                    session_command = self.session_commands.recv() => {
+                    session_command = self.session_commands.recv(), if session_registered => {
                         match session_command {
                             Some(session_command) => self.run_session_command(session_command).await,
                             None => Err(DriverError::NotConnected),
@@ -822,17 +825,11 @@ mod worker {
         /// lower the identifier, and there is nothing lower to say here, so a repeat is
         /// silently nothing rather than a protocol violation.
         async fn send_goaway(&mut self) -> Result<(), DriverError> {
-            if self.goaway_sent {
-                return Ok(());
-            }
-
-            self.collect_registered_session();
-
-            let next_request = self
+            let stream = self
                 .connect_stream
                 .stream_mut()
-                .map(|stream| stream.session_id().into_varint().into_inner() + 4)
-                .unwrap_or(0);
+                .ok_or(DriverError::NotConnected)?;
+            let next_request = stream.session_id().into_varint().into_inner() + 4;
 
             let id = VarInt::try_from_u64(next_request).unwrap_or(VarInt::MAX);
 
