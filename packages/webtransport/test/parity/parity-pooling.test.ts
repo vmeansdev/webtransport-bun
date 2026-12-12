@@ -42,11 +42,8 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 			await harness.openAndClose({ allowPooling: false });
 			await harness.openAndClose({ allowPooling: false });
 			const after = harness.poolMetrics();
-			// In a concurrent full-suite run, unrelated tests may also use pooling.
-			// Dedicated connects should not depend on hit growth; just assert no
-			// regressions in metric shape/monotonicity.
-			expect(after.hits).toBeGreaterThanOrEqual(before.hits);
-			expect(after.misses).toBeGreaterThanOrEqual(before.misses);
+			expect(after.hits).toBe(before.hits);
+			expect(after.misses).toBe(before.misses);
 		});
 	});
 
