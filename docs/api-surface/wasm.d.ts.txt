@@ -81,6 +81,8 @@ export type MetricsSnapshot = {
     queuedBytesGlobal: number;
     backpressureWaitCount: number;
     backpressureTimeoutCount: number;
+    streamWriteWaitCount: number;
+    streamWriteTimeoutCount: number;
     datagramSendsAsync?: number;
     datagramMirrorCalls?: number;
     datagramMirrorTargets?: number;
@@ -119,6 +121,8 @@ export type SessionMetricsSnapshot = {
     datagramsOut: number;
     streamsActive: number;
     queuedBytes: number;
+    streamWriteWaitCount: number;
+    streamWriteTimeoutCount: number;
     streamsAbandoned?: number;
     datagramsDroppedOutgoing?: number;
     datagramsDroppedIncoming?: number;
@@ -884,6 +888,8 @@ export declare function buildManagerMetricsSnapshot(params: {
     queuedBytesGlobal: number;
     backpressureWaitCount: number;
     backpressureTimeoutCount: number;
+    streamWriteWaitCount: number;
+    streamWriteTimeoutCount: number;
 }): MetricsSnapshot;
 export declare function updateManagerTls(endpoint: WasmEndpoint, tls: WasmUpdateTlsOptions, emitLog: (type: string, fields?: Record<string, unknown>) => void): Promise<void>;
 type WasmTlsSnapshot = {
@@ -942,7 +948,6 @@ export declare class WasmTransportManager {
     readonly options: WasmNormalizedEndpointOptions;
     readonly ticketStore: TicketStoreHost | null;
     onCallbackError: ((err: unknown) => void) | null;
-    private readonly metrics;
     private readonly logger;
     private readonly lifecycle;
     private constructor();
@@ -1178,6 +1183,8 @@ export declare class WasmServerSession {
         datagramsOut: number;
         streamsActive: number;
         queuedBytes: number;
+        streamWriteWaitCount: number;
+        streamWriteTimeoutCount: number;
         streamsIdle?: number;
     };
     close(info?: {
