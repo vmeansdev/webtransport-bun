@@ -338,13 +338,17 @@ the example's 200-session failures above show.
 | `limitExceededCount`, `rateLimitedCount` | `webtransport_limit_exceeded_total`, `webtransport_rate_limited_total` | admission refusals and rate-limited sessions or streams |
 | `session.metricsSnapshot().queuedBytes` | per session, not exported | which session is backing up |
 | `nativeUniSendHandlesLive` | `metricsSnapshot()` only | leak gauge: should return to idle after load stops |
-| stream write failures by code | **your own counter** | see below |
+| `streamWriteWaitCount`, `streamWriteTimeoutCount` | `webtransport_stream_write_wait_total`, `webtransport_stream_write_timeout_total` | writes that waited for a slow reader, and writes that failed with `E_BACKPRESSURE_TIMEOUT` |
+| stream write failures by other codes | **your own counter** | see below |
 
 `backpressureTimeoutCount` (`webtransport_backpressure_timeout_total`) counts
 **datagram** send timeouts only (docs/METRICS.md). A stream write that times
-out with `E_BACKPRESSURE_TIMEOUT` does not appear in it. Count stream failures
-yourself, by error code, where you write. The example server does this: its
-5-second log line and each summary carry `streamErrors` keyed by code.
+out with `E_BACKPRESSURE_TIMEOUT` is counted in `streamWriteTimeoutCount`
+(`webtransport_stream_write_timeout_total`) instead, once per write that timed
+out. Other stream failures (`E_STOP_SENDING`, `E_STREAM_RESET`,
+`E_SESSION_CLOSED`) have no counter: count them yourself, by error code, where
+you write. The example server does this: its 5-second log line and each
+summary carry `streamErrors` keyed by code.
 
 ## Pitfalls
 

@@ -325,10 +325,14 @@ From `server.metricsSnapshot()` (Prometheus names in [METRICS.md](../METRICS.md)
   streams the server opens, so it is quiet for client-opened calls.
 - `queuedBytesGlobal` (`webtransport_queued_bytes_global`): a value that sits
   flat while traffic stops means a reader is not draining.
+- `streamWriteWaitCount` / `streamWriteTimeoutCount`
+  (`webtransport_stream_write_wait_total`,
+  `webtransport_stream_write_timeout_total`): tunnel writes that waited for a
+  slow peer, and those that failed with `E_BACKPRESSURE_TIMEOUT`.
+  `backpressureTimeoutCount` counts datagram sends only: in the example's runs
+  it stayed 0 while streams failed with `E_BACKPRESSURE_TIMEOUT`.
 - Your own counters: calls served, call errors by code, tunnel bytes per
-  direction. In the example's runs `backpressureTimeoutCount` stayed 0 while
-  streams failed with `E_BACKPRESSURE_TIMEOUT`, so do not rely on it to see
-  stream stalls.
+  direction.
 - The event-loop utilization of each process.
 
 ## Pitfalls
