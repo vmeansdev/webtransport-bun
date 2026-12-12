@@ -919,8 +919,11 @@ on that stream that had resolved but were still queued. A sync `finish()`
 during a write returns at once as before: the FIN is queued when that write
 ends whole, the half is reset instead if the write leaves a prefix, and a
 write that had admitted nothing is rejected and followed by a clean FIN.
-`finishWait()` waits for the write in flight and then reports the real
-outcome, a truncated write's error included.
+`finishWait()` does not wait for a write in flight to complete: it ends the
+half the same way, so that write stops at its next piece (a write with a
+prefix admitted fails with `E_STREAM_RESET` and the peer reads a reset), and
+then reports the real outcome, rejecting with the truncated write's error.
+Await the write before calling `finishWait()` to send all of it.
 
 Both engines count stream writes that wait and writes that time out, in
 `streamWriteWaitCount` and `streamWriteTimeoutCount` on every session snapshot
