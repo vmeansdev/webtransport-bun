@@ -11,8 +11,14 @@ import { withTimeout } from "../../helpers/harness.js";
 
 test("a parked write reports when it last got bytes in, not when it parked", async () => {
 	const marks: number[] = [];
+	const counted: string[] = [];
 	const mgr = {
 		options: normalizeWasmEndpointOptions({}),
+		metrics: {
+			recordStreamWrite(_session: unknown, kind: string) {
+				counted.push(kind);
+			},
+		},
 		endpoint: {
 			waitForProgress(_maxMs: number, since: number) {
 				marks.push(since);
@@ -42,6 +48,7 @@ test("a parked write reports when it last got bytes in, not when it parked", asy
 	);
 
 	expect(marks).toHaveLength(4);
+	expect(counted).toEqual(["wait"]);
 	const [start, again, afterProgress, stillWaiting] = marks as [
 		number,
 		number,

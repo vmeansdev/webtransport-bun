@@ -434,6 +434,8 @@ const METRICS_FIELDS = [
 	"datagramsIn",
 	"datagramsOut",
 	"queuedBytes",
+	"streamWriteTimeoutCount",
+	"streamWriteWaitCount",
 	"streamsActive",
 	"streamsIdle",
 ];

@@ -95,6 +95,7 @@ export function fakeManager(limits: WasmLimitsOptions = {}) {
 			_rejectDatagramWaiters() {},
 			_recordDatagramIn() {},
 			_recordDatagramDropped() {},
+			metrics: { recordStreamWrite() {} },
 		} as unknown as WasmTransportManager,
 		errors,
 	};
