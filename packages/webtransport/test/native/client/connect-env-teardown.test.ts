@@ -5,8 +5,8 @@
  * it, and its connection, for the life of the process. The teardown is an
  * expected one, so nothing is printed to the application's stderr.
  */
-import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "bun:test";
+import { fileURLToPath } from "node:url";
 import { createServer, type ServerSession } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
 import { sleep, withTimeout } from "../../helpers/harness.js";
