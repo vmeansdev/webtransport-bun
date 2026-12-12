@@ -1845,7 +1845,11 @@ function phasePlan(durationSeconds: number): {
 	durationMs: number;
 }[] {
 	const totalMs = durationSeconds * 1000;
-	const slot = Math.max(45_000, Math.floor(totalMs / 12));
+	const rawSlotMs = process.env.SOAK_PHASE_SLOT_MS;
+	const minSlotMs = rawSlotMs
+		? Math.max(5_000, Number.parseInt(rawSlotMs, 10) || 45_000)
+		: 45_000;
+	const slot = Math.max(minSlotMs, Math.floor(totalMs / 12));
 	return [
 		{ name: "steady-state", startOffsetMs: slot, durationMs: slot },
 		{ name: "overload", startOffsetMs: slot * 3, durationMs: slot },
@@ -2469,7 +2473,13 @@ async function runSegment(): Promise<void> {
 				Bun.gc(false);
 				lastReliefAtMs = Date.now();
 			}
-			await sleep(DEFAULT_SAMPLE_INTERVAL_MS);
+			const sampleIntervalMs = process.env.SOAK_PHASE_SLOT_MS
+				? Math.min(
+						DEFAULT_SAMPLE_INTERVAL_MS,
+						Math.max(5_000, Math.floor((plan[0]?.durationMs ?? 45_000) / 2)),
+					)
+				: DEFAULT_SAMPLE_INTERVAL_MS;
+			await sleep(sampleIntervalMs);
 		}
 	})();
 

@@ -91,7 +91,15 @@ jobs:
       # signal. These are soak-long's "small" capacity-profile numbers; the
       # full-scale campaign runs on the dedicated soak-long lane.
       - name: Soak (2 min main load)
-        run: SOAK_DURATION=120 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 bun tools/load/soak-addon.ts
+        # Full 45 s phase slots (~8 min wall) run on merges to development/main
+        # and manual dispatches; PR runs use 15 s phase slots (~2.5 min wall)
+        # so all five phases and their recovery windows still execute quickly.
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ "${{ github.event_name }}" = "push" ] && { [ "${{ github.ref }}" = "refs/heads/development" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; }; }; then
+            SOAK_DURATION=120 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 bun tools/load/soak-addon.ts
+          else
+            SOAK_DURATION=120 SOAK_PHASE_SLOT_MS=15000 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 bun tools/load/soak-addon.ts
+          fi
         timeout-minutes: 12
   wasm:
     name: WASM backend + Chromium interop
