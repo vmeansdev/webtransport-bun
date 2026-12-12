@@ -226,6 +226,32 @@ describe("wasm backend modular edge cases", () => {
 		await mgr.close();
 	});
 
+	for (const stage of ["construction", "dial"] as const) {
+		test(`failed client ${stage} awaits UDP disposal and preserves the original error`, async () => {
+			const failure = "E_SESSION_CLOSED: test endpoint refused dial";
+			const wasm = makeStubWasm({
+				wt_new_endpoint_with_options: () =>
+					JSON.stringify(
+						stage === "construction" ? { error: failure } : { eid: 1 },
+					),
+				wt_connect: () => 0,
+				wt_take_last_error: () => failure,
+			});
+			let closed = 0;
+			const udp = makeStubUdp({
+				close: async () => {
+					await Bun.sleep(0);
+					closed++;
+					throw new Error("transport cleanup failed");
+				},
+			});
+			await expect(connectWasm(wasm, udp, "localhost")).rejects.toThrow(
+				"test endpoint refused dial",
+			);
+			expect(closed).toBe(1);
+		});
+	}
+
 	test("reservations, manager-ops, connect, and unified edge paths", async () => {
 		expect(accountedReservationBytes(new Uint8Array(0), undefined, true)).toBe(
 			0,
