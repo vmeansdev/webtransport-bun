@@ -43,6 +43,9 @@ pub struct ServerMetricsSnapshot {
     pub queued_bytes_global: f64,
     pub backpressure_wait_count: f64,
     pub backpressure_timeout_count: f64,
+    /// Stream writes that waited to be admitted / failed at their own deadline.
+    pub stream_write_wait_count: f64,
+    pub stream_write_timeout_count: f64,
     /// Native only. Datagram sends that had to take the parking N-API path and
     /// therefore created a host event-loop reference for their promise.
     pub datagram_sends_async: Option<f64>,
@@ -245,6 +248,10 @@ pub struct SessionMetricsSnapshot {
     pub datagrams_out: f64,
     pub streams_active: u32,
     pub queued_bytes: f64,
+    /// This session's stream writes that waited to be admitted / failed at
+    /// their own deadline; see `ServerMetricsSnapshot`.
+    pub stream_write_wait_count: f64,
+    pub stream_write_timeout_count: f64,
     /// Native only. This session's streams whose slot was released by garbage
     /// collection; see `ServerMetricsSnapshot::streams_abandoned`.
     pub streams_abandoned: Option<f64>,

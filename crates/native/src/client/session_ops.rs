@@ -149,11 +149,15 @@ impl ClientSessionHandle {
         if let Some(conn) = self.transport.conn() {
             self.client_metrics.latch_transport_drops(&conn);
         }
+        let writes = &self.client_metrics.stream_budget;
         Ok(crate::metrics::SessionMetricsSnapshot {
             datagrams_in: self.client_metrics.datagrams_in.load(Ordering::Relaxed) as f64,
             datagrams_out: self.client_metrics.datagrams_out.load(Ordering::Relaxed) as f64,
             streams_active: self.client_metrics.streams_active.load(Ordering::Relaxed) as u32,
             queued_bytes: self.client_metrics.queued_bytes_total() as f64,
+            stream_write_wait_count: writes.stream_write_wait_count.load(Ordering::Relaxed) as f64,
+            stream_write_timeout_count: writes.stream_write_timeout_count.load(Ordering::Relaxed)
+                as f64,
             streams_abandoned: Some(
                 self.client_metrics
                     .streams_abandoned

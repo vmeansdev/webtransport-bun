@@ -49,6 +49,9 @@ impl ServerMetrics {
             backpressure_wait_count: self.backpressure_wait_count.load(Ordering::Relaxed) as f64,
             backpressure_timeout_count: self.backpressure_timeout_count.load(Ordering::Relaxed)
                 as f64,
+            stream_write_wait_count: self.stream_write_wait_count.load(Ordering::Relaxed) as f64,
+            stream_write_timeout_count: self.stream_write_timeout_count.load(Ordering::Relaxed)
+                as f64,
             datagram_sends_async: Some(self.datagram_sends_async.load(Ordering::Relaxed) as f64),
             datagram_mirror_calls: Some(self.datagram_mirror_calls.load(Ordering::Relaxed) as f64),
             datagram_mirror_targets: Some(
