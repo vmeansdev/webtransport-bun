@@ -40,6 +40,59 @@ function closed(stream: NodeJS.EventEmitter) {
 }
 
 describe("SessionStreams native handles", () => {
+	test("collected handles leave a live session and independently held handles survive to wire close", async () => {
+		const streams = new SessionStreams();
+		const retained: ReturnType<typeof countingHandle>[] = [];
+		const collections = { handle: 0, streamWithRetainedHandle: 0 };
+		const probe = new FinalizationRegistry<keyof typeof collections>(
+			(kind) => collections[kind]++,
+		);
+		const total = 64;
+		for (let i = 0; i < total; i++) {
+			const handle = countingHandle();
+			const stream = streams.track(
+				new RecvStream({ handleId: i, nativeHandle: handle }),
+				handle,
+			);
+			if (i % 2 === 0) {
+				retained.push(handle);
+				probe.register(stream, "streamWithRetainedHandle", streams);
+			} else {
+				probe.register(handle, "handle", streams);
+			}
+		}
+		expect(streams.trackedHandleCount).toBe(total);
+		// The engine can keep some targets alive. Only confirmed collections
+		// reduce the upper bound, and the two finalizers can run on separate turns.
+		const deadline = performance.now() + 5000;
+		while (performance.now() < deadline) {
+			await Bun.sleep(10);
+			Bun.gc(true);
+			await Bun.sleep(0);
+			if (
+				collections.handle > 0 &&
+				collections.streamWithRetainedHandle > 0 &&
+				streams.trackedHandleCount <= total - collections.handle
+			)
+				break;
+		}
+		probe.unregister(streams);
+		expect(collections.handle).toBeGreaterThan(0);
+		expect(collections.streamWithRetainedHandle).toBeGreaterThan(0);
+		expect(streams.trackedHandleCount).toBeLessThanOrEqual(
+			total - collections.handle,
+		);
+		expect(streams.trackedHandleCount).toBeGreaterThanOrEqual(retained.length);
+
+		const wire = Promise.withResolvers<void>();
+		streams.end(wire.promise);
+		await Bun.sleep(0);
+		expect(retained.every((handle) => handle.disposed === 0)).toBe(true);
+		wire.resolve();
+		await Bun.sleep(0);
+		expect(retained.every((handle) => handle.disposed === 1)).toBe(true);
+	}, 12000);
+
 	test("a stream closed before the session ended leaves the handle set", async () => {
 		const streams = new SessionStreams();
 		const handles = Array.from({ length: 50 }, countingHandle);
