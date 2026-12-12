@@ -52,7 +52,7 @@ export class WasmTransportManager {
 		(conn, handle, bidi, incoming, session) =>
 			new WasmStream(this, conn, handle, bidi, incoming, session),
 	);
-	private readonly metrics = new ManagerMetrics(this);
+	/** @internal */ readonly metrics = new ManagerMetrics(this);
 	private readonly logger = new ManagerLogger();
 	private readonly lifecycle = new ManagerLifecycle(this);
 	/** @internal Server datagram sends parked for byte budget. */

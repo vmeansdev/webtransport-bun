@@ -286,6 +286,8 @@ const TYPED_METRICS_KEYS = {
 	queuedBytesGlobal: true,
 	backpressureWaitCount: true,
 	backpressureTimeoutCount: true,
+	streamWriteWaitCount: true,
+	streamWriteTimeoutCount: true,
 	datagramSendsAsync: true,
 	datagramMirrorCalls: true,
 	datagramMirrorTargets: true,
