@@ -1,6 +1,7 @@
 //! The write loop both send-half handles share: reserve, enqueue, re-check.
 
 use super::send_admission::Turn;
+use super::send_admission_server::GlobalTier;
 use super::send_budget::{SendChunk, SendReservation, Tier};
 use super::state::session_closed_error;
 use super::write_gate::WriteTurn;
@@ -115,10 +116,10 @@ async fn admit_pieces(
 }
 
 /// Reserve the next piece of a write with `remaining` bytes left: whole up to
-/// the largest reservation while nobody in the session waits, else in the
-/// session's line. Returns the reservation and its size. The session's end
-/// fails it: bytes freed by writes the end cut off must not admit data no
-/// bridge would send. So does the half's end, at once.
+/// the largest reservation while nobody in the session or the server waits,
+/// else in the session's line. Returns the reservation and its size. The
+/// session's end fails it: bytes freed by writes the end cut off must not
+/// admit data no bridge would send. So does the half's end, at once.
 async fn reserve_piece(
     target: &WriteTarget<'_>,
     b: &StreamBudget,
@@ -133,12 +134,20 @@ async fn reserve_piece(
         return Err(target.ended_error());
     }
     let line = &b.session_metrics.stream_send_line;
+    let server = &b.server_metrics.stream_send_line;
     let whole = remaining.min(b.max_reservation());
     // A fast path refused for any reason joins the line, even when the refusal
     // came from another write's bytes on their way back: the join wakes the
     // first ready place, so no refusal goes unannounced.
-    let granted = match line.is_empty().then(|| b.try_reserve_send(whole)) {
-        Some(Ok(reservation)) => (reservation, whole),
+    let fast = line.is_empty() && server.is_empty();
+    let granted = match fast.then(|| b.try_reserve_send(whole)) {
+        Some(Ok(reservation)) => {
+            // A session joined the server line after the check above; these
+            // bytes may have left the front session unable to take a step,
+            // and no release may be coming to find that out.
+            server.wake_front();
+            (reservation, whole)
+        }
         _ => park(target, b, remaining, deadline).await?,
     };
     // Bytes the end freed were released after the flag was set; the
@@ -149,11 +158,10 @@ async fn reserve_piece(
     Ok(granted)
 }
 
-/// Wait in the session's line until this place is the first ready one and
-/// its ask fits, the session or the half ends, or the deadline passes after
-/// one last attempt. A global refusal is not announced to this session's line, so it
-/// re-checks every [`BUDGET_POLL_INTERVAL`]; every other wake comes from a
-/// join, a leave or a release.
+/// Wait in the session's line until this place is the first ready one, its
+/// session may take global bytes and its ask fits, the session or the half
+/// ends, or the deadline passes after one last attempt. Every wake comes from
+/// a join, a leave or a release, in this session's line or the server's.
 async fn park(
     target: &WriteTarget<'_>,
     b: &StreamBudget,
@@ -161,10 +169,16 @@ async fn park(
     deadline: Instant,
 ) -> Result<(SendReservation, u64)> {
     let session = &b.session_metrics.lifecycle;
-    let place = b
-        .session_metrics
-        .stream_send_line
-        .join(b.stream_room(), remaining);
+    let tier = GlobalTier {
+        session: &b.session_metrics,
+        server: &b.server_metrics.stream_send_line,
+    };
+    let place = b.session_metrics.stream_send_line.join_tiered(
+        b.stream_room(),
+        remaining,
+        StreamBudget::half(b.max_session),
+        tier,
+    );
     let mut expired = false;
     loop {
         let closing = session.closing();
@@ -184,32 +198,25 @@ async fn park(
                     .map(|reservation| (reservation, ask))
             },
         );
-        let poll = match attempt {
+        match attempt {
             Turn::Granted(granted) => return Ok(granted),
-            Turn::Refused(Tier::Global) => true,
             Turn::Refused(tier) => {
                 // The gate keeps every other write off this stream, and the
                 // ask never exceeds the stream's room, read under the line's
                 // lock, which only releases can grow.
                 debug_assert_ne!(tier, Tier::Stream, "a ready place refused by its stream");
-                false
             }
-            Turn::NotYours => false,
-        };
+            Turn::NotYours => {}
+        }
         if expired {
             b.note_backpressure_timeout();
             return Err(crate::error::from_reason("E_BACKPRESSURE_TIMEOUT"));
         }
-        let wake_by = if poll {
-            deadline.min(Instant::now() + BUDGET_POLL_INTERVAL)
-        } else {
-            deadline
-        };
         tokio::select! {
             _ = &mut turn => {}
             _ = &mut closing => {}
             _ = &mut ended => {}
-            _ = tokio::time::sleep_until(wake_by) => {}
+            _ = tokio::time::sleep_until(deadline) => {}
         }
         expired = Instant::now() >= deadline;
     }

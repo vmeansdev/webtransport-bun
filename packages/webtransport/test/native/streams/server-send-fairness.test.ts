@@ -11,9 +11,6 @@
  * sessions, read quickly, write two 64 KiB writes each and must not be starved
  * by them. Each case asserts that no write of a non-stalled session fails, and
  * that the server's queued bytes return to 0 once it is closed.
- *
- * Cases the current code is known to fail are test.todo, named with the
- * phase of the native send-admission series expected to turn them green.
  */
 import { describe, expect, test } from "bun:test";
 import type { Writable } from "node:stream";
@@ -254,16 +251,14 @@ async function run(roles: Role[], cert: GeneratedCert) {
 const SUPPLIERS: Role[] = ["supply", "supply", "parked", "parked", "parked"];
 const STALLED: Role[] = ["stalled", "supply", "parked", "parked", "parked"];
 
-const CASES: { name: string; roles: Role[]; todo?: string }[] = [
+const CASES: { name: string; roles: Role[] }[] = [
 	{
 		name: "three sessions' writes complete while two sessions keep the global send half full",
 		roles: SUPPLIERS,
-		todo: "phase 2.2",
 	},
 	{
 		name: "a session whose peer reads nothing delays no other session",
 		roles: STALLED,
-		todo: "phase 2.2",
 	},
 ];
 
@@ -281,7 +276,6 @@ describe("sessions of one native server share the global send half", () => {
 				cert.cleanup();
 			}
 		};
-		if (c.todo) test.todo(`${c.name} [${c.todo}]`, fn, 60_000);
-		else test(c.name, fn, 60_000);
+		test(c.name, fn, 60_000);
 	}
 });

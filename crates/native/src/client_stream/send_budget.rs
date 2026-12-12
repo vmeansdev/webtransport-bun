@@ -59,14 +59,16 @@ impl StreamBudget {
     }
 
     /// Give back send bytes and offer them to the first ready write waiting in
-    /// the session's line. The counters fall before the line's length is read,
-    /// all SeqCst: a write that joins after that read finds the bytes on its
-    /// first attempt.
+    /// the session's line, then, with that line's lock let go, to the session
+    /// at the front of the server's line. The counters fall before either
+    /// line's length is read, all SeqCst: a write that joins after that read
+    /// finds the bytes on its next attempt.
     pub(super) fn release_send(&self, n: u64) {
         self.stream_queued.fetch_sub(n, Ordering::SeqCst);
         self.session_counter().fetch_sub(n, Ordering::SeqCst);
         self.global_counter().fetch_sub(n, Ordering::SeqCst);
         self.session_metrics.stream_send_line.wake();
+        self.server_metrics.stream_send_line.wake_front();
     }
 
     /// Room on the session and global send halves, whichever is less.

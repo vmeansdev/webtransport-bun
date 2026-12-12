@@ -128,7 +128,8 @@ impl StreamSendLine {
 
     /// Joins the back of the line and wakes the first ready place, unless that
     /// is the joiner, which attempts next anyway. Only the session tier is
-    /// ordered: global refusals are this place's own business.
+    /// ordered: the line on its own, as its tests use it.
+    #[cfg(test)]
     pub(super) fn join(&self, stream: StreamRoom, remaining: u64) -> LinePlace<'_> {
         self.join_place(stream, remaining, u64::MAX, None)
     }
