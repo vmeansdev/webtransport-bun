@@ -922,6 +922,17 @@ write that had admitted nothing is rejected and followed by a clean FIN.
 `finishWait()` waits for the write in flight and then reports the real
 outcome, a truncated write's error included.
 
+Both engines count stream writes that wait and writes that time out, in
+`streamWriteWaitCount` and `streamWriteTimeoutCount` on every session snapshot
+and the server snapshot: a write counts one wait the first time any part of it
+has to wait (for budget, for an earlier write on the same stream, or for room
+in the stream's queue on native; for transport credit on wasm), however often
+it waits, and one timeout when it fails at its own deadline with
+`E_BACKPRESSURE_TIMEOUT`; later writes that report that same error count
+nothing. Datagram sends are counted in `backpressureWaitCount` /
+`backpressureTimeoutCount` instead (`docs/METRICS.md`, "Stream write waits
+and timeouts").
+
 A failed write ends the stream. When a write or the closing `finish` fails
 (the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or
 promise carries that error, the send half is reset natively (RESET_STREAM
@@ -970,8 +981,12 @@ export type MetricsSnapshot = {
   datagramsSkippedQueueFull?: number;
 
   queuedBytesGlobal: number;
+  /** Server datagram sends that waited / timed out. */
   backpressureWaitCount: number;
   backpressureTimeoutCount: number;
+  /** Stream writes that waited, once per write / failed with E_BACKPRESSURE_TIMEOUT. */
+  streamWriteWaitCount: number;
+  streamWriteTimeoutCount: number;
   datagramMirrorCalls?: number;
   datagramMirrorTargets?: number;
 
@@ -999,6 +1014,9 @@ export type SessionMetricsSnapshot = {
   datagramsOut: number;
   streamsActive: number;
   queuedBytes: number;
+  /** This session's stream writes that waited / timed out. */
+  streamWriteWaitCount: number;
+  streamWriteTimeoutCount: number;
   /** Native only. This session's stream slots released by garbage collection. */
   streamsAbandoned?: number;
   /** Active streams unused for limits.streamIdleWarningMs (see "Idle streams"). */

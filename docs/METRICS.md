@@ -31,7 +31,9 @@ every server into one group. Snapshot fields not listed here are available from
 | `webtransport_datagrams_dropped` | counter | Datagrams dropped (sum of the drop causes below) |
 | `webtransport_datagrams_dropped_transport_buffer` | counter | The share of `datagrams_dropped` the transport evicted from a full receive buffer (`datagramsDroppedTransportBuffer`), live |
 | `webtransport_backpressure_wait_total` | counter | Server datagram sends that found the byte budget full and waited, each counted once however often it is retried |
-| `webtransport_backpressure_timeout_total` | counter | Times the backpressure timeout fired |
+| `webtransport_backpressure_timeout_total` | counter | Server datagram sends that timed out waiting for byte budget (stream writes are in `stream_write_timeout_total`) |
+| `webtransport_stream_write_wait_total` | counter | Stream writes that had to wait to be taken, each counted once (`streamWriteWaitCount`) |
+| `webtransport_stream_write_timeout_total` | counter | Stream writes that failed at their own deadline with `E_BACKPRESSURE_TIMEOUT` (`streamWriteTimeoutCount`) |
 | `webtransport_rate_limited_total` | counter | Handshakes, stream opens and incoming datagrams refused by a per-IP rate limit |
 | `webtransport_limit_exceeded_total` | counter | Sessions rejected by limits |
 | `webtransport_streams_abandoned_total` | counter | Native only: stream slots released by garbage collection because the application never read the stream to the end, stopped it or destroyed it. Not emitted on WASM. |
@@ -63,7 +65,9 @@ every server into one group. Snapshot fields not listed here are available from
 | datagramsDroppedRateLimited | number? | Native ingest: per-IP datagram ingress rate limit. Also counted in `rateLimitedCount`. Omitted on WASM. |
 | queuedBytesGlobal | number | Server-wide sum of two separately capped counters: queued receive bytes (datagrams in both directions, up to `maxQueuedBytesGlobal`, plus stream receives, up to half of it) and queued stream-send bytes (up to half of it). It can therefore read at most 1.5 × `maxQueuedBytesGlobal`, and a workload that exhausts only the stream-receive budget reads 50%. See `docs/OPERATIONS.md`, "Alert rules". |
 | backpressureWaitCount | number | Server datagram sends that found the session or global byte budget full and waited: each waiting send counts once, however often it is retried and whether it is then sent or times out (docs/SPEC.md, `sendDatagram()` semantics). A send that rejects at once with `E_QUEUE_FULL` does not wait and is not counted |
-| backpressureTimeoutCount | number | Server datagram sends that waited for the full `backpressureTimeoutMs` and rejected with `E_BACKPRESSURE_TIMEOUT`. This and `backpressureWaitCount` count the same events on native and wasm (docs/SPEC.md, `sendDatagram()` semantics); client sends never wait and count in neither |
+| backpressureTimeoutCount | number | Server datagram sends that waited for the full `backpressureTimeoutMs` and rejected with `E_BACKPRESSURE_TIMEOUT`. This and `backpressureWaitCount` count the same events on native and wasm (docs/SPEC.md, `sendDatagram()` semantics); client sends never wait and count in neither. Stream writes count in neither on either engine: they have their own two counters below |
+| streamWriteWaitCount | number | Both engines: stream writes on this server's sessions that could not be taken at once and had to wait, each counted once however long or often it waits. See "Stream write waits and timeouts" below |
+| streamWriteTimeoutCount | number | Both engines: stream writes on this server's sessions that failed at their own deadline with `E_BACKPRESSURE_TIMEOUT`. Each is also in `streamWriteWaitCount`. See "Stream write waits and timeouts" below |
 | datagramMirrorCalls | number? | Native only: `server.sendDatagramMirror()` calls served. Never counted in `datagramSendsAsync` — the mirror hands JavaScript no promise, so it creates none of the host-loop exposure that counter names. Omitted on WASM. |
 | datagramMirrorTargets | number? | Native only: targets those mirror calls **attempted** (an over-cap tail is reported, never attempted, and is not counted here). Delivery is per-session `datagramsOut`, which the mirror increments exactly as every other send path does, so a mirrored datagram is indistinguishable from a looped one there. Omitted on WASM. |
 | datagramMirrorPacedCalls | number? | Native only: `server.sendDatagramMirrorPaced()` calls served. Its own meter rather than a share of `datagramMirrorCalls`, because the two envelopes report different things — delivery and admission to the egress pacer's schedule — and a counter that summed them would name neither. Omitted on WASM. |
@@ -90,7 +94,7 @@ every server into one group. Snapshot fields not listed here are available from
 After `server.close()` resolves, the snapshot keeps the final value of every
 cumulative counter on both engines (`datagramsIn`, `datagramsOut`, the
 `datagramsDropped` family, `rateLimitedCount`, `limitExceededCount`, the SNI
-counters and the backpressure counters), and the live gauges
+counters, the backpressure counters and the stream write counters), and the live gauges
 (`sessionsActive`, `handshakesInFlight`, `streamsActive`, `queuedBytesGlobal`)
 read 0. Until 1.0.0 a WASM server read its engine-held counters (every one
 above except `datagramsIn`, `datagramsOut` and the backpressure counters) as 0
@@ -117,6 +121,8 @@ that fail when one disappears.
 | datagramsIn | number | Datagrams this session received (native: including dropped ones; WASM: delivered ones only) |
 | datagramsOut | number | Datagrams this session sent |
 | streamsActive | number | Open streams (bidi + uni) on this session |
+| streamWriteWaitCount | number | This session's stream writes that had to wait to be taken, each counted once, on server and client sessions of both engines. A server session's count is also part of the server's `streamWriteWaitCount` |
+| streamWriteTimeoutCount | number | This session's stream writes that failed at their own deadline with `E_BACKPRESSURE_TIMEOUT`, on server and client sessions of both engines; also part of the server's `streamWriteTimeoutCount` |
 | queuedBytes | number | Server session: this session's queued receive bytes plus queued stream-send bytes, the per-session counterpart of `queuedBytesGlobal` (so it can exceed `maxQueuedBytesPerSession` the same way). Bytes of a peer stream the application has not taken yet are not counted on either engine: they wait in the QUIC receive window until it is taken (a WASM server counted them until 1.0.0). Client session: the same kind of sum over its own two budgets, the queued datagram bytes plus the stream bytes charged to its stream budget (a chunk read ahead included). Each budget is capped at `maxQueuedBytesPerSession` on its own, so the sum can read up to twice that. Until 1.0.0 a native client reported its datagram bytes only. On native, a stream write's bytes count from when the write is admitted until QUIC accepts them, falling in steps of at least 16 KiB (or the rest of a write piece) as it does; until 1.0.0 a write piece's bytes all stayed counted until QUIC had taken its last byte. |
 | streamsAbandoned | number? | Native only: this session's streams whose slot was released only by garbage collection, on server and client sessions alike. A server session's count is also part of the server's `streamsAbandoned`. Omitted on WASM, where a dropped stream keeps its slot until the session closes. |
 | datagramsDroppedOutgoing | number? | Native client only, cumulative: datagrams this session's sends had queued (each `sendDatagram()` had resolved) that the QUIC transport then dropped unsent, oldest first, to make room in its full datagram send buffer, because sends outran the congestion window. Read from the connection's transport statistics at each snapshot (`ConnectionStats::datagrams_dropped_outgoing` in the vendored quinn-proto, `vendor/quinn-proto-fork/`) and when the session ends; it keeps its last value after close. Until 1.0.0 these losses were counted nowhere: 1200 unpaced sends to a WASM server in the same process delivered about 140 with every count at 0. Omitted on server sessions and on WASM, whose transports drop the same way uncounted (docs/OPERATIONS.md, "Recommended defaults"). |
@@ -126,9 +132,56 @@ that fail when one disappears.
 The session counters are cumulative for the session's lifetime and reset with
 it; they are not labelled per session in `metricsToPrometheus()` (that would
 be unbounded cardinality). After the session closes, its object keeps
-reporting the last counters on both engines: `datagramsIn`, `datagramsOut`
-and `streamsAbandoned` keep their final values, while `streamsActive` and
-`queuedBytes` read 0 once the session's streams and queues are released.
+reporting the last counters on both engines: `datagramsIn`, `datagramsOut`,
+`streamWriteWaitCount`, `streamWriteTimeoutCount` and `streamsAbandoned` keep
+their final values, while `streamsActive` and `queuedBytes` read 0 once the
+session's streams and queues are released.
+
+## Stream write waits and timeouts
+
+`streamWriteWaitCount` and `streamWriteTimeoutCount` are on the server
+snapshot (every session of the server, kept after a session ends), on every
+server and client session snapshot, on the `/portable` session snapshot, and
+in the Prometheus export as `webtransport_stream_write_wait_total` and
+`webtransport_stream_write_timeout_total`. They count one engine-level write:
+one `writer.write(chunk)`, one Node `Writable` chunk, one raw handle write.
+
+- **A wait** is a write that could not be taken at once. It counts once, at
+  the first moment it has to wait, however many times it waits after that and
+  however it ends. A 1 MiB write that is taken 16 KiB at a time over a slow
+  path counts 1, not 64. A write that is taken whole at once counts nothing,
+  so a write path that never fills costs nothing here.
+  - Native: the write had to wait for send budget (its stream's
+    `maxQueuedBytesPerStream`, the session's or the server's send half, in
+    turn behind other writes), for an earlier write on the same stream to
+    finish (only raw-handle callers can have two writes on one stream at
+    once), or for room in the stream's command queue (256 queued writes: with
+    the default 256 KiB stream budget, writes under 1 KiB to a stalled peer
+    fill the queue before their bytes fill the budget).
+  - WASM: the transport did not take all of the write's bytes at the first
+    attempt (the peer's stream or connection credit, or the send window, is
+    used up), so the write waited for progress. WASM has no send queue of its
+    own, so a write waits as soon as the transport is full, where native first
+    fills up to `maxQueuedBytesPerStream` of its own queue: the same sequence
+    of writes can start waiting at a different write on each engine. A write
+    larger than both counts one wait on both.
+- **A timeout** is a write that failed at its own deadline with
+  `E_BACKPRESSURE_TIMEOUT`: on native no 16 KiB step of it (or the rest of the
+  write) was taken for `backpressureTimeoutMs`; on WASM no byte of it was. It
+  is counted once, and it is always counted as a wait too, so
+  `streamWriteTimeoutCount <= streamWriteWaitCount`. The write's failure resets
+  the stream's send half, and every later write on that stream reports the
+  same `E_BACKPRESSURE_TIMEOUT`; those later writes are not counted again. A
+  write that waited and then failed for another reason (the session ended,
+  the stream was reset or stopped) stays in the wait count only. A
+  `finishWait()` / `writer.close()` that times out is not a write and is not
+  counted.
+
+The datagram counters `backpressureWaitCount` and `backpressureTimeoutCount`
+count server datagram sends only, on both engines, so a stream write never
+appears there and a datagram send never appears here: no event is in both
+pairs. Neither counter is on the hot path: both are incremented only where a
+write waits or times out.
 
 ## Internal counters (not public)
 

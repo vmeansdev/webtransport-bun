@@ -116,7 +116,8 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 - wasm: wtSessionsActive, sessionClosedCount (governor snapshot)
 - queuedBytesGlobal
 - datagramsDropped
-- backpressureTimeoutCount
+- backpressureTimeoutCount (datagram sends)
+- streamWriteWaitCount, streamWriteTimeoutCount (stream writes; see "Alerting on stream writes")
 - rateLimitedCount, limitExceededCount
 - streamsAbandoned (native; above zero is an application stream leak, see "Abandoned streams")
 - streamsIdle on session snapshots, and the `stream limit reached with <N> idle stream(s)` warning (both engines; see "Abandoned streams")
@@ -167,6 +168,8 @@ Recommended panels for Grafana (or equivalent):
 | Stream open p99 | `histogram_quantile(0.99, rate(webtransport_stream_open_latency_seconds_bucket[5m]))` | s |
 | Queued bytes | `webtransport_queued_bytes_global` | bytes |
 | Backpressure timeouts | `rate(webtransport_backpressure_timeout_total[5m])` | 1/s |
+| Stream write waits | `rate(webtransport_stream_write_wait_total[5m])` | 1/s |
+| Stream write timeouts | `rate(webtransport_stream_write_timeout_total[5m])` | 1/s |
 | Rate limited | `rate(webtransport_rate_limited_total[5m])` | 1/s |
 | Limit exceeded | `rate(webtransport_limit_exceeded_total[5m])` | 1/s |
 
@@ -213,10 +216,41 @@ exhausted in only one stream direction reads 50% and an 80% threshold never
 sees it; only a workload saturated in both directions (or one that also fills
 the datagram budget) can read above 80%. The shipped alert therefore fires at
 a sustained 40% as the early warning, and
-`webtransport_backpressure_timeout_total` is the signal that a budget actually
-ran out. That alert pages (>0.1/s for 10m) because the queue runbook already
-says to page when pressure comes with timeouts, and each timeout is a failed
-send (`E_BACKPRESSURE_TIMEOUT`) that users see.
+`webtransport_backpressure_timeout_total` is the signal that a datagram budget
+actually ran out. That alert pages (>0.1/s for 10m) because the queue runbook
+already says to page when pressure comes with timeouts, and each timeout is a
+failed send (`E_BACKPRESSURE_TIMEOUT`) that users see. It counts server
+datagram sends only; stream writes have their own counters, below.
+
+### Alerting on stream writes
+
+`webtransport_stream_write_wait_total` (`streamWriteWaitCount`) counts stream
+writes that could not be taken at once and had to wait, once per write;
+`webtransport_stream_write_timeout_total` (`streamWriteTimeoutCount`) counts
+stream writes that failed with `E_BACKPRESSURE_TIMEOUT` because a peer took
+none of their bytes (native: no 16 KiB step) for `backpressureTimeoutMs`.
+Both engines count them the same way (docs/METRICS.md, "Stream write waits
+and timeouts"). The shipped rules file does not alert on them yet; these are
+the expressions to start from:
+
+- A timeout is a failed write the application sees and its stream is reset,
+  so alert on any sustained rate, the way the datagram timeout alert does:
+  `sum by (server_id) (rate(webtransport_stream_write_timeout_total[5m])) > 0.1`
+  for 10m. On a server whose clients may legitimately stall, alert on the
+  share of waiting writes that time out instead:
+  `sum by (server_id) (rate(webtransport_stream_write_timeout_total[15m])) / clamp_min(sum by (server_id) (rate(webtransport_stream_write_wait_total[15m])), 1e-9) > 0.05`.
+- Waits are not failures: a writer faster than the path waits on every large
+  write by design. Use the wait rate as a ticket-level trend (a step change
+  after a deploy or in one region means readers or paths got slower), not as
+  a page.
+
+A timeout is always also a wait, so the ratio stays at most 1. A write that
+fails after a timeout on the same stream reports the same error and is not
+counted again, so the timeout counter is the number of writes that stalled
+to failure (in practice one per stalled stream), not the number of rejected
+`write()` calls. Per session, read
+`session.metricsSnapshot().streamWriteTimeoutCount` to find the sessions whose
+peers stall; sessions are not labelled in the Prometheus export.
 
 The 0.3 s handshake threshold includes the clients' round trips (see "Runbook:
 handshake p99 high"); raise it when your clients are far from the server.
@@ -302,7 +336,7 @@ what the host's handshake memory actually tolerates.
 - `idleTimeoutMs` (default 60s): connection closed if no activity for this duration.
 - Activity: any data sent or received (handshake, datagrams, stream data). QUIC keepalives may extend the window.
 - When idle timeout fires: session closes with appropriate code; `closed` promise resolves.
-- Slow-reader detection: a stream write that gets no step of its bytes admitted for `backpressureTimeoutMs` (on native a step is 16 KiB or the rest of the write; see "Flow-control windows" below) fails with `E_BACKPRESSURE_TIMEOUT` and its send half is reset. A write that keeps making progress does not time out however long it takes, so a reader draining about 3.3 KiB/s keeps a native writer alive at the defaults. `backpressureTimeoutCount` counts datagram sends only; no public metric counts these stream timeouts, so count them in your error handlers.
+- Slow-reader detection: a stream write that gets no step of its bytes admitted for `backpressureTimeoutMs` (on native a step is 16 KiB or the rest of the write; see "Flow-control windows" below) fails with `E_BACKPRESSURE_TIMEOUT` and its send half is reset. A write that keeps making progress does not time out however long it takes, so a reader draining about 3.3 KiB/s keeps a native writer alive at the defaults. These timeouts are counted in `streamWriteTimeoutCount` (`webtransport_stream_write_timeout_total`), not in `backpressureTimeoutCount`, which counts datagram sends only; see "Alerting on stream writes".
 
 ## Runbook: handshake p99 high
 
@@ -357,7 +391,9 @@ When stream open p99 > 20ms:
 ## Runbook: queued bytes climb
 When `queuedBytesGlobal` rises and stays high:
 - **Cause**: Slow consumers (clients not reading), too many concurrent streams, or bursty senders.
-- **Check**: `streamsActive`, `backpressureWaitCount` / `backpressureTimeoutCount`,
+- **Check**: `streamsActive`, `backpressureWaitCount` / `backpressureTimeoutCount`
+  (datagram sends), `streamWriteWaitCount` / `streamWriteTimeoutCount` (stream
+  writes waiting on those readers),
   `datagramsDroppedQueueSession` / `datagramsDroppedQueueGlobal`, and per-session
   `session.metricsSnapshot().queuedBytes` to find the sessions holding the bytes.
   (`datagramsIn` and `datagramsOut` count opposite directions; their difference
@@ -371,7 +407,7 @@ When `queuedBytesGlobal` rises and stays high:
 ## Runbook: tuning limits safely
 - **Start conservative**: `maxSessions` 200–500, `maxQueuedBytesPerStream` 256 KiB.
 - **Increase gradually**: After soak/load tests, bump by ~20% and re-run tests.
-- **Monitor**: Track `limitExceededCount`, `rateLimitedCount`, `backpressureTimeoutCount` after changes.
+- **Monitor**: Track `limitExceededCount`, `rateLimitedCount`, `backpressureTimeoutCount`, `streamWriteTimeoutCount` after changes.
 - **Avoid**: Setting `maxQueuedBytesGlobal` > 512 MiB without load testing; unbounded growth risks OOM.
 
 ## RSS trend analysis

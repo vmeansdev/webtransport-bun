@@ -919,6 +919,22 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **Stream write counters: `streamWriteWaitCount` and
+  `streamWriteTimeoutCount`.** Both engines, on the server `MetricsSnapshot`,
+  every server and client `SessionMetricsSnapshot` and the `/portable` session
+  snapshot, and as `webtransport_stream_write_wait_total` and
+  `webtransport_stream_write_timeout_total` in `metricsToPrometheus()`. A
+  stream write that could not be taken at once counts one wait however often
+  it waits; a write that fails at its own deadline with
+  `E_BACKPRESSURE_TIMEOUT` counts one timeout (also a wait), and the later
+  writes that report the same failure count nothing. Until now no public
+  metric counted stream write timeouts: `backpressureWaitCount` /
+  `backpressureTimeoutCount` count server datagram sends only, on both
+  engines, and still do (their Prometheus `HELP` now says so). How to alert
+  on them: `docs/OPERATIONS.md`, "Alerting on stream writes"; exact
+  definitions and where the engines differ: `docs/METRICS.md`, "Stream write
+  waits and timeouts", and `docs/PARITY_MATRIX.md`.
+
 - **`datagramsDroppedTransportBuffer`** on the server `MetricsSnapshot`, both
   engines, and `webtransport_datagrams_dropped_transport_buffer` in
   `metricsToPrometheus()`: the share of `datagramsDropped` the transport
