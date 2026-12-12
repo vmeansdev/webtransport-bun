@@ -332,7 +332,11 @@ jobs:
         run: cargo llvm-cov --manifest-path crates/wasm/Cargo.toml --branch --json --output-path coverage/wasm-coverage.json
       - name: Bun coverage
         run: |
-          bun test --coverage --coverage-reporter=lcov --coverage-dir=coverage/bun packages/
+          # One process per test file in a pool; the wasm suite shares one
+          # process because Bun's LCOV has no per-function records, so the
+          # merged function count of a file is the best any single process
+          # reached, and the floored files are the wasm engine's.
+          bun scripts/test-parallel.ts packages --coverage-dir coverage/bun --together packages/webtransport/test/wasm
           test -f coverage/native-coverage.json || (echo "::error::Missing coverage/native-coverage.json after Bun coverage"; exit 1)
           test -f coverage/wasm-coverage.json || (echo "::error::Missing coverage/wasm-coverage.json after Bun coverage"; exit 1)
           if [ -f coverage/bun/lcov.info ]; then

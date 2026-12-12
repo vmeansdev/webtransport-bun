@@ -151,6 +151,7 @@ if (coverageDir) {
 		join(coverageDir, "lcov.info"),
 		mergeLcov(await Promise.all(reports.map((f) => Bun.file(f).text()))),
 	);
+	rmSync(join(coverageDir, "parts"), { recursive: true, force: true });
 	console.log(`coverage: merged ${reports.length} reports`);
 }
 slowest.sort((a, b) => b.seconds - a.seconds);

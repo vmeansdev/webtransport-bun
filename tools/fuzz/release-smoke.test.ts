@@ -217,7 +217,7 @@ describe("Task 14 fuzz release smoke", () => {
 			"utf8",
 		);
 
-		expect(coverageWorkflow).toContain("--coverage-dir=coverage/bun");
+		expect(coverageWorkflow).toContain("--coverage-dir coverage/bun");
 		expect(coverageWorkflow).toContain("coverage/native-coverage.json");
 		expect(coverageWorkflow).toContain("coverage/wasm-coverage.json");
 		expect(coverageWorkflow).toContain("coverage/bun/lcov.info");

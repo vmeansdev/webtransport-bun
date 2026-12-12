@@ -360,6 +360,23 @@ jobs:
         with:
           toolchain: 1.95.0
           components: rustfmt, clippy
+      - name: Cache cargo downloads, installed tools and build output
+        # Dependencies are most of every cargo step here. The key is the
+        # lockfiles and the toolchain, so a dependency or compiler change
+        # starts clean; workspace and vendored crates are always rebuilt
+        # from this checkout.
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            target
+            crates/wasm/target
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ matrix.bun }}
@@ -368,6 +385,9 @@ jobs:
       - name: cargo fmt --check
         run: cargo fmt --check
       - name: cargo audit
+        # The advisory database and both lockfiles are the same on every
+        # runner; one audit per run is enough.
+        if: runner.os == 'Linux'
         run: |
           cargo install cargo-audit --locked --version 0.22.2
           cargo audit
