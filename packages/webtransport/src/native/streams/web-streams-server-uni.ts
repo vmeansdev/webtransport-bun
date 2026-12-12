@@ -31,6 +31,8 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 	disposed = false;
 	/** Set when the session ended before this stream finished by itself. */
 	sessionEnded = false;
+	/** The session ended with a read waiting; see ServerBidiResource. */
+	draining: { wireAfter?: Promise<unknown> } | null = null;
 	/** True once the W3C readable began reading the handle (its first direct
 	 * pull, or its read-group feeder starting) — a sink cannot open after that. */
 	didRead = false;
@@ -73,23 +75,35 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 	}
 
 	endWithSession(wireAfter?: Promise<unknown>): void {
-		if (this.disposed) return;
+		if (this.disposed || this.sessionEnded) return;
 		this.sessionEnded = true;
-		this.release(true, 0, wireAfter);
+		if (this.readOwner.released?.()) this.draining = { wireAfter };
+		else this.release(true, 0, wireAfter);
+	}
+
+	private drained(): void {
+		const draining = this.draining;
+		if (!draining) return;
+		this.draining = null;
+		this.release(true, 0, draining.wireAfter);
 	}
 
 	dispose(): void {
-		this.release(true);
+		if (this.draining) this.drained();
+		else this.release(true);
 	}
 
 	reset(code?: number): void {
+		const resetCode = checkStreamErrorCode(code);
 		this.activity.touch();
-		this.release(true, checkStreamErrorCode(code));
+		if (this.draining) this.drained();
+		else this.release(true, resetCode);
 	}
 
 	stopSending(code?: number): void {
 		const stopCode = checkStreamErrorCode(code);
 		this.activity.touch();
+		if (this.sessionEnded) return;
 		try {
 			this.handle?.stopSending?.(stopCode);
 		} catch {
@@ -111,8 +125,12 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 		onBytes: () => this.activity.touch(),
 		onPullStart: () => this.activity.engage(),
 		onPullEnd: () => this.activity.disengage(),
-		onEnd: () => this.release(false),
+		onEnd: () => {
+			this.drained();
+			this.release(false);
+		},
 		onError: (err) => {
+			this.drained();
 			// A read the session's end failed ends with the session, whose
 			// teardown waits for the close (see ServerBidiResource.sessionGone).
 			if (!endsWithSession(err)) this.release(true);
@@ -124,7 +142,8 @@ export class ServerIncomingUniResource implements ServerStreamResource {
 	cancel(reason: unknown): void {
 		this.activity.touch();
 		const { code, error } = teardownStreamErrorCode(reason);
-		this.release(true, code);
+		if (this.draining) this.drained();
+		else this.release(true, code);
 		if (error) throw error;
 	}
 

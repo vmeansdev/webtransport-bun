@@ -58,6 +58,22 @@ describe("structural and modularity policy", () => {
 		expect(res.stderr).toContain("max 300");
 	});
 
+	it("counts lines as wc -l does, so a trailing newline is not a line", () => {
+		const lines = (n: number) =>
+			Array.from({ length: n }, (_, i) => `export const v${i} = ${i};\n`).join(
+				"",
+			);
+		const atCap = runStructure({
+			"packages/webtransport/src/at-cap.ts": lines(300),
+		});
+		expect(atCap.status, atCap.stderr).toBe(0);
+		const overCap = runStructure({
+			"packages/webtransport/src/over-cap.ts": lines(301),
+		});
+		expect(overCap.status).toBe(1);
+		expect(overCap.stderr).toContain("has 301 lines (max 300)");
+	});
+
 	it("enforces the 300-line ceiling uniformly with no ratchet exceptions", () => {
 		const grown = Array.from({ length: 305 }, () => "// line").join("\n");
 		const res = runStructure({

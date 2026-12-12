@@ -36,6 +36,7 @@ export async function writeAllToWasmStream(
 	let deadline = createMonotonicDeadline(
 		mgr.options.limits.backpressureTimeoutMs,
 	);
+	let lastProgress = performance.now();
 	while (off < data.length) {
 		if (isSessionEnded()) throw sessionEndedError();
 		const stopCode = getStopCode();
@@ -47,6 +48,7 @@ export async function writeAllToWasmStream(
 		}
 		if (n > 0) {
 			off += n;
+			lastProgress = performance.now();
 			deadline = createMonotonicDeadline(
 				mgr.options.limits.backpressureTimeoutMs,
 			);
@@ -61,7 +63,10 @@ export async function writeAllToWasmStream(
 				);
 			}
 			if (!owned) owned = data.slice();
-			await mgr.endpoint.waitForProgress(Math.min(50, remainingMs));
+			await mgr.endpoint.waitForProgress(
+				Math.min(50, remainingMs),
+				lastProgress,
+			);
 		}
 	}
 }

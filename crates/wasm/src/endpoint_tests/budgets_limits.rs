@@ -215,8 +215,10 @@ fn reliable_stream_data_larger_than_event_budget_is_backpressured_not_dropped() 
         let moved = relay_client_to_server(&mut client, &mut server)
             | relay_server_to_client(&mut server, &mut client);
         while let Some(event) = server.poll_event() {
-            if let WtEvent::StreamData { data, .. } = event {
-                received.extend_from_slice(&data);
+            match event {
+                WtEvent::StreamOpened { stream, .. } => server.stream_resume(stream),
+                WtEvent::StreamData { data, .. } => received.extend_from_slice(&data),
+                _ => {}
             }
         }
         while client.poll_event().is_some() {}

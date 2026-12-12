@@ -50,7 +50,6 @@ export class NativeServerSession implements ServerSession {
 	#streams: ServerSessionStreams;
 	#idle: SessionIdleStreams;
 	#has0Rtt: boolean;
-	#handshakeConfirmedLatch = false;
 	/** Run, synchronously, when the session ends for its streams: at
 	 * `close()` or when `closed` settles, whichever is first. */
 	#onEnd: (() => void)[] = [];
@@ -105,11 +104,7 @@ export class NativeServerSession implements ServerSession {
 	}
 
 	get handshakeConfirmed(): boolean {
-		if (!this.#handshakeConfirmedLatch) {
-			this.#handshakeConfirmedLatch =
-				this.#nativeHandle.handshakeConfirmed ?? true;
-		}
-		return this.#handshakeConfirmedLatch;
+		return this.#nativeHandle.handshakeConfirmed ?? true;
 	}
 
 	get ready(): Promise<void> {

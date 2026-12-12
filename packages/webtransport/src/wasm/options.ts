@@ -1,4 +1,6 @@
 import { limitRangeError } from "../shared/options/limit-ranges.js";
+import { E_INVALID_ARGUMENT, WebTransportError } from "../shared/errors.js";
+import { congestionControlError } from "../shared/options/congestion-control.js";
 import {
 	assertBooleanOption,
 	assertFunctionOption,
@@ -238,8 +240,22 @@ export function normalizeEndpointOptions(
 		options.shareProcess0RttTicketStore,
 		"shareProcess0RttTicketStore",
 	);
+	// It only chooses where 0-RTT tickets live, so without 0-RTT it does nothing.
+	if (
+		options.shareProcess0RttTicketStore === true &&
+		options.enable0Rtt !== true
+	) {
+		throw new WebTransportError(
+			E_INVALID_ARGUMENT,
+			"E_INVALID_ARGUMENT: shareProcess0RttTicketStore requires enable0Rtt: true",
+		);
+	}
 	assertBooleanOption(options.enableDynamicQpack, "enableDynamicQpack");
 	assertBooleanOption(options.debug, "debug");
+	const congestion = congestionControlError(options.congestionControl);
+	if (congestion !== null) {
+		throw new WebTransportError(E_INVALID_ARGUMENT, congestion);
+	}
 	const { enable0Rtt, shareProcess0RttTicketStore, enableDynamicQpack } =
 		options;
 	const { qpackMaxTableCapacity, qpackBlockedStreams } =

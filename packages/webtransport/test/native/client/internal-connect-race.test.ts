@@ -2,8 +2,6 @@ import { describe, expect, it } from "bun:test";
 import {
 	E_HANDSHAKE_TIMEOUT,
 	E_INTERNAL,
-	E_LIMIT_EXCEEDED,
-	E_SESSION_CLOSED,
 	WebTransportError,
 } from "../../../src/index.js";
 import { __TESTING__ as INTERNAL_TESTING } from "../../../src/internal.js";
@@ -142,9 +140,9 @@ describe("internal connect race handling", () => {
 		).toBe(true);
 	});
 
-	// The session can close (a server at maxSessions closes it with 3992 /
-	// E_LIMIT_EXCEEDED) after native connect succeeds but before JavaScript
-	// takes the handle. connect() must still reject with a stable code.
+	// The addon keeps an established session's handle until JavaScript takes
+	// it, closed or not, so a connect that succeeded with no handle to take is
+	// an internal fault, not a session that closed during the connect.
 	const vanishedHandleNative = (closeEvent?: {
 		code: number;
 		reason: string;
@@ -177,17 +175,14 @@ describe("internal connect race handling", () => {
 		throw new Error("connect unexpectedly resolved");
 	}
 
-	it("reports a maxSessions close that beat the handle hand-off as E_LIMIT_EXCEEDED", async () => {
-		const err = await connectError(
-			vanishedHandleNative({ code: 3992, reason: "E_LIMIT_EXCEEDED" }),
-		);
-		expect(err.code).toBe(E_LIMIT_EXCEEDED);
-		expect(err.message).toContain("3992");
-	});
-
-	it("reports a vanished handle with no close event as E_SESSION_CLOSED", async () => {
-		const err = await connectError(vanishedHandleNative());
-		expect(err.code).toBe(E_SESSION_CLOSED);
+	it("reports a connect with no handle to take as E_INTERNAL, close event or not", async () => {
+		for (const close of [
+			undefined,
+			{ code: 3992, reason: "E_LIMIT_EXCEEDED" },
+		]) {
+			const err = await connectError(vanishedHandleNative(close));
+			expect(err.code).toBe(E_INTERNAL);
+		}
 	});
 
 	it("reports a connect callback without a handle id as E_INTERNAL", async () => {

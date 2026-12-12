@@ -15,6 +15,7 @@ fn wt_bidi_stream_echo() {
         while let Some(ev) = server.poll_event() {
             match ev {
                 WtEvent::SessionEstablished { .. } => server_est = true,
+                WtEvent::StreamOpened { stream, .. } => server.stream_resume(stream),
                 WtEvent::StreamData { stream, data, .. } if !data.is_empty() => {
                     server.stream_write(stream, &data);
                 }
@@ -67,6 +68,7 @@ fn wt_uni_stream_oneway() {
         while let Some(ev) = server.poll_event() {
             match ev {
                 WtEvent::SessionEstablished { .. } => server_est = true,
+                WtEvent::StreamOpened { stream, .. } => server.stream_resume(stream),
                 WtEvent::StreamData { data, fin, .. } => {
                     got.extend_from_slice(&data);
                     if fin {
@@ -123,6 +125,7 @@ fn finished_streams_are_pruned() {
         while let Some(ev) = server.poll_event() {
             match ev {
                 WtEvent::SessionEstablished { .. } => server_est = true,
+                WtEvent::StreamOpened { stream, .. } => server.stream_resume(stream),
                 WtEvent::StreamData { fin: true, .. } => fins += 1,
                 _ => {}
             }
@@ -139,7 +142,9 @@ fn finished_streams_are_pruned() {
             client.stream_finish(s as u32);
             opened += 1;
         }
-        if fins == ROUNDS {
+        // A send half is held until its FIN is acknowledged, and the last
+        // ack can trail the server's FIN event by a delayed-ack timer.
+        if fins == ROUNDS && client.stream_index.is_empty() {
             break;
         }
         if !a && !b {
@@ -191,6 +196,7 @@ fn finished_bidi_streams_are_pruned() {
         while let Some(ev) = server.poll_event() {
             match ev {
                 WtEvent::SessionEstablished { .. } => server_est = true,
+                WtEvent::StreamOpened { stream, .. } => server.stream_resume(stream),
                 WtEvent::StreamData {
                     stream,
                     fin: true,
@@ -319,6 +325,7 @@ fn stream_pause_resume_reset_stop_and_close_all_on_live_session() {
         while let Some(ev) = server.poll_event() {
             match ev {
                 WtEvent::SessionEstablished { .. } => server_est = true,
+                WtEvent::StreamOpened { stream, .. } => server.stream_resume(stream),
                 WtEvent::StreamData { .. } => saw_data = true,
                 WtEvent::StreamReset { .. } => saw_reset = true,
                 WtEvent::StreamStopped { .. } => saw_stopped = true,
@@ -724,7 +731,10 @@ fn stream_header_opened_under_backpressure_reaches_peer_before_payload() {
         }
         while let Some(ev) = client.poll_event() {
             match ev {
-                WtEvent::StreamOpened { .. } => opened += 1,
+                WtEvent::StreamOpened { stream, .. } => {
+                    opened += 1;
+                    client.stream_resume(stream);
+                }
                 WtEvent::StreamData { stream, data, .. } => {
                     per_stream.entry(stream).or_default().extend(data);
                 }
@@ -774,4 +784,54 @@ fn pending_protocol_prefix_is_discarded_on_reset() {
     assert_eq!(pending_count(&server), before + 1);
     server.stream_reset(victim, 5);
     assert_eq!(pending_count(&server), before);
+}
+
+/// A peer stream opens paused: the host learns of it, but its bytes stay in
+/// the transport, charged to no budget, until the host resumes it.
+#[test]
+fn a_peer_stream_delivers_nothing_until_the_host_resumes_it() {
+    fn relay(server: &mut WtEndpoint, client: &mut WtEndpoint, events: &mut Vec<WtEvent>) {
+        for _ in 0..40 {
+            let moved =
+                relay_client_to_server(client, server) | relay_server_to_client(server, client);
+            while let Some(ev) = server.poll_event() {
+                events.push(ev);
+            }
+            while client.poll_event().is_some() {}
+            if !moved {
+                break;
+            }
+        }
+    }
+    let data_of = |events: &[WtEvent]| -> Vec<u8> {
+        events
+            .iter()
+            .filter_map(|ev| match ev {
+                WtEvent::StreamData { data, .. } => Some(data.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect()
+    };
+    let (mut server, mut client, cid) = establish_pair(1);
+    let sid = server_primary_session(&server);
+    let s = client.open_stream(cid, sid, false);
+    assert!(s > 0);
+    assert_eq!(client.stream_write(s as u32, b"held"), 4);
+    client.stream_finish(s as u32);
+    let mut events = Vec::new();
+    relay(&mut server, &mut client, &mut events);
+    let handle = events
+        .iter()
+        .find_map(|ev| match ev {
+            WtEvent::StreamOpened { stream, .. } => Some(*stream),
+            _ => None,
+        })
+        .expect("the host learns of the stream");
+    assert!(server.paused.contains(&handle));
+    assert!(data_of(&events).is_empty());
+    assert_eq!(server.governor.snapshot(0, None).queued_bytes_global, 0);
+    server.stream_resume(handle);
+    relay(&mut server, &mut client, &mut events);
+    assert_eq!(data_of(&events), b"held");
 }

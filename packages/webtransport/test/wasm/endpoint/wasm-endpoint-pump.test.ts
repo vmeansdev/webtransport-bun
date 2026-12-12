@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { EndpointPump } from "../../../src/wasm/endpoint/endpoint-pump.js";
+import { sleep, withTimeout } from "../../helpers/harness.js";
 import type { WasmModule } from "../../../src/wasm/endpoint/endpoint-types.js";
 import type {
 	UdpAddr,
@@ -124,6 +125,111 @@ describe("wasm EndpointPump", () => {
 			expect(calls).toHaveLength(before);
 			expect(armed.size).toBe(0);
 			expect(calls.at(-1)).toBe("close_endpoint");
+		});
+	});
+
+	describe("parked writers", () => {
+		const idleWasm: Partial<WasmModule> = {
+			wt_poll_transmits: () => new Uint8Array(0),
+			wt_poll_event: () => undefined as never,
+			wt_next_timeout_ms: () => -1,
+			wt_close_all: () => {},
+			wt_close_endpoint: () => {},
+		};
+
+		/** Park `count` writers; `woken` lists them in the order they woke. */
+		function park(endpoint: EndpointPump, count: number, maxMs = 10_000) {
+			const woken: number[] = [];
+			const waits = Array.from({ length: count }, (_, i) =>
+				endpoint.waitForProgress(maxMs, i).then(() => {
+					woken.push(i);
+				}),
+			);
+			return { woken, waits };
+		}
+
+		test("a pump that may have made progress wakes only the oldest parked writer", async () => {
+			const endpoint = makePump(idleWasm, fakeUdp().udp);
+			const { woken, waits } = park(endpoint, 3);
+
+			endpoint.pump();
+			await sleep(0);
+			// Waking all three made every parked writer retry on every pump:
+			// 64 writers cost about 320k zero-byte writes for 16 MiB (T5).
+			expect(woken).toEqual([0]);
+
+			endpoint.pump(false);
+			await sleep(0);
+			expect(woken).toEqual([0]);
+
+			endpoint.pump();
+			endpoint.pump();
+			await sleep(0);
+			expect(woken).toEqual([0, 1, 2]);
+			await withTimeout(Promise.all(waits), 1000, "parked writers");
+			endpoint.finishClose();
+		});
+
+		test("a writer whose wait timed out leaves the queue", async () => {
+			const endpoint = makePump(idleWasm, fakeUdp().udp);
+			const early = park(endpoint, 1, 5);
+			const late = park(endpoint, 1);
+			await withTimeout(early.waits[0]!, 1000, "timed-out wait");
+
+			endpoint.pump();
+			await sleep(0);
+			expect(late.woken).toEqual([0]);
+			endpoint.finishClose();
+		});
+
+		test("a writer that got bytes in later parks behind one that did not", async () => {
+			const endpoint = makePump(idleWasm, fakeUdp().udp);
+			const woken: string[] = [];
+			const recent = endpoint.waitForProgress(10_000, 20).then(() => {
+				woken.push("recent");
+			});
+			const starved = endpoint.waitForProgress(10_000, 10).then(() => {
+				woken.push("starved");
+			});
+
+			endpoint.pump();
+			await sleep(0);
+			expect(woken).toEqual(["starved"]);
+			endpoint.finishClose();
+			await withTimeout(Promise.all([recent, starved]), 1000, "parked writers");
+		});
+
+		test("a writer woken by its own timer keeps its place", async () => {
+			const endpoint = makePump(idleWasm, fakeUdp().udp);
+			const woken: string[] = [];
+			await withTimeout(
+				endpoint.waitForProgress(5, 10),
+				1000,
+				"first wait times out",
+			);
+			const later = endpoint.waitForProgress(10_000, 20).then(() => {
+				woken.push("later");
+			});
+			// The timed-out writer got nothing and parks again with its old mark.
+			// Sent to the back, a slow path let the writers behind it in first
+			// on every grant until its write timed out (T5).
+			const first = endpoint.waitForProgress(10_000, 10).then(() => {
+				woken.push("first");
+			});
+
+			endpoint.pump();
+			await sleep(0);
+			expect(woken).toEqual(["first"]);
+			endpoint.finishClose();
+			await withTimeout(Promise.all([later, first]), 1000, "parked writers");
+		});
+
+		test("close wakes every parked writer", async () => {
+			const endpoint = makePump(idleWasm, fakeUdp().udp);
+			const { woken, waits } = park(endpoint, 3);
+			endpoint.finishClose();
+			await withTimeout(Promise.all(waits), 1000, "parked writers");
+			expect(woken).toEqual([0, 1, 2]);
 		});
 	});
 });

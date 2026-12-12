@@ -116,6 +116,13 @@ export class WasmWebTransport {
 				sendGroup?: unknown | null;
 				sendOrder?: number;
 			}) {
+				if (session._ended) {
+					throw createW3CMappedError(
+						E_SESSION_CLOSED,
+						`${E_SESSION_CLOSED}: transport is closed or failed`,
+						self.#strictW3CErrors,
+					);
+				}
 				const policy = self._resolveSendPolicy(options);
 				return createDatagramWritable(self, policy);
 			},

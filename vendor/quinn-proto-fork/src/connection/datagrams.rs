@@ -40,9 +40,11 @@ impl Datagrams<'_> {
             return Err(SendDatagramError::TooLarge);
         }
         if drop {
-            self.conn
+            let dropped = self
+                .conn
                 .datagrams
                 .make_space_for(data.len(), send_buffer_size);
+            self.conn.stats.datagrams_dropped_outgoing += dropped;
         } else if !self
             .conn
             .datagrams
@@ -153,13 +155,17 @@ impl DatagramState {
         Ok(was_empty)
     }
 
-    fn make_space_for(&mut self, datagram_len: usize, send_buffer_size: usize) {
+    /// Returns how many queued datagrams were dropped.
+    fn make_space_for(&mut self, datagram_len: usize, send_buffer_size: usize) -> u64 {
+        let mut dropped = 0;
         while !self.has_send_buffer_space(datagram_len, send_buffer_size) {
             let Some(prev) = self.outgoing.pop_front() else {
                 break;
             };
             trace!(len = prev.data.len(), "dropping outgoing datagram");
+            dropped += 1;
         }
+        dropped
     }
 
     fn has_send_buffer_space(&self, datagram_len: usize, send_buffer_size: usize) -> bool {

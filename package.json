@@ -21,6 +21,7 @@
 		"example:echo:docker": "bash examples/echo-playground/run-docker.sh",
 		"example:compose:collab": "bash examples/compose-collab/run-compose.sh",
 		"test": "WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN=1 bun test packages/",
+		"test:parallel": "WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN=1 bun scripts/test-parallel.ts packages",
 		"test:packages:cold-loop": "bun scripts/run-cold-loop.ts packages",
 		"test:ci-local": "bash scripts/test_ci_local.sh",
 		"test:parity": "WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN=1 bun test --max-concurrency=1 packages/webtransport/test/parity/parity-*.test.ts",

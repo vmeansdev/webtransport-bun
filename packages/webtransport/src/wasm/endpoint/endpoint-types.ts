@@ -41,9 +41,8 @@ export function wasmTlsRefusalCode(message: string): ErrorCode | undefined {
 }
 
 /**
- * Map a wasm client-construction failure onto the same error codes native
- * reports, so a bad `caPem` surfaces as E_TLS on both backends rather than as
- * an opaque internal error.
+ * Map a wasm endpoint-construction failure onto native's codes (a bad `caPem`
+ * is E_TLS, an unreadable option E_INVALID_ARGUMENT, anything else E_INTERNAL).
  */
 export function clientConstructionError(
 	error: string | undefined,
@@ -179,6 +178,7 @@ export interface WasmModule {
 	wt_stream_stop(eid: number, stream: number, code: number): void;
 	wt_conn_has_0rtt(eid: number, conn: number): boolean;
 	wt_conn_accepted_0rtt(eid: number, conn: number): boolean;
+	wt_conn_handshake_confirmed?(eid: number, conn: number): boolean;
 	wt_conn_stats(eid: number, conn: number, sessionId: bigint): string;
 	/** Optional: absent on wasm packages built before the `peer` accessor landed. */
 	wt_conn_peer?(eid: number, conn: number): string;

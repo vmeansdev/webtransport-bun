@@ -1,5 +1,8 @@
 import type { WebTransportCongestionControl } from "../../shared/types.js";
-import { validateW3CWrapOptions } from "../../shared/options/w3c-client-options.js";
+import {
+	assertW3CDictionary,
+	validateW3CWrapOptions,
+} from "../../shared/options/w3c-client-options.js";
 import { sessionCongestionControl } from "../client/client-connect.js";
 import type {
 	ClientOptions,
@@ -29,6 +32,7 @@ export function urlFacadeSettings(
 	url: string,
 	options?: WebTransportClientOptions,
 ): FacadeSettings & { connectOptions: ClientOptions } {
+	assertW3CDictionary(options);
 	const strictW3CErrors = options?.strictW3CErrors ?? false;
 	const settings = {
 		configuredMaxDatagramSize:

@@ -300,6 +300,13 @@ impl ConnectionClose {
     pub fn is_connection_refused(&self) -> bool {
         self.0.error_code == quinn::TransportErrorCode::CONNECTION_REFUSED
     }
+
+    /// Whether the peer closed with the transport error `APPLICATION_ERROR`: an
+    /// application close sent before the handshake completed, which QUIC delivers
+    /// without its code or reason.
+    pub fn is_application_close_in_handshake(&self) -> bool {
+        self.0.error_code == quinn::TransportErrorCode::APPLICATION_ERROR
+    }
 }
 
 impl Display for ConnectionClose {
@@ -425,5 +432,15 @@ mod connection_close_tests {
         assert!(close(quinn::TransportErrorCode::CONNECTION_REFUSED).is_connection_refused());
         assert!(!close(quinn::TransportErrorCode::PROTOCOL_VIOLATION).is_connection_refused());
         assert!(!close(quinn::TransportErrorCode::NO_ERROR).is_connection_refused());
+    }
+
+    #[test]
+    fn only_application_error_reads_as_a_handshake_application_close() {
+        assert!(
+            close(quinn::TransportErrorCode::APPLICATION_ERROR).is_application_close_in_handshake()
+        );
+        assert!(!close(quinn::TransportErrorCode::CONNECTION_REFUSED)
+            .is_application_close_in_handshake());
+        assert!(!close(quinn::TransportErrorCode::NO_ERROR).is_application_close_in_handshake());
     }
 }

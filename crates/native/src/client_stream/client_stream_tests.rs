@@ -1708,8 +1708,10 @@ async fn a_discarded_incoming_bidi_stream_finishes_its_reply() {
 /// nor the FIN it gets on a live connection.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn letting_go_after_the_connection_closed_sends_nothing() {
-    let b = send_budget(5000, 1 << 20);
     for how in [LetGo::Drop, LetGo::Dispose] {
+        // A budget per round: the first round's closed connection ends the
+        // session the budget belongs to, and a write on it then fails.
+        let b = send_budget(5000, 1 << 20);
         let lb = loopback_pair().await;
         let uni = open_uni_handle(&lb, &b).await;
         uni.write_bytes(vec![1]).await.expect("write");
@@ -2104,4 +2106,19 @@ async fn a_stop_racing_the_start_of_a_direct_read_reaches_the_peer() {
             .await
             .expect("the read ends");
     }
+}
+
+/// An idle send half answers the peer's STOP_SENDING with RESET_STREAM
+/// carrying the peer's own code as it came on the wire. An application code
+/// round-trips; WT_SESSION_GONE stays the bare QUIC code rather than being
+/// mapped into the application range as if an application had chosen it.
+#[test]
+fn a_stop_is_answered_with_the_peers_own_wire_code() {
+    use super::bridges_write::stop_answer_code;
+    use wtransport::proto::application_error;
+    let gone = wtransport::quinn::VarInt::from_u32(crate::stream_fault::WT_SESSION_GONE);
+    assert_eq!(stop_answer_code(gone), gone);
+    let app = wtransport::quinn::VarInt::from_u64(application_error::remap(43).into_inner())
+        .expect("varint");
+    assert_eq!(stop_answer_code(app), app);
 }

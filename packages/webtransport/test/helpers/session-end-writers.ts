@@ -1,7 +1,8 @@
 /**
- * Rig for test/cross-engine/blocked-write-session-end.test.ts: servers and
- * clients of either engine, and writers on every stream kind that a test fills
- * until a write stays blocked on flow control.
+ * Rig for test/cross-engine/blocked-write-session-end-*-server.test.ts (cases
+ * in blocked-write-cases.ts): servers and clients of either engine, and
+ * writers on every stream kind that a test fills until a write stays blocked
+ * on flow control.
  */
 import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
 import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";

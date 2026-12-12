@@ -916,3 +916,46 @@ fn server_drops_and_counts_an_inbound_datagram_over_max_datagram_size() {
         serde_json::from_str(&server.connection_stats_json(server_conn, 0)).expect("stats json");
     assert_eq!(stats["datagrams"]["droppedIncoming"], 2, "{stats}");
 }
+
+// Datagrams still in quinn's receive buffer when the connection's last session
+// ends are for that session and will never be delivered: dropped uncounted, as
+// native drops them with the connection. A wasm server counted them in
+// datagramsDropped until 1.0.0.
+#[test]
+fn datagrams_left_in_the_transport_at_session_end_are_not_counted() {
+    let server_limits = WasmLimits {
+        max_queued_bytes_per_session: 4096,
+        max_queued_bytes_per_stream: 4096,
+        max_datagram_size: 1000,
+        ..WasmLimits::default()
+    };
+    let (mut server, mut client, cid) =
+        establish_pair_with_limits(server_limits, WasmLimits::default(), 1);
+    let sid = server_primary_session(&server);
+    for _ in 0..10 {
+        assert!(client.send_datagram(cid, sid, &[7u8; 900]));
+    }
+    // The host never reads: the queued events keep the session budget full.
+    for _ in 0..40 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while client.poll_event().is_some() {}
+    }
+    let queued = server
+        .events
+        .iter()
+        .filter(|ev| matches!(ev, WtEvent::Datagram { .. }))
+        .count();
+    assert!(queued < 10, "the full session holds the rest back");
+    let sconn = *server.handle_to_id.values().next().expect("server conn");
+    assert!(server.close_wt_session(sconn, sid, 0, b"bye"));
+    for _ in 0..40 {
+        let _ = relay_client_to_server(&mut client, &mut server);
+        let _ = relay_server_to_client(&mut server, &mut client);
+        while server.poll_event().is_some() {}
+        while client.poll_event().is_some() {}
+    }
+    let snapshot: serde_json::Value =
+        serde_json::from_str(&server.governor_snapshot_json()).expect("snapshot json");
+    assert_eq!(snapshot["datagramsDroppedCount"], 0, "{snapshot}");
+}

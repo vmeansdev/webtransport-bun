@@ -136,8 +136,8 @@ export class WasmEndpoint {
 		return this.ops.governorSnapshot();
 	}
 
-	waitForProgress(maxMs = 50): Promise<void> {
-		return this.pumper.waitForProgress(maxMs);
+	waitForProgress(maxMs?: number, since?: number): Promise<void> {
+		return this.pumper.waitForProgress(maxMs, since);
 	}
 
 	pump(): void {
@@ -149,6 +149,11 @@ export class WasmEndpoint {
 		this.ops.closeConn(conn, code, reason);
 	}
 
+	/** @internal Hold reservation releases until {@link beginClose}; see the pump's. */
+	holdReleases(): void {
+		this.pumper.holdReleases();
+	}
+
 	/** Begin deterministic teardown while reservation-release calls remain valid. */
 	beginClose(): void {
 		this.pumper.beginClose();
@@ -156,6 +161,8 @@ export class WasmEndpoint {
 
 	/** Finish teardown after the manager has released every retained payload. */
 	finishClose(): void {
+		this.pumper.beginClose();
+		this.ops.captureClosedSnapshots();
 		this.pumper.finishClose();
 	}
 
@@ -233,6 +240,10 @@ export class WasmEndpoint {
 
 	accepted0Rtt(conn: number): boolean {
 		return this.ops.accepted0Rtt(conn);
+	}
+
+	handshakeConfirmed(conn: number): boolean {
+		return this.ops.handshakeConfirmed(conn);
 	}
 
 	enable0Rtt(): boolean {

@@ -219,3 +219,68 @@ describe.skipIf(!wasmAvailable)(
 		}
 	},
 );
+
+// Waiting for an application's close to get out must not wait for the peer
+// to close its connection: a wasm client keeps it open, and a gone peer never
+// answers. Before the wait was bounded by the capsule's acknowledgement
+// rather than by the session's end, these took about 1 s and 3 s.
+const SHUTDOWN_BOUND_MS = 500;
+
+describe.skipIf(!wasmAvailable)(
+	"native server.close() after the application closed a session",
+	() => {
+		for (const peer of ["live", "gone"] as const) {
+			test(`stays prompt with a ${peer} wasm client`, async () => {
+				if (!wasm || !cert) throw new Error("wasm pkg unavailable");
+				const sessions: ServerSession[] = [];
+				const server = await startServer("native", "root", (s) => {
+					sessions.push(s);
+				});
+				const udp = await BunUdpTransport.bind("127.0.0.1", 0);
+				let manager: { close(): unknown } | undefined;
+				let serverClosed = false;
+				try {
+					const connected = await withTimeout(
+						connectWasm(
+							wasm,
+							udp,
+							"localhost",
+							"127.0.0.1:0",
+							`127.0.0.1:${server.port}`,
+							{ certHashBase64: cert.hashBase64 },
+						),
+						WAIT_MS,
+						"wasm client connect",
+					);
+					manager = connected.manager;
+					const client = new WasmWebTransport(connected.session);
+					await withTimeout(client.ready, WAIT_MS, "wasm client ready");
+					await waitForSessions(sessions, 1);
+					if (peer === "gone") udp.close?.();
+					sessions[0]!.close({ code: 7, reason: "bye" });
+					const started = performance.now();
+					await withTimeout(server.close(), WAIT_MS, "server close");
+					serverClosed = true;
+					expect(performance.now() - started).toBeLessThan(SHUTDOWN_BOUND_MS);
+					if (peer === "live") {
+						const info = await withTimeout(
+							client.closed,
+							WAIT_MS,
+							"client closed",
+						);
+						expect(info).toEqual({ closeCode: 7, reason: "bye" });
+					}
+				} finally {
+					try {
+						await manager?.close();
+					} catch {}
+					try {
+						udp.close?.();
+					} catch {}
+					if (!serverClosed)
+						await withTimeout(server.close(), WAIT_MS, "server close");
+				}
+			}, 20000);
+		}
+	},
+);

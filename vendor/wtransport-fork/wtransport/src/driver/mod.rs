@@ -413,6 +413,12 @@ impl Driver {
         }
     }
 
+    /// Resolves once the worker is done with the session; see
+    /// [`crate::Connection::session_ended`].
+    pub async fn session_ended(&self) {
+        let _ = self.driver_result.result().await;
+    }
+
     async fn result(&self) -> DriverError {
         match self.driver_result.result().await {
             Some(error) => error,

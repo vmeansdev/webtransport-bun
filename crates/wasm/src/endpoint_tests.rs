@@ -78,3 +78,7 @@ mod stream_missing_half;
 /// A finished send half is over only once the peer acknowledges its FIN.
 #[path = "endpoint_tests/stream_finished.rs"]
 mod stream_finished;
+
+/// Endpoint shutdown puts every connection's CONNECTION_CLOSE on the wire.
+#[path = "endpoint_tests/shutdown_close.rs"]
+mod shutdown_close;

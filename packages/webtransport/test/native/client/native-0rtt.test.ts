@@ -120,6 +120,29 @@ describe("native 0-RTT", () => {
 		HANDSHAKE_TEST_TIMEOUT_MS,
 	);
 
+	it("refuses allowEarlySession: true without enable0Rtt: true", () => {
+		// Only a 0-RTT session can arrive before its handshake is confirmed, so
+		// without enable0Rtt the option would be accepted and change nothing.
+		for (const enable0Rtt of [undefined, false]) {
+			expect(() =>
+				createServer({
+					port: 0,
+					host: "127.0.0.1",
+					tls: { certPem: "", keyPem: "" },
+					allowEarlySession: true,
+					...(enable0Rtt === undefined ? {} : { enable0Rtt }),
+					onSession: () => {},
+				}),
+			).toThrow(
+				expect.objectContaining({
+					code: "E_INVALID_ARGUMENT",
+					message:
+						"E_INVALID_ARGUMENT: allowEarlySession requires enable0Rtt: true",
+				}),
+			);
+		}
+	});
+
 	it(
 		"rejects enable0Rtt combined with allowPooling",
 		async () => {

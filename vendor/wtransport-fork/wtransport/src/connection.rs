@@ -357,6 +357,21 @@ impl Connection {
         self.driver.close_session(error_code, reason);
     }
 
+    /// Waits until this endpoint is done with the session, without waiting for the
+    /// connection.
+    ///
+    /// After [`Self::close_session`] this resolves once the close capsule has been
+    /// written and the peer has acknowledged it, or its flush gave up. The connection
+    /// itself can stay open for a while longer, waiting for the peer to close it; use
+    /// [`Self::closed`] for that.
+    ///
+    /// # Cancel safety
+    ///
+    /// This method is cancel safe.
+    pub async fn session_ended(&self) {
+        self.driver.session_ended().await;
+    }
+
     /// Tells the peer this session is going away soon.
     ///
     /// The session stays fully usable: streams already open keep working and new ones can

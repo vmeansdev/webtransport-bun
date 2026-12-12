@@ -23,7 +23,6 @@ import type {
 import { NativeClientSession } from "../session/client-session.js";
 import { mapClientTlsOptions } from "./client-tickets.js";
 import {
-	connectRaceMessage,
 	shouldSuppressInsecureSkipVerifyWarning,
 	toWebTransportError,
 	warnIfLeakyBunRuntime,
@@ -123,22 +122,14 @@ export function connectWithNative(
 					settleReject(toWebTransportError(err, strictW3CErrors));
 					return;
 				}
-				if (handleId == null) {
-					settleReject(
-						toWebTransportError(
-							new Error("E_INTERNAL: connect succeeded but no handle id"),
-							strictW3CErrors,
-						),
-					);
-					return;
-				}
-				const handle = native.takeClientSession(handleId);
+				// The addon keeps an established session's handle until it is
+				// taken, closed or not, so there is always one to take here.
+				const handle =
+					handleId == null ? undefined : native.takeClientSession(handleId);
 				if (!handle) {
-					// Not expected: the addon keeps an established session's handle
-					// until it is taken, closed or not.
 					settleReject(
 						toWebTransportError(
-							new Error(connectRaceMessage(earlyCloses.get(handleId))),
+							new Error("E_INTERNAL: connect succeeded but no session handle"),
 							strictW3CErrors,
 						),
 					);

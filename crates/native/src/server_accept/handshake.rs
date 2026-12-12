@@ -26,24 +26,6 @@ pub(super) struct AcceptCtx {
     pub(super) shutdown: watch::Receiver<()>,
 }
 
-/// The longest a shutdown waits for sessions to end before closing the
-/// endpoint: the time wtransport's driver gives a close capsule to go out.
-const SESSION_CLOSE_FLUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// Waits until no session of this server is left, at most
-/// [`SESSION_CLOSE_FLUSH_WAIT`]. `close_all_for_owner` closes every session
-/// still registered at once; one the application closed already is no longer
-/// registered and is still sending its own close, which an endpoint close
-/// would replace with 3993 on the wire.
-async fn wait_for_sessions_to_end(metrics: &server_metrics::ServerMetrics) {
-    let deadline = tokio::time::Instant::now() + SESSION_CLOSE_FLUSH_WAIT;
-    while metrics.sessions_active.load(Ordering::SeqCst) > 0
-        && tokio::time::Instant::now() < deadline
-    {
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-}
-
 impl AcceptCtx {
     fn log(&self, level: &str, msg: std::fmt::Arguments<'_>, peer: Option<(&str, u32)>) {
         let (ip, port) = match peer {
@@ -71,11 +53,18 @@ pub(super) fn spawn_accept_loop(
                 let incoming = server_ep.accept();
                 tokio::select! {
                     _ = shutdown_rx.changed() => {
-                        wait_for_sessions_to_end(&ctx.metrics).await;
+                        // `close_all_for_owner` closes every session still
+                        // registered with 3993; the endpoint close below would
+                        // overwrite the close of one the application ended
+                        // just before, so let those get out first.
+                        crate::session_registry::wait_for_owner_closes(owner_server_id).await;
                         server_ep.close(
                             VarInt::from_u32(SERVER_CLOSING_CLOSE_CODE),
                             SERVER_CLOSING_CLOSE_REASON.as_bytes(),
                         );
+                        // Attempts that arrived after the loop stopped accepting
+                        // would otherwise be dropped unanswered.
+                        server_ep.refuse_queued().await;
                         break;
                     }
                     incoming_session = incoming => {

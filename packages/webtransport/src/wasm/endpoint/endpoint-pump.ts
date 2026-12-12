@@ -1,10 +1,19 @@
 import type { UdpTransport } from "../transport/wasm-relay.js";
-import { drainEndpointTransmitsAndEvents } from "./endpoint-helpers.js";
+import {
+	drainEndpointTransmitsAndEvents,
+	flushEndpointTransmits,
+} from "./endpoint-helpers.js";
 import {
 	formatAddr,
 	type WasmModule,
 	type WasmSessionEvents,
 } from "./endpoint-types.js";
+
+type ProgressWaiter = {
+	fire: () => void;
+	timer: ReturnType<typeof setTimeout>;
+	since: number;
+};
 
 export class EndpointPump {
 	private timer: ReturnType<typeof setTimeout> | null = null;
@@ -12,15 +21,19 @@ export class EndpointPump {
 	closing = false;
 	private pumping = false;
 	private pumpAgain = false;
-	/** A pump since the waiters last woke may have made progress for them. */
+	/** A pump since the head waiter last woke may have made progress for it. */
 	private wakeWaiters = false;
-	/** Resolved on the next pump() that may have made progress — lets
-	 * backpressured writers wake on real progress (inbound acks / timers)
-	 * instead of a fixed busy-poll. */
-	private drainWaiters: Array<{
-		fire: () => void;
-		timer?: ReturnType<typeof setTimeout>;
-	}> = [];
+	/**
+	 * Writers parked on send capacity, longest without progress first. A pump
+	 * that may have made progress wakes only the first; a writer that then
+	 * gets bytes in pumps again, which wakes the next, and one that gets none
+	 * stops the chain. Waking every parked writer on every pump cost 64
+	 * concurrent writers about 320k zero-byte writes (each a pump of its own)
+	 * for 16 MiB, half the JS thread, and the writers that got no turn waited
+	 * past backpressureTimeoutMs.
+	 */
+	private drainWaiters: ProgressWaiter[] = [];
+	private heldReleases: number[] | null = null;
 
 	constructor(
 		private wasm: WasmModule,
@@ -45,30 +58,51 @@ export class EndpointPump {
 		});
 	}
 
+	/**
+	 * Hold host releases until `beginClose()`: a release frees budget, and the
+	 * engine would pull the datagrams waiting in the transport into sessions
+	 * that are closing, counting them received and dropped. Native drops them
+	 * with the connection, uncounted.
+	 */
+	holdReleases(): void {
+		this.heldReleases ??= [];
+	}
+
 	releaseHostReservation(token: number): boolean {
 		if (this.closed || token <= 0) return false;
+		if (this.heldReleases) {
+			this.heldReleases.push(token);
+			return true;
+		}
 		const released = this.wasm.wt_release_host_reservation(this.eid, token);
 		if (released) this.pump();
 		return released;
 	}
 
-	waitForProgress(maxMs = 50): Promise<void> {
+	/**
+	 * Park until a pump wakes this writer or `maxMs` passes. `since` is when
+	 * the writer last got bytes in: it keeps its place ahead of writers that
+	 * did so later, so one that wakes on its own timer and still gets nothing
+	 * is not sent to the back.
+	 */
+	waitForProgress(maxMs = 50, since = performance.now()): Promise<void> {
 		if (this.closed) return Promise.resolve();
 		return new Promise((resolve) => {
-			let done = false;
-			const waiter: {
-				fire: () => void;
-				timer?: ReturnType<typeof setTimeout>;
-			} = {
+			const waiter: ProgressWaiter = {
+				since,
 				fire: () => {
-					if (!done) {
-						done = true;
-						resolve();
-					}
+					clearTimeout(waiter.timer);
+					resolve();
 				},
+				timer: setTimeout(() => {
+					const at = this.drainWaiters.indexOf(waiter);
+					if (at >= 0) this.drainWaiters.splice(at, 1);
+					resolve();
+				}, maxMs),
 			};
-			waiter.timer = setTimeout(() => waiter.fire(), maxMs);
-			this.drainWaiters.push(waiter);
+			let at = this.drainWaiters.length;
+			while (at > 0 && this.drainWaiters[at - 1]!.since > since) at--;
+			this.drainWaiters.splice(at, 0, waiter);
 		});
 	}
 
@@ -105,17 +139,11 @@ export class EndpointPump {
 			this.events,
 			(token) => this.releaseHostReservation(token),
 			this.onError(),
+			() => this.closed,
 		);
 		const wake = this.wakeWaiters;
 		this.wakeWaiters = false;
-		if (wake && this.drainWaiters.length > 0) {
-			const waiters = this.drainWaiters;
-			this.drainWaiters = [];
-			for (const w of waiters) {
-				if (w.timer !== undefined) clearTimeout(w.timer);
-				w.fire();
-			}
-		}
+		if (wake) this.drainWaiters.shift()?.fire();
 		this.reschedule();
 	}
 
@@ -144,6 +172,14 @@ export class EndpointPump {
 		// Gracefully CONNECTION_CLOSE every live connection and flush those
 		// frames to the wire before dropping the wasm-side state.
 		this.wasm.wt_close_all(this.eid, 0, "endpoint closed");
+		const held = this.heldReleases ?? [];
+		this.heldReleases = null;
+		for (const token of held)
+			this.wasm.wt_release_host_reservation(this.eid, token);
+		// Sent here, not through pump(): a close from inside an event callback
+		// finds a pump already running, which would defer the send past
+		// finishClose() freeing the endpoint.
+		flushEndpointTransmits(this.wasm, this.eid, this.udp);
 		this.pump();
 	}
 
@@ -155,10 +191,7 @@ export class EndpointPump {
 		// Release any parked writers so their promises settle (writes will fail).
 		const waiters = this.drainWaiters;
 		this.drainWaiters = [];
-		for (const w of waiters) {
-			if (w.timer !== undefined) clearTimeout(w.timer);
-			w.fire();
-		}
+		for (const w of waiters) w.fire();
 		this.wasm.wt_close_endpoint(this.eid);
 	}
 }

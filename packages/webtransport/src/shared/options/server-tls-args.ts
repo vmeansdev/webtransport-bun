@@ -17,10 +17,17 @@ function refuse(code: ErrorCode, message: string): never {
 	throw new WebTransportError(code, `${code}: ${message}`);
 }
 
+/** `<path> must be <expected>`, or `<path> must not be null` for a `null`. */
+function wrongType(value: unknown, path: string, expected: string): never {
+	refuse(
+		E_INVALID_ARGUMENT,
+		`${path} must ${value === null ? "not be null" : `be ${expected}`}`,
+	);
+}
+
 /** The method's argument itself must be an object. */
 export function assertTlsArgumentObject(value: unknown, path: string): void {
-	if (!isPlainOptionsObject(value))
-		refuse(E_INVALID_ARGUMENT, `${path} must be an object`);
+	if (!isPlainOptionsObject(value)) wrongType(value, path, "an object");
 }
 
 /** A PEM field: omitted, a string or a `Uint8Array`. */
@@ -31,8 +38,7 @@ export function assertPemArgument(value: unknown, path: string): void {
 }
 
 export function assertServerNameArgument(value: unknown, path: string): void {
-	if (typeof value !== "string")
-		refuse(E_INVALID_ARGUMENT, `${path} must be a string`);
+	if (typeof value !== "string") wrongType(value, path, "a string");
 }
 
 /** One SNI entry: `serverName` a string, the PEM fields strings or bytes. */
@@ -51,8 +57,7 @@ export function assertSniEntriesArgument(
 	required = false,
 ): void {
 	if (value === undefined && !required) return;
-	if (!Array.isArray(value))
-		refuse(E_INVALID_ARGUMENT, `${path} must be an array`);
+	if (!Array.isArray(value)) wrongType(value, path, "an array");
 	value.forEach((entry, index) => {
 		assertSniEntryArgument(entry, `${path}[${index}]`);
 	});
@@ -60,8 +65,7 @@ export function assertSniEntriesArgument(
 
 export function assertSniRemoveArgument(value: unknown, path: string): void {
 	if (value === undefined) return;
-	if (!Array.isArray(value))
-		refuse(E_INVALID_ARGUMENT, `${path} must be an array`);
+	if (!Array.isArray(value)) wrongType(value, path, "an array");
 	value.forEach((name, index) => {
 		assertServerNameArgument(name, `${path}[${index}]`);
 	});
@@ -73,6 +77,7 @@ export function validateUnknownSniPolicy(
 	required = false,
 ): void {
 	if (policy === undefined && !required) return;
+	if (policy === null) wrongType(policy, "unknownSniPolicy", "");
 	if (policy !== "reject" && policy !== "default") {
 		refuse(
 			E_INVALID_ARGUMENT,
@@ -81,7 +86,7 @@ export function validateUnknownSniPolicy(
 	}
 }
 
-function hasPemText(value: unknown): boolean {
+export function hasPemText(value: unknown): boolean {
 	if (typeof value === "string") return value.trim().length > 0;
 	return value instanceof Uint8Array && value.byteLength > 0;
 }
@@ -133,12 +138,15 @@ export function assertTlsUpdateArgument(tls: unknown): void {
 	validateUnknownSniPolicy(update.unknownSniPolicy);
 }
 
-/** A server selects certificates by SNI; `serverName` is the client's. */
+/**
+ * A server selects certificates by SNI; `serverName` is the client's. A `null`
+ * is left to the key check, which refuses it as `null` like any other option.
+ */
 export function assertNoServerName(tls: unknown, path: string): void {
 	if (
 		isPlainOptionsObject(tls) &&
 		Object.hasOwn(tls, "serverName") &&
-		tls.serverName !== undefined
+		tls.serverName != null
 	) {
 		refuse(
 			E_UNSUPPORTED_ARGUMENT,
@@ -149,10 +157,13 @@ export function assertNoServerName(tls: unknown, path: string): void {
 
 /**
  * No server verifies client certificates yet. Native refuses a non-empty
- * `caPem` in the addon with this code; the wasm server refuses it here.
+ * `caPem` in the addon with this code; the wasm server refuses it here. A
+ * wrong-typed value is still a malformed option, not an empty one.
  */
 export function assertNoServerCaPem(tls: unknown, path: string): void {
-	if (isPlainOptionsObject(tls) && hasPemText(tls.caPem)) {
+	if (!isPlainOptionsObject(tls)) return;
+	assertPemArgument(tls.caPem, `${path}caPem`);
+	if (hasPemText(tls.caPem)) {
 		refuse(E_UNSUPPORTED_ARGUMENT, `server ${path}caPem is not supported yet`);
 	}
 }

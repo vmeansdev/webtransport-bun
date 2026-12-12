@@ -433,6 +433,31 @@ fn server_post_accept_connect_deadline_fires() {
         .events
         .iter()
         .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 9, .. })));
+    // A handshake that ran out of handshakeTimeoutMs is an admission refused
+    // at a cap, as on native.
+    assert_eq!(server.governor.snapshot(0, None).limit_exceeded_count, 1);
+}
+
+#[test]
+fn client_connect_deadline_is_not_a_limit_refusal() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let h = ConnectionHandle(0);
+    client.handle_to_id.insert(h, 4);
+    client.id_to_handle.insert(4, h);
+    let t0 = Instant::now();
+    client.sessions.insert(
+        h,
+        Session {
+            connect_self_opened: true,
+            connect_deadline: Some(t0),
+            ..Session::default()
+        },
+    );
+    client.handle_timeout(t0 + std::time::Duration::from_millis(1));
+    assert!(!client.sessions.contains_key(&h));
+    assert_eq!(client.governor.snapshot(0, None).limit_exceeded_count, 0);
 }
 
 /// Only admitted *bidi HEADERS* request streams count toward the unlatched

@@ -353,3 +353,49 @@ async fn fresh_config_per_connect_never_resumes() {
     );
     conn2.close(wtransport::VarInt::from_u32(0), b"done");
 }
+
+async fn connect_and_hold(tls: &rustls::ClientConfig, url: &str) -> bool {
+    let endpoint = wtransport::Endpoint::client(client_config_with_tls(tls.clone())).expect("ep");
+    let conn = endpoint.connect_0rtt(url).await.expect("connect");
+    let accepted = conn.handshake_confirmed().await;
+    // The server's tickets follow the handshake; give them time to land.
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    conn.close(wtransport::VarInt::from_u32(0), b"done");
+    accepted
+}
+
+/// A replaced server cannot read the old server's tickets. The first connect
+/// to it spends one stale ticket and gets fresh ones; the next connect must
+/// offer a fresh one, not the next stale ticket in line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_server_resumes_on_the_second_connect() {
+    let server = name("127.0.0.1");
+    let key = TlsIdentityKey::new(true, None, &[[0x5a; 32]]);
+    let (tls, store) = shared_tls_for_identity(&key, None, &[]).expect("shared tls");
+
+    let (old_shutdown, old_port) = start_0rtt_server();
+    let old_url = format!("https://127.0.0.1:{}/", old_port);
+    for _ in 0..3 {
+        connect_and_hold(&tls, &old_url).await;
+    }
+    assert!(store.ticket_count(&server) >= 2, "stale tickets to spend");
+    drop(old_shutdown);
+
+    let (_shutdown, port) = start_0rtt_server();
+    let url = format!("https://127.0.0.1:{}/", port);
+    let first = connect_and_hold(&tls, &url).await;
+    assert!(
+        !first,
+        "the new server cannot accept an old server's ticket"
+    );
+    let takes_before = store.early_take_count(&server);
+    let second = connect_and_hold(&tls, &url).await;
+    assert!(
+        store.early_take_count(&server) > takes_before,
+        "0-RTT offered"
+    );
+    assert!(
+        second,
+        "the second connect must resume with the new server's ticket"
+    );
+}

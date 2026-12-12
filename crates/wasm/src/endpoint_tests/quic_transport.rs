@@ -88,25 +88,41 @@ fn quic_windows_follow_the_byte_budgets_as_on_native() {
                 .unwrap(),
         );
         let s = client.open_stream(cid, session, false) as u32;
-        // The server application never reads: the server takes one stream
-        // budget into its event queue and its QUIC window holds one more, so
-        // the client can have written at most two stream budgets.
         let mut written = 0;
-        for _ in 0..400 {
-            written += client.stream_write(s, &[7u8; 16 * 1024]).max(0) as usize;
-            let moved = relay_client_to_server(&mut client, &mut server)
-                | relay_server_to_client(&mut server, &mut client);
-            while client.poll_event().is_some() {}
-            if !moved {
-                let now = Instant::now();
-                server.handle_timeout(now);
-                client.handle_timeout(now);
+        let mut drive = |server: &mut WtEndpoint, client: &mut WtEndpoint| {
+            for _ in 0..400 {
+                written += client.stream_write(s, &[7u8; 16 * 1024]).max(0) as usize;
+                let moved =
+                    relay_client_to_server(client, server) | relay_server_to_client(server, client);
+                while client.poll_event().is_some() {}
+                if !moved {
+                    let now = Instant::now();
+                    server.handle_timeout(now);
+                    client.handle_timeout(now);
+                }
             }
-        }
-        assert!(written >= per_stream, "{sessions}: {written}");
+            written
+        };
+        // Not accepted yet: the bytes wait in the server's QUIC window, one
+        // stream budget, and nothing is charged, as on native.
+        let unaccepted = drive(&mut server, &mut client);
         assert!(
-            written <= 2 * per_stream + 16 * 1024,
-            "{sessions}: {written}"
+            unaccepted >= per_stream - 16 * 1024,
+            "{sessions}: {unaccepted}"
+        );
+        assert!(
+            unaccepted <= per_stream + 16 * 1024,
+            "{sessions}: {unaccepted}"
+        );
+        assert_eq!(server.governor.snapshot(0, None).queued_bytes_global, 0);
+        // Accepted but never read: the server takes one stream budget into
+        // its event queue and its QUIC window holds one more.
+        accept_peer_streams(&mut server);
+        let accepted = drive(&mut server, &mut client);
+        assert!(accepted >= per_stream, "{sessions}: {accepted}");
+        assert!(
+            accepted <= 2 * per_stream + 16 * 1024,
+            "{sessions}: {accepted}"
         );
     }
 }

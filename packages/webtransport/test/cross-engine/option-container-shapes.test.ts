@@ -2,9 +2,10 @@
  * Every options container (the options object itself and each nested one:
  * `tls`, `limits`, `rateLimits`, `wasmOptions`) must be a plain object on
  * every entry point of both engines. Only `undefined` means "use the
- * default"; `null`, arrays, strings, numbers, Maps and functions are refused
- * with `E_INVALID_ARGUMENT: <path> must be an object`, never read as omitted
- * (`isPlainOptionsObject`, `src/options.ts`).
+ * default"; arrays, strings, numbers, Maps and functions are refused with
+ * `E_INVALID_ARGUMENT: <path> must be an object` and `null` with `<path> must
+ * not be null`, never read as omitted (`isPlainOptionsObject`,
+ * `src/shared/options/options.ts`).
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
@@ -210,7 +211,7 @@ for (const entry of ENTRY_POINTS) {
 					for (const [label, value] of BAD_SHAPES) {
 						results[label] = await refusal(() => entry.call(container, value));
 						want[label] =
-							`${E_INVALID_ARGUMENT}: ${E_INVALID_ARGUMENT}: ${container} must be an object`;
+							`${E_INVALID_ARGUMENT}: ${E_INVALID_ARGUMENT}: ${container} must ${value === null ? "not be null" : "be an object"}`;
 					}
 					expect(results).toStrictEqual(want);
 				});

@@ -100,6 +100,23 @@ impl WtEndpoint {
         }
     }
 
+    /// The last session on a connection ended: the datagrams still waiting in
+    /// quinn's receive buffer are for it and will never be delivered. Drop
+    /// them uncounted, as native does when the connection goes with its
+    /// session; one that arrives later is counted as for no live session.
+    pub(super) fn discard_unread_datagrams(&mut self, h: ConnectionHandle) {
+        let no_live_session = self
+            .sessions
+            .get(&h)
+            .is_some_and(|s| s.live_connect_streams().next().is_none());
+        if !no_live_session {
+            return;
+        }
+        if let Some(conn) = self.conns.get_mut(&h) {
+            while conn.datagrams().recv().is_some() {}
+        }
+    }
+
     /// Give the governor the datagrams quinn has evicted from this
     /// connection's full receive buffer since the last call. Runs for every
     /// connection when a snapshot is taken and once more at teardown, so the

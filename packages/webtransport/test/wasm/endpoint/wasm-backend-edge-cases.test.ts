@@ -148,7 +148,7 @@ describe("wasm backend modular edge cases", () => {
 		});
 		expect(() =>
 			WasmEndpoint.create(failingWasm, udp, true, "127.0.0.1:0", "0.0.0.0:0"),
-		).toThrow("wt_new_endpoint failed: boom");
+		).toThrow("E_INTERNAL: boom");
 	});
 
 	test("WasmWebTransport datagramsReadableType=bytes supports BYOB read, rejects undersized buffer, and drops post-close arrivals", async () => {
@@ -310,7 +310,7 @@ describe("wasm backend modular edge cases", () => {
 			connectWasm(
 				wasm,
 				makeStubUdp(),
-				"https://127.0.0.1:4433",
+				"127.0.0.1:4433",
 				"127.0.0.1:0",
 				"127.0.0.1:4433",
 				{
@@ -333,7 +333,7 @@ describe("wasm backend modular edge cases", () => {
 						closedUdp = true;
 					},
 				}),
-				"https://127.0.0.1:4433",
+				"127.0.0.1:4433",
 				"127.0.0.1:0",
 				"127.0.0.1:4433",
 			),
@@ -345,7 +345,7 @@ describe("wasm backend modular edge cases", () => {
 			connectWasmUnified(
 				stallWasm,
 				makeStubUdp(),
-				"https://127.0.0.1:4433",
+				"127.0.0.1:4433",
 				"127.0.0.1:0",
 				"127.0.0.1:4433",
 				{ limits: { handshakeTimeoutMs: 100 } },
@@ -369,7 +369,7 @@ describe("wasm backend modular edge cases", () => {
 			connectWasm(
 				rejectStoreWasm,
 				makeStubUdp(),
-				"https://127.0.0.1:4433",
+				"127.0.0.1:4433",
 				"127.0.0.1:0",
 				"127.0.0.1:4433",
 				{
@@ -415,7 +415,7 @@ describe("wasm backend modular edge cases", () => {
 							udpClosedOnWrapError = true;
 						},
 					}),
-					"https://127.0.0.1:4433",
+					"127.0.0.1:4433",
 					"127.0.0.1:0",
 					"127.0.0.1:4433",
 					{

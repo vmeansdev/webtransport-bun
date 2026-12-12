@@ -122,17 +122,11 @@ function renderSessionEnd(
 	}
 }
 
-/** `host:port` of a connect authority, for debug connect failures; path and query never. */
+/** `host:port` of a checked connect authority, for debug connect failures. */
 export function connectTarget(authority: string, peerAddr: string): string {
-	let url: URL | null = null;
-	try {
-		url = new URL(
-			authority.includes("://") ? authority : `https://${authority}`,
-		);
-	} catch {}
-	const host = url?.hostname ?? authority;
+	const url = new URL(`https://${authority}`);
 	const peerPort = peerAddr.slice(peerAddr.lastIndexOf(":") + 1);
-	return `${host}:${url?.port || peerPort || "443"}`;
+	return `${url.hostname}:${url.port || peerPort || "443"}`;
 }
 
 const sessionLogs = new WeakMap<WasmSession, WasmClientLog>();

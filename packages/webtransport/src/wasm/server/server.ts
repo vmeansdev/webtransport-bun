@@ -1,4 +1,5 @@
-import { type WasmModule, wasmTlsRefusalCode } from "../endpoint/endpoint.js";
+import type { WasmModule } from "../endpoint/endpoint.js";
+import { clientConstructionError } from "../endpoint/endpoint-types.js";
 import { bindPortError, normalizeBindHost } from "../../shared/bind-host.js";
 import {
 	E_INVALID_ARGUMENT,
@@ -55,8 +56,8 @@ export function createWasmServer(
 ): WasmTransportManager {
 	assertFunctionOption(onSession, "onSession", true);
 	assertOptionsContainer(opts);
-	assertNoServerTicketStore(opts);
 	const normalized = normalizeWasmEndpointOptions(opts);
+	assertNoServerTicketStore(opts);
 	const mgr = WasmTransportManager.create(
 		wasm,
 		udp,
@@ -157,8 +158,8 @@ export async function serveOverUdp(
 	certHashBase64: string;
 	localPort: number;
 }> {
-	assertNoServerTicketStore(opts);
 	const normalized = normalizeEndpointOptions(opts, SERVE_OVER_UDP_OPTION_KEYS);
+	assertNoServerTicketStore(opts);
 	assertFunctionOption(opts.onSession, "onSession", true);
 	assertCertGenerationOptions(opts.commonName, opts.validityDays);
 	const pemFields = serveOverUdpPemPair(opts.certPem, opts.keyPem);
@@ -176,7 +177,7 @@ export async function serveOverUdp(
 	let eid: number | null = null;
 	try {
 		if (opts.localPort === 0 && localPort === 0) {
-			throw new Error(
+			throw invalidOption(
 				"bind() requested ephemeral port 0 but the transport did not report a bound localPort",
 			);
 		}
@@ -199,15 +200,11 @@ export async function serveOverUdp(
 				hashBase64?: string;
 				error?: string;
 			};
-		} catch (cause) {
-			throw new Error("wt_new_server returned invalid JSON", { cause });
+		} catch {
+			throw clientConstructionError("wt_new_server returned invalid JSON");
 		}
 		if (parsed.error || parsed.eid == null || parsed.hashBase64 == null) {
-			const refusalCode = wasmTlsRefusalCode(parsed.error ?? "");
-			if (refusalCode !== undefined) {
-				throw new WebTransportError(refusalCode, parsed.error as string);
-			}
-			throw new Error(`wt_new_server failed: ${parsed.error ?? "unknown"}`);
+			throw clientConstructionError(parsed.error);
 		}
 		// From here the wasm side owns an endpoint. Until `adopted`, nothing
 		// else will ever free it, so the catch below has to.

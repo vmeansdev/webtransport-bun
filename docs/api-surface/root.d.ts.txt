@@ -208,7 +208,7 @@ export type NativeReadableOwner = {
     current(): BatchableRecvHandle | null;
     releasedError?(): unknown;
     onRead?: () => void;
-    released?: () => void;
+    released?: () => boolean | void;
     onBytes?: (bytes: number) => void;
     onPullStart?: () => void;
     onPullEnd?: () => void;
@@ -287,7 +287,7 @@ export declare class BidiStream extends Duplex implements Resettable, StopSendab
     _final(callback: (error?: Error | null) => void): void;
     _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
     [WT_WRITE_ERROR](): Error | null;
-    [WT_SESSION_END](): void;
+    [WT_SESSION_END](): Promise<void> | undefined;
     [WT_ENDED_WITH_SESSION](): boolean;
     [WT_RESET](code?: number): void;
     [WT_ABORT_SEND](code: number): void;
@@ -307,7 +307,7 @@ export declare const WT_ABORT_SEND: unique symbol;
 export declare const WT_SESSION_END: unique symbol;
 export declare const WT_ENDED_WITH_SESSION: unique symbol;
 export type SessionEndable = {
-    [WT_SESSION_END](): void;
+    [WT_SESSION_END](): Promise<void> | undefined | void;
     [WT_ENDED_WITH_SESSION](): boolean;
 };
 export declare function sessionClosedError(): WebTransportError;
@@ -354,7 +354,7 @@ export declare class RecvStream extends Readable implements StopSendable, Sessio
     constructor(opts: RecvStreamOptions);
     [WT_DIRECT_READ_OWNER](mapping: DirectReadMapping): NativeReadableOwner | null;
     _read(_size: number): void;
-    [WT_SESSION_END](): void;
+    [WT_SESSION_END](): Promise<void> | undefined;
     _destroy(error: Error | null, callback: (error?: Error | null) => void): void;
     [WT_ENDED_WITH_SESSION](): boolean;
     [WT_STOP_SENDING](code?: number): void;
@@ -758,6 +758,8 @@ export type SessionMetricsSnapshot = {
     streamsActive: number;
     queuedBytes: number;
     streamsAbandoned?: number;
+    datagramsDroppedOutgoing?: number;
+    datagramsDroppedIncoming?: number;
     streamsIdle?: number;
 };
 

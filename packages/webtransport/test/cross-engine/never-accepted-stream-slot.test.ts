@@ -1,0 +1,217 @@
+/**
+ * A peer bidi stream holds one of the server session's
+ * `maxStreamsPerSessionBidi` slots until the application has taken it and
+ * both halves are done (docs/SPEC.md, "Every stream must be finished by the
+ * application"). One the application never accepts keeps its slot however the
+ * peer ends it, finished, reset or stopped, on both engines: it waits for the
+ * application with what the peer sent. Each case ends the client's first
+ * stream under a cap of one, then opens a second with `waitUntilAvailable`
+ * and writes on it. The slot is back if the second stream is taken; while it
+ * is held, a wasm client of a wasm server (which honours the server's
+ * WebTransport stream credit) waits and times out at the open, and every pair
+ * with a native end opens and is refused with STOP_SENDING 0
+ * (docs/PARITY_MATRIX.md, "WebTransport stream credit (`WT_MAX_STREAMS`)").
+ */
+import { describe, expect, test } from "bun:test";
+import { WebTransport } from "../../src/index.js";
+import {
+	createServer,
+	type PortableServerSession,
+} from "../../src/portable.js";
+import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
+import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
+import { readWithTimeout, sleep, withTimeout } from "../helpers/harness.js";
+import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
+
+type Engine = "native" | "wasm";
+type Ending = "finish+stop" | "reset+stop";
+
+const ENGINES: Engine[] = ["native", "wasm"];
+const WAIT_MS = 5000;
+const BACKPRESSURE_MS = 1500;
+
+const wasm = wasmAvailable ? await loadWasmModule() : null;
+const cert = wasm
+	? (JSON.parse(
+			wasm.wt_generate_cert(
+				"localhost",
+				14,
+				Math.floor(Date.now() / 1000) - 60,
+			),
+		) as { certPem: string; keyPem: string; hashBase64: string })
+	: null;
+
+/** Accept the session's first bidi stream and read it to its end, bounded. */
+async function acceptAndDrain(session: PortableServerSession) {
+	const incoming = session.incomingBidirectionalStreams.getReader();
+	const next = await readWithTimeout(incoming, WAIT_MS, "accept");
+	incoming.releaseLock();
+	if (next.done) return;
+	const reader = next.value.readable.getReader();
+	for (let i = 0; i < 100; i++) {
+		const r = await readWithTimeout(reader, WAIT_MS, "server read");
+		if (r.done) return;
+	}
+}
+
+async function openClient(
+	engine: Engine,
+	port: number,
+	cleanups: (() => unknown)[],
+) {
+	if (!wasm || !cert) throw new Error("wasm pkg unavailable");
+	const limits = { backpressureTimeoutMs: BACKPRESSURE_MS };
+	if (engine === "native") {
+		const wt = new WebTransport(`https://127.0.0.1:${port}`, {
+			serverCertificateHashes: [
+				{
+					algorithm: "sha-256",
+					value: Buffer.from(cert.hashBase64, "base64"),
+				},
+			],
+			limits,
+		});
+		cleanups.push(() => wt.close());
+		await withTimeout(wt.ready, WAIT_MS, "native client ready");
+		return wt;
+	}
+	const udp = await BunUdpTransport.bind("127.0.0.1", 0);
+	cleanups.push(() => udp.close?.());
+	const { session, manager } = await withTimeout(
+		connectWasm(wasm, udp, "localhost", "127.0.0.1:0", `127.0.0.1:${port}`, {
+			certHashBase64: cert.hashBase64,
+			limits,
+		}),
+		WAIT_MS,
+		"wasm client connect",
+	);
+	cleanups.push(() => manager.close());
+	const wt = new WasmWebTransport(session);
+	cleanups.push(() => wt.close());
+	await withTimeout(wt.ready, WAIT_MS, "wasm client ready");
+	return wt;
+}
+
+async function run(
+	client: Engine,
+	server: Engine,
+	ending: Ending,
+	accept: boolean,
+): Promise<string> {
+	if (!wasm || !cert) throw new Error("wasm pkg unavailable");
+	const cleanups: (() => unknown)[] = [];
+	// Kept referenced for the whole case: a collected session would end it.
+	const sessions: PortableServerSession[] = [];
+	const drained: Promise<unknown>[] = [];
+	try {
+		const udp =
+			server === "wasm" ? await BunUdpTransport.bind("127.0.0.1", 0) : null;
+		const srv = await createServer({
+			host: "127.0.0.1",
+			port: udp ? (udp.localPort as number) : 0,
+			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+			limits: {
+				maxStreamsPerSessionBidi: 1,
+				backpressureTimeoutMs: BACKPRESSURE_MS,
+			},
+			onSession: (s) => {
+				sessions.push(s);
+				if (accept) drained.push(acceptAndDrain(s).catch(() => undefined));
+			},
+			...(udp
+				? {
+						backend: "wasm" as const,
+						wasmModule: wasm,
+						wasmBind: async () => udp,
+					}
+				: { backend: "native" as const }),
+		});
+		cleanups.push(() => withTimeout(srv.close(), WAIT_MS, "server close"));
+		const wt = await openClient(client, srv.address.port as number, cleanups);
+		const first = await withTimeout(
+			wt.createBidirectionalStream(),
+			WAIT_MS,
+			"first open",
+		);
+		const writer = first.writable.getWriter();
+		await withTimeout(writer.write(Uint8Array.of(1)), WAIT_MS, "first write");
+		await withTimeout(
+			ending === "finish+stop" ? writer.close() : writer.abort(5),
+			WAIT_MS,
+			"first end",
+		);
+		await withTimeout(first.readable.cancel(), WAIT_MS, "first cancel");
+		await withTimeout(Promise.all(drained), WAIT_MS, "server drain");
+		await sleep(200);
+		let second: Awaited<ReturnType<typeof wt.createBidirectionalStream>>;
+		try {
+			second = await withTimeout(
+				wt.createBidirectionalStream({ waitUntilAvailable: true }),
+				WAIT_MS,
+				"second open",
+			);
+		} catch (error) {
+			return `open ${(error as { code?: string }).code ?? String(error)}`;
+		}
+		const w2 = second.writable.getWriter();
+		try {
+			for (let i = 0; i < 25; i++) {
+				await withTimeout(w2.write(Uint8Array.of(i)), WAIT_MS, "second write");
+				await sleep(20);
+			}
+		} catch (error) {
+			const e = error as { code?: string; streamErrorCode?: unknown };
+			return `write ${e.code ?? String(error)} ${String(e.streamErrorCode)}`;
+		}
+		return "taken";
+	} finally {
+		for (const fn of cleanups.reverse()) {
+			try {
+				await fn();
+			} catch {}
+		}
+	}
+}
+
+const pairs = ENGINES.flatMap((client) =>
+	ENGINES.map((server) => ({ client, server })),
+);
+const label = (p: { client: Engine; server: Engine }) =>
+	`${p.client} client → ${p.server} server`;
+
+describe.skipIf(!wasmAvailable)("stream slot of a peer bidi stream", () => {
+	for (const ending of ["finish+stop", "reset+stop"] as const) {
+		test(`never accepted, the peer's ${ending} keeps it held`, async () => {
+			const results: Record<string, string> = {};
+			const want: Record<string, string> = {};
+			for (const pair of pairs) {
+				results[label(pair)] = await run(
+					pair.client,
+					pair.server,
+					ending,
+					false,
+				);
+				want[label(pair)] =
+					pair.client === "wasm" && pair.server === "wasm"
+						? "open E_BACKPRESSURE_TIMEOUT"
+						: "write E_STOP_SENDING 0";
+			}
+			expect(results).toStrictEqual(want);
+		}, 60_000);
+	}
+
+	test("accepted and read to its end, the peer's finish+stop gives it back", async () => {
+		const results: Record<string, string> = {};
+		const want: Record<string, string> = {};
+		for (const pair of pairs) {
+			results[label(pair)] = await run(
+				pair.client,
+				pair.server,
+				"finish+stop",
+				true,
+			);
+			want[label(pair)] = "taken";
+		}
+		expect(results).toStrictEqual(want);
+	}, 60_000);
+});

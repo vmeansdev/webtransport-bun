@@ -97,6 +97,20 @@ Use `replaceSniCerts()` when you want to swap the full hostname map while preser
 - TLS certificate and key (PEM format)
 - The UDP port you pass as `port` open in your firewall (there is no default;
   the examples use 4433)
+- TypeScript: the samples read `ReadableStream`s with `for await`. If your
+  `tsconfig.json` `lib` includes `"DOM"`, add `"DOM.AsyncIterable"`
+  (TypeScript 5.6 or later); without it the DOM `ReadableStream` type has no
+  `[Symbol.asyncIterator]` and `for await` over
+  `session.incomingBidirectionalStreams` fails with TS2504. A `lib` without
+  `"DOM"` needs nothing extra.
+
+```json
+{
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM", "DOM.Iterable", "DOM.AsyncIterable"]
+  }
+}
+```
 
 ## Client
 
@@ -119,10 +133,12 @@ stream.write(Buffer.from("hello"));
 const [chunk] = await once(stream, "data");
 console.log("received:", chunk.toString());
 
-// Finish the stream before closing the session: a stream still open when the
-// session closes errors with E_SESSION_CLOSED ("unhandled bidi stream error").
+// Finish the stream and read the echo to its end before closing the session:
+// a stream still open when the session closes errors with E_SESSION_CLOSED
+// ("unhandled bidi stream error").
 stream.end();
-await once(stream, "finish");
+stream.resume();
+await Promise.all([once(stream, "finish"), once(stream, "end")]);
 session.close();
 ```
 

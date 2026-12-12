@@ -21,6 +21,8 @@ import {
 	WebTransportError,
 } from "../errors.js";
 import type { ErrorCode, WebTransportCongestionControl } from "../types.js";
+import { congestionControlError } from "./congestion-control.js";
+import { isPlainOptionsObject } from "./plain-object.js";
 
 /** The `/wasm` name of {@link WebTransportCongestionControl}. */
 export type W3CCongestionControl = WebTransportCongestionControl;
@@ -38,11 +40,6 @@ export type W3CClientOptionSurface = {
 	}>;
 };
 
-const VALID_CONGESTION = new Set<string>([
-	"default",
-	"throughput",
-	"low-latency",
-]);
 const VALID_DATAGRAMS_READABLE_TYPE = new Set<string>(["bytes", "default"]);
 
 /**
@@ -163,6 +160,15 @@ export function validateW3CClientOptions(
 	strictW3CErrors?: boolean,
 ): void {
 	if (!opts) return;
+	if (
+		opts.strictW3CErrors !== undefined &&
+		typeof opts.strictW3CErrors !== "boolean"
+	) {
+		throw createW3CMappedError(
+			E_INVALID_ARGUMENT,
+			"E_INVALID_ARGUMENT: strictW3CErrors must be a boolean",
+		);
+	}
 	const strict = strictW3CErrors ?? opts.strictW3CErrors;
 	if (
 		opts.allowPooling !== undefined &&
@@ -184,15 +190,9 @@ export function validateW3CClientOptions(
 			strict,
 		);
 	}
-	if (
-		opts.congestionControl !== undefined &&
-		!VALID_CONGESTION.has(opts.congestionControl)
-	) {
-		throw createW3CMappedError(
-			E_INVALID_ARGUMENT,
-			`E_INVALID_ARGUMENT: congestionControl must be "default", "throughput", or "low-latency", got "${opts.congestionControl}"`,
-			strict,
-		);
+	const congestion = congestionControlError(opts.congestionControl);
+	if (congestion !== null) {
+		throw createW3CMappedError(E_INVALID_ARGUMENT, congestion, strict);
 	}
 	if (
 		opts.datagramsReadableType !== undefined &&
@@ -231,6 +231,23 @@ export function validateW3CClientOptions(
 }
 
 /**
+ * The options argument of a W3C constructor. WebIDL reads `undefined` and
+ * `null` as an empty dictionary and throws a `TypeError` for anything else
+ * that is not an object; this refuses it with `E_INVALID_ARGUMENT` (a
+ * non-object carries no `strictW3CErrors` to rename it), and takes only a
+ * plain object, as every container of the package does.
+ *
+ * @internal
+ */
+export function assertW3CDictionary(options: unknown): void {
+	if (options == null || isPlainOptionsObject(options)) return;
+	throw createW3CMappedError(
+		E_INVALID_ARGUMENT,
+		"E_INVALID_ARGUMENT: options must be an object",
+	);
+}
+
+/**
  * The options a W3C facade wrapping an existing session can apply: both shape
  * only the facade. Everything else on the connect-time surface shapes the
  * connection, which already exists.
@@ -240,13 +257,17 @@ export type W3CWrapOptions = {
 	datagramsReadableType?: W3CDatagramsReadableType;
 };
 
-const CONNECT_TIME_OPTION_KEYS = [
+/** @internal The connect-time options a wrapping facade refuses. */
+export const CONNECT_TIME_OPTION_KEYS = [
 	"serverCertificateHashes",
 	"allowPooling",
 	"requireUnreliable",
 	"congestionControl",
 	"tls",
 	"limits",
+	// The wasm client's trust options: a facade cannot re-pin a connection.
+	"certHashBase64",
+	"caPem",
 ] as const;
 
 /**
@@ -256,6 +277,7 @@ const CONNECT_TIME_OPTION_KEYS = [
  * applies it; unknown keys are ignored, as on the URL constructor.
  */
 export function validateW3CWrapOptions(opts?: W3CWrapOptions): void {
+	assertW3CDictionary(opts);
 	if (!opts) return;
 	const strict = opts.strictW3CErrors;
 	for (const key of CONNECT_TIME_OPTION_KEYS) {

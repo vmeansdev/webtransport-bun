@@ -6,6 +6,8 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
 	connectWasm,
 	createUnifiedClient,
@@ -81,6 +83,11 @@ describe("native createServer", () => {
 		],
 		["limits.maxSesions", serverBase({ limits: { maxSesions: 10 } })],
 		["rateLimits.bogus", serverBase({ rateLimits: { bogus: 1 } })],
+		// The addon's legacy alias of handshakesBurst is not an option.
+		[
+			"rateLimits.handshakesBurstTokens",
+			serverBase({ rateLimits: { handshakesBurstTokens: 10 } }),
+		],
 		["egressPacer.bogus", serverBase({ egressPacer: { pps: 1000, bogus: 1 } })],
 		[
 			"quicLb.bogus",
@@ -171,6 +178,26 @@ describe("native connect", () => {
 		});
 	}
 
+	test("the 0.3.0 pin shape gets the refusal CHANGELOG quotes", async () => {
+		const error = await expectUnknownKey(
+			() =>
+				connect(
+					url,
+					loose({
+						serverCertificateHashes: [
+							{ algorithm: "sha-256", valueBase64: "AAAA" },
+						],
+					}),
+				),
+			"serverCertificateHashes[0].valueBase64",
+		);
+		const changelog = readFileSync(
+			join(import.meta.dir, "..", "..", "..", "..", "CHANGELOG.md"),
+			"utf8",
+		).replace(/\s+/g, " ");
+		expect(changelog).toContain(`The old shape throws \`${error.message}\``);
+	});
+
 	test("strictW3CErrors gives the refusal its browser name", async () => {
 		const error = await expectUnknownKey(
 			() => connect(url, loose({ strictW3CErrors: true, bogus: 1 })),
@@ -250,6 +277,10 @@ describe("wasm endpoint options", () => {
 		[
 			"rateLimits.handshakesBurstPerPrefix",
 			{ rateLimits: { handshakesBurstPerPrefix: 10 } },
+		],
+		[
+			"rateLimits.handshakesBurstTokens",
+			{ rateLimits: { handshakesBurstTokens: 10 } },
 		],
 		["streamReceiveWindow", { streamReceiveWindow: 1 }],
 		// Native-only: the wasm engine has no keep-alive option

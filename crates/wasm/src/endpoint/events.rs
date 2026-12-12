@@ -136,6 +136,9 @@ impl WtEndpoint {
             .map(|(h, _)| *h)
             .collect();
         for h in expired {
+            if self.is_server {
+                self.governor.count_handshake_timed_out();
+            }
             self.set_last_error("E_HANDSHAKE_TIMEOUT: WebTransport CONNECT timed out");
             self.fail_session_before_establish(
                 h,

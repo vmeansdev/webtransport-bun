@@ -141,7 +141,7 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
 - `NODE_ENV=production`: the root `createServer()` rejects an empty `tls.certPem`/`tls.keyPem` with `E_TLS` instead of serving a generated self-signed certificate (see "Safe defaults"); `tls.allowSelfSigned: true` overrides it. This is the only place the library reads `NODE_ENV`.
 
 ## Environment variables affecting security diagnostics
-- `WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES=1`: enables logging of expected (non-error) channel close events. Useful for debugging teardown ordering, but may produce noisy logs in production. Does not affect security enforcement.
+- `WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES=1`: enables logging of expected (non-error) channel close events, and of native callbacks not delivered because their JavaScript environment (a terminated worker) is closing. Useful for debugging teardown ordering, but may produce noisy logs in production. Does not affect security enforcement.
 - `WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN=1`: suppresses the warning log emitted when `insecureSkipVerify` is used. Should only be set in CI/test environments.
 - `WEBTRANSPORT_SUPPRESS_LOG_CALLBACK_WARN=1`: suppresses the `log callback failed` warning printed when your `log` callback throws. Does not affect security enforcement.
 These variables control diagnostic verbosity only; they do not bypass rate limits, TLS verification, or resource caps.
@@ -155,7 +155,7 @@ attacker who captured it can replay.
 
 - **Session delivery is deferred by default.** A 0-RTT session reaches `onSession` only
   once the handshake is confirmed and the request is no longer replayable.
-  `allowEarlySession: true` delivers it earlier; set it only when everything `onSession`
+  `allowEarlySession: true` (which requires `enable0Rtt: true`) delivers it earlier; set it only when everything `onSession`
   does before `session.handshakeConfirmed` is true is strictly idempotent, and gate side
   effects on that flag.
 - **Visibility.** Sessions report `has0Rtt` (early data was used), `accepted0Rtt` and
@@ -174,6 +174,9 @@ wasm stack configures rustls/quinn-proto for TLS 1.3 early data:
   intentionally not used; rustls only accepts early data on the stateful path.
 - **Client:** `enable_early_data = true` with the same style of ticket store so
   a later connect can offer 0-RTT when a ticket is present.
+  It offers the newest ticket first, so after a server restart only the
+  first reconnect falls back to 1-RTT: the restarted server's tickets are
+  used from the second.
 
 ### What is protected
 - **Ticket single-use (server):** presenting a stateful session ticket consumes

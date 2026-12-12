@@ -19,11 +19,22 @@ pub struct ClientMetrics {
     pub streams_uni_active: AtomicU64,
     /// Bytes charged to the datagram budget.
     pub queued_bytes: AtomicU64,
+    /// Inbound datagrams dropped because they did not fit the datagram
+    /// budget; `getStats().datagrams.droppedIncoming` adds the transport's.
+    pub datagrams_dropped: AtomicU64,
     /// The counters this session's stream budgets charge.
     pub(crate) stream_budget: Arc<crate::session_registry::SessionMetrics>,
     /// Streams whose slot came back only when the garbage collector finalised
     /// a stream the application never read to the end, stopped or destroyed.
     pub streams_abandoned: AtomicU64,
+    /// Datagrams this session's sends queued that the transport then dropped
+    /// unsent, oldest first, from its full datagram send buffer: the last
+    /// value read from the connection (`latch_transport_drops`).
+    pub datagrams_dropped_outgoing: AtomicU64,
+    /// Inbound datagrams the transport evicted from its full receive buffer
+    /// before this session read them: the last value read from the
+    /// connection (`latch_transport_drops`).
+    pub datagrams_dropped_incoming_transport: AtomicU64,
     /// Where this session's log events go; `None` without a log callback.
     pub(crate) log: Option<Arc<crate::client_log::ClientLog>>,
 }
@@ -41,6 +52,27 @@ impl ClientMetrics {
         self.queued_bytes.load(Ordering::Relaxed)
             + self.stream_budget.queued_bytes.load(Ordering::Relaxed)
             + self.stream_budget.queued_bytes_send.load(Ordering::Relaxed)
+    }
+
+    /// Read the connection's datagram evictions (the vendored quinn-proto's
+    /// `datagrams_dropped_outgoing` and `datagrams_dropped`) into
+    /// `datagrams_dropped_outgoing` and `datagrams_dropped_incoming_transport`,
+    /// which keep the last value once the connection is gone.
+    pub(crate) fn latch_transport_drops(&self, conn: &wtransport::Connection) {
+        let stats = conn.quic_connection().stats();
+        self.datagrams_dropped_outgoing
+            .fetch_max(stats.datagrams_dropped_outgoing, Ordering::Relaxed);
+        self.datagrams_dropped_incoming_transport
+            .fetch_max(stats.datagrams_dropped, Ordering::Relaxed);
+    }
+
+    /// Every inbound datagram this session dropped before the application
+    /// read it: over the datagram budget, or evicted by the transport.
+    pub(crate) fn datagrams_dropped_incoming(&self) -> u64 {
+        self.datagrams_dropped.load(Ordering::Relaxed)
+            + self
+                .datagrams_dropped_incoming_transport
+                .load(Ordering::Relaxed)
     }
 
     /// Count a stream slot released by garbage collection, and warn on the

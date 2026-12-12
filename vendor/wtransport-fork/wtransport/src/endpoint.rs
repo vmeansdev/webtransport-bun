@@ -179,6 +179,19 @@ impl Endpoint<endpoint_side::Server> {
         }
     }
 
+    /// Refuses every connection attempt still queued for [`Self::accept`], and returns
+    /// once none is left.
+    ///
+    /// Call it after [`Self::close`]: a closed endpoint refuses new attempts itself, but
+    /// one queued before the close would otherwise be dropped without an answer, and its
+    /// client would wait for its handshake timeout. On an endpoint that is not closed this
+    /// waits for one.
+    pub async fn refuse_queued(&self) {
+        while let Some(incoming) = self.endpoint.accept().await {
+            incoming.refuse();
+        }
+    }
+
     /// Reloads the server configuration.
     ///
     /// Useful for e.g. refreshing TLS certificates without disrupting existing connections.

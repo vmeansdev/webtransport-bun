@@ -25,6 +25,7 @@ import {
 	createW3CMappedError,
 	validateW3CClientOptions,
 	type W3CClientOptionSurface,
+	withW3CBrowserName,
 } from "../../shared/options/w3c-client-options.js";
 import { normalizeEndpointOptions } from "../options.js";
 import type {
@@ -143,6 +144,38 @@ function assertTrustText(
 	);
 }
 
+/**
+ * A store is only ever called with `enable0Rtt`, and only through `take()` and
+ * `put()`; anything else would be accepted here and then never used, or fail
+ * later inside `manager.close()`.
+ */
+function assertTicketStore(
+	store: unknown,
+	enable0Rtt: boolean,
+	strict: boolean | undefined,
+): void {
+	if (store === undefined) return;
+	const methods = store as { take?: unknown; put?: unknown } | null;
+	if (
+		typeof store !== "object" ||
+		typeof methods?.take !== "function" ||
+		typeof methods.put !== "function"
+	) {
+		throw createW3CMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: ticketStore must be an object with take() and put() methods",
+			strict,
+		);
+	}
+	if (!enable0Rtt) {
+		throw createW3CMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: ticketStore requires enable0Rtt: true",
+			strict,
+		);
+	}
+}
+
 function bytesToBase64(bytes: Uint8Array): string {
 	let binary = "";
 	for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -164,10 +197,16 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 	assertOptionsContainer(opts);
 	// `log` and `debug` here are the client log, not the endpoint's ops log.
 	const { log, debug, ...endpointOptions } = opts;
-	const normalized = normalizeEndpointOptions(
-		endpointOptions,
-		WASM_CONNECT_OPTION_KEYS,
-	);
+	let normalized: WasmNormalizedEndpointOptions;
+	try {
+		normalized = normalizeEndpointOptions(
+			endpointOptions,
+			WASM_CONNECT_OPTION_KEYS,
+		);
+	} catch (error) {
+		// A client names its refusals as `strictW3CErrors` asks, as native does.
+		throw withW3CBrowserName(error, opts.strictW3CErrors === true);
+	}
 	assertBooleanOption(opts.strictW3CErrors, "strictW3CErrors");
 	const strict = opts.strictW3CErrors;
 	assertFunctionOption(log, "log", false, strict);
@@ -184,6 +223,7 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 	);
 	assertTrustText(opts.certHashBase64, "certHashBase64", strict);
 	assertTrustText(opts.caPem, "caPem", strict);
+	assertTicketStore(opts.ticketStore, normalized.enable0Rtt === true, strict);
 	let certHashBase64 = opts.certHashBase64;
 	if (opts.serverCertificateHashes !== undefined) {
 		assertKnownEntryKeys(
@@ -205,16 +245,19 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 			.join(",");
 	}
 	const allowPooling = opts.allowPooling === true;
-	if (allowPooling && certHashBase64 !== undefined) {
-		throw new WebTransportError(
+	// A `serverCertificateHashes` pin with pooling was refused above.
+	if (allowPooling && opts.certHashBase64 !== undefined) {
+		throw createW3CMappedError(
 			E_UNSUPPORTED_ARGUMENT as ErrorCode,
-			"E_UNSUPPORTED_ARGUMENT: serverCertificateHashes cannot be used with allowPooling=true",
+			"E_UNSUPPORTED_ARGUMENT: certHashBase64 cannot be used with allowPooling=true",
+			true,
 		);
 	}
 	if (allowPooling && normalized.enable0Rtt === true) {
-		throw new WebTransportError(
+		throw createW3CMappedError(
 			E_UNSUPPORTED_ARGUMENT as ErrorCode,
 			"E_UNSUPPORTED_ARGUMENT: enable0Rtt cannot be used with allowPooling=true",
+			strict,
 		);
 	}
 	if (certHashBase64 !== undefined && opts.caPem !== undefined) {

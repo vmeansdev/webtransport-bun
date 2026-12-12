@@ -49,6 +49,20 @@ fn connected_opens_control_then_qpack_encoder_then_decoder_streams() {
 }
 
 #[test]
+fn conn_handshake_confirmed_is_false_while_handshaking_and_true_once_established() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    let cid = client.connect("localhost") as u32;
+    assert!(!client.conn_handshake_confirmed(cid));
+
+    let (client, server, cid, sid) = establish_loopback_pair();
+    assert!(client.conn_handshake_confirmed(cid));
+    assert!(server.conn_handshake_confirmed(sid));
+    assert!(client.conn_handshake_confirmed(999_999));
+}
+
+#[test]
 fn conn_accepted_0rtt_reports_false_without_0rtt_and_update_tls_combines_sni_and_upsert() {
     let (client, _server, cid, _sid) = establish_loopback_pair();
     assert!(!client.conn_accepted_0rtt(cid));

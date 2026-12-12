@@ -181,7 +181,11 @@ Both engines report `datagramsDroppedTransportBuffer`, the received datagrams
 quinn-proto evicts from a full receive buffer, live. Upstream quinn-proto
 0.11.19 evicts them with only a `debug!` log, so `vendor/quinn-proto-fork/`
 carries the published 0.11.19 crate plus one commit that adds
-`ConnectionStats::datagrams_dropped`.
+`ConnectionStats::datagrams_dropped`, and one change not yet on the fork
+branch: a closing connection's CONNECTION_CLOSE is exempt from congestion
+control and pacing (RFC 9002 section 7), without which a wasm server that shut
+down with its congestion window full never told its clients (see
+`VENDORED.md`; push it to the fork before the next rebase).
 
 - Upstream: `quinn-rs/quinn` tag `quinn-proto-0.11.19` (`8192ed39`).
 - Fork: [`vmeansdev/quinn`](https://github.com/vmeansdev/quinn), branch

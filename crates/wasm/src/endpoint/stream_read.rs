@@ -24,6 +24,15 @@ impl WtEndpoint {
         }
     }
 
+    /// A peer stream whose handle the host paused (or has not accepted yet).
+    pub(super) fn in_stream_paused(&self, h: ConnectionHandle, id: StreamId) -> bool {
+        self.sessions
+            .get(&h)
+            .and_then(|s| s.in_streams.get(&id))
+            .and_then(|st| st.handle)
+            .is_some_and(|handle| self.paused.contains(&handle))
+    }
+
     /// Read every non-paused readable stream on a connection. CONNECT streams
     /// are processed LAST: a FIN on the primary ends the connection session
     /// (emitting Closed), and any WT stream data co-arriving in the same flight

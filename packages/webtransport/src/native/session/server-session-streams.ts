@@ -33,7 +33,15 @@ import type { ServerStreamResource } from "../streams/web-streams-server-resourc
  * @internal
  */
 export class ServerSessionStreams {
-	readonly #webStreams = new Set<ServerStreamResource>();
+	/**
+	 * Held weakly: a W3C stream the application drops is collected, and the
+	 * collector finishes its native send half, as for the Node streams.
+	 */
+	readonly #webStreams = new Set<WeakRef<ServerStreamResource>>();
+	readonly #webStreamRefs = new WeakMap<
+		ServerStreamResource,
+		WeakRef<ServerStreamResource>
+	>();
 	readonly nodeStreams: SessionStreams;
 
 	constructor(
@@ -116,8 +124,8 @@ export class ServerSessionStreams {
 
 	/** The session ended: end every stream it opened that is still live. */
 	end(): void {
-		for (const stream of this.#webStreams)
-			stream.endWithSession(this.wireAfter);
+		for (const ref of this.#webStreams)
+			ref.deref()?.endWithSession(this.wireAfter);
 		this.#webStreams.clear();
 		this.nodeStreams.end(this.wireAfter);
 	}
@@ -130,14 +138,17 @@ export class ServerSessionStreams {
 	): T {
 		return adoptOpenedStream(() => {
 			const { resource, value } = wrap((r) => {
-				this.#webStreams.delete(r);
+				const ref = this.#webStreamRefs.get(r);
+				if (ref) this.#webStreams.delete(ref);
 				this.idle.delete(r.activity);
 			});
 			if (this.isClosed()) {
 				resource.endWithSession(this.wireAfter);
 			} else {
-				this.#webStreams.add(resource);
-				this.idle.add(resource.activity);
+				const ref = new WeakRef(resource);
+				this.#webStreamRefs.set(resource, ref);
+				this.#webStreams.add(ref);
+				this.idle.add(resource.activity, value as object);
 			}
 			return value;
 		}, this.isClosed);

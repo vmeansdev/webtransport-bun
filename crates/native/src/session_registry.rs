@@ -225,12 +225,14 @@ static REGISTRY: Lazy<DashMap<String, SessionState>> = Lazy::new(DashMap::new);
 /// concurrent server cannot hide a retained session from close evidence.
 /// Which server owns a session, if it is still registered. Read once when a
 /// `SessionHandle` is built so per-call async-op accounting needs no lookup.
+mod closing;
 mod datagram_slot;
 mod discard;
 mod lifecycle;
 mod ops;
 mod send_line;
 
+pub use closing::wait_for_owner_closes;
 pub(crate) use datagram_slot::TRANSPORT_ZERO_COPY_MIN_PAYLOAD;
 #[cfg(test)]
 use datagram_slot::{retains_transport_buffer, TRANSPORT_DATAGRAM_BACKING_ESTIMATE};

@@ -114,7 +114,7 @@ async function wasmPair() {
 	if (!wasm) throw new Error("wasm pkg unavailable");
 	const relay = new InMemoryRelay();
 	const sessions: Opener[] = [];
-	const serverAddr = { address: "127.0.0.1", port: nextPort(37000, 2000) };
+	const serverAddr = { address: "127.0.0.1", port: nextPort(9100, 1000) };
 	const server = await createWasmServer({
 		host: serverAddr.address,
 		port: serverAddr.port,
@@ -125,7 +125,7 @@ async function wasmPair() {
 			sessions.push(s as unknown as Opener);
 		},
 	});
-	const addr = { address: "127.0.0.1", port: nextPort(35000, 2000) };
+	const addr = { address: "127.0.0.1", port: nextPort(8100, 1000) };
 	const { session, manager } = await connectWasm(
 		wasm,
 		relay.endpoint(addr),

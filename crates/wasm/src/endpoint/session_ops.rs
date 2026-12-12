@@ -131,6 +131,7 @@ impl WtEndpoint {
         // Forget the CONNECT stream so it stops counting toward admission.
         self.retire_in_stream(h, sid);
         self.reset_session_streams(h, session_id);
+        self.discard_unread_datagrams(h);
         self.push_session_closed(conn_id, session_id, code, String::new(), String::new());
         self.refresh_idle_deadline(h);
         true

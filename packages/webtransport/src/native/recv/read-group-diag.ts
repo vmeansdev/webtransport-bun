@@ -220,6 +220,8 @@ export function resetReadGroupDiagnostics(): void {
 }
 
 export type Sink = {
+	/** The stream's key in the group, allocated when its feeder starts. */
+	key: number;
 	owner: NativeReadableOwner;
 	controller: ByteController | null;
 	/** The feeder starts on the first pull, never at attach. */
@@ -228,11 +230,28 @@ export type Sink = {
 	 * `granted - delivered > 0` means a read is outstanding. */
 	granted: number;
 	delivered: number;
+	/** The session ended while a read was outstanding: the feeder reads on,
+	 * granted a read after every chunk, to the stream's end. */
+	draining?: boolean;
 	/** Settles the pending pull once its read is answered (data, EOF, error
 	 * or detach), so the stream calls pull again for a read still waiting —
 	 * the same promise-returning pull the direct readable uses. */
 	wake: (() => void) | null;
 };
+
+/** Whether the session's end leaves `sink` draining: its feeder had a read
+ * outstanding, so it reads on to the stream's end (marked here). */
+export function startDrain(sink: Sink): boolean {
+	if (
+		sink.draining ||
+		!sink.started ||
+		sink.granted <= sink.delivered ||
+		sink.owner.releasedError?.() === undefined
+	)
+		return false;
+	sink.draining = true;
+	return true;
+}
 
 export function settlePull(sink: Sink): void {
 	const wake = sink.wake;

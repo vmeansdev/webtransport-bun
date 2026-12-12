@@ -57,13 +57,17 @@ async function invalid(call: () => unknown): Promise<WebTransportError> {
 	return error;
 }
 
+/** `null` is refused as `null`, like any option (null-options.test.ts). */
+const refusedAs = (path: string, value: unknown, rule: string) =>
+	`E_INVALID_ARGUMENT: ${path} must ${value === null ? "not be null" : rule}`;
+
 async function expectNotBoolean(
 	call: (value: unknown) => unknown,
 	path: string,
 ): Promise<void> {
 	for (const value of NOT_BOOLEANS) {
 		const error = await invalid(() => call(value));
-		expect(error.message).toBe(`E_INVALID_ARGUMENT: ${path} must be a boolean`);
+		expect(error.message).toBe(refusedAs(path, value, "be a boolean"));
 	}
 }
 
@@ -157,11 +161,11 @@ describe("wasm booleans", () => {
 
 	test("normalizeWasmEndpointOptions keeps a boolean as given", () => {
 		const n = normalizeWasmEndpointOptions({
-			enable0Rtt: false,
+			enable0Rtt: true,
 			shareProcess0RttTicketStore: true,
 			enableDynamicQpack: false,
 		});
-		expect(n.enable0Rtt).toBe(false);
+		expect(n.enable0Rtt).toBe(true);
 		expect(n.shareProcess0RttTicketStore).toBe(true);
 		expect(n.enableDynamicQpack).toBe(false);
 	});
@@ -345,9 +349,7 @@ describe("server callbacks must be functions", () => {
 			test(`${name} refuses a ${path} that is not a function`, async () => {
 				for (const value of NOT_FUNCTIONS) {
 					const error = await invalid(() => create({ [path]: value }));
-					expect(error.message).toBe(
-						`E_INVALID_ARGUMENT: ${path} must be a function`,
-					);
+					expect(error.message).toBe(refusedAs(path, value, "be a function"));
 				}
 			});
 		}
@@ -371,6 +373,57 @@ describe("SinkReader options", () => {
 						loose({ copy }),
 					),
 			).toThrow("E_SINK_BAD_OPTIONS: copy must be a boolean");
+		}
+	});
+});
+
+describe("congestionControl is one of the three W3C values on every entry point", () => {
+	const BAD = [5, true, {}, [], "bbr"];
+	const message = (value: unknown) =>
+		`E_INVALID_ARGUMENT: congestionControl must be "default", "throughput", or "low-latency", got "${String(value)}"`;
+
+	test("normalizeWasmEndpointOptions refuses anything else, as native does", async () => {
+		for (const value of BAD) {
+			const error = await invalid(() =>
+				normalizeWasmEndpointOptions(loose({ congestionControl: value })),
+			);
+			expect(error.message).toBe(message(value));
+		}
+		expect(
+			normalizeWasmEndpointOptions({ congestionControl: "throughput" })
+				.congestionControl,
+		).toBe("throughput");
+	});
+
+	test("the wasm and native servers refuse the same values", async () => {
+		for (const value of BAD) {
+			const wasmError = await invalid(() =>
+				createWasmPlugServer(
+					loose({
+						port: 4433,
+						tls: { allowSelfSigned: true },
+						wasm: noWasm,
+						bind: async () => relay.a,
+						onSession: () => {},
+						congestionControl: value,
+					}),
+				),
+			);
+			const nativeError = await invalid(() =>
+				createServer(
+					loose({
+						port: 0,
+						host: "127.0.0.1",
+						tls,
+						onSession: () => {},
+						congestionControl: value,
+					}),
+				),
+			);
+			expect([wasmError.message, nativeError.message]).toEqual([
+				message(value),
+				message(value),
+			]);
 		}
 	});
 });
@@ -479,7 +532,7 @@ describe("createWasmServer positional arguments", () => {
 				createWasmServer(noWasm, relay.a, loose(onSession)),
 			);
 			expect(error.message).toBe(
-				"E_INVALID_ARGUMENT: onSession must be a function",
+				`E_INVALID_ARGUMENT: onSession must ${onSession === null ? "not be null" : "be a function"}`,
 			);
 		}
 	});

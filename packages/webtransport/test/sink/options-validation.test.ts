@@ -259,54 +259,25 @@ describe("explicit null is never read as omitted", () => {
 		);
 	});
 
-	const SERVER_NULLS: [string, Record<string, unknown>, RegExp][] = [
-		["egressPacer", { egressPacer: null }, /egressPacer must be an object/],
-		["quicLb", { quicLb: null }, /quicLb must be an object/],
-		["reusePort", { reusePort: null }, /reusePort must be a boolean/],
-		[
-			"reusePortSteering",
-			{ reusePortSteering: null },
-			/reusePortSteering must be an object/,
-		],
-		["limits", { limits: null }, /limits must be an object/],
-		["rateLimits", { rateLimits: null }, /rateLimits must be an object/],
-		[
-			"limits.maxSessions",
-			{ limits: { maxSessions: null } },
-			/limits\.maxSessions must be a finite number/,
-		],
-		[
-			"limits.keepAliveIntervalMs",
-			{ limits: { keepAliveIntervalMs: null } },
-			/limits\.keepAliveIntervalMs must be a finite number/,
-		],
-		[
-			"limits.streamReceiveWindow",
-			{ limits: { streamReceiveWindow: null } },
-			/limits\.streamReceiveWindow must be/,
-		],
-		[
-			"limits.receiveWindow",
-			{ limits: { receiveWindow: null } },
-			/limits\.receiveWindow must be/,
-		],
-		[
-			"limits.sendWindow",
-			{ limits: { sendWindow: null } },
-			/limits\.sendWindow must be/,
-		],
-		[
-			"rateLimits.handshakesPerSec",
-			{ rateLimits: { handshakesPerSec: null } },
-			/rateLimits\.handshakesPerSec must be a finite number/,
-		],
+	const SERVER_NULLS: [string, Record<string, unknown>][] = [
+		["egressPacer", { egressPacer: null }],
+		["quicLb", { quicLb: null }],
+		["reusePort", { reusePort: null }],
+		["reusePortSteering", { reusePortSteering: null }],
+		["limits", { limits: null }],
+		["rateLimits", { rateLimits: null }],
+		["limits.maxSessions", { limits: { maxSessions: null } }],
+		["limits.keepAliveIntervalMs", { limits: { keepAliveIntervalMs: null } }],
+		["limits.streamReceiveWindow", { limits: { streamReceiveWindow: null } }],
+		["limits.receiveWindow", { limits: { receiveWindow: null } }],
+		["limits.sendWindow", { limits: { sendWindow: null } }],
+		["rateLimits.handshakesPerSec", { rateLimits: { handshakesPerSec: null } }],
 		[
 			"rateLimits.handshakesBurstPerPrefix",
 			{ rateLimits: { handshakesBurstPerPrefix: null } },
-			/rateLimits\.handshakesBurstPerPrefix must be a finite number/,
 		],
 	];
-	for (const [label, extra, message] of SERVER_NULLS) {
+	for (const [label, extra] of SERVER_NULLS) {
 		it(`createServer rejects ${label}: null with E_INVALID_ARGUMENT`, () => {
 			let thrown: unknown;
 			try {
@@ -320,7 +291,9 @@ describe("explicit null is never read as omitted", () => {
 				thrown = error;
 			}
 			expect((thrown as { code?: string })?.code).toBe(E_INVALID_ARGUMENT);
-			expect(String((thrown as Error)?.message)).toMatch(message);
+			expect((thrown as Error)?.message).toBe(
+				`E_INVALID_ARGUMENT: ${label} must not be null`,
+			);
 		});
 	}
 

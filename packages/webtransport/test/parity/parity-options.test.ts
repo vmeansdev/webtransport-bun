@@ -161,6 +161,9 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 		test("waitUntilAvailable option waits for stream capacity on createBidirectionalStream", async () => {
 			// Both backends enforce maxStreamsPerSessionBidi, so this runs
 			// behaviorally on either one through a limit-configured harness.
+			// The server takes the first stream and reads it to its end: a
+			// stream it never took would keep its slot on both engines however
+			// the client ended it (test/cross-engine/never-accepted-stream-slot).
 			const limitedServer = await createParityHarness({
 				serverLimits: {
 					maxStreamsPerSessionBidi: 1,
@@ -168,12 +171,23 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 					backpressureTimeoutMs: 1500,
 				},
 				onSession: async (s) => {
-					await forEachWithTimeout(
-						s.incomingDatagrams(),
+					const incoming = s.incomingBidirectionalStreams.getReader();
+					const next = await readWithTimeout(
+						incoming,
 						5000,
-						"parity options waitUntilAvailable incoming datagram",
-						async () => undefined,
+						"parity options waitUntilAvailable accept",
 					);
+					incoming.releaseLock();
+					if (next.done) return;
+					const reader = next.value.readable.getReader();
+					for (let i = 0; i < 100; i++) {
+						const r = await readWithTimeout(
+							reader,
+							5000,
+							"parity options waitUntilAvailable server read",
+						);
+						if (r.done) return;
+					}
 				},
 			});
 			const wt: ParityTransport = await limitedServer.open({

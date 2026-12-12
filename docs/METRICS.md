@@ -8,8 +8,12 @@ Use `metricsToPrometheus(snapshot, labels?)` to produce Prometheus exposition fo
 
 It emits exactly these series (prefix `webtransport_`, overridable with
 `WEBTRANSPORT_METRICS_PREFIX`; `labels` such as `{ server_id: "main" }` are added to
-every series). Label names are emitted exactly as given (no camelCase
-conversion), and the shipped alert rules in `ops/prometheus-alerts.yml`
+every series). A valid label name is emitted as given (no camelCase
+conversion); in any other name every character outside `[A-Za-z0-9_]` becomes
+`_`, and a name that then starts with a digit gets a leading `_` (`server-id`
+becomes `server_id`, `9x` becomes `_9x`). Two names that end up equal (say
+`server-id` and `server_id`) give a series with a duplicate label, which
+Prometheus rejects, so pass valid names. The shipped alert rules in `ops/prometheus-alerts.yml`
 aggregate `by (server_id)`: use `server_id`, or those aggregations collapse
 every server into one group. Snapshot fields not listed here are available from
 `metricsSnapshot()` only.
@@ -26,7 +30,7 @@ every server into one group. Snapshot fields not listed here are available from
 | `webtransport_datagrams_out` | counter | Datagrams sent |
 | `webtransport_datagrams_dropped` | counter | Datagrams dropped (sum of the drop causes below) |
 | `webtransport_datagrams_dropped_transport_buffer` | counter | The share of `datagrams_dropped` the transport evicted from a full receive buffer (`datagramsDroppedTransportBuffer`), live |
-| `webtransport_backpressure_wait_total` | counter | Datagram sends that found the byte budget full, counted per failed reservation attempt |
+| `webtransport_backpressure_wait_total` | counter | Server datagram sends that found the byte budget full and waited, each counted once however often it is retried |
 | `webtransport_backpressure_timeout_total` | counter | Times the backpressure timeout fired |
 | `webtransport_rate_limited_total` | counter | Handshakes, stream opens and incoming datagrams refused by a per-IP rate limit |
 | `webtransport_limit_exceeded_total` | counter | Sessions rejected by limits |
@@ -50,7 +54,7 @@ every server into one group. Snapshot fields not listed here are available from
 | streamTasksActive | number | Native: internal stream tasks. WASM has no tasks: an alias of `streamsActive`, as above |
 | datagramsIn | number | Datagrams received. Native counts dropped ones too (`datagramsDropped`); WASM counts only delivered ones. Neither counts a datagram the transport holds while the server is not pulling (a full session budget): it is counted when it is pulled, or in `datagramsDroppedTransportBuffer` if the transport evicts it first |
 | datagramsOut | number | Datagrams sent |
-| datagramsDropped | number | Inbound datagrams dropped: at ingest (oversize, datagram rate-limit, or queued-bytes budget), or evicted by the transport's full receive buffer before ingest pulled them (`datagramsDroppedTransportBuffer`). WASM also counts here a datagram that arrives on a connection for no live session (one that has ended while its pooled connection lingers). Native identity: this equals the five reason fields below when those fields are present. A datagram still in the transport's receive buffer when the session ends is delivered nowhere: native does not count it, a WASM server counts it here (not in `datagramsDroppedTransportBuffer`), so for the same workload WASM reads higher. One that waits in the session's queue unread at session end is neither delivered nor counted |
+| datagramsDropped | number | Inbound datagrams dropped: at ingest (oversize, datagram rate-limit, or queued-bytes budget), or evicted by the transport's full receive buffer before ingest pulled them (`datagramsDroppedTransportBuffer`). WASM also counts here a datagram that arrives on a connection for no live session (one that has ended while its pooled connection lingers). Native identity: this equals the five reason fields below when those fields are present. A datagram still in the transport's receive buffer when the session ends, by either side's close or by `server.close()`, is delivered nowhere and counted nowhere (not in `datagramsIn` either), on both engines (native drops it with the connection; a WASM server drops it when the connection's last session ends, and until 1.0.0 counted it here). WASM still counts one that arrives after that. One that waits in the session's queue unread at session end is neither delivered nor counted |
 | datagramsDroppedTooLarge | number? | Inbound datagram larger than the server's `maxDatagramSize`, dropped at ingest after the rate check and counted in `datagramsDropped` too. Native and WASM (WASM up to 1.0.0-rc.5 delivered such a datagram and omitted the field). A client delivers an inbound datagram over its own `maxDatagramSize` on both engines and counts nothing. |
 | datagramsDroppedQueueSession | number? | Native ingest: per-session queued-bytes budget. Omitted on WASM. |
 | datagramsDroppedTransportBuffer | number? | Both engines: received datagrams the QUIC transport evicted, oldest first, from a server connection's full 256 KiB datagram receive buffer, which fills while a session's budget is full and the server stops pulling. Counted in `datagramsDropped` too. Live: the transport counts each eviction (`ConnectionStats::datagrams_dropped` in the vendored quinn-proto, `vendor/quinn-proto-fork/`), and every `metricsSnapshot()` adds what each open connection evicted since the previous one; a connection's end adds its remainder, so ended sessions stay counted. Reading it costs one transport-stats read per open connection per snapshot and nothing per datagram. A pooled WASM connection reports its sessions' evictions together. |
@@ -58,7 +62,7 @@ every server into one group. Snapshot fields not listed here are available from
 | datagramsDroppedQueueGlobal | number? | Native ingest: global queued-bytes budget. Omitted on WASM. |
 | datagramsDroppedRateLimited | number? | Native ingest: per-IP datagram ingress rate limit. Also counted in `rateLimitedCount`. Omitted on WASM. |
 | queuedBytesGlobal | number | Server-wide sum of two separately capped counters: queued receive bytes (datagrams in both directions, up to `maxQueuedBytesGlobal`, plus stream receives, up to half of it) and queued stream-send bytes (up to half of it). It can therefore read at most 1.5 × `maxQueuedBytesGlobal`, and a workload that exhausts only the stream-receive budget reads 50%. See `docs/OPERATIONS.md`, "Alert rules". |
-| backpressureWaitCount | number | Server datagram sends that found the session or global byte budget full: incremented on every failed reservation attempt, so one send that waits and retries counts several times, and the attempt that then times out counts here too |
+| backpressureWaitCount | number | Server datagram sends that found the session or global byte budget full and waited: each waiting send counts once, however often it is retried and whether it is then sent or times out (docs/SPEC.md, `sendDatagram()` semantics). A send that rejects at once with `E_QUEUE_FULL` does not wait and is not counted |
 | backpressureTimeoutCount | number | Server datagram sends that waited for the full `backpressureTimeoutMs` and rejected with `E_BACKPRESSURE_TIMEOUT`. This and `backpressureWaitCount` count the same events on native and wasm (docs/SPEC.md, `sendDatagram()` semantics); client sends never wait and count in neither |
 | datagramMirrorCalls | number? | Native only: `server.sendDatagramMirror()` calls served. Never counted in `datagramSendsAsync` — the mirror hands JavaScript no promise, so it creates none of the host-loop exposure that counter names. Omitted on WASM. |
 | datagramMirrorTargets | number? | Native only: targets those mirror calls **attempted** (an over-cap tail is reported, never attempted, and is not counted here). Delivery is per-session `datagramsOut`, which the mirror increments exactly as every other send path does, so a mirrored datagram is indistinguishable from a looped one there. Omitted on WASM. |
@@ -83,6 +87,15 @@ every server into one group. Snapshot fields not listed here are available from
 | datagramEnqueueLatency | HistogramSnapshot? | Server `sendDatagram()` enqueue duration histogram; see "Latency histograms" below. Native only; omitted on WASM |
 | streamOpenLatency | HistogramSnapshot? | Server stream-open duration histogram; see "Latency histograms" below. Native only; omitted on WASM |
 
+After `server.close()` resolves, the snapshot keeps the final value of every
+cumulative counter on both engines (`datagramsIn`, `datagramsOut`, the
+`datagramsDropped` family, `rateLimitedCount`, `limitExceededCount`, the SNI
+counters and the backpressure counters), and the live gauges
+(`sessionsActive`, `handshakesInFlight`, `streamsActive`, `queuedBytesGlobal`)
+read 0. Until 1.0.0 a WASM server read its engine-held counters (every one
+above except `datagramsIn`, `datagramsOut` and the backpressure counters) as 0
+once closed.
+
 ### Diagnostic fields
 
 `nativeSessionRegistryEntries`, `nativeTrackedTasks`, `nativeRateLimitEntries`,
@@ -104,8 +117,10 @@ that fail when one disappears.
 | datagramsIn | number | Datagrams this session received (native: including dropped ones; WASM: delivered ones only) |
 | datagramsOut | number | Datagrams this session sent |
 | streamsActive | number | Open streams (bidi + uni) on this session |
-| queuedBytes | number | Server session: this session's queued receive bytes plus queued stream-send bytes, the per-session counterpart of `queuedBytesGlobal` (so it can exceed `maxQueuedBytesPerSession` the same way). Client session: the same kind of sum over its own two budgets, the queued datagram bytes plus the stream bytes charged to its stream budget (a chunk read ahead included). Each budget is capped at `maxQueuedBytesPerSession` on its own, so the sum can read up to twice that. Until 1.0.0 a native client reported its datagram bytes only. |
+| queuedBytes | number | Server session: this session's queued receive bytes plus queued stream-send bytes, the per-session counterpart of `queuedBytesGlobal` (so it can exceed `maxQueuedBytesPerSession` the same way). Bytes of a peer stream the application has not taken yet are not counted on either engine: they wait in the QUIC receive window until it is taken (a WASM server counted them until 1.0.0). Client session: the same kind of sum over its own two budgets, the queued datagram bytes plus the stream bytes charged to its stream budget (a chunk read ahead included). Each budget is capped at `maxQueuedBytesPerSession` on its own, so the sum can read up to twice that. Until 1.0.0 a native client reported its datagram bytes only. |
 | streamsAbandoned | number? | Native only: this session's streams whose slot was released only by garbage collection, on server and client sessions alike. A server session's count is also part of the server's `streamsAbandoned`. Omitted on WASM, where a dropped stream keeps its slot until the session closes. |
+| datagramsDroppedOutgoing | number? | Native client only, cumulative: datagrams this session's sends had queued (each `sendDatagram()` had resolved) that the QUIC transport then dropped unsent, oldest first, to make room in its full datagram send buffer, because sends outran the congestion window. Read from the connection's transport statistics at each snapshot (`ConnectionStats::datagrams_dropped_outgoing` in the vendored quinn-proto, `vendor/quinn-proto-fork/`) and when the session ends; it keeps its last value after close. Until 1.0.0 these losses were counted nowhere: 1200 unpaced sends to a WASM server in the same process delivered about 140 with every count at 0. Omitted on server sessions and on WASM, whose transports drop the same way uncounted (docs/OPERATIONS.md, "Recommended defaults"). |
+| datagramsDroppedIncoming | number? | Native client only, cumulative: inbound datagrams this session dropped before the application read them, over its datagram budget (`maxQueuedBytesPerSession`) or evicted from the QUIC transport's full receive buffer (`ConnectionStats::datagrams_dropped` in the vendored quinn-proto, read at each snapshot and when the session ends). The same count the `WebTransport` facade's `getStats().datagrams.droppedIncoming` reports, so every datagram the peer delivered is either read or counted here; it keeps its last value after close. Until 1.0.0 the root `connect()` session had no inbound drop counter. Omitted on server sessions, whose drops count in the server's `datagramsDropped`, and on WASM sessions, whose drops count in their manager's `datagramsDropped`. |
 | streamsIdle | number? | Active streams the application holds on this session and has not used (read, written, closed, aborted, cancelled, reset, stopped, handed to a sink) for `limits.streamIdleWarningMs`, computed at snapshot time; peer activity does not count. A stream with a read outstanding (a pending `read()`, `pipeTo`, a flowing Node stream, a group-fed read) or a read sink attached is never idle. 0 after the session closes and when the threshold is 0. Both engines, every session type (docs/SPEC.md, "Idle streams"). |
 
 The session counters are cumulative for the session's lifetime and reset with
@@ -142,7 +157,7 @@ In addition to the shared governor fields (`sessionsActive`, queued bytes, rate-
 |-------|------|-------------|
 | wtSessionsActive | number | Live primary/extra WT sessions + client pending CONNECTs (excludes server unlatched admitted CONNECTs that still count toward admission occupied) |
 | sessionClosedCount | number | Cumulative `SessionClosed` events (extra-session / timed-out CONNECT) |
-| limitExceededCount | number | Admissions refused at `maxHandshakesInFlight`, `maxSessions`, `maxStreamsGlobal` or a per-session stream cap |
+| limitExceededCount | number | Admissions refused at `maxHandshakesInFlight`, `maxSessions`, `maxStreamsGlobal` or a per-session stream cap, and server handshakes that ran out of `handshakeTimeoutMs` (not counted until 1.0.0) |
 
 The manager's `metricsSnapshot()` maps these onto the shared fields:
 `rateLimitedCount` is `rateLimitedHandshakeCount + rateLimitedStreamOpenCount +

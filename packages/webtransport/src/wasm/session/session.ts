@@ -67,6 +67,11 @@ export class WasmSession {
 		return this._sessionId;
 	}
 
+	/** `sessionId` as a string, as on `WasmServerSession`. */
+	get id(): string {
+		return String(this._sessionId);
+	}
+
 	/** Endpoint backpressure timeout used by waitUntilAvailable stream opens. */
 	get backpressureTimeoutMs(): number {
 		return this.mgr.options.limits.backpressureTimeoutMs;
@@ -82,11 +87,7 @@ export class WasmSession {
 		return this.isClosed || this.closeRequested;
 	}
 
-	/**
-	 * Remote address of this session's connection, matching the native
-	 * `ServerSession.peer` shape. Falls back to `0.0.0.0:0` once the connection
-	 * is gone, or on a wasm package predating the `wt_conn_peer` export.
-	 */
+	/** The peer's address as native reports it; `0.0.0.0:0` once the connection is gone. */
 	get peer(): { ip: string; port: number } {
 		return this.mgr.endpoint.connPeer(this.conn) ?? { ip: "0.0.0.0", port: 0 };
 	}
@@ -110,8 +111,7 @@ export class WasmSession {
 	}
 
 	/**
-	 * Effective per-session cap on inbound bytes this session may retain
-	 * (`limits.maxQueuedBytesPerSession`). Consumers that queue on top of the
+	 * `limits.maxQueuedBytesPerSession`: consumers that queue on top of the
 	 * session, such as the W3C facade, keep their own bound within it.
 	 */
 	get maxQueuedBytesPerSession(): number {
@@ -137,6 +137,11 @@ export class WasmSession {
 		return this.mgr.endpoint.accepted0Rtt(this.conn);
 	}
 
+	/** False only while a 0-RTT handshake is still completing, as on native. */
+	get handshakeConfirmed(): boolean {
+		return this.mgr.endpoint.handshakeConfirmed(this.conn);
+	}
+
 	async sendDatagram(source: Uint8Array): Promise<void> {
 		const data = toUint8Array(source);
 		this.assertOpen("send a datagram");
@@ -149,9 +154,8 @@ export class WasmSession {
 	}
 
 	/**
-	 * Ask the peer to stop starting new streams and datagrams on this session
-	 * (WT_DRAIN_SESSION): a graceful-shutdown signal that leaves in-flight work
-	 * running. Returns false when the session is not established.
+	 * Send WT_DRAIN_SESSION, a graceful-shutdown signal that leaves in-flight
+	 * work running. Returns false when the session is not established.
 	 */
 	drain(): boolean {
 		if (this.isClosingOrClosed) return false;
@@ -167,13 +171,10 @@ export class WasmSession {
 		validateCloseInfo(info);
 		if (this.isClosed || this.closeRequested) return;
 		this.closeRequested = true;
-		// A local close starts the closing phase, which is what `draining`
-		// reports; a peer that never drains must not leave it pending.
+		// A local close starts the closing phase that `draining` reports.
 		this.signals.resolveDraining();
-		// The reason travels to the peer, but the close event that resolves
-		// `closed` carries only a wasm-side error detail — empty for a clean
-		// local close. Keep the caller's info so our own `closed` reports what
-		// was asked for, matching native.
+		// The close event carries only a wasm-side error detail, so our own
+		// `closed` reports the caller's info, as native does.
 		this.localCloseInfo = info ?? {};
 		this.mgr._rejectDatagramWaiters(this);
 		this.mgr.closeSession(this, info);

@@ -19,6 +19,11 @@ const {
 	generatedWildcardExactCert,
 } = createSniCertFixtures();
 
+// A connect expected to fail the TLS handshake fails at once on every attempt,
+// so retrying it for connectWithRetry's default 6 s only waits; 1.5 s still
+// takes over ten attempts and the assertion is on the error they end with.
+const REFUSED_CONNECT_RETRY_MS = 1500;
+
 describe("TLS contract (P0.3)", () => {
 	it("server.updateCert rotates identity and keeps server available", async () => {
 		if (!generatedCert) return;
@@ -81,7 +86,7 @@ describe("TLS contract (P0.3)", () => {
 					{
 						tls: { caPem: generatedCert.certPem, serverName: "localhost" },
 					},
-					1500,
+					REFUSED_CONNECT_RETRY_MS,
 				),
 			).rejects.toMatchObject({ code: "E_TLS" });
 
@@ -371,12 +376,16 @@ describe("TLS contract (P0.3)", () => {
 			exactClient.close();
 
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${port}`, {
-					tls: {
-						caPem: wildcardCert.certPem,
-						serverName: "api.dev.example.test",
+				connectWithRetry(
+					`https://127.0.0.1:${port}`,
+					{
+						tls: {
+							caPem: wildcardCert.certPem,
+							serverName: "api.dev.example.test",
+						},
 					},
-				}),
+					REFUSED_CONNECT_RETRY_MS,
+				),
 			).rejects.toThrow(/E_TLS|certificate|peer/i);
 		} finally {
 			await server.close();
@@ -457,9 +466,13 @@ describe("TLS contract (P0.3)", () => {
 		});
 		try {
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${port}`, {
-					tls: { caPem: unknownCert.certPem, serverName: "unknown.test" },
-				}),
+				connectWithRetry(
+					`https://127.0.0.1:${port}`,
+					{
+						tls: { caPem: unknownCert.certPem, serverName: "unknown.test" },
+					},
+					REFUSED_CONNECT_RETRY_MS,
+				),
 			).rejects.toThrow(/E_TLS|certificate|peer/i);
 			const metrics = server.metricsSnapshot();
 			expect(metrics.unknownSniRejectedCount).toBeGreaterThanOrEqual(1);
@@ -552,9 +565,13 @@ describe("TLS contract (P0.3)", () => {
 			});
 
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${port}`, {
-					tls: { caPem: apiOne.certPem, serverName: "api.one.test" },
-				}),
+				connectWithRetry(
+					`https://127.0.0.1:${port}`,
+					{
+						tls: { caPem: apiOne.certPem, serverName: "api.one.test" },
+					},
+					REFUSED_CONNECT_RETRY_MS,
+				),
 			).rejects.toThrow(/E_TLS|certificate|peer/i);
 
 			const updated = await connectWithRetry(`https://127.0.0.1:${port}`, {
@@ -586,9 +603,13 @@ describe("TLS contract (P0.3)", () => {
 			});
 
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${port}`, {
-					tls: { caPem: apiOneNext.certPem, serverName: "api.one.test" },
-				}),
+				connectWithRetry(
+					`https://127.0.0.1:${port}`,
+					{
+						tls: { caPem: apiOneNext.certPem, serverName: "api.one.test" },
+					},
+					REFUSED_CONNECT_RETRY_MS,
+				),
 			).rejects.toThrow(/E_TLS|certificate|peer/i);
 
 			const second = await connectWithRetry(`https://127.0.0.1:${port}`, {
@@ -837,9 +858,13 @@ describe("TLS contract (P0.3)", () => {
 			});
 			fallback.close();
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${port}`, {
-					tls: { caPem: initialApi.certPem, serverName: "api.initial.test" },
-				}),
+				connectWithRetry(
+					`https://127.0.0.1:${port}`,
+					{
+						tls: { caPem: initialApi.certPem, serverName: "api.initial.test" },
+					},
+					REFUSED_CONNECT_RETRY_MS,
+				),
 			).rejects.toThrow(/E_TLS|certificate|peer/i);
 		} finally {
 			await server.close();

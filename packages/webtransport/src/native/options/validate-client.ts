@@ -3,7 +3,10 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "../../shared/errors.js";
-import { assertBooleanOption } from "../../shared/options/options.js";
+import {
+	assertBooleanOption,
+	isPlainOptionsObject,
+} from "../../shared/options/options.js";
 import { validateServerCertificateHashEntries } from "../../shared/options/server-certificate-hashes.js";
 import type { ErrorCode } from "../../shared/types.js";
 import {
@@ -106,6 +109,70 @@ export function mapServerCertificateHashes(
 	}));
 }
 
+type ClientTls = {
+	caPem?: string | Uint8Array;
+	insecureSkipVerify?: boolean;
+	serverName?: string;
+};
+
+function invalidClientOption(message: string, strictW3CErrors?: boolean) {
+	return createMappedError(
+		E_INVALID_ARGUMENT as ErrorCode,
+		`E_INVALID_ARGUMENT: ${message}`,
+		strictW3CErrors,
+	);
+}
+
+/**
+ * Only an omitted `serverName` or `caPem` means "none": anything present must
+ * be usable, or the connect would silently fall back to the URL host or the
+ * platform roots. Whether a string `serverName` is a valid name is the addon's
+ * check.
+ */
+function validateClientTls(
+	tls: ClientTls | undefined,
+	strictW3CErrors?: boolean,
+): void {
+	// connect()'s key check has already refused a null `tls`; the W3C
+	// constructor reaches here with it and refuses it as it does `limits`.
+	if (tls !== undefined && !isPlainOptionsObject(tls)) {
+		throw invalidClientOption("tls must be an object", strictW3CErrors);
+	}
+	assertBooleanOption(
+		tls?.insecureSkipVerify,
+		"tls.insecureSkipVerify",
+		strictW3CErrors,
+	);
+	const serverName: unknown = tls?.serverName;
+	if (
+		serverName !== undefined &&
+		(typeof serverName !== "string" || serverName.length === 0)
+	) {
+		throw invalidClientOption(
+			"tls.serverName must be a non-empty string",
+			strictW3CErrors,
+		);
+	}
+	const caPem: unknown = tls?.caPem;
+	if (caPem === undefined) return;
+	if (
+		!(typeof caPem === "string" || caPem instanceof Uint8Array) ||
+		caPem.length === 0
+	) {
+		throw invalidClientOption(
+			"tls.caPem must be a non-empty string or Uint8Array",
+			strictW3CErrors,
+		);
+	}
+	// Skipping verification would silently drop the CA, as it would a pin.
+	if (tls?.insecureSkipVerify === true) {
+		throw invalidClientOption(
+			"tls.caPem and tls.insecureSkipVerify are mutually exclusive",
+			strictW3CErrors,
+		);
+	}
+}
+
 /**
  * The one client-option validator behind both `connect()` and
  * `new WebTransport()`: the W3C surface shared with the wasm facade, then the
@@ -116,20 +183,12 @@ export function mapServerCertificateHashes(
  * @internal
  */
 export function validateClientOptions(
-	opts:
-		| (W3CClientOptionSurface & {
-				tls?: { caPem?: string | Uint8Array; insecureSkipVerify?: boolean };
-		  })
-		| undefined,
+	opts: (W3CClientOptionSurface & { tls?: ClientTls }) | undefined,
 	strictW3CErrors?: boolean,
 ): void {
 	if (!opts) return;
 	validateW3CClientOptions(opts, strictW3CErrors);
-	assertBooleanOption(
-		opts.tls?.insecureSkipVerify,
-		"tls.insecureSkipVerify",
-		strictW3CErrors,
-	);
+	validateClientTls(opts.tls, strictW3CErrors);
 	if (opts.serverCertificateHashes !== undefined) {
 		validateServerCertificateHashEntries(
 			opts.serverCertificateHashes,

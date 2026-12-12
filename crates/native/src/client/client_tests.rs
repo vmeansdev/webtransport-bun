@@ -88,6 +88,13 @@ fn non_tls_connect_failures_keep_their_codes() {
         quinn_proto::TransportErrorCode::CONNECTION_REFUSED,
     ));
     assert!(refused.starts_with("E_LIMIT_EXCEEDED: "), "{refused}");
+    let closed_early = connecting_error_message(peer_close(
+        quinn_proto::TransportErrorCode::APPLICATION_ERROR,
+    ));
+    assert!(
+        closed_early.starts_with("E_SESSION_CLOSED: "),
+        "{closed_early}"
+    );
     let rejected = connecting_error_message(wtransport::error::ConnectingError::SessionRejected);
     assert!(rejected.starts_with("E_RATE_LIMITED: "), "{rejected}");
     // A protocol violation is not a TLS failure and stays codeless (the
@@ -483,6 +490,64 @@ fn an_unusable_server_name_override_is_an_invalid_argument() {
 }
 
 #[test]
+fn a_server_name_rustls_refuses_is_an_invalid_argument() {
+    let label = "a".repeat(60);
+    let long = [label.as_str(); 5].join(".");
+    for name in ["a".repeat(300), "a".repeat(64), long] {
+        let err = super::connect_url_and_resolver("https://localhost:4433/", Some(&name))
+            .expect_err("not a DNS name rustls takes");
+        assert!(
+            err.starts_with("E_INVALID_ARGUMENT: invalid serverName"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn a_server_name_that_would_change_the_dial_target_is_an_invalid_argument() {
+    // An IP literal (in any spelling the URL parser normalises to one) would
+    // become the URL host, which wtransport dials without the resolver; a port
+    // would be dropped or dialed. serverName is the SNI only.
+    for name in [
+        "127.0.0.1",
+        "127.0.0.1:1",
+        "0x7f.1",
+        "2130706433",
+        "[::1]",
+        "::1",
+        "alt.test:1",
+        "localhost:443",
+        "a.test/x",
+    ] {
+        let err =
+            super::connect_url_and_resolver("https://[::1]:4433/", Some(name)).expect_err(name);
+        assert!(
+            err.starts_with("E_INVALID_ARGUMENT: invalid serverName"),
+            "{name:?} gave {err}"
+        );
+    }
+    for name in [
+        "alt.test",
+        "localhost",
+        "WT.Example",
+        "a-b.c",
+        "xn--bcher-kva.example",
+    ] {
+        let (url, resolver) =
+            super::connect_url_and_resolver("https://[::1]:4433/", Some(name)).expect(name);
+        assert_eq!(url, format!("https://{}:4433/", name.to_ascii_lowercase()));
+        assert_eq!(
+            connect_destination_ip(&url, resolver.as_ref()),
+            Some("::1".parse::<std::net::IpAddr>().expect("v6"))
+        );
+    }
+    // A Unicode name is sent as its A-label, as before.
+    let (url, _) = super::connect_url_and_resolver("https://[::1]:4433/", Some("bücher.example"))
+        .expect("an IDN name");
+    assert_eq!(url, "https://xn--bcher-kva.example:4433/");
+}
+
+#[test]
 fn a_bracketed_ipv6_url_host_is_nameable_without_an_override() {
     let (url, resolver) =
         super::connect_url_and_resolver("https://[::1]:4433/", None).expect("v6 form");
@@ -680,9 +745,21 @@ async fn delivery_failure_removes_registry_entry_and_signals_close() {
         .is_none());
     close_rx.changed().await.expect("close signal");
     let (code, reason) = close_rx.borrow().clone();
-    assert_eq!(code, 0);
-    assert!(reason.contains("E_INTERNAL: connect callback delivery failed"));
-    assert!(reason.contains("Closing"));
+    // The environment is going away, as on the cleanup-hook path: a quiet
+    // close, not an internal error sent to the peer.
+    assert_eq!((code, reason.as_str()), (0, ""));
+}
+
+#[test]
+fn a_connect_callback_that_fails_for_another_reason_closes_with_e_internal() {
+    assert_eq!(
+        super::registry::connect_callback_close_reason(napi::Status::QueueFull),
+        "E_INTERNAL: connect callback delivery failed: QueueFull"
+    );
+    assert_eq!(
+        super::registry::connect_callback_close_reason(napi::Status::Closing),
+        ""
+    );
 }
 
 #[test]
@@ -1799,4 +1876,121 @@ fn the_reported_queued_bytes_add_the_stream_budget_to_the_datagram_budget() {
         .queued_bytes_send
         .store(300, Ordering::Relaxed);
     assert_eq!(metrics.queued_bytes_total(), 1307);
+}
+
+/// A datagram that does not fit the session's datagram budget is dropped and
+/// counted, so `getStats().datagrams.droppedIncoming` can report it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_datagram_over_the_budget_is_dropped_and_counted() {
+    let h = DatagramTestHarness::new("budget-drop-count", 16, 2 * PAYLOAD as u64);
+    let wire = Arc::new(TokioMutex::new({
+        let (wire_tx, wire_rx) = mpsc::channel::<bytes::Bytes>(8);
+        for tag in 0..5u8 {
+            wire_tx.try_send(payload(tag)).expect("wire slot");
+        }
+        drop(wire_tx);
+        wire_rx
+    }));
+    let tx = h.sender().clone();
+    let rx = Arc::clone(&h.rx);
+    let metrics = Arc::clone(&h.metrics);
+    let closed = Arc::clone(&h.closed);
+    let notify = Arc::clone(&h.lifecycle_notify);
+    timeout(
+        TEARDOWN_BOUND,
+        run_client_datagram_forwarder(
+            move || {
+                let source = Arc::clone(&wire);
+                async move { source.lock().await.recv().await }
+            },
+            tx,
+            rx,
+            metrics,
+            2 * PAYLOAD as u64,
+            closed,
+            notify,
+        ),
+    )
+    .await
+    .expect("the forwarder runs its source dry");
+    assert_eq!(h.queued_bytes(), 2 * PAYLOAD as u64);
+    assert_eq!(h.metrics.datagrams_dropped.load(Ordering::Relaxed), 3);
+}
+
+/// A peer that ends the session but keeps the QUIC connection (a wasm server
+/// does) never ends the datagram source. The forwarder must still leave on the
+/// close instead of parking in the receive until the connection goes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_close_ends_a_forwarder_parked_on_a_silent_connection() {
+    let h = DatagramTestHarness::new("silent-source", 16, 1 << 20);
+    let (done_guard, forwarder_exited) = ForwarderDoneGuard::new();
+    let tx = h.sender().clone();
+    let rx = Arc::clone(&h.rx);
+    let metrics = Arc::clone(&h.metrics);
+    let closed = Arc::clone(&h.closed);
+    let notify = Arc::clone(&h.lifecycle_notify);
+    let forwarder = tokio::spawn(async move {
+        let _done = done_guard;
+        run_client_datagram_forwarder(
+            std::future::pending::<Option<bytes::Bytes>>,
+            tx,
+            rx,
+            metrics,
+            1 << 20,
+            closed,
+            notify,
+        )
+        .await;
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    let started = tokio::time::Instant::now();
+    timeout(
+        TEARDOWN_BOUND,
+        settle_client_receive_accounting_after_close(
+            &h.rx,
+            &h.metrics,
+            &h.closed,
+            &h.lifecycle_notify,
+            forwarder_exited,
+            || {},
+        ),
+    )
+    .await
+    .expect("teardown is bounded");
+    assert!(
+        started.elapsed() < super::FORWARDER_EXIT_WAIT / 2,
+        "the forwarder must exit on the close, took {:?}",
+        started.elapsed()
+    );
+    timeout(TEARDOWN_BOUND, forwarder)
+        .await
+        .expect("the forwarder task ends")
+        .expect("forwarder task");
+}
+
+/// A connect whose callback never ran because its JavaScript environment was
+/// torn down leaves a handle nobody will take: the environment's teardown
+/// closes it and drops it from the registry. A taken one is left alone.
+#[test]
+fn an_environment_teardown_closes_the_handles_it_never_took() {
+    use super::env_teardown::{note_taken, note_untaken, release_env};
+    let untaken = DatagramTestHarness::new("teardown-untaken", 1, 1024);
+    let taken = DatagramTestHarness::new("teardown-taken", 1, 1024);
+    let (untaken_closed, taken_closed) = (Arc::clone(&untaken.closed), Arc::clone(&taken.closed));
+    let env_key = 0x5eed_usize;
+    for handle in [untaken.handle, taken.handle] {
+        assert!(!insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle).poison_recovered);
+    }
+    note_untaken("teardown-untaken", env_key);
+    note_untaken("teardown-taken", env_key);
+    note_taken("teardown-taken");
+
+    release_env(env_key);
+
+    let registry = CLIENT_HANDLE_REGISTRY.lock().expect("registry lock");
+    assert!(registry.get("teardown-untaken").is_none());
+    assert!(untaken_closed.load(Ordering::Relaxed));
+    assert!(registry.get("teardown-taken").is_some());
+    assert!(!taken_closed.load(Ordering::Relaxed));
 }

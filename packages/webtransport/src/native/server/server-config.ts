@@ -6,7 +6,7 @@ import {
 } from "../../shared/errors.js";
 import {
 	isPlainOptionsObject,
-	unknownOptionError,
+	optionKeyError,
 } from "../../shared/options/options.js";
 import { quicLbOptionsError, quicLbOptionsToJson } from "../options/quic-lb.js";
 import {
@@ -16,6 +16,7 @@ import {
 	validateUnknownSniPolicy,
 } from "../../shared/options/server-tls-args.js";
 import type { ErrorCode } from "../../shared/types.js";
+import { congestionControlError } from "../../shared/options/congestion-control.js";
 import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import {
 	assertServerBooleanOptions,
@@ -35,7 +36,6 @@ import type {
 } from "../types/types-tls.js";
 import {
 	egressPacerOptionsError,
-	VALID_CONGESTION,
 	validateLimitsShape,
 	validateQpackOptions,
 } from "../options/validate-limits.js";
@@ -129,12 +129,12 @@ function validateReusePortSteering(opts: ServerOptions): void {
 			if (!isPlainOptionsObject(steering)) {
 				return "reusePortSteering must be an object";
 			}
-			const unknownKey = unknownOptionError(
+			const keyError = optionKeyError(
 				steering,
 				REUSE_PORT_STEERING_OPTION_KEYS,
 				"reusePortSteering",
 			);
-			if (unknownKey !== null) return unknownKey;
+			if (keyError !== null) return keyError;
 			if (
 				typeof steering.sockArrayPinPath !== "string" ||
 				!steering.sockArrayPinPath.startsWith("/")
@@ -180,6 +180,14 @@ function validateReusePortSteering(opts: ServerOptions): void {
 export function buildServerConfig(opts: ServerOptions): BuiltServerConfig {
 	assertServerOptionKeys(opts);
 	assertServerBooleanOptions(opts);
+	// Only a 0-RTT session arrives before its handshake is confirmed, so
+	// without 0-RTT the option would change nothing.
+	if (opts.allowEarlySession === true && opts.enable0Rtt !== true) {
+		throw createMappedError(
+			E_INVALID_ARGUMENT as ErrorCode,
+			"E_INVALID_ARGUMENT: allowEarlySession requires enable0Rtt: true",
+		);
+	}
 	const portError = bindPortError(opts.port);
 	if (portError !== undefined) {
 		throw createMappedError(
@@ -188,14 +196,9 @@ export function buildServerConfig(opts: ServerOptions): BuiltServerConfig {
 		);
 	}
 	validateServerTlsOptions(opts);
-	if (
-		opts.congestionControl !== undefined &&
-		!VALID_CONGESTION.has(opts.congestionControl)
-	) {
-		throw createMappedError(
-			E_INVALID_ARGUMENT as ErrorCode,
-			`E_INVALID_ARGUMENT: congestionControl must be "default", "throughput", or "low-latency", got "${opts.congestionControl}"`,
-		);
+	const congestion = congestionControlError(opts.congestionControl);
+	if (congestion !== null) {
+		throw createMappedError(E_INVALID_ARGUMENT as ErrorCode, congestion);
 	}
 	validateQpackOptions(opts);
 	const bindHost = normalizeBindHost(opts.host ?? "0.0.0.0");

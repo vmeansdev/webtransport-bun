@@ -1,0 +1,51 @@
+import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+	type MetricsSnapshot,
+	metricsToPrometheus,
+} from "../../../src/index.js";
+
+const snapshot = {
+	sessionsActive: 0,
+	handshakesInFlight: 0,
+	streamsActive: 0,
+	sessionTasksActive: 0,
+	streamTasksActive: 0,
+	queuedBytesGlobal: 0,
+	datagramsIn: 0,
+	datagramsOut: 0,
+	datagramsDropped: 0,
+	backpressureWaitCount: 0,
+	backpressureTimeoutCount: 0,
+	rateLimitedCount: 0,
+	limitExceededCount: 0,
+} as unknown as MetricsSnapshot;
+
+function sessionsActiveLine(labels: Record<string, string>): string {
+	const line = metricsToPrometheus(snapshot, labels)
+		.split("\n")
+		.find((l) => l.startsWith("webtransport_sessions_active{"));
+	if (!line) throw new Error("no sessions_active series");
+	return line;
+}
+
+describe("metricsToPrometheus label names", () => {
+	it("keeps valid names as given and rewrites invalid ones as METRICS.md says", () => {
+		expect(
+			sessionsActiveLine({ camelCase: "a", "server-id": "b", "9x": "c" }),
+		).toBe(
+			'webtransport_sessions_active{camelCase="a",server_id="b",_9x="c"} 0',
+		);
+		const metricsDoc = readFileSync(
+			join(import.meta.dir, "..", "..", "..", "..", "..", "docs", "METRICS.md"),
+			"utf8",
+		).replace(/\s+/g, " ");
+		expect(metricsDoc).not.toContain(
+			"Label names are emitted exactly as given",
+		);
+		expect(metricsDoc).toContain(
+			"every character outside `[A-Za-z0-9_]` becomes `_`, and a name that then starts with a digit gets a leading `_`",
+		);
+	});
+});

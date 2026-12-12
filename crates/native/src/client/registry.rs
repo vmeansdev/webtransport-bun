@@ -122,16 +122,25 @@ pub(super) fn handle_connect_callback_status(success_id: Option<&str>, status: n
         return;
     }
     if let Some(handle_id) = success_id {
+        super::env_teardown::note_taken(handle_id);
         let removal = remove_client_registry_entry(handle_id);
         if removal.poison_recovered {
             report_client_registry_recovery("connect callback cleanup", handle_id);
         }
         if let Some(handle) = removal.value {
-            handle.initiate_close(
-                0,
-                format!("E_INTERNAL: connect callback delivery failed: {:?}", status),
-            );
+            handle.initiate_close(0, connect_callback_close_reason(status));
         }
+    }
+}
+
+/// The reason a connect whose callback could not be delivered closes with.
+/// `Closing` is the environment's teardown (see `env_teardown`), which closes
+/// quietly like the cleanup hook does; anything else is an internal failure.
+pub(super) fn connect_callback_close_reason(status: napi::Status) -> String {
+    if status == napi::Status::Closing {
+        String::new()
+    } else {
+        format!("E_INTERNAL: connect callback delivery failed: {status:?}")
     }
 }
 
@@ -160,6 +169,15 @@ pub(crate) fn map_connecting_error(
             wtransport::error::ConnectionError::ConnectionClosed(close),
         ) if close.is_connection_refused() => std::io::Error::other(
             "E_LIMIT_EXCEEDED: server refused the connection (admission limit; retry with backoff)",
+        )
+        .into(),
+        // A server closing the connection before the handshake completed (a
+        // native server shutting down does) sends its application close as a
+        // bare APPLICATION_ERROR: QUIC carries no code or reason that early.
+        wtransport::error::ConnectingError::ConnectionError(
+            wtransport::error::ConnectionError::ConnectionClosed(close),
+        ) if close.is_application_close_in_handshake() => std::io::Error::other(
+            "E_SESSION_CLOSED: the server closed the connection during the handshake",
         )
         .into(),
         other => other.into(),

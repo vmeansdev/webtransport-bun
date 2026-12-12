@@ -22,6 +22,16 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   buffer's drops are counted in `datagramsDropped` and
   `datagramsDroppedTransportBuffer` as they happen: a snapshot taken while a
   session is not reading already shows them.
+- Sending side: a `sendDatagram()` resolves once the datagram is in the QUIC
+  transport's datagram send buffer, not once it is on the wire. Sends faster
+  than the congestion window lets out (an unpaced loop, or a peer slow to
+  acknowledge, such as a WASM server sharing the sender's JavaScript thread)
+  fill that buffer, and the transport then drops the oldest queued datagrams
+  unsent, on both engines. A native client counts them in its session's
+  `metricsSnapshot().datagramsDroppedOutgoing` (docs/METRICS.md); a native
+  server and the WASM engine do not count them yet. Pace datagram sends when
+  every one matters. This loss is not the UDP socket buffer: the datagrams
+  never leave the transport.
 
 ## WASM footguns (multi-session / 0-RTT / QPACK)
 
@@ -51,7 +61,9 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 - **`enable0Rtt`**: default false. Ticket stores are **per-endpoint** unless
   you set `shareProcess0RttTicketStore: true` (loopback / same-process resume
   only; the endpoints then share their TLS config, and each keeps its own
-  limits, idle timeout and congestion control). Optional `ticketStore` (JS `TicketStoreHost`) hydrates opaque client
+  limits, idle timeout and congestion control). `shareProcess0RttTicketStore:
+  true` without `enable0Rtt: true` is refused with `E_INVALID_ARGUMENT` (until
+  1.0.0 it was accepted and did nothing). Optional `ticketStore` (JS `TicketStoreHost`) hydrates opaque client
   tickets into the Rust store before connect. Manager `close()` auto-dumps when
   a store is configured; `dumpTicketsToHost(authority)` remains available for
   explicit dump after NST. Hosts: `MemoryTicketStoreHost`, `FileTicketStoreHost`
@@ -611,7 +623,46 @@ ahead of QUIC and counts it. A writer whose peer does not read sees the same
 thing on both engines: writes complete until those bounds are full, then a
 write waits and fails with `E_BACKPRESSURE_TIMEOUT` after
 `backpressureTimeoutMs`; native accepts about one stream budget more before
-it waits. A QUIC
+it waits. `backpressureTimeoutMs` bounds how long one write goes without a
+byte accepted, not how long the connection goes without progress, so
+concurrent writes on one connection depend on how freed send capacity is
+shared out:
+
+- **Wasm** offers it to one parked write at a time, the one that has waited
+  longest since it last got bytes in; a write that gets bytes in wakes the
+  next, and a write that gets none ends the turn. A write that gets its
+  turn usually takes the capacity until it is done, so writes complete
+  whole, one after another, and a write at the back of the queue gets no
+  bytes until those ahead of it finish: it fails with
+  `E_BACKPRESSURE_TIMEOUT` once the writes ahead of it need longer than
+  `backpressureTimeoutMs` to finish, however much the path carries in that
+  time. Measured, a WASM client with 64 streams each writing 256 KiB at once:
+  to a WASM server on loopback that drains them, all 64 in about 2.1 s;
+  echoed back and read, all 64 in about 3.5 to 3.8 s; through a path capped
+  at 1.5 MiB/s, all 64 in about 10.7 s to a native server (the path's minimum
+  being 10.7 s), but to a WASM server 45 or 46 of 64 completed and 18 or 19
+  failed at 5 s (3 runs). With 128 such writers echoed on loopback 0, 19 and
+  46 of 128 failed at 5 s (3 runs), with 96 none (2 runs). The order in
+  which concurrent writes are served is unchanged for now; size bursts so
+  the writes ahead of the last can finish within the timeout, or raise
+  `backpressureTimeoutMs`. Until 1.0.0 every parked write
+  retried on every pump of the endpoint (about 320,000 empty writes for those
+  16 MiB, half the JS thread), and the echo case failed 21 to 35 of the 64
+  writes with `E_BACKPRESSURE_TIMEOUT` after 5 s.
+- **Native** admits each write piece, up to `maxQueuedBytesPerStream`, whole
+  against the send half of `maxQueuedBytesPerSession`, and parked writes
+  retry when their own stream frees bytes or every 50 ms, in no set order.
+  On a path of R bytes/s, about `(maxQueuedBytesPerSession / 2 + R ×
+  backpressureTimeoutMs) / write size` writes of a burst get their first
+  byte in before the others time out. At the defaults (2 MiB, 5 s) and 1.5
+  MiB/s that is (1 MiB + 7.5 MiB) / 256 KiB = 34, and 64 writes of 256 KiB
+  measured 34 completed and 30 `E_BACKPRESSURE_TIMEOUT` at 5 s; the same
+  bytes written as 16 KiB writes measured 57 to 61 of 64, the failures
+  coming from the unordered retries. On loopback all 64 complete in about
+  1 s.
+
+For bursts that the path carries in more than `backpressureTimeoutMs`, raise
+`backpressureTimeoutMs` or write fewer streams at once. A QUIC
 connection carrying `wtMaxSessions` sessions can therefore hold up to
 `wtMaxSessions × maxQueuedBytesPerSession` of unread bytes (4 MiB at the
 defaults of 2 sessions and 2 MiB), and `maxQueuedBytesGlobal` caps the whole
@@ -782,7 +833,7 @@ instead.
 | `WEBTRANSPORT_METRICS_PREFIX` | `webtransport_` | Name prefix used by `metricsToPrometheus` (`METRICS_PREFIX`) |
 | `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1` | off | Also write native `warn`/`error` log events straight to stderr, bypassing the bounded log channel (so they survive a connect storm) |
 | `WEBTRANSPORT_VERBOSE_PANICS=1` | off | Print the payload of a contained native task panic, not just the one-line notice |
-| `WEBTRANSPORT_STRICT_STREAM_ERRORS=1` | off | Rethrow a stream error that has no `error` listener (as an uncaught exception) instead of only warning; per-stream `strictStreamErrors` overrides it |
+| `WEBTRANSPORT_STRICT_STREAM_ERRORS=1` | off | Rethrow a stream error that has no `error` listener (as an uncaught exception) instead of only warning; per-stream `strictStreamErrors` overrides it. Node streams only: a W3C facade stream reports its errors through its rejected promises and never warns or rethrows |
 | `WEBTRANSPORT_SUPPRESS_UNHANDLED_STREAM_ERROR_LOGS=1` | off | Silence the `unhandled ... stream error` warning for streams with no `error` listener |
 | `WEBTRANSPORT_SUPPRESS_READY_REJECTION_WARN=1` | off | Silence the warning when a facade closed during connect later sees `ready` reject |
 | `WEBTRANSPORT_SUPPRESS_RUNTIME_VERSION_WARN=1` | off | Silence the startup warning for Bun versions with the known `WritableStream` leak |

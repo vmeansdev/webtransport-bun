@@ -26,9 +26,11 @@ export type ServerStreamResource = {
 	readonly activity: StreamActivity;
 	dispose(): void;
 	/** The session ended: release the handle; the readable errors with
-	 * E_SESSION_CLOSED instead of closing as if the peer had finished. The
-	 * stream's own wire teardown waits for `wireAfter` (the session's closed
-	 * promise), so it never races ahead of the session close. */
+	 * E_SESSION_CLOSED instead of closing as if the peer had finished, unless
+	 * a read was waiting: it then reads on to its end first, and the handle
+	 * is released after that. The stream's own wire teardown waits for
+	 * `wireAfter` (the session's closed promise), so it never races ahead of
+	 * the session close. */
 	endWithSession(wireAfter?: Promise<unknown>): void;
 	reset(code?: number): void;
 	stopSending(code?: number): void;
@@ -46,6 +48,9 @@ export class ServerBidiResource implements ServerStreamResource {
 	disposed = false;
 	/** Set when the session ended before this stream finished by itself. */
 	sessionEnded = false;
+	/** The session ended with a read waiting: the readable reads on to its
+	 * end, then the stream is released after `wireAfter`. */
+	draining: { wireAfter?: Promise<unknown> } | null = null;
 	/** The read failure that ended both halves; later writes fail with it.
 	 * A peer reset ends the readable alone. */
 	terminalError: WebTransportError | null = null;
@@ -108,23 +113,40 @@ export class ServerBidiResource implements ServerStreamResource {
 	}
 
 	endWithSession(wireAfter?: Promise<unknown>): void {
-		if (this.disposed) return;
+		if (this.disposed || this.sessionEnded) return;
 		this.sessionEnded = true;
-		this.release(true, 0, wireAfter);
+		if (this.readOwner.released?.()) {
+			this.sessionGone = true;
+			this.draining = { wireAfter };
+		} else {
+			this.release(true, 0, wireAfter);
+		}
+	}
+
+	/** The drain ended: release the stream as its session's end would have. */
+	private drained(): void {
+		const draining = this.draining;
+		if (!draining) return;
+		this.draining = null;
+		this.release(true, 0, draining.wireAfter);
 	}
 
 	dispose(): void {
-		this.release(true);
+		if (this.draining) this.drained();
+		else this.release(true);
 	}
 
 	reset(code?: number): void {
+		const resetCode = checkStreamErrorCode(code);
 		this.activity.touch();
-		this.release(true, checkStreamErrorCode(code));
+		if (this.draining) this.drained();
+		else this.release(true, resetCode);
 	}
 
 	stopSending(code?: number): void {
 		const stopCode = checkStreamErrorCode(code);
 		this.activity.touch();
+		if (this.sessionEnded) return;
 		try {
 			this.handle?.stopSending?.(stopCode);
 		} catch {
@@ -148,11 +170,13 @@ export class ServerBidiResource implements ServerStreamResource {
 		onPullEnd: () => this.activity.disengage(),
 		onEnd: () => {
 			this.readableDone = true;
+			this.drained();
 			this.maybeRelease();
 		},
 		onError: (err) => {
 			const mapped = toWebTransportError(err);
 			this.readableDone = true;
+			this.drained();
 			if (isPeerStreamReset(err)) {
 				this.maybeRelease();
 				return mapped;
@@ -187,6 +211,7 @@ export class ServerBidiResource implements ServerStreamResource {
 		// half. The writable half must stay usable for a response.
 		const { code, error } = teardownStreamErrorCode(reason);
 		this.stopSending(code);
+		this.drained();
 		this.maybeRelease();
 		if (error) throw error;
 	}
@@ -250,7 +275,7 @@ export class ServerBidiResource implements ServerStreamResource {
 
 	abort(reason: unknown): void {
 		this.activity.touch();
-		if (this.disposed) return;
+		if (this.disposed || this.sessionEnded) return;
 		this.writableDone = true;
 		// W3C half-close: aborting the writable resets only our sending half;
 		// the readable half keeps delivering peer data.

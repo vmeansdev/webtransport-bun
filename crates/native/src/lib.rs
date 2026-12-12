@@ -140,7 +140,7 @@ pub(crate) use server_accept::spawn_wtransport_server;
 #[cfg(test)]
 use runtime_events::{
     parse_server_udp_send_buffer_bytes, parse_stderr_warnings, send_startup_result,
-    CHANNEL_DELIVERY_FAILURE_COUNT, TSFN_DELIVERY_FAILURE_COUNT,
+    tsfn_status_message, CHANNEL_DELIVERY_FAILURE_COUNT, TSFN_DELIVERY_FAILURE_COUNT,
 };
 #[cfg(test)]
 use server_accept::{run_bounded_discard, SessionCounters, DISCARD_DRAIN_CONCURRENCY};

@@ -28,7 +28,10 @@ function createIncomingStreamQueue<T>(
 			controller.enqueue(convert(stream));
 		} catch {
 			reject(stream);
+			return;
 		}
+		// Taken: a peer stream opens paused until now (manager-events.ts).
+		stream.resume();
 	};
 	const drain = () => {
 		for (const stream of pending) reject(stream);

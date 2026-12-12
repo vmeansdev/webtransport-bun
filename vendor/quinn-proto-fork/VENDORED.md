@@ -27,11 +27,13 @@ show exactly one.
 |---|---|---|
 | this import | `Cargo.toml` gains an empty `[workspace]` table so the crate builds and tests on its own instead of being claimed by an enclosing workspace. `Cargo.toml.orig` and `.cargo_vcs_info.json` are not copied; `Cargo.toml`, `Cargo.lock`, `src/` and both licences are byte-for-byte the published files. The crate publishes no README. | `Cargo.toml` |
 | fork `f8265342` | `ConnectionStats::datagrams_dropped: u64` (the struct is `#[non_exhaustive]`, so adding a field breaks no caller). `DatagramState::received` increments it once per buffered datagram it evicts ("dropping stale datagram") to make room for a newer one; `datagram_recv_buffer_overflow` asserts it. Nothing else changes: the eviction itself, its order and the `debug!` log stay as upstream has them. | `src/connection/{datagrams,mod,stats}.rs`, `src/tests/mod.rs` |
+| local, not yet on the fork | `poll_transmit` exempts a closing connection's packet (ACK and CONNECTION_CLOSE only) from congestion control and pacing, as RFC 9002 section 7 says. Upstream applied both whenever stream data or control frames were still queued, so a connection closed with its congestion window full never sent the close: a wasm endpoint frees the connection at shutdown, and its peer waited for the idle timeout. `close_is_not_blocked_by_congestion_control` covers it. **This commit must be added to the fork branch** (`git format-patch` it from this repository with `--relative=vendor/quinn-proto-fork`), so the tree is again "published crate + fork commits". | `src/connection/mod.rs`, `src/tests/mod.rs` |
+| local, not yet on the fork | `ConnectionStats::datagrams_dropped_outgoing: u64`: `Datagrams::send` with `drop` set counts each queued datagram `make_space_for` discards, oldest first, to fit a newer one in the full send buffer (upstream logs it at `trace!` only). `make_space_for` returns the count; the eviction itself is unchanged. `datagram_send_buffer_overflow_is_counted` covers it. **Add this commit to the fork branch** as for the row above. | `src/connection/{datagrams,stats}.rs`, `src/tests/mod.rs` |
 | lockfile bump | rustls 0.23.45 → 0.23.46 and rustls-webpki 0.103.15 → 0.103.16, the versions the root lockfile uses, to clear RustSec advisories against the suite's test dependencies. webpki-root-certs 1.0.9 (RUSTSEC-2026-0383) is unchanged. Nothing that ships reads this lockfile. | `Cargo.lock` |
 
 `git log -- vendor/quinn-proto-fork` lists every change; `diff -r` of `src/`
 against `~/.cargo/registry/src/index.crates.io-*/quinn-proto-0.11.19/src`
-shows exactly the fork commit.
+shows exactly the fork commit and the local changes above.
 
 ## Tests
 
@@ -39,7 +41,7 @@ shows exactly the fork commit.
 cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
 ```
 
-runs the crate's own suite (313 unit tests plus 3 doc tests) against the
+runs the crate's own suite (314 unit tests plus 3 doc tests) against the
 published `Cargo.lock` with the bumps listed above. CI runs it next to the wtransport fork's suite.
 
 ## Regenerating for a new quinn-proto release X

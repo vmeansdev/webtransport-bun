@@ -61,6 +61,7 @@ fn relay_until(
 ) -> bool {
     for _ in 0..400 {
         let moved = relay_client_to_server(client, server) | relay_server_to_client(server, client);
+        accept_peer_streams(server);
         while client.poll_event().is_some() {}
         if done(server) {
             return true;

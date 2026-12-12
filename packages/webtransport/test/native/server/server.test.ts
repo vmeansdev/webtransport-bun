@@ -170,7 +170,7 @@ describe("webtransport package exports", () => {
 			throw new Error("failed to generate localhost certificate");
 		}
 		const server = createServer({
-			port: nextPort(4437, 1000),
+			port: nextPort(4437, 900),
 			tls: {
 				certPem: cert.certPem,
 				keyPem: cert.keyPem,

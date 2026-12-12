@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { __TESTING__ } from "../../../src/internal.js";
+import { childResult, runChild } from "../../helpers/child.js";
 
 describe("internal native addon loader", () => {
 	it("records candidate-specific root causes when load fails", () => {
@@ -65,5 +69,70 @@ describe("internal native addon loader", () => {
 				message: "explicit override missing",
 			},
 		]);
+	});
+});
+
+describe("one native addon copy per process", () => {
+	it("refuses a second copy from another path instead of crashing", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "wt-addon-copy-"));
+		try {
+			const copy = join(dir, "webtransport-native.node");
+			const loaded = __TESTING__.nativeAddonPathForTests();
+			expect(loaded).toBeString();
+			copyFileSync(loaded as string, copy);
+			const run = await runChild(
+				`const { __TESTING__ } = await import(INTERNAL_MODULE);
+const first = __TESTING__.nativeAddonPathForTests();
+const again = __TESTING__.requireNativeAddonForTests(first) === __TESTING__.nativeAddonForTests;
+let refused = "";
+try {
+	__TESTING__.requireNativeAddonForTests(${JSON.stringify(copy)});
+} catch (err) {
+	refused = String(err instanceof Error ? err.message : err);
+}
+report({ first, again, refused });`,
+				{ WEBTRANSPORT_NATIVE_ADDON_PATH: undefined },
+			);
+			const result = childResult(run);
+			expect(result.again).toBe(true);
+			expect(result.refused).toContain("another copy of the native addon");
+			expect(result.refused).toContain(result.first);
+			expect(result.refused).toContain(copy);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 30_000);
+
+	it("checks paths through the injected registry", () => {
+		const registry: { path?: string } = {};
+		const loads: string[] = [];
+		const load = __TESTING__.singleAddonCopyForTests(
+			(request: string) => {
+				loads.push(request);
+				return { request };
+			},
+			registry,
+			(p: string) => p.replace("/link/", "/real/"),
+		);
+		load("/link/a.node");
+		expect(registry.path).toBe("/real/a.node");
+		load("/real/a.node");
+		expect(() => load("/other/a.node")).toThrow(
+			"another copy of the native addon is already loaded",
+		);
+		expect(loads).toEqual(["/link/a.node", "/real/a.node"]);
+	});
+
+	it("leaves the registry empty when the load fails", () => {
+		const registry: { path?: string } = {};
+		const load = __TESTING__.singleAddonCopyForTests(
+			() => {
+				throw new Error("dlopen failed");
+			},
+			registry,
+			(p: string) => p,
+		);
+		expect(() => load("/x/a.node")).toThrow("dlopen failed");
+		expect(registry.path).toBeUndefined();
 	});
 });

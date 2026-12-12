@@ -188,3 +188,31 @@ async fn a_connection_close_right_behind_the_capsule_does_not_hide_its_code() ->
 
     Ok(())
 }
+
+/// `session_ended` waits for the close to be out, not for the connection: it stays
+/// pending while the session is live and resolves once a local close is flushed.
+#[tokio::test]
+async fn session_ended_follows_the_close_not_the_connection() -> Result<()> {
+    let (_server, client, session) = connected().await?;
+
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), session.session_ended())
+            .await
+            .is_err(),
+        "a live session has not ended"
+    );
+
+    session.close_session(9, "bye");
+    tokio::time::timeout(Duration::from_secs(2), session.session_ended())
+        .await
+        .expect("a flushed close ends the session");
+
+    match peer_close(&client).await {
+        ConnectionError::ApplicationClosed(close) => {
+            assert_eq!(close.code().into_inner(), 9);
+        }
+        other => panic!("expected an application close, got {other:?}"),
+    }
+
+    Ok(())
+}

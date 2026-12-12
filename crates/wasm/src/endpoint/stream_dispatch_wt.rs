@@ -135,6 +135,10 @@ impl WtEndpoint {
             self.rev_index.insert((h, id), handle);
             self.stream_sessions.insert(handle, session_id);
             self.stream_reservations.insert(handle, reservation);
+            // Its bytes stay in the transport, under QUIC flow control and
+            // charged to no budget, until the application accepts the stream
+            // and resumes it, as a native peer stream is read only once taken.
+            self.paused.insert(handle);
             let counted = s.recv_flow.keys().any(|k| u64::from(*k) == session_id);
             let halves = if st.is_bidi { 0 } else { HALF_SEND };
             self.half_done

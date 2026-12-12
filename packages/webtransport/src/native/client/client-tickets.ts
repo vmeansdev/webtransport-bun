@@ -1,10 +1,14 @@
 import { getNativeOrThrow } from "../addon.js";
+import { E_INVALID_ARGUMENT, WebTransportError } from "../../shared/errors.js";
 import {
 	assertClientBooleanOptions,
 	assertClientOptionKeys,
 } from "../options/option-keys.js";
 import type { ClientOptions } from "../types/types-client-options.js";
-import { mapServerCertificateHashes } from "../options/validate-client.js";
+import {
+	mapServerCertificateHashes,
+	validateClientOptions,
+} from "../options/validate-client.js";
 
 /** @internal The client `tls` options as the addon reads them. */
 export function mapClientTlsOptions(tls: ClientOptions["tls"]):
@@ -24,6 +28,23 @@ export function mapClientTlsOptions(tls: ClientOptions["tls"]):
 			: undefined,
 		serverName: tls.serverName,
 	};
+}
+
+/** `connect()`'s checks of the options, then a string positional argument. */
+function assertVaultArguments(
+	opts: ClientOptions | undefined,
+	name: string,
+	value: unknown,
+	optional: boolean,
+): void {
+	assertClientOptionKeys(opts);
+	assertClientBooleanOptions(opts);
+	validateClientOptions(opts, opts?.strictW3CErrors);
+	if (typeof value === "string" || (optional && value === undefined)) return;
+	throw new WebTransportError(
+		E_INVALID_ARGUMENT,
+		`E_INVALID_ARGUMENT: ${name} must ${optional && value === null ? "not be null" : "be a string"}`,
+	);
 }
 
 /** JSON identity payload the native 0-RTT vault keys client state by. */
@@ -53,8 +74,7 @@ export function exportTicketVault(
 	serverName?: string,
 ): string | null {
 	const native = getNativeOrThrow();
-	assertClientOptionKeys(opts);
-	assertClientBooleanOptions(opts);
+	assertVaultArguments(opts, "serverName", serverName, true);
 	if (typeof native.exportZeroRttVault !== "function") return null;
 	return native.exportZeroRttVault(
 		clientIdentityOptsJson(opts),
@@ -73,8 +93,7 @@ export function importTicketVault(
 	opts?: ClientOptions,
 ): boolean {
 	const native = getNativeOrThrow();
-	assertClientOptionKeys(opts);
-	assertClientBooleanOptions(opts);
+	assertVaultArguments(opts, "token", token, false);
 	if (typeof native.importZeroRttVault !== "function") return false;
 	return native.importZeroRttVault(clientIdentityOptsJson(opts), token);
 }

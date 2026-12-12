@@ -51,8 +51,10 @@ export const WT_WRITE_ERROR: unique symbol = Symbol("WT_WRITE_ERROR");
 export const WT_ABORT_SEND: unique symbol = Symbol("WT_ABORT_SEND");
 
 /**
- * Internal: the stream's session ended. From then on every write, close and
- * read fails with E_SESSION_CLOSED and bytes received but not yet read are
+ * Internal: the stream's session ended. From then on every write and close
+ * fails with E_SESSION_CLOSED. A receive half with a read waiting reads on to
+ * its end first and the call returns a promise that settles once it did;
+ * otherwise reads fail the same way and bytes received but not yet read are
  * discarded (docs/SPEC.md, "Streams at session end"). A stream whose halves
  * both ended before the session did is left alone.
  */
@@ -68,7 +70,7 @@ export const WT_ENDED_WITH_SESSION: unique symbol = Symbol(
 
 /** A stream its session ends explicitly; see {@link WT_SESSION_END}. */
 export type SessionEndable = {
-	[WT_SESSION_END](): void;
+	[WT_SESSION_END](): Promise<void> | undefined | void;
 	[WT_ENDED_WITH_SESSION](): boolean;
 };
 

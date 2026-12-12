@@ -27,6 +27,8 @@ import type {
 import {
 	assertNoServerCaPem,
 	assertNoServerName,
+	assertPemArgument,
+	hasPemText,
 } from "./shared/options/server-tls-args.js";
 import type { WasmWebTransportOptions } from "./wasm/facade/wasm-webtransport.js";
 
@@ -132,6 +134,8 @@ export async function createServer(
 	);
 	assertKnownKeys(opts.limits, PORTABLE_LIMITS_KEYS, "limits");
 	assertKnownKeys(opts.wasmOptions, WASM_FACADE_OPTION_KEYS, "wasmOptions");
+	assertPemArgument(opts.tls.certPem, "tls.certPem");
+	assertPemArgument(opts.tls.keyPem, "tls.keyPem");
 	assertBooleanOption(opts.tls?.allowSelfSigned, "tls.allowSelfSigned");
 	assertBooleanOption(opts.debug, "debug");
 	assertFunctionOption(opts.onSession, "onSession", true);
@@ -172,13 +176,6 @@ export async function createServer(
 		"./portable/portable-native.js"
 	);
 	return createNativePortableServer(resolved);
-}
-
-function hasPemText(value: string | Uint8Array | undefined): boolean {
-	if (value == null) return false;
-	return typeof value === "string"
-		? value.trim().length > 0
-		: value.byteLength > 0;
 }
 
 async function createWasmPortableServer(

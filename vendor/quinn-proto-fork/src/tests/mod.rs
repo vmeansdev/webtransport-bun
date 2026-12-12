@@ -591,6 +591,37 @@ fn congestion() {
 }
 
 #[test]
+fn close_is_not_blocked_by_congestion_control() {
+    let _guard = subscribe();
+    let mut pair = Pair::default();
+    let (client_ch, _) = pair.connect();
+    let s = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
+    let mut queued = 0;
+    while queued < 1 << 20 {
+        queued += pair.client_send(client_ch, s).write(&[42; 1024]).unwrap();
+    }
+    let now = pair.time;
+    let conn = pair.client_conn_mut(client_ch);
+    let mut buf = Vec::new();
+    // Packets that are never acknowledged fill the congestion window, with
+    // stream data still queued behind it.
+    loop {
+        buf.clear();
+        if conn.poll_transmit(now, 1, &mut buf).is_none() {
+            break;
+        }
+    }
+    assert!(conn.bytes_in_flight() > 0);
+
+    conn.close(now, VarInt(42), Bytes::new());
+    buf.clear();
+    assert!(
+        conn.poll_transmit(now, 1, &mut buf).is_some(),
+        "the CONNECTION_CLOSE goes out at once"
+    );
+}
+
+#[test]
 fn high_latency_handshake() {
     let _guard = subscribe();
     let mut pair = Pair::default();
@@ -2297,6 +2328,30 @@ fn datagram_send_recv() {
     );
     assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), DATA);
     assert_matches!(pair.server_datagrams(server_ch).recv(), None);
+}
+
+#[test]
+fn datagram_send_buffer_overflow_is_counted() {
+    let _guard = subscribe();
+    const DATA: &[u8] = &[0xAB; 100];
+    let mut transport = TransportConfig::default();
+    transport.datagram_send_buffer_size(2 * (DATA.len() + size_of::<Datagram>()));
+    let mut client_config = client_config();
+    client_config.transport_config(Arc::new(transport));
+    let mut pair = Pair::default();
+    let (client_ch, _server_ch) = pair.connect_with(client_config);
+    for _ in 0..5 {
+        pair.client_datagrams(client_ch)
+            .send(DATA.into(), true)
+            .unwrap();
+    }
+    assert_eq!(
+        pair.client_conn_mut(client_ch)
+            .stats()
+            .datagrams_dropped_outgoing,
+        3
+    );
+    assert_eq!(pair.client_conn_mut(client_ch).stats().datagrams_dropped, 0);
 }
 
 #[test]

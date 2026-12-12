@@ -13,7 +13,7 @@ Inputs (must be on the filesystem before this script runs):
   - `coverage/wasm-coverage.json` from
     `cargo llvm-cov --manifest-path crates/wasm/Cargo.toml --branch --json --output-path coverage/wasm-coverage.json`
   - `coverage/bun/lcov.info` from
-    `bun test --coverage --coverage-reporter=lcov --coverage-dir=coverage/bun packages/`
+    `bun scripts/test-parallel.ts packages --coverage-dir coverage/bun --together packages/webtransport/test/wasm`
 
 Exit code:
   - 0: every floored file passes its 90/90/80 (native, wasm) or
@@ -218,11 +218,16 @@ def parse_lcov(path):
                 if current["lines_total"]
                 else 0.0
             )
-            function_pct = (
-                100.0 * current["functions_hit"] / current["functions_total"]
-                if current["functions_total"] not in (None, 0)
-                else None
-            )
+            # A file with no functions (FNF:0, a re-export barrel) has nothing
+            # to floor; only a report without FNF/FNH leaves the figure unknown.
+            if current["functions_total"] is None:
+                function_pct = None
+            elif current["functions_total"] == 0:
+                function_pct = 100.0
+            else:
+                function_pct = (
+                    100.0 * current["functions_hit"] / current["functions_total"]
+                )
             results[current["path"]] = {
                 "line_pct": line_pct,
                 "function_pct": function_pct,

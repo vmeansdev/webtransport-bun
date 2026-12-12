@@ -4,8 +4,8 @@
  * The four results must be equal, except where docs/PARITY_MATRIX.md records
  * a divergence; such a case names the row and pins each pair's value.
  *
- * `engine-parity.test.ts` compares same-engine pairs; this file is the
- * systematic counterpart for mixed pairs.
+ * The `engine-parity-*.test.ts` files compare same-engine pairs; this file is
+ * the systematic counterpart for mixed pairs.
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";

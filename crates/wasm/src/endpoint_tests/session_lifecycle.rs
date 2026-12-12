@@ -2,10 +2,13 @@ use super::*;
 
 use std::time::Duration;
 
+/// Relay both ways, each side accepting the peer streams it was offered.
 fn pump(a: &mut WtEndpoint, b: &mut WtEndpoint, rounds: usize) {
     for _ in 0..rounds {
         let x = relay_client_to_server(a, b);
+        accept_peer_streams(b);
         let y = relay_server_to_client(b, a);
+        accept_peer_streams(a);
         if !x && !y {
             break;
         }

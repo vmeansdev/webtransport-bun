@@ -178,7 +178,7 @@ export async function buildTransportConnectionStats(
 	)._connectionStats?.();
 	return {
 		datagrams: {
-			droppedIncoming: 0,
+			droppedIncoming: quic?.datagramsDroppedIncoming ?? 0,
 			expiredIncoming: 0,
 			expiredOutgoing: 0,
 			lostOutgoing: 0,
