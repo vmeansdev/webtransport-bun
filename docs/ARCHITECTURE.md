@@ -138,7 +138,44 @@ Rule: before enqueueing a buffer, atomically reserve bytes from budgets. If rese
 - for streams: apply backpressure; if writer exceeds timeout, reset stream / error
 - for datagrams: apply backpressure; if exceeds timeout, reject Promise
 
-Release reservation when bytes are dequeued and handed off to wtransport (outgoing) or handed to JS consumer (incoming). Incoming, a stream keeps the reservation of its most recent read until its next read begins, a STOP_SENDING or its release, because the JS readable reads one chunk ahead of its reader and that chunk may still wait in the readable's queue (`ReadHold`; `docs/SPEC.md`, "Read-ahead").
+Release reservation as bytes are handed off to wtransport (outgoing: the write bridge writes with the transport's partial `write` and gives bytes back in steps of at least 16 KiB as they are accepted, the rest when the piece is done or dropped) or handed to JS consumer (incoming). Incoming, a stream keeps the reservation of its most recent read until its next read begins, a STOP_SENDING or its release, because the JS readable reads one chunk ahead of its reader and that chunk may still wait in the readable's queue (`ReadHold`; `docs/SPEC.md`, "Read-ahead").
+
+### Native stream send admission
+Stream writes reserve send bytes stream first, then session, then global
+(`crates/native/src/client_stream/send_budget.rs`), so a narrower refusal
+never touches the global counter. While nobody in a session waits, a write
+reserves its piece directly. A write that cannot joins the session's
+admission line (`client_stream/send_admission.rs`, held in the session's
+metrics on both client and server): places in join order, at most one per
+stream, because each stream's write gate lets one write at a time through.
+Only the first place whose own stream has room for one step (16 KiB or the
+rest of the write) may reserve; it asks for one step while another ready
+place exists, else for all the room there is. Every join, every leave (for
+any reason: admitted, timed out, dropped, stream or session ended) and
+every send release wakes that first ready place, and a woken place that is
+not first passes the wake on, so session-tier refusals never poll. A refusal
+by the global tier is not announced to the line and re-checks every 50 ms
+(`BUDGET_POLL_INTERVAL`) until the cross-session line lands. Release
+subtracts the counters before reading the line's length and a waiting write
+joins before it attempts, all SeqCst, so one side always sees the other.
+
+The write gate (`client_stream/write_gate.rs`, in the half's shared
+`WriteState`) is a fair async mutex held from a write's first piece to its
+last; writers waiting for it hold only their own source buffer. The FIN is
+decided under a small mutex over `{ writer_active, fin_wanted, fin_queued }`:
+a FIN is queued only while no write is active, and a write that leaves a
+prefix resets the half before it gives the gate up. Lock order: the write
+gate (async, may be held across awaits) before the line's mutex or the FIN
+mutex; the line's mutex and the FIN mutex are each held for a few stores
+only, never together and never across an await, and no reservation is
+released or dropped while the line's mutex is held (a release takes it).
+
+Below the line, the vendored quinn-proto shares the peer's connection
+flow-control credit among the streams blocked on it: woken oldest first,
+each capped to an equal share of an increase before it queues behind the
+others (`vendor/quinn-proto-fork/VENDORED.md`). Without it the first woken
+stream took every increase, and admitted bytes of 64 streams waited up to
+10.7 s.
 
 ## Event delivery batching (mandatory)
 Do not call into JS per packet/frame. The native side never calls into JS to

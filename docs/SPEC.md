@@ -889,6 +889,35 @@ below). Until 1.0.0 a wasm finish completed as soon as the FIN was queued and
 gave the slot back at once, so `await writer.close(); session.close()` lost
 the bytes still in flight.
 
+Native stream writes are admitted in steps. A write's bytes enter the
+stream's queue ahead of QUIC in pieces charged to the byte budgets; a write
+that has to wait for budget takes a piece of at least 16 KiB (or the rest of
+the write) each time its turn comes. A native stream write fails with
+`E_BACKPRESSURE_TIMEOUT` only after `backpressureTimeoutMs` with no progress,
+progress being a step of at least 16 KiB or the write's remainder admitted;
+there is no cap on the whole write's time (a wasm write fails after
+`backpressureTimeoutMs` with no byte accepted by QUIC; `docs/PARITY_MATRIX.md`).
+While one of a session's writes waits, later writes of that session wait
+behind it, in the order their write promises were first polled (not call
+order); a write refused only by the server-wide cap re-checks every 50 ms and
+is not ordered across sessions (`docs/OPERATIONS.md`, "Flow-control
+windows"). Writes on one stream run one at a time, first come by first poll,
+each admitted whole before the next starts; a write waiting behind another on
+the same stream counts that wait against its first step and can fail with
+`E_BACKPRESSURE_TIMEOUT` while the stream is still progressing. A write that
+fails (or whose promise is dropped) after part of it was admitted resets the
+send half natively (RESET_STREAM code 0) before the next write may start, so
+the peer never reads a FIN after truncated data; its error becomes the half's
+error, so later writes and `finishWait()` reject with it
+(`E_BACKPRESSURE_TIMEOUT` or `E_SESSION_CLOSED`, else `E_STREAM_RESET`).
+Because pieces are small, a reset can also discard bytes of an earlier write
+on that stream that had resolved but were still queued. A sync `finish()`
+during a write returns at once as before: the FIN is queued when that write
+ends whole, the half is reset instead if the write leaves a prefix, and a
+write that had admitted nothing is rejected and followed by a clean FIN.
+`finishWait()` waits for the write in flight and then reports the real
+outcome, a truncated write's error included.
+
 A failed write ends the stream. When a write or the closing `finish` fails
 (the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or
 promise carries that error, the send half is reset natively (RESET_STREAM
