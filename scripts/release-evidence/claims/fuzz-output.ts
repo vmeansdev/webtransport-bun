@@ -31,13 +31,14 @@ export function passedRustProperties(stdout: string): boolean {
 		(count, match) => count + Number(match[1]),
 		0,
 	);
-	const cases = [
-		...stdout.matchAll(/^test (\S*::parsers_never_panic\S*) \.\.\. ok$/gm),
-	].map((match) => match[1]);
+	const lines = stdout.split("\n");
+	const cases = lines
+		.filter((line) => line.startsWith("test ") && line.endsWith(" ... ok"))
+		.map((line) => line.slice("test ".length, -" ... ok".length));
+	if (cases.some((name) => !name.includes("::parsers_never_panic")))
+		return false;
 	const names = new Set(cases);
-	const summaries = stdout
-		.split("\n")
-		.filter((s) => s.startsWith("test result:"));
+	const summaries = lines.filter((line) => line.startsWith("test result:"));
 	let passed = 0;
 	for (const summary of summaries) {
 		const match = /^test result: ok\. (\d+) passed; 0 failed;/.exec(summary);
