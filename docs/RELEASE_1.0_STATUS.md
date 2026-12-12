@@ -108,9 +108,9 @@ Every `gaRequired: true` claim: `native-local-gates`, `wasm-local-gates`,
 
 #### Gate results on 12 December 2026
 
-- `coverage-gates` checks line, function and branch coverage on the pinned Rust toolchain. The `development` push at `ace1dc6a` failed the Bun test for a timed-out portable stream write. The audit branch corrected the test, and its coverage dispatch at `033b1a49` passed. [Development run](https://github.com/vmeansdev/webtransport-bun/actions/runs/48982331001) · [Audit branch run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49018755134)
-- `fuzz-gates` runs on Linux CI with a daily 03:00 UTC schedule. Its 12 December run passed. The audit branch also passed the stricter checks for the eight corpus runs and their public proof. [Scheduled run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49005847603) · [Audit branch run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49018806918)
-- `iwa-direct-sockets` uses an installed, signed Isolated Web App under a virtual display on Ubuntu. The 12 December scheduled run passed in Playwright Chromium and Chrome Beta. The claim requires both browser records from the same signed bundle and candidate. [Scheduled run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49015447455) · [Evidence requirements](RELEASE_CHECKLIST.md)
+- `coverage-gates` checks line, function and branch coverage on the pinned Rust toolchain. The `development` push at `ace1dc6a` failed the Bun test for a timed-out portable stream write. The audit branch corrected the test, and its coverage dispatch at `a8e35150` passed. [Development run](https://github.com/vmeansdev/webtransport-bun/actions/runs/48982331001) · [Audit branch run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232469)
+- `fuzz-gates` runs on Linux CI with a daily 03:00 UTC schedule. Its 12 December run passed. The audit branch also passed the stricter checks for the eight corpus runs and their public proof. [Scheduled run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49005847603) · [Audit branch run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232999)
+- `iwa-direct-sockets` uses an installed, signed Isolated Web App under a virtual display on Ubuntu. The 12 December scheduled run passed in Playwright Chromium and Chrome Beta. The audit branch recorded successful certificate rotation in both channels. Both reports matched the SHA-256 of the downloaded signed bundle. [Branch proof](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232644) · [Scheduled run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49015447455) · [Evidence requirements](RELEASE_CHECKLIST.md)
 - These claims require evidence bound to the frozen candidate. The two soaks require their full wall-clock campaigns, and the final confirmation follows all other gates.
 
 ### Not GA-blocking
@@ -167,8 +167,8 @@ new head.
   regenerate every `gaRequired` evidence artifact at the new head; the pending
   gates above; external `LOKALISE_API_TOKEN` rotation and published-history
   purge; the interactive IWA Direct Sockets proof; and the 24h/72h soaks.
-- **History rewritten 2026-10-29** (token rotated, history purged): SHAs cited in
-  this repo predate the rewrite; resolve them via `docs/HISTORY_REWRITE_2026-10.md`.
+- The 2026-10-29 history rewrite replaced the August commits cited in this
+  section. [Commit mapping](HISTORY_REWRITE_2026-10.md)
 
 ## Audit fix series (2026-12)
 
@@ -176,9 +176,10 @@ The December readiness work landed in PRs #32, #35, #36 and #38.
 Hosted checks ran the Linux prebuild and glibc floor, Debian 12 load,
 i686 WASM, package-consumer and interop jobs. The audit-branch push
 `d307739d` failed the strict Linux cold-start residency check at 14.00 MB
-against the 13.1 MB cap. Its PR check passed. The candidate manifest has
-zero entries and the 20 mandatory claims still need evidence from one frozen
-candidate. [Push](https://github.com/vmeansdev/webtransport-bun/actions/runs/48995048011) · [PR](https://github.com/vmeansdev/webtransport-bun/actions/runs/48995052751)
+against the 13.1 MB cap. Its PR check passed. At `a8e35150` both Ubuntu
+x64 jobs passed. Three strict Linux arm64 trials exceeded the same cap on
+Bun 1.4.5 and all three passed on Bun 1.3.14. The candidate manifest still
+has zero entries. [Memory measurements](GA-1.0.0-remediation-audit-2026-12-12.md#linux-cold-start-memory) · [Push](https://github.com/vmeansdev/webtransport-bun/actions/runs/48995048011) · [PR](https://github.com/vmeansdev/webtransport-bun/actions/runs/48995052751)
 
 The last public npm staging attempt at rc.5 failed with `ENEEDAUTH`.
 On 2026-12-12 the GitHub `npm-publish` environment had zero protection rules

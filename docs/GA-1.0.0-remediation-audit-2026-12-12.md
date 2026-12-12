@@ -4,6 +4,23 @@
 
 The audit began at `d307739d` on PR #40. The two original reports retain their findings at that revision. This follow-up records what changed, which checks exercised the changes, and what still prevents release. [Round four](GA-1.0.0-audit-round-4-2026-12-12.md) · [Independent audit](GA-1.0.0-independent-audit-2026-12-12.md) · [PR #40](https://github.com/vmeansdev/webtransport-bun/pull/40)
 
+## Verification at `a8e35150`
+
+The independent follow-up and the sequential Architect and Critic reviews found no remaining P0–P3 defect in the reviewed corrections. The Linux memory diagnostic remains open. The release ledger still needs evidence for all 20 mandatory claims on a frozen candidate.
+
+| Check | Result |
+|---|---|
+| Package suite | Bun 1.3.14 and 1.4.5 each ran 3,189 registered tests across 256 files with both WASM builds present. The separate serial Bun 1.4.5 run reported 3,175 passed, 13 skipped, one todo and zero failures. |
+| Rust and repository gates | Rust 1.95.0 passed 904 workspace tests. The standalone WASM crate passed 518 with one ignore under each of its default and all-feature configurations. The vendored wtransport workspace passed 248 with one ignore and vendored quinn-proto passed 329 with one ignore. Clippy, formatting, typecheck, four API declaration snapshots, document truth, structure, bounded waits and tracked-file hygiene passed. |
+| Hosted test matrix | All 26 jobs passed, including Windows, the Bun minimum on Linux, 32-bit WASM on i686, the Debian 12 prebuild, nine package-consumer jobs and the short soak. On attempt 1 the Deno 2.9.3 download returned HTTP 403 before the Ubuntu Node 18.20.4 consumer ran. The job and its dependent collector passed on attempt 2. The PR test matrix also passed. [Branch run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232788) · [First download attempt](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232788/job/150783101819) · [PR run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021201445) |
+| Browser parity and IWA | Native passed 81 parity cases and WASM passed 73 with eight declared skips. Chromium interop passed 22 native and eight WASM cases. The signed IWA passed in Playwright Chromium 159.0.8154.6 and Chrome Beta 160.0.8195.19. Both records matched the downloaded signed bundle, SHA-256 `adc1e8d9124bed1dfff1d230154cc8e0744a9308b16ff64807c450512bbbd66d`. [Signed IWA evidence](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232644) |
+| Coverage, fuzz and scanning | The combined native, WASM and Bun coverage reports passed the checked-in floors. The fuzz smoke, Rust and TypeScript CodeQL analyses, and Trivy passed. [Coverage](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232469) · [Fuzz](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232999) · [CodeQL](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021201435) · [Trivy](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021201409) |
+| Release prebuilds and package | All four downloaded native binaries matched their uploaded SHA256SUMS. Two package builds had identical file manifests and file hashes. The tarball passed import, datagram, uni and bidi smoke tests on macOS arm64 with Bun 1.3.14, Bun 1.4.5, bundled Node 24.24.0 and Deno 2.9.3. Its SHA-256 was `4dd978199e16036894be2d2279a3da4b097d0c5c0ba0727d372cbd2b935e2789`. [Shipping prebuilds](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232678) |
+
+The nonpublishing release dispatch passed all 23 applicable jobs, including the nine shipping-package consumers, native Chromium and parity. The two tag-only jobs were skipped. The evidence CLI fetched ten artifacts covering 14 distinct mandatory claims. Their file sizes and SHA-256 digests matched the ten local fragments. The branch proofs carry this revision. The official manifest has zero entries and the readiness verifier exits 1 because its candidate is unbound. [Release dispatch](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232678) · [Test dispatch](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232788) · [Ledger verification](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232757)
+
+The remaining six claims cover the tag-built package, published npm provenance, both the 24-hour and 72-hour soaks, the final P0–P4 review and the no-change confirmation. [Claim registry](release-claims.json) · [Candidate checklist](RELEASE_CHECKLIST.md)
+
 ## Disposition of the two audits
 
 | Finding | Remediation and verification |
@@ -20,7 +37,7 @@ The audit began at `d307739d` on PR #40. The two original reports retain their f
 
 Two round-four claims had contrary runtime evidence. Explicit hidden-directory upload paths produced the expected archives, and the BYOB controller exposed a byte view for both tested reader view types. The independent audit records the downloaded artifacts and results on Bun, Node and Deno. [Original comparison](GA-1.0.0-independent-audit-2026-12-12.md#comparison-with-round-four)
 
-## Gate results
+## Earlier gate results and regressions
 
 | Check | Evidence |
 |---|---|
@@ -65,6 +82,13 @@ The IWA runner also labeled a locally selected stable Chrome executable as Playw
 
 ## Linux cold-start memory
 
+At `a8e35150` both Ubuntu x64 runs were within the cap. The PR measured 12.215 MiB and the branch dispatch measured 12.320 MiB. On Linux arm64, six fresh processes used the same release-mode native binary and 20-session workload, with 1,000 datagrams and five streams per second per session for 15 seconds. All 120 sessions met the workload criteria, the service-ready ratios stayed below 1.25, and every recorded post-close owner gauge returned to zero. Bun 1.4.5 exceeded the cold-start cap in all three trials. The mapping breakdown from its first trial attributed 11.070 MiB to anonymous mappings, 5.656 MiB to Bun, 3.613 MiB to the addon and 0.188 MiB to other files. The owner of the retained anonymous pages remains unresolved. [PR measurement](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021201445/job/150782994039) · [Branch measurement](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232788/job/150783101911)
+
+| Linux arm64 runtime | Cold-start deltas in MiB, cap 13.1 | Service-ready recovery ratios, cap 1.25 |
+|---|---|---|
+| Bun 1.4.5 | 20.527, 20.547, 19.766 | 1.1410, 1.1480, 1.1144 |
+| Bun 1.3.14 | 11.453, 12.219, 10.906 | 1.0816, 1.0926, 1.0623 |
+
 The strict Ubuntu x64 PR jobs recorded 14.21 MiB and 14.09 MiB against the 13.1 MiB cap. The original branch push recorded 14.00 MiB at `d307739d`. The active-session and queue gauges drained and the service-ready recovery comparator passed. Three successive 20-session campaigns inside one Bun process on Linux arm64 ended at 73.23, 71.78 and 72.63 MiB. The cold-start gate remains open. [First rerun](https://github.com/vmeansdev/webtransport-bun/actions/runs/49005659985/job/150732521478) · [Second rerun](https://github.com/vmeansdev/webtransport-bun/actions/runs/49006987908/job/150736846731) · [Original run](https://github.com/vmeansdev/webtransport-bun/actions/runs/48995048011/job/150698129172) · [Acceptance criteria](TESTPLAN.md)
 
 Matched Linux arm64 controls used the same addon and normal 20-session workload. Bun 1.4.5 grew from 51.91 MiB cold to 69.41 MiB after close, a 17.49 MiB increase. Bun 1.3.14 grew from 61.56 to 73.10 MiB, an 11.54 MiB increase. Accepting the first session on 1.4.5 accounted for 4.96 MiB of anonymous memory before any application transfers. Collecting on both dedicated server workers produced essentially the same cold increase as collecting on one. Attribution of the remaining anonymous pages is unresolved.
@@ -80,6 +104,8 @@ With the complete shutdown fixes at `664e56cd`, the Ubuntu x64 PR job recorded 1
 The controls exposed two test defects. A stream tick at the end of the one-second warm-up could win before the first scheduled datagram was sent. The load client now services a first datagram already due in that interval. The cycle-repeat driver previously recorded an empty allocator-relief result on both arms. It now calls the release function and records the outcome for each cycle. The three-cycle ratios were 0.9804 with relief and 1.0400 with relief disabled, both within 1.05. [Load client](../crates/reference/src/load_client/session.rs) · [Cycle repeat](../tools/load/rss-cycle-repeat.ts)
 
 ## Release status
+
+The advisory scale job at `a8e35150` requested 10,000 sessions, reached 4,143 concurrent sessions from one source, and recorded zero sessions meeting the full workload criteria. Its artifact remains nonpromotable. The benchmark ran ten metrics and reported that comparison is blocked pending an approved baseline. [Scale campaign](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232678/job/150787583272) · [Benchmark](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232678/job/150787583209)
 
 The advisory 10,000-session run at `3ad04a93` reached 3,365 concurrent sessions on its single client source. It recorded zero successful sessions under the full workload criteria and marked its artifact `promotable: false`. The scale claim remains pending. [Campaign job and artifact](https://github.com/vmeansdev/webtransport-bun/actions/runs/49011716459/job/150757142211)
 
