@@ -43,13 +43,8 @@ pub fn release_drained_residency(drained: bool) -> ResidencyRelief {
 }
 
 fn apply_relief() -> ResidencyRelief {
-    // This dylib's Rust allocations go through mimalloc (see lib.rs
-    // GLOBAL_ALLOCATOR). mi_collect(force) frees deferred segments, reclaims
-    // abandoned pages, and purges free pages back to the OS immediately —
-    // unlike macOS malloc_zone_pressure_relief, which is a measured no-op.
-    // mi_collect only affects the calling thread's heap plus abandoned
-    // segments, so long-lived runtime threads should also purge via the
-    // mi_option purge settings configured at startup.
+    // The addon's global allocator is mimalloc. A forced collection reclaims
+    // this thread's free pages and can also reclaim abandoned segments.
     unsafe extern "C" {
         fn mi_collect(force: bool);
     }
