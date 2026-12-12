@@ -1885,14 +1885,14 @@ async fn letting_go_on_a_live_connection_sends_a_fin_and_no_reset() {
 
 /// A send budget whose session's send half holds 512 bytes, and a chunk of
 /// another stream of the same session that fills it.
-fn session_full_of_a_sibling_chunk() -> (StreamBudget, StreamChunk) {
+fn session_full_of_a_sibling_chunk() -> (StreamBudget, SendChunk) {
     let budget = StreamBudget {
         max_session: 1024,
         ..send_budget(30_000, 1 << 20)
     };
-    let sibling = budget.for_send();
-    assert!(sibling.try_reserve(512));
-    (budget, StreamChunk::new(vec![0u8; 512], Some(sibling), 512))
+    let reservation = budget.for_send().try_reserve_send(512).ok();
+    assert!(reservation.is_some());
+    (budget, SendChunk::new(vec![0u8; 512], reservation))
 }
 
 /// The interleaving behind a write that resolved after its session ended: a
