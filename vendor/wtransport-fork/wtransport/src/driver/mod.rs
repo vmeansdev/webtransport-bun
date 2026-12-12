@@ -17,6 +17,7 @@ use crate::stream::OpeningUniStream;
 use crate::zerortt::ZeroRtt;
 use crate::SessionId;
 use crate::VarInt;
+use session_commands::{SessionCommand, SessionCommands};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -84,19 +85,6 @@ pub enum DriverError {
     NotConnected,
 }
 
-/// Something the application asked the driver to send on the session's behalf.
-#[derive(Debug)]
-pub enum SessionCommand {
-    /// Terminate the session, telling the peer why.
-    Close { error_code: u32, reason: String },
-
-    /// Tell the peer the session is going away soon, without ending it.
-    Drain,
-
-    /// Tell the peer not to open any further session on this connection.
-    GoAway,
-}
-
 #[derive(Debug)]
 pub struct Driver {
     quic_connection: quinn::Connection,
@@ -107,7 +95,7 @@ pub struct Driver {
     ready_uni_wt_streams: Mutex<mpsc::Receiver<StreamUniRemoteWT>>,
     ready_bi_wt_streams: Mutex<mpsc::Receiver<StreamBiRemoteWT>>,
     ready_datagrams: Mutex<mpsc::Receiver<Datagram>>,
-    session_commands: mpsc::Sender<SessionCommand>,
+    session_commands: SessionCommands,
     draining: watch::Receiver<bool>,
     peer_goaway_id: watch::Receiver<Option<VarInt>>,
     driver_result: SharedResultGet<DriverError>,
@@ -125,7 +113,7 @@ impl Driver {
         let ready_uni_wt_streams = mpsc::channel(4);
         let ready_bi_wt_streams = mpsc::channel(1);
         let ready_datagrams = mpsc::channel(1);
-        let session_commands = mpsc::channel(4);
+        let session_commands = SessionCommands::channel();
         let draining = Arc::new(watch::channel(false).0);
         let peer_goaway_id = Arc::new(watch::channel(None).0);
         let driver_result = shared_result();
@@ -199,20 +187,17 @@ impl Driver {
     pub fn close_session(&self, error_code: u32, reason: &str) {
         self.terminate_pending_streams();
 
-        let _ = self.session_commands.try_send(SessionCommand::Close {
-            error_code,
-            reason: reason.to_owned(),
-        });
+        self.session_commands.close(error_code, reason);
     }
 
     /// Tells the peer the session is going away soon, leaving it usable.
     pub fn drain_session(&self) {
-        let _ = self.session_commands.try_send(SessionCommand::Drain);
+        self.session_commands.drain();
     }
 
     /// Tells the peer not to open any further session on this connection.
     pub fn send_goaway(&self) {
-        let _ = self.session_commands.try_send(SessionCommand::GoAway);
+        self.session_commands.goaway();
     }
 
     /// The identifier of the last `GOAWAY` the peer sent, if it sent one.
@@ -1295,6 +1280,7 @@ mod worker {
 }
 
 pub(crate) mod qpack;
+mod session_commands;
 pub(crate) mod streams;
 pub(crate) mod utils;
 
