@@ -652,6 +652,10 @@ shared out:
 - **Native** admits each write piece, up to `maxQueuedBytesPerStream`, whole
   against the send half of `maxQueuedBytesPerSession`, and parked writes
   retry when their own stream frees bytes or every 50 ms, in no set order.
+  A queued piece's bytes are given back as QUIC accepts them, in steps of
+  at least 16 KiB (or the rest of the piece), so `queuedBytes` falls while
+  the piece drains; until 1.0.0 they all came back when QUIC took its last
+  byte.
   On a path of R bytes/s, about `(maxQueuedBytesPerSession / 2 + R ×
   backpressureTimeoutMs) / write size` writes of a burst get their first
   byte in before the others time out. At the defaults (2 MiB, 5 s) and 1.5

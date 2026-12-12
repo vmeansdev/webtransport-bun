@@ -4,6 +4,10 @@ use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
+/// The step in which the write bridge gives back send bytes the transport has
+/// accepted.
+pub(super) const SEND_STEP_BYTES: usize = 16 * 1024;
+
 /// The tier that refused a send reservation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tier {
@@ -96,6 +100,14 @@ impl SendChunk {
 
     pub(super) fn as_bytes(&self) -> &[u8] {
         &self.data
+    }
+
+    /// Give back `n` of the bytes this chunk holds, once the transport has
+    /// accepted them.
+    pub(super) fn release_part(&mut self, n: usize) {
+        if let Some(reservation) = &mut self.reservation {
+            reservation.release_part(n as u64);
+        }
     }
 
     /// Mark the chunk's session ended. A bridge whose write failed because the

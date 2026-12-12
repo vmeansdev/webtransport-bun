@@ -544,9 +544,9 @@ async fn finish_wait_behind_a_full_command_queue_fails_at_the_deadline() {
     handle.reset(5).expect("reset after a timed-out finish");
 }
 
-struct Loopback {
-    client: wtransport::Connection,
-    server: wtransport::Connection,
+pub(super) struct Loopback {
+    pub(super) client: wtransport::Connection,
+    pub(super) server: wtransport::Connection,
     _client_endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>,
     _server_endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>,
 }
@@ -557,7 +557,7 @@ async fn loopback_pair() -> Loopback {
 
 /// A loopback pair whose server advertises `server_transport` (QUIC
 /// defaults when `None`).
-async fn loopback_pair_with(
+pub(super) async fn loopback_pair_with(
     server_transport: Option<wtransport::config::QuicTransportConfig>,
 ) -> Loopback {
     use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
@@ -1245,7 +1245,7 @@ async fn reset_aborts_a_write_stalled_on_flow_control_and_settles_pending_writer
     let handle = open_uni_handle(&lb, &b).await;
 
     // Far above any default stream window and never read by the peer, so the
-    // bridge parks inside write_all.
+    // bridge parks inside the chunk's write.
     handle
         .write_bytes(vec![7u8; 12 << 20])
         .await
@@ -1267,7 +1267,9 @@ async fn reset_aborts_a_write_stalled_on_flow_control_and_settles_pending_writer
         !writer.is_finished(),
         "the writer is parked behind the queue"
     );
-    assert!(queued_send_bytes(&b).1 > 12 << 20, "bytes are still held");
+    // All but what QUIC took into the peer's stream window (1.25 MB by
+    // default), which the bridge has given back.
+    assert!(queued_send_bytes(&b).1 > 10 << 20, "bytes are still held");
 
     let mut peer = lb.server.accept_uni().await.expect("accept uni");
     handle.reset(7).expect("reset");

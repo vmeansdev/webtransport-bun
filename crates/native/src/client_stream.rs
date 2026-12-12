@@ -27,6 +27,8 @@ mod uni_send_handle;
 mod write_admit;
 
 #[cfg(test)]
+mod bridge_release_tests;
+#[cfg(test)]
 mod client_stream_tests;
 #[cfg(test)]
 mod send_budget_tests;

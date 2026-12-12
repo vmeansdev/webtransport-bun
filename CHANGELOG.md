@@ -1140,6 +1140,12 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Changed
 
+- **Native stream-send bytes are given back as the transport accepts them.**
+  A native stream write's bytes count in the session's `queuedBytes` and in
+  `queuedBytesGlobal` from when the write is admitted until QUIC accepts
+  them, and those counters now fall in steps of at least 16 KiB (or the
+  rest of a write piece) as it does. Until 1.0.0 a write piece's bytes all
+  stayed counted until QUIC had taken its last byte.
 - **Engine-owned payload delivery (native).** Datagrams and stream chunks of
   256 KiB or less now reach JavaScript as engine-owned `ArrayBuffer` copies
   whose bytes the engine's garbage collector accounts for. Under sustained
