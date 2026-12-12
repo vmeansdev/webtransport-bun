@@ -129,7 +129,7 @@ changes a claim's status):
 
 | Claim | Harness | Evidence artifact |
 |---|---|---|
-| `scale-10k-multisource` (`gaRequired: false`, `pending`) | `tools/load/distributed-scale.ts` | `tools/load/distributed-scale.test.ts`; run output `.release-evidence/load/distributed-scale-artifact.json` (untracked; attached to the candidate pre-release by the `release` workflow) |
+| `scale-10k-multisource` (`gaRequired: false`, `pending`) | `tools/load/distributed-scale.ts` | `tools/load/distributed-scale.test.ts` exercises the harness. CI uploads `.release-evidence/load/distributed-scale-artifact.json` as an Actions artifact. The release workflow attaches scale evidence to the candidate pre-release only after a successful campaign. |
 
 `distributed-scale.ts` is the authoritative multisource harness; the earlier
 single-source scale scripts it replaced are not release evidence.

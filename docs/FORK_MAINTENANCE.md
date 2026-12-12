@@ -35,13 +35,10 @@ from this repository.
   build. The committed `Cargo.lock` therefore records `wtransport
   0.7.1-zerortt-qpack.1` (and `wtransport-proto`) as **path** packages with no
   `source` line; the git rev is not in the lockfile.
-- `vendor/wtransport-fork/` is a `git archive` of the fork at `c1888a89` plus
-  local commits made in this repository (see
-  `git log -- vendor/wtransport-fork` and
-  `vendor/wtransport-fork/VENDORED.md`). At the time of writing those are the
-  dedicated per-connection datagram pump (`1e5281d4`) and the
-  `ConnectionClose::is_connection_refused` accessor (`1495034f`). Neither
-  exists at the pinned rev on GitHub.
+- The vendored tree starts at `c1888a89`. Its local patches cover datagram
+  delivery, TLS and refusal errors, CONNECT stream lifecycle, and endpoint
+  shutdown. Reapply the changes recorded in the [wtransport patch ledger](../vendor/wtransport-fork/VENDORED.md)
+  when updating the fork.
 
 This document is the standing obligation list that the fork and its vendored
 copy create. Read it before touching the dependency, cutting a release, or
@@ -74,28 +71,18 @@ Therefore, for `vmeansdev/wtransport`:
   `fix/cancellation-safe-frame-reads` holds `c1888a89`. If a branch is rebased
   forward, tag the old tip first (e.g. `pinned/c1888a89`).
 
-## Security scanning no longer covers wtransport
+## Advisory coverage for the vendored crate
 
-`cargo audit` (run in CI's `security` job and locally) matches crate versions
-against the RustSec advisory database **by crates.io version**. The vendored
-path package (and the git fork behind it) is not a crates.io release, so:
+Cargo builds the local wtransport source. `cargo audit` checks registry
+dependencies in the resolved lockfile against RustSec advisories. A successful
+audit provides no advisory verdict on the local fork itself. The same limitation
+applies to the vendored quinn-proto described below.
 
-- **`cargo audit` will not flag advisories against the forked wtransport or any
-  dependency it pulls in that differs from the crates.io graph.** A `cargo
-  audit` pass is no longer evidence that wtransport is advisory-clean.
-- **Dependabot is blind to it** for the same reason — it will not open PRs to
-  bump the fork or alert on advisories affecting it.
-
-Mitigation — a manual advisory watch is now part of maintenance:
-
-1. Watch RustSec / GitHub advisories for `wtransport`, `wtransport-proto`,
-   `quinn`, `quinn-proto`, and `rustls` directly.
-2. When upstream `wtransport` or a shared transitive dep publishes a security
-   fix, rebase the fork onto it (see below) and bump the pin.
-3. `quinn`/`rustls`/etc. that are still resolved from crates.io **are** covered
-   by `cargo audit`; only wtransport itself and anything the fork pins
-   differently fall into the blind spot. Keep the fork's transitive graph as
-   close to upstream as possible so the blind spot stays small.
+1. Watch RustSec and GitHub advisories for `wtransport`, `wtransport-proto`,
+   `quinn`, `quinn-proto` and `rustls`.
+2. When an upstream fix applies to the vendored code, rebase or backport it and
+   update the patch ledger. Registry dependencies shared with upstream remain
+   in scope for the automated lockfile audits. [Security scans](../SECURITY.md#ci-scan-triage-and-suppressions)
 
 ## Keeping up with upstream
 
@@ -128,22 +115,21 @@ Cadence: at minimum whenever upstream ships a correctness or security fix that
 touches the transport/H3/TLS paths, and opportunistically otherwise so the
 delta stays small and MR-able.
 
-## Known fork limitations (accepted, not yet fixed)
+## Session shutdown patches
 
-- **Session-command channel can silently drop a terminal command under a
-  synchronous flood.** The driver's `session_commands` channel is a bounded
-  `mpsc::channel(4)`, and every producer (session close, drain, GOAWAY) enqueues
-  with `let _ = try_send(...)`. A JS caller issuing 4+ `drain()`/`goAway()` calls
-  in a tight synchronous loop can fill the channel faster than the driver task
-  drains it, after which a following `close(code, reason)` is dropped: the peer
-  never receives the `CLOSE_WEBTRANSPORT_SESSION` capsule and the connection
-  lingers to idle timeout, yet the local session state is already marked closed,
-  so JS reports a clean close. This predates the GOAWAY work (drain had the same
-  property); GOAWAY only added a second way to fill the queue. Not fixed because
-  the honest fixes are design changes (an unbounded channel, or priority delivery
-  for terminal commands) that do not belong in a bugfix commit. Reach it only
-  with an abnormal synchronous command flood; normal one-shot close/drain/goAway
-  is unaffected.
+Preserve the application close code and reason when QUIC closes immediately
+after acknowledging the close capsule. The receiver may still have the CONNECT
+stream queued for registration when the transport ends. It collects that
+stream before reading its buffered frames. The fork test covers both the
+registration case and an acknowledged capsule followed by a connection close.
+[Close tests](../vendor/wtransport-fork/wtransport/tests/session_close.rs)
+
+The bounded FIFO holds at most one pending drain, one GOAWAY and one close.
+A drain can be sent again after the worker takes the previous drain. The first
+GOAWAY and the first close are final for that connection. The worker installs
+the registered CONNECT stream before consuming those commands, so an
+immediate close retains the application’s code and reason.
+[Command queue and tests](../vendor/wtransport-fork/wtransport/src/driver/session_commands.rs) · [Peer delivery tests](../vendor/wtransport-fork/wtransport/tests/session_drain.rs)
 
 ## MR-later intent
 
@@ -208,10 +194,10 @@ and `i-256-wide` fairness case when refreshing it. [Patch ledger](../vendor/quin
   trait from the one quinn accepts. `cargo tree -i quinn-proto` in each
   workspace must show one copy, a path package with no `source` line in the
   lockfile.
-- `git log -- vendor/quinn-proto-fork` shows the verbatim import, then the
-  fork commit, then a `Cargo.lock`-only commit that moves rustls and
-  rustls-webpki past RustSec advisories; `vendor/quinn-proto-fork/VENDORED.md` records them and how to
-  regenerate the tree.
+- The [quinn-proto patch ledger](../vendor/quinn-proto-fork/VENDORED.md)
+  records the published source, local transport changes, and dependency updates
+  for the vendored test suite. Use it to reconstruct the tree and check its
+  differences from the registry release.
 
 ### Standing obligations
 

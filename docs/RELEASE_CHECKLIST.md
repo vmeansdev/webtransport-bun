@@ -39,7 +39,7 @@ is refused:
 
 | Proof | Claims | Requires |
 |---|---|---|
-| command records (`scripts/generate-release-evidence.ts`) | local gates, wasm protocol gates, runtime consumers, cross-platform matrix, supply-chain provenance | every record exit 0 at the candidate commit; the claim's commands (e.g. `cargo test` and `bun test`) or platforms present |
+| command records (`scripts/generate-release-evidence.ts`) | local gates, wasm protocol gates, runtime consumers, cross-platform matrix, supply-chain provenance | Every record exited 0 at the candidate commit. The bundle contains the commands or platforms registered for the claim. |
 | Playwright JSON report | Chromium native/wasm interop | `expected > 0`, no unexpected/flaky/errors, every spec ok; from a GitHub Actions run |
 | `fault-matrix.json` + its Playwright report | fault matrix | `status: passed`, `sourceCommit` = candidate, exactly the registered profiles in order, each payload round-tripped and its fault actually injected (loss → dropped, duplication → duplicated, reordering → reordered, delay/jitter → delayed, burst → burstDropped, black hole → blackHoled); the report passes as above; from a GitHub Actions run |
 | `release-smoke.json` | fuzz gates | The eight registered targets used their respective corpora, completed the requested duration and reported positive execution counts. Both property commands ran passing tests. All ten commands exited successfully within their watchdogs in the producing GitHub Actions run. |
@@ -101,7 +101,7 @@ artifact the glob accepts.
 
 | Claim | Producer (workflow / job) | Artifact to fetch |
 |---|---|---|
-| `native-local-gates` | `test.yml` / `test` (ubuntu-24.04), recorded `cargo test` + `bun test` | `release-evidence-native-gates-ubuntu-24.04` |
+| `native-local-gates` | `test.yml` / `test` (ubuntu-24.04) records `cargo test --workspace` and `bun scripts/test-parallel.ts packages --ignore '**/test/wasm/**'` | `release-evidence-native-gates-ubuntu-24.04` |
 | `cross-platform-matrix` | `test.yml` / `test` matrix (Linux, macOS, Windows), joined by `release-evidence` | `release-evidence-cross-platform` |
 | `runtime-consumers` | `test.yml` / `package-consumers` matrix, joined by `release-evidence` | `release-evidence-runtime-consumers` |
 | `wasm-local-gates`, `wasm-dynamic-qpack`, `wasm-multi-session`, `wasm-0rtt`, `wasm-facade-parity` | `test.yml` / `wasm` (recorded `test:wasm` and the four focused suites) | `release-evidence-wasm-gates` |
@@ -112,7 +112,7 @@ artifact the glob accepts.
 | `package-artifact` | `release.yml` / `release` | `npm-publish-input-<attempt>` (`--select candidate-identity.json`) |
 | `scale-10k-multisource` (not GA) | `release.yml` / `distributed-scale` | `distributed-scale-evidence` |
 | `soak-24h`, `soak-72h` | `soak-long.yml` | `soak-aggregate-<hours>h-<commit>` |
-| `iwa-direct-sockets` | `iwa.yml` / `iwa-interop`, dispatched on the candidate tag so the run's head SHA is the candidate (`--select .release-evidence/iwa/evidence.json`); never `--local` | `iwa-proof-<sha>` |
+| `iwa-direct-sockets` | `iwa.yml` / `iwa-interop`, dispatched on the candidate tag with its exact commit | `iwa-proof-<sha>` with `--select .release-evidence/iwa/evidence.json --select .release-evidence/iwa/evidence-chrome-beta.json` for both browser records |
 | `auto-review-zero-p0-p4` | human review record, `--local` | |
 | `final-no-change-confirmation` | human freeze record, `--local` | |
 | `fault-matrix` | `test.yml` / `fault-matrix` (`playwright.fault.config.ts` with `INTEROP_EVIDENCE=1`: JSON reporter + sanitizer) | `release-evidence-fault-matrix` |
