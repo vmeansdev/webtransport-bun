@@ -1,6 +1,6 @@
 //! Best-effort native allocator collection for explicit `releaseNativeMemory()` calls.
 //!
-//! The addon uses mimalloc. Each call collects on the calling thread and dispatches
+//! Each call requests collection on the calling thread and dispatches
 //! one collection task to each of the server and client runtimes. The RSS campaign
 //! invokes the export before each comparator sample. The cycle driver invokes it
 //! after each server close and records whether collection ran.
@@ -43,12 +43,19 @@ pub fn release_drained_residency(drained: bool) -> ResidencyRelief {
 }
 
 fn apply_relief() -> ResidencyRelief {
-    // The addon's global allocator is mimalloc. A forced collection reclaims
-    // this thread's free pages and can also reclaim abandoned segments.
-    unsafe extern "C" {
-        fn mi_collect(force: bool);
+    #[cfg(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu"))]
+    unsafe {
+        // glibc scans its arenas. The return value only says whether any
+        // memory was released; this API reports whether collection ran.
+        libc::malloc_trim(0);
     }
-    unsafe { mi_collect(true) };
+    #[cfg(not(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu")))]
+    {
+        unsafe extern "C" {
+            fn mi_collect(force: bool);
+        }
+        unsafe { mi_collect(true) };
+    }
     ResidencyRelief {
         platform: platform_name(),
         applied: true,
@@ -84,8 +91,6 @@ mod tests {
     fn relief_reports_platform_and_never_panics_when_drained() {
         let r = release_drained_residency(true);
         assert!(!r.platform.is_empty());
-        // mimalloc is the global allocator on every supported platform, so a
-        // drained relief always applies.
         assert!(r.applied);
     }
 

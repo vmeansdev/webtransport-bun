@@ -67,11 +67,28 @@ if (!metadata.success) process.exit(metadata.exitCode ?? 1);
 const { target_directory: targetDir } = JSON.parse(
 	metadata.stdout.toString(),
 ) as { target_directory: string };
+// Match the native build target, including an explicit Cargo cross target.
+const target =
+	process.env.CARGO_BUILD_TARGET ??
+	(() => {
+		const probe = Bun.spawnSync([
+			"rustup",
+			"run",
+			rustToolchain,
+			"rustc",
+			"-vV",
+		]);
+		if (!probe.success)
+			throw new Error("Unable to determine the Rust build target");
+		return /^host: (.+)$/m.exec(probe.stdout.toString())?.[1]?.trim();
+	})();
+const profile =
+	target === "aarch64-unknown-linux-gnu" ? "native-compact" : "release";
 const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
 const fromRoot = relative(real(root), real(targetDir));
 if (fromRoot.startsWith("..") || isAbsolute(fromRoot)) {
 	const clean = Bun.spawnSync(
-		[...cargo, "clean", "--release", "-p", "native"],
+		[...cargo, "clean", "--profile", profile, "-p", "native"],
 		{ cwd: root, stdout: "inherit", stderr: "inherit" },
 	);
 	if (!clean.success) process.exit(clean.exitCode ?? 1);
@@ -88,7 +105,8 @@ const child = Bun.spawn(
 		"--cwd",
 		"crates/native",
 		"--platform",
-		"--release",
+		"--profile",
+		profile,
 	],
 	{
 		cwd: root,

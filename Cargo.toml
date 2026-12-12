@@ -24,3 +24,11 @@ wtransport = { path = "vendor/wtransport-fork/wtransport" }
 # Same version, so quinn and crates/native's exact pin resolve to this copy.
 [patch.crates-io]
 quinn-proto = { path = "vendor/quinn-proto-fork" }
+
+# Linux arm64 source builds share the host process with Bun. Concentrating
+# addon code into fewer executable pages reduces its resident working set.
+[profile.native-compact]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
