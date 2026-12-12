@@ -212,6 +212,7 @@ export class WasmSession {
 			// Retained bytes, not cumulative traffic: use the same reservation
 			// accounting the governor charges limits against.
 			queuedBytes: this.mgr._sessionQueuedBytes(this.conn, this.sessionId),
+			...this.mgr.metrics.streamWritesOf(this),
 			streamsIdle: this._idle.count(),
 		};
 	}

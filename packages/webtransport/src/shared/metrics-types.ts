@@ -43,8 +43,22 @@ export type MetricsSnapshot = {
 	datagramsSkippedQueueFull?: number;
 
 	queuedBytesGlobal: number;
+	/** Server datagram sends that waited for byte budget, once per send. Stream writes are counted in {@link streamWriteWaitCount}. */
 	backpressureWaitCount: number;
+	/** Server datagram sends that timed out with `E_BACKPRESSURE_TIMEOUT`. Stream writes are counted in {@link streamWriteTimeoutCount}. */
 	backpressureTimeoutCount: number;
+	/**
+	 * Both engines, cumulative. Stream writes on this server's sessions that
+	 * could not be taken at once and had to wait, each counted once however
+	 * long or often it waits (docs/METRICS.md).
+	 */
+	streamWriteWaitCount: number;
+	/**
+	 * Both engines, cumulative. Stream writes on this server's sessions that
+	 * failed at their own deadline with `E_BACKPRESSURE_TIMEOUT`; a later write
+	 * that reports the same failure is not counted again (docs/METRICS.md).
+	 */
+	streamWriteTimeoutCount: number;
 	/**
 	 * Native only. Datagram sends that had to fall back to the parking N-API
 	 * call. Each one hands JavaScript a promise backed by a ThreadsafeFunction,
@@ -179,6 +193,18 @@ export type SessionMetricsSnapshot = {
 	datagramsOut: number;
 	streamsActive: number;
 	queuedBytes: number;
+	/**
+	 * Both engines, cumulative. This session's stream writes that could not
+	 * be taken at once and had to wait, each counted once
+	 * (`MetricsSnapshot.streamWriteWaitCount`).
+	 */
+	streamWriteWaitCount: number;
+	/**
+	 * Both engines, cumulative. This session's stream writes that failed at
+	 * their own deadline with `E_BACKPRESSURE_TIMEOUT`
+	 * (`MetricsSnapshot.streamWriteTimeoutCount`).
+	 */
+	streamWriteTimeoutCount: number;
 	/**
 	 * Native only, cumulative. This session's streams whose slot was released
 	 * only when the garbage collector finalised them, because the application

@@ -1,5 +1,6 @@
 //! Unit tests for native stream handles, budgets, batching, and bridges.
 
+use super::send_budget::SendChunk;
 use super::*;
 use crate::stream_fault::StreamFault;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -225,27 +226,6 @@ fn deferred_config() -> DeferredStreamBudgetConfig {
     )
 }
 
-#[test]
-fn write_pieces_splits_only_what_the_budget_cannot_reserve() {
-    let budget = deferred_config().materialize();
-    assert_eq!(budget.max_reservation(), 1 << 16);
-    let pieces = write_pieces((0..200_000u32).map(|i| i as u8).collect(), Some(&budget));
-    assert_eq!(
-        pieces.iter().map(Vec::len).collect::<Vec<_>>(),
-        vec![65_536, 65_536, 65_536, 3_392]
-    );
-    assert_eq!(
-        pieces.concat(),
-        (0..200_000u32).map(|i| i as u8).collect::<Vec<_>>()
-    );
-    assert_eq!(write_pieces(vec![1; 65_536], Some(&budget)).len(), 1);
-    assert_eq!(
-        write_pieces(vec![1; 1 << 20], None).len(),
-        1,
-        "no budget, no split"
-    );
-}
-
 /// A write larger than maxQueuedBytesPerStream used to park on a
 /// reservation that could never succeed until E_BACKPRESSURE_TIMEOUT.
 #[tokio::test(flavor = "current_thread")]
@@ -262,9 +242,9 @@ async fn a_write_larger_than_the_stream_budget_is_queued_in_order() {
         while got.len() < 300_000 {
             match write_rx.recv().await {
                 Some(StreamCmd::Data(chunk)) => {
-                    let bytes = chunk.take();
+                    let bytes = chunk.as_bytes();
                     assert!(bytes.len() <= 1 << 16);
-                    got.extend_from_slice(&bytes);
+                    got.extend_from_slice(bytes);
                 }
                 Some(_) => {}
                 None => break,
@@ -465,7 +445,7 @@ fn queued_send_bytes(b: &StreamBudget) -> (u64, u64) {
 fn parked_bridge_queue() -> (mpsc::Sender<StreamCmd>, mpsc::Receiver<StreamCmd>) {
     let (tx, rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
     for _ in 0..STREAM_CHANNEL_CAPACITY {
-        tx.try_send(StreamCmd::Data(StreamChunk::new(vec![0u8; 8], None, 0)))
+        tx.try_send(StreamCmd::Data(SendChunk::new(vec![0u8; 8], None)))
             .map_err(|_| ())
             .expect("fill the queue");
     }
@@ -543,9 +523,9 @@ async fn finish_wait_behind_a_full_command_queue_fails_at_the_deadline() {
     handle.reset(5).expect("reset after a timed-out finish");
 }
 
-struct Loopback {
-    client: wtransport::Connection,
-    server: wtransport::Connection,
+pub(super) struct Loopback {
+    pub(super) client: wtransport::Connection,
+    pub(super) server: wtransport::Connection,
     _client_endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Client>,
     _server_endpoint: wtransport::Endpoint<wtransport::endpoint::endpoint_side::Server>,
 }
@@ -556,7 +536,7 @@ async fn loopback_pair() -> Loopback {
 
 /// A loopback pair whose server advertises `server_transport` (QUIC
 /// defaults when `None`).
-async fn loopback_pair_with(
+pub(super) async fn loopback_pair_with(
     server_transport: Option<wtransport::config::QuicTransportConfig>,
 ) -> Loopback {
     use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
@@ -1244,7 +1224,7 @@ async fn reset_aborts_a_write_stalled_on_flow_control_and_settles_pending_writer
     let handle = open_uni_handle(&lb, &b).await;
 
     // Far above any default stream window and never read by the peer, so the
-    // bridge parks inside write_all.
+    // bridge parks inside the chunk's write.
     handle
         .write_bytes(vec![7u8; 12 << 20])
         .await
@@ -1266,7 +1246,9 @@ async fn reset_aborts_a_write_stalled_on_flow_control_and_settles_pending_writer
         !writer.is_finished(),
         "the writer is parked behind the queue"
     );
-    assert!(queued_send_bytes(&b).1 > 12 << 20, "bytes are still held");
+    // All but what QUIC took into the peer's stream window (1.25 MB by
+    // default), which the bridge has given back.
+    assert!(queued_send_bytes(&b).1 > 10 << 20, "bytes are still held");
 
     let mut peer = lb.server.accept_uni().await.expect("accept uni");
     handle.reset(7).expect("reset");
@@ -1884,14 +1866,14 @@ async fn letting_go_on_a_live_connection_sends_a_fin_and_no_reset() {
 
 /// A send budget whose session's send half holds 512 bytes, and a chunk of
 /// another stream of the same session that fills it.
-fn session_full_of_a_sibling_chunk() -> (StreamBudget, StreamChunk) {
+fn session_full_of_a_sibling_chunk() -> (StreamBudget, SendChunk) {
     let budget = StreamBudget {
         max_session: 1024,
         ..send_budget(30_000, 1 << 20)
     };
-    let sibling = budget.for_send();
-    assert!(sibling.try_reserve(512));
-    (budget, StreamChunk::new(vec![0u8; 512], Some(sibling), 512))
+    let reservation = budget.for_send().try_reserve_send(512).ok();
+    assert!(reservation.is_some());
+    (budget, SendChunk::new(vec![0u8; 512], reservation))
 }
 
 /// The interleaving behind a write that resolved after its session ended: a

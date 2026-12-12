@@ -13,6 +13,8 @@ pub(super) struct Send {
     pub(super) fin_pending: bool,
     /// Whether this stream is in the `connection_blocked` list of `Streams`
     pub(super) connection_blocked: bool,
+    /// The share of connection credit this stream was woken with, while it still caps writes
+    pub(super) connection_credit: Option<CreditShare>,
     /// Value of `max_data` for which a `STREAM_DATA_BLOCKED` frame was most recently queued
     ///
     /// A new frame is only queued once the peer has raised the limit.
@@ -30,6 +32,7 @@ impl Send {
             priority: 0,
             fin_pending: false,
             connection_blocked: false,
+            connection_credit: None,
             data_blocked_limit: None,
             stop_reason: None,
         })
@@ -293,6 +296,17 @@ pub(super) enum SendState {
     DataSent { finish_acked: bool },
     /// Sent RESET
     ResetSent,
+}
+
+/// A stream's share of the connection credit available when it was woken
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
+pub(super) struct CreditShare {
+    /// What the stream may still write before it queues behind the other blocked streams
+    pub(super) left: u64,
+    /// Whether the stream has written since it was woken
+    pub(super) used: bool,
+    /// The peer's connection-level limit when the share was granted
+    pub(super) max_data: u64,
 }
 
 /// Reasons why attempting to finish a stream might fail

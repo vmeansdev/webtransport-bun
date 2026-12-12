@@ -1,0 +1,254 @@
+//! One write at a time per send half: the gate a write holds from its first
+//! piece to its last, what its exit does to the half, and when a FIN may be
+//! queued.
+
+use super::state::session_closed_error;
+use super::write_admit::WriteTarget;
+use super::{send_ctrl_lossless, StreamCmd};
+use crate::stream_fault::{StreamFault, E_SESSION_CLOSED};
+use napi::Result;
+use std::future::Future;
+use std::sync::atomic::Ordering;
+use tokio::sync::{Mutex, MutexGuard};
+use tokio::time::Instant;
+
+const E_BACKPRESSURE_TIMEOUT: &str = "E_BACKPRESSURE_TIMEOUT";
+
+/// The RESET_STREAM code for a half a failed write left truncated: the one
+/// the JS layer resets with after a write fails with a local error.
+const TRUNCATED_RESET_CODE: u32 = 0;
+
+/// Writes on one half take it first come, by the first poll of their future
+/// (tokio's mutex is fair), and hold it for the whole write, so pieces of two
+/// writes never interleave and the session line holds one place per half.
+///
+/// The FIN is decided under `fin`, never by trying the gate: a FIN is queued
+/// only while no write is active, and no write becomes active after it.
+#[derive(Default)]
+pub(super) struct WriteGate {
+    lock: Mutex<()>,
+    fin: std::sync::Mutex<FinState>,
+}
+
+#[derive(Default)]
+struct FinState {
+    writer_active: bool,
+    fin_wanted: bool,
+    fin_queued: bool,
+}
+
+/// A write holding its half's gate. Dropped, on success, on failure or with
+/// the write's future, it gives the gate up; a write that leaves part of
+/// itself queued first ends the half, so nothing can follow truncated data.
+pub(super) struct WriteTurn<'a> {
+    target: WriteTarget<'a>,
+    admitted: bool,
+    complete: bool,
+    waited: bool,
+    fault: Option<StreamFault>,
+    _held: MutexGuard<'a, ()>,
+}
+
+impl WriteGate {
+    #[cfg(test)]
+    pub(super) fn is_free(&self) -> bool {
+        self.lock.try_lock().is_ok()
+    }
+
+    /// Poison-tolerant: every change under it is a few plain stores.
+    fn fin(&self) -> std::sync::MutexGuard<'_, FinState> {
+        self.fin.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// A sync `finish()`: the FIN is wanted from now on. True when the caller
+    /// queues it now; false when a write is active (its exit queues it, or
+    /// resets the half if it leaves a prefix) or a FIN is already queued.
+    pub(super) fn finish(&self) -> bool {
+        let mut fin = self.fin();
+        fin.fin_wanted = true;
+        let queue = !fin.writer_active && !fin.fin_queued;
+        fin.fin_queued |= queue;
+        queue
+    }
+
+    /// `finishWait`: wait for the write in flight, if any, to end, then claim
+    /// the FIN, which the caller queues (with its ack) before letting go of
+    /// the returned gate. Fails with `E_BACKPRESSURE_TIMEOUT` at `deadline`,
+    /// or once the session ends.
+    pub(super) async fn hold_for_finish<'a>(
+        &'a self,
+        target: WriteTarget<'a>,
+        deadline: Option<Instant>,
+    ) -> Result<MutexGuard<'a, ()>> {
+        let held = match self.lock.try_lock() {
+            Ok(held) => held,
+            Err(_) => wait_for(target, &self.lock, deadline, false).await?,
+        };
+        let mut fin = self.fin();
+        fin.fin_wanted = true;
+        fin.fin_queued = true;
+        Ok(held)
+    }
+}
+
+impl<'a> WriteTurn<'a> {
+    /// Wait for the half's gate. A waiter settles at once when the half or
+    /// the session ends, and fails with `E_BACKPRESSURE_TIMEOUT` at
+    /// `deadline` (the first piece's) after one last try.
+    pub(super) async fn take(
+        target: WriteTarget<'a>,
+        deadline: Option<Instant>,
+    ) -> Result<WriteTurn<'a>> {
+        let gate = &target.state.gate.lock;
+        let (held, waited) = match gate.try_lock() {
+            Ok(held) => (held, false),
+            Err(_) => {
+                note_write_wait(&target);
+                (wait_for(target, gate, deadline, true).await?, true)
+            }
+        };
+        {
+            let mut fin = target.state.gate.fin();
+            if fin.fin_wanted {
+                return Err(target.ended_error());
+            }
+            fin.writer_active = true;
+        }
+        Ok(Self {
+            target,
+            admitted: false,
+            complete: false,
+            waited,
+            fault: None,
+            _held: held,
+        })
+    }
+
+    /// Part of this write is in the half's queue.
+    pub(super) fn admitted(&mut self) {
+        self.admitted = true;
+    }
+
+    /// Part of this write has to wait to be admitted: counted once per write.
+    pub(super) fn waits(&mut self) {
+        if !std::mem::replace(&mut self.waited, true) {
+            note_write_wait(&self.target);
+        }
+    }
+
+    /// Record how the write ended and hand the outcome back. A write that
+    /// failed after a prefix keeps its own error as the half's fault, so later
+    /// writes report it.
+    pub(super) fn end(mut self, outcome: Result<()>) -> Result<()> {
+        match &outcome {
+            Ok(()) => self.complete = true,
+            Err(error) => {
+                self.fault = [E_BACKPRESSURE_TIMEOUT, E_SESSION_CLOSED]
+                    .into_iter()
+                    .find(|code| error.reason.starts_with(code))
+                    .map(StreamFault::Code);
+            }
+        }
+        outcome
+    }
+}
+
+impl Drop for WriteTurn<'_> {
+    fn drop(&mut self) {
+        let state = self.target.state;
+        let truncated = self.admitted && !self.complete;
+        if truncated {
+            self.target.finished.store(true, Ordering::Release);
+            if let Some(fault) = self.fault {
+                state.record_fault(fault);
+            }
+            state.abort(TRUNCATED_RESET_CODE);
+        }
+        let queue_fin = {
+            let mut fin = state.gate.fin();
+            fin.writer_active = false;
+            let queue = fin.fin_wanted && !fin.fin_queued && state.abort.code().is_none();
+            fin.fin_queued |= queue;
+            queue
+        };
+        if queue_fin {
+            send_ctrl_lossless(&Some(self.target.tx.clone()), StreamCmd::Finish);
+        }
+    }
+}
+
+/// A stream write had to wait to be admitted: `streamWriteWaitCount`.
+fn note_write_wait(target: &WriteTarget<'_>) {
+    if let Some(b) = target.budget {
+        b.session_metrics
+            .stream_write_wait_count
+            .fetch_add(1, Ordering::Relaxed);
+        b.server_metrics
+            .stream_write_wait_count
+            .fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// A stream write failed at its own deadline: logged, and counted in
+/// `streamWriteTimeoutCount`.
+pub(super) fn note_write_timeout(target: &WriteTarget<'_>) {
+    if let Some(b) = target.budget {
+        b.note_backpressure_timeout();
+        b.session_metrics
+            .stream_write_timeout_count
+            .fetch_add(1, Ordering::Relaxed);
+        b.server_metrics
+            .stream_write_timeout_count
+            .fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Wait for `gate`. A `write` also settles as soon as the half ends (a
+/// finish waiting for the gate has itself ended the half), and its expiry is
+/// the write's timeout.
+async fn wait_for<'a>(
+    target: WriteTarget<'a>,
+    gate: &'a Mutex<()>,
+    deadline: Option<Instant>,
+    write: bool,
+) -> Result<MutexGuard<'a, ()>> {
+    let ended = optional(write.then(|| target.state.ended.notified()));
+    let closing = optional(target.budget.map(|b| b.session_metrics.lifecycle.closing()));
+    let expiry = optional(deadline.map(tokio::time::sleep_until));
+    let lock = gate.lock();
+    tokio::pin!(ended, closing, expiry, lock);
+    if write && target.ended() {
+        return Err(target.ended_error());
+    }
+    if target
+        .budget
+        .is_some_and(|b| b.session_metrics.lifecycle.is_closed())
+    {
+        return Err(session_closed_error());
+    }
+    tokio::select! {
+        biased;
+        _ = &mut ended => Err(target.ended_error()),
+        _ = &mut closing => Err(session_closed_error()),
+        held = &mut lock => Ok(held),
+        _ = &mut expiry => {
+            if let Ok(held) = gate.try_lock() {
+                return Ok(held);
+            }
+            match (write, target.budget) {
+                (true, _) => note_write_timeout(&target),
+                (false, Some(b)) => b.note_backpressure_timeout(),
+                (false, None) => {}
+            }
+            Err(crate::error::from_reason(E_BACKPRESSURE_TIMEOUT))
+        }
+    }
+}
+
+/// `fut`, or a future that never resolves.
+async fn optional<F: Future>(fut: Option<F>) -> F::Output {
+    match fut {
+        Some(fut) => fut.await,
+        None => std::future::pending().await,
+    }
+}

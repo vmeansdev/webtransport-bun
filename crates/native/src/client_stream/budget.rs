@@ -13,9 +13,10 @@ pub struct StreamBudget {
     pub max_global: u64,
     pub max_session: u64,
     pub max_stream: u64,
-    /// Notified whenever budget is released, so a recv loop parked on a full
-    /// budget can wake and retry instead of resetting the stream (lossless
-    /// backpressure). Defaults via `StreamBudget::new_notify()`.
+    /// Notified whenever receive budget is released, so a recv loop parked on
+    /// a full budget can wake and retry instead of resetting the stream
+    /// (lossless backpressure). Send releases wake the session's send line
+    /// instead. Defaults via `StreamBudget::new_notify()`.
     pub capacity_notify: Arc<tokio::sync::Notify>,
     /// Max time a send may park waiting for budget headroom before yielding
     /// E_BACKPRESSURE_TIMEOUT (reliable-stream backpressure bound).
@@ -143,47 +144,6 @@ impl StreamBudget {
             let _ = tokio::time::timeout(wait, notified).await;
         }
     }
-
-    /// [`Self::reserve_or_wait_until`] for a write, which the session's end
-    /// fails: bytes freed by writes the end cut off must not admit a parked
-    /// write whose data no bridge would send.
-    pub(super) async fn reserve_for_write(
-        &self,
-        n: u64,
-        deadline: tokio::time::Instant,
-    ) -> napi::Result<()> {
-        let session = &self.session_metrics.lifecycle;
-        loop {
-            let closing = session.closing();
-            tokio::pin!(closing);
-            let notified = self.capacity_notify.notified();
-            tokio::pin!(notified);
-            if session.is_closed() {
-                return Err(super::state::session_closed_error());
-            }
-            if self.try_reserve(n) {
-                // Bytes the end freed were released after the flag was set.
-                if session.is_closed() {
-                    self.release(n);
-                    return Err(super::state::session_closed_error());
-                }
-                return Ok(());
-            }
-            let now = tokio::time::Instant::now();
-            if now >= deadline {
-                self.note_backpressure_timeout();
-                return Err(crate::error::from_reason("E_BACKPRESSURE_TIMEOUT"));
-            }
-            let wait = (deadline - now).min(BUDGET_POLL_INTERVAL);
-            let _ = tokio::time::timeout(wait, async {
-                tokio::select! {
-                    _ = &mut notified => {}
-                    _ = &mut closing => {}
-                }
-            })
-            .await;
-        }
-    }
 }
 
 pub(super) enum RecvReserveOutcome {
@@ -246,18 +206,6 @@ impl StreamBudget {
         }
     }
 
-    /// The budget the send direction of the same stream reserves against: the
-    /// same limits, its own per-stream counter and notifier, and the send
-    /// halves of the session and global caps.
-    pub fn for_send(&self) -> StreamBudget {
-        StreamBudget {
-            stream_queued: Arc::new(AtomicU64::new(0)),
-            capacity_notify: StreamBudget::new_notify(),
-            direction: BudgetDirection::Send,
-            ..self.clone()
-        }
-    }
-
     /// Acquire on success pairs with the Release in [`Self::release`]: a
     /// reservation granted from released bytes also sees what the releaser did
     /// before releasing them, such as marking the session ended.
@@ -289,6 +237,9 @@ impl StreamBudget {
     }
 
     pub fn release(&self, n: u64) {
+        if self.direction == BudgetDirection::Send {
+            return self.release_send(n);
+        }
         self.stream_queued.fetch_sub(n, Ordering::Release);
         self.session_counter().fetch_sub(n, Ordering::Release);
         self.global_counter().fetch_sub(n, Ordering::Release);

@@ -142,6 +142,9 @@ pub(crate) fn session_metrics_snapshot_from(
             streams_active: sm.streams_active() as u32,
             queued_bytes: (sm.queued_bytes.load(Ordering::Relaxed)
                 + sm.queued_bytes_send.load(Ordering::Relaxed)) as f64,
+            stream_write_wait_count: sm.stream_write_wait_count.load(Ordering::Relaxed) as f64,
+            stream_write_timeout_count: sm.stream_write_timeout_count.load(Ordering::Relaxed)
+                as f64,
             streams_abandoned: Some(sm.streams_abandoned.load(Ordering::Relaxed) as f64),
             datagrams_dropped_outgoing: None,
             datagrams_dropped_incoming: None,
@@ -152,6 +155,8 @@ pub(crate) fn session_metrics_snapshot_from(
             datagrams_out: 0.0,
             streams_active: 0,
             queued_bytes: 0.0,
+            stream_write_wait_count: 0.0,
+            stream_write_timeout_count: 0.0,
             streams_abandoned: Some(0.0),
             datagrams_dropped_outgoing: None,
             datagrams_dropped_incoming: None,

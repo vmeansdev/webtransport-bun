@@ -1,4 +1,4 @@
-//! Zero-copy discard drains, write chunking, await probe, and deferred bridge permits.
+//! Zero-copy discard drains, await probe, and deferred bridge permits.
 
 use super::*;
 use crate::error::from_reason as wt_from_reason;
@@ -96,25 +96,14 @@ pub(super) fn end_unfinished_lazy_send(
     }
 }
 
-/// Splits a write into pieces the budget can actually reserve. A write larger
-/// than `maxQueuedBytesPerStream` used to park on a reservation that could
-/// never succeed and fail with E_BACKPRESSURE_TIMEOUT; queued piece by piece,
-/// each piece waits for headroom like any other write.
-pub(super) fn write_pieces(bytes: Vec<u8>, budget: Option<&StreamBudget>) -> Vec<Vec<u8>> {
-    let max = budget.map_or(0, StreamBudget::max_reservation);
-    match usize::try_from(max) {
-        Ok(max) if max > 0 && bytes.len() > max => bytes.chunks(max).map(<[u8]>::to_vec).collect(),
-        _ => vec![bytes],
-    }
-}
-
 pub(super) fn should_reset_on_oversized_chunk(sz: u64, budget: &Option<StreamBudget>) -> bool {
     budget.as_ref().is_some_and(|b| sz > b.max_stream)
 }
 
 /// Budget in force for a deferred stream, materializing the retained config on
 /// first use. Whichever half of the stream is touched first — a read or a write
-/// — installs the budget, and both then share the same per-stream counter.
+/// — installs the budget; the send half derives its own counter from it with
+/// [`StreamBudget::for_send`].
 pub(super) fn installed_budget(
     budget: &Mutex<Option<StreamBudget>>,
     deferred: &Mutex<Option<DeferredStreamBudgetConfig>>,

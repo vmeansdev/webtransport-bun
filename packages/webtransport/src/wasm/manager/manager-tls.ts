@@ -73,6 +73,8 @@ export function buildManagerMetricsSnapshot(params: {
 	queuedBytesGlobal: number;
 	backpressureWaitCount: number;
 	backpressureTimeoutCount: number;
+	streamWriteWaitCount: number;
+	streamWriteTimeoutCount: number;
 }): MetricsSnapshot {
 	const rust = parseCounterSnapshot(() => params.endpoint.governorSnapshot());
 	const tls = parseCounterSnapshot(() => params.endpoint.tlsSnapshot());
@@ -96,6 +98,8 @@ export function buildManagerMetricsSnapshot(params: {
 		queuedBytesGlobal: params.queuedBytesGlobal,
 		backpressureWaitCount: params.backpressureWaitCount,
 		backpressureTimeoutCount: params.backpressureTimeoutCount,
+		streamWriteWaitCount: params.streamWriteWaitCount,
+		streamWriteTimeoutCount: params.streamWriteTimeoutCount,
 		rateLimitedCount:
 			(rust.rateLimitedHandshakeCount ?? 0) +
 			(rust.rateLimitedStreamOpenCount ?? 0) +

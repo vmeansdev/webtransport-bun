@@ -41,6 +41,11 @@ downstream latency. Identify peers that are not draining, confirm the configured
 timeout is intentional, and preserve bounded failure instead of disabling the
 deadline.
 
+This series and its alert count server datagram sends only. Stream writes that
+time out are `webtransport_stream_write_timeout_total`, which no shipped rule
+alerts on; `docs/OPERATIONS.md`, "Alerting on stream writes", gives the
+expressions to start from.
+
 <a id="rate-limiting"></a>
 ## Rate limiting
 

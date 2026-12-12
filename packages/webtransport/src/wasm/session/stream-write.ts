@@ -37,6 +37,7 @@ export async function writeAllToWasmStream(
 		mgr.options.limits.backpressureTimeoutMs,
 	);
 	let lastProgress = performance.now();
+	let waited = false;
 	while (off < data.length) {
 		if (isSessionEnded()) throw sessionEndedError();
 		const stopCode = getStopCode();
@@ -54,8 +55,13 @@ export async function writeAllToWasmStream(
 			);
 		}
 		if (off < data.length) {
+			if (!waited) {
+				waited = true;
+				mgr.metrics.recordStreamWrite(session, "wait");
+			}
 			const remainingMs = deadline.remainingMs();
 			if (remainingMs <= 0) {
+				mgr.metrics.recordStreamWrite(session, "timeout");
 				sessionLog(session)?.streamWriteTimeout();
 				throw new WebTransportError(
 					E_BACKPRESSURE_TIMEOUT,

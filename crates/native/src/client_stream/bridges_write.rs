@@ -1,5 +1,6 @@
 //! Background write-bridge tasks for bidi and uni send streams.
 
+use super::send_budget::{SendChunk, SEND_STEP_BYTES};
 use super::*;
 use crate::stream_fault::StreamFault;
 use crate::RUNTIME;
@@ -39,8 +40,8 @@ enum Idle {
 /// quinn finishes a dropped stream. After the connection closed that finish
 /// puts nothing on the wire.
 ///
-/// Every await that can block on the peer (the next command, `write_all`, the
-/// FIN ack) is raced against the out-of-band abort, so a reset takes effect
+/// Every await that can block on the peer (the next command, a chunk's write,
+/// the FIN ack) is raced against the out-of-band abort, so a reset takes effect
 /// even with a full command queue behind a write stalled on flow control. On
 /// abort the QUIC stream is reset with the caller's code, the queue is closed
 /// and drained (dropping each queued chunk releases its byte reservation,
@@ -107,16 +108,16 @@ pub(super) async fn run_write_bridge(
                 }
             };
             match cmd {
-                StreamCmd::Data(chunk) => {
-                    // The chunk holds its byte reservation until it drops at the
-                    // end of this arm, after the write completes, fails or aborts.
+                StreamCmd::Data(mut chunk) => {
                     let written =
-                        abortable(&state.abort, send_stream.write_all(chunk.as_bytes())).await;
-                    // On failure close the queue while the chunk still holds its
-                    // bytes: releasing them wakes writers parked on the budget,
-                    // and an open queue would take (and resolve) their data only
-                    // for the drain below to drop it unsent. The fault is
-                    // recorded first, so a woken writer reports it.
+                        abortable(&state.abort, write_releasing(&mut send_stream, &mut chunk))
+                            .await;
+                    // On failure close the queue while the chunk still holds
+                    // what the transport has not taken: releasing it wakes
+                    // writers parked on the budget, and an open queue would
+                    // take (and resolve) their data only for the drain below to
+                    // drop it unsent. The fault is recorded first, so a woken
+                    // writer reports it.
                     match written {
                         Ok(Ok(())) => {}
                         Ok(Err(e)) => {
@@ -167,6 +168,30 @@ pub(super) async fn run_write_bridge(
     }
 }
 
+/// Write the whole chunk, giving its bytes back as the transport accepts
+/// them, [`SEND_STEP_BYTES`] or more at a time and the rest at the end, so a
+/// stream that holds a cap-sized chunk regains room while it drains. A chunk
+/// the transport takes in one call costs one release, as a single
+/// `write_all` did.
+async fn write_releasing(
+    send_stream: &mut wtransport::SendStream,
+    chunk: &mut SendChunk,
+) -> std::result::Result<(), wtransport::error::StreamWriteError> {
+    let len = chunk.as_bytes().len();
+    let mut offset = 0;
+    let mut accepted = 0;
+    while offset < len {
+        let n = send_stream.write(&chunk.as_bytes()[offset..]).await?;
+        offset += n;
+        accepted += n;
+        if accepted >= SEND_STEP_BYTES || offset == len {
+            chunk.release_part(accepted);
+            accepted = 0;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn spawn_bidi_write_bridge_on(
     rt: &tokio::runtime::Runtime,
     send_stream: wtransport::SendStream,
@@ -199,7 +224,7 @@ pub(crate) fn spawn_uni_send_bridge_on(
     let bridge_state = Arc::clone(&state);
     rt.spawn(async move {
         let _guard = guard;
-        // Each StreamCmd::Data carries its own reservation via StreamChunk.
+        // Each StreamCmd::Data carries its own reservation via SendChunk.
         drop(budget);
         run_write_bridge(send_stream, write_rx, bridge_state).await;
     });

@@ -213,8 +213,10 @@ changed, why, and how to migrate.
   stream was destroyed"). Messages are unchanged, so code reading
   `err.message` keeps working; prefer `err.code`.
 - **Stream lifecycle.** A failed write (`E_STOP_SENDING`, or the new
-  `E_BACKPRESSURE_TIMEOUT` once a write waits longer than
-  `backpressureTimeoutMs`; 0.3.0 had no write deadline) destroys the Node
+  `E_BACKPRESSURE_TIMEOUT` once a write goes `backpressureTimeoutMs` without
+  progress, a step of 16 KiB or the write's rest on native; 0.3.0 had no
+  write deadline and refused a write over the byte budget at once with
+  `E_QUEUE_FULL`) destroys the Node
   stream and resets its send half, where 0.3.0 left it open with later write
   callbacks never running. `reset()` takes effect at once instead of queueing
   behind pending data. When a session ends, bytes a server stream received but
@@ -917,6 +919,22 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Added
 
+- **Stream write counters: `streamWriteWaitCount` and
+  `streamWriteTimeoutCount`.** Both engines, on the server `MetricsSnapshot`,
+  every server and client `SessionMetricsSnapshot` and the `/portable` session
+  snapshot, and as `webtransport_stream_write_wait_total` and
+  `webtransport_stream_write_timeout_total` in `metricsToPrometheus()`. A
+  stream write that could not be taken at once counts one wait however often
+  it waits; a write that fails at its own deadline with
+  `E_BACKPRESSURE_TIMEOUT` counts one timeout (also a wait), and the later
+  writes that report the same failure count nothing. Until now no public
+  metric counted stream write timeouts: `backpressureWaitCount` /
+  `backpressureTimeoutCount` count server datagram sends only, on both
+  engines, and still do (their Prometheus `HELP` now says so). How to alert
+  on them: `docs/OPERATIONS.md`, "Alerting on stream writes"; exact
+  definitions and where the engines differ: `docs/METRICS.md`, "Stream write
+  waits and timeouts", and `docs/PARITY_MATRIX.md`.
+
 - **`datagramsDroppedTransportBuffer`** on the server `MetricsSnapshot`, both
   engines, and `webtransport_datagrams_dropped_transport_buffer` in
   `metricsToPrometheus()`: the share of `datagramsDropped` the transport
@@ -1140,6 +1158,45 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Changed
 
+- **Native stream writes share send capacity in order, a step at a time.**
+  While a stream write of a session waits for send bytes, later writes on
+  that session wait behind it instead of taking the bytes it waits for, in
+  the order the writes started to wait (their first poll, not call order);
+  freed bytes go to the first waiting write whose own stream has room for
+  16 KiB (or the rest of the write), which takes 16 KiB while another
+  waiting write could also go, else all the room there is. Send bytes are
+  given back as QUIC accepts them, in steps of at least 16 KiB, so
+  `queuedBytes` and `queuedBytesGlobal` fall while a piece drains.
+  `backpressureTimeoutMs` now bounds each step: a write fails with
+  `E_BACKPRESSURE_TIMEOUT` only after that long with none of its bytes
+  admitted, however long the whole write takes. Writes on one native send
+  handle run one at a time, whole, first come by first poll; a write waiting
+  behind another counts that wait against its first step. A write that fails
+  or is abandoned after part of it was admitted resets the send half (code
+  0) before the next write runs, and later writes and `finishWait()` report
+  its error (`E_BACKPRESSURE_TIMEOUT` or `E_SESSION_CLOSED`, else
+  `E_STREAM_RESET`); a FIN never follows truncated data. `finish()` during a
+  write still returns at once: the FIN goes out when that write ends whole,
+  the half is reset if it leaves a prefix, and a write that had admitted
+  nothing is rejected before a clean FIN. A write waiting for send room
+  settles at once when its half ends (`reset()`, `finish()`,
+  `finishWait()`, `dispose()`, the peer's STOP_SENDING, a failed transport
+  write, the connection closing). On a server the order spans sessions:
+  sessions waiting on the server-wide cap (`maxQueuedBytesGlobal`) take
+  global bytes in turn, in the order they first waited, and a session whose
+  own half is full (its peer reads nothing) is skipped and delays nobody.
+  Measured through a 1.5 MiB/s path (3 runs each,
+  `docs/OPERATIONS.md`, "Flow-control windows"): 64 concurrent 256 KiB
+  writes, 64 of 64 (34 before); 8 writes parked behind 32 streams of fresh
+  16 KiB writes, 8 of 8 (0 before); three back-to-back 256 KiB writes at 40
+  KiB/s, 3 of 3 (the third timed out before); four back-to-back 256 KiB
+  writes on each of 64 streams, all 64 streams (10 to 16 before); with two
+  sessions of a server keeping a 1.5 MiB global send half full of fresh
+  writes, four other sessions' 256 KiB writes, 16 of 16 (0 of 8 in four of
+  six runs before). Until 1.0.0 a waiting write re-checked every 50 ms, any
+  later write of any session could take the bytes first, it needed room for its whole piece (up to 256 KiB at the
+  defaults), concurrent writes on one stream could interleave, and a failed
+  write's admitted prefix could be followed by later data or a FIN.
 - **Engine-owned payload delivery (native).** Datagrams and stream chunks of
   256 KiB or less now reach JavaScript as engine-owned `ArrayBuffer` copies
   whose bytes the engine's garbage collector accounts for. Under sustained
@@ -1245,6 +1302,22 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- No stream is starved of connection flow-control credit by streams that
+  wrote after it. When the peer's connection window held writes back, the
+  vendored quinn-proto woke the waiting streams last in, first out and the
+  first one to write took the whole increase, then queued again ahead of the
+  rest; one stream won every increase until it was done. Now every waiting
+  stream is woken, oldest first, with an equal share of each increase,
+  valid for that round; a spent share holds a stream back only while data
+  is in flight, so the acknowledgement is sure to wake it, and a stream that
+  spent its share and went quiet writes on at once.
+  Measured through a 1.5 MiB/s path with 64 streams writing 256 KiB at once:
+  native, with caps raised so all 64 writes are accepted at once, accepted
+  bytes waited up to 10.7 s before leaving and 48 streams went over 2.5 s
+  without a byte; now the longest gap is 0.41 to 0.83 s (3 runs each). A WASM
+  client to a WASM server now completes all 64 writes (45 to 47 before), and
+  128 WASM writers echoed on loopback all complete (94, 99 and 128 before).
+  `docs/OPERATIONS.md` states how each engine shares send capacity.
 - Concurrent wasm stream writes on one connection share freed send capacity
   in turn: the endpoint wakes the write that has waited longest since it last
   got bytes in, and each write that gets bytes in wakes the next. Every parked

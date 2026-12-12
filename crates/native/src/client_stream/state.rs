@@ -69,6 +69,12 @@ pub(super) async fn abortable<F: std::future::Future>(
 pub struct WriteState {
     pub(super) fault: Mutex<Option<StreamFault>>,
     pub(super) abort: SendAbort,
+    /// Woken, for every waiter, when the half ends: a recorded fault, a reset,
+    /// a finish or a dispose. A write waiting for send room settles on it at
+    /// once. The abort latch stays the bridge's alone: it wakes one waiter.
+    pub(super) ended: Notify,
+    /// One write at a time.
+    pub(super) gate: super::write_gate::WriteGate,
 }
 
 impl WriteState {
@@ -76,7 +82,16 @@ impl WriteState {
         Arc::new(Self {
             fault: Mutex::new(None),
             abort: SendAbort::new(),
+            ended: Notify::new(),
+            gate: Default::default(),
         })
+    }
+
+    /// Reset the half out of band with `code` (the first reset wins) and wake
+    /// every write waiting on it.
+    pub(super) fn abort(&self, code: u32) {
+        self.abort.fire(code);
+        self.ended.notify_waiters();
     }
 
     pub(super) fn fault(&self) -> Option<StreamFault> {
@@ -90,6 +105,7 @@ impl WriteState {
                 *guard = Some(fault);
             }
         }
+        self.ended.notify_waiters();
     }
 }
 
@@ -165,7 +181,7 @@ pub(super) fn admission_deadline(budget: Option<&StreamBudget>) -> Option<tokio:
 pub(crate) enum StreamCmd {
     /// Outbound stream data carrying its own byte-budget reservation, so a
     /// buffered write released on teardown cannot leak the budget.
-    Data(StreamChunk),
+    Data(super::send_budget::SendChunk),
     Finish,
     FinishWithAck(oneshot::Sender<std::result::Result<(), StreamFault>>),
 }

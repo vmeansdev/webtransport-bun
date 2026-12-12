@@ -889,6 +889,53 @@ below). Until 1.0.0 a wasm finish completed as soon as the FIN was queued and
 gave the slot back at once, so `await writer.close(); session.close()` lost
 the bytes still in flight.
 
+Native stream writes are admitted in steps. A write's bytes enter the
+stream's queue ahead of QUIC in pieces charged to the byte budgets; a write
+that has to wait for budget takes a piece of at least 16 KiB (or the rest of
+the write) each time its turn comes. A native stream write fails with
+`E_BACKPRESSURE_TIMEOUT` only after `backpressureTimeoutMs` with no progress,
+progress being a step of at least 16 KiB or the write's remainder admitted;
+there is no cap on the whole write's time (a wasm write fails after
+`backpressureTimeoutMs` with no byte accepted by QUIC; `docs/PARITY_MATRIX.md`).
+While one of a session's writes waits, later writes of that session wait
+behind it, in the order their write promises were first polled (not call
+order). On a server, writes waiting on the server-wide cap
+(`maxQueuedBytesGlobal`) are ordered across sessions as well: sessions take
+global bytes in turn, in the order they first waited, a step at a time while
+another session waits, and a session whose own send half is full (its peer
+reads nothing) is skipped, so it delays no other session; its admitted bytes
+still count against the cap until they are sent or its session ends
+(`docs/OPERATIONS.md`, "Flow-control windows"). Writes on one stream run one at a time, first come by first poll,
+each admitted whole before the next starts; a write waiting behind another on
+the same stream counts that wait against its first step and can fail with
+`E_BACKPRESSURE_TIMEOUT` while the stream is still progressing. A write that
+fails (or whose promise is dropped) after part of it was admitted resets the
+send half natively (RESET_STREAM code 0) before the next write may start, so
+the peer never reads a FIN after truncated data; its error becomes the half's
+error, so later writes and `finishWait()` reject with it
+(`E_BACKPRESSURE_TIMEOUT` or `E_SESSION_CLOSED`, else `E_STREAM_RESET`).
+Because pieces are small, a reset can also discard bytes of an earlier write
+on that stream that had resolved but were still queued. A sync `finish()`
+during a write returns at once as before: the FIN is queued when that write
+ends whole, the half is reset instead if the write leaves a prefix, and a
+write that had admitted nothing is rejected and followed by a clean FIN.
+`finishWait()` does not wait for a write in flight to complete: it ends the
+half the same way, so that write stops at its next piece (a write with a
+prefix admitted fails with `E_STREAM_RESET` and the peer reads a reset), and
+then reports the real outcome, rejecting with the truncated write's error.
+Await the write before calling `finishWait()` to send all of it.
+
+Both engines count stream writes that wait and writes that time out, in
+`streamWriteWaitCount` and `streamWriteTimeoutCount` on every session snapshot
+and the server snapshot: a write counts one wait the first time any part of it
+has to wait (for budget, for an earlier write on the same stream, or for room
+in the stream's queue on native; for transport credit on wasm), however often
+it waits, and one timeout when it fails at its own deadline with
+`E_BACKPRESSURE_TIMEOUT`; later writes that report that same error count
+nothing. Datagram sends are counted in `backpressureWaitCount` /
+`backpressureTimeoutCount` instead (`docs/METRICS.md`, "Stream write waits
+and timeouts").
+
 A failed write ends the stream. When a write or the closing `finish` fails
 (the peer's STOP_SENDING, or `E_BACKPRESSURE_TIMEOUT`), the failing callback or
 promise carries that error, the send half is reset natively (RESET_STREAM
@@ -937,8 +984,12 @@ export type MetricsSnapshot = {
   datagramsSkippedQueueFull?: number;
 
   queuedBytesGlobal: number;
+  /** Server datagram sends that waited / timed out. */
   backpressureWaitCount: number;
   backpressureTimeoutCount: number;
+  /** Stream writes that waited, once per write / failed with E_BACKPRESSURE_TIMEOUT. */
+  streamWriteWaitCount: number;
+  streamWriteTimeoutCount: number;
   datagramMirrorCalls?: number;
   datagramMirrorTargets?: number;
 
@@ -966,6 +1017,9 @@ export type SessionMetricsSnapshot = {
   datagramsOut: number;
   streamsActive: number;
   queuedBytes: number;
+  /** This session's stream writes that waited / timed out. */
+  streamWriteWaitCount: number;
+  streamWriteTimeoutCount: number;
   /** Native only. This session's stream slots released by garbage collection. */
   streamsAbandoned?: number;
   /** Active streams unused for limits.streamIdleWarningMs (see "Idle streams"). */

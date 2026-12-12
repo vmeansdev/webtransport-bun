@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 pub struct ClientUniSendHandle {
     write_tx: Mutex<Option<mpsc::Sender<StreamCmd>>>,
     budget: Option<StreamBudget>,
-    write_error_slot: Option<WriteErrorSlot>,
+    write_error_slot: WriteErrorSlot,
     /// See `ClientBidiStreamHandle::finished`.
     finished: AtomicBool,
     /// False only for a server-created stream the create call has not yet
@@ -44,7 +44,9 @@ impl ClientUniSendHandle {
         Self {
             write_tx: Mutex::new(Some(write_tx)),
             budget,
-            write_error_slot,
+            // A handle built without a bridge (tests) still gets the state a
+            // waiting write settles on.
+            write_error_slot: write_error_slot.unwrap_or_else(WriteState::new),
             finished: AtomicBool::new(false),
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
@@ -65,8 +67,15 @@ impl ClientUniSendHandle {
         self.delivered.store(true, Ordering::Release);
     }
 
-    fn dispose_resources(&self) {
+    /// The half is over: set `finished`, then wake a write waiting for send
+    /// room so it settles now.
+    fn end_half(&self) {
         self.finished.store(true, Ordering::Release);
+        self.write_error_slot.ended.notify_waiters();
+    }
+
+    fn dispose_resources(&self) {
+        self.end_half();
         if let Ok(mut write) = self.write_tx.lock() {
             write.take();
         }
@@ -113,9 +122,9 @@ impl ClientUniSendHandle {
 
     pub(crate) async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {
         if self.finished.load(Ordering::Acquire) {
-            return Err(ended_half_error(self.write_error_slot.as_deref()));
+            return Err(ended_half_error(Some(&self.write_error_slot)));
         }
-        if let Some(fault) = self.write_error_slot.as_ref().and_then(|s| s.fault()) {
+        if let Some(fault) = self.write_error_slot.fault() {
             return Err(fault.into_napi());
         }
         let tx = self
@@ -128,58 +137,36 @@ impl ClientUniSendHandle {
         if bytes.is_empty() {
             return Ok(());
         }
-        for bytes in write_pieces(bytes, self.budget.as_ref()) {
-            let sz = bytes.len() as u64;
-            // See the bidi write: one deadline per piece for reserve + enqueue.
-            let deadline = admission_deadline(self.budget.as_ref());
-            if let (Some(b), Some(deadline)) = (self.budget.as_ref(), deadline) {
-                // Reliable-stream backpressure: park until budget frees (lossless)
-                // instead of erroring, bounded by the backpressure timeout and
-                // ended by the session's end.
-                b.reserve_for_write(sz, deadline).await?;
-            }
-            // Build the chunk immediately after reserving so it owns the reservation:
-            // the finish re-check (and a send failure) below then drop it and release
-            // the bytes. Building it after the re-check would leak the reservation.
-            let chunk = StreamChunk::new(bytes, self.budget.clone(), sz);
-            if self.finished.load(Ordering::Acquire) {
-                return Err(ended_half_error(self.write_error_slot.as_deref()));
-            }
-            // On timeout or send failure the chunk drops here, releasing its
-            // reservation, and nothing of it is ever written.
-            enqueue_before(
-                &tx,
-                StreamCmd::Data(chunk),
-                deadline,
-                self.write_error_slot.as_deref(),
-                self.budget.as_ref(),
-            )
-            .await?;
-            // The session may have ended while the chunk went in.
-            super::state::admitted_before_end(self.budget.as_ref())?;
-        }
-        Ok(())
+        let target = WriteTarget {
+            tx: &tx,
+            budget: self.budget.as_ref(),
+            finished: &self.finished,
+            state: &self.write_error_slot,
+        };
+        admit_write(target, bytes).await
     }
 
     #[napi]
     pub fn reset(&self, code: u32) -> WtResult<()> {
         self.finished.store(true, Ordering::Release);
         // Out of band: the bridge may be parked in write_all with a full queue.
-        if let Some(state) = self.write_error_slot.as_ref() {
-            state.abort.fire(code);
-        }
+        self.write_error_slot.abort(code);
         Ok(())
     }
 
     #[napi]
     pub fn finish(&self) -> WtResult<()> {
-        self.finished.store(true, Ordering::Release);
+        self.end_half();
         let tx = self
             .write_tx
             .lock()
             .ok()
             .and_then(|guard| guard.as_ref().cloned());
-        send_ctrl_lossless(&tx, StreamCmd::Finish);
+        // A write in flight queues the FIN as it ends, or resets the half if
+        // it leaves part of itself queued.
+        if self.write_error_slot.gate.finish() {
+            send_ctrl_lossless(&tx, StreamCmd::Finish);
+        }
         Ok(())
     }
 
@@ -195,7 +182,7 @@ impl ClientUniSendHandle {
 
     pub(crate) async fn finish_wait_inner(&self) -> Result<()> {
         let _probe_method = await_probe::enter(&await_probe::FINISH_METHOD);
-        self.finished.store(true, Ordering::Release);
+        self.end_half();
         let tx = self
             .write_tx
             .lock()
@@ -204,15 +191,29 @@ impl ClientUniSendHandle {
             .cloned()
             .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
         let deadline = admission_deadline(self.budget.as_ref());
+        let state = &self.write_error_slot;
+        let target = WriteTarget {
+            tx: &tx,
+            budget: self.budget.as_ref(),
+            finished: &self.finished,
+            state,
+        };
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        enqueue_before(
-            &tx,
-            StreamCmd::FinishWithAck(done_tx),
-            deadline,
-            self.write_error_slot.as_deref(),
-            self.budget.as_ref(),
-        )
-        .await?;
+        {
+            // After the write in flight: it may have reset the half.
+            let _gate = state.gate.hold_for_finish(target, deadline).await?;
+            if state.abort.code().is_some() {
+                return Err(ended_half_error(Some(state)));
+            }
+            enqueue_before(
+                &tx,
+                StreamCmd::FinishWithAck(done_tx),
+                deadline,
+                Some(state),
+                self.budget.as_ref(),
+            )
+            .await?;
+        }
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),

@@ -466,3 +466,32 @@ fn concurrent_transport_buffer_folds_count_each_eviction_once() {
     );
     assert_drop_identity(&metrics);
 }
+
+#[test]
+fn stream_write_counters_reach_the_server_and_session_snapshots() {
+    let metrics = ServerMetrics::default();
+    metrics.stream_write_wait_count.store(5, Ordering::Relaxed);
+    metrics
+        .stream_write_timeout_count
+        .store(2, Ordering::Relaxed);
+    let snapshot = metrics.snapshot(None);
+    assert_eq!(snapshot.stream_write_wait_count, 5.0);
+    assert_eq!(snapshot.stream_write_timeout_count, 2.0);
+
+    let session = crate::session_registry::SessionMetrics::default();
+    session.stream_write_wait_count.store(3, Ordering::Relaxed);
+    session
+        .stream_write_timeout_count
+        .store(1, Ordering::Relaxed);
+    let snapshot = crate::session::session_metrics_snapshot_from(Some(&session));
+    assert_eq!(snapshot.stream_write_wait_count, 3.0);
+    assert_eq!(snapshot.stream_write_timeout_count, 1.0);
+    let none = crate::session::session_metrics_snapshot_from(None);
+    assert_eq!(
+        (
+            none.stream_write_wait_count,
+            none.stream_write_timeout_count
+        ),
+        (0.0, 0.0)
+    );
+}

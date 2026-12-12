@@ -9,8 +9,8 @@ use rustc_hash::FxHashMap;
 use tracing::{debug, error, trace};
 
 use super::{
-    PendingStreamsQueue, Recv, Retransmits, Send, SendState, ShouldTransmit, StreamEvent,
-    StreamHalf, ThinRetransmits,
+    CreditShare, PendingStreamsQueue, Recv, Retransmits, Send, SendState, ShouldTransmit,
+    StreamEvent, StreamHalf, ThinRetransmits,
 };
 use crate::{
     Dir, MAX_STREAM_COUNT, Side, StreamId, TransportError, VarInt,
@@ -104,10 +104,17 @@ pub struct StreamsState {
     pub(super) pending: PendingStreamsQueue,
 
     events: VecDeque<StreamEvent>,
-    /// Streams blocked on connection-level flow control or stream window space
+    /// Streams blocked on connection-level flow control that got zero bytes in their last
+    /// woken round, drained before `connection_blocked` so tail streams never starve
+    pub(super) connection_blocked_dry: VecDeque<StreamId>,
+    /// Streams blocked on connection-level flow control or stream window space, oldest first
     ///
     /// Streams are only added to this list when a write fails.
-    pub(super) connection_blocked: Vec<StreamId>,
+    pub(super) connection_blocked: VecDeque<StreamId>,
+    /// Streams taken from `connection_blocked` whose `Writable` event is not yet returned
+    connection_unblocked: VecDeque<StreamId>,
+    /// Streams woken with a share of the connection credit, until the next round ends it
+    credit_holders: Vec<StreamId>,
     /// Connection-level flow control budget dictated by the peer
     pub(super) max_data: u64,
     /// The initial receive window
@@ -171,7 +178,10 @@ impl StreamsState {
             send_streams: 0,
             pending: PendingStreamsQueue::new(),
             events: VecDeque::new(),
-            connection_blocked: Vec::new(),
+            connection_blocked_dry: VecDeque::new(),
+            connection_blocked: VecDeque::new(),
+            connection_unblocked: VecDeque::new(),
+            credit_holders: Vec::new(),
             max_data: 0,
             receive_window: receive_window.into(),
             local_max_data: receive_window.into(),
@@ -250,7 +260,10 @@ impl StreamsState {
         self.send_streams = 0;
         self.data_sent = 0;
         self.buffered_data = 0;
+        self.connection_blocked_dry.clear();
         self.connection_blocked.clear();
+        self.connection_unblocked.clear();
+        self.credit_holders.clear();
         self.data_blocked_limit = None;
     }
 
@@ -824,7 +837,7 @@ impl StreamsState {
                     // window. In order to get unblocked when the window relaxes
                     // it needs to be in the connection blocked list.
                     ss.connection_blocked = true;
-                    self.connection_blocked.push(id);
+                    self.connection_blocked.push_back(id);
                 }
             }
         } else if id.initiator() == self.side && self.is_local_unopened(id) {
@@ -852,25 +865,106 @@ impl StreamsState {
             return Some(StreamEvent::Opened { dir });
         }
 
-        if self.write_limit() > 0 {
-            while let Some(id) = self.connection_blocked.pop() {
-                let stream = match self.send.get_mut(&id).and_then(|s| s.as_mut()) {
-                    None => continue,
-                    Some(s) => s,
-                };
-
-                debug_assert!(stream.connection_blocked);
-                stream.connection_blocked = false;
-
-                // If it's no longer sensible to write to a stream (even to detect an error) then don't
-                // report it.
-                if stream.is_writable() && stream.max_data > stream.offset() {
-                    return Some(StreamEvent::Writable { id });
-                }
-            }
+        if self.write_limit() > 0
+            && (!self.connection_blocked_dry.is_empty() || !self.connection_blocked.is_empty())
+        {
+            self.share_connection_credit();
+        }
+        if let Some(id) = self.connection_unblocked.pop_front() {
+            return Some(StreamEvent::Writable { id });
         }
 
         self.events.pop_front()
+    }
+
+    /// Wake every connection-blocked stream, oldest first, each with an equal share of the
+    /// connection-level credit available now
+    ///
+    /// The share caps what the stream may write before it queues again behind the others, so
+    /// the first woken writer cannot take all of the credit. A share reserves nothing: credit a
+    /// woken stream never writes stays available to the others. Only the peer's credit is
+    /// shared, not the local send window, which acknowledgements free a packet at a time.
+    ///
+    /// A share lasts one round. Earlier holders that have written since they were woken lose
+    /// theirs here. Holders that have not written yet may simply not have run yet: they count
+    /// as takers while the peer's limit is the one they were woken under (so the share does not
+    /// depend on the order the woken writers run in), and their caps become this round's share.
+    /// Once the peer has raised the limit, a holder that still has not written no longer counts,
+    /// so a stream whose application stopped writing cannot dilute the others for long.
+    fn share_connection_credit(&mut self) {
+        /// Floor on a stream's connection-credit share (~one QUIC packet payload) so many
+        /// streams sharing a small connection window do not fragment into tiny STREAM frames.
+        const MIN_CREDIT_SHARE: u64 = 1_200;
+
+        let mut woken =
+            Vec::with_capacity(self.connection_blocked_dry.len() + self.connection_blocked.len());
+        while let Some(id) = self
+            .connection_blocked_dry
+            .pop_front()
+            .or_else(|| self.connection_blocked.pop_front())
+        {
+            let stream = match self.send.get_mut(&id).and_then(|s| s.as_mut()) {
+                None => continue,
+                Some(s) => s,
+            };
+
+            debug_assert!(stream.connection_blocked);
+            stream.connection_blocked = false;
+            stream.connection_credit = None;
+
+            // If it's no longer sensible to write to a stream (even to detect an error) then don't
+            // report it.
+            if stream.is_writable() && stream.max_data > stream.offset() {
+                woken.push(id);
+            }
+        }
+        if woken.is_empty() {
+            return;
+        }
+
+        let max_data = self.max_data;
+        let send = &mut self.send;
+        let mut waiting = 0;
+        self.credit_holders.retain(|id| {
+            let Some(stream) = send.get_mut(id).and_then(|s| s.as_mut()) else {
+                return false;
+            };
+            match stream.connection_credit {
+                Some(share) if !share.used && stream.is_writable() => {
+                    waiting += (share.max_data == max_data) as u64;
+                    true
+                }
+                _ => {
+                    stream.connection_credit = None;
+                    false
+                }
+            }
+        });
+        let takers = woken.len() as u64 + waiting;
+        let left = (self.max_data - self.data_sent)
+            .div_ceil(takers)
+            .max(MIN_CREDIT_SHARE);
+        for id in &self.credit_holders {
+            if let Some(share) = self
+                .send
+                .get_mut(id)
+                .and_then(|s| s.as_mut())
+                .and_then(|s| s.connection_credit.as_mut())
+            {
+                share.left = left;
+            }
+        }
+        for id in woken {
+            if let Some(stream) = self.send.get_mut(&id).and_then(|s| s.as_mut()) {
+                stream.connection_credit = Some(CreditShare {
+                    left,
+                    used: false,
+                    max_data,
+                });
+            }
+            self.credit_holders.push(id);
+            self.connection_unblocked.push_back(id);
+        }
     }
 
     /// Queues MAX_STREAM_ID frames in `pending` if needed
@@ -2323,6 +2417,49 @@ mod tests {
             Err(TransportErrorCode::STREAM_LIMIT_ERROR),
             "next_remote is now {}",
             server.next_remote[Dir::Bi as usize]
+        );
+    }
+
+    #[test]
+    fn duplicate_reset_stream_near_flow_control_limit() {
+        let mut client = make(Side::Client);
+        let a = StreamId::new(Side::Server, Dir::Uni, 0);
+        let b = StreamId::new(Side::Server, Dir::Uni, 1);
+        let window = client.local_max_data;
+        let reset = || frame::ResetStream {
+            id: a,
+            error_code: 0u32.into(),
+            final_offset: 4096u32.into(),
+        };
+        // Peer resets A after writing 4096 bytes that never arrived.
+        let _ = client.received_reset(reset()).unwrap();
+        assert_eq!(client.data_recvd, 4096);
+        assert_eq!(client.local_max_data, window + 4096);
+        // Peer then uses all of its connection credit on B while the app has read nothing.
+        let _ = client
+            .received(
+                frame::Stream {
+                    id: b,
+                    offset: 0,
+                    fin: false,
+                    data: Bytes::from(vec![0; window as usize]),
+                },
+                window as usize,
+            )
+            .unwrap();
+        assert_eq!(client.data_recvd, client.local_max_data);
+        // A retransmitted RESET_STREAM for A with the same final_offset must be ignored, not
+        // double-charged against flow control.
+        assert_eq!(client.received_reset(reset()), Ok(ShouldTransmit(false)));
+        // An inconsistent final_offset on a duplicate RESET_STREAM must still be rejected.
+        let bad = frame::ResetStream {
+            id: a,
+            error_code: 0u32.into(),
+            final_offset: 8192u32.into(),
+        };
+        assert_eq!(
+            client.received_reset(bad).map_err(|e| e.code),
+            Err(TransportErrorCode::FINAL_SIZE_ERROR)
         );
     }
 }

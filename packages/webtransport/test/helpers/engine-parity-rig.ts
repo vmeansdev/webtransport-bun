@@ -5,6 +5,7 @@ import { afterAll } from "bun:test";
 import {
 	connect as connectNative,
 	createServer as createNativeRootServer,
+	type MetricsSnapshot,
 	WebTransport,
 } from "../../src/index.js";
 import {
@@ -789,7 +790,8 @@ export type W3CBidi = {
 /**
  * A root server and a client of `engine`, both logging into `logs`: the
  * client is the engine's own session (`connect()` / `connectWasm()`) for
- * metrics, wrapped in its W3C facade for streams.
+ * metrics, wrapped in its W3C facade for streams. `serverMetrics` reads the
+ * server's `metricsSnapshot()`.
  */
 export async function idlePair(
 	engine: Engine,
@@ -805,6 +807,7 @@ export async function idlePair(
 	const cleanup: (() => unknown)[] = [];
 	let raw: { metricsSnapshot(): unknown; close(): void };
 	let client: ClientTransport;
+	let serverMetrics: () => MetricsSnapshot;
 	if (engine === "native") {
 		const server = createNativeRootServer({
 			host: "127.0.0.1",
@@ -817,6 +820,7 @@ export async function idlePair(
 			},
 		});
 		cleanup.push(() => server.close());
+		serverMetrics = () => server.metricsSnapshot();
 		const session = await withTimeout(
 			connectNative(`https://127.0.0.1:${server.address.port}`, {
 				tls: { insecureSkipVerify: true },
@@ -845,6 +849,7 @@ export async function idlePair(
 			},
 		});
 		cleanup.push(() => server.close());
+		serverMetrics = () => server.metricsSnapshot();
 		const addr = { address: "127.0.0.1", port: nextPort(8100, 1000) };
 		const { session, manager } = await withTimeout(
 			connectWasm(
@@ -891,6 +896,7 @@ export async function idlePair(
 		raw,
 		session,
 		incoming: session.incomingBidirectionalStreams.getReader(),
+		serverMetrics,
 		serverLogs,
 		clientLogs,
 		close,

@@ -80,6 +80,12 @@ pub struct ServerMetrics {
     pub queued_bytes_global_send: AtomicU64,
     pub backpressure_wait_count: AtomicU64,
     pub backpressure_timeout_count: AtomicU64,
+    /// Stream writes, across sessions, that had to wait to be admitted:
+    /// counted once per write. See `SessionMetrics::stream_write_wait_count`.
+    pub stream_write_wait_count: AtomicU64,
+    /// Stream writes, across sessions, that failed at their own deadline with
+    /// `E_BACKPRESSURE_TIMEOUT`.
+    pub stream_write_timeout_count: AtomicU64,
     /// Datagram sends that could not be served synchronously and had to take
     /// the parking N-API path. Every one of those hands JavaScript a promise
     /// backed by a ThreadsafeFunction — a host event-loop reference — so this
@@ -122,6 +128,9 @@ pub struct ServerMetrics {
     pub datagram_reflect_hold: LatencyHistogram,
     /// Wakes datagram senders competing for this server instance's global byte budget.
     pub(crate) datagram_capacity_notify: Arc<Notify>,
+    /// Sessions whose stream writes wait for the global send half, in the
+    /// order they first waited.
+    pub(crate) stream_send_line: crate::client_stream::ServerSendLine,
     pub rate_limited_count: AtomicU64,
     pub limit_exceeded_count: AtomicU64,
     /// Streams whose slot came back only when the garbage collector finalised

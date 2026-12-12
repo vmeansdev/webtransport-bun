@@ -69,6 +69,7 @@ impl ClientBidiStreamHandle {
         self.read_ownership.mark_consumed();
         fire_sink_stop(&self.sink);
         self.finished.store(true, Ordering::Release);
+        self.wake_waiting_writes();
         self.abort_read();
         if let Ok(mut stop) = self.stop_tx.lock() {
             if let Some(tx) = stop.take() {

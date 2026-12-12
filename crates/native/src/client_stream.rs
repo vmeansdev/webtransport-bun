@@ -15,6 +15,9 @@ mod idle_send;
 mod read_batch;
 mod read_direct;
 mod read_single;
+mod send_admission;
+mod send_admission_server;
+mod send_budget;
 mod sink_bridge;
 mod sink_ref;
 mod state;
@@ -23,9 +26,21 @@ mod uni_recv_init;
 mod uni_recv_ops;
 mod uni_recv_read;
 mod uni_send_handle;
+mod write_admit;
+mod write_gate;
 
 #[cfg(test)]
+mod bridge_release_tests;
+#[cfg(test)]
 mod client_stream_tests;
+#[cfg(test)]
+mod send_admission_server_tests;
+#[cfg(test)]
+mod send_admission_tests;
+#[cfg(test)]
+mod send_budget_tests;
+#[cfg(test)]
+mod write_admit_tests;
 
 use crate::RUNTIME;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -42,6 +57,8 @@ pub(crate) use discard::{
 };
 pub use guard::StreamGuard;
 pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
+pub(crate) use send_admission::StreamSendLine;
+pub(crate) use send_admission_server::ServerSendLine;
 pub use sink_ref::sink_buffer_refs_live_for_tests;
 pub(crate) use sink_ref::ActiveSink;
 pub(crate) use state::StreamCmd;
@@ -56,7 +73,7 @@ use chunk::{poll_once, resolve_batch_budget, ReadHold};
 use discard::{
     acquire_deferred_read_bridge_permit, end_unfinished_lazy_send, installed_budget,
     mark_abandoned_receive, should_reset_on_oversized_chunk, stop_bridge_started_after_abort,
-    stop_undelivered_receive, write_pieces, BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
+    stop_undelivered_receive, BUDGET_POLL_INTERVAL, STREAM_CHANNEL_CAPACITY,
 };
 use idle_send::read_ended_receive_half;
 use read_batch::{
@@ -73,6 +90,7 @@ use state::{
     abortable, admission_deadline, ended_half_error, enqueue_before, release_send_slot, LazySend,
     ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot,
 };
+use write_admit::{admit_write, WriteTarget};
 
 #[cfg(test)]
 use bridges_write::run_write_bridge;

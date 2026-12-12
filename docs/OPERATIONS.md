@@ -116,7 +116,8 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 - wasm: wtSessionsActive, sessionClosedCount (governor snapshot)
 - queuedBytesGlobal
 - datagramsDropped
-- backpressureTimeoutCount
+- backpressureTimeoutCount (datagram sends)
+- streamWriteWaitCount, streamWriteTimeoutCount (stream writes; see "Alerting on stream writes")
 - rateLimitedCount, limitExceededCount
 - streamsAbandoned (native; above zero is an application stream leak, see "Abandoned streams")
 - streamsIdle on session snapshots, and the `stream limit reached with <N> idle stream(s)` warning (both engines; see "Abandoned streams")
@@ -167,6 +168,8 @@ Recommended panels for Grafana (or equivalent):
 | Stream open p99 | `histogram_quantile(0.99, rate(webtransport_stream_open_latency_seconds_bucket[5m]))` | s |
 | Queued bytes | `webtransport_queued_bytes_global` | bytes |
 | Backpressure timeouts | `rate(webtransport_backpressure_timeout_total[5m])` | 1/s |
+| Stream write waits | `rate(webtransport_stream_write_wait_total[5m])` | 1/s |
+| Stream write timeouts | `rate(webtransport_stream_write_timeout_total[5m])` | 1/s |
 | Rate limited | `rate(webtransport_rate_limited_total[5m])` | 1/s |
 | Limit exceeded | `rate(webtransport_limit_exceeded_total[5m])` | 1/s |
 
@@ -213,10 +216,41 @@ exhausted in only one stream direction reads 50% and an 80% threshold never
 sees it; only a workload saturated in both directions (or one that also fills
 the datagram budget) can read above 80%. The shipped alert therefore fires at
 a sustained 40% as the early warning, and
-`webtransport_backpressure_timeout_total` is the signal that a budget actually
-ran out. That alert pages (>0.1/s for 10m) because the queue runbook already
-says to page when pressure comes with timeouts, and each timeout is a failed
-send (`E_BACKPRESSURE_TIMEOUT`) that users see.
+`webtransport_backpressure_timeout_total` is the signal that a datagram budget
+actually ran out. That alert pages (>0.1/s for 10m) because the queue runbook
+already says to page when pressure comes with timeouts, and each timeout is a
+failed send (`E_BACKPRESSURE_TIMEOUT`) that users see. It counts server
+datagram sends only; stream writes have their own counters, below.
+
+### Alerting on stream writes
+
+`webtransport_stream_write_wait_total` (`streamWriteWaitCount`) counts stream
+writes that could not be taken at once and had to wait, once per write;
+`webtransport_stream_write_timeout_total` (`streamWriteTimeoutCount`) counts
+stream writes that failed with `E_BACKPRESSURE_TIMEOUT` because a peer took
+none of their bytes (native: no 16 KiB step) for `backpressureTimeoutMs`.
+Both engines count them the same way (docs/METRICS.md, "Stream write waits
+and timeouts"). The shipped rules file does not alert on them yet; these are
+the expressions to start from:
+
+- A timeout is a failed write the application sees and its stream is reset,
+  so alert on any sustained rate, the way the datagram timeout alert does:
+  `sum by (server_id) (rate(webtransport_stream_write_timeout_total[5m])) > 0.1`
+  for 10m. On a server whose clients may legitimately stall, alert on the
+  share of waiting writes that time out instead:
+  `sum by (server_id) (rate(webtransport_stream_write_timeout_total[15m])) / clamp_min(sum by (server_id) (rate(webtransport_stream_write_wait_total[15m])), 1e-9) > 0.05`.
+- Waits are not failures: a writer faster than the path waits on every large
+  write by design. Use the wait rate as a ticket-level trend (a step change
+  after a deploy or in one region means readers or paths got slower), not as
+  a page.
+
+A timeout is always also a wait, so the ratio stays at most 1. A write that
+fails after a timeout on the same stream reports the same error and is not
+counted again, so the timeout counter is the number of writes that stalled
+to failure (in practice one per stalled stream), not the number of rejected
+`write()` calls. Per session, read
+`session.metricsSnapshot().streamWriteTimeoutCount` to find the sessions whose
+peers stall; sessions are not labelled in the Prometheus export.
 
 The 0.3 s handshake threshold includes the clients' round trips (see "Runbook:
 handshake p99 high"); raise it when your clients are far from the server.
@@ -302,7 +336,7 @@ what the host's handshake memory actually tolerates.
 - `idleTimeoutMs` (default 60s): connection closed if no activity for this duration.
 - Activity: any data sent or received (handshake, datagrams, stream data). QUIC keepalives may extend the window.
 - When idle timeout fires: session closes with appropriate code; `closed` promise resolves.
-- Slow-reader detection: a stream whose queued bytes are not drained within `backpressureTimeoutMs` fails with `E_BACKPRESSURE_TIMEOUT` and is reset. `backpressureTimeoutCount` counts datagram sends only; no public metric counts these stream timeouts, so count them in your error handlers.
+- Slow-reader detection: a stream write that gets no step of its bytes admitted for `backpressureTimeoutMs` (on native a step is 16 KiB or the rest of the write; see "Flow-control windows" below) fails with `E_BACKPRESSURE_TIMEOUT` and its send half is reset. A write that keeps making progress does not time out however long it takes, but progress reaches a native writer in jumps, not at the reader's rate: the reader's QUIC stack announces more stream credit only once an eighth of its stream window (`streamReceiveWindow`, by default `maxQueuedBytesPerStream`, 256 KiB) has been read, and a step is admitted only when 16 KiB of the write has been taken by the transport, so a jump a little short of a step can leave the next step waiting for a second one. A reader keeps a native writer alive if it drains at least the larger of 32 KiB and an eighth of its stream window within every `backpressureTimeoutMs`: 6.4 KiB/s at the defaults. Measured (one native writer, one 1 MiB write, the reader pacing itself per chunk, defaults on both sides): 4 and 6 KiB/s fail with `E_BACKPRESSURE_TIMEOUT` 5 s after the reader's buffers fill, 7 KiB/s ran 120 s without failing, 8, 9, 10 and 16 KiB/s complete; with the reader's `maxQueuedBytesPerStream` at 16 KiB (a 2 KiB window update), 3.4, 4 and 5 KiB/s still fail and 6 KiB/s completes, so do not size the reader below the 32 KiB floor. These timeouts are counted in `streamWriteTimeoutCount` (`webtransport_stream_write_timeout_total`), not in `backpressureTimeoutCount`, which counts datagram sends only; see "Alerting on stream writes".
 
 ## Runbook: handshake p99 high
 
@@ -357,7 +391,9 @@ When stream open p99 > 20ms:
 ## Runbook: queued bytes climb
 When `queuedBytesGlobal` rises and stays high:
 - **Cause**: Slow consumers (clients not reading), too many concurrent streams, or bursty senders.
-- **Check**: `streamsActive`, `backpressureWaitCount` / `backpressureTimeoutCount`,
+- **Check**: `streamsActive`, `backpressureWaitCount` / `backpressureTimeoutCount`
+  (datagram sends), `streamWriteWaitCount` / `streamWriteTimeoutCount` (stream
+  writes waiting on those readers),
   `datagramsDroppedQueueSession` / `datagramsDroppedQueueGlobal`, and per-session
   `session.metricsSnapshot().queuedBytes` to find the sessions holding the bytes.
   (`datagramsIn` and `datagramsOut` count opposite directions; their difference
@@ -371,7 +407,7 @@ When `queuedBytesGlobal` rises and stays high:
 ## Runbook: tuning limits safely
 - **Start conservative**: `maxSessions` 200–500, `maxQueuedBytesPerStream` 256 KiB.
 - **Increase gradually**: After soak/load tests, bump by ~20% and re-run tests.
-- **Monitor**: Track `limitExceededCount`, `rateLimitedCount`, `backpressureTimeoutCount` after changes.
+- **Monitor**: Track `limitExceededCount`, `rateLimitedCount`, `backpressureTimeoutCount`, `streamWriteTimeoutCount` after changes.
 - **Avoid**: Setting `maxQueuedBytesGlobal` > 512 MiB without load testing; unbounded growth risks OOM.
 
 ## RSS trend analysis
@@ -623,43 +659,120 @@ ahead of QUIC and counts it. A writer whose peer does not read sees the same
 thing on both engines: writes complete until those bounds are full, then a
 write waits and fails with `E_BACKPRESSURE_TIMEOUT` after
 `backpressureTimeoutMs`; native accepts about one stream budget more before
-it waits. `backpressureTimeoutMs` bounds how long one write goes without a
-byte accepted, not how long the connection goes without progress, so
+it waits. `backpressureTimeoutMs` bounds how long one write goes without progress (a
+byte accepted on wasm, a 16 KiB step admitted on native), not how long the
+connection goes without progress, so
 concurrent writes on one connection depend on how freed send capacity is
 shared out:
 
-- **Wasm** offers it to one parked write at a time, the one that has waited
-  longest since it last got bytes in; a write that gets bytes in wakes the
-  next, and a write that gets none ends the turn. A write that gets its
-  turn usually takes the capacity until it is done, so writes complete
-  whole, one after another, and a write at the back of the queue gets no
-  bytes until those ahead of it finish: it fails with
-  `E_BACKPRESSURE_TIMEOUT` once the writes ahead of it need longer than
-  `backpressureTimeoutMs` to finish, however much the path carries in that
-  time. Measured, a WASM client with 64 streams each writing 256 KiB at once:
-  to a WASM server on loopback that drains them, all 64 in about 2.1 s;
-  echoed back and read, all 64 in about 3.5 to 3.8 s; through a path capped
-  at 1.5 MiB/s, all 64 in about 10.7 s to a native server (the path's minimum
-  being 10.7 s), but to a WASM server 45 or 46 of 64 completed and 18 or 19
-  failed at 5 s (3 runs). With 128 such writers echoed on loopback 0, 19 and
-  46 of 128 failed at 5 s (3 runs), with 96 none (2 runs). The order in
-  which concurrent writes are served is unchanged for now; size bursts so
-  the writes ahead of the last can finish within the timeout, or raise
-  `backpressureTimeoutMs`. Until 1.0.0 every parked write
+- **Both engines, below the write call:** when the peer's connection
+  flow-control window is what holds writes back, QUIC hands each increase
+  of it to every waiting stream in turn, oldest first, each capped to an
+  equal share for that round (the vendored quinn-proto;
+  `vendor/quinn-proto-fork/VENDORED.md`). A spent share holds a stream back
+  only while data is in flight, so an acknowledgement is sure to wake it; a
+  stream that spent its share and then went quiet writes on at once when it
+  next writes (1-byte and 1-40 byte messages 60 ms apart after a blocked
+  burst: 0 stalls in 6,000 messages on each of 8 runs, both directions,
+  keep-alive off and default).
+  Before 1.0.0 the first stream to write took the whole increase and kept
+  winning, so bytes already accepted from 64 concurrent 256 KiB native writes
+  through a 1.5 MiB/s path waited up to 10.7 s to leave, 48 streams over
+  2.5 s; now no stream goes longer than 0.41 to 0.83 s without one (3 runs
+  each, before and after the liveness fix above).
+- **Wasm** offers freed send capacity to one parked write at a time, the
+  one that has waited longest since it last got bytes in; a write that gets
+  bytes in wakes the next, and a write that gets none ends the turn. When
+  the connection window is the limit each write gets only its share of an
+  increase, so concurrent writes progress together instead of completing
+  whole one after another. Measured (3 runs each), a WASM client with 64
+  streams each writing 256 KiB at once through a path capped at 1.5 MiB/s:
+  all 64 to a native server and to a WASM server (45 to 47 of 64 to a WASM
+  server before 1.0.0), the last byte read at 10.9 to 11.0 s; four such
+  writes per stream, all 256 to either server (57 to 59 of 64 streams
+  before); 128 writers echoed on loopback, all 128 (94, 99 and 128
+  before). A WASM server reading 64 such streams at 1.5 MiB/s in total from
+  a WASM client completes all 64 and stops none, but receive order is not
+  promised: 9 to 12 streams went more than 2.5 s without a byte reaching
+  the reader (longest 2.9 to 3.6 s; a native pair, longest 0.16 s). A
+  write that waits for its turn still fails with `E_BACKPRESSURE_TIMEOUT` after
+  `backpressureTimeoutMs` without a byte; size bursts the path can carry or
+  raise `backpressureTimeoutMs`. Until 1.0.0 every parked write
   retried on every pump of the endpoint (about 320,000 empty writes for those
   16 MiB, half the JS thread), and the echo case failed 21 to 35 of the 64
   writes with `E_BACKPRESSURE_TIMEOUT` after 5 s.
-- **Native** admits each write piece, up to `maxQueuedBytesPerStream`, whole
-  against the send half of `maxQueuedBytesPerSession`, and parked writes
-  retry when their own stream frees bytes or every 50 ms, in no set order.
-  On a path of R bytes/s, about `(maxQueuedBytesPerSession / 2 + R ×
-  backpressureTimeoutMs) / write size` writes of a burst get their first
-  byte in before the others time out. At the defaults (2 MiB, 5 s) and 1.5
-  MiB/s that is (1 MiB + 7.5 MiB) / 256 KiB = 34, and 64 writes of 256 KiB
-  measured 34 completed and 30 `E_BACKPRESSURE_TIMEOUT` at 5 s; the same
-  bytes written as 16 KiB writes measured 57 to 61 of 64, the failures
-  coming from the unordered retries. On loopback all 64 complete in about
-  1 s.
+- **Native** admits a write into its stream's queue ahead of QUIC in pieces
+  charged to `maxQueuedBytesPerStream` and to the send halves of
+  `maxQueuedBytesPerSession` and `maxQueuedBytesGlobal`. While nobody in the
+  session waits, a write's piece is as large as the reservation allows (256
+  KiB at the defaults). Once a write has to wait, the session's writes form
+  a line in the order they started to wait (the first poll of the write,
+  not the call): later writes join its back even if they would fit, freed
+  bytes go to the first waiting write whose own stream has room for one
+  step (16 KiB, or the rest of the write), and that write takes one step
+  while another waiting write could also go, else all the room there is.
+  A queued piece's bytes are given back as QUIC accepts them, in steps of
+  at least 16 KiB, so `queuedBytes` falls while the piece drains.
+  `backpressureTimeoutMs` bounds each step, not the write: a write fails
+  only after that long with none of its bytes admitted. Writes on one
+  stream go in one at a time, whole and in order; a write that fails after
+  part of it was admitted resets the send half (code 0), and nothing,
+  not even a FIN, follows its truncated bytes. W writes waiting on a path
+  of R bytes/s each get a step about every `W × 16 KiB / R` (0.67 s for 64
+  writes at 1.5 MiB/s); measured, the longest wait between two admitted
+  16 KiB writes of one stream was 1.37 to 1.38 s. Until 1.0.0 parked writes
+  retried every 50 ms in no set order and needed room for a whole piece, so
+  64 writes of 256 KiB through 1.5 MiB/s completed 34 of 64.
+  **Scope: all sessions of a server.** A write refused by the send half of
+  the server-wide cap (`maxQueuedBytesGlobal`) puts its session in the
+  server's line, one entry per session in the order sessions first waited.
+  While anyone is in it, only the session at its front takes global bytes,
+  one step while another session waits; an admitted session rejoins at the
+  back for its next piece, so sessions take turns, and a fresh write of a
+  session with nothing waiting queues behind them too. A session keeps its
+  place only while it can use bytes: one whose own send half is full (its
+  peer reads nothing) is skipped and never holds the front, so it delays
+  nobody, though its admitted bytes count against the global half until
+  they are sent or its session ends; size `maxQueuedBytesGlobal` above what
+  stalled sessions can pin. Every release and every departure offers the
+  bytes on; nothing on the send path polls. While any session waits on the
+  global half, every write of every session takes the ordered path, in
+  steps. A client session has its own global budget, so this matters on a
+  server. Freed bytes stay with the first ready write (and the front
+  session) even when a later write's smaller remainder would fit (bounded:
+  one step).
+
+  Measured (`tools/bench/stream-fairness-server.ts`, 3 runs each, 1-minute
+  load 2.6 to 3.6): a native server with a 1.5 MiB global send half, two
+  sessions keeping it full with fresh 16 KiB writes on 32 streams each for
+  9 s through 1.5 MiB/s paths, and four more sessions each writing two
+  256 KiB writes back to back on two streams from 1.5 s: all 16 writes
+  complete, the longest wait between two of a stream's writes 0.35 to
+  0.50 s, about 2,050 fresh writes going through meanwhile. With one of
+  the two replaced by a session whose peer reads nothing, its half pinned at
+  about 1 MiB and a write of it always waiting: all 16 again, longest wait
+  0.34 to 0.49 s. Before the server line, a write refused by the global half
+  re-checked every 50 ms and the fresh writes took the bytes first: 0 of 8
+  parked writes completed in four of those six runs. Datagram sends do not take part:
+  they reserve on the receive side of the session budget and release right
+  after the send, so they compete with inbound stream data, not with stream
+  writes.
+
+  Measured on the 1.0.0 code (macOS arm64, 10 cores, 1-minute load 1.6 to
+  3.95, 3 runs each, `backpressureTimeoutMs` 5 s, `tools/bench/stream-fairness.ts`),
+  through a path capped at 1.5 MiB/s unless stated: 64 streams writing 256
+  KiB at once, 64 of 64, the last byte read at 10.9 to 11.0 s (the path's
+  minimum is 10.7 s), to a native server and to a WASM server; the same
+  bytes as 16 KiB writes, 1024 of 1024; 8 writes parked behind 32 streams
+  that kept writing 16 KiB for 9 s, all 8 (about 910 fresh writes went
+  through meanwhile; none of the 8 completed before 1.0.0); one stream
+  writing three 256 KiB writes back to back at 40 KiB/s, 3 of 3 (the third
+  timed out before 1.0.0); 64 streams writing four 256 KiB writes each, 256
+  of 256 (10 to 16 of the 64 streams completed before 1.0.0). No admitted
+  byte waited more than 1.75 s at the receiver in any of these runs. On
+  loopback 128 streams echoing 256 KiB each complete in under 0.8 s. A
+  native server that reads 64 inbound 256 KiB streams at 1.5 MiB/s in total
+  stopped none of them.
 
 For bursts that the path carries in more than `backpressureTimeoutMs`, raise
 `backpressureTimeoutMs` or write fewer streams at once. A QUIC

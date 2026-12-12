@@ -719,6 +719,8 @@ export type MetricsSnapshot = {
     queuedBytesGlobal: number;
     backpressureWaitCount: number;
     backpressureTimeoutCount: number;
+    streamWriteWaitCount: number;
+    streamWriteTimeoutCount: number;
     datagramSendsAsync?: number;
     datagramMirrorCalls?: number;
     datagramMirrorTargets?: number;
@@ -757,6 +759,8 @@ export type SessionMetricsSnapshot = {
     datagramsOut: number;
     streamsActive: number;
     queuedBytes: number;
+    streamWriteWaitCount: number;
+    streamWriteTimeoutCount: number;
     streamsAbandoned?: number;
     datagramsDroppedOutgoing?: number;
     datagramsDroppedIncoming?: number;

@@ -49,3 +49,22 @@ describe("metricsToPrometheus label names", () => {
 		);
 	});
 });
+
+describe("metricsToPrometheus stream write counters", () => {
+	it("emits the stream write waits and timeouts as counters", () => {
+		const text = metricsToPrometheus({
+			...snapshot,
+			streamWriteWaitCount: 7,
+			streamWriteTimeoutCount: 2,
+		});
+		const lines = text.split("\n");
+		expect(lines).toContain(
+			"# TYPE webtransport_stream_write_wait_total counter",
+		);
+		expect(lines).toContain("webtransport_stream_write_wait_total 7");
+		expect(lines).toContain(
+			"# TYPE webtransport_stream_write_timeout_total counter",
+		);
+		expect(lines).toContain("webtransport_stream_write_timeout_total 2");
+	});
+});
