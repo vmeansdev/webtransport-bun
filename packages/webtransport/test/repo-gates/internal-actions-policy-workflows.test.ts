@@ -545,6 +545,7 @@ jobs:
 			"inputs.campaign_seed",
 			"inputs['campaign_seed']",
 			"format('}} {0}', github.event.inputs.campaign_seed)",
+			"format('it''s }} {0}', github [ 'event' ] . inputs.campaign_seed)",
 			"github.ref_name || inputs.campaign_seed",
 			"toJSON(github['event']['inputs'])",
 		]) {
@@ -583,9 +584,16 @@ jobs:
 jobs:
   soak:
     steps:
-      - run: echo "${gh("format('inputs.example {0}', steps.inputs.outputs.result)")}"
+      - run: echo "${gh("format('it''s }} inputs.example {0}', steps.inputs.outputs.result)")}"
 `);
 		expect(literal.status, literal.stderr).toBe(0);
+		const second = runPolicy(`
+jobs:
+  soak:
+    steps:
+      - run: echo "${gh("github.ref_name")} ${gh("inputs.campaign_seed")}"
+`);
+		expect(second.status).toBe(1);
 	});
 
 	it("validates soak inputs against shell metacharacters and bounded lengths", () => {
