@@ -285,9 +285,6 @@ const CASES: Case[] = [
 			paced(engine, RATE, (client) =>
 				writeStreams(client, each(16, [128 * KiB])),
 			),
-		todo: {
-			native: "PR 1b, phases 1.6 and 1.7: ordered admission in 16 KiB pieces",
-		},
 	},
 	{
 		name: "16 streams write the same bytes as eight 16 KiB writes each",
@@ -295,7 +292,6 @@ const CASES: Case[] = [
 			paced(engine, RATE, (client) =>
 				writeStreams(client, each(16, times(8, 16 * KiB))),
 			),
-		todo: { native: "PR 1b, phase 1.6: parked writes admitted in order" },
 	},
 	{
 		name: "4 parked 128 KiB writes complete while 8 streams keep writing 16 KiB",
@@ -311,7 +307,6 @@ const CASES: Case[] = [
 				const parked = await writeStreams(client, each(4, [128 * KiB]));
 				return [...parked, ...(await supply)];
 			}),
-		todo: { native: "PR 1b, phase 1.6: a parked write keeps its place" },
 	},
 	{
 		name: "a lone writer's two back-to-back 128 KiB writes at 64 KiB/s",
@@ -319,9 +314,6 @@ const CASES: Case[] = [
 			paced(engine, 64 * KiB, (client) =>
 				writeStreams(client, [times(2, 128 * KiB)]),
 			),
-		todo: {
-			native: "PR 1a, phase 1.4 and PR 1b, phase 1.7: progressive release",
-		},
 	},
 	{
 		name: "16 streams write two back-to-back 128 KiB writes each",
@@ -329,9 +321,6 @@ const CASES: Case[] = [
 			paced(engine, RATE, (client) =>
 				writeStreams(client, each(16, times(2, 128 * KiB))),
 			),
-		todo: {
-			native: "PR 1a, phase 1.4 and PR 1b, phase 1.7: progressive release",
-		},
 	},
 	{
 		name: "a paced receiver stops none of 16 inbound streams",
