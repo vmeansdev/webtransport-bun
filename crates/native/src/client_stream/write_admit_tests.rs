@@ -447,38 +447,33 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
     outcome
 }
 
+/// One test, run in turn: loopback pairs made side by side in parallel tests
+/// can share a port on macOS, and the connection-loss case's close then
+/// reaches another pair's handshake.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_waiting_write_settles_on_the_peers_stop_sending() {
+async fn a_waiting_write_settles_when_its_bridge_ends_or_it_is_reset() {
     let outcome = a_waiting_write_settles_when(End::PeerStop).await;
     assert!(
         outcome
             .as_ref()
             .is_err_and(|e| e.starts_with("E_STOP_SENDING")),
-        "{outcome:?}"
+        "peer stop: {outcome:?}"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_waiting_write_settles_on_its_bridges_write_error() {
     let outcome = a_waiting_write_settles_when(End::WriteError).await;
     assert!(
         outcome
             .as_ref()
             .is_err_and(|e| e.starts_with("E_STOP_SENDING")),
-        "{outcome:?}"
+        "write error: {outcome:?}"
     );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_waiting_write_settles_on_connection_loss() {
     let outcome = a_waiting_write_settles_when(End::ConnectionLost).await;
-    assert_eq!(outcome, Err("E_SESSION_CLOSED".to_string()));
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_waiting_write_settles_on_reset() {
+    assert_eq!(
+        outcome,
+        Err("E_SESSION_CLOSED".to_string()),
+        "connection lost"
+    );
     let outcome = a_waiting_write_settles_when(End::Reset).await;
-    assert_eq!(outcome, Err("E_STREAM_RESET".to_string()));
+    assert_eq!(outcome, Err("E_STREAM_RESET".to_string()), "reset");
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -590,4 +585,315 @@ async fn a_waiting_write_settles_on_finish_wait() {
 async fn a_waiting_write_settles_on_dispose() {
     a_waiting_write_settles_on_local(LocalEnd::Dispose, false).await;
     a_waiting_write_settles_on_local(LocalEnd::Dispose, true).await;
+}
+
+// ----- the write gate -------------------------------------------------------
+
+/// One uni handle whose bridge is the test, with its write state in hand.
+struct Gated {
+    handle: Arc<ClientUniSendHandle>,
+    rx: mpsc::Receiver<StreamCmd>,
+    state: Arc<WriteState>,
+}
+
+impl Gated {
+    fn new(s: &Session, budget: StreamBudget) -> Self {
+        let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+        let state = WriteState::new();
+        let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
+            tx,
+            Some(budget),
+            Some(Arc::clone(&state)),
+        ));
+        let _ = s;
+        Self { handle, rx, state }
+    }
+
+    fn write(&self, len: u64, fill: u8) -> Write {
+        let handle = Arc::clone(&self.handle);
+        tokio::spawn(async move {
+            handle
+                .write_bytes(vec![fill; len as usize])
+                .await
+                .map_err(|e| e.reason)
+        })
+    }
+
+    /// Bytes queued so far, in queue order; dropping them frees their room.
+    fn take_bytes(&mut self) -> Vec<u8> {
+        let mut out = Vec::new();
+        while let Ok(cmd) = self.rx.try_recv() {
+            if let StreamCmd::Data(chunk) = cmd {
+                out.extend_from_slice(chunk.as_bytes());
+            }
+        }
+        out
+    }
+}
+
+/// Wait until the gate has a waiter behind its holder: the waiter's write
+/// method has been entered and nothing of it is queued.
+async fn gate_waiter(write: &Write) {
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    assert!(!write.is_finished(), "the second write waits for the gate");
+}
+
+/// G3: two writes on one stream, each larger than the session's room, go in
+/// whole and in the order they started.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_concurrent_writes_on_one_stream_are_admitted_whole_in_order_g3() {
+    let s = Session::new();
+    let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS));
+    let first = g.write(4 * STEP, 1);
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let second = g.write(4 * STEP, 2);
+    let mut got = Vec::new();
+    let deadline = tokio::time::Instant::now() + BOUND;
+    while got.len() < 8 * STEP as usize {
+        assert!(tokio::time::Instant::now() < deadline, "drained in time");
+        got.extend(g.take_bytes());
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    settled(first).await.expect("first");
+    settled(second).await.expect("second");
+    let switch = got.iter().position(|&b| b == 2).expect("second bytes");
+    assert_eq!(
+        switch,
+        4 * STEP as usize,
+        "the first write went in whole first"
+    );
+    assert!(got[switch..].iter().all(|&b| b == 2), "no interleaving");
+}
+
+/// A write waiting behind a long write that keeps progressing fails at its
+/// own deadline; the long write is not affected.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_gate_waiter_fails_at_its_own_deadline() {
+    let s = Session::new();
+    let g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
+    let Gated { handle, rx, state } = g;
+    let long = {
+        let handle = Arc::clone(&handle);
+        tokio::spawn(async move {
+            handle
+                .write_bytes(vec![1; 8 * STEP as usize])
+                .await
+                .map_err(|e| e.reason)
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let started = tokio::time::Instant::now();
+    let waiter = {
+        let handle = Arc::clone(&handle);
+        tokio::spawn(async move { handle.write_bytes(vec![2; 10]).await.map_err(|e| e.reason) })
+    };
+    let drained = drain(rx, Duration::from_millis(100));
+    let outcome = settled(waiter).await;
+    assert!(
+        outcome
+            .as_ref()
+            .is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")),
+        "{outcome:?}"
+    );
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_millis(290) && waited < Duration::from_millis(1000),
+        "{waited:?}"
+    );
+    tokio::time::timeout(Duration::from_secs(5), long)
+        .await
+        .expect("long write settles")
+        .expect("task")
+        .expect("the long write keeps progressing and completes");
+    assert_eq!(state.abort.code(), None);
+    drop(handle);
+    let sizes = tokio::time::timeout(BOUND, drained)
+        .await
+        .expect("drained")
+        .expect("drain");
+    assert_eq!(sizes.iter().sum::<u64>(), 8 * STEP);
+}
+
+/// The holder is stuck where a reset does not reach it (enqueueing behind a
+/// full command queue nobody drains), so only the waiter's own wait on the
+/// half's end can settle it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_gate_waiter_settles_at_once_on_reset() {
+    let s = Session::new();
+    let g = Gated::new(&s, s.budget(1 << 30, 1 << 30, LONG_MS));
+    for _ in 0..STREAM_CHANNEL_CAPACITY {
+        settled(g.write(1, 0))
+            .await
+            .expect("fills the command queue");
+    }
+    let holder = g.write(10, 1);
+    gate_waiter(&holder).await;
+    let waiter = g.write(10, 2);
+    gate_waiter(&waiter).await;
+    let at = tokio::time::Instant::now();
+    g.handle.reset(3).expect("reset");
+    assert_eq!(settled(waiter).await, Err("E_STREAM_RESET".to_string()));
+    assert!(at.elapsed() < Duration::from_millis(500));
+    assert!(pending(&holder).await, "the holder is still stuck");
+    drop(g);
+    assert!(settled(holder).await.is_err());
+}
+
+/// Nothing admitted: the gate is free again and the half is untouched.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_failed_timed_out_or_dropped_write_leaves_the_gate_free() {
+    for dropped in [false, true] {
+        let s = Session::new();
+        let mut holder = s.half(s.budget(STEP, 256 * KIB, LONG_MS));
+        settled(holder.write(STEP))
+            .await
+            .expect("fills the session");
+        let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
+        let first = g.write(STEP, 1);
+        s.wait_until("the write waits for room", |s| s.line_len() == 1)
+            .await;
+        if dropped {
+            first.abort();
+            let _ = first.await;
+        } else {
+            let outcome = settled(first).await;
+            assert!(outcome.is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")));
+        }
+        assert_eq!(s.line_len(), 0);
+        drop(holder.chunk());
+        settled(g.write(STEP, 2))
+            .await
+            .expect("the next write takes the gate");
+        assert_eq!(g.take_bytes(), vec![2; STEP as usize]);
+        assert_eq!(g.state.abort.code(), None, "dropped={dropped}");
+    }
+}
+
+/// A write that leaves a prefix queued and fails, or is dropped, ends the
+/// half with a reset before the next write gets the gate, and that write
+/// fails: nothing may follow truncated data.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_that_leaves_a_prefix_resets_the_half_before_the_next_waiter() {
+    for dropped in [false, true] {
+        let s = Session::new();
+        let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
+        let first = g.write(3 * STEP, 1);
+        s.wait_until("one step went in and the rest waits", |s| {
+            s.queued() == STEP && s.line_len() == 1
+        })
+        .await;
+        let waiter = g.write(10, 2);
+        gate_waiter(&waiter).await;
+        let expected = if dropped {
+            first.abort();
+            let _ = first.await;
+            "E_STREAM_RESET"
+        } else {
+            let outcome = settled(first).await;
+            assert!(outcome.is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")));
+            "E_BACKPRESSURE_TIMEOUT"
+        };
+        let outcome = settled(waiter).await;
+        assert!(
+            outcome.as_ref().is_err_and(|e| e.starts_with(expected)),
+            "dropped={dropped}: {outcome:?}"
+        );
+        assert_eq!(g.state.abort.code(), Some(0), "reset with the local code");
+        assert_eq!(g.take_bytes(), vec![1; STEP as usize], "only the prefix");
+        assert_eq!(s.line_len(), 0);
+    }
+}
+
+/// Many writes contend for one stream's gate while a bridge on another thread
+/// drains: each write's bytes go in whole and every write completes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn writes_racing_for_one_gate_never_interleave_or_stall() {
+    const WRITERS: u8 = 4;
+    const ROUNDS: u32 = 2000;
+    let s = Session::new();
+    let g = Gated::new(&s, s.budget(STEP, 256 * KIB, 2000));
+    let Gated { handle, mut rx, .. } = g;
+    let (seen_tx, mut seen_rx) = mpsc::unbounded_channel::<Vec<u8>>();
+    let bridge = tokio::spawn(async move {
+        while let Some(cmd) = rx.recv().await {
+            if let StreamCmd::Data(chunk) = &cmd {
+                let _ = seen_tx.send(chunk.as_bytes().to_vec());
+            }
+        }
+    });
+    let started = tokio::time::Instant::now();
+    for round in 0..ROUNDS {
+        let writes: Vec<_> = (1..=WRITERS)
+            .map(|fill| {
+                let handle = Arc::clone(&handle);
+                tokio::spawn(async move {
+                    handle
+                        .write_bytes(vec![fill; (STEP + 100) as usize])
+                        .await
+                        .map_err(|e| e.reason)
+                })
+            })
+            .collect();
+        for write in writes {
+            assert!(settled(write).await.is_ok(), "round {round}");
+        }
+        let mut bytes = Vec::new();
+        while bytes.len() < WRITERS as usize * (STEP + 100) as usize {
+            let chunk = tokio::time::timeout(BOUND, seen_rx.recv())
+                .await
+                .expect("chunk in time")
+                .expect("bridge");
+            bytes.extend(chunk);
+        }
+        let runs = bytes.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        assert_eq!(
+            runs,
+            WRITERS as usize - 1,
+            "round {round}: writes interleaved"
+        );
+        assert!(started.elapsed() < Duration::from_secs(120), "time limit");
+    }
+    drop(handle);
+    tokio::time::timeout(BOUND, bridge)
+        .await
+        .expect("bridge ends")
+        .expect("bridge");
+    assert_eq!(s.queued(), 0);
+    assert_eq!(s.line_len(), 0);
+}
+
+/// Session close with writes waiting in the line and for gates: every write
+/// settles with E_SESSION_CLOSED, the line empties, every gate is free and
+/// the send counters reach zero once the queued chunks are gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn session_close_settles_every_waiting_write_and_frees_everything() {
+    let s = Session::new();
+    let mut streams: Vec<Gated> = (0..4)
+        .map(|_| Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS)))
+        .collect();
+    let mut writes = Vec::new();
+    for g in &streams {
+        writes.push(g.write(2 * STEP, 1));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        writes.push(g.write(10, 2));
+    }
+    s.wait_until("the first holder admitted, the rest wait", |s| {
+        s.queued() == STEP && s.line_len() == 4
+    })
+    .await;
+    s.session.lifecycle.close();
+    let mut closed = 0;
+    for write in writes {
+        match settled(write).await {
+            Err(e) if e == "E_SESSION_CLOSED" => closed += 1,
+            other => assert!(other.is_err(), "{other:?}"),
+        }
+    }
+    assert_eq!(closed, 8, "every write reports the session's end");
+    assert_eq!(s.line_len(), 0);
+    for g in &mut streams {
+        g.take_bytes();
+        assert!(g.state.gate.is_free(), "gate free");
+    }
+    assert_eq!(s.queued(), 0);
 }

@@ -73,6 +73,8 @@ pub struct WriteState {
     /// a finish or a dispose. A write waiting for send room settles on it at
     /// once. The abort latch stays the bridge's alone: it wakes one waiter.
     pub(super) ended: Notify,
+    /// One write at a time.
+    pub(super) gate: super::write_gate::WriteGate,
 }
 
 impl WriteState {
@@ -81,6 +83,7 @@ impl WriteState {
             fault: Mutex::new(None),
             abort: SendAbort::new(),
             ended: Notify::new(),
+            gate: Default::default(),
         })
     }
 

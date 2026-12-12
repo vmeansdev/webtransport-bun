@@ -3,6 +3,7 @@
 use super::send_admission::Turn;
 use super::send_budget::{SendChunk, SendReservation, Tier};
 use super::state::session_closed_error;
+use super::write_gate::WriteTurn;
 use super::*;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,6 +11,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant};
 
 /// One send half as a write sees it.
+#[derive(Clone, Copy)]
 pub(super) struct WriteTarget<'a> {
     pub(super) tx: &'a mpsc::Sender<StreamCmd>,
     pub(super) budget: Option<&'a StreamBudget>,
@@ -20,23 +22,41 @@ pub(super) struct WriteTarget<'a> {
 impl WriteTarget<'_> {
     /// The half was reset, finished, disposed or failed: no more of a write
     /// may go in.
-    fn ended(&self) -> bool {
+    pub(super) fn ended(&self) -> bool {
         self.finished.load(Ordering::Acquire) || self.state.fault().is_some()
     }
 
-    fn ended_error(&self) -> napi::Error {
+    pub(super) fn ended_error(&self) -> napi::Error {
         ended_half_error(Some(self.state))
     }
 }
 
-/// Queue `bytes` for the write bridge, piece by piece within the budget.
+/// Queue `bytes` for the write bridge, piece by piece within the budget,
+/// holding the half's write gate throughout.
 ///
 /// A piece is sized when it is admitted: whole up to the largest reservation
 /// while nobody in the session waits, else what the session's line grants.
 /// Each piece has its own deadline, covering its reservation and its
-/// enqueue, so a write fails only after a whole timeout with none of its
-/// bytes admitted, however long the write as a whole takes.
-pub(super) async fn admit_write(target: WriteTarget<'_>, mut bytes: Vec<u8>) -> Result<()> {
+/// enqueue (and, for the first, the wait for the gate), so a write fails only
+/// after a whole timeout with none of its bytes admitted, however long the
+/// write as a whole takes.
+pub(super) async fn admit_write(target: WriteTarget<'_>, bytes: Vec<u8>) -> Result<()> {
+    let first_deadline = target.budget.map(piece_deadline);
+    let mut turn = WriteTurn::take(target, first_deadline).await?;
+    let outcome = admit_pieces(target, &mut turn, bytes, first_deadline).await;
+    turn.end(outcome)
+}
+
+fn piece_deadline(b: &StreamBudget) -> Instant {
+    Instant::now() + Duration::from_millis(b.backpressure_timeout_ms)
+}
+
+async fn admit_pieces(
+    target: WriteTarget<'_>,
+    turn: &mut WriteTurn<'_>,
+    mut bytes: Vec<u8>,
+    first_deadline: Option<Instant>,
+) -> Result<()> {
     let WriteTarget {
         tx, budget, state, ..
     } = target;
@@ -45,12 +65,15 @@ pub(super) async fn admit_write(target: WriteTarget<'_>, mut bytes: Vec<u8>) -> 
             return Err(target.ended_error());
         }
         let chunk = SendChunk::new(bytes, None);
-        return enqueue_before(tx, StreamCmd::Data(chunk), None, Some(state), None).await;
+        enqueue_before(tx, StreamCmd::Data(chunk), None, Some(state), None).await?;
+        turn.admitted();
+        return Ok(());
     };
     let len = bytes.len();
     let mut offset = 0;
+    let mut next_deadline = first_deadline;
     while offset < len {
-        let deadline = Instant::now() + Duration::from_millis(b.backpressure_timeout_ms);
+        let deadline = next_deadline.take().unwrap_or_else(|| piece_deadline(b));
         let (reservation, n) = reserve_piece(&target, b, (len - offset) as u64, deadline).await?;
         let n = n as usize;
         // A write admitted whole is moved, not copied.
@@ -83,6 +106,7 @@ pub(super) async fn admit_write(target: WriteTarget<'_>, mut bytes: Vec<u8>) -> 
             budget,
         )
         .await?;
+        turn.admitted();
         // The session may have ended while the chunk went in.
         super::state::admitted_before_end(budget)?;
         offset += n;
@@ -163,7 +187,14 @@ async fn park(
         let poll = match attempt {
             Turn::Granted(granted) => return Ok(granted),
             Turn::Refused(Tier::Global) => true,
-            Turn::Refused(_) | Turn::NotYours => false,
+            Turn::Refused(tier) => {
+                // The gate keeps every other write off this stream, and the
+                // ask never exceeds the stream's room, read under the line's
+                // lock, which only releases can grow.
+                debug_assert_ne!(tier, Tier::Stream, "a ready place refused by its stream");
+                false
+            }
+            Turn::NotYours => false,
         };
         if expired {
             b.note_backpressure_timeout();
