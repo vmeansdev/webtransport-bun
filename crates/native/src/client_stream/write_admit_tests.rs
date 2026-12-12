@@ -154,7 +154,7 @@ async fn an_unparked_lone_writer_gets_whole_pieces() {
     let budget = s.budget(1 << 20, 256 * KIB, LONG_MS).for_send();
     let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let finished = AtomicBool::new(false);
-    let state = WriteState::new();
+    let state = WriteState::new(BridgeRuntime::Server);
     let target = || WriteTarget {
         tx: &tx,
         budget: Some(&budget),
@@ -379,7 +379,8 @@ async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), Strin
         .await
         .expect("uni");
     let budget = s.budget(SESSION, 256 * KIB, LONG_MS);
-    let (tx, state) = spawn_uni_send_bridge_on(&RUNTIME, send, None, Some(budget.clone()));
+    let (tx, state) =
+        spawn_uni_send_bridge_on(BridgeRuntime::Server, send, None, Some(budget.clone()));
     let real = Half {
         handle: Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
@@ -599,7 +600,7 @@ struct Gated {
 impl Gated {
     fn new(s: &Session, budget: StreamBudget) -> Self {
         let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        let state = WriteState::new();
+        let state = WriteState::new(BridgeRuntime::Server);
         let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
             Some(budget),
@@ -714,29 +715,27 @@ async fn a_gate_waiter_fails_at_its_own_deadline() {
     assert_eq!(sizes.iter().sum::<u64>(), 8 * STEP);
 }
 
-/// The holder is stuck where a reset does not reach it (enqueueing behind a
-/// full command queue nobody drains), so only the waiter's own wait on the
-/// half's end can settle it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+/// Poll the gate waiter before allowing the holder to observe the reset, so
+/// its failure cannot depend on the holder releasing the gate.
+#[tokio::test]
 async fn a_gate_waiter_settles_at_once_on_reset() {
     let s = Session::new();
     let g = Gated::new(&s, s.budget(1 << 30, 1 << 30, LONG_MS));
-    for _ in 0..STREAM_CHANNEL_CAPACITY {
-        settled(g.write(1, 0))
-            .await
-            .expect("fills the command queue");
-    }
-    let holder = g.write(10, 1);
-    gate_waiter(&holder).await;
-    let waiter = g.write(10, 2);
-    gate_waiter(&waiter).await;
-    let at = tokio::time::Instant::now();
+    g.fill_queue().await;
+    let mut holder = Box::pin(g.handle.write_bytes(vec![1; 10]));
+    assert!(poll_once(holder.as_mut()).is_none());
+    let mut waiter = Box::pin(g.handle.write_bytes(vec![2; 10]));
+    assert!(poll_once(waiter.as_mut()).is_none());
+
     g.handle.reset(3).expect("reset");
-    assert_eq!(settled(waiter).await, Err("E_STREAM_RESET".to_string()));
-    assert!(at.elapsed() < Duration::from_millis(500));
-    assert!(pending(&holder).await, "the holder is still stuck");
-    drop(g);
-    assert!(settled(holder).await.is_err());
+    let result =
+        poll_once(waiter.as_mut()).expect("waiter observes reset with the gate still held");
+    assert_eq!(result.unwrap_err().reason, "E_STREAM_RESET");
+    assert!(!g.state.gate.is_free());
+    let result =
+        poll_once(holder.as_mut()).expect("holder observes reset with the channel still full");
+    assert_eq!(result.unwrap_err().reason, "E_STREAM_RESET");
+    assert!(g.state.gate.is_free());
 }
 
 /// Nothing admitted: the gate is free again and the half is untouched.

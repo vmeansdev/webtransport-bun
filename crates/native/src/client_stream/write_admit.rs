@@ -4,7 +4,7 @@ use super::send_admission::Turn;
 use super::send_admission_server::GlobalTier;
 use super::send_budget::{SendChunk, SendReservation, Tier};
 use super::state::session_closed_error;
-use super::write_gate::{note_write_timeout, WriteTurn};
+use super::write_gate::{note_write_timeout, optional, WriteTurn};
 use super::*;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -58,15 +58,13 @@ async fn admit_pieces(
     mut bytes: Vec<u8>,
     first_deadline: Option<Instant>,
 ) -> Result<()> {
-    let WriteTarget {
-        tx, budget, state, ..
-    } = target;
+    let budget = target.budget;
     let Some(b) = budget else {
         if target.ended() {
             return Err(target.ended_error());
         }
         let chunk = SendChunk::new(bytes, None);
-        enqueue_before(tx, StreamCmd::Data(chunk), None, Some(state), None).await?;
+        enqueue_piece(&target, turn, chunk, None).await?;
         turn.admitted();
         return Ok(());
     };
@@ -77,6 +75,11 @@ async fn admit_pieces(
         let deadline = next_deadline.take().unwrap_or_else(|| piece_deadline(b));
         let (reservation, n) =
             reserve_piece(&target, turn, b, (len - offset) as u64, deadline).await?;
+        if n == 0 {
+            return Err(crate::error::from_reason(
+                "E_LIMIT_EXCEEDED: stream write budget cannot admit a byte",
+            ));
+        }
         let n = n as usize;
         // A write admitted whole is moved, not copied.
         let data = if n == len {
@@ -90,17 +93,15 @@ async fn admit_pieces(
         let chunk = SendChunk::new(data, Some(reservation));
         // Re-check after the awaited reservation: a finish or reset issued
         // during the park must still win, so the chunk is dropped instead of
-        // written after the FIN. finish() and reset() set `finished` before
-        // they enqueue their command, and a Data send parked on a full queue
-        // was registered first, so tokio's FIFO wake keeps it ahead of a later
-        // FIN. (WHATWG serializes write/close through the facade; this covers
-        // the raw handle.)
+        // written after the FIN. Once past this check, a graceful finish
+        // follows the active write through its gate. An abrupt end cancels
+        // even a chunk already waiting to enqueue.
         if target.ended() {
             return Err(target.ended_error());
         }
         // On timeout or send failure the chunk drops here, releasing its
         // reservation, and nothing of it is ever written.
-        enqueue_piece(&target, turn, chunk, deadline).await?;
+        enqueue_piece(&target, turn, chunk, Some(deadline)).await?;
         turn.admitted();
         // The session may have ended while the chunk went in.
         super::state::admitted_before_end(budget)?;
@@ -115,7 +116,7 @@ async fn enqueue_piece(
     target: &WriteTarget<'_>,
     turn: &mut WriteTurn<'_>,
     chunk: SendChunk,
-    deadline: Instant,
+    deadline: Option<Instant>,
 ) -> Result<()> {
     let cmd = match target.tx.try_send(StreamCmd::Data(chunk)) {
         Ok(()) => return Ok(()),
@@ -123,9 +124,17 @@ async fn enqueue_piece(
         Err(mpsc::error::TrySendError::Closed(_)) => return Err(target.ended_error()),
     };
     turn.waits();
-    match tokio::time::timeout_at(deadline, target.tx.send(cmd)).await {
-        Ok(sent) => sent.map_err(|_| target.ended_error()),
-        Err(_) => {
+    let session = target.budget.map(|b| &b.session_metrics.lifecycle);
+    let closing = optional(session.map(|s| s.closing()));
+    if session.is_some_and(|s| s.is_closed()) {
+        return Err(session_closed_error());
+    }
+    tokio::select! {
+        biased;
+        _ = closing => Err(session_closed_error()),
+        _ = target.state.enqueues_cancelled() => Err(target.ended_error()),
+        sent = target.tx.send(cmd) => sent.map_err(|_| target.ended_error()),
+        _ = optional(deadline.map(tokio::time::sleep_until)) => {
             note_write_timeout(target);
             Err(crate::error::from_reason("E_BACKPRESSURE_TIMEOUT"))
         }

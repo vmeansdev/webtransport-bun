@@ -11,55 +11,59 @@ use super::*;
 pub(super) struct Backpressure {
     pub(super) state: AtomicU64,
     pub(super) next_waiter: AtomicU64,
+    // Each locked waker operation inserts, removes, or takes a whole value.
+    // User waker code runs after unlocking.
     pub(super) wakers: Mutex<BTreeMap<u64, Waker>>,
     pub(super) diagnostics: Option<Arc<Component>>,
     pub(super) blocked_interval: Mutex<Option<Interval>>,
-    pub(super) failed: AtomicBool,
-    pub(super) terminal: Mutex<Option<StoredError>>,
+    pub(super) terminal: OnceLock<StoredError>,
+    // This mutex only synchronizes the condition-variable wait. The error
+    // itself is immutable once published.
+    pub(super) control_lock: Mutex<()>,
     pub(super) control: Condvar,
     pub(super) recv_waker: Mutex<Option<Waker>>,
 }
 
 impl Backpressure {
     pub(super) fn check(&self) -> io::Result<()> {
-        if !self.failed.load(Ordering::Acquire) {
-            return Ok(());
+        match self.terminal.get() {
+            Some(error) => Err(error.to_io()),
+            None => Ok(()),
         }
-        Err(self
-            .terminal
-            .lock()
-            .expect("terminal error")
-            .expect("published terminal error")
-            .to_io())
     }
 
     pub(super) fn fail(&self, error: io::Error) {
         {
-            let mut terminal = self.terminal.lock().expect("terminal error");
-            if terminal.is_some() {
+            let _guard = self
+                .control_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if self.terminal.set(StoredError::capture(&error)).is_err() {
                 return;
             }
-            *terminal = Some(StoredError::capture(&error));
-            self.failed.store(true, Ordering::Release);
         }
         self.control.notify_all();
         self.drained();
-        let recv = self.recv_waker.lock().expect("receive waker").take();
+        let recv = self
+            .recv_waker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         if let Some(waker) = recv {
             waker.wake();
         }
     }
 
     pub(super) fn wait_control(&self, duration: Duration) -> io::Result<()> {
-        let terminal = self.terminal.lock().expect("terminal error");
-        let (terminal, _) = self
+        let guard = self
+            .control_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _wait = self
             .control
-            .wait_timeout_while(terminal, duration, |terminal| terminal.is_none())
-            .expect("UDP control wait");
-        match *terminal {
-            Some(error) => Err(error.to_io()),
-            None => Ok(()),
-        }
+            .wait_timeout_while(guard, duration, |_| self.terminal.get().is_none())
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.check()
     }
 
     pub(super) fn generation(&self) -> u64 {
@@ -77,7 +81,7 @@ impl Backpressure {
         let mut episode = self.diagnostics.as_ref().map(|_| {
             self.blocked_interval
                 .lock()
-                .expect("blocked diagnostic interval")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
         });
         let interval = self
             .diagnostics
@@ -105,13 +109,12 @@ impl Backpressure {
         let mut episode = self.diagnostics.as_ref().map(|_| {
             self.blocked_interval
                 .lock()
-                .expect("blocked diagnostic interval")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
         });
         self.state
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
-                Some(((state >> 1).wrapping_add(1)) << 1)
-            })
-            .expect("drain always advances the generation");
+            .update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                ((state >> 1).wrapping_add(1)) << 1
+            });
         if let Some(episode) = episode.as_mut() {
             if let Some(interval) = episode.take() {
                 interval.finish();
@@ -119,7 +122,10 @@ impl Backpressure {
         }
         drop(episode);
         let wakers = {
-            let mut registered = self.wakers.lock().expect("wakers");
+            let mut registered = self
+                .wakers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(diag) = &self.diagnostics {
                 diag.change_gauge(GaugeKind::WaiterRegistrations, -(registered.len() as i64));
             }
@@ -132,7 +138,10 @@ impl Backpressure {
 
     pub(super) fn unregister(&self, id: u64) {
         let removed = {
-            let mut registered = self.wakers.lock().expect("wakers");
+            let mut registered = self
+                .wakers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let removed = registered.remove(&id);
             if removed.is_some() {
                 if let Some(diag) = &self.diagnostics {
@@ -157,7 +166,10 @@ impl Backpressure {
         // outside the registry lock just as wake notifications are outside it.
         let waker = cx.waker().clone();
         let replaced = {
-            let mut registered = self.wakers.lock().expect("wakers");
+            let mut registered = self
+                .wakers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             match registered.entry(id) {
                 std::collections::btree_map::Entry::Occupied(mut entry) => {
                     Some(entry.insert(waker))

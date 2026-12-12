@@ -134,13 +134,13 @@ const LIMIT_RANGES: {
 	},
 	{
 		key: "maxQueuedBytesGlobal",
-		values: [-1, 0, 1, U32_MAX],
-		base: { maxQueuedBytesPerSession: 0, maxQueuedBytesPerStream: 0 },
+		values: [-1, 1, U32_MAX],
+		base: { maxQueuedBytesPerSession: 1, maxQueuedBytesPerStream: 1 },
 	},
 	{
 		key: "maxQueuedBytesPerSession",
-		values: [-1, 0, 1, 1.5],
-		base: { maxQueuedBytesPerStream: 0 },
+		values: [-1, 1, 1.5],
+		base: { maxQueuedBytesPerStream: 1 },
 	},
 	{
 		key: "maxQueuedBytesPerStream",
@@ -910,6 +910,21 @@ const cases: ParityCase[] = [
 ];
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
+	for (const field of ["maxQueuedBytesGlobal", "maxQueuedBytesPerSession"]) {
+		test(`zero ${field} is native-only because WASM requires ordered byte limits`, async () => {
+			const limits = {
+				maxQueuedBytesPerSession: 1,
+				maxQueuedBytesPerStream: 1,
+				[field]: 0,
+			};
+			expect(await rootServerAccepts("native", limits)).toStrictEqual({
+				ok: "accepted",
+			});
+			expect(await rootServerAccepts("wasm", limits)).toMatchObject({
+				error: { code: "E_INVALID_ARGUMENT" },
+			});
+		});
+	}
 	for (const c of cases) {
 		const register = c.knownDivergence
 			? (name: string, fn: () => Promise<void>, ms: number) =>

@@ -46,7 +46,8 @@ impl ClientUniSendHandle {
             budget,
             // A handle built without a bridge (tests) still gets the state a
             // waiting write settles on.
-            write_error_slot: write_error_slot.unwrap_or_else(WriteState::new),
+            write_error_slot: write_error_slot
+                .unwrap_or_else(|| WriteState::new(BridgeRuntime::Server)),
             finished: AtomicBool::new(false),
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
@@ -75,7 +76,8 @@ impl ClientUniSendHandle {
     }
 
     fn dispose_resources(&self) {
-        self.end_half();
+        self.finished.store(true, Ordering::Release);
+        self.write_error_slot.cancel_enqueues();
         if let Ok(mut write) = self.write_tx.lock() {
             write.take();
         }
@@ -165,7 +167,9 @@ impl ClientUniSendHandle {
         // A write in flight queues the FIN as it ends, or resets the half if
         // it leaves part of itself queued.
         if self.write_error_slot.gate.finish() {
-            send_ctrl_lossless(&tx, StreamCmd::Finish);
+            if let Some(tx) = tx {
+                self.write_error_slot.send_finish(&tx);
+            }
         }
         Ok(())
     }

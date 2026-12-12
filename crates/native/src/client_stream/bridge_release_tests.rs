@@ -46,7 +46,8 @@ impl Rig {
             .expect("open")
             .await
             .expect("uni");
-        let (tx, state) = spawn_uni_send_bridge_on(&RUNTIME, send, None, Some(budget.clone()));
+        let (tx, state) =
+            spawn_uni_send_bridge_on(BridgeRuntime::Server, send, None, Some(budget.clone()));
         let handle = Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
             tx,
             Some(budget.clone()),

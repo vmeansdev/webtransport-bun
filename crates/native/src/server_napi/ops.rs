@@ -122,7 +122,10 @@ impl ServerHandle {
                 }
             },
         };
-        crate::datagram_reflector::set_rule(self.server_id, compiled);
-        Ok(())
+        crate::datagram_reflector::set_rule(self.server_id, compiled).map_err(|error| {
+            wt_from_reason(format!(
+                "E_INTERNAL: cannot start datagram reflector: {error}"
+            ))
+        })
     }
 }

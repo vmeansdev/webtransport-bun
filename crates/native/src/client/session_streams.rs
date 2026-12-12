@@ -4,11 +4,10 @@ use super::{
     accept_admitted, until_ended, AcceptBiReq, AcceptUniReq, ClientMetrics, OpenBiReq, OpenUniReq,
 };
 use crate::client_stream::{
-    spawn_uni_send_bridge_on, ClientBidiStreamHandle, ClientUniRecvHandle, ClientUniSendHandle,
-    StreamBudget,
+    spawn_uni_send_bridge_on, BridgeRuntime, ClientBidiStreamHandle, ClientUniRecvHandle,
+    ClientUniSendHandle, StreamBudget,
 };
 use crate::error::{connection_error_message, stream_opening_error_message};
-use crate::CLIENT_RUNTIME;
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 
@@ -95,7 +94,7 @@ fn spawn_open_bi_task<F>(
                             send,
                             slot,
                             make_budget(),
-                            crate::client_stream::BridgeRuntime::Client,
+                            BridgeRuntime::Client,
                         )
                         .pending_delivery()),
                         Err(e) => Err(stream_opening_error_message(&e)),
@@ -141,7 +140,7 @@ fn spawn_open_uni_task<F>(
                             let slot_watch = guard.abandoned_watch();
                             let budget = make_budget();
                             let (write_tx, write_err_slot) = spawn_uni_send_bridge_on(
-                                &CLIENT_RUNTIME,
+                                BridgeRuntime::Client,
                                 send,
                                 Some(guard),
                                 Some(budget.clone()),
@@ -196,7 +195,7 @@ fn spawn_accept_bi_task<F>(
                             send,
                             guard,
                             make_budget(),
-                            crate::client_stream::BridgeRuntime::Client,
+                            BridgeRuntime::Client,
                         )
                         .pending_delivery())
                     }
@@ -239,7 +238,7 @@ fn spawn_accept_uni_task<F>(
                         recv,
                         guard,
                         make_budget(),
-                        crate::client_stream::BridgeRuntime::Client,
+                        BridgeRuntime::Client,
                     )
                     .pending_delivery()),
                     Err(e) => Err(connection_error_message(&e)),

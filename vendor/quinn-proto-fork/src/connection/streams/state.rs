@@ -915,7 +915,11 @@ impl StreamsState {
             // If it's no longer sensible to write to a stream (even to detect an error) then don't
             // report it.
             if stream.is_writable() && stream.max_data > stream.offset() {
-                woken.push(id);
+                // A stopped writer can now observe its error, but cannot spend credit.
+                self.connection_unblocked.push_back(id);
+                if stream.stop_reason.is_none() {
+                    woken.push(id);
+                }
             }
         }
         if woken.is_empty() {
@@ -930,7 +934,9 @@ impl StreamsState {
                 return false;
             };
             match stream.connection_credit {
-                Some(share) if !share.used && stream.is_writable() => {
+                Some(share)
+                    if !share.used && stream.is_writable() && stream.stop_reason.is_none() =>
+                {
                     waiting += (share.max_data == max_data) as u64;
                     true
                 }
@@ -963,7 +969,6 @@ impl StreamsState {
                 });
             }
             self.credit_holders.push(id);
-            self.connection_unblocked.push_back(id);
         }
     }
 
@@ -1629,6 +1634,53 @@ mod tests {
         // A duplicate frame is a no-op
         stream.state.received_stop_sending(id, error_code);
         assert!(stream.state.events.is_empty());
+    }
+
+    #[test]
+    fn stopped_streams_take_no_connection_credit() {
+        let mut streams = make(Side::Client);
+        streams.max_data = 12_000;
+        let id = |index| StreamId::new(Side::Client, Dir::Uni, index);
+        for index in 0..3 {
+            let mut stream = Send::new(12_000u32.into());
+            stream.connection_blocked = true;
+            streams.send.insert(id(index), Some(stream));
+        }
+        // The first holder has not spent any of its share when the peer
+        // stops it. A second stream was stopped while waiting for credit.
+        streams.connection_blocked.push_back(id(0));
+        streams.share_connection_credit();
+        assert_eq!(streams.credit_holders, [id(0)]);
+        streams.received_stop_sending(id(0), 7u32.into());
+        streams.received_stop_sending(id(1), 8u32.into());
+        streams.connection_blocked.extend([id(1), id(2)]);
+        streams.share_connection_credit();
+
+        assert_eq!(streams.credit_holders, [id(2)]);
+        assert!(
+            streams.send[&id(0)]
+                .as_ref()
+                .unwrap()
+                .connection_credit
+                .is_none()
+        );
+        assert!(
+            streams.send[&id(1)]
+                .as_ref()
+                .unwrap()
+                .connection_credit
+                .is_none()
+        );
+        assert_eq!(
+            streams.send[&id(2)]
+                .as_ref()
+                .unwrap()
+                .connection_credit
+                .unwrap()
+                .left,
+            12_000
+        );
+        assert!(streams.connection_unblocked.contains(&id(1)));
     }
 
     #[test]

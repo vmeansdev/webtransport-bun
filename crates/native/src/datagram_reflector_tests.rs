@@ -323,12 +323,12 @@ fn installed_tracks_owners_with_a_rule() {
     let _guard = store_guard();
     let rule = Arc::new(compile(&g6_rule()).expect("valid rule"));
     assert!(!any_installed());
-    set_rule(8001, Some(Arc::clone(&rule)));
+    set_rule(8001, Some(Arc::clone(&rule))).unwrap();
     assert!(any_installed());
     // Replacing an existing owner's rule leaves the count unchanged.
-    set_rule(8001, Some(Arc::clone(&rule)));
+    set_rule(8001, Some(Arc::clone(&rule))).unwrap();
     assert!(any_installed());
-    set_rule(8002, Some(Arc::clone(&rule)));
+    set_rule(8002, Some(Arc::clone(&rule))).unwrap();
     clear_owner(8002);
     assert!(any_installed());
     // Clearing an owner that never had a rule must not underflow.
@@ -338,6 +338,24 @@ fn installed_tracks_owners_with_a_rule() {
     assert!(!any_installed());
     clear_owner(8004);
     assert!(!any_installed());
+}
+
+#[test]
+fn rule_install_can_retry_after_sender_startup_fails() {
+    let _guard = store_guard();
+    let rule = Arc::new(compile(&g6_rule()).unwrap());
+    let result = queue::install_rule(8010, Arc::clone(&rule), || {
+        Err(std::io::ErrorKind::PermissionDenied.into())
+    });
+    assert_eq!(
+        result.unwrap_err().kind(),
+        std::io::ErrorKind::PermissionDenied
+    );
+    assert!(rule_for(8010).is_none());
+    assert!(!any_installed());
+    set_rule(8010, Some(rule)).unwrap();
+    assert!(rule_for(8010).is_some());
+    clear_owner(8010);
 }
 
 #[test]
@@ -409,7 +427,7 @@ fn queue_diagnostic_includes_injected_residence_and_releases_rejections() {
 
 #[test]
 fn a_panicking_job_does_not_stop_later_jobs() {
-    let queue = ReflectQueue::spawn(4);
+    let queue = ReflectQueue::spawn(4).unwrap();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<u8>();
     queue
         .enqueue(Box::new(|| panic!("reflected send blew up")))
@@ -429,7 +447,7 @@ fn a_panicking_job_does_not_stop_later_jobs() {
 
 #[test]
 fn queued_jobs_reach_the_drain_in_order() {
-    let queue = ReflectQueue::spawn(8);
+    let queue = ReflectQueue::spawn(8).unwrap();
     let (done_tx, done_rx) = std::sync::mpsc::channel::<u8>();
     for n in 0..4u8 {
         let done_tx = done_tx.clone();
@@ -448,12 +466,12 @@ fn queued_jobs_reach_the_drain_in_order() {
 fn store_is_per_owner_and_clearable() {
     let _guard = store_guard();
     let rule = Arc::new(compile(&g6_rule()).expect("valid rule"));
-    set_rule(7001, Some(Arc::clone(&rule)));
+    set_rule(7001, Some(Arc::clone(&rule))).unwrap();
     assert!(rule_for(7001).is_some());
     assert!(rule_for(7002).is_none());
-    set_rule(7001, None);
+    set_rule(7001, None).unwrap();
     assert!(rule_for(7001).is_none());
-    set_rule(7003, Some(rule));
+    set_rule(7003, Some(rule)).unwrap();
     clear_owner(7003);
     assert!(rule_for(7003).is_none());
 }

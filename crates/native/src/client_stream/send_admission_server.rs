@@ -147,26 +147,23 @@ impl GlobalTier<'_> {
             return Turn::NotYours;
         }
         let contended = others || another_ready(&inner.places, at);
-        let ask = inner.places[at].ask(shared_room(), contended);
-        match reserve(ask) {
+        let result = reserve(inner.places[at].ask(shared_room(), contended));
+        let result = if matches!(result, Err(Tier::Global)) && inner.server_entry.is_none() {
+            let ticket = self.server.push(self.session);
+            inner.server_entry = Some(ticket);
+            if !self.server.turn_of(Some(ticket)).0 {
+                drop(inner);
+                self.server.wake_front();
+                return Turn::Refused(Tier::Global);
+            }
+            reserve(inner.places[at].ask(shared_room(), contended))
+        } else {
+            result
+        };
+        match result {
             Ok(granted) => {
                 self.step_aside(inner);
                 Turn::Granted(granted)
-            }
-            Err(Tier::Global) if inner.server_entry.is_none() => {
-                let ticket = self.server.push(self.session);
-                inner.server_entry = Some(ticket);
-                if self.server.turn_of(Some(ticket)).0 {
-                    let ask = inner.places[at].ask(shared_room(), contended);
-                    if let Ok(granted) = reserve(ask) {
-                        self.step_aside(inner);
-                        return Turn::Granted(granted);
-                    }
-                    return Turn::Refused(Tier::Global);
-                }
-                drop(inner);
-                self.server.wake_front();
-                Turn::Refused(Tier::Global)
             }
             Err(Tier::Global) => Turn::Refused(Tier::Global),
             Err(tier) => {

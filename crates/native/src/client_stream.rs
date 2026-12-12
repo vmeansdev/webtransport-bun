@@ -44,7 +44,6 @@ mod write_admit_tests;
 
 use crate::RUNTIME;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use tokio::sync::mpsc;
 
 pub use bidi_handle::ClientBidiStreamHandle;
 pub(crate) use bridges_write::{spawn_uni_send_bridge, spawn_uni_send_bridge_on};
@@ -112,21 +111,6 @@ impl BridgeRuntime {
             Self::Server => &RUNTIME,
             Self::Client => &crate::CLIENT_RUNTIME,
         }
-    }
-}
-
-pub(super) fn send_ctrl_lossless(tx: &Option<mpsc::Sender<StreamCmd>>, cmd: StreamCmd) {
-    let Some(tx) = tx.as_ref().cloned() else {
-        return;
-    };
-    match tx.try_send(cmd) {
-        Ok(()) => {}
-        Err(mpsc::error::TrySendError::Full(cmd)) => {
-            RUNTIME.spawn(async move {
-                let _ = tx.send(cmd).await;
-            });
-        }
-        Err(mpsc::error::TrySendError::Closed(_)) => {}
     }
 }
 

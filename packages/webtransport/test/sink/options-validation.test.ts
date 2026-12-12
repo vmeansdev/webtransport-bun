@@ -120,7 +120,7 @@ describe("limits and rateLimits values outside their documented range", () => {
 		["maxDatagramSize", [0, -1, 1200.5], 1],
 		["maxQueuedBytesGlobal", [-1, 1.5], 0],
 		["maxQueuedBytesPerSession", [-1, 1.5], 0],
-		["maxQueuedBytesPerStream", [-1, 1.5], 0],
+		["maxQueuedBytesPerStream", [-1, 0, 1.5], 1],
 		["backpressureTimeoutMs", [0, 99, -5, 100.5], 100],
 		["handshakeTimeoutMs", [0, 50, 99, 150.5], 100],
 		["idleTimeoutMs", [0, 500, 999, 1000.5], 1000],

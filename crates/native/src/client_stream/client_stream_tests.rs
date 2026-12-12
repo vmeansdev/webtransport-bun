@@ -452,6 +452,100 @@ fn parked_bridge_queue() -> (mpsc::Sender<StreamCmd>, mpsc::Receiver<StreamCmd>)
     (tx, rx)
 }
 
+#[tokio::test]
+async fn a_nonempty_write_cannot_enqueue_a_zero_byte_grant() {
+    let budget = send_budget(30_000, 0);
+    let (tx, rx) = mpsc::channel(1);
+    let handle = ClientUniSendHandle::new_with_budget(tx, Some(budget.clone()));
+    let result = poll_once(handle.write_bytes(vec![1])).expect("a zero grant fails at once");
+    assert!(result.unwrap_err().reason.starts_with("E_LIMIT_EXCEEDED"));
+    assert!(rx.is_empty());
+    assert_eq!(queued_send_bytes(&budget), (0, 0));
+    handle.write_bytes(Vec::new()).await.expect("empty write");
+}
+
+#[tokio::test]
+async fn an_abrupt_end_cancels_a_full_channel_write_without_draining_it() {
+    for end in ["reset", "dispose", "peer", "session"] {
+        let budget = send_budget(30_000, 1 << 20);
+        let state = WriteState::new(BridgeRuntime::Client);
+        let (tx, rx) = parked_bridge_queue();
+        let handle = ClientUniSendHandle::new_with_budget_and_slot(
+            tx,
+            Some(budget.clone()),
+            Some(state.clone()),
+        );
+        let mut write = Box::pin(handle.write_bytes(vec![1; 16]));
+        assert!(poll_once(write.as_mut()).is_none());
+        assert_eq!(queued_send_bytes(&budget), (16, 16));
+        let expected = match end {
+            "reset" => {
+                handle.reset(7).unwrap();
+                StreamFault::Code("E_STREAM_RESET")
+            }
+            "dispose" => {
+                handle.dispose().unwrap();
+                StreamFault::Code("E_STREAM_RESET")
+            }
+            "peer" => {
+                let fault = StreamFault::PeerStopped(9);
+                state.record_fault(fault);
+                fault
+            }
+            _ => {
+                budget.session_metrics.lifecycle.close();
+                StreamFault::Code("E_SESSION_CLOSED")
+            }
+        };
+        let result = poll_once(write.as_mut()).expect("termination needs no capacity or timer");
+        assert_eq!(result.unwrap_err().reason, expected.into_napi().reason);
+        assert_eq!(queued_send_bytes(&budget), (0, 0));
+        assert_eq!(rx.len(), STREAM_CHANNEL_CAPACITY);
+        assert_eq!(
+            budget
+                .session_metrics
+                .stream_write_timeout_count
+                .load(Ordering::Relaxed),
+            0
+        );
+    }
+}
+
+#[test]
+fn a_fin_waiting_for_a_channel_slot_runs_on_its_bridge_runtime() {
+    use std::task::{Context, Wake, Waker};
+    struct ReportWake(std::sync::mpsc::Sender<String>);
+    impl Wake for ReportWake {
+        fn wake(self: Arc<Self>) {
+            let _ = self
+                .0
+                .send(std::thread::current().name().unwrap_or("").to_owned());
+        }
+    }
+
+    for (runtime, name) in [
+        (BridgeRuntime::Server, "wt-server"),
+        (BridgeRuntime::Client, "wt-client"),
+    ] {
+        let (tx, mut rx) = mpsc::channel(1);
+        // Keep the channel full without sending an item, so only the FIN
+        // wakes the registered receiver. Its waker runs on the sending task.
+        let permit = tx.try_reserve().unwrap();
+        let (woke, received) = std::sync::mpsc::channel();
+        let waker = Waker::from(Arc::new(ReportWake(woke)));
+        assert!(rx.poll_recv(&mut Context::from_waker(&waker)).is_pending());
+        WriteState::new(runtime).send_finish(&tx);
+        drop(permit);
+        assert_eq!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            name
+        );
+        assert!(matches!(rx.try_recv(), Ok(StreamCmd::Finish)));
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_write_behind_a_full_command_queue_fails_at_the_deadline_and_releases_its_bytes() {
     let b = send_budget(200, 1 << 20);
@@ -659,7 +753,8 @@ async fn open_uni_handle(lb: &Loopback, budget: &StreamBudget) -> Arc<ClientUniS
         .expect("open")
         .await
         .expect("uni");
-    let (tx, slot) = spawn_uni_send_bridge_on(&RUNTIME, send, None, Some(budget.clone()));
+    let (tx, slot) =
+        spawn_uni_send_bridge_on(BridgeRuntime::Server, send, None, Some(budget.clone()));
     Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
         tx,
         Some(budget.clone()),
@@ -902,7 +997,8 @@ async fn a_created_stream_dropped_before_delivery_is_not_counted_as_abandoned() 
         .expect("uni");
     let (slot, mut guard) = server_slot(false);
     let watch = guard.abandoned_watch();
-    let (tx, error_slot) = spawn_uni_send_bridge_on(&RUNTIME, send, Some(guard), Some(b.clone()));
+    let (tx, error_slot) =
+        spawn_uni_send_bridge_on(BridgeRuntime::Server, send, Some(guard), Some(b.clone()));
     let handle =
         ClientUniSendHandle::new_with_budget_and_slot(tx, Some(b), error_slot).watching_slot(watch);
     drop(handle);
@@ -1160,7 +1256,7 @@ async fn an_idle_send_watch_costs_less_than_a_write_bridge() {
         .await
         .expect("bidi");
     let (_tx, rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
-    let bridge = run_write_bridge(send, rx, WriteState::new());
+    let bridge = run_write_bridge(send, rx, WriteState::new(BridgeRuntime::Server));
     // tokio allocates the first 32-slot block of a bounded channel up front.
     let queue_block = 32 * std::mem::size_of::<StreamCmd>();
     let before = std::mem::size_of_val(&bridge) + queue_block;
@@ -1180,7 +1276,7 @@ async fn an_idle_send_watch_costs_less_than_a_write_bridge() {
         cancel_rx,
         Arc::new(std::sync::Mutex::new(Some(send))),
         Arc::new(std::sync::Mutex::new(None)),
-        WriteState::new(),
+        WriteState::new(BridgeRuntime::Server),
     );
     let after = std::mem::size_of_val(&watch);
     eprintln!(
@@ -1204,7 +1300,7 @@ async fn an_unfinished_send_stream_dropped_is_counted_as_abandoned() {
         let (slot, mut guard) = server_slot(false);
         let watch = guard.abandoned_watch();
         let (tx, error_slot) =
-            spawn_uni_send_bridge_on(&RUNTIME, send, Some(guard), Some(b.clone()));
+            spawn_uni_send_bridge_on(BridgeRuntime::Server, send, Some(guard), Some(b.clone()));
         let handle = ClientUniSendHandle::new_with_budget_and_slot(tx, Some(b.clone()), error_slot)
             .watching_slot(watch);
         handle.mark_delivered();
@@ -1359,7 +1455,7 @@ async fn enqueue_is_bounded_only_when_a_deadline_exists() {
 async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
     let (tx, rx) = mpsc::channel::<StreamCmd>(1);
     drop(rx);
-    let state = WriteState::new();
+    let state = WriteState::new(BridgeRuntime::Server);
     state.record_fault(StreamFault::PeerStopped(41));
     let err = enqueue_before(&tx, StreamCmd::Finish, None, Some(&state), None)
         .await
@@ -1375,7 +1471,7 @@ async fn a_closed_queue_reports_the_fault_that_ended_the_half() {
 /// fault behind it, is still E_STREAM_RESET.
 #[test]
 fn an_ended_half_reports_its_fault_over_a_later_reset() {
-    let state = WriteState::new();
+    let state = WriteState::new(BridgeRuntime::Server);
     assert_eq!(ended_half_error(Some(&state)).reason, "E_STREAM_RESET");
     assert_eq!(ended_half_error(None).reason, "E_STREAM_RESET");
     state.record_fault(StreamFault::Code("E_SESSION_CLOSED"));

@@ -161,10 +161,10 @@ impl Runtime for SplitRuntime {
             None => None,
         };
         let inner = self.inner.wrap_udp_socket(sock)?;
-        Ok(match flusher_socket {
+        match flusher_socket {
             Some(raw) => crate::udp_send_batch::wrap(inner, raw),
-            None => inner,
-        })
+            None => Ok(inner),
+        }
     }
 
     fn now(&self) -> Instant {

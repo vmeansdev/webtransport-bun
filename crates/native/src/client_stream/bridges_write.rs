@@ -3,7 +3,6 @@
 use super::send_budget::{SendChunk, SEND_STEP_BYTES};
 use super::*;
 use crate::stream_fault::StreamFault;
-use crate::RUNTIME;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 
@@ -210,19 +209,19 @@ pub(crate) fn spawn_uni_send_bridge(
     guard: Option<StreamGuard>,
     budget: Option<StreamBudget>,
 ) -> (mpsc::Sender<StreamCmd>, Option<WriteErrorSlot>) {
-    spawn_uni_send_bridge_on(&RUNTIME, send_stream, guard, budget)
+    spawn_uni_send_bridge_on(BridgeRuntime::Server, send_stream, guard, budget)
 }
 
 pub(crate) fn spawn_uni_send_bridge_on(
-    rt: &tokio::runtime::Runtime,
+    runtime: BridgeRuntime,
     send_stream: wtransport::SendStream,
     guard: Option<StreamGuard>,
     budget: Option<StreamBudget>,
 ) -> (mpsc::Sender<StreamCmd>, Option<WriteErrorSlot>) {
     let (write_tx, write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
-    let state = WriteState::new();
+    let state = WriteState::new(runtime);
     let bridge_state = Arc::clone(&state);
-    rt.spawn(async move {
+    runtime.get().spawn(async move {
         let _guard = guard;
         // Each StreamCmd::Data carries its own reservation via SendChunk.
         drop(budget);

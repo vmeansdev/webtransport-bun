@@ -1,3 +1,5 @@
+use std::sync::atomic::AtomicBool;
+
 struct WakeCounter(std::sync::atomic::AtomicUsize);
 impl std::task::Wake for WakeCounter {
     fn wake(self: Arc<Self>) {
@@ -335,9 +337,63 @@ fn local_socket() -> (tokio::runtime::Runtime, Arc<BatchedUdpSocket>) {
         raw.try_clone().unwrap(),
     )
     .unwrap();
-    let socket = Arc::new(BatchedUdpSocket::spawn(inner, raw, 2, Duration::ZERO));
+    let socket = Arc::new(BatchedUdpSocket::spawn(inner, raw, 2, Duration::ZERO).unwrap());
     drop(guard);
     (runtime, socket)
+}
+
+#[test]
+fn invalid_batch_setup_returns_an_io_error() {
+    let (_runtime, socket) = local_socket();
+    let raw = socket.direct_socket.try_clone().unwrap();
+    let error =
+        BatchedUdpSocket::spawn(Arc::clone(&socket.inner), raw, 0, Duration::ZERO).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+}
+
+#[test]
+fn a_poisoned_control_lock_still_publishes_the_first_error() {
+    let control = Backpressure::default();
+    let _ = std::panic::catch_unwind(|| {
+        let _held = control.control_lock.lock().unwrap();
+        panic!("poison control");
+    });
+    assert!(control.wait_control(Duration::ZERO).is_ok());
+    control.fail(io::ErrorKind::BrokenPipe.into());
+    control.fail(io::ErrorKind::ConnectionReset.into());
+    assert_eq!(
+        control.check().unwrap_err().kind(),
+        io::ErrorKind::BrokenPipe
+    );
+    assert_eq!(
+        control
+            .wait_control(Duration::from_secs(1))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::BrokenPipe
+    );
+}
+
+#[test]
+fn poisoned_credit_accounting_preserves_the_original_limit() {
+    let budget = OutputBudget::new(2);
+    let held = budget.reserve(9).unwrap();
+    let _ = std::panic::catch_unwind(|| {
+        let _guard = budget.usage.lock().unwrap();
+        panic!("poison intact credits");
+    });
+    let other: Vec<_> = (1..budget.max_count)
+        .map(|_| budget.reserve(1).unwrap())
+        .collect();
+    assert!(matches!(budget.reserve(1), Err(e) if e.kind() == io::ErrorKind::WouldBlock));
+    drop((held, other));
+    assert_eq!(
+        *budget
+            .usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        (0, 0)
+    );
 }
 
 fn controlled_socket<F>(flush: F) -> (tokio::runtime::Runtime, Arc<BatchedUdpSocket>)
@@ -556,9 +612,10 @@ fn receive_waker_removal_drops_outside_lock_on_ready_and_terminal_race() {
                 // Deterministic publication window before fail() can wake
                 // the receive waiter: poll_recv's recheck owns removal.
                 let control = self.control.upgrade().unwrap();
-                *control.terminal.lock().unwrap() =
-                    Some(StoredError::capture(&io::ErrorKind::BrokenPipe.into()));
-                control.failed.store(true, Ordering::Release);
+                control
+                    .terminal
+                    .set(StoredError::capture(&io::ErrorKind::BrokenPipe.into()))
+                    .unwrap();
                 Poll::Pending
             } else {
                 Poll::Ready(Ok(0))
@@ -683,7 +740,7 @@ fn accepted_hard_failure_is_sticky_on_the_socket() {
     assert_eq!(*socket.budget.usage.lock().unwrap(), (1, 1));
     release_tx.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
-    while !socket.backpressure.failed.load(Ordering::Acquire) {
+    while socket.backpressure.terminal.get().is_none() {
         assert!(
             Instant::now() < deadline,
             "flusher did not publish the injected failure"
@@ -1262,7 +1319,8 @@ fn batched_sends_arrive_in_order() {
         wtransport::quinn::Runtime::wrap_udp_socket(&wtransport::quinn::TokioRuntime, sender)
             .expect("wrap");
     let before = stats();
-    let socket = BatchedUdpSocket::spawn(inner, flusher_socket, 16, Duration::from_micros(250));
+    let socket =
+        BatchedUdpSocket::spawn(inner, flusher_socket, 16, Duration::from_micros(250)).unwrap();
     let count = 200usize;
     let send_deadline = Instant::now() + Duration::from_secs(5);
     for i in 0..count {

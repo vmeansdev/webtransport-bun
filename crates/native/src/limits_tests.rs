@@ -127,6 +127,7 @@ fn values_below_a_floor_are_rejected_not_clamped() {
         ("maxSessions", 0),
         ("maxHandshakesInFlight", 0),
         ("maxDatagramSize", 0),
+        ("maxQueuedBytesPerStream", 0),
         ("backpressureTimeoutMs", 99),
         ("handshakeTimeoutMs", 0),
         ("idleTimeoutMs", 999),
@@ -151,7 +152,7 @@ fn floors_themselves_are_accepted() {
             "maxDatagramSize": 1,
             "maxQueuedBytesGlobal": 0,
             "maxQueuedBytesPerSession": 0,
-            "maxQueuedBytesPerStream": 0,
+            "maxQueuedBytesPerStream": 1,
             "backpressureTimeoutMs": 100,
             "handshakeTimeoutMs": 100,
             "idleTimeoutMs": 1000,
@@ -163,7 +164,7 @@ fn floors_themselves_are_accepted() {
     assert_eq!(lim.max_streams_per_session_bidi, 0);
     assert_eq!(lim.max_streams_global, 0);
     assert_eq!(lim.max_datagram_size, 1);
-    assert_eq!(lim.max_queued_bytes_per_stream, 0);
+    assert_eq!(lim.max_queued_bytes_per_stream, 1);
     assert_eq!(lim.backpressure_timeout_ms, 100);
     assert_eq!(lim.handshake_timeout_ms, 100);
     assert_eq!(lim.idle_timeout_ms, 1000);

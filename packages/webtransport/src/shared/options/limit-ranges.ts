@@ -28,7 +28,7 @@ export const LIMIT_FLOORS: Readonly<Record<string, number>> = Object.freeze({
 	maxDatagramSize: 1,
 	maxQueuedBytesGlobal: 0,
 	maxQueuedBytesPerSession: 0,
-	maxQueuedBytesPerStream: 0,
+	maxQueuedBytesPerStream: 1,
 	backpressureTimeoutMs: 100,
 	handshakeTimeoutMs: 100,
 	idleTimeoutMs: 1000,

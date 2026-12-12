@@ -14,7 +14,9 @@ impl ClientBidiStreamHandle {
             .write_error_slot
             .lock()
             .map_err(|_| napi::Error::from_reason("E_INTERNAL: write error lock poisoned"))?;
-        Ok(slot.get_or_insert_with(WriteState::new).clone())
+        Ok(slot
+            .get_or_insert_with(|| WriteState::new(self.bridge_runtime))
+            .clone())
     }
 
     pub(super) fn end_idle_send_watch(&self) {

@@ -232,6 +232,18 @@ fn a_release_between_the_refused_attempt_and_the_join_is_not_lost_s4() {
 }
 
 #[test]
+fn a_session_refused_on_the_second_attempt_releases_the_front() {
+    let server = ServerSendLine::default();
+    let a = session();
+    let place = join(&a, &server);
+    let mut attempts = [Tier::Global, Tier::Session].into_iter();
+    let outcome = place.try_turn(|| CAP, |_| Err::<(), _>(attempts.next().unwrap()));
+    assert!(matches!(outcome, Turn::Refused(Tier::Session)));
+    assert!(server.is_empty());
+    assert!(!has_entry(&a));
+}
+
+#[test]
 fn two_sessions_that_both_saw_an_empty_line_end_up_one_behind_the_other() {
     let metrics = ServerMetrics::default();
     let server = &metrics.stream_send_line;

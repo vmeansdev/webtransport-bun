@@ -170,11 +170,10 @@ impl ClientBidiStreamHandle {
         if let Ok(tx) = self.ensure_write_tx() {
             // A write in flight queues the FIN as it ends, or resets the half
             // if it leaves part of itself queued.
-            if self
-                .write_state_or_init()
-                .is_ok_and(|state| state.gate.finish())
-            {
-                send_ctrl_lossless(&Some(tx), StreamCmd::Finish);
+            if let Ok(state) = self.write_state_or_init() {
+                if state.gate.finish() {
+                    state.send_finish(&tx);
+                }
             }
         }
         Ok(())

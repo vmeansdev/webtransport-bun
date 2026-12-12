@@ -23,24 +23,25 @@ impl BatchedUdpSocket {
         flusher_socket: std::net::UdpSocket,
         batch: usize,
         wait: Duration,
-    ) -> Self {
-        assert!((MIN_BATCH..=MAX_BATCH).contains(&batch));
-        let direct_socket = flusher_socket
-            .try_clone()
-            .expect("clone UDP socket for reflector ring bypass");
+    ) -> io::Result<Self> {
+        if !(MIN_BATCH..=MAX_BATCH).contains(&batch) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid UDP batch size",
+            ));
+        }
+        if configured_eagain_mode() != SendEagainMode::Wait {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "UDP batch output requires EAGAIN wait mode",
+            ));
+        }
+        let direct_socket = flusher_socket.try_clone()?;
         let (tx, rx) = sync_channel::<QueuedTransmit>(batch);
         let backpressure = Arc::new(Backpressure {
             diagnostics: crate::send_path_diagnostics::register("udp-socket"),
             ..Backpressure::default()
         });
-        // Historical drop-mode parsing remains for archived campaign receipts,
-        // but it cannot enter the retaining-output path used by the new arms.
-        if configured_eagain_mode() != SendEagainMode::Wait {
-            backpressure.fail(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "UDP batch output requires EAGAIN wait mode",
-            ));
-        }
         let flusher_backpressure = Arc::clone(&backpressure);
         let flusher = std::thread::Builder::new()
             .name("wt-udp-send-batch".to_string())
@@ -51,16 +52,15 @@ impl BatchedUdpSocket {
                 if outcome.is_err() {
                     flusher_backpressure.fail(io::Error::other("UDP flusher panicked"));
                 }
-            })
-            .expect("spawn wt-udp-send-batch thread");
-        Self {
+            })?;
+        Ok(Self {
             inner,
             direct_socket,
             tx,
             backpressure,
             budget: OutputBudget::new(batch),
             flusher: Some(flusher),
-        }
+        })
     }
 }
 
@@ -156,7 +156,7 @@ impl AsyncUdpSocket for BatchedUdpSocket {
             .backpressure
             .recv_waker
             .lock()
-            .expect("receive waker")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .replace(waker);
         drop(previous);
         let result = self.inner.poll_recv(cx, bufs, meta);
@@ -167,7 +167,7 @@ impl AsyncUdpSocket for BatchedUdpSocket {
                 .backpressure
                 .recv_waker
                 .lock()
-                .expect("receive waker")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
             drop(removed);
             return Poll::Ready(Err(error));
@@ -177,7 +177,7 @@ impl AsyncUdpSocket for BatchedUdpSocket {
                 .backpressure
                 .recv_waker
                 .lock()
-                .expect("receive waker")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
             drop(removed);
         }

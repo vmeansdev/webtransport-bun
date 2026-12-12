@@ -4,7 +4,6 @@
 
 use super::state::session_closed_error;
 use super::write_admit::WriteTarget;
-use super::{send_ctrl_lossless, StreamCmd};
 use crate::stream_fault::{StreamFault, E_SESSION_CLOSED};
 use napi::Result;
 use std::future::Future;
@@ -172,7 +171,7 @@ impl Drop for WriteTurn<'_> {
             queue
         };
         if queue_fin {
-            send_ctrl_lossless(&Some(self.target.tx.clone()), StreamCmd::Finish);
+            state.send_finish(self.target.tx);
         }
     }
 }
@@ -246,7 +245,7 @@ async fn wait_for<'a>(
 }
 
 /// `fut`, or a future that never resolves.
-async fn optional<F: Future>(fut: Option<F>) -> F::Output {
+pub(super) async fn optional<F: Future>(fut: Option<F>) -> F::Output {
     match fut {
         Some(fut) => fut.await,
         None => std::future::pending().await,
