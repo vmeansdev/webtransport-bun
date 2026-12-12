@@ -13,7 +13,7 @@ use tokio::sync::{mpsc, oneshot};
 pub struct ClientUniSendHandle {
     write_tx: Mutex<Option<mpsc::Sender<StreamCmd>>>,
     budget: Option<StreamBudget>,
-    write_error_slot: Option<WriteErrorSlot>,
+    write_error_slot: WriteErrorSlot,
     /// See `ClientBidiStreamHandle::finished`.
     finished: AtomicBool,
     /// False only for a server-created stream the create call has not yet
@@ -44,7 +44,9 @@ impl ClientUniSendHandle {
         Self {
             write_tx: Mutex::new(Some(write_tx)),
             budget,
-            write_error_slot,
+            // A handle built without a bridge (tests) still gets the state a
+            // waiting write settles on.
+            write_error_slot: write_error_slot.unwrap_or_else(WriteState::new),
             finished: AtomicBool::new(false),
             delivered: AtomicBool::new(true),
             released: AtomicBool::new(false),
@@ -113,9 +115,9 @@ impl ClientUniSendHandle {
 
     pub(crate) async fn write_bytes(&self, bytes: Vec<u8>) -> Result<()> {
         if self.finished.load(Ordering::Acquire) {
-            return Err(ended_half_error(self.write_error_slot.as_deref()));
+            return Err(ended_half_error(Some(&self.write_error_slot)));
         }
-        if let Some(fault) = self.write_error_slot.as_ref().and_then(|s| s.fault()) {
+        if let Some(fault) = self.write_error_slot.fault() {
             return Err(fault.into_napi());
         }
         let tx = self
@@ -132,7 +134,7 @@ impl ClientUniSendHandle {
             tx: &tx,
             budget: self.budget.as_ref(),
             finished: &self.finished,
-            state: self.write_error_slot.as_deref(),
+            state: &self.write_error_slot,
         };
         admit_write(target, bytes).await
     }
@@ -141,9 +143,7 @@ impl ClientUniSendHandle {
     pub fn reset(&self, code: u32) -> WtResult<()> {
         self.finished.store(true, Ordering::Release);
         // Out of band: the bridge may be parked in write_all with a full queue.
-        if let Some(state) = self.write_error_slot.as_ref() {
-            state.abort.fire(code);
-        }
+        self.write_error_slot.abort(code);
         Ok(())
     }
 
@@ -185,7 +185,7 @@ impl ClientUniSendHandle {
             &tx,
             StreamCmd::FinishWithAck(done_tx),
             deadline,
-            self.write_error_slot.as_deref(),
+            Some(&self.write_error_slot),
             self.budget.as_ref(),
         )
         .await?;

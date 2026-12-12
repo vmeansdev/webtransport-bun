@@ -154,11 +154,12 @@ async fn an_unparked_lone_writer_gets_whole_pieces() {
     let budget = s.budget(1 << 20, 256 * KIB, LONG_MS).for_send();
     let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let finished = AtomicBool::new(false);
+    let state = WriteState::new();
     let target = || WriteTarget {
         tx: &tx,
         budget: Some(&budget),
         finished: &finished,
-        state: None,
+        state: &state,
     };
     let whole = vec![1u8; 100 * KIB as usize];
     let at = whole.as_ptr();
@@ -347,4 +348,135 @@ async fn a_first_write_on_an_accepted_bidi_stream_joins_the_sessions_line() {
         .await
         .expect("and the rest of the first write");
     assert!(matches!(write_rx.try_recv(), Ok(StreamCmd::Data(_))));
+}
+
+// ----- a waiting write settles when its half ends --------------------------
+
+use super::client_stream_tests::loopback_pair_with;
+
+#[derive(Clone, Copy, Debug)]
+enum End {
+    PeerStop,
+    WriteError,
+    ConnectionLost,
+    Reset,
+}
+
+/// A real write bridge on a loopback stream whose next write waits behind
+/// another place for session room that never frees. Ending the half is the
+/// only thing that can settle it: no release reaches it.
+async fn a_waiting_write_settles_when(end: End) -> std::result::Result<(), String> {
+    const SESSION: u64 = 64 * KIB;
+    let s = Session::new();
+    let mut transport = wtransport::config::QuicTransportConfig::default();
+    transport.stream_receive_window((32 * KIB as u32).into());
+    let lb = loopback_pair_with(Some(transport)).await;
+    let send = lb
+        .client
+        .open_uni()
+        .await
+        .expect("open")
+        .await
+        .expect("uni");
+    let budget = s.budget(SESSION, 256 * KIB, LONG_MS);
+    let (tx, state) = spawn_uni_send_bridge_on(&RUNTIME, send, None, Some(budget.clone()));
+    let real = Half {
+        handle: Arc::new(ClientUniSendHandle::new_with_budget_and_slot(
+            tx,
+            Some(budget),
+            state,
+        )),
+        rx: mpsc::channel(1).1,
+    };
+    // In flight on the wire: all of it for an idle bridge, more than the
+    // peer's window for one stuck mid-chunk.
+    let first = if matches!(end, End::WriteError) {
+        64 * KIB
+    } else {
+        KIB
+    };
+    settled(real.write(first)).await.expect("first write");
+    let mut peer = tokio::time::timeout(BOUND, lb.server.accept_uni())
+        .await
+        .expect("the peer sees the stream")
+        .expect("accept");
+    if matches!(end, End::WriteError) {
+        s.wait_until("the transport took part of the chunk", |s| {
+            (1..64 * KIB).contains(&s.queued())
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(s.queued() > 0, "the chunk is stuck mid-way");
+    } else {
+        let mut got = vec![0u8; KIB as usize];
+        tokio::time::timeout(BOUND, peer.read_exact(&mut got))
+            .await
+            .expect("read in time")
+            .expect("read");
+        s.wait_until("the first write's bytes came back", |s| s.queued() == 0)
+            .await;
+    }
+    let mut holder = s.half(s.budget(SESSION, 256 * KIB, LONG_MS));
+    settled(holder.write(SESSION - s.queued()))
+        .await
+        .expect("fills the session");
+    let ahead = s.half(s.budget(SESSION, 256 * KIB, LONG_MS));
+    let ahead_write = s.park(&ahead, 32 * KIB).await;
+    let waiting = s.park(&real, 32 * KIB).await;
+    assert!(pending(&waiting).await);
+
+    let ended = tokio::time::Instant::now();
+    match end {
+        End::PeerStop | End::WriteError => peer
+            .quic_stream_mut()
+            .stop(9u32.into())
+            .expect("stop sending"),
+        End::ConnectionLost => lb.server.close(0u32.into(), b""),
+        End::Reset => real.handle.reset(5).expect("reset"),
+    }
+    let outcome = settled(waiting).await;
+    assert!(
+        ended.elapsed() < Duration::from_secs(1),
+        "{end:?}: settled at once, not at the deadline"
+    );
+    s.wait_until("its place is gone", |s| s.line_len() <= 1)
+        .await;
+    s.session.lifecycle.close();
+    let _ = settled(ahead_write).await;
+    drop(holder.chunk());
+    outcome
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_write_settles_on_the_peers_stop_sending() {
+    let outcome = a_waiting_write_settles_when(End::PeerStop).await;
+    assert!(
+        outcome
+            .as_ref()
+            .is_err_and(|e| e.starts_with("E_STOP_SENDING")),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_write_settles_on_its_bridges_write_error() {
+    let outcome = a_waiting_write_settles_when(End::WriteError).await;
+    assert!(
+        outcome
+            .as_ref()
+            .is_err_and(|e| e.starts_with("E_STOP_SENDING")),
+        "{outcome:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_write_settles_on_connection_loss() {
+    let outcome = a_waiting_write_settles_when(End::ConnectionLost).await;
+    assert_eq!(outcome, Err("E_SESSION_CLOSED".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_write_settles_on_reset() {
+    let outcome = a_waiting_write_settles_when(End::Reset).await;
+    assert_eq!(outcome, Err("E_STREAM_RESET".to_string()));
 }

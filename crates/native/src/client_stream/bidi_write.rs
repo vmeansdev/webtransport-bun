@@ -119,12 +119,12 @@ impl ClientBidiStreamHandle {
             }
             guard.clone()
         };
-        let state = self.write_state();
+        let state = self.write_state_or_init()?;
         let target = WriteTarget {
             tx: &tx,
             budget: budget.as_ref(),
             finished: &self.finished,
-            state: state.as_deref(),
+            state: &state,
         };
         admit_write(target, bytes).await
     }
@@ -136,6 +136,8 @@ impl ClientBidiStreamHandle {
         // one terminal control frame: that bridge can outlive the JS wrapper during
         // session teardown and retain the native handle. Reset the transport-owned
         // send stream directly while it is still lazy; its slot share goes with it.
+        // No write can be waiting on a lazy half (a write starts its bridge),
+        // so nothing here needs waking.
         if let Ok(mut lazy) = self.lazy_send_stream.lock() {
             if let Some(mut send_stream) = lazy.take() {
                 drop(lazy);
@@ -148,7 +150,7 @@ impl ClientBidiStreamHandle {
         // Out of band: the bridge may be parked in write_all with a full queue.
         if self.ensure_write_tx().is_ok() {
             if let Some(state) = self.write_state() {
-                state.abort.fire(code);
+                state.abort(code);
             }
         }
         Ok(())

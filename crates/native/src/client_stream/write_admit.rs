@@ -14,7 +14,19 @@ pub(super) struct WriteTarget<'a> {
     pub(super) tx: &'a mpsc::Sender<StreamCmd>,
     pub(super) budget: Option<&'a StreamBudget>,
     pub(super) finished: &'a AtomicBool,
-    pub(super) state: Option<&'a WriteState>,
+    pub(super) state: &'a WriteState,
+}
+
+impl WriteTarget<'_> {
+    /// The half was reset, finished, disposed or failed: no more of a write
+    /// may go in.
+    fn ended(&self) -> bool {
+        self.finished.load(Ordering::Acquire) || self.state.fault().is_some()
+    }
+
+    fn ended_error(&self) -> napi::Error {
+        ended_half_error(Some(self.state))
+    }
 }
 
 /// Queue `bytes` for the write bridge, piece by piece within the budget.
@@ -26,23 +38,20 @@ pub(super) struct WriteTarget<'a> {
 /// bytes admitted, however long the write as a whole takes.
 pub(super) async fn admit_write(target: WriteTarget<'_>, mut bytes: Vec<u8>) -> Result<()> {
     let WriteTarget {
-        tx,
-        budget,
-        finished,
-        state,
+        tx, budget, state, ..
     } = target;
     let Some(b) = budget else {
-        if finished.load(Ordering::Acquire) {
-            return Err(ended_half_error(state));
+        if target.ended() {
+            return Err(target.ended_error());
         }
         let chunk = SendChunk::new(bytes, None);
-        return enqueue_before(tx, StreamCmd::Data(chunk), None, state, None).await;
+        return enqueue_before(tx, StreamCmd::Data(chunk), None, Some(state), None).await;
     };
     let len = bytes.len();
     let mut offset = 0;
     while offset < len {
         let deadline = Instant::now() + Duration::from_millis(b.backpressure_timeout_ms);
-        let (reservation, n) = reserve_piece(b, (len - offset) as u64, deadline).await?;
+        let (reservation, n) = reserve_piece(&target, b, (len - offset) as u64, deadline).await?;
         let n = n as usize;
         // A write admitted whole is moved, not copied.
         let data = if n == len {
@@ -61,12 +70,19 @@ pub(super) async fn admit_write(target: WriteTarget<'_>, mut bytes: Vec<u8>) -> 
         // was registered first, so tokio's FIFO wake keeps it ahead of a later
         // FIN. (WHATWG serializes write/close through the facade; this covers
         // the raw handle.)
-        if finished.load(Ordering::Acquire) {
-            return Err(ended_half_error(state));
+        if target.ended() {
+            return Err(target.ended_error());
         }
         // On timeout or send failure the chunk drops here, releasing its
         // reservation, and nothing of it is ever written.
-        enqueue_before(tx, StreamCmd::Data(chunk), Some(deadline), state, budget).await?;
+        enqueue_before(
+            tx,
+            StreamCmd::Data(chunk),
+            Some(deadline),
+            Some(state),
+            budget,
+        )
+        .await?;
         // The session may have ended while the chunk went in.
         super::state::admitted_before_end(budget)?;
         offset += n;
@@ -78,8 +94,9 @@ pub(super) async fn admit_write(target: WriteTarget<'_>, mut bytes: Vec<u8>) -> 
 /// the largest reservation while nobody in the session waits, else in the
 /// session's line. Returns the reservation and its size. The session's end
 /// fails it: bytes freed by writes the end cut off must not admit data no
-/// bridge would send.
+/// bridge would send. So does the half's end, at once.
 async fn reserve_piece(
+    target: &WriteTarget<'_>,
     b: &StreamBudget,
     remaining: u64,
     deadline: Instant,
@@ -88,6 +105,9 @@ async fn reserve_piece(
     if session.is_closed() {
         return Err(session_closed_error());
     }
+    if target.ended() {
+        return Err(target.ended_error());
+    }
     let line = &b.session_metrics.stream_send_line;
     let whole = remaining.min(b.max_reservation());
     // A fast path refused for any reason joins the line, even when the refusal
@@ -95,7 +115,7 @@ async fn reserve_piece(
     // first ready place, so no refusal goes unannounced.
     let granted = match line.is_empty().then(|| b.try_reserve_send(whole)) {
         Some(Ok(reservation)) => (reservation, whole),
-        _ => park(b, remaining, deadline).await?,
+        _ => park(target, b, remaining, deadline).await?,
     };
     // Bytes the end freed were released after the flag was set; the
     // reservation gives them back as it drops, outside the line's lock.
@@ -106,11 +126,12 @@ async fn reserve_piece(
 }
 
 /// Wait in the session's line until this place is the first ready one and
-/// its ask fits, the session ends, or the deadline passes after one last
-/// attempt. A global refusal is not announced to this session's line, so it
+/// its ask fits, the session or the half ends, or the deadline passes after
+/// one last attempt. A global refusal is not announced to this session's line, so it
 /// re-checks every [`BUDGET_POLL_INTERVAL`]; every other wake comes from a
 /// join, a leave or a release.
 async fn park(
+    target: &WriteTarget<'_>,
     b: &StreamBudget,
     remaining: u64,
     deadline: Instant,
@@ -123,10 +144,14 @@ async fn park(
     let mut expired = false;
     loop {
         let closing = session.closing();
+        let ended = target.state.ended.notified();
         let turn = place.turn().notified();
-        tokio::pin!(closing, turn);
+        tokio::pin!(closing, ended, turn);
         if session.is_closed() {
             return Err(session_closed_error());
+        }
+        if target.ended() {
+            return Err(target.ended_error());
         }
         let attempt = place.try_turn(
             || b.shared_send_room(),
@@ -152,6 +177,7 @@ async fn park(
         tokio::select! {
             _ = &mut turn => {}
             _ = &mut closing => {}
+            _ = &mut ended => {}
             _ = tokio::time::sleep_until(wake_by) => {}
         }
         expired = Instant::now() >= deadline;
