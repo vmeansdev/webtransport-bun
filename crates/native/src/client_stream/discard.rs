@@ -114,7 +114,8 @@ pub(super) fn should_reset_on_oversized_chunk(sz: u64, budget: &Option<StreamBud
 
 /// Budget in force for a deferred stream, materializing the retained config on
 /// first use. Whichever half of the stream is touched first — a read or a write
-/// — installs the budget, and both then share the same per-stream counter.
+/// — installs the budget; the send half derives its own counter from it with
+/// [`StreamBudget::for_send`].
 pub(super) fn installed_budget(
     budget: &Mutex<Option<StreamBudget>>,
     deferred: &Mutex<Option<DeferredStreamBudgetConfig>>,

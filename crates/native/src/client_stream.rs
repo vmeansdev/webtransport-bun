@@ -23,6 +23,7 @@ mod uni_recv_init;
 mod uni_recv_ops;
 mod uni_recv_read;
 mod uni_send_handle;
+mod write_admit;
 
 #[cfg(test)]
 mod client_stream_tests;
@@ -73,6 +74,7 @@ use state::{
     abortable, admission_deadline, ended_half_error, enqueue_before, release_send_slot, LazySend,
     ReadBridgeParts, ReadErrorSlot, SendSlot, WriteErrorSlot,
 };
+use write_admit::{admit_write, WriteTarget};
 
 #[cfg(test)]
 use bridges_write::run_write_bridge;

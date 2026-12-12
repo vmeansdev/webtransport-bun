@@ -119,54 +119,14 @@ impl ClientBidiStreamHandle {
             }
             guard.clone()
         };
-        for bytes in write_pieces(bytes, budget.as_ref()) {
-            let sz = bytes.len() as u64;
-            // One deadline per piece covers both the byte reservation and the
-            // command enqueue: a stalled peer fails the write at the configured
-            // backpressure timeout, while a slow but draining one keeps a large
-            // write moving piece by piece.
-            let deadline = admission_deadline(budget.as_ref());
-            if let (Some(b), Some(deadline)) = (budget.as_ref(), deadline) {
-                // Reliable-stream backpressure: park until budget frees (lossless)
-                // instead of erroring, bounded by the backpressure timeout and
-                // ended by the session's end.
-                b.reserve_for_write(sz, deadline).await?;
-            }
-            // Build the chunk NOW, immediately after reserving, so it owns the
-            // reservation: every early return below (the finish re-check, a send
-            // failure) drops it and releases the global/session/stream bytes.
-            // Building it *after* the re-check would strand the bytes reserved by
-            // reserve_or_wait when the re-check returns early — a budget leak.
-            let chunk = StreamChunk::new(bytes, budget.clone(), sz);
-            // Re-check after the (awaited) reservation: finish/reset issued during
-            // the park must still win — `chunk` is dropped here (releasing its
-            // bytes) instead of being written after the FIN.
-            //
-            // Deterministic under the single-runtime execution model: finish()/reset()
-            // set `finished` synchronously *before* enqueuing their control command,
-            // so a write issued after them is rejected above, and a write concurrent
-            // with them (its future parked here) is rejected by this re-check. If the
-            // send below parks on a full channel, tokio wakes waiters FIFO, so this
-            // Data (registered first) is enqueued ahead of a later FIN — no reorder.
-            // (WHATWG serializes write/close through the facade; this covers the raw
-            // handle.)
-            if self.finished.load(Ordering::Acquire) {
-                return Err(ended_half_error(self.write_state().as_deref()));
-            }
-            // On timeout or send failure the chunk drops here, releasing its
-            // reservation, and nothing of it is ever written.
-            enqueue_before(
-                &tx,
-                StreamCmd::Data(chunk),
-                deadline,
-                self.write_state().as_deref(),
-                budget.as_ref(),
-            )
-            .await?;
-            // The session may have ended while the chunk went in.
-            super::state::admitted_before_end(budget.as_ref())?;
-        }
-        Ok(())
+        let state = self.write_state();
+        let target = WriteTarget {
+            tx: &tx,
+            budget: budget.as_ref(),
+            finished: &self.finished,
+            state: state.as_deref(),
+        };
+        admit_write(target, bytes).await
     }
 
     pub(super) fn reset_inner(&self, code: u32) -> WtResult<()> {
