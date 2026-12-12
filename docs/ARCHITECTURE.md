@@ -198,9 +198,10 @@ remove or read; no session's line is locked while another session's line is
 held, and wake-front holds at most one.
 
 Below the line, the vendored quinn-proto shares the peer's connection
-flow-control credit among the streams blocked on it: woken oldest first,
-each capped to an equal share of an increase before it queues behind the
-others (`vendor/quinn-proto-fork/VENDORED.md`). A share lasts one round, and
+flow-control credit among waiting streams. Streams that received zero
+bytes in their last round go first, FIFO within each group. Each gets
+a share of at least 1,200 bytes when dividing available credit. The
+connection window still caps total bytes sent (`vendor/quinn-proto-fork/VENDORED.md`). A share lasts one round, and
 a spent share holds a stream back only while unacknowledged data guarantees
 the acknowledgement that runs quinn's driver again: quinn does not wake its
 driver for a blocked write, so a stream queued with nothing in flight would

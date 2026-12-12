@@ -1306,9 +1306,9 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   wrote after it. When the peer's connection window held writes back, the
   vendored quinn-proto woke the waiting streams last in, first out and the
   first one to write took the whole increase, then queued again ahead of the
-  rest; one stream won every increase until it was done. Now every waiting
-  stream is woken, oldest first, with an equal share of each increase,
-  valid for that round; a spent share holds a stream back only while data
+  rest; one stream won every increase until it was done. Streams that received no bytes in their previous round
+  now have first claim, FIFO within each group. Each share is rounded up
+  with a 1,200-byte minimum, subject to the available connection credit; a spent share holds a stream back only while data
   is in flight, so the acknowledgement is sure to wake it, and a stream that
   spent its share and went quiet writes on at once.
   Measured through a 1.5 MiB/s path with 64 streams writing 256 KiB at once:
@@ -1318,6 +1318,9 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   client to a WASM server now completes all 64 writes (45 to 47 before), and
   128 WASM writers echoed on loopback all complete (94, 99 and 128 before).
   `docs/OPERATIONS.md` states how each engine shares send capacity.
+- The vendored QUIC engine treats a repeated `RESET_STREAM` with the same
+  final offset as already received. Repeated resets no longer consume receive
+  credit twice. Both engines use this patch.
 - Concurrent wasm stream writes on one connection share freed send capacity
   in turn: the endpoint wakes the write that has waited longest since it last
   got bytes in, and each write that gets bytes in wakes the next. Every parked
@@ -1325,11 +1328,9 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   about 320,000 empty writes, and with the server echoing them back 21 to 35
   of the 64 failed with `E_BACKPRESSURE_TIMEOUT` after 5 s without a byte
   accepted; all 64 now complete in about 4 s (wasm client and server on
-  loopback). The writes are still served whole, one after another, so the
-  last of a larger burst can still time out: through a 1.5 MiB/s path a
-  wasm client's 64 writes complete in about 11 s to a native server, but 18
-  or 19 of them still fail at 5 s to a wasm server (46 failed before), and
-  128 writers echoed on loopback lost 0 to 46. `docs/OPERATIONS.md` states
+  loopback). At this intermediate revision, before the connection-credit
+  change above, 18–19 of the 64 writes to a WASM server still failed on the
+  1.5 MiB/s path. All 64 completed after the credit change. `docs/OPERATIONS.md` states
   how each engine shares send capacity, the measured cases, and the limit
   each engine keeps.
   The raw `WasmEndpoint.waitForProgress(maxMs?, since?)` takes the time the
@@ -1390,10 +1391,11 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   session open in the addon. Nothing would ever take the handle, so the
   session and its connection lived on until the peer's idle timeout or the
   process exit; the environment's teardown now closes it with code 0. The
-  close comes when the environment is actually torn down: Bun's
-  `worker.terminate()` stops a worker blocked in `Atomics.wait` or idle on
-  its event loop within milliseconds, but can leave one running synchronous
-  JavaScript for seconds, and the session stays open until it stops. The
+  close occurs when the runtime disposes the worker environment. Bun
+  1.3.14 can defer termination until a synchronous `Atomics.wait` returns.
+  An application needing prompt shutdown on this runtime can signal the
+  shared wait after requesting termination. Bun 1.4.5 interrupted the
+  wait directly in the same check. The
   close is quiet whichever path takes it: a connect whose callback the
   closing environment refuses no longer sends the peer the reason
   `E_INTERNAL: connect callback delivery failed: Closing`, and a callback

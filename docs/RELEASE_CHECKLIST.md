@@ -51,6 +51,12 @@ is refused:
 | review record `{kind: "review", commit, reviewer, scope, verdict: "pass", findings: {P0..P4: 0}}` | auto-review | all counts zero |
 | `{kind: "no-change-confirmation", commit, frozenAt, verdict: "pass", changedFilesSinceFreeze: []}` | final no-change | nothing changed |
 
+The native unit proof matches the full recorded argument vector for
+`cargo test --workspace` and `bun scripts/test-parallel.ts packages --ignore '**/test/wasm/**'`.
+For an exact checkout, dispatch the test and coverage workflows on the candidate
+tag. A pull request can test a synthetic merge commit even when the run's head
+field names the branch.
+
 ### Content is allowlisted
 
 Each proof kind in `docs/release-claims.json` declares the files its bundle may
@@ -297,7 +303,7 @@ GitHub-hosted Actions jobs are capped at ~6 hours. A single 24h/72h soak cannot 
 | Stage | Soak requirement | Artifact |
 |-------|------------------|----------|
 | RC | 1h soak recommended | `soak-aggregate-1h-<commit>` from `soak-long` |
-| Stable | 24h soak mandatory (P2.2-A); 72h recommended | complete segmented campaign aggregate, plus chained segment artifacts such as `soak-segment-24h-<commit>-seg01of05` and final `soak-aggregate-24h-<commit>` |
+| Stable | Both 24h and 72h soaks are mandatory | Separate passing aggregates for `soak-24h` and `soak-72h`, each with its complete segment chain on the same frozen candidate |
 
 Do not start the 24h or 72h campaign until the exact release candidate commit is frozen. Any code, config, dependency, toolchain, or workflow change after segment 1 invalidates the campaign and requires a full restart from segment 1.
 

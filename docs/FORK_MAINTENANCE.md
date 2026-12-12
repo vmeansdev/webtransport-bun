@@ -121,7 +121,7 @@ cargo test --locked -p wtransport --features dangerous-configuration,self-signed
 That includes `wtransport/tests/zero_rtt.rs`, `session_close.rs`,
 `session_drain.rs`, `qpack_dynamic.rs` and the datagram-pump tests. Run the
 same command in `vendor/wtransport-fork/` after changing the vendored tree.
-webtransport-bun CI runs the vendored copy's suite (`test.yml`, Linux) but not
+webtransport-bun CI runs the vendored copy's suite (`test.yml`, Linux, macOS and Windows) but not
 the fork repository's.
 
 Cadence: at minimum whenever upstream ships a correctness or security fix that
@@ -177,24 +177,14 @@ then, the obligations above hold.
 
 ## The vendored quinn-proto fork
 
-Both engines report `datagramsDroppedTransportBuffer`, the received datagrams
-quinn-proto evicts from a full receive buffer, live. Upstream quinn-proto
-0.11.19 evicts them with only a `debug!` log, so `vendor/quinn-proto-fork/`
-carries the published 0.11.19 crate plus one commit that adds
-`ConnectionStats::datagrams_dropped`, and one change not yet on the fork
-branch: a closing connection's CONNECTION_CLOSE is exempt from congestion
-control and pacing (RFC 9002 section 7), without which a wasm server that shut
-down with its congestion window full never told its clients (see
-`VENDORED.md`; push it to the fork before the next rebase). A further local
-change shares connection flow-control credit among the streams waiting for
-it (FIFO wake, each woken stream capped to an equal share for one round, a
-spent share holding a stream back only while data is in flight), without which one
-stream took every credit increase and 64 concurrent writers through a slow
-path were sent one after another. That change is kept only here: by
-maintainer decision it is not offered upstream, so every re-vendoring must
-re-apply it and re-run its tests (including the `#[ignore]`d
-`connection_credit_leaves_no_stream_asleep_sweep`) and the `i-256-wide`
-fairness case.
+Both engines compile the same vendored quinn-proto 0.11.19. Its five source
+patches count received and outgoing datagram evictions, deliver close packets
+under congestion, share connection credit fairly and handle repeated
+`RESET_STREAM` frames idempotently. The receive counter is on the fork branch.
+The ledger identifies each additional local delta and its tests. The
+connection-credit change is maintained here by decision and must be reapplied
+at every re-vendor. Run the ignored `connection_credit_leaves_no_stream_asleep_sweep`
+and `i-256-wide` fairness case when refreshing it. [Patch ledger](../vendor/quinn-proto-fork/VENDORED.md)
 
 - Upstream: `quinn-rs/quinn` tag `quinn-proto-0.11.19` (`8192ed39`).
 - Fork: [`vmeansdev/quinn`](https://github.com/vmeansdev/quinn), branch
@@ -241,8 +231,8 @@ fairness case.
   this project only by re-vendoring (below).
 - **The suite runs in CI.** `test.yml` runs
   `cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml`
-  (Linux) next to the wtransport fork's suite, as does
-  `scripts/test_ci_local.sh`, against that `Cargo.lock`.
+  on Linux, macOS and Windows next to the wtransport suite.
+  The local CI script also runs it against that lockfile.
 - **Do not edit the vendored tree beyond the changes `VENDORED.md` lists.**
   `Cargo.lock` may be bumped to clear an advisory against a test or optional
   dependency (record it in `VENDORED.md`). A further source change belongs on
@@ -260,9 +250,9 @@ fairness case.
    crate (`src/`, `Cargo.toml`, `Cargo.lock`, licences), keep `VENDORED.md`,
    and re-add the empty `[workspace]` table to `Cargo.toml`. Commit that
    verbatim import on its own.
-4. Apply the fork commit (`git apply -p2 --directory=vendor/quinn-proto-fork`
-   on its `format-patch`) as its own commit, and check that `diff -r` of
-   `src/` against the registry copy shows exactly that commit.
+4. Reapply each source patch and needed test-lockfile update in the ledger.
+   Compare the resulting source tree with the registry copy, account for every
+   difference and record any patch whose equivalent shipped upstream.
 5. Move `crates/native`'s exact pin to `=X`, then run
    `cargo update -p quinn-proto` in each of the four workspaces and confirm
    no other package moved and `cargo tree -i quinn-proto` shows one copy.
@@ -272,9 +262,7 @@ fairness case.
    counter on both engines).
 7. Re-check quinn-proto advisories by hand.
 
-When a quinn-proto release ships an equivalent counter, drop the fork:
-delete `vendor/quinn-proto-fork/` and the four `[patch.crates-io]` entries,
-read the upstream field where `ConnectionStats::datagrams_dropped` is read
-today (`crates/native/src/session_registry/ops.rs`,
-`crates/native/src/server_accept/datagram_loop.rs`,
-`crates/wasm/src/endpoint/datagrams.rs`), and refresh the lockfiles.
+Retire the fork only after upstream covers each required behavior, including
+the credit-sharing and liveness guarantees, and both engines pass the fork,
+interop and fairness checks against that release. Then remove the vendored
+tree and four workspace patches together and refresh all four lockfiles.

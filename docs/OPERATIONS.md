@@ -37,10 +37,18 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 
 - **Closing a session closes only that session.** Any session, the primary
   CONNECT included, ends with a `WT_CLOSE_SESSION` capsule and leaves the QUIC
-  connection and its sibling sessions up (`SessionClosed`). Only a session
-  closed before its CONNECT completed takes its connection with it. There is
+  connection and its sibling sessions up (`SessionClosed`). Closing the primary connection before its CONNECT completes ends the
+  connection. Cancelling or timing out a pending secondary CONNECT resets
+  that CONNECT and releases its state while sibling sessions stay open. There is
   no public per-connection close: close each session, or the transport
   manager (`manager.close()`), which ends every connection on the endpoint.
+- **Await WASM server shutdown before rebinding.** Closing settles active
+  stream writes and FIN waiters, persists configured tickets and waits for
+  the owned UDP transport. A Direct Sockets server allows up to one second
+  for queued writes, including its closing packets, to drain. The transport
+  close has a five-second deadline. A stalled close rejects with
+  `E_BACKPRESSURE_TIMEOUT`; a socket-release failure reports `E_INTERNAL`.
+  Ticket persistence keeps its own `handshakeTimeoutMs` deadline.
 - **Queued-byte budgets are per session.** `maxQueuedBytesPerSession` is
   charged per WebTransport session, as on native, so a session that stops
   reading fills only its own budget: its streams wait and its server
@@ -71,6 +79,9 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
 - **`enableDynamicQpack`**: default off (SETTINGS capacity 0). Opt-in emits
   decoder-stream ICI/section-acks, applies peer ICI to encoder KRC, and may
   index outbound CONNECT/status; expect extra encoder/decoder-stream traffic.
+  The encoder tracks up to 128 outstanding dynamic header sections per
+  connection and uses literal headers when the tracking allowance is full.
+  Peer section acknowledgements and stream cancellations release that state.
 - **CONNECT admission (wasm)**: concurrent unlatched + active WT sessions are
   capped by `wtMaxSessions` / peer `SETTINGS_WT_MAX_SESSIONS`; over-cap
   CONNECTs get early RESET (no MiB HEADERS buffering). The handshake
@@ -667,9 +678,10 @@ shared out:
 
 - **Both engines, below the write call:** when the peer's connection
   flow-control window is what holds writes back, QUIC hands each increase
-  of it to every waiting stream in turn, oldest first, each capped to an
-  equal share for that round (the vendored quinn-proto;
-  `vendor/quinn-proto-fork/VENDORED.md`). A spent share holds a stream back
+  of it to waiting streams. Streams that got zero bytes in their last round
+  go first, FIFO within each group. The nominal share is the available
+  credit divided among takers, rounded up, with a 1,200-byte floor. Total
+  sends still respect the peer window (`vendor/quinn-proto-fork/VENDORED.md`). A spent share holds a stream back
   only while data is in flight, so an acknowledgement is sure to wake it; a
   stream that spent its share and then went quiet writes on at once when it
   next writes (1-byte and 1-40 byte messages 60 ms apart after a blocked

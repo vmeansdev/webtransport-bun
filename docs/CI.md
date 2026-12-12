@@ -23,16 +23,16 @@ Canonical release truth: `docs/release-status.json`. CI evidence feeds that mani
 
 Every Linux job in every workflow runs on `ubuntu-24.04`, never `ubuntu-latest`. In November 2026 GitHub moved `ubuntu-latest` to Ubuntu 26.04, and the Playwright pinned then (`@playwright/test` 1.58.2 in `tools/interop`) refused to install Chromium there ("Playwright does not support chromium on ubuntu26.04-x64"), which broke every Chromium job (release `interop`, test `test`/`wasm`/`fault-matrix`, `iwa`). The pin also keeps release evidence reproducible on one image. Playwright is now 1.65.2 (upgraded for its WebKit build, the first with WebTransport); it has not been tried on Ubuntu 26.04, so the image pin stays. Lifting it later is its own change; that change moves the producer workflow sha256s in `docs/release-claims.json`, so it is a reviewed change made before a candidate is tagged, never during evidence collection.
 
-### test.yml (push, pull_request, workflow_dispatch)
+### test.yml (integration pushes, release tags, pull requests and manual dispatch)
 
 **test** job — matrix: `{ubuntu-24.04, macos-latest, windows-latest}` × `{1.4.5}`
 
 Deterministic suites only; the heavy load/stress campaigns live in the
 dedicated `load` job below so shared-runner UDP contention cannot fail the
-six-way matrix.
+three OS jobs. The Linux WASM job also runs the full package suite on the declared Bun 1.3.14 minimum.
 
 0. Repository hygiene: `scripts/check-tracked-hygiene.sh` fails if any tracked path is under `.release-evidence/`, `.bench-evidence/`, `.scratch/` or `docs/superpowers/`, or is a `*.jsonl` outside a test-fixture directory (the same check runs in `.githooks/pre-commit`)
-1. Rust quality gates: `cargo fmt --check`, `cargo audit` (on the Linux runner only: the advisory database and the lockfiles are the same on every OS), `cargo clippy -- -D clippy::all`, `cargo test --workspace`; then the same three for the WASM crate, which is not a workspace member and so is skipped by the workspace steps: `cargo fmt --manifest-path crates/wasm/Cargo.toml --check`, `cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all`, `cargo test --manifest-path crates/wasm/Cargo.toml` (steps "cargo fmt --check (wasm crate)", "cargo clippy (wasm crate)", "cargo test (wasm crate)"). On Linux the job also compile-checks the fuzz targets, `cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins` (step "cargo check (fuzz targets)"), because `fuzz.yml` runs only on a schedule
+1. Rust quality gates: `cargo fmt --check`, `cargo audit` (on the Linux runner only: the advisory database and the lockfiles are the same on every OS), `cargo clippy -- -D clippy::all`, `cargo test --workspace`; then the same three for the WASM crate, which is not a workspace member and so is skipped by the workspace steps: `cargo fmt --manifest-path crates/wasm/Cargo.toml --check`, `cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all`, `cargo test --manifest-path crates/wasm/Cargo.toml` (steps "cargo fmt --check (wasm crate)", "cargo clippy (wasm crate)", "cargo test (wasm crate)"). The native OS jobs run the standalone wtransport and quinn-proto suites. On Linux the job also compile-checks the fuzz targets, `cargo check --locked --manifest-path tools/fuzz/Cargo.toml --bins` (step "cargo check (fuzz targets)"), because `fuzz.yml` runs only on a schedule
 2. Install deps, then the bounded-wait policy check (`bun scripts/check-bounded-waits.ts`, AGENTS.md rule 8). The step is blocking: an unbounded awaited read in a test fails the job. Then the public API gate (`bun scripts/check-api-surface.ts`, step "Public API declarations match docs/api-surface"): it emits the package's `.d.ts` in memory from `packages/webtransport/tsconfig.build.json` (no prior build), keeps the files reachable from each `exports` entry point, drops comments except `@experimental`/`@deprecated`/`@internal` tags, normalizes whitespace and line endings, and compares the result with `docs/api-surface/<entry>.d.ts.txt` (`root`, `wasm`, `portable`, `sink-reader`). A renamed option, an optional field turned required, a changed signature or a moved stability tag fails it with a unified diff. It runs on all three OSes, so the reports are checked to be byte-identical on each. Then build the native addon
 3. Typecheck (`bun run typecheck`)
 4. Unit tests (`bun scripts/test-parallel.ts packages --ignore '**/test/wasm/**'`: one test file per process in a worker pool, two workers per core; a file that fails is run again alone before it is reported, and its full output is printed)
@@ -89,7 +89,7 @@ the script
 1. Build native addon + install deps
 2. Run W3C facade parity suite (`bun run test:parity`)
 
-**soak** job — `ubuntu-24.04`, 2-minute soak (`SOAK_DURATION=120`). **soak-long** workflow (1h/2h/24h/72h) — trigger via workflow_dispatch; each run retains `soak-artifacts-seg-*.json`/CSV plus logs, and the final segment emits the validated `.release-evidence/soak-aggregate-<duration>h.json` campaign record.
+**soak** job — `ubuntu-24.04`, 45 seconds of main load plus 20-second phase slots on pull requests, or 120 seconds of main load on integration pushes and manual dispatches. **soak-long** workflow (1h/2h/24h/72h) — trigger via workflow_dispatch; each run retains `soak-artifacts-seg-*.json`/CSV plus logs, and the final segment emits the validated `.release-evidence/soak-aggregate-<duration>h.json` campaign record.
 
 #### H7 hosted closure lane
 
@@ -123,11 +123,11 @@ docs/RELEASE_CHECKLIST.md: it does not replace the 24h/72h release soak.
 
 ### Release evidence artifacts from test.yml
 
-`scripts/record-command.ts` wraps gate commands and writes release-evidence command records, uploaded as named artifacts that `release-evidence.ts fetch` pulls in for the candidate: `release-evidence-native-gates-<os>` (recorded `cargo test` and `bun test` per matrix OS), `release-evidence-runtime-consumers-<os>-node<version>` (exact-package consumers), `release-evidence-wasm-gates` (`test:wasm` plus the QPACK, multi-session, 0-RTT and facade suites), `release-evidence-wasm-interop` (the sanitized `INTEROP_EVIDENCE=1` Playwright report, verified with `verify-evidence.ts --interop`), `release-evidence-fault-matrix` (the `fault-matrix` job: the seeded UDP fault matrix's `fault-matrix.json` plus its sanitized Playwright report), `release-evidence-supply-chain` (`supply-chain.yml`, dispatched on a release tag after publish: the recorded install of the exact published version and `npm audit signatures`), and the joined `release-evidence-cross-platform` / `release-evidence-runtime-consumers` from the `release-evidence` job. Which workflow file, job and artifact may produce each claim is pinned in `docs/release-claims.json` (`producers`, with each workflow's reviewed sha256) and enforced by `fetch` and `verify`; editing a producer workflow fails `check-doc-truth.ts` until its registered sha256 is updated after review. `iwa.yml` is the only producer of the IWA Direct Sockets claim: dispatch it on the candidate tag. See docs/RELEASE_CHECKLIST.md § Who produces each claim's evidence.
+`scripts/record-command.ts` wraps gate commands and writes release-evidence command records, uploaded as named artifacts that `release-evidence.ts fetch` pulls in for the candidate: `release-evidence-native-gates-<os>` (recorded `cargo test --workspace` and `bun scripts/test-parallel.ts packages --ignore '**/test/wasm/**'` per matrix OS), `release-evidence-runtime-consumers-<os>-node<version>` (exact-package consumers), `release-evidence-wasm-gates` (`test:wasm` plus the QPACK, multi-session, 0-RTT and facade suites), `release-evidence-wasm-interop` (the sanitized `INTEROP_EVIDENCE=1` Playwright report, verified with `verify-evidence.ts --interop`), `release-evidence-fault-matrix` (the `fault-matrix` job: the seeded UDP fault matrix's `fault-matrix.json` plus its sanitized Playwright report), `release-evidence-supply-chain` (`supply-chain.yml`, dispatched on a release tag after publish: the recorded install of the exact published version and `npm audit signatures`), and the joined `release-evidence-cross-platform` / `release-evidence-runtime-consumers` from the `release-evidence` job. Which workflow file, job and artifact may produce each claim is pinned in `docs/release-claims.json` (`producers`, with each workflow's reviewed sha256) and enforced by `fetch` and `verify`; editing a producer workflow fails `check-doc-truth.ts` until its registered sha256 is updated after review. `iwa.yml` is the only producer of the IWA Direct Sockets claim: dispatch it on the candidate tag. See docs/RELEASE_CHECKLIST.md § Who produces each claim's evidence.
 
 ### release.yml (tag push `v*`, workflow_dispatch)
 
-**P3.2**: Security gates block release. Jobs run before build:
+The release jobs depend on the security checks listed below.
 
 1. **security** — cargo audit, Trivy filesystem scan, Trivy library vulnerability scan (CRITICAL/HIGH blocking)
 2. **codeql** — CodeQL analysis (JS/TS + Rust)
@@ -175,7 +175,7 @@ not published (the channel branch and pre-release still move).
 ### codeql.yml (push and pull requests to main/development, weekly schedule)
 
 CodeQL analysis for `javascript-typescript` and `rust` (`security-events:
-write`). `release.yml` runs its own CodeQL job as a release gate.
+write`). The regular and release jobs use the same build mode, configuration and language-specific result categories. Successful analysis uploads results. High and critical alerts require review under `SECURITY.md`.
 
 ### trivy.yml (push and pull requests to main/development, workflow_dispatch)
 
@@ -264,7 +264,12 @@ The JSON's pull_request rule carries `required_reviewers: []` and `require_extra
 
 ### Diagnosis of the `v1.0.0-rc.5` publish failure
 
-The only publish run that reached npm (run 42548019871, tag `v1.0.0-rc.5`) passed every step through "Dry-run the exact tarball" and then failed in "Stage on npm with trusted publishing and provenance" two seconds into `npm stage publish` with `npm error code ENEEDAUTH` / `This command requires you to be logged in to https://registry.npmjs.org/`. The workflow is not defective: the job requests `id-token: write` and sets `environment: npm-publish`, installs npm 11.18.0, and has no `.npmrc`, `registry-url` or `NODE_AUTH_TOKEN` that could shadow OIDC (the dry-run needs no credentials, which is why only the real stage step failed). The cause is therefore maintainer-side: npm has no trusted publisher bound to `publish.yml` + environment `npm-publish` for this package, so the OIDC exchange yields no credential and npm falls through to ENEEDAUTH. `publish.yml` is unchanged. The log carries no OIDC-exchange error text, so this is an inference from the file and the log; only a run after the prerequisites below proves it.
+The rc.5 publish run passed the exact-tarball dry run and failed at
+`npm stage publish` with `ENEEDAUTH`. The job requested OIDC and used the
+`npm-publish` environment. The log does not identify which npm-side binding
+or permission failed. On 2026-12-12 the GitHub environment had zero protection
+rules and no deployment-branch policy. Only a successful stage of the exact RC
+tarball can verify the trusted-publishing path. [Publish run](https://github.com/vmeansdev/webtransport-bun/actions/runs/42548019871)
 
 ### Maintainer-only prerequisites (before the next release-candidate tag)
 
@@ -282,4 +287,4 @@ Push `vX.Y.Z-rc.N` (the `rc.6` run is the first to prove this path), let `releas
 
 ## Canary and nightly channels
 - `channels.yml` builds `canary` from every development commit whose push `test` run is green and `nightly` once a day from development's newest green commit, publishing to the rolling `channel-canary` / `channel-nightly` pre-releases and, when the repository variable `CHANNELS_NPM_PUBLISH` is `true`, to npm `@canary` / `@nightly` (docs/BRANCHING.md).
-- Release candidates stay tag-driven: `vX.Y.Z-rc.N` on `main`, npm `@next` once `publish.yml` stages one and a maintainer approves it. No rc has reached npm so far (`v1.0.0-rc.1`…`rc.5` are GitHub pre-releases only). Run the extended soak on the rc before tagging stable.
+- Release candidates stay tag-driven: `vX.Y.Z-rc.N` on `main`, npm `@next` once `publish.yml` stages one and a maintainer approves it. No rc has reached npm so far as of 2026-12-12. Git tags exist for rc.2 through rc.5. Only rc.5 has a GitHub pre-release. Both 24h and 72h soaks must pass on the frozen candidate.

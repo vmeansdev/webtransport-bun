@@ -7,7 +7,7 @@ from the release tag (`v1.0.0-rc.N` → `1.0.0-rc.N` on npm `next`, `v1.0.0` →
 `1.0.0` on npm `latest`). No release candidate has reached npm so far. The
 remote has the git tags `v1.0.0-rc.2`, `v1.0.0-rc.3`, `v1.0.0-rc.4` and
 `v1.0.0-rc.5` (there is no `v1.0.0-rc.1` tag) and no `v1.0.0` tag; only
-`v1.0.0-rc.5` has a GitHub release (a pre-release; checked 2026-12-05 with
+`v1.0.0-rc.5` has a GitHub release (a pre-release; checked 2026-12-12 with
 `git ls-remote --tags origin 'v1.0.0*'` and `gh release list`). npm `latest` is
 still the pre-1.0 `0.3.0`, and the 1.0 surface is published only under the
 `canary` and `nightly` dist-tags by `.github/workflows/channels.yml`. No 1.0
@@ -18,7 +18,7 @@ release date is set.
 `bun scripts/promote-release-status.ts` succeeds. `scale-10k-multisource` is
 `gaRequired: false`.
 
-## Current state (2026-10-29): no candidate, every claim pending
+## Current state on 2026-12-12
 
 `docs/release-status.json` is bound to no candidate (`candidate.commit: null`,
 readiness `pending`) and every claim is `pending` with no evidence IDs.
@@ -147,7 +147,7 @@ the state honestly; it does **not** re-bind `release-status.json` or claim any
 `gaRequired` gate, which still require commit-bound evidence regenerated at the
 new head.
 
-- **Local gates green at the current head** (native `cargo test -p native`
+- **Local gates green at the August revision** (native `cargo test -p native`
   169/0; wasm crate 250/0; `bun test packages/` 511/0; `bun run test:wasm`
   96/0; `bun x tsc --noEmit` clean). This is local truth, not release evidence.
 - **Functional 1.0-readiness plan tasks 1–9 landed** (bounded waits; package
@@ -181,21 +181,20 @@ new head.
 
 ## Audit fix series (2026-12)
 
-The fixes for the 2026-12-04 release-readiness audit exist as local branches
-and have **not** been pushed, reviewed in pull requests, or run in CI. No
-`gaRequired` claim has changed status. Prerequisites that only the maintainer
-can complete remain:
+The December readiness work landed in PRs #32, #35, #36 and #38.
+Hosted checks ran the Linux prebuild and glibc floor, Debian 12 load,
+i686 WASM, package-consumer and interop jobs. The audit-branch push
+`d307739d` failed the strict Linux cold-start residency check at 14.00 MB
+against the 13.1 MB cap. Its PR check passed. The candidate manifest has
+zero entries and the 20 mandatory claims still need evidence from one frozen
+candidate. [Push](https://github.com/vmeansdev/webtransport-bun/actions/runs/48995048011) · [PR](https://github.com/vmeansdev/webtransport-bun/actions/runs/48995052751)
 
-- configure the npm trusted publisher and the `npm-publish` environment
-  protection;
-- apply `.github/rulesets/integration-branches.json` after the new CI jobs have
-  reported at least once (the ruleset requires them by name);
-- the first CI runs of the glibc 2.28 Linux prebuild and its floor check, the
-  Debian 12 load job, the i686 WASM crate test job, the Rosetta darwin-x64
-  smoke and the rewired interop and parity jobs.
-
-Until those runs exist, the behaviour changes in `CHANGELOG.md` are
-unreleased code on a branch, not release evidence.
+The last public npm staging attempt at rc.5 failed with `ENEEDAUTH`.
+On 2026-12-12 the GitHub `npm-publish` environment had zero protection rules
+and no deployment-branch policy. The maintainer must verify the private npm
+trusted-publisher binding and configure the intended GitHub protections.
+The live integration ruleset still differs from its tracked definition.
+[Publishing procedure](CI.md#npm-trusted-publishing-rollout) · [Branch protection](BRANCHING.md#protection)
 
 ## Capacity gates ruling 2026-10-28
 

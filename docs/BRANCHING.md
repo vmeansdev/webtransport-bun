@@ -107,7 +107,12 @@ No other tags are created.
 
 ## Protection
 
-The rulesets in `.github/rulesets/` are applied to the repository:
+The checked-in rulesets describe the target protection. On 2026-12-12 the
+live integration ruleset required 14 named checks and the tracked definition
+listed 25. The 11 additional names cover nine package-consumer jobs, Debian
+12 smoke and i686 WASM. The matrix collector in this branch requires those
+jobs to succeed. Applying the tracked names directly remains an admin
+operation. [Live integration ruleset](https://github.com/vmeansdev/webtransport-bun/rules/27714051)
 
 - `development`, `main`: no direct pushes. Changes land through pull requests
   (no approval count, since there is one maintainer; review threads must be

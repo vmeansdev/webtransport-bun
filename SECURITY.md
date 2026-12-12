@@ -128,8 +128,12 @@ Canonical release truth: `docs/release-status.json`. This document defines the s
   time commitment; the advisory thread is the channel.
 
 ## CI scan triage and suppressions
-- CodeQL and Trivy findings are triaged in PRs; `CRITICAL`/`HIGH` are blocking by default.
-- **P3.2**: Release workflow runs security gates (cargo audit, Trivy fs + lib, CodeQL) before build; release is blocked on any CRITICAL/HIGH finding.
+- The release workflow requires successful Cargo audit, Trivy and CodeQL jobs.
+  Trivy enforces its configured severity threshold. CodeQL analysis uploads
+  results for JavaScript/TypeScript and Rust, including maintained forks.
+  A successful upload can contain alerts. Review high and critical alerts
+  against the candidate and resolve or explicitly disposition them before
+  signing the release review.
 - Any suppression must include:
   - clear justification,
   - scope (exact package/path/CVE),
