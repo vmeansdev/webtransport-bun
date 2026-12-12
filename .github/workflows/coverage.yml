@@ -2,6 +2,8 @@ name: coverage
 on:
   workflow_dispatch:
   push:
+    branches: [main, development]
+    tags: ["**"]
   pull_request:
 
 permissions: {}
@@ -54,7 +56,6 @@ jobs:
           key: cargo-coverage-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
           restore-keys: |
             cargo-coverage-${{ runner.os }}-
-            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -362,6 +363,8 @@ jobs:
                   print(failure)
               raise SystemExit(1)
           PY
+      - name: Validate Bun LCOV as release evidence
+        run: bun scripts/release-evidence.ts scan --schema lcov --input coverage/bun/lcov.info
       - name: Upload coverage artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
         with:

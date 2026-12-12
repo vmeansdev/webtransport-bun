@@ -118,9 +118,21 @@ describe("GitHub Actions release policy", () => {
 			targets: "wasm32-unknown-unknown",
 		});
 
-		expect(RELEASE_WORKFLOW).toContain(
+		expect(releaseJob?.env?.CC_wasm32_unknown_unknown).toBe("clang");
+		expect(releaseJob?.env?.AR_wasm32_unknown_unknown).toBe("llvm-ar");
+		for (const command of [
+			"sudo apt-get install -y clang lld llvm",
 			`cargo install wasm-bindgen-cli --version ${RELEASE_TOOLCHAIN.wasmBindgen[0]} --locked`,
-		);
+		]) {
+			const install = steps.findIndex((step) =>
+				String(step.run).includes(command),
+			);
+			const build = steps.findIndex((step) =>
+				String(step.run).includes("test-package-artifact.ts build"),
+			);
+			expect(install).toBeGreaterThanOrEqual(0);
+			expect(install).toBeLessThan(build);
+		}
 	});
 
 	it("keeps exact-package consumers in CI aligned with the declared Node engine floor", () => {
@@ -238,12 +250,23 @@ describe("GitHub Actions release policy", () => {
 		expect(config).toContain('process.env.WASM_INTEROP_BROWSER ?? "chromium"');
 	});
 
-	it("runs the vendored forks' tests in CI and local CI", () => {
+	it("runs both vendored suites on every supported OS and in local CI", () => {
+		const job = parseWorkflow(TEST_WORKFLOW).jobs?.test;
+		expect(job?.strategy?.matrix?.os).toEqual([
+			"ubuntu-24.04",
+			"macos-latest",
+			"windows-latest",
+		]);
+		expect(job?.strategy?.matrix?.bun).toEqual(
+			RELEASE_TOOLCHAIN.bun.slice(0, 1),
+		);
 		for (const command of [
 			"test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn",
 			"test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml",
 		]) {
-			expect(TEST_WORKFLOW).toContain(`cargo ${command}`);
+			const step = job?.steps?.find((step) => step.run === `cargo ${command}`);
+			expect(step).toBeDefined();
+			expect(step).not.toHaveProperty("if");
 			expect(LOCAL_CI_SCRIPT).toContain(`cargo +"$RUST_TOOLCHAIN" ${command}`);
 		}
 	});
@@ -299,7 +322,21 @@ describe("GitHub Actions release policy", () => {
 	it("produces CI evidence artifacts for the command-record claims", () => {
 		const workflow = parseWorkflow(TEST_WORKFLOW);
 		const collector = workflow.jobs?.["release-evidence"];
-		expect(collector?.needs).toEqual(["test", "package-consumers"]);
+		expect(collector?.needs).toEqual([
+			"test",
+			"wasm",
+			"wasm-i686",
+			"linux-old-distro-smoke",
+			"package-consumers",
+		]);
+		expect(workflow.jobs?.["linux-old-distro-smoke"]?.needs).toEqual([
+			"linux-glibc-floor-build",
+		]);
+		expect(collector?.if).toBe("always()");
+		expect(collector?.steps?.[0]?.env).toEqual({
+			JOB_RESULTS: "${{ toJSON(needs.*.result) }}",
+		});
+		expect(collector?.steps?.[0]?.run).toContain('all(.[]; . == "success")');
 		const expr = (inner: string) => `$${"{{"} ${inner} }}`;
 		for (const artifact of [
 			`release-evidence-native-gates-${expr("matrix.os")}`,

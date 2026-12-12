@@ -41,8 +41,11 @@ export const NATIVE_BUILD_SCRIPT = readFileSync(
 export const RELEASE_TOOLCHAIN = JSON.parse(
 	readFileSync(join(PROJECT_ROOT, ".github", "release-toolchain.json"), "utf8"),
 ) as {
+	bun: string[];
 	node: string[];
 	rust: string[];
+	wbn: string[];
+	wbnSign: string[];
 	wasmBindgen: string[];
 	cargoAudit: string[];
 	cargoFuzz: string[];
@@ -199,12 +202,22 @@ export function runH7SoakInputValidation(
 }
 
 export function parseWorkflow(document: string): {
+	on?: Record<string, unknown>;
 	jobs?: Record<
 		string,
 		{
 			needs?: string[] | string;
+			if?: string;
+			env?: Record<string, string>;
 			steps?: Array<Record<string, unknown>>;
-			strategy?: { matrix?: { include?: Array<Record<string, unknown>> } };
+			strategy?: {
+				matrix?: {
+					os?: string[];
+					bun?: string[];
+					language?: string[];
+					include?: Array<Record<string, unknown>>;
+				};
+			};
 		}
 	>;
 } {

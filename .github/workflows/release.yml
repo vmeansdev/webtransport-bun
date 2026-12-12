@@ -69,10 +69,12 @@ jobs:
         uses: github/codeql-action/init@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-22
         with:
           languages: ${{ matrix.language }}
-      - name: Autobuild
-        uses: github/codeql-action/autobuild@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-22
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-22
+        with:
+          category: "/language:${{ matrix.language }}"
 
   parity:
     name: Parity (W3C facade)
@@ -200,7 +202,7 @@ jobs:
       - name: Interop (Chromium)
         run: |
           cd tools/interop
-          bun install
+          bun install --frozen-lockfile
           bun run install:browsers
           bun run prepare:interop
           INTEROP_EVIDENCE=1 bun run playwright test
@@ -599,6 +601,8 @@ jobs:
                   print(failure)
               raise SystemExit(1)
           PY
+      - name: Validate Bun LCOV as release evidence
+        run: bun scripts/release-evidence.ts scan --schema lcov --input coverage/bun/lcov.info
       - name: Upload coverage artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
         with:
@@ -854,6 +858,9 @@ jobs:
     permissions:
       actions: read
       contents: write
+    env:
+      CC_wasm32_unknown_unknown: clang
+      AR_wasm32_unknown_unknown: llvm-ar
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -900,6 +907,8 @@ jobs:
           deno-version: "2.9.3"
       - name: Install exact npm CLI
         run: npm install --global npm@11.18.0
+      - name: Install wasm C toolchain
+        run: sudo apt-get update && sudo apt-get install -y clang lld llvm
       - name: Install exact wasm-bindgen-cli
         run: cargo install wasm-bindgen-cli --version 0.2.121 --locked
       - name: Verify required evidence (CI-EVIDENCE-A)

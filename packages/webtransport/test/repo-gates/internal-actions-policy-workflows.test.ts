@@ -539,35 +539,53 @@ jobs:
 		expect(accepted).toEqual([]);
 	});
 
-	it("rejects workflow inputs interpolated into shell run source", () => {
-		const campaignSeedExpression =
-			"$" + "{{ github.event.inputs.campaign_seed }}";
-		const result = runPolicy(`
+	it("requires an environment variable for dispatch input in shell source", () => {
+		for (const body of [
+			"github.event.inputs.campaign_seed",
+			"inputs.campaign_seed",
+			"inputs['campaign_seed']",
+			"format('}} {0}', github.event.inputs.campaign_seed)",
+			"github.ref_name || inputs.campaign_seed",
+			"toJSON(github['event']['inputs'])",
+		]) {
+			const expression = gh(body);
+			const result = runPolicy(`
 jobs:
   soak:
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "${campaignSeedExpression}"
+          echo "${expression}"
 `);
-		expect(result.status).toBe(1);
-		expect(result.stderr).toContain("must pass through step env");
+			expect(result.status, body).toBe(1);
+			expect(result.stderr).toContain("must pass through step env");
 
-		const accepted = runPolicy(`
+			const accepted = runPolicy(`
 jobs:
   soak:
-    permissions:
-      contents: read
-    runs-on: ubuntu-latest
     steps:
       - env:
-          CAMPAIGN_SEED: ${campaignSeedExpression}
+          CAMPAIGN_SEED: ${expression}
         run: |
           echo "$CAMPAIGN_SEED"
 `);
-		expect(accepted.status).toBe(0);
+			expect(accepted.status, accepted.stderr).toBe(0);
+		}
+		const folded = runPolicy(`
+jobs:
+  soak:
+    steps:
+      - "run": >+
+          echo "${gh("inputs.campaign_seed")}"
+`);
+		expect(folded.status).toBe(1);
+		expect(folded.stderr).toContain("must pass through step env");
+		const literal = runPolicy(`
+jobs:
+  soak:
+    steps:
+      - run: echo "${gh("format('inputs.example {0}', steps.inputs.outputs.result)")}"
+`);
+		expect(literal.status, literal.stderr).toBe(0);
 	});
 
 	it("validates soak inputs against shell metacharacters and bounded lengths", () => {

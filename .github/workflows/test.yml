@@ -2,6 +2,8 @@
 name: test
 on:
   push:
+    branches: [main, development]
+    tags: ["**"]
   pull_request:
   workflow_dispatch:
 
@@ -39,7 +41,6 @@ jobs:
           key: cargo-native-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             cargo-native-${{ runner.os }}-
-            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -75,7 +76,6 @@ jobs:
           key: cargo-native-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             cargo-native-${{ runner.os }}-
-            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -105,7 +105,7 @@ jobs:
   wasm:
     name: WASM backend + Chromium interop
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     permissions:
       contents: read
     env:
@@ -138,7 +138,6 @@ jobs:
           key: cargo-wasm-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
           restore-keys: |
             cargo-wasm-${{ runner.os }}-
-            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -237,6 +236,22 @@ jobs:
           bun run playwright install --with-deps firefox
           WASM_INTEROP_BROWSER=firefox bun run playwright test -c playwright.wasm.config.ts
         timeout-minutes: 8
+      - name: Build adversarial protocol test fixture
+        run: cargo build -p adversary
+      # Reuse the native addon and both WASM builds from this checkout. Keep
+      # release command records above on the pinned primary Bun version.
+      - name: Set up the minimum supported Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.3.14"
+      - name: Full package suite on the minimum supported Bun
+        env:
+          WEBTRANSPORT_REQUIRE_WASM: "1"
+          WEBTRANSPORT_REQUIRE_WASM_DIST: "1"
+        run: |
+          bun install --frozen-lockfile
+          bun scripts/test-parallel.ts packages
+
   wasm-webkit:
     # WebKit is Safari's engine. Its WebTransport needs macOS networking, so
     # this job runs on a macOS runner against the package the wasm job built.
@@ -364,7 +379,6 @@ jobs:
           key: cargo-native-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             cargo-native-${{ runner.os }}-
-            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -446,7 +460,6 @@ jobs:
           key: cargo-test-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
           restore-keys: |
             cargo-test-v2-${{ runner.os }}-
-            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ matrix.bun }}
@@ -479,14 +492,10 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo test --manifest-path crates/wasm/Cargo.toml
       - name: cargo test (vendored wtransport fork)
-        # vendor/wtransport-fork is its own workspace, so `cargo test --workspace`
-        # never runs the driver tests that cover our local changes to it.
-        if: runner.os == 'Linux'
+        # The fork is a separate workspace and its socket driver is OS-specific.
         run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
       - name: cargo test (vendored quinn-proto fork)
-        # vendor/quinn-proto-fork is its own workspace too; its suite covers the
-        # receive-buffer eviction counter we added to it.
-        if: runner.os == 'Linux'
+        # Run the fork's flow-control and stream scheduling tests on each OS.
         run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
       - name: cargo check (fuzz targets)
         # tools/fuzz is its own workspace and fuzz.yml runs only on a schedule,
@@ -558,11 +567,10 @@ jobs:
           if-no-files-found: warn
           retention-days: 90
 
-  # Heavy load and stress campaigns run once on a dedicated Linux runner rather
-  # than in the 6-way test matrix: they flood the transport (handshake/stream/
-  # datagram floods, 200-session RSS campaign, overload shedding), and running
-  # them across 3 OS x 2 Bun on shared runners saturated loopback UDP delivery
-  # and flaked regardless of deadline tuning. The functional/RSS behavior is the
+  # Heavy load and stress campaigns run once on a dedicated Linux runner.
+  # Running the handshake/stream/datagram floods, 200-session RSS campaign
+  # and overload shedding across the OS matrix saturated loopback UDP delivery
+  # on shared runners and flaked regardless of deadline tuning. The functional/RSS behavior is the
   # same everywhere; the full 200-session release evidence is generated
   # deliberately for a candidate (release-status.json / T11), not per push.
   load:
@@ -599,7 +607,6 @@ jobs:
           key: cargo-native-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             cargo-native-${{ runner.os }}-
-            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -686,7 +693,6 @@ jobs:
           key: cargo-wasm-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
           restore-keys: |
             cargo-wasm-${{ runner.os }}-
-            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -806,12 +812,18 @@ jobs:
     # Joins the per-lane command records into the two artifacts the
     # cross-platform-matrix and runtime-consumers claims are fetched from
     # (`bun scripts/release-evidence.ts fetch --run <this run> --artifact ...`).
-    needs: [test, package-consumers]
+    needs: [test, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
+    # A skipped required check counts as passing on a pull request.
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       actions: read
     steps:
+      - name: Require successful matrix and compatibility checks
+        env:
+          JOB_RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'length > 0 and all(.[]; . == "success")' <<< "$JOB_RESULTS"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: release-evidence-native-gates-*
