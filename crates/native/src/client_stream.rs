@@ -15,6 +15,7 @@ mod idle_send;
 mod read_batch;
 mod read_direct;
 mod read_single;
+mod send_admission;
 mod send_budget;
 mod sink_bridge;
 mod sink_ref;
@@ -30,6 +31,8 @@ mod write_admit;
 mod bridge_release_tests;
 #[cfg(test)]
 mod client_stream_tests;
+#[cfg(test)]
+mod send_admission_tests;
 #[cfg(test)]
 mod send_budget_tests;
 
@@ -48,6 +51,7 @@ pub(crate) use discard::{
 };
 pub use guard::StreamGuard;
 pub(crate) use guard::{open_with_credit, refuse_peer_bidi};
+pub(crate) use send_admission::StreamSendLine;
 pub use sink_ref::sink_buffer_refs_live_for_tests;
 pub(crate) use sink_ref::ActiveSink;
 pub(crate) use state::StreamCmd;

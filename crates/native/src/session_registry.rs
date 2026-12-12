@@ -35,6 +35,9 @@ pub struct SessionMetrics {
     pub datagram_bytes_waiting: AtomicU64,
     /// Datagram sends that may wait, in the order they were made.
     pub datagram_send_line: DatagramSendLine,
+    /// Stream writes waiting for send bytes, in the order they first waited.
+    #[allow(dead_code)]
+    pub(crate) stream_send_line: crate::client_stream::StreamSendLine,
     /// Whether the session has ended; every stream budget reaches it here.
     pub lifecycle: SessionLifecycle,
 }
