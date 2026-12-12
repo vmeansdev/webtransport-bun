@@ -628,24 +628,29 @@ byte accepted, not how long the connection goes without progress, so
 concurrent writes on one connection depend on how freed send capacity is
 shared out:
 
-- **Wasm** offers it to one parked write at a time, the one that has waited
-  longest since it last got bytes in; a write that gets bytes in wakes the
-  next, and a write that gets none ends the turn. A write that gets its
-  turn usually takes the capacity until it is done, so writes complete
-  whole, one after another, and a write at the back of the queue gets no
-  bytes until those ahead of it finish: it fails with
-  `E_BACKPRESSURE_TIMEOUT` once the writes ahead of it need longer than
-  `backpressureTimeoutMs` to finish, however much the path carries in that
-  time. Measured, a WASM client with 64 streams each writing 256 KiB at once:
-  to a WASM server on loopback that drains them, all 64 in about 2.1 s;
-  echoed back and read, all 64 in about 3.5 to 3.8 s; through a path capped
-  at 1.5 MiB/s, all 64 in about 10.7 s to a native server (the path's minimum
-  being 10.7 s), but to a WASM server 45 or 46 of 64 completed and 18 or 19
-  failed at 5 s (3 runs). With 128 such writers echoed on loopback 0, 19 and
-  46 of 128 failed at 5 s (3 runs), with 96 none (2 runs). The order in
-  which concurrent writes are served is unchanged for now; size bursts so
-  the writes ahead of the last can finish within the timeout, or raise
-  `backpressureTimeoutMs`. Until 1.0.0 every parked write
+- **Both engines, below the write call:** when the peer's connection
+  flow-control window is what holds writes back, QUIC hands each increase
+  of it to every waiting stream in turn, oldest first, each capped to an
+  equal share (the vendored quinn-proto; `vendor/quinn-proto-fork/VENDORED.md`).
+  Before 1.0.0 the first stream to write took the whole increase and kept
+  winning, so bytes already accepted from 64 concurrent 256 KiB native writes
+  through a 1.5 MiB/s path waited up to 10.7 s to leave, 48 streams over
+  2.5 s; now every stream's first byte arrives within about 0.5 s and no
+  stream goes longer than about 0.6 s without one (3 runs).
+- **Wasm** offers freed send capacity to one parked write at a time, the
+  one that has waited longest since it last got bytes in; a write that gets
+  bytes in wakes the next, and a write that gets none ends the turn. When
+  the connection window is the limit each write gets only its share of an
+  increase, so concurrent writes progress together instead of completing
+  whole one after another. Measured, a WASM client with 64 streams each
+  writing 256 KiB at once through a path capped at 1.5 MiB/s: all 64 in
+  about 11 s to a native server, the last first byte at about 0.45 s, and to
+  a WASM server all 64 too (3 runs; 45 to 47 before); four such writes per
+  stream to a native server, all 64 streams (1 run; 59 before); 128 writers
+  echoed on loopback, all 128 (3 runs; 94, 99 and 128 before). A write that
+  waits for its turn still fails with `E_BACKPRESSURE_TIMEOUT` after
+  `backpressureTimeoutMs` without a byte; size bursts the path can carry or
+  raise `backpressureTimeoutMs`. Until 1.0.0 every parked write
   retried on every pump of the endpoint (about 320,000 empty writes for those
   16 MiB, half the JS thread), and the echo case failed 21 to 35 of the 64
   writes with `E_BACKPRESSURE_TIMEOUT` after 5 s.

@@ -104,10 +104,14 @@ pub struct StreamsState {
     pub(super) pending: PendingStreamsQueue,
 
     events: VecDeque<StreamEvent>,
-    /// Streams blocked on connection-level flow control or stream window space
+    /// Streams blocked on connection-level flow control or stream window space, oldest first
     ///
     /// Streams are only added to this list when a write fails.
-    pub(super) connection_blocked: Vec<StreamId>,
+    pub(super) connection_blocked: VecDeque<StreamId>,
+    /// Streams taken from `connection_blocked` whose `Writable` event is not yet returned
+    connection_unblocked: VecDeque<StreamId>,
+    /// Streams woken with a share of the connection credit that they have not spent yet
+    credit_holders: Vec<StreamId>,
     /// Connection-level flow control budget dictated by the peer
     pub(super) max_data: u64,
     /// The initial receive window
@@ -171,7 +175,9 @@ impl StreamsState {
             send_streams: 0,
             pending: PendingStreamsQueue::new(),
             events: VecDeque::new(),
-            connection_blocked: Vec::new(),
+            connection_blocked: VecDeque::new(),
+            connection_unblocked: VecDeque::new(),
+            credit_holders: Vec::new(),
             max_data: 0,
             receive_window: receive_window.into(),
             local_max_data: receive_window.into(),
@@ -251,6 +257,8 @@ impl StreamsState {
         self.data_sent = 0;
         self.buffered_data = 0;
         self.connection_blocked.clear();
+        self.connection_unblocked.clear();
+        self.credit_holders.clear();
         self.data_blocked_limit = None;
     }
 
@@ -824,7 +832,7 @@ impl StreamsState {
                     // window. In order to get unblocked when the window relaxes
                     // it needs to be in the connection blocked list.
                     ss.connection_blocked = true;
-                    self.connection_blocked.push(id);
+                    self.connection_blocked.push_back(id);
                 }
             }
         } else if id.initiator() == self.side && self.is_local_unopened(id) {
@@ -852,25 +860,60 @@ impl StreamsState {
             return Some(StreamEvent::Opened { dir });
         }
 
-        if self.write_limit() > 0 {
-            while let Some(id) = self.connection_blocked.pop() {
-                let stream = match self.send.get_mut(&id).and_then(|s| s.as_mut()) {
-                    None => continue,
-                    Some(s) => s,
-                };
-
-                debug_assert!(stream.connection_blocked);
-                stream.connection_blocked = false;
-
-                // If it's no longer sensible to write to a stream (even to detect an error) then don't
-                // report it.
-                if stream.is_writable() && stream.max_data > stream.offset() {
-                    return Some(StreamEvent::Writable { id });
-                }
-            }
+        if self.write_limit() > 0 && !self.connection_blocked.is_empty() {
+            self.share_connection_credit();
+        }
+        if let Some(id) = self.connection_unblocked.pop_front() {
+            return Some(StreamEvent::Writable { id });
         }
 
         self.events.pop_front()
+    }
+
+    /// Wake every connection-blocked stream, oldest first, each with an equal share of the
+    /// connection-level credit available now
+    ///
+    /// The share caps what the stream may write before it queues again behind the others, so
+    /// the first woken writer cannot take all of the credit. Streams still holding part of an
+    /// earlier share count as takers too. A share reserves nothing: credit a woken stream
+    /// never writes stays available to the others. Only the peer's credit is shared, not the
+    /// local send window, which acknowledgements free a packet at a time.
+    fn share_connection_credit(&mut self) {
+        let mut woken = Vec::with_capacity(self.connection_blocked.len());
+        while let Some(id) = self.connection_blocked.pop_front() {
+            let stream = match self.send.get_mut(&id).and_then(|s| s.as_mut()) {
+                None => continue,
+                Some(s) => s,
+            };
+
+            debug_assert!(stream.connection_blocked);
+            stream.connection_blocked = false;
+
+            // If it's no longer sensible to write to a stream (even to detect an error) then don't
+            // report it.
+            if stream.is_writable() && stream.max_data > stream.offset() {
+                woken.push(id);
+            }
+        }
+        if woken.is_empty() {
+            return;
+        }
+
+        let send = &self.send;
+        self.credit_holders.retain(|id| {
+            send.get(id)
+                .and_then(|s| s.as_ref())
+                .is_some_and(|s| s.is_writable() && s.connection_credit.is_some_and(|c| c > 0))
+        });
+        let takers = (woken.len() + self.credit_holders.len()) as u64;
+        let share = (self.max_data - self.data_sent).div_ceil(takers);
+        for id in woken {
+            if let Some(stream) = self.send.get_mut(&id).and_then(|s| s.as_mut()) {
+                stream.connection_credit = Some(share);
+            }
+            self.credit_holders.push(id);
+            self.connection_unblocked.push_back(id);
+        }
     }
 
     /// Queues MAX_STREAM_ID frames in `pending` if needed
