@@ -668,11 +668,18 @@ shared out:
 - **Both engines, below the write call:** when the peer's connection
   flow-control window is what holds writes back, QUIC hands each increase
   of it to every waiting stream in turn, oldest first, each capped to an
-  equal share (the vendored quinn-proto; `vendor/quinn-proto-fork/VENDORED.md`).
+  equal share for that round (the vendored quinn-proto;
+  `vendor/quinn-proto-fork/VENDORED.md`). A spent share holds a stream back
+  only while data is in flight, so an acknowledgement is sure to wake it; a
+  stream that spent its share and then went quiet writes on at once when it
+  next writes (1-byte and 1-40 byte messages 60 ms apart after a blocked
+  burst: 0 stalls in 6,000 messages on each of 8 runs, both directions,
+  keep-alive off and default).
   Before 1.0.0 the first stream to write took the whole increase and kept
   winning, so bytes already accepted from 64 concurrent 256 KiB native writes
   through a 1.5 MiB/s path waited up to 10.7 s to leave, 48 streams over
-  2.5 s; now no stream goes longer than 0.55 to 0.83 s without one (3 runs).
+  2.5 s; now no stream goes longer than 0.41 to 0.83 s without one (3 runs
+  each, before and after the liveness fix above).
 - **Wasm** offers freed send capacity to one parked write at a time, the
   one that has waited longest since it last got bytes in; a write that gets
   bytes in wakes the next, and a write that gets none ends the turn. When

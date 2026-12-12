@@ -187,11 +187,14 @@ control and pacing (RFC 9002 section 7), without which a wasm server that shut
 down with its congestion window full never told its clients (see
 `VENDORED.md`; push it to the fork before the next rebase). A further local
 change shares connection flow-control credit among the streams waiting for
-it (FIFO wake, each woken stream capped to an equal share), without which one
+it (FIFO wake, each woken stream capped to an equal share for one round, a
+spent share holding a stream back only while data is in flight), without which one
 stream took every credit increase and 64 concurrent writers through a slow
 path were sent one after another. That change is kept only here: by
 maintainer decision it is not offered upstream, so every re-vendoring must
-re-apply it and re-run its test and the `i-256-wide` fairness case.
+re-apply it and re-run its tests (including the `#[ignore]`d
+`connection_credit_leaves_no_stream_asleep_sweep`) and the `i-256-wide`
+fairness case.
 
 - Upstream: `quinn-rs/quinn` tag `quinn-proto-0.11.19` (`8192ed39`).
 - Fork: [`vmeansdev/quinn`](https://github.com/vmeansdev/quinn), branch

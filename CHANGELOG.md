@@ -1307,11 +1307,14 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   vendored quinn-proto woke the waiting streams last in, first out and the
   first one to write took the whole increase, then queued again ahead of the
   rest; one stream won every increase until it was done. Now every waiting
-  stream is woken, oldest first, with an equal share of each increase.
+  stream is woken, oldest first, with an equal share of each increase,
+  valid for that round; a spent share holds a stream back only while data
+  is in flight, so the acknowledgement is sure to wake it, and a stream that
+  spent its share and went quiet writes on at once.
   Measured through a 1.5 MiB/s path with 64 streams writing 256 KiB at once:
   native, with caps raised so all 64 writes are accepted at once, accepted
   bytes waited up to 10.7 s before leaving and 48 streams went over 2.5 s
-  without a byte; now the longest gap is 0.55 to 0.83 s (3 runs). A WASM
+  without a byte; now the longest gap is 0.41 to 0.83 s (3 runs each). A WASM
   client to a WASM server now completes all 64 writes (45 to 47 before), and
   128 WASM writers echoed on loopback all complete (94, 99 and 128 before).
   `docs/OPERATIONS.md` states how each engine shares send capacity.
