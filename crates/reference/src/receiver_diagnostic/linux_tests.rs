@@ -15,6 +15,17 @@ fn pair() -> (Channel, UnixDatagram) {
     (channel, parent)
 }
 
+fn assert_peer_closed(parent: &UnixDatagram) {
+    // Another test can reuse the channel's descriptor number as soon as it closes.
+    assert_eq!(
+        parent
+            .send(b"probe")
+            .expect_err("channel socket still open")
+            .kind(),
+        io::ErrorKind::ConnectionRefused
+    );
+}
+
 async fn ready(parent: &UnixDatagram) -> Vec<u8> {
     tokio::time::timeout(Duration::from_millis(500), async {
         let mut buffer = [0; MAX_ACK];
@@ -34,7 +45,7 @@ async fn ready(parent: &UnixDatagram) -> Vec<u8> {
 
 #[test]
 fn descriptor_flags_peer_validation_and_drop() {
-    let (channel, _parent) = pair();
+    let (channel, parent) = pair();
     let fd = channel.socket.as_raw_fd();
     assert_ne!(
         unsafe { libc::fcntl(fd, libc::F_GETFD) } & libc::FD_CLOEXEC,
@@ -45,7 +56,7 @@ fn descriptor_flags_peer_validation_and_drop() {
         0
     );
     drop(channel);
-    assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1);
+    assert_peer_closed(&parent);
     for (pid, uid) in [
         (unsafe { libc::getpid() } + 1, unsafe { libc::geteuid() }),
         (unsafe { libc::getpid() }, unsafe { libc::geteuid() } + 1),
@@ -129,8 +140,7 @@ async fn ack_timeout_and_cancel_are_bounded() {
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
     assert!(began.elapsed() >= Duration::from_millis(2000));
     assert!(!channel.armed);
-    let (mut channel, _parent) = pair();
-    let fd = channel.socket.as_raw_fd();
+    let (mut channel, parent) = pair();
     assert!(tokio::time::timeout(
         Duration::from_millis(5),
         channel.start(&["0.0.0.0:30000".parse().unwrap()])
@@ -138,7 +148,7 @@ async fn ack_timeout_and_cancel_are_bounded() {
     .await
     .is_err());
     drop(channel);
-    assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1);
+    assert_peer_closed(&parent);
 }
 
 #[test]
