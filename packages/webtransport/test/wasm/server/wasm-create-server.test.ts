@@ -219,6 +219,61 @@ describe("wasm createServer plug-and-play", () => {
 		},
 	);
 
+	test.skipIf(!wasmAvailable)(
+		"every server close caller waits for the owned port to be released before rebinding",
+		async () => {
+			let bound = false;
+			let releases = 0;
+			let release!: () => void;
+			const start = () =>
+				createServer({
+					wasm,
+					port: 4433,
+					tls: { allowSelfSigned: true },
+					onSession() {},
+					bind: async () => {
+						if (bound) throw new Error("port still bound");
+						bound = true;
+						return {
+							send() {},
+							onPacket() {},
+							close: () =>
+								new Promise<void>((resolve) => {
+									releases++;
+									release = () => {
+										bound = false;
+										resolve();
+									};
+								}),
+						};
+					},
+				});
+			const server = await start();
+			let reentered: Promise<void> | undefined;
+			server.unwrap().onClosed(() => {
+				reentered = server.close();
+			});
+			const closing = server.close();
+			expect(server.close()).toBe(closing);
+			expect(reentered).toBe(closing);
+			expect(releases).toBe(1);
+			await expect(start()).rejects.toThrow("port still bound");
+			let settled = false;
+			closing.then(() => {
+				settled = true;
+			});
+			await Bun.sleep(0);
+			expect(settled).toBe(false);
+			release();
+			await withTimeout(closing, 500, "first socket released");
+			const rebound = await start();
+			const last = rebound.close();
+			release();
+			await withTimeout(last, 500, "rebound socket released");
+			expect(releases).toBe(2);
+		},
+	);
+
 	test("Direct Sockets bind(0) omits localPort and surfaces openInfo.localPort", async () => {
 		const seen: Array<Record<string, unknown>> = [];
 		const prior = (globalThis as { UDPSocket?: unknown }).UDPSocket;

@@ -23,9 +23,10 @@ function fakeHost(adopt: () => unknown = () => undefined) {
 		releasedSessions: [] as string[],
 	};
 	const host = {
+		isServer: false,
+		isClosed: false,
 		sessionBook: {
 			sessions: new Map<string, Loose>(),
-			failedPendingOpens: new Map<string, string>(),
 			liveClientConns: new Set<number>(),
 		},
 		streamRegistry: {
@@ -129,6 +130,11 @@ describe("wasm manager events on defensive paths", () => {
 	test("a connection close removes every stream of the connection even when one throws on close", () => {
 		const { host, events, seen } = fakeHost();
 		const boom = new Error("close failed");
+		host.onCallbackError = (err) => {
+			seen.callbackErrors.push(err);
+			throw new Error("reporting failed");
+		};
+		let siblingClosed = false;
 		host.streamRegistry.streams.set(9, {
 			conn: 1,
 			_closeFromConnection: () => {
@@ -140,14 +146,21 @@ describe("wasm manager events on defensive paths", () => {
 			conn: 2,
 			_closeFromConnection: () => {},
 		});
+		host.streamRegistry.streams.set(11, {
+			conn: 1,
+			_closeFromConnection: () => {
+				siblingClosed = true;
+			},
+		});
 		events.onClosed?.(1, 0, "");
+		expect(siblingClosed).toBe(true);
 		expect(seen.callbackErrors).toEqual([boom]);
 		expect([...host.streamRegistry.streams.keys()]).toEqual([10]);
 		expect(host.streamRegistry.owners.size).toBe(0);
 		expect(seen.releasedConnections).toEqual([1]);
 	});
 
-	test("a session close for a session that never established records the failed open and still releases its streams", () => {
+	test("a late session close releases its streams without creating a session", () => {
 		const { host, events, seen } = fakeHost();
 		const boom = new Error("close failed");
 		host.streamRegistry.streams.set(9, {
@@ -158,9 +171,7 @@ describe("wasm manager events on defensive paths", () => {
 		host.streamRegistry.owners.set(9, { conn: 1, sessionId: 4n });
 		host.streamRegistry.owners.set(11, { conn: 1, sessionId: 5n });
 		events.onSessionClosed?.(1, 4n, 0, "", "E_SESSION_CLOSED: refused");
-		expect(host.sessionBook.failedPendingOpens.get(sessionKey(1, 4n))).toBe(
-			"E_SESSION_CLOSED: refused",
-		);
+		expect(host.sessionBook.sessions.size).toBe(0);
 		expect(seen.callbackErrors).toEqual([boom]);
 		expect([...host.streamRegistry.owners.keys()]).toEqual([11]);
 		expect(host.streamRegistry.streams.size).toBe(0);

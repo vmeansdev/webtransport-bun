@@ -320,6 +320,41 @@ describe("wasm client pool lifetime and ownership", () => {
 	);
 
 	test.skipIf(!wasmAvailable)(
+		"a pool hit awaits asynchronous disposal and releases its lease if disposal fails",
+		async () => {
+			const relay = new InMemoryRelay();
+			const server = startServer(relay, 6143);
+			__setWasmClientPoolLimitForTests(1);
+			const first = await connectPooled(relay, 7241, 6143);
+			let release!: () => void;
+			const udp = spyUdp(relay, 7242);
+			udp.close = () =>
+				new Promise<void>((resolve) => {
+					release = resolve;
+				});
+			const opening = connectPooled(relay, 7242, 6143, {}, udp);
+			await until(() => !!release, 500, "unused socket closing");
+			expect(server.sessions).toHaveLength(1);
+			release();
+			const second = await bounded(opening, 1_000, "pooled dial");
+			expect(second.manager).toBe(first.manager);
+			await closeSession(first.session);
+			await closeSession(second.session);
+
+			udp.close = async () => {
+				throw new Error("could not release unused port");
+			};
+			await expect(
+				connectPooled(relay, 7242, 6143, {}, udp),
+			).rejects.toMatchObject({ code: "E_INTERNAL" });
+			expect(server.sessions).toHaveLength(2);
+			const next = await connectPooled(relay, 7243, 6143, { wtMaxSessions: 2 });
+			expect(first.manager.isClosed).toBe(true);
+			expect(next.manager).not.toBe(first.manager);
+		},
+	);
+
+	test.skipIf(!wasmAvailable)(
 		"the pooled manager owns the transport it was created with",
 		async () => {
 			const relay = new InMemoryRelay();

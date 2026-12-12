@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import {
 	logIfLimitOrRateLimited,
 	makeManagedEndpoint,
-	openAdditionalWasmSession,
 } from "../../../src/wasm/manager/manager-ops.js";
 import {
 	accountedReservationBytes,
@@ -263,10 +262,6 @@ describe("wasm backend modular edge cases", () => {
 		const options = normalizeWasmEndpointOptions({
 			limits: { handshakeTimeoutMs: 100 },
 		});
-		const sessions = new Map<string, WasmSession>();
-		const failedPendingOpens = new Map<string, string>([
-			["1:0", "E_SESSION_CLOSED: rejected early"],
-		]);
 		const mgr = WasmTransportManager.create(
 			wasm,
 			udp,
@@ -276,30 +271,6 @@ describe("wasm backend modular edge cases", () => {
 			null,
 			options,
 		);
-		await expect(
-			openAdditionalWasmSession({
-				endpoint: mgr.endpoint,
-				options,
-				sessions,
-				failedPendingOpens,
-				ensureSession: (c, s) => new WasmSession(mgr, c, s, 1200),
-				logger,
-				conn: 1,
-			}),
-		).rejects.toThrow(E_SESSION_CLOSED);
-
-		await expect(
-			openAdditionalWasmSession({
-				endpoint: mgr.endpoint,
-				options,
-				sessions,
-				failedPendingOpens: new Map(),
-				ensureSession: (c, s) => new WasmSession(mgr, c, s, 1200),
-				logger,
-				conn: 1,
-			}),
-		).rejects.toThrow(E_HANDSHAKE_TIMEOUT);
-
 		const stalledSession = new WasmSession(mgr, 1, 0n, 1200);
 		await expect(awaitClientReady(stalledSession, mgr, false)).rejects.toThrow(
 			E_HANDSHAKE_TIMEOUT,

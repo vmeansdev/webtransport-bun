@@ -10,6 +10,8 @@ import {
 import type { WasmSession } from "../session/session.js";
 
 export interface ManagerEventsHost {
+	readonly isServer: boolean;
+	readonly isClosed: boolean;
 	readonly sessionBook: ManagerSessions;
 	readonly streamRegistry: ManagerStreamRegistry;
 	readonly onSession: ((session: WasmSession) => void) | null;
@@ -38,6 +40,7 @@ export function buildManagerSessionEvents(
 ): WasmSessionEvents {
 	const events: WasmSessionEvents = {
 		onEstablished: (conn, sessionId) => {
+			if (mgr.isClosed) return;
 			const pendingKey = sessionKey(conn, PENDING_SESSION_ID);
 			const pending = mgr.sessionBook.sessions.get(pendingKey);
 			if (pending) {
@@ -51,7 +54,12 @@ export function buildManagerSessionEvents(
 				});
 				return;
 			}
-			const s = mgr.sessionBook.ensure(conn, sessionId);
+			// Servers accept peer-initiated sessions. A client only accepts
+			// an event for a CONNECT it is still tracking.
+			const s = mgr.isServer
+				? mgr.sessionBook.ensure(conn, sessionId)
+				: mgr.sessionBook.sessions.get(sessionKey(conn, sessionId));
+			if (!s) return;
 			s._markEstablished();
 			mgr.emitLog("session_established", {
 				conn,
@@ -114,15 +122,7 @@ export function buildManagerSessionEvents(
 			}
 			mgr.reservations._releaseConnectionHostReservations(conn);
 			for (const [handle, ws] of mgr.streamRegistry.streams) {
-				if (ws.conn === conn) {
-					try {
-						ws._closeFromConnection();
-					} catch (err) {
-						mgr.onCallbackError?.(err);
-					}
-					mgr.streamRegistry.streams.delete(handle);
-					mgr.streamRegistry.owners.delete(handle);
-				}
+				if (ws.conn === conn) closeStream(mgr, handle);
 			}
 			mgr.sessionBook.liveClientConns.delete(conn);
 			if (mgr.releaseWhenIdle && mgr.sessionBook.liveClientConns.size === 0) {
@@ -145,40 +145,30 @@ export function buildManagerSessionEvents(
 		onSessionClosed: (conn, sessionId, code, reason, detail) => {
 			const key = sessionKey(conn, sessionId);
 			const s = mgr.sessionBook.sessions.get(key);
-			mgr.emitLog("session_closed", {
-				conn,
-				sessionId: sessionId.toString(),
-				code,
-				reason: reason || undefined,
-				detail: detail || undefined,
-			});
 			if (s) {
+				mgr.emitLog("session_closed", {
+					conn,
+					sessionId: sessionId.toString(),
+					code,
+					reason: reason || undefined,
+					detail: detail || undefined,
+				});
 				if (!s.isClosingOrClosed) {
 					sessionLog(s)?.sessionEnded(reason || detail || undefined);
 				}
 				s._markClosed({ code, reason: reason || detail || undefined }, detail);
 				mgr.sessionBook.sessions.delete(key);
-			} else {
-				// Secondary CONNECT failed/timed out before establish.
-				mgr.sessionBook.failedPendingOpens.set(key, detail);
 			}
 			mgr.reservations._releaseSessionHostReservations(conn, sessionId);
 			for (const [handle, owner] of [...mgr.streamRegistry.owners]) {
 				if (owner.conn !== conn || owner.sessionId !== sessionId) continue;
-				const ws = mgr.streamRegistry.streams.get(handle);
-				if (ws) {
-					try {
-						ws._closeFromConnection();
-					} catch (err) {
-						mgr.onCallbackError?.(err);
-					}
-					mgr.streamRegistry.streams.delete(handle);
-				}
-				mgr.streamRegistry.owners.delete(handle);
+				closeStream(mgr, handle);
 			}
 		},
 		onStreamOpened: (conn, sessionId, stream, bidi) => {
-			const s = mgr.sessionBook.ensure(conn, sessionId);
+			if (mgr.isClosed) return;
+			const s = mgr.sessionBook.sessions.get(sessionKey(conn, sessionId));
+			if (!s) return;
 			const ws = mgr.streamRegistry.accept(conn, sessionId, stream, bidi, s);
 			s._pushIncomingStream(ws);
 		},
@@ -224,4 +214,20 @@ export function buildManagerSessionEvents(
 		},
 	};
 	return events;
+}
+
+/** A throwing end callback must not strand the next stream's FIN. */
+function closeStream(mgr: ManagerEventsHost, handle: number): void {
+	try {
+		mgr.streamRegistry.streams.get(handle)?._closeFromConnection();
+	} catch (error) {
+		try {
+			mgr.onCallbackError?.(error);
+		} catch {
+			/* continue closing the other streams */
+		}
+	} finally {
+		mgr.streamRegistry.streams.delete(handle);
+		mgr.streamRegistry.owners.delete(handle);
+	}
 }

@@ -248,7 +248,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		expect(manager.resourceSnapshot()).toEqual(first);
 	});
 
-	test("close() is infallible: a throwing teardown step is reported and later steps still run", () => {
+	test("a throwing transport close is reported and rejects the shared promise", async () => {
 		const tokens = new Set([7]);
 		const manager = WasmTransportManager.create(
 			fakeModuleWithHostTokens(tokens),
@@ -272,14 +272,12 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			},
 		} as unknown as UdpTransport);
 
-		// The owned transport's close throws — close() must neither propagate
-		// nor skip: the error is reported and teardown completes.
-		expect(() => manager.close()).not.toThrow();
+		const closed = manager.close();
 		expect(transportClosed).toBe(true);
+		expect(manager.close()).toBe(closed);
+		await expect(closed).rejects.toMatchObject({ code: "E_INTERNAL" });
 		expect(reported.length).toBe(1);
 		expect(String(reported[0])).toContain("transport close failed");
-		// And a second close stays a safe no-op.
-		expect(() => manager.close()).not.toThrow();
 	});
 
 	test("throwing retained callbacks release mirrored host and Rust reservations", () => {

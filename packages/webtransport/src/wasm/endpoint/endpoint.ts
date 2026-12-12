@@ -1,7 +1,6 @@
 import {
 	createClientWithFactory,
 	createEndpointWithFactory,
-	type EndpointFactory,
 } from "./endpoint-factory.js";
 import type { ConnStatsSnapshot } from "./endpoint-helpers.js";
 import { EndpointOps } from "./endpoint-ops.js";
@@ -30,12 +29,6 @@ export {
 export { dispatchDecodedWasmEvent } from "./event-dispatch.js";
 
 export class WasmEndpoint {
-	private static readonly build: EndpointFactory<WasmEndpoint> = (
-		wasm,
-		udp,
-		eid,
-		events,
-	) => new WasmEndpoint(wasm, udp, eid, events);
 	private readonly pumper: EndpointPump;
 	private readonly ops: EndpointOps;
 	/** Reports an exception thrown by a user event callback during dispatch. */
@@ -61,7 +54,7 @@ export class WasmEndpoint {
 		events: WasmSessionEvents = {},
 	): WasmEndpoint {
 		return createEndpointWithFactory(
-			WasmEndpoint.build,
+			WasmEndpoint.adopt,
 			wasm,
 			udp,
 			isServer,
@@ -82,7 +75,7 @@ export class WasmEndpoint {
 		events: WasmSessionEvents = {},
 	): WasmEndpoint {
 		return createClientWithFactory(
-			WasmEndpoint.build,
+			WasmEndpoint.adopt,
 			wasm,
 			udp,
 			addr,
@@ -103,7 +96,7 @@ export class WasmEndpoint {
 		events: WasmSessionEvents = {},
 	): WasmEndpoint {
 		return createClientWithFactory(
-			WasmEndpoint.build,
+			WasmEndpoint.adopt,
 			wasm,
 			udp,
 			addr,
@@ -172,7 +165,14 @@ export class WasmEndpoint {
 	}
 
 	connect(authority: string): number {
-		return this.ops.connect(authority);
+		const conn = this._allocateConnection(authority);
+		this.pump();
+		return conn;
+	}
+
+	/** @internal The manager registers its pending session before pumping. */
+	_allocateConnection(authority: string): number {
+		return this.ops.allocateConnection(authority);
 	}
 
 	sendDatagram(conn: number, sessionId: bigint, data: Uint8Array): boolean {
@@ -201,7 +201,14 @@ export class WasmEndpoint {
 	}
 
 	openSession(conn: number): bigint | null {
-		return this.ops.openSession(conn);
+		const sid = this._allocateSession(conn);
+		this.pump();
+		return sid;
+	}
+
+	/** @internal The manager registers this CONNECT stream before pumping. */
+	_allocateSession(conn: number): bigint | null {
+		return this.ops.allocateSession(conn);
 	}
 
 	closeSession(

@@ -237,16 +237,16 @@ export class WasmStream {
 	 * same way, then releases.
 	 */
 	_closeFromConnection(): void {
-		this._dropRetained();
 		this.sessionEnded = true;
+		this.send.sessionEnded();
+		this.mgr._releaseStream(this.handle);
+		this._dropRetained();
 		if (!this.recvDone) {
 			this.recvDone = true;
 			// Same parking rule as _pushReset: a consumer subscribing after the
 			// session ended must still observe the failure.
 			this.signals.sessionEnded();
 		}
-		this.send.sessionEnded();
-		this.mgr._releaseStream(this.handle);
 	}
 
 	/**

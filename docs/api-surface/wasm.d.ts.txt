@@ -639,7 +639,6 @@ export { formatAddr, MemoryTicketStoreHost, type TicketStoreHost, type WasmClien
 export { type DecodedWasmEvent, decodeWasmEvent, } from "./event-decode.js";
 export { dispatchDecodedWasmEvent } from "./event-dispatch.js";
 export declare class WasmEndpoint {
-    private static readonly build;
     private readonly pumper;
     private readonly ops;
     onError: ((err: unknown) => void) | null;
@@ -846,6 +845,7 @@ export declare class ManagerLogger {
 
 // wasm/manager/manager-tls.d.ts
 import { type TicketStoreHost, type WasmEndpoint } from "../endpoint/endpoint.js";
+import type { UdpTransport } from "../transport/wasm-relay.js";
 import type { MetricsSnapshot } from "../../shared/types.js";
 import type { WasmNormalizedEndpointOptions } from "../options-defaults.js";
 export type WasmUpdateTlsOptions = {
@@ -916,21 +916,19 @@ export declare function closeManagerResources(params: {
         }, detail?: string): void;
     }>;
     streams: Map<number, {
-        _dropRetained(): void;
+        _closeFromConnection(): void;
     }>;
     streamSessionIds: Map<number, unknown>;
-    failedPendingOpens: Map<string, string>;
+    liveClientConns: Set<number>;
     hostReservations: Set<{
         release(): boolean;
     }>;
     rejectDatagramWaiters: () => void;
     closeListeners: Set<() => void>;
-    takeOwnedTransport: () => {
-        close?: () => void;
-    } | null;
+    takeOwnedTransport: () => UdpTransport | null;
     captureSnapshot: () => void;
     reportError: (err: unknown) => void;
-}): void;
+}): Promise<void>;
 export {};
 
 // wasm/manager/manager.d.ts
@@ -1304,6 +1302,9 @@ export declare class DirectSocketsUdpTransport implements UdpTransport {
     private pendingBytes;
     private droppedWrites;
     private draining;
+    private onDrained;
+    private closing;
+    private socketReleased;
     private reader;
     private connected;
     private serverAddress?;
@@ -1324,7 +1325,10 @@ export declare class DirectSocketsUdpTransport implements UdpTransport {
     onWritable(cb: () => void): void;
     private startDrain;
     private drainWrites;
-    close(): Promise<void>;
+    close(options?: {
+        drain?: boolean;
+    }): Promise<void>;
+    private shutdown;
 }
 
 // wasm/transport/wasm-relay.d.ts
@@ -1337,7 +1341,9 @@ export interface UdpTransport {
     send(data: Uint8Array, dest: UdpAddr): void;
     onPacket(cb: (data: Uint8Array, source: UdpAddr) => void): void;
     onWritable?(cb: () => void): void;
-    close?(): void;
+    close?(options?: {
+        drain?: boolean;
+    }): void | Promise<void>;
 }
 export declare class InMemoryRelay {
     private endpoints;

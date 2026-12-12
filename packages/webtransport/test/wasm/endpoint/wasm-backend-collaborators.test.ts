@@ -218,12 +218,12 @@ describe("wasm manager TLS helpers", () => {
 		expect(reported).toEqual([failure]);
 	});
 
-	test("endpoint teardown runs every step even when a step and the error reporter both throw", () => {
+	test("endpoint teardown runs every step even when a step and the error reporter both throw", async () => {
 		const steps: string[] = [];
 		const boom = () => {
 			throw new Error("boom");
 		};
-		closeManagerResources({
+		await closeManagerResources({
 			endpoint: fakeEndpoint({
 				holdReleases: () => steps.push("holdReleases"),
 				beginClose: () => {
@@ -233,9 +233,11 @@ describe("wasm manager TLS helpers", () => {
 				finishClose: () => steps.push("finishClose"),
 			}),
 			sessions: new Map([["s", { _markClosed: () => steps.push("session") }]]),
-			streams: new Map([[1, { _dropRetained: () => steps.push("stream") }]]),
+			streams: new Map([
+				[1, { _closeFromConnection: () => steps.push("stream") }],
+			]),
 			streamSessionIds: new Map([[1, "s"]]),
-			failedPendingOpens: new Map([["p", "E_SESSION_CLOSED"]]),
+			liveClientConns: new Set([1]),
 			hostReservations: new Set([
 				{
 					release: () => {
@@ -246,7 +248,13 @@ describe("wasm manager TLS helpers", () => {
 			]),
 			rejectDatagramWaiters: () => steps.push("datagrams"),
 			closeListeners: new Set([() => steps.push("listener")]),
-			takeOwnedTransport: () => ({ close: () => steps.push("transport") }),
+			takeOwnedTransport: () => ({
+				send() {},
+				onPacket() {},
+				close() {
+					steps.push("transport");
+				},
+			}),
 			captureSnapshot: () => steps.push("snapshot"),
 			reportError: () => {
 				steps.push("reported");

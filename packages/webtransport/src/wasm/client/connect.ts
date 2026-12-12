@@ -7,6 +7,7 @@ import {
 	wasmPoolRelease,
 	wasmPoolTake,
 } from "./wasm-endpoint-pool.js";
+import { closeUdpTransport } from "../transport/udp-close.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import { bindSessionLog, connectTarget, WasmClientLog } from "./client-log.js";
 import {
@@ -23,7 +24,6 @@ export type { WasmConnectOptions } from "./connect-options.js";
 
 function acquirePooledManager(args: {
 	createManager: () => WasmTransportManager;
-	udp: UdpTransport;
 	authority: string;
 	addr: string;
 	peerAddr: string;
@@ -34,7 +34,6 @@ function acquirePooledManager(args: {
 }): { mgr: WasmTransportManager; lease: () => void } {
 	const {
 		createManager,
-		udp,
 		authority,
 		addr,
 		peerAddr,
@@ -43,7 +42,6 @@ function acquirePooledManager(args: {
 		certHashBase64,
 		caFingerprint,
 	} = args;
-	let mgr: WasmTransportManager;
 	// `assertConnectTarget` has checked both: a host[:port] and a socket address.
 	const url = new URL(`https://${authority}`);
 	const host = url.hostname;
@@ -73,22 +71,9 @@ function acquirePooledManager(args: {
 		shareProcess0RttTicketStore: normalized.shareProcess0RttTicketStore,
 		ticketStore: opts.ticketStore,
 	});
-	const hit = wasmPoolTake(key);
-	if (hit) {
-		mgr = hit;
-		// The pooled endpoint keeps its own socket; this one will never be used.
-		try {
-			udp.close?.();
-		} catch {}
-	} else {
-		try {
-			wasmPoolMakeRoom();
-		} catch (error) {
-			try {
-				udp.close?.();
-			} catch {}
-			throw error;
-		}
+	let mgr = wasmPoolTake(key);
+	if (!mgr) {
+		wasmPoolMakeRoom();
 		mgr = createManager();
 		wasmPoolPut(key, mgr);
 	}
@@ -174,54 +159,52 @@ async function dial(
 ): Promise<{ session: WasmSession; manager: WasmTransportManager }> {
 	const allowPooling = opts.allowPooling === true;
 
+	let udpNeedsClose = true;
 	const createManager = (): WasmTransportManager => {
-		try {
-			const created = WasmTransportManager.create(
-				wasm,
-				udp,
-				false,
-				addr,
-				peerAddr,
-				null,
-				normalized,
-				certHashBase64,
-				opts.ticketStore ?? null,
-				opts.caPem,
-			);
-			created.ownTransport(udp);
-			return created;
-		} catch (error) {
-			try {
-				udp.close?.();
-			} catch {}
-			throw error;
-		}
-	};
-
-	let mgr: WasmTransportManager;
-	let lease: (() => void) | null = null;
-	if (allowPooling) {
-		const caFingerprint =
-			opts.caPem !== undefined
-				? await wasmCaFingerprint(opts.caPem)
-				: undefined;
-		({ mgr, lease } = acquirePooledManager({
-			createManager,
+		const created = WasmTransportManager.create(
+			wasm,
 			udp,
-			authority,
+			false,
 			addr,
 			peerAddr,
-			opts,
+			null,
 			normalized,
 			certHashBase64,
-			caFingerprint,
-		}));
-	} else {
-		mgr = createManager();
-		mgr._releaseWhenIdle();
-	}
+			opts.ticketStore ?? null,
+			opts.caPem,
+		);
+		created.ownTransport(udp);
+		udpNeedsClose = false;
+		return created;
+	};
 
+	let mgr: WasmTransportManager | undefined;
+	let lease: (() => void) | null = null;
 	try {
+		if (allowPooling) {
+			const caFingerprint =
+				opts.caPem !== undefined
+					? await wasmCaFingerprint(opts.caPem)
+					: undefined;
+			({ mgr, lease } = acquirePooledManager({
+				createManager,
+				authority,
+				addr,
+				peerAddr,
+				opts,
+				normalized,
+				certHashBase64,
+				caFingerprint,
+			}));
+			if (udpNeedsClose) {
+				// A pool hit keeps its own socket. Release this one before dialing.
+				udpNeedsClose = false;
+				await closeUdpTransport(udp);
+			}
+		} else {
+			mgr = createManager();
+			mgr._releaseWhenIdle();
+		}
 		mgr.rememberAuthority(authority);
 		await mgr.hydrateTicketsFromHost(authority);
 		const session = mgr.connectClient(authority);
@@ -229,12 +212,9 @@ async function dial(
 		if (lease) session.closed.then(lease, lease);
 		return { session, manager: mgr };
 	} catch (err) {
+		if (udpNeedsClose) await closeUdpTransport(udp).catch(() => {});
 		if (lease) lease();
-		else {
-			try {
-				void mgr.close().catch(() => {});
-			} catch {}
-		}
+		else await mgr?.close().catch(() => {});
 		throw err;
 	}
 }

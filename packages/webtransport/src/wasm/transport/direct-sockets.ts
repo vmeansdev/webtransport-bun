@@ -8,24 +8,14 @@
 // onPacket and routes sends to the destination the wasm endpoint chose, so a
 // single bound socket serves many clients.
 
+import {
+	getUDPSocket,
+	releaseSocketStream,
+	type UDPSocketLike,
+	type UDPMessage,
+} from "./direct-sockets-socket.js";
+import { boundedUdpClose, UDP_CLOSE_TIMEOUT_MS } from "./udp-close.js";
 import type { UdpAddr, UdpTransport } from "./wasm-relay.js";
-
-interface UDPMessage {
-	data: Uint8Array;
-	remoteAddress?: string;
-	remotePort?: number;
-}
-interface UDPSocketOpenInfo {
-	readable: ReadableStream<UDPMessage>;
-	writable: WritableStream<UDPMessage>;
-	localAddress?: string;
-	localPort?: number;
-}
-interface UDPSocketLike {
-	opened: Promise<UDPSocketOpenInfo>;
-	close(): Promise<void>;
-}
-type UDPSocketCtor = new (options: Record<string, unknown>) => UDPSocketLike;
 
 /** Hard overload boundaries for the Direct Sockets writable FIFO. */
 export const DIRECT_SOCKETS_MAX_PENDING_WRITES = 256;
@@ -36,16 +26,6 @@ type PendingWrite = {
 	bytes: number;
 };
 
-function getUDPSocket(): UDPSocketCtor {
-	const ctor = (globalThis as { UDPSocket?: UDPSocketCtor }).UDPSocket;
-	if (!ctor) {
-		throw new Error(
-			"UDPSocket is unavailable: Direct Sockets requires a Chromium Isolated Web App with the direct-sockets permission",
-		);
-	}
-	return ctor;
-}
-
 export class DirectSocketsUdpTransport implements UdpTransport {
 	private cb: ((data: Uint8Array, source: UdpAddr) => void) | null = null;
 	private writer: WritableStreamDefaultWriter<UDPMessage> | null = null;
@@ -54,6 +34,9 @@ export class DirectSocketsUdpTransport implements UdpTransport {
 	private pendingBytes = 0;
 	private droppedWrites = 0;
 	private draining = false;
+	private onDrained: (() => void) | null = null;
+	private closing: Promise<void> | null = null;
+	private socketReleased = false;
 	// Structural type: avoids DOM-vs-node ReadableStreamDefaultReader lib clashes.
 	private reader: {
 		read(): Promise<{ value?: UDPMessage; done: boolean }>;
@@ -95,6 +78,12 @@ export class DirectSocketsUdpTransport implements UdpTransport {
 		this.connected = connected;
 		this.serverAddress = serverAddress;
 		this.serverPort = serverPort;
+		socket.closed?.then(
+			() => {
+				this.socketReleased = true;
+			},
+			() => {},
+		);
 	}
 
 	/** Client: connected-mode socket toward a fixed server. */
@@ -175,7 +164,7 @@ export class DirectSocketsUdpTransport implements UdpTransport {
 	}
 
 	send(data: Uint8Array, dest: UdpAddr): void {
-		if (this.closed || !this.writer) return;
+		if (this.closing || !this.writer) return;
 		// Connected sockets target the fixed server; bound sockets route to the
 		// destination the wasm endpoint chose for the packet.
 		const msg: UDPMessage = this.connected
@@ -225,10 +214,11 @@ export class DirectSocketsUdpTransport implements UdpTransport {
 				try {
 					if (writer.desiredSize !== null && writer.desiredSize <= 0) {
 						await writer.ready;
+						if (this.closed) break;
 					}
 					await writer.write(pending.message);
 				} catch {
-					this.droppedWrites += 1;
+					if (this.pendingWrites[0] === pending) this.droppedWrites += 1;
 				} finally {
 					if (this.pendingWrites[0] === pending) {
 						this.pendingWrites.shift();
@@ -239,6 +229,7 @@ export class DirectSocketsUdpTransport implements UdpTransport {
 			}
 		} finally {
 			this.draining = false;
+			if (this.pendingWrites.length === 0) this.onDrained?.();
 			this.writableCb?.();
 			if (!this.closed && this.pendingWrites.length > 0) {
 				this.startDrain();
@@ -246,35 +237,54 @@ export class DirectSocketsUdpTransport implements UdpTransport {
 		}
 	}
 
-	async close(): Promise<void> {
-		if (this.closed) return;
+	close(options?: { drain?: boolean }): Promise<void> {
+		this.closing ??= boundedUdpClose(
+			() =>
+				Promise.resolve().then(() => this.shutdown(options?.drain === true)),
+			UDP_CLOSE_TIMEOUT_MS,
+			"Direct Sockets close",
+		);
+		return this.closing;
+	}
+
+	private async shutdown(drain: boolean): Promise<void> {
+		let drainError: unknown;
+		if (drain && this.pendingWrites.length > 0) {
+			try {
+				await boundedUdpClose(
+					() =>
+						new Promise<void>((resolve) => {
+							this.onDrained = resolve;
+						}),
+					1_000,
+					"Direct Sockets write drain",
+				);
+			} catch (error) {
+				drainError = error;
+			} finally {
+				this.onDrained = null;
+			}
+		}
 		this.closed = true;
 		this.droppedWrites += this.pendingWrites.length;
 		this.pendingWrites.length = 0;
 		this.pendingBytes = 0;
-		// UDPSocket.close() REJECTS while readable/writable are locked, so the
-		// stream locks must be released first: cancel() the parked reader (this
-		// also unblocks readLoop's pending read()) and release the writer.
-		try {
-			await this.reader?.cancel();
-		} catch {
-			// reader already gone
-		}
-		try {
-			await this.writer?.abort(new Error("Direct Sockets transport closed"));
-		} catch {
-			// writer already aborted or released
-		} finally {
-			try {
-				this.writer?.releaseLock();
-			} catch {
-				// writer already released
-			}
-		}
+		const reader = this.reader;
+		const writer = this.writer;
+		this.writer = null;
+		releaseSocketStream(
+			() => reader?.cancel(),
+			() => reader?.releaseLock(),
+		);
+		releaseSocketStream(
+			() => writer?.abort(),
+			() => writer?.releaseLock(),
+		);
 		try {
 			await this.socket.close();
-		} catch {
-			// already closing
+		} catch (error) {
+			if (!this.socketReleased) throw error;
 		}
+		if (drainError) throw drainError;
 	}
 }

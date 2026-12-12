@@ -20,8 +20,8 @@ export interface UdpTransport {
 	onPacket(cb: (data: Uint8Array, source: UdpAddr) => void): void;
 	/** Wake an endpoint when a transport-local send queue makes progress. */
 	onWritable?(cb: () => void): void;
-	/** Release the underlying socket, if any. Idempotent. */
-	close?(): void;
+	/** Release the socket. A graceful close drains accepted packets first. */
+	close?(options?: { drain?: boolean }): void | Promise<void>;
 }
 
 /**
