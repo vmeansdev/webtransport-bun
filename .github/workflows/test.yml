@@ -28,6 +28,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
           toolchain: 1.95.0
+      - name: Cache cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-native-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-native-${{ runner.os }}-
+            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -52,6 +64,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
           toolchain: 1.95.0
+      - name: Cache cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-native-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-native-${{ runner.os }}-
+            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -67,7 +91,16 @@ jobs:
       # signal. These are soak-long's "small" capacity-profile numbers; the
       # full-scale campaign runs on the dedicated soak-long lane.
       - name: Soak (2 min main load)
-        run: SOAK_DURATION=120 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 bun tools/load/soak-addon.ts
+        # Full 2 min main load + 45 s phase slots (~8 min wall) run on merges to
+        # development/main and manual dispatches; PR runs use 45 s main load +
+        # 20 s phase slots (~3.5 min wall) so mainLoad finishes before overload
+        # starts at 60 s and all five phases + recovery windows execute cleanly.
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || { [ "${{ github.event_name }}" = "push" ] && { [ "${{ github.ref }}" = "refs/heads/development" ] || [ "${{ github.ref }}" = "refs/heads/main" ]; }; }; then
+            SOAK_DURATION=120 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 bun tools/load/soak-addon.ts
+          else
+            SOAK_DURATION=45 SOAK_PHASE_SLOT_MS=20000 SOAK_SESSIONS=150 SOAK_DATAGRAMS_PER_SEC=150 SOAK_STREAMS_PER_SEC=2 bun tools/load/soak-addon.ts
+          fi
         timeout-minutes: 12
   wasm:
     name: WASM backend + Chromium interop
@@ -90,13 +123,32 @@ jobs:
         with:
           toolchain: 1.95.0
           targets: wasm32-unknown-unknown
+      - name: Cache cargo downloads, installed tools and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            target
+            crates/wasm/target
+          key: cargo-wasm-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+          restore-keys: |
+            cargo-wasm-${{ runner.os }}-
+            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
       - name: Install wasm C toolchain
         run: sudo apt-get update && sudo apt-get install -y clang lld llvm
       - name: Install wasm-bindgen-cli (pinned to crate version)
-        run: cargo install wasm-bindgen-cli --version 0.2.121 --locked
+        run: |
+          if ! wasm-bindgen --version 2>/dev/null | grep -q '0\.2\.121'; then
+            cargo install wasm-bindgen-cli --version 0.2.121 --locked
+          fi
       - name: Install deps
         run: bun install --frozen-lockfile
       - name: Build native (for wasm-native-interop)
@@ -301,6 +353,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
           toolchain: 1.95.0
+      - name: Cache cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-native-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-native-${{ runner.os }}-
+            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -377,29 +441,38 @@ jobs:
             target
             crates/wasm/target
           key: cargo-test-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+          restore-keys: |
+            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ matrix.bun }}
       - name: Repository hygiene (no tracked evidence or campaign scratch)
         run: bash scripts/check-tracked-hygiene.sh
       - name: cargo fmt --check
+        if: runner.os == 'Linux'
         run: cargo fmt --check
       - name: cargo audit
         # The advisory database and both lockfiles are the same on every
         # runner; one audit per run is enough.
         if: runner.os == 'Linux'
         run: |
-          cargo install cargo-audit --locked --version 0.22.2
+          if ! cargo audit --version 2>/dev/null | grep -q '0\.22\.2'; then
+            cargo install cargo-audit --locked --version 0.22.2
+          fi
           cargo audit
           cargo audit --file crates/wasm/Cargo.lock
       - name: cargo clippy
         run: cargo clippy --workspace -- -D clippy::all
       - name: cargo fmt --check (wasm crate)
         # crates/wasm is not a workspace member, so the workspace steps skip it.
+        # Format, clippy and unit tests for wasm are OS-independent; run once on Linux.
+        if: runner.os == 'Linux'
         run: cargo fmt --manifest-path crates/wasm/Cargo.toml --check
       - name: cargo clippy (wasm crate)
+        if: runner.os == 'Linux'
         run: cargo clippy --manifest-path crates/wasm/Cargo.toml -- -D clippy::all
       - name: cargo test (wasm crate)
+        if: runner.os == 'Linux'
         run: cargo test --manifest-path crates/wasm/Cargo.toml
       - name: cargo test (vendored wtransport fork)
         # vendor/wtransport-fork is its own workspace, so `cargo test --workspace`
@@ -511,6 +584,18 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
         with:
           toolchain: 1.95.0
+      - name: Cache cargo downloads and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-native-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: |
+            cargo-native-${{ runner.os }}-
+            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -582,6 +667,22 @@ jobs:
         with:
           toolchain: 1.95.0
           targets: wasm32-unknown-unknown
+      - name: Cache cargo downloads, installed tools and build output
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/bin
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            target
+            crates/wasm/target
+          key: cargo-wasm-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+          restore-keys: |
+            cargo-wasm-${{ runner.os }}-
+            cargo-test-${{ runner.os }}-
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.5"
@@ -626,7 +727,9 @@ jobs:
           else
             npm install --global npm@10.9.4
           fi
-          cargo install wasm-bindgen-cli --locked --version 0.2.121
+          if ! wasm-bindgen --version 2>/dev/null | grep -q '0\.2\.121'; then
+            cargo install wasm-bindgen-cli --locked --version 0.2.121
+          fi
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Build and smoke the exact tarball in every supported runtime
