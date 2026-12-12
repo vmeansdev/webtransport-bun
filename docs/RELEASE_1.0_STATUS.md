@@ -106,24 +106,12 @@ Every `gaRequired: true` claim: `native-local-gates`, `wasm-local-gates`,
 `fuzz-gates`, `package-artifact`, `supply-chain-provenance`, `soak-24h`,
 `soak-72h`, `auto-review-zero-p0-p4`, `final-no-change-confirmation`.
 
-Notes on what still blocks each claim (updated 2026-12-05; none of this
-changes a claim's status):
+#### Gate results on 12 December 2026
 
-- `coverage-gates`: the `coverage` workflow runs `cargo llvm-cov --branch` on
-  the pinned stable toolchain (no nightly) and enforces the line, function and
-  branch floors. It is a required check in the live integration ruleset and its
-  last run on `development` (2026-11-24) succeeded. The claim stays `pending`
-  until passing evidence is bound to a candidate.
-- `fuzz-gates`: the `fuzz` workflow runs on Linux CI daily (03:00 UTC) and its
-  recent scheduled runs succeeded. Evidence still has to be bound to a
-  candidate; macOS cannot link cargo-fuzz targets, so the Linux run is the
-  producer.
-- `iwa-direct-sockets`: the `iwa` workflow runs the Chromium Direct Sockets
-  proof daily under a virtual display (xvfb) on Ubuntu CI; it is not an
-  interactive proof, and its recent scheduled runs succeeded. Evidence still
-  has to be bound to a candidate.
-- The soaks are wall-clock campaigns, and `final-no-change-confirmation`
-  requires an immutable freeze after all other gates.
+- `coverage-gates` checks line, function and branch coverage on the pinned Rust toolchain. The `development` push at `ace1dc6a` failed the Bun test for a timed-out portable stream write. The audit branch corrected the test, and its coverage dispatch at `033b1a49` passed. [Development run](https://github.com/vmeansdev/webtransport-bun/actions/runs/48982331001) · [Audit branch run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49018755134)
+- `fuzz-gates` runs on Linux CI with a daily 03:00 UTC schedule. Its 12 December run passed. The audit branch also passed the stricter checks for the eight corpus runs and their public proof. [Scheduled run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49005847603) · [Audit branch run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49018806918)
+- `iwa-direct-sockets` uses an installed, signed Isolated Web App under a virtual display on Ubuntu. The 12 December scheduled run passed in Playwright Chromium and Chrome Beta. The claim requires both browser records from the same signed bundle and candidate. [Scheduled run](https://github.com/vmeansdev/webtransport-bun/actions/runs/49015447455) · [Evidence requirements](RELEASE_CHECKLIST.md)
+- These claims require evidence bound to the frozen candidate. The two soaks require their full wall-clock campaigns, and the final confirmation follows all other gates.
 
 ### Not GA-blocking
 
