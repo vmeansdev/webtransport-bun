@@ -1,22 +1,18 @@
 /**
- * Connects racing a native `server.close()`. Each one either completes or
- * fails promptly with the code its fate on the wire maps to, on both client
- * engines: `E_LIMIT_EXCEEDED` when the closing server refused it before
- * taking it on, `E_SESSION_CLOSED` when the server closed it during the
- * connect. Never `E_INTERNAL`, and never a wait for the handshake timeout
- * (a connect whose first packet only reaches a server already gone still
- * times out: nothing is left to answer it).
+ * A native server that has received a client's handshake must answer during
+ * shutdown. The separate silent-peer controls exercise the handshake deadline
+ * for a client with no responding WebTransport listener.
  */
 import { describe, expect, test } from "bun:test";
 import { connect, createServer } from "../../src/index.js";
 import { connectWasm } from "../../src/wasm/api.js";
 import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
-import { sleep, withTimeout } from "../helpers/harness.js";
+import { withTimeout } from "../helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
 
 const HANDSHAKE_TIMEOUT_MS = 4000;
 const PROMPT_MS = 2000;
-const ALLOWED = new Set(["ok", "E_LIMIT_EXCEEDED", "E_SESSION_CLOSED"]);
+const REFUSALS = ["E_LIMIT_EXCEEDED", "E_SESSION_CLOSED"];
 
 const wasm = wasmAvailable ? await loadWasmModule() : null;
 const cert = wasm
@@ -34,7 +30,6 @@ type Outcome = { result: string; ms: number };
 async function attempt(
 	engine: "native" | "wasm",
 	port: number,
-	udps: { close(): unknown }[],
 ): Promise<Outcome> {
 	if (!wasm || !cert) throw new Error("wasm pkg unavailable");
 	const started = performance.now();
@@ -53,16 +48,19 @@ async function attempt(
 			session.close();
 		} else {
 			const udp = await BunUdpTransport.bind("127.0.0.1", 0);
-			udps.push(udp);
-			const { manager } = await connectWasm(
-				wasm,
-				udp,
-				"localhost",
-				"127.0.0.1:0",
-				`127.0.0.1:${port}`,
-				{ certHashBase64: cert.hashBase64, limits },
-			);
-			await manager.close();
+			try {
+				const { manager } = await connectWasm(
+					wasm,
+					udp,
+					"localhost",
+					"127.0.0.1:0",
+					`127.0.0.1:${port}`,
+					{ certHashBase64: cert.hashBase64, limits },
+				);
+				await manager.close();
+			} finally {
+				udp.close();
+			}
 		}
 		return { result: "ok", ms: performance.now() - started };
 	} catch (err) {
@@ -71,9 +69,7 @@ async function attempt(
 	}
 }
 
-// A process's first connect takes long enough to start (a quarter of a
-// second for native) that it would only reach a server already gone, which
-// no server can answer: warm the client up first.
+// A live listener should accept the same client and certificate.
 async function warmUp(engine: "native" | "wasm"): Promise<void> {
 	if (!cert) throw new Error("wasm pkg unavailable");
 	const warm = createServer({
@@ -82,55 +78,154 @@ async function warmUp(engine: "native" | "wasm"): Promise<void> {
 		tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 		onSession: () => {},
 	});
-	const udps: { close(): unknown }[] = [];
-	expect((await attempt(engine, warm.address.port, udps)).result).toBe("ok");
-	for (const udp of udps) udp.close();
-	await withTimeout(warm.close(), 5000, "warm-up server close");
+	try {
+		expect((await attempt(engine, warm.address.port)).result).toBe("ok");
+	} finally {
+		await withTimeout(warm.close(), 5000, "warm-up server close");
+	}
+}
+
+// One loopback socket per client lets the test observe a packet in the named
+// direction before forwarding it. Both endpoints still exchange their own
+// QUIC packets. Buffered packets resume in order when the test releases them.
+async function holdHandshakeFlight(
+	serverPort: number,
+	sender: "server" | "client",
+) {
+	const observed = Promise.withResolvers<void>();
+	let clientPort = 0;
+	let pending: Uint8Array[] | undefined = [];
+	const socket = await Bun.udpSocket({
+		hostname: "127.0.0.1",
+		port: 0,
+		socket: {
+			data(socket, data, sourcePort) {
+				const fromServer = sourcePort === serverPort;
+				if (!fromServer) clientPort = sourcePort;
+				if (pending && fromServer === (sender === "server")) {
+					pending.push(Uint8Array.from(data));
+					observed.resolve();
+				} else {
+					socket.send(data, fromServer ? clientPort : serverPort, "127.0.0.1");
+				}
+			},
+		},
+	});
+	return {
+		port: socket.port,
+		observed: observed.promise,
+		release() {
+			const destination = sender === "server" ? clientPort : serverPort;
+			for (const data of pending ?? [])
+				socket.send(data, destination, "127.0.0.1");
+			pending = undefined;
+		},
+		close: () => socket.close(),
+	};
+}
+
+async function raceDials(
+	engine: "native" | "wasm",
+	serverPort: number,
+	sender: "server" | "client",
+	count: number,
+	startShutdown: () => Promise<void> | void,
+): Promise<Outcome[]> {
+	const routes: Awaited<ReturnType<typeof holdHandshakeFlight>>[] = [];
+	const attempts: Promise<Outcome>[] = [];
+	try {
+		for (let i = 0; i < count; i++) {
+			const route = await holdHandshakeFlight(serverPort, sender);
+			routes.push(route);
+			attempts.push(attempt(engine, route.port));
+		}
+		await withTimeout(
+			Promise.all(routes.map((r) => r.observed)),
+			PROMPT_MS,
+			`each ${sender} handshake flight`,
+		);
+		return await withTimeout(
+			(async () => {
+				await startShutdown();
+				for (const route of routes) route.release();
+				return Promise.all(attempts);
+			})(),
+			PROMPT_MS,
+			"shutdown and racing client results",
+		);
+	} finally {
+		for (const route of routes) route.close();
+		await withTimeout(
+			Promise.all(attempts),
+			HANDSHAKE_TIMEOUT_MS + 2000,
+			"racing client cleanup",
+		);
+	}
 }
 
 describe.skipIf(!wasmAvailable)(
 	"connects racing a native server.close()",
 	() => {
 		for (const engine of ["native", "wasm"] as const) {
-			test(`${engine} clients fail promptly with a stable code`, async () => {
+			test(`${engine} clients already in flight receive a prompt shutdown`, async () => {
 				if (!cert) throw new Error("wasm pkg unavailable");
 				await warmUp(engine);
-				const outcomes: Outcome[] = [];
-				for (let run = 0; run < 6; run++) {
-					const server = createServer({
-						host: "127.0.0.1",
-						port: 0,
-						tls: { certPem: cert.certPem, keyPem: cert.keyPem },
-						rateLimits: { handshakesPerSec: 10000, handshakesBurst: 10000 },
-						onSession: () => {},
-					});
-					const udps: { close(): unknown }[] = [];
-					const attempts: Promise<Outcome>[] = [];
-					let closing: Promise<void> | undefined;
-					for (let i = 0; i < 12; i++) {
-						attempts.push(attempt(engine, server.address.port, udps));
-						if (i === 3 + run) closing = server.close();
-						await sleep(i % 3);
-					}
-					outcomes.push(
-						...(await withTimeout(
-							Promise.all(attempts),
-							HANDSHAKE_TIMEOUT_MS + 3000,
-							"racing connects",
-						)),
+				const server = createServer({
+					host: "127.0.0.1",
+					port: 0,
+					tls: { certPem: cert.certPem, keyPem: cert.keyPem },
+					onSession: () => {},
+				});
+				try {
+					const count = 3;
+					const outcomes = await raceDials(
+						engine,
+						server.address.port,
+						"server",
+						count,
+						() => {
+							const snapshot = server.metricsSnapshot();
+							expect(snapshot.handshakesInFlight).toBe(count);
+							expect(snapshot.sessionsActive).toBe(0);
+							return server.close();
+						},
 					);
-					await withTimeout(closing ?? server.close(), 5000, "server close");
-					for (const udp of udps) {
-						try {
-							udp.close();
-						} catch {}
-					}
+					for (const outcome of outcomes)
+						expect(REFUSALS).toContain(outcome.result);
+				} finally {
+					await withTimeout(server.close(), 5000, "server cleanup");
 				}
-				const unexpected = outcomes.filter((o) => !ALLOWED.has(o.result));
-				const slow = outcomes.filter((o) => o.ms > PROMPT_MS);
-				expect(unexpected).toEqual([]);
-				expect(slow).toEqual([]);
-			}, 60_000);
+			}, 15_000);
+
+			test(`${engine} times out when a peer never answers the handshake`, async () => {
+				const firstPacket = Promise.withResolvers<void>();
+				const silent = await Bun.udpSocket({
+					hostname: "127.0.0.1",
+					port: 0,
+					socket: {
+						data() {
+							firstPacket.resolve();
+						},
+					},
+				});
+				try {
+					const dial = attempt(engine, silent.port);
+					await withTimeout(
+						firstPacket.promise,
+						PROMPT_MS,
+						"initial packet at silent peer",
+					);
+					const outcome = await withTimeout(
+						dial,
+						HANDSHAKE_TIMEOUT_MS + 2000,
+						"silent peer timeout",
+					);
+					expect(outcome.result).toBe("E_HANDSHAKE_TIMEOUT");
+					expect(outcome.ms).toBeGreaterThan(PROMPT_MS);
+				} finally {
+					silent.close();
+				}
+			}, 10_000);
 		}
 
 		// The shutdown waits for a close the application made to a gone peer
@@ -139,60 +234,62 @@ describe.skipIf(!wasmAvailable)(
 		test("native clients arriving while shutdown waits are refused at once", async () => {
 			if (!wasm || !cert) throw new Error("wasm pkg unavailable");
 			await warmUp("native");
-			const outcomes: Outcome[] = [];
 			for (let run = 0; run < 3; run++) {
-				const sessions: { close(info: object): void }[] = [];
+				const accepted = Promise.withResolvers<{
+					close(info: { code: number; reason: string }): void;
+				}>();
 				const server = createServer({
 					host: "127.0.0.1",
 					port: 0,
 					tls: { certPem: cert.certPem, keyPem: cert.keyPem },
-					rateLimits: { handshakesPerSec: 10000, handshakesBurst: 10000 },
-					onSession: (s) => {
-						sessions.push(s);
-					},
+					onSession: (session) => accepted.resolve(session),
 				});
-				const port = server.address.port;
 				const gone = await BunUdpTransport.bind("127.0.0.1", 0);
-				await withTimeout(
-					connectWasm(
-						wasm,
-						gone,
-						"localhost",
-						"127.0.0.1:0",
-						`127.0.0.1:${port}`,
-						{
-							certHashBase64: cert.hashBase64,
-						},
-					),
-					5000,
-					"wasm client connect",
-				);
-				await withTimeout(
-					(async () => {
-						while (sessions.length === 0) await sleep(2);
-					})(),
-					5000,
-					"server session",
-				);
-				gone.close();
-				sessions[0]!.close({ code: 7, reason: "bye" });
-				const closing = server.close();
-				const attempts: Promise<Outcome>[] = [];
-				for (let i = 0; i < 6; i++) {
-					attempts.push(attempt("native", port, []));
-					await sleep(3);
+				let closing: Promise<void> | undefined;
+				let manager:
+					| Awaited<ReturnType<typeof connectWasm>>["manager"]
+					| undefined;
+				try {
+					const port = server.address.port;
+					({ manager } = await withTimeout(
+						connectWasm(
+							wasm,
+							gone,
+							"localhost",
+							"127.0.0.1:0",
+							`127.0.0.1:${port}`,
+							{
+								certHashBase64: cert.hashBase64,
+							},
+						),
+						5000,
+						"wasm client connect",
+					));
+					const session = await withTimeout(
+						accepted.promise,
+						5000,
+						"server session",
+					);
+					const outcomes = await raceDials("native", port, "client", 6, () => {
+						gone.close();
+						session.close({ code: 7, reason: "bye" });
+						// Release the already-sent client packets during the pending close flush.
+						closing = server.close();
+						closing.catch(() => undefined);
+					});
+					expect(outcomes.some((o) => REFUSALS.includes(o.result))).toBe(true);
+					for (const outcome of outcomes)
+						expect(["ok", ...REFUSALS]).toContain(outcome.result);
+				} finally {
+					gone.close();
+					try {
+						await withTimeout(closing ?? server.close(), 5000, "server close");
+					} finally {
+						if (manager)
+							await withTimeout(manager.close(), 5000, "gone client cleanup");
+					}
 				}
-				outcomes.push(
-					...(await withTimeout(
-						Promise.all(attempts),
-						HANDSHAKE_TIMEOUT_MS + 3000,
-						"connects during shutdown",
-					)),
-				);
-				await withTimeout(closing, 5000, "server close");
 			}
-			expect(outcomes.filter((o) => !ALLOWED.has(o.result))).toEqual([]);
-			expect(outcomes.filter((o) => o.ms > PROMPT_MS)).toEqual([]);
 		}, 60_000);
 	},
 );
