@@ -15,6 +15,7 @@ mod idle_send;
 mod read_batch;
 mod read_direct;
 mod read_single;
+mod send_budget;
 mod sink_bridge;
 mod sink_ref;
 mod state;
@@ -27,6 +28,8 @@ mod write_admit;
 
 #[cfg(test)]
 mod client_stream_tests;
+#[cfg(test)]
+mod send_budget_tests;
 
 use crate::RUNTIME;
 use std::sync::atomic::{AtomicUsize, Ordering};

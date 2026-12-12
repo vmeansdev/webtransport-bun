@@ -246,18 +246,6 @@ impl StreamBudget {
         }
     }
 
-    /// The budget the send direction of the same stream reserves against: the
-    /// same limits, its own per-stream counter and notifier, and the send
-    /// halves of the session and global caps.
-    pub fn for_send(&self) -> StreamBudget {
-        StreamBudget {
-            stream_queued: Arc::new(AtomicU64::new(0)),
-            capacity_notify: StreamBudget::new_notify(),
-            direction: BudgetDirection::Send,
-            ..self.clone()
-        }
-    }
-
     /// Acquire on success pairs with the Release in [`Self::release`]: a
     /// reservation granted from released bytes also sees what the releaser did
     /// before releasing them, such as marking the session ended.
