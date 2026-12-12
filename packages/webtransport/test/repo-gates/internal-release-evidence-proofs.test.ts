@@ -11,7 +11,7 @@ import {
 	opaqueRunReason,
 } from "../../../../scripts/release-evidence-content.ts";
 import { scrubFile } from "../../../../scripts/release-evidence-lib.ts";
-import { sanitizeReport } from "../../../../tools/interop/evidence-sanitizer.ts";
+import { sanitizeReport } from "../../../../tools/interop/evidence-report.ts";
 import { RELEASE_FAULT_PROFILES } from "../../../../tools/interop/udp-fault-proxy.ts";
 
 import {
