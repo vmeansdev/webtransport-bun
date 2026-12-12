@@ -2278,6 +2278,120 @@ fn connection_credit_leaves_no_stream_asleep_sweep() {
 }
 
 #[test]
+fn connection_credit_share_floor_prevents_tiny_fragments() {
+    // When many streams share a small connection window, each stream that writes receives at
+    // least one packet-sized share (~1200 B) rather than fragmenting into tiny frames.
+    let _guard = subscribe();
+    const STREAMS: usize = 256;
+    let (mut pair, client_ch, server_ch) = credit_pair(16_384);
+    let mut accepted = Vec::new();
+    let ids = (0..STREAMS)
+        .map(|_| pair.client_streams(client_ch).open(Dir::Uni).unwrap())
+        .collect::<Vec<_>>();
+    let woken = block_then_share(&mut pair, client_ch, server_ch, &ids, &mut accepted);
+    assert_eq!(woken.len(), STREAMS);
+    let msg = [0xAB; 64 * 1024];
+    let first = pair.client_send(client_ch, woken[0]).write(&msg).unwrap();
+    assert!(
+        first >= 1_200,
+        "expected floor >= 1200 B with 256 streams on a 16 KiB window, got {first}"
+    );
+}
+
+#[test]
+fn connection_credit_does_not_starve_tail_streams_in_wake_order() {
+    // With writers running in strict wake order, streams that got zero bytes in a round are
+    // drained ahead of streams that did write, so tail streams never starve even when the
+    // share floor or ceiling rounding lets early streams exhaust the round's credit.
+    let _guard = subscribe();
+    for (streams, window) in [(64usize, 1_000u32), (64, 2_000), (256, 16_000), (300, 16_000)] {
+        let (mut pair, client_ch, server_ch) = credit_pair(window);
+        let mut accepted = Vec::new();
+        let ids = (0..streams)
+            .map(|_| pair.client_streams(client_ch).open(Dir::Uni).unwrap())
+            .collect::<Vec<_>>();
+        let msg = [0xAB; 64 * 1024];
+        for &s in &ids {
+            while pair.client_send(client_ch, s).write(&msg).is_ok() {}
+        }
+        let mut granted = vec![0u64; streams];
+        for _ in 0..200 {
+            pair.drive();
+            let mut woken = client_writable(&mut pair, client_ch);
+            read_client_uni(&mut pair, server_ch, &mut accepted);
+            pair.drive();
+            woken.extend(client_writable(&mut pair, client_ch));
+            for id in woken {
+                let i = ids.iter().position(|&x| x == id).unwrap();
+                while let Ok(n) = pair.client_send(client_ch, id).write(&msg) {
+                    granted[i] += n as u64;
+                }
+            }
+        }
+        let starved = granted.iter().filter(|&&g| g == 0).count();
+        assert_eq!(
+            starved, 0,
+            "{streams} streams, window {window}: {starved} streams got 0 bytes in 200 rounds"
+        );
+    }
+}
+
+#[test]
+fn stopped_stream_with_spent_share_reports_stopped_immediately() {
+    // A stream that spent its share and reached its stream-level limit, then receives
+    // STOP_SENDING while connection credit is still open, must report Stopped immediately
+    // rather than blocking on the spent share with nothing to wake it.
+    let _guard = subscribe();
+    let mut transport = TransportConfig::default();
+    transport.receive_window(16_000u32.into());
+    transport.stream_receive_window(5_334u32.into());
+    transport.max_concurrent_uni_streams(1_000u32.into());
+    let server = ServerConfig {
+        transport: Arc::new(transport),
+        ..server_config()
+    };
+    let mut pair = Pair::new(Default::default(), server);
+    let (client_ch, server_ch) = pair.connect();
+    let mut accepted = Vec::new();
+    let a = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
+    let b = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
+    let c = pair.client_streams(client_ch).open(Dir::Uni).unwrap();
+    let msg = [0xAB; 64 * 1024];
+    assert_eq!(pair.client_send(client_ch, a).write(&msg), Ok(5_334));
+    assert_eq!(pair.client_send(client_ch, b).write(&msg), Ok(5_334));
+    assert_eq!(pair.client_send(client_ch, c).write(&msg), Ok(5_332));
+    for s in [a, b, c] {
+        assert_eq!(
+            pair.client_send(client_ch, s).write(&msg),
+            Err(WriteError::Blocked)
+        );
+    }
+    pair.drive();
+    client_writable(&mut pair, client_ch);
+    assert_eq!(read_client_uni(&mut pair, server_ch, &mut accepted), 16_000);
+    pair.drive();
+    let woken = client_writable(&mut pair, client_ch);
+    assert!(woken.contains(&a) && woken.contains(&b) && woken.contains(&c));
+    assert_eq!(pair.client_send(client_ch, a).write(&msg), Ok(5_334));
+    assert_eq!(pair.client_send(client_ch, b).write(&msg), Ok(5_334));
+    // C does not write; peer stops A while data is in flight and connection credit is open.
+    pair.server_recv(server_ch, a).stop(0u32.into()).unwrap();
+    pair.drive_server();
+    pair.drive_client();
+    let mut stopped = Vec::new();
+    while let Some(event) = pair.client_conn_mut(client_ch).poll() {
+        if let Event::Stream(StreamEvent::Stopped { id, .. }) = event {
+            stopped.push(id);
+        }
+    }
+    assert_eq!(stopped, [a]);
+    assert_eq!(
+        pair.client_send(client_ch, a).write(&msg),
+        Err(WriteError::Stopped(0u32.into()))
+    );
+}
+
+#[test]
 fn stop_opens_bidi() {
     let _guard = subscribe();
     let mut pair = Pair::default();

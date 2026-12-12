@@ -252,17 +252,22 @@ impl<'a> SendStream<'a> {
             .ok_or(WriteError::ClosedStream)?;
 
         if let Some(share) = stream.connection_credit {
-            if share.left > 0 || self.state.buffered_data > 0 {
+            if stream.is_writable()
+                && stream.stop_reason.is_none()
+                && (share.left > 0 || self.state.buffered_data > 0)
+            {
                 limit = limit.min(share.left);
             } else {
-                // A spent share may hold the stream back only while unacknowledged data
-                // guarantees another `StreamsState::poll` (the acknowledgement, or a loss timer)
-                // to wake it: a blocked write does not wake the connection's driver. With
-                // nothing in flight the stream writes on without a share.
+                // A spent share may hold the stream back only while the stream is still writable,
+                // not stopped, and unacknowledged data guarantees another `StreamsState::poll`
+                // (the acknowledgement, or a loss timer) to wake it: a blocked write does not wake
+                // the connection's driver. Otherwise drop the share so stopped/closed errors are
+                // reported immediately and an idle connection writes on.
                 stream.connection_credit = None;
             }
         }
         if limit == 0 {
+            let dry = stream.connection_credit.is_some_and(|share| !share.used);
             stream.connection_credit = None;
             trace!(
                 stream = %self.id, max_data = self.state.max_data, data_sent = self.state.data_sent,
@@ -270,7 +275,11 @@ impl<'a> SendStream<'a> {
             );
             if !stream.connection_blocked {
                 stream.connection_blocked = true;
-                self.state.connection_blocked.push_back(self.id);
+                if dry {
+                    self.state.connection_blocked_dry.push_back(self.id);
+                } else {
+                    self.state.connection_blocked.push_back(self.id);
+                }
             }
             // Only report blocking on the peer's limit, not on our own send window
             if self.state.data_sent == self.state.max_data

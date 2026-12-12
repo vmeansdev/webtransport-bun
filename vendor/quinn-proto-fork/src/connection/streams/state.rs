@@ -104,6 +104,9 @@ pub struct StreamsState {
     pub(super) pending: PendingStreamsQueue,
 
     events: VecDeque<StreamEvent>,
+    /// Streams blocked on connection-level flow control that got zero bytes in their last
+    /// woken round, drained before `connection_blocked` so tail streams never starve
+    pub(super) connection_blocked_dry: VecDeque<StreamId>,
     /// Streams blocked on connection-level flow control or stream window space, oldest first
     ///
     /// Streams are only added to this list when a write fails.
@@ -175,6 +178,7 @@ impl StreamsState {
             send_streams: 0,
             pending: PendingStreamsQueue::new(),
             events: VecDeque::new(),
+            connection_blocked_dry: VecDeque::new(),
             connection_blocked: VecDeque::new(),
             connection_unblocked: VecDeque::new(),
             credit_holders: Vec::new(),
@@ -256,6 +260,7 @@ impl StreamsState {
         self.send_streams = 0;
         self.data_sent = 0;
         self.buffered_data = 0;
+        self.connection_blocked_dry.clear();
         self.connection_blocked.clear();
         self.connection_unblocked.clear();
         self.credit_holders.clear();
@@ -860,7 +865,9 @@ impl StreamsState {
             return Some(StreamEvent::Opened { dir });
         }
 
-        if self.write_limit() > 0 && !self.connection_blocked.is_empty() {
+        if self.write_limit() > 0
+            && (!self.connection_blocked_dry.is_empty() || !self.connection_blocked.is_empty())
+        {
             self.share_connection_credit();
         }
         if let Some(id) = self.connection_unblocked.pop_front() {
@@ -885,8 +892,17 @@ impl StreamsState {
     /// Once the peer has raised the limit, a holder that still has not written no longer counts,
     /// so a stream whose application stopped writing cannot dilute the others for long.
     fn share_connection_credit(&mut self) {
-        let mut woken = Vec::with_capacity(self.connection_blocked.len());
-        while let Some(id) = self.connection_blocked.pop_front() {
+        /// Floor on a stream's connection-credit share (~one QUIC packet payload) so many
+        /// streams sharing a small connection window do not fragment into tiny STREAM frames.
+        const MIN_CREDIT_SHARE: u64 = 1_200;
+
+        let mut woken =
+            Vec::with_capacity(self.connection_blocked_dry.len() + self.connection_blocked.len());
+        while let Some(id) = self
+            .connection_blocked_dry
+            .pop_front()
+            .or_else(|| self.connection_blocked.pop_front())
+        {
             let stream = match self.send.get_mut(&id).and_then(|s| s.as_mut()) {
                 None => continue,
                 Some(s) => s,
@@ -925,7 +941,9 @@ impl StreamsState {
             }
         });
         let takers = woken.len() as u64 + waiting;
-        let left = (self.max_data - self.data_sent).div_ceil(takers);
+        let left = (self.max_data - self.data_sent)
+            .div_ceil(takers)
+            .max(MIN_CREDIT_SHARE);
         for id in &self.credit_holders {
             if let Some(share) = self
                 .send
@@ -2399,6 +2417,49 @@ mod tests {
             Err(TransportErrorCode::STREAM_LIMIT_ERROR),
             "next_remote is now {}",
             server.next_remote[Dir::Bi as usize]
+        );
+    }
+
+    #[test]
+    fn duplicate_reset_stream_near_flow_control_limit() {
+        let mut client = make(Side::Client);
+        let a = StreamId::new(Side::Server, Dir::Uni, 0);
+        let b = StreamId::new(Side::Server, Dir::Uni, 1);
+        let window = client.local_max_data;
+        let reset = || frame::ResetStream {
+            id: a,
+            error_code: 0u32.into(),
+            final_offset: 4096u32.into(),
+        };
+        // Peer resets A after writing 4096 bytes that never arrived.
+        let _ = client.received_reset(reset()).unwrap();
+        assert_eq!(client.data_recvd, 4096);
+        assert_eq!(client.local_max_data, window + 4096);
+        // Peer then uses all of its connection credit on B while the app has read nothing.
+        let _ = client
+            .received(
+                frame::Stream {
+                    id: b,
+                    offset: 0,
+                    fin: false,
+                    data: Bytes::from(vec![0; window as usize]),
+                },
+                window as usize,
+            )
+            .unwrap();
+        assert_eq!(client.data_recvd, client.local_max_data);
+        // A retransmitted RESET_STREAM for A with the same final_offset must be ignored, not
+        // double-charged against flow control.
+        assert_eq!(client.received_reset(reset()), Ok(ShouldTransmit(false)));
+        // An inconsistent final_offset on a duplicate RESET_STREAM must still be rejected.
+        let bad = frame::ResetStream {
+            id: a,
+            error_code: 0u32.into(),
+            final_offset: 8192u32.into(),
+        };
+        assert_eq!(
+            client.received_reset(bad).map_err(|e| e.code),
+            Err(TransportErrorCode::FINAL_SIZE_ERROR)
         );
     }
 }
