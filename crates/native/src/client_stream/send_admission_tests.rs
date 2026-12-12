@@ -565,7 +565,7 @@ async fn a_refused_fast_path_joins_the_line_r10() {
 /// (its release takes that lock) and the write fails; nothing leaks, nothing
 /// deadlocks.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_grant_racing_the_sessions_end_is_given_back_outside_the_lock() {
+async fn a_grant_racing_the_sessions_end_is_given_back_outside_the_lock_l1() {
     for round in 0..2000u32 {
         let s = Session::new();
         let mut holder = s.half(LONG_MS);

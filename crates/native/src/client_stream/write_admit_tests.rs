@@ -184,7 +184,7 @@ async fn an_unparked_lone_writer_gets_whole_pieces() {
 /// G1 on a slow path: a lone write parked behind its own stream is admitted
 /// as soon as one step of room appears, and then takes all the room there is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_parked_lone_writer_is_admitted_at_one_step_and_takes_the_room_there_is() {
+async fn a_parked_lone_writers_piece_is_its_ask_one_step_then_the_room_there_is_r5() {
     let s = Session::new();
     let mut half = s.half(s.budget(1 << 20, 256 * KIB, LONG_MS));
     settled(half.write(256 * KIB))
@@ -212,7 +212,7 @@ async fn a_parked_lone_writer_is_admitted_at_one_step_and_takes_the_room_there_i
 /// and goes to the back. (Once it is alone it takes the room there is, so
 /// only the pieces granted while another place stood ready are pinned.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_contended_place_takes_one_step() {
+async fn a_contended_place_takes_one_step_and_rejoins_the_back_r4() {
     let s = Session::new();
     let budget = || s.budget(64 * KIB, 256 * KIB, LONG_MS);
     let mut holder = s.half(budget());
@@ -260,7 +260,7 @@ async fn the_deadline_restarts_with_every_piece() {
 /// R6: room that frees with nobody announcing it is still found by the last
 /// attempt at the deadline.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_last_attempt_at_the_deadline_takes_room_freed_unannounced() {
+async fn the_last_attempt_at_the_deadline_takes_room_freed_unannounced_r6() {
     let s = Session::new();
     let half = s.half(s.budget(STEP, 256 * KIB, 300));
     s.session.queued_bytes_send.store(STEP, Ordering::SeqCst);
