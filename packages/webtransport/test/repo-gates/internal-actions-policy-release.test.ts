@@ -322,6 +322,7 @@ describe("GitHub Actions release policy", () => {
 	it("produces CI evidence artifacts for the command-record claims", () => {
 		const workflow = parseWorkflow(TEST_WORKFLOW);
 		const collector = workflow.jobs?.["release-evidence"];
+		const expr = (inner: string) => `$${"{{"} ${inner} }}`;
 		expect(collector?.needs).toEqual([
 			"test",
 			"wasm",
@@ -334,10 +335,9 @@ describe("GitHub Actions release policy", () => {
 		]);
 		expect(collector?.if).toBe("always()");
 		expect(collector?.steps?.[0]?.env).toEqual({
-			JOB_RESULTS: "${{ toJSON(needs.*.result) }}",
+			JOB_RESULTS: expr("toJSON(needs.*.result)"),
 		});
 		expect(collector?.steps?.[0]?.run).toContain('all(.[]; . == "success")');
-		const expr = (inner: string) => `$${"{{"} ${inner} }}`;
 		for (const artifact of [
 			`release-evidence-native-gates-${expr("matrix.os")}`,
 			`release-evidence-runtime-consumers-${expr("matrix.os")}-node${expr("matrix.node-version")}`,

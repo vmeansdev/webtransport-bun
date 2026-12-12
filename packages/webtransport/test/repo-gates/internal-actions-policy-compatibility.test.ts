@@ -4,8 +4,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	gh,
-	parseWorkflow,
 	PROJECT_ROOT,
+	parseWorkflow,
 	RELEASE_TOOLCHAIN,
 	RELEASE_WORKFLOW,
 	TEST_WORKFLOW,
