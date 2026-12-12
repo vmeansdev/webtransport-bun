@@ -194,6 +194,18 @@ export type SessionMetricsSnapshot = {
 	streamsActive: number;
 	queuedBytes: number;
 	/**
+	 * Both engines, cumulative. This session's stream writes that could not
+	 * be taken at once and had to wait, each counted once
+	 * (`MetricsSnapshot.streamWriteWaitCount`).
+	 */
+	streamWriteWaitCount: number;
+	/**
+	 * Both engines, cumulative. This session's stream writes that failed at
+	 * their own deadline with `E_BACKPRESSURE_TIMEOUT`
+	 * (`MetricsSnapshot.streamWriteTimeoutCount`).
+	 */
+	streamWriteTimeoutCount: number;
+	/**
 	 * Native only, cumulative. This session's streams whose slot was released
 	 * only when the garbage collector finalised them, because the application
 	 * never read them to the end, stopped them or destroyed them

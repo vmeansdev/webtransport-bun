@@ -572,6 +572,8 @@ describe("internal TS error propagation", () => {
 				datagramsOut: 0,
 				streamsActive: 0,
 				queuedBytes: 0,
+				streamWriteWaitCount: 0,
+				streamWriteTimeoutCount: 0,
 			}),
 		};
 		const wt = new WebTransport(session, { strictW3CErrors: true });

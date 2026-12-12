@@ -155,6 +155,8 @@ describe("wasm parity epic helpers", () => {
 				datagramsOut: 5,
 				streamsActive: 2,
 				queuedBytes: 3,
+				streamWriteWaitCount: 6,
+				streamWriteTimeoutCount: 1,
 			}),
 			close: () => {},
 		};
@@ -165,6 +167,8 @@ describe("wasm parity epic helpers", () => {
 			datagramsOut: 5,
 			streamsActive: 2,
 			queuedBytes: 3,
+			streamWriteWaitCount: 6,
+			streamWriteTimeoutCount: 1,
 		});
 		expect(ss.unwrap()).toBe(fake as never);
 	});

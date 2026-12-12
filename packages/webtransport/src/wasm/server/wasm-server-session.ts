@@ -223,6 +223,8 @@ export class WasmServerSession {
 		datagramsOut: number;
 		streamsActive: number;
 		queuedBytes: number;
+		streamWriteWaitCount: number;
+		streamWriteTimeoutCount: number;
 		streamsIdle?: number;
 	} {
 		return this.#session.metricsSnapshot();
