@@ -1,6 +1,7 @@
 use super::{
     count_refused_after_accept, load_summary_json, parse_arrival_profile, parse_client_mode,
-    parse_or_default, ArrivalProfile, ClientMode, Counters, DatagramSchedule, LatencyProbe,
+    parse_or_default, session_load_pending, ArrivalProfile, ClientMode, Counters, DatagramSchedule,
+    LatencyProbe,
 };
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -65,6 +66,19 @@ fn schedule_catches_up_past_missed_deadlines_instead_of_running_away() {
     assert_eq!(sched.index, 11);
     // A second catch-up at the same instant is a no-op.
     assert_eq!(sched.catch_up(anchor + Duration::from_millis(10)), 0);
+}
+
+#[test]
+fn first_datagram_due_at_the_duration_boundary_survives_a_simultaneous_stream_tick() {
+    let second = Duration::from_secs(1);
+    let anchor = Instant::now();
+    let sched = schedule(second.as_nanos() as u64, anchor);
+    let first_due = sched.deadline().duration_since(anchor);
+    // The stream branch won the select and finished just after both timers fired.
+    let elapsed = second + Duration::from_millis(1);
+    assert!(session_load_pending(elapsed, second, Some(first_due)));
+    assert!(!session_load_pending(elapsed, second, None));
+    assert!(!session_load_pending(elapsed, second, Some(second * 2)));
 }
 
 #[test]
