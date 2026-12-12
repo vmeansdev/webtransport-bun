@@ -37,6 +37,14 @@ pub struct SessionMetrics {
     pub datagram_send_line: DatagramSendLine,
     /// Stream writes waiting for send bytes, in the order they first waited.
     pub(crate) stream_send_line: crate::client_stream::StreamSendLine,
+    /// Stream writes that had to wait to be admitted, once per write however
+    /// many times it waits: for send bytes, for the half's write gate held by
+    /// an earlier write, or for room in the half's command queue.
+    pub stream_write_wait_count: AtomicU64,
+    /// Stream writes that failed at their own deadline with
+    /// `E_BACKPRESSURE_TIMEOUT`. A later write that reports an earlier write's
+    /// timeout is not counted again.
+    pub stream_write_timeout_count: AtomicU64,
     /// Whether the session has ended; every stream budget reaches it here.
     pub lifecycle: SessionLifecycle,
 }

@@ -44,6 +44,7 @@ pub(super) struct WriteTurn<'a> {
     target: WriteTarget<'a>,
     admitted: bool,
     complete: bool,
+    waited: bool,
     fault: Option<StreamFault>,
     _held: MutexGuard<'a, ()>,
 }
@@ -99,9 +100,12 @@ impl<'a> WriteTurn<'a> {
         deadline: Option<Instant>,
     ) -> Result<WriteTurn<'a>> {
         let gate = &target.state.gate.lock;
-        let held = match gate.try_lock() {
-            Ok(held) => held,
-            Err(_) => wait_for(target, gate, deadline, true).await?,
+        let (held, waited) = match gate.try_lock() {
+            Ok(held) => (held, false),
+            Err(_) => {
+                note_write_wait(&target);
+                (wait_for(target, gate, deadline, true).await?, true)
+            }
         };
         {
             let mut fin = target.state.gate.fin();
@@ -114,6 +118,7 @@ impl<'a> WriteTurn<'a> {
             target,
             admitted: false,
             complete: false,
+            waited,
             fault: None,
             _held: held,
         })
@@ -122,6 +127,13 @@ impl<'a> WriteTurn<'a> {
     /// Part of this write is in the half's queue.
     pub(super) fn admitted(&mut self) {
         self.admitted = true;
+    }
+
+    /// Part of this write has to wait to be admitted: counted once per write.
+    pub(super) fn waits(&mut self) {
+        if !std::mem::replace(&mut self.waited, true) {
+            note_write_wait(&self.target);
+        }
     }
 
     /// Record how the write ended and hand the outcome back. A write that
@@ -165,20 +177,47 @@ impl Drop for WriteTurn<'_> {
     }
 }
 
-/// Wait for `gate`; with `settle_on_end`, also settle as soon as the half
-/// ends (a finish waiting for the gate has itself ended the half).
+/// A stream write had to wait to be admitted: `streamWriteWaitCount`.
+fn note_write_wait(target: &WriteTarget<'_>) {
+    if let Some(b) = target.budget {
+        b.session_metrics
+            .stream_write_wait_count
+            .fetch_add(1, Ordering::Relaxed);
+        b.server_metrics
+            .stream_write_wait_count
+            .fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// A stream write failed at its own deadline: logged, and counted in
+/// `streamWriteTimeoutCount`.
+pub(super) fn note_write_timeout(target: &WriteTarget<'_>) {
+    if let Some(b) = target.budget {
+        b.note_backpressure_timeout();
+        b.session_metrics
+            .stream_write_timeout_count
+            .fetch_add(1, Ordering::Relaxed);
+        b.server_metrics
+            .stream_write_timeout_count
+            .fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Wait for `gate`. A `write` also settles as soon as the half ends (a
+/// finish waiting for the gate has itself ended the half), and its expiry is
+/// the write's timeout.
 async fn wait_for<'a>(
     target: WriteTarget<'a>,
     gate: &'a Mutex<()>,
     deadline: Option<Instant>,
-    settle_on_end: bool,
+    write: bool,
 ) -> Result<MutexGuard<'a, ()>> {
-    let ended = optional(settle_on_end.then(|| target.state.ended.notified()));
+    let ended = optional(write.then(|| target.state.ended.notified()));
     let closing = optional(target.budget.map(|b| b.session_metrics.lifecycle.closing()));
     let expiry = optional(deadline.map(tokio::time::sleep_until));
     let lock = gate.lock();
     tokio::pin!(ended, closing, expiry, lock);
-    if settle_on_end && target.ended() {
+    if write && target.ended() {
         return Err(target.ended_error());
     }
     if target
@@ -196,8 +235,10 @@ async fn wait_for<'a>(
             if let Ok(held) = gate.try_lock() {
                 return Ok(held);
             }
-            if let Some(b) = target.budget {
-                b.note_backpressure_timeout();
+            match (write, target.budget) {
+                (true, _) => note_write_timeout(&target),
+                (false, Some(b)) => b.note_backpressure_timeout(),
+                (false, None) => {}
             }
             Err(crate::error::from_reason(E_BACKPRESSURE_TIMEOUT))
         }

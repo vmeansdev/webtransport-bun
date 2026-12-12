@@ -1212,3 +1212,178 @@ async fn a_writers_exit_racing_finish_queues_exactly_one_fin() {
         assert_eq!(seen, expected, "round {round}: {outcome:?}");
     }
 }
+
+impl Session {
+    /// `(stream_write_wait_count, stream_write_timeout_count)`; the session
+    /// and the server count the same writes.
+    fn write_counts(&self) -> (u64, u64) {
+        let session = (
+            self.session.stream_write_wait_count.load(Ordering::SeqCst),
+            self.session
+                .stream_write_timeout_count
+                .load(Ordering::SeqCst),
+        );
+        let server = (
+            self.server.stream_write_wait_count.load(Ordering::SeqCst),
+            self.server
+                .stream_write_timeout_count
+                .load(Ordering::SeqCst),
+        );
+        assert_eq!(session, server, "session and server count the same writes");
+        session
+    }
+}
+
+fn timed_out(outcome: &std::result::Result<(), String>) -> bool {
+    outcome
+        .as_ref()
+        .is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT"))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_admitted_at_once_counts_no_wait() {
+    let s = Session::new();
+    let half = s.half(s.budget(1 << 20, 256 * KIB, LONG_MS));
+    settled(half.write(100 * KIB)).await.expect("admitted");
+    settled(half.write(10)).await.expect("admitted");
+    assert_eq!(s.write_counts(), (0, 0));
+}
+
+/// A write larger than its stream's room waits for every piece after the
+/// first: it counts one wait, however many times it parks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_counts_one_wait_however_many_pieces_wait() {
+    let s = Session::new();
+    let half = s.half(s.budget(1 << 20, 2 * STEP, LONG_MS));
+    let Half { handle, rx } = half;
+    let drained = drain(rx, Duration::from_millis(40));
+    let half = Half {
+        handle,
+        rx: mpsc::channel(1).1,
+    };
+    settled(half.write(8 * STEP)).await.expect("admitted");
+    assert_eq!(s.write_counts(), (1, 0));
+    settled(half.write(8 * STEP)).await.expect("admitted");
+    assert_eq!(s.write_counts(), (2, 0));
+    drop(half);
+    let sizes = tokio::time::timeout(BOUND, drained)
+        .await
+        .expect("drained")
+        .expect("drain");
+    assert_eq!(sizes.iter().sum::<u64>(), 16 * STEP);
+}
+
+/// A write waiting for its half's gate counts once, although it parks for
+/// send bytes again once it holds the gate.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_waiting_for_the_gate_and_then_for_bytes_counts_one_wait() {
+    let s = Session::new();
+    let g = Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS));
+    let Gated { handle, rx, .. } = g;
+    let write = |fill: u8| {
+        let handle = Arc::clone(&handle);
+        tokio::spawn(async move {
+            handle
+                .write_bytes(vec![fill; 4 * STEP as usize])
+                .await
+                .map_err(|e| e.reason)
+        })
+    };
+    let first = write(1);
+    s.wait_until("the first write waits for room", |s| s.line_len() == 1)
+        .await;
+    let second = write(2);
+    gate_waiter(&second).await;
+    assert_eq!(s.write_counts(), (2, 0), "both wait, each counted at once");
+    let drained = drain(rx, Duration::from_millis(5));
+    settled(first).await.expect("first");
+    settled(second).await.expect("second");
+    assert_eq!(s.write_counts(), (2, 0));
+    drop(handle);
+    let sizes = tokio::time::timeout(BOUND, drained)
+        .await
+        .expect("drained")
+        .expect("drain");
+    assert_eq!(sizes.iter().sum::<u64>(), 8 * STEP);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_that_times_out_waiting_for_bytes_counts_a_wait_and_a_timeout() {
+    let s = Session::new();
+    let mut half = s.half(s.budget(1 << 20, STEP, 300));
+    settled(half.write(STEP)).await.expect("fills the stream");
+    let held = half.chunk();
+    let outcome = settled(half.write(10)).await;
+    assert!(timed_out(&outcome), "{outcome:?}");
+    assert_eq!(s.write_counts(), (1, 1));
+    drop(held);
+}
+
+/// The waiter behind a write that times out after a prefix fails with that
+/// write's error, as does every later write: one timeout, not three. The
+/// waiter starts 100 ms after the first write parks, so its own deadline is
+/// 100 ms after the first write's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_reporting_an_earlier_writes_timeout_counts_no_timeout() {
+    let s = Session::new();
+    let g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
+    let first = g.write(3 * STEP, 1);
+    s.wait_until("one step went in and the rest waits", |s| {
+        s.queued() == STEP && s.line_len() == 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let waiter = g.write(10, 2);
+    gate_waiter(&waiter).await;
+    assert!(timed_out(&settled(first).await));
+    let outcome = settled(waiter).await;
+    assert!(timed_out(&outcome), "{outcome:?}");
+    let outcome = settled(g.write(10, 3)).await;
+    assert!(timed_out(&outcome), "{outcome:?}");
+    assert_eq!(s.write_counts(), (2, 1));
+}
+
+/// A write that waits at the gate past its own deadline, behind a write
+/// that keeps making progress, times out on its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_write_timing_out_at_the_gate_counts_a_wait_and_a_timeout() {
+    let s = Session::new();
+    let g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
+    let Gated { handle, rx, .. } = g;
+    let long = {
+        let handle = Arc::clone(&handle);
+        tokio::spawn(async move {
+            handle
+                .write_bytes(vec![1; 8 * STEP as usize])
+                .await
+                .map_err(|e| e.reason)
+        })
+    };
+    s.wait_until("the long write waits for room", |s| s.line_len() == 1)
+        .await;
+    let waiter = {
+        let handle = Arc::clone(&handle);
+        tokio::spawn(async move { handle.write_bytes(vec![2; 10]).await.map_err(|e| e.reason) })
+    };
+    let drained = drain(rx, Duration::from_millis(100));
+    assert!(timed_out(&settled(waiter).await));
+    settled(long).await.expect("the long write completes");
+    assert_eq!(s.write_counts(), (2, 1));
+    drop(handle);
+    let _ = tokio::time::timeout(BOUND, drained).await;
+}
+
+/// A full command queue makes a write wait like a full budget does, and its
+/// expiry there is the write's own timeout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_waiting_for_a_full_command_queue_counts_a_wait_and_its_timeout() {
+    let s = Session::new();
+    let half = s.half(s.budget(1 << 30, 8 << 20, 300));
+    for _ in 0..STREAM_CHANNEL_CAPACITY {
+        settled(half.write(10)).await.expect("queued");
+    }
+    assert_eq!(s.write_counts(), (0, 0), "a queue with room is no wait");
+    let outcome = settled(half.write(10)).await;
+    assert!(timed_out(&outcome), "{outcome:?}");
+    assert_eq!(s.write_counts(), (1, 1));
+}

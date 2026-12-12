@@ -4,7 +4,7 @@ use super::send_admission::Turn;
 use super::send_admission_server::GlobalTier;
 use super::send_budget::{SendChunk, SendReservation, Tier};
 use super::state::session_closed_error;
-use super::write_gate::WriteTurn;
+use super::write_gate::{note_write_timeout, WriteTurn};
 use super::*;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -75,7 +75,8 @@ async fn admit_pieces(
     let mut next_deadline = first_deadline;
     while offset < len {
         let deadline = next_deadline.take().unwrap_or_else(|| piece_deadline(b));
-        let (reservation, n) = reserve_piece(&target, b, (len - offset) as u64, deadline).await?;
+        let (reservation, n) =
+            reserve_piece(&target, turn, b, (len - offset) as u64, deadline).await?;
         let n = n as usize;
         // A write admitted whole is moved, not copied.
         let data = if n == len {
@@ -99,20 +100,36 @@ async fn admit_pieces(
         }
         // On timeout or send failure the chunk drops here, releasing its
         // reservation, and nothing of it is ever written.
-        enqueue_before(
-            tx,
-            StreamCmd::Data(chunk),
-            Some(deadline),
-            Some(state),
-            budget,
-        )
-        .await?;
+        enqueue_piece(&target, turn, chunk, deadline).await?;
         turn.admitted();
         // The session may have ended while the chunk went in.
         super::state::admitted_before_end(budget)?;
         offset += n;
     }
     Ok(())
+}
+
+/// Queue an admitted piece for the bridge. A full queue is a wait like a
+/// full budget, and running out of time on it is the write's own timeout.
+async fn enqueue_piece(
+    target: &WriteTarget<'_>,
+    turn: &mut WriteTurn<'_>,
+    chunk: SendChunk,
+    deadline: Instant,
+) -> Result<()> {
+    let cmd = match target.tx.try_send(StreamCmd::Data(chunk)) {
+        Ok(()) => return Ok(()),
+        Err(mpsc::error::TrySendError::Full(cmd)) => cmd,
+        Err(mpsc::error::TrySendError::Closed(_)) => return Err(target.ended_error()),
+    };
+    turn.waits();
+    match tokio::time::timeout_at(deadline, target.tx.send(cmd)).await {
+        Ok(sent) => sent.map_err(|_| target.ended_error()),
+        Err(_) => {
+            note_write_timeout(target);
+            Err(crate::error::from_reason("E_BACKPRESSURE_TIMEOUT"))
+        }
+    }
 }
 
 /// Reserve the next piece of a write with `remaining` bytes left: whole up to
@@ -122,6 +139,7 @@ async fn admit_pieces(
 /// admit data no bridge would send. So does the half's end, at once.
 async fn reserve_piece(
     target: &WriteTarget<'_>,
+    turn: &mut WriteTurn<'_>,
     b: &StreamBudget,
     remaining: u64,
     deadline: Instant,
@@ -148,7 +166,7 @@ async fn reserve_piece(
             server.wake_front();
             (reservation, whole)
         }
-        _ => park(target, b, remaining, deadline).await?,
+        _ => park(target, turn, b, remaining, deadline).await?,
     };
     // Bytes the end freed were released after the flag was set; the
     // reservation gives them back as it drops, outside the line's lock.
@@ -162,8 +180,10 @@ async fn reserve_piece(
 /// session may take global bytes and its ask fits, the session or the half
 /// ends, or the deadline passes after one last attempt. Every wake comes from
 /// a join, a leave or a release, in this session's line or the server's.
+/// The first time it has to wait, the write counts a wait.
 async fn park(
     target: &WriteTarget<'_>,
+    write: &mut WriteTurn<'_>,
     b: &StreamBudget,
     remaining: u64,
     deadline: Instant,
@@ -209,9 +229,10 @@ async fn park(
             Turn::NotYours => {}
         }
         if expired {
-            b.note_backpressure_timeout();
+            note_write_timeout(target);
             return Err(crate::error::from_reason("E_BACKPRESSURE_TIMEOUT"));
         }
+        write.waits();
         tokio::select! {
             _ = &mut turn => {}
             _ = &mut closing => {}
