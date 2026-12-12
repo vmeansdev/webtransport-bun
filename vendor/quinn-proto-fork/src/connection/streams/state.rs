@@ -9,8 +9,8 @@ use rustc_hash::FxHashMap;
 use tracing::{debug, error, trace};
 
 use super::{
-    PendingStreamsQueue, Recv, Retransmits, Send, SendState, ShouldTransmit, StreamEvent,
-    StreamHalf, ThinRetransmits,
+    CreditShare, PendingStreamsQueue, Recv, Retransmits, Send, SendState, ShouldTransmit,
+    StreamEvent, StreamHalf, ThinRetransmits,
 };
 use crate::{
     Dir, MAX_STREAM_COUNT, Side, StreamId, TransportError, VarInt,
@@ -110,7 +110,7 @@ pub struct StreamsState {
     pub(super) connection_blocked: VecDeque<StreamId>,
     /// Streams taken from `connection_blocked` whose `Writable` event is not yet returned
     connection_unblocked: VecDeque<StreamId>,
-    /// Streams woken with a share of the connection credit that they have not spent yet
+    /// Streams woken with a share of the connection credit, until the next round ends it
     credit_holders: Vec<StreamId>,
     /// Connection-level flow control budget dictated by the peer
     pub(super) max_data: u64,
@@ -874,10 +874,16 @@ impl StreamsState {
     /// connection-level credit available now
     ///
     /// The share caps what the stream may write before it queues again behind the others, so
-    /// the first woken writer cannot take all of the credit. Streams still holding part of an
-    /// earlier share count as takers too. A share reserves nothing: credit a woken stream
-    /// never writes stays available to the others. Only the peer's credit is shared, not the
-    /// local send window, which acknowledgements free a packet at a time.
+    /// the first woken writer cannot take all of the credit. A share reserves nothing: credit a
+    /// woken stream never writes stays available to the others. Only the peer's credit is
+    /// shared, not the local send window, which acknowledgements free a packet at a time.
+    ///
+    /// A share lasts one round. Earlier holders that have written since they were woken lose
+    /// theirs here. Holders that have not written yet may simply not have run yet: they count
+    /// as takers while the peer's limit is the one they were woken under (so the share does not
+    /// depend on the order the woken writers run in), and their caps become this round's share.
+    /// Once the peer has raised the limit, a holder that still has not written no longer counts,
+    /// so a stream whose application stopped writing cannot dilute the others for long.
     fn share_connection_credit(&mut self) {
         let mut woken = Vec::with_capacity(self.connection_blocked.len());
         while let Some(id) = self.connection_blocked.pop_front() {
@@ -888,6 +894,7 @@ impl StreamsState {
 
             debug_assert!(stream.connection_blocked);
             stream.connection_blocked = false;
+            stream.connection_credit = None;
 
             // If it's no longer sensible to write to a stream (even to detect an error) then don't
             // report it.
@@ -899,17 +906,43 @@ impl StreamsState {
             return;
         }
 
-        let send = &self.send;
+        let max_data = self.max_data;
+        let send = &mut self.send;
+        let mut waiting = 0;
         self.credit_holders.retain(|id| {
-            send.get(id)
-                .and_then(|s| s.as_ref())
-                .is_some_and(|s| s.is_writable() && s.connection_credit.is_some_and(|c| c > 0))
+            let Some(stream) = send.get_mut(id).and_then(|s| s.as_mut()) else {
+                return false;
+            };
+            match stream.connection_credit {
+                Some(share) if !share.used && stream.is_writable() => {
+                    waiting += (share.max_data == max_data) as u64;
+                    true
+                }
+                _ => {
+                    stream.connection_credit = None;
+                    false
+                }
+            }
         });
-        let takers = (woken.len() + self.credit_holders.len()) as u64;
-        let share = (self.max_data - self.data_sent).div_ceil(takers);
+        let takers = woken.len() as u64 + waiting;
+        let left = (self.max_data - self.data_sent).div_ceil(takers);
+        for id in &self.credit_holders {
+            if let Some(share) = self
+                .send
+                .get_mut(id)
+                .and_then(|s| s.as_mut())
+                .and_then(|s| s.connection_credit.as_mut())
+            {
+                share.left = left;
+            }
+        }
         for id in woken {
             if let Some(stream) = self.send.get_mut(&id).and_then(|s| s.as_mut()) {
-                stream.connection_credit = Some(share);
+                stream.connection_credit = Some(CreditShare {
+                    left,
+                    used: false,
+                    max_data,
+                });
             }
             self.credit_holders.push(id);
             self.connection_unblocked.push_back(id);

@@ -20,7 +20,7 @@ pub use recv::{Chunks, ReadError, ReadableError};
 
 mod send;
 pub(crate) use send::{ByteSlice, BytesArray};
-use send::{BytesSource, Send, SendState};
+use send::{BytesSource, CreditShare, Send, SendState};
 pub use send::{FinishError, WriteError, Written};
 
 mod state;
@@ -251,8 +251,16 @@ impl<'a> SendStream<'a> {
             .map(get_or_insert_send(max_send_data))
             .ok_or(WriteError::ClosedStream)?;
 
-        if let Some(credit) = stream.connection_credit {
-            limit = limit.min(credit);
+        if let Some(share) = stream.connection_credit {
+            if share.left > 0 || self.state.buffered_data > 0 {
+                limit = limit.min(share.left);
+            } else {
+                // A spent share may hold the stream back only while unacknowledged data
+                // guarantees another `StreamsState::poll` (the acknowledgement, or a loss timer)
+                // to wake it: a blocked write does not wake the connection's driver. With
+                // nothing in flight the stream writes on without a share.
+                stream.connection_credit = None;
+            }
         }
         if limit == 0 {
             stream.connection_credit = None;
@@ -287,8 +295,9 @@ impl<'a> SendStream<'a> {
             }
             Err(e) => return Err(e),
         };
-        if let Some(credit) = &mut stream.connection_credit {
-            *credit -= written.bytes as u64;
+        if let Some(share) = &mut stream.connection_credit {
+            share.left -= written.bytes as u64;
+            share.used = true;
         }
         self.state.data_sent += written.bytes as u64;
         self.state.buffered_data += written.bytes as u64;
