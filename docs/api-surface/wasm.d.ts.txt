@@ -272,10 +272,10 @@ export { toWasmServerSession, WasmServerSession, } from "./server/wasm-server-se
 export { WasmWebTransport } from "./facade/wasm-webtransport.js";
 
 // wasm/client/connect-options.d.ts
-import type { TicketStoreHost } from "../endpoint/endpoint.js";
+import { type W3CClientOptionSurface } from "../../shared/options/w3c-client-options.js";
 import type { WebTransportCongestionControl } from "../../shared/types.js";
 import type { LogEvent } from "../../shared/user-log.js";
-import { type W3CClientOptionSurface } from "../../shared/options/w3c-client-options.js";
+import type { TicketStoreHost } from "../endpoint/endpoint.js";
 import type { WasmLimitsOptions } from "../options-defaults.js";
 export interface WasmConnectOptions {
     certHashBase64?: string;
@@ -337,11 +337,11 @@ export declare class IndexedDBTicketStoreHost implements TicketStoreHost {
 }
 
 // wasm/client/unified.d.ts
-import type { WasmModule } from "../endpoint/endpoint.js";
 import type { WebTransportLike } from "../../shared/shared.js";
+import type { WasmModule } from "../endpoint/endpoint.js";
+import type { WasmTransportManager } from "../manager/manager.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
 import { type WasmConnectOptions } from "./connect.js";
-import type { WasmTransportManager } from "../manager/manager.js";
 /** @experimental */
 export declare function isWasmRuntime(): boolean;
 export type BackendKind = "native" | "wasm";
@@ -783,9 +783,9 @@ export declare class WasmWebTransport {
 }
 
 // wasm/facade/wt-datagrams.d.ts
-import type { WasmSession } from "../api.js";
-import type { SendPolicy } from "../../shared/send-scheduler.js";
 import type { W3CDatagramsReadableType } from "../../shared/options/w3c-client-options.js";
+import type { SendPolicy } from "../../shared/send-scheduler.js";
+import type { WasmSession } from "../api.js";
 import type { WasmWebTransport } from "./wasm-webtransport.js";
 export declare const DATAGRAM_QUEUE_MAX_ITEMS = 256;
 export declare const DATAGRAM_QUEUE_MAX_BYTES: number;
