@@ -226,27 +226,6 @@ fn deferred_config() -> DeferredStreamBudgetConfig {
     )
 }
 
-#[test]
-fn write_pieces_splits_only_what_the_budget_cannot_reserve() {
-    let budget = deferred_config().materialize();
-    assert_eq!(budget.max_reservation(), 1 << 16);
-    let pieces = write_pieces((0..200_000u32).map(|i| i as u8).collect(), Some(&budget));
-    assert_eq!(
-        pieces.iter().map(Vec::len).collect::<Vec<_>>(),
-        vec![65_536, 65_536, 65_536, 3_392]
-    );
-    assert_eq!(
-        pieces.concat(),
-        (0..200_000u32).map(|i| i as u8).collect::<Vec<_>>()
-    );
-    assert_eq!(write_pieces(vec![1; 65_536], Some(&budget)).len(), 1);
-    assert_eq!(
-        write_pieces(vec![1; 1 << 20], None).len(),
-        1,
-        "no budget, no split"
-    );
-}
-
 /// A write larger than maxQueuedBytesPerStream used to park on a
 /// reservation that could never succeed until E_BACKPRESSURE_TIMEOUT.
 #[tokio::test(flavor = "current_thread")]

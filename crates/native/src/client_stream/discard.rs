@@ -1,4 +1,4 @@
-//! Zero-copy discard drains, write chunking, await probe, and deferred bridge permits.
+//! Zero-copy discard drains, await probe, and deferred bridge permits.
 
 use super::*;
 use crate::error::from_reason as wt_from_reason;
@@ -93,18 +93,6 @@ pub(super) fn end_unfinished_lazy_send(
         let _ = send.finish();
     } else {
         let _ = send.reset(crate::stream_fault::WT_SESSION_GONE.into());
-    }
-}
-
-/// Splits a write into pieces the budget can actually reserve. A write larger
-/// than `maxQueuedBytesPerStream` used to park on a reservation that could
-/// never succeed and fail with E_BACKPRESSURE_TIMEOUT; queued piece by piece,
-/// each piece waits for headroom like any other write.
-pub(super) fn write_pieces(bytes: Vec<u8>, budget: Option<&StreamBudget>) -> Vec<Vec<u8>> {
-    let max = budget.map_or(0, StreamBudget::max_reservation);
-    match usize::try_from(max) {
-        Ok(max) if max > 0 && bytes.len() > max => bytes.chunks(max).map(<[u8]>::to_vec).collect(),
-        _ => vec![bytes],
     }
 }
 

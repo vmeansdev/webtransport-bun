@@ -1,6 +1,5 @@
 //! The order in which a session's stream writes take send bytes once one has
 //! had to wait for them.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use super::send_budget::{Tier, SEND_STEP_BYTES};
 use std::collections::VecDeque;
