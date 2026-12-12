@@ -213,8 +213,10 @@ changed, why, and how to migrate.
   stream was destroyed"). Messages are unchanged, so code reading
   `err.message` keeps working; prefer `err.code`.
 - **Stream lifecycle.** A failed write (`E_STOP_SENDING`, or the new
-  `E_BACKPRESSURE_TIMEOUT` once a write waits longer than
-  `backpressureTimeoutMs`; 0.3.0 had no write deadline) destroys the Node
+  `E_BACKPRESSURE_TIMEOUT` once a write goes `backpressureTimeoutMs` without
+  progress, a step of 16 KiB or the write's rest on native; 0.3.0 had no
+  write deadline and refused a write over the byte budget at once with
+  `E_QUEUE_FULL`) destroys the Node
   stream and resets its send half, where 0.3.0 left it open with later write
   callbacks never running. `reset()` takes effect at once instead of queueing
   behind pending data. When a session ends, bytes a server stream received but
@@ -1140,53 +1142,41 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Changed
 
-- **Native writes on one stream go in one at a time, and a truncated write
-  resets its stream.** Concurrent `write()` calls on one native send handle
-  are admitted whole, one after another, in the order their promises are
-  first polled; a write waiting for an earlier one to finish counts that wait
-  against its own first step and can fail with `E_BACKPRESSURE_TIMEOUT` while
-  the stream is still making progress. A write that fails or is abandoned
-  after part of it was admitted resets the stream's send half (code 0) before
-  the next write runs, and later writes and `finishWait()` report that
-  write's error (`E_BACKPRESSURE_TIMEOUT` or `E_SESSION_CLOSED`, else
-  `E_STREAM_RESET`). Until 1.0.0 concurrent writes on one stream could
-  interleave, and a failed write left its admitted prefix to be followed by
-  later data or a FIN.
-- **A native stream's FIN never follows a truncated write.** `finish()`
-  during a write still returns at once; the FIN is queued when that write
-  ends whole, the stream is reset instead if the write leaves part of itself
-  queued, and a write that had admitted nothing is rejected and followed by a
-  clean FIN. `finishWait()` waits for the write in flight and then reports
-  the real outcome. Until 1.0.0 `finish()` queued the FIN at once, so a write
-  that had admitted part of itself could end in a clean FIN after truncated
-  data.
-- **A native stream write waiting for send room settles when its stream's
-  send half ends.** A `reset()`, `finish()`, `finishWait()` or `dispose()` on
-  the stream, the peer's STOP_SENDING, a failed transport write or the
-  connection closing now settles a write waiting for send bytes at once (the
-  half's recorded error, else `E_STREAM_RESET`; `E_SESSION_CLOSED` when the
-  connection closed). Until 1.0.0 such a write waited until bytes freed up or
-  until `backpressureTimeoutMs`.
-- **Native stream writes that wait for send room are admitted in order, a
-  step at a time.** While a stream write of a session waits for send bytes,
-  later writes on that session wait behind it instead of taking the bytes it
-  waits for; freed bytes go to the first waiting write whose own stream has
-  room for 16 KiB (or the rest of the write). A waiting write takes 16 KiB at
-  a time while another waiting write could also go, otherwise all the room
-  there is. `backpressureTimeoutMs` now bounds each step: a write fails with
+- **Native stream writes share send capacity in order, a step at a time.**
+  While a stream write of a session waits for send bytes, later writes on
+  that session wait behind it instead of taking the bytes it waits for, in
+  the order the writes started to wait (their first poll, not call order);
+  freed bytes go to the first waiting write whose own stream has room for
+  16 KiB (or the rest of the write), which takes 16 KiB while another
+  waiting write could also go, else all the room there is. Send bytes are
+  given back as QUIC accepts them, in steps of at least 16 KiB, so
+  `queuedBytes` and `queuedBytesGlobal` fall while a piece drains.
+  `backpressureTimeoutMs` now bounds each step: a write fails with
   `E_BACKPRESSURE_TIMEOUT` only after that long with none of its bytes
-  admitted, however long the whole write takes. The order is the order in
-  which writes start to wait (their first poll), not call order. A write
-  refused by the server-wide cap still re-checks every 50 ms and can be
-  overtaken by another session's writes. Until 1.0.0 a waiting write
-  re-checked every 50 ms, any later write could take the bytes first, and it
-  waited for room for its whole piece (up to 256 KiB at defaults).
-- **Native stream-send bytes are given back as the transport accepts them.**
-  A native stream write's bytes count in the session's `queuedBytes` and in
-  `queuedBytesGlobal` from when the write is admitted until QUIC accepts
-  them, and those counters now fall in steps of at least 16 KiB (or the
-  rest of a write piece) as it does. Until 1.0.0 a write piece's bytes all
-  stayed counted until QUIC had taken its last byte.
+  admitted, however long the whole write takes. Writes on one native send
+  handle run one at a time, whole, first come by first poll; a write waiting
+  behind another counts that wait against its first step. A write that fails
+  or is abandoned after part of it was admitted resets the send half (code
+  0) before the next write runs, and later writes and `finishWait()` report
+  its error (`E_BACKPRESSURE_TIMEOUT` or `E_SESSION_CLOSED`, else
+  `E_STREAM_RESET`); a FIN never follows truncated data. `finish()` during a
+  write still returns at once: the FIN goes out when that write ends whole,
+  the half is reset if it leaves a prefix, and a write that had admitted
+  nothing is rejected before a clean FIN. A write waiting for send room
+  settles at once when its half ends (`reset()`, `finish()`,
+  `finishWait()`, `dispose()`, the peer's STOP_SENDING, a failed transport
+  write, the connection closing). Scope: one session; a write refused by the
+  server-wide cap still re-checks every 50 ms and can be overtaken by another
+  session's writes. Measured through a 1.5 MiB/s path (3 runs each,
+  `docs/OPERATIONS.md`, "Flow-control windows"): 64 concurrent 256 KiB
+  writes, 64 of 64 (34 before); 8 writes parked behind 32 streams of fresh
+  16 KiB writes, 8 of 8 (0 before); three back-to-back 256 KiB writes at 40
+  KiB/s, 3 of 3 (the third timed out before); four back-to-back 256 KiB
+  writes on each of 64 streams, all 64 streams (10 to 16 before). Until
+  1.0.0 a waiting write re-checked every 50 ms, any later write could take
+  the bytes first, it needed room for its whole piece (up to 256 KiB at the
+  defaults), concurrent writes on one stream could interleave, and a failed
+  write's admitted prefix could be followed by later data or a FIN.
 - **Engine-owned payload delivery (native).** Datagrams and stream chunks of
   256 KiB or less now reach JavaScript as engine-owned `ArrayBuffer` copies
   whose bytes the engine's garbage collector accounts for. Under sustained
@@ -1301,9 +1291,9 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   Measured through a 1.5 MiB/s path with 64 streams writing 256 KiB at once:
   native, with caps raised so all 64 writes are accepted at once, accepted
   bytes waited up to 10.7 s before leaving and 48 streams went over 2.5 s
-  without a byte; now the longest gap is about 0.57 s (3 runs). A WASM client
-  to a WASM server now completes all 64 writes (45 to 47 before), and 128
-  WASM writers echoed on loopback all complete (94, 99 and 128 before).
+  without a byte; now the longest gap is 0.55 to 0.83 s (3 runs). A WASM
+  client to a WASM server now completes all 64 writes (45 to 47 before), and
+  128 WASM writers echoed on loopback all complete (94, 99 and 128 before).
   `docs/OPERATIONS.md` states how each engine shares send capacity.
 - Concurrent wasm stream writes on one connection share freed send capacity
   in turn: the endpoint wakes the write that has waited longest since it last

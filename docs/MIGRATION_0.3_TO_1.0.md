@@ -89,7 +89,11 @@ specific setups.
   wrapped session refuses connect-time options. Code that used `__TESTING__`,
   the `_`-prefixed facade methods or `LogEvent.data` must stop: they are no
   longer declared.
-- [ ] **Re-test stream teardown paths.** A failed write now destroys the Node
+- [ ] **Re-test stream teardown paths.** A write over the byte budget now
+  waits instead of failing at once with `E_QUEUE_FULL`, and fails with
+  `E_BACKPRESSURE_TIMEOUT` only after `backpressureTimeoutMs` without
+  progress (on native, a 16 KiB step or the write's rest), so drop retry
+  loops around `E_QUEUE_FULL` on stream writes. A failed write now destroys the Node
   stream, `reset()` is immediate, unread bytes are discarded when a session
   ends, and the facade's bidirectional halves fail independently. A
   bidirectional Node stream destroyed before `end()` is reset with code 0
