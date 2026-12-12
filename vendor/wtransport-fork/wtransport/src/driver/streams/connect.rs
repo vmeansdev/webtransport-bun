@@ -68,6 +68,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_close_deadline_ends_the_session_and_connection_while_connect_is_pending() {
+        let (_server, _client, server, _peer) = pair().await;
+        tokio::time::pause();
+        let driver = Driver::init(server.clone(), ZeroRtt::Off, 0);
+        let start = tokio::time::Instant::now();
+        driver.close_session(7, "done");
+        // The worker has no registered CONNECT yet, so it cannot consume its command.
+        bounded(driver.session_ended()).await;
+        let elapsed = start.elapsed();
+        assert!(elapsed >= std::time::Duration::from_secs(3));
+        assert!(elapsed < std::time::Duration::from_secs(4));
+        assert!(matches!(
+            server.close_reason(),
+            Some(quinn::ConnectionError::LocallyClosed)
+        ));
+    }
+
+    #[tokio::test]
     async fn replacement_discards_partial_connect_frame_state() {
         let (_server, _client, server, client) = pair().await;
         bounded(async {

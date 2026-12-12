@@ -50,7 +50,7 @@ x509-parser = "0.18.1"
 anyhow = "1.0.71"
 axum = "0.7.1"
 hyper = "1.0.1"
-tokio = { version = "1.28.1", default-features = false, features = ["rt-multi-thread"] }
+tokio = { version = "1.28.1", default-features = false, features = ["rt-multi-thread", "test-util"] }
 tracing-subscriber = { version = "0.3.17", features = ["env-filter"] }
 
 [features]
