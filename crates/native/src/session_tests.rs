@@ -564,35 +564,10 @@ async fn start_loopback_session_with(
     limits: &crate::limits::Limits,
 ) -> LoopbackSession {
     use crate::client::insecure_loopback_client_config;
-    use crate::rate_limit::RateLimits;
-    use crate::server_metrics::ServerMetrics;
-    use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
-    use crate::server_tls::build_default_dev_resolver;
     use crate::SessionEvent;
 
-    let metrics = Arc::new(ServerMetrics::default());
     let (session_tx, mut session_rx) = tokio::sync::mpsc::channel(8);
-    let (shutdown_tx, port) = spawn_server_instance(
-        server_id,
-        Arc::clone(&metrics),
-        limits,
-        &RateLimits::default(),
-        "127.0.0.1",
-        0,
-        &Some(session_tx),
-        &None,
-        build_default_dev_resolver().expect("resolver"),
-        crate::client::CongestionControlMode::Default,
-        false,
-        false,
-        false,
-        0,
-        crate::server_spawn::BindOptions::default(),
-        3,
-    )
-    .expect("server start");
-    let shutdown = ShutdownOnDrop(Some(shutdown_tx));
-
+    let (metrics, shutdown, port) = start_loopback_server(server_id, limits, session_tx);
     let client_cfg = insecure_loopback_client_config().expect("client cfg");
     let endpoint = wtransport::Endpoint::client(client_cfg).expect("client endpoint");
     let conn = endpoint
@@ -613,6 +588,43 @@ async fn start_loopback_session_with(
         _endpoint: endpoint,
         _shutdown: shutdown,
     }
+}
+
+fn start_loopback_server(
+    server_id: u64,
+    limits: &crate::limits::Limits,
+    session_tx: tokio::sync::mpsc::Sender<crate::SessionEvent>,
+) -> (
+    Arc<crate::server_metrics::ServerMetrics>,
+    crate::server_spawn::ShutdownOnDrop,
+    u16,
+) {
+    use crate::rate_limit::RateLimits;
+    use crate::server_metrics::ServerMetrics;
+    use crate::server_spawn::{spawn_server_instance, ShutdownOnDrop};
+    use crate::server_tls::build_default_dev_resolver;
+
+    let metrics = Arc::new(ServerMetrics::default());
+    let (shutdown_tx, port) = spawn_server_instance(
+        server_id,
+        Arc::clone(&metrics),
+        limits,
+        &RateLimits::default(),
+        "127.0.0.1",
+        0,
+        &Some(session_tx),
+        &None,
+        build_default_dev_resolver().expect("resolver"),
+        crate::client::CongestionControlMode::Default,
+        false,
+        false,
+        false,
+        0,
+        crate::server_spawn::BindOptions::default(),
+        3,
+    )
+    .expect("server start");
+    (metrics, ShutdownOnDrop(Some(shutdown_tx)), port)
 }
 
 /// The peer must see WebTransport application code 0 on both halves of a

@@ -130,10 +130,6 @@ pub fn enable_bidi_discard(session_id: &str) -> Option<StreamDiscardState> {
     })
 }
 
-pub fn bidi_discard_state(session_id: &str) -> Option<StreamDiscardState> {
-    with_live(session_id, |_, entry| entry.bidi_discard.clone())
-}
-
 pub fn enable_uni_discard(session_id: &str) -> Option<StreamDiscardState> {
     with_live(session_id, |_, entry| {
         entry.uni_discard.enable();
@@ -141,8 +137,17 @@ pub fn enable_uni_discard(session_id: &str) -> Option<StreamDiscardState> {
     })
 }
 
-pub fn uni_discard_state(session_id: &str) -> Option<StreamDiscardState> {
-    with_live(session_id, |_, entry| entry.uni_discard.clone())
+/// Capture the state needed by every stream loop before publishing Accepted.
+pub(crate) fn stream_driver_state(
+    session_id: &str,
+) -> Option<(Arc<Notify>, StreamDiscardState, StreamDiscardState)> {
+    with_live(session_id, |_, state| {
+        (
+            Arc::clone(&state.stream_capacity_notify),
+            state.bidi_discard.clone(),
+            state.uni_discard.clone(),
+        )
+    })
 }
 
 /// Everything one datagram send needs from the registry. Resolved once per

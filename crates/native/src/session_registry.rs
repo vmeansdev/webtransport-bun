@@ -255,11 +255,12 @@ pub use lifecycle::{
     abort_session, close_all, close_all_for_owner, close_session, drain_session,
     get_session_metrics, reap_session, remove, send_goaway, SessionLifecycle,
 };
+pub(crate) use ops::stream_driver_state;
 pub use ops::{
-    bidi_discard_state, enable_bidi_discard, enable_uni_discard, get, get_datagram_read_state,
-    get_datagram_send_state, get_datagram_send_state_for_owner, get_limits,
-    get_stream_accept_state, get_stream_capacity_notify, insert, owner_entry_count, owner_of,
-    owner_quic_aggregate, uni_discard_state, zero_rtt_state, DatagramSendState,
+    enable_bidi_discard, enable_uni_discard, get, get_datagram_read_state, get_datagram_send_state,
+    get_datagram_send_state_for_owner, get_limits, get_stream_accept_state,
+    get_stream_capacity_notify, insert, owner_entry_count, owner_of, owner_quic_aggregate,
+    zero_rtt_state, DatagramSendState,
 };
 pub use send_line::{DatagramSendLine, SendLinePlace};
 

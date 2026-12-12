@@ -118,3 +118,72 @@ async fn forced_abort_releases_a_connection_flushing_a_local_close() {
     .await
     .expect("forced teardown must finish");
 }
+
+#[tokio::test]
+async fn closing_during_accepted_dispatch_still_delivers_the_closed_event() {
+    use crate::SessionEvent;
+    use std::sync::Mutex;
+    use std::task::{Context, Wake, Waker};
+    use tokio::sync::{mpsc, oneshot};
+
+    struct CloseOnAccepted {
+        events: Mutex<mpsc::Receiver<SessionEvent>>,
+        accepted: Mutex<Option<oneshot::Sender<String>>>,
+    }
+
+    impl Wake for CloseOnAccepted {
+        fn wake(self: Arc<Self>) {
+            let event = self.events.lock().unwrap().try_recv().unwrap();
+            let SessionEvent::Accepted(session) = event else {
+                panic!("expected Accepted first, got {event:?}");
+            };
+            // The producer has published Accepted and has not returned from send.
+            session_registry::close_session(&session.id, 7, "done");
+            self.accepted
+                .lock()
+                .unwrap()
+                .take()
+                .unwrap()
+                .send(session.id)
+                .unwrap();
+        }
+    }
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let owner = unique_registry_owner();
+        let (tx, rx) = mpsc::channel(8);
+        let (accepted, id) = oneshot::channel();
+        let observer = Arc::new(CloseOnAccepted {
+            events: Mutex::new(rx),
+            accepted: Mutex::new(Some(accepted)),
+        });
+        let waker = Waker::from(Arc::clone(&observer));
+        assert!(observer
+            .events
+            .lock()
+            .unwrap()
+            .poll_recv(&mut Context::from_waker(&waker))
+            .is_pending());
+        let (metrics, _shutdown, port) = start_loopback_server(owner, &Default::default(), tx);
+        let cfg = crate::client::insecure_loopback_client_config().unwrap();
+        let endpoint = wtransport::Endpoint::client(cfg).unwrap();
+        let client = endpoint
+            .connect(format!("https://127.0.0.1:{port}/"))
+            .await
+            .unwrap();
+        let id = id.await.unwrap();
+        match client.accept_bi().await.unwrap_err() {
+            wtransport::error::ConnectionError::ApplicationClosed(close) => {
+                assert_eq!(close.code().into_inner(), 7);
+                assert_eq!(close.reason(), b"done");
+            }
+            other => panic!("expected application close, got {other:?}"),
+        }
+        let event = std::future::poll_fn(|cx| observer.events.lock().unwrap().poll_recv(cx)).await;
+        assert!(matches!(event, Some(SessionEvent::Closed { id: closed, .. }) if closed == id));
+        assert_eq!(session_registry::owner_entry_count(owner), 0);
+        assert_eq!(metrics.sessions_active.load(Ordering::SeqCst), 0);
+    })
+    .await
+    .expect("an immediately closed session must deliver both events");
+}
