@@ -680,11 +680,37 @@ shared out:
   16 KiB writes of one stream was 1.37 to 1.38 s. Until 1.0.0 parked writes
   retried every 50 ms in no set order and needed room for a whole piece, so
   64 writes of 256 KiB through 1.5 MiB/s completed 34 of 64.
-  **Scope: one session.** A write refused by the server-wide cap
-  (`maxQueuedBytesGlobal`) still re-checks every 50 ms and can be overtaken
-  by another session's writes; a cross-session line is planned. Freed bytes
-  stay with the first ready write even when a later write's smaller
-  remainder would fit (bounded: one step). Datagram sends do not take part:
+  **Scope: all sessions of a server.** A write refused by the send half of
+  the server-wide cap (`maxQueuedBytesGlobal`) puts its session in the
+  server's line, one entry per session in the order sessions first waited.
+  While anyone is in it, only the session at its front takes global bytes,
+  one step while another session waits; an admitted session rejoins at the
+  back for its next piece, so sessions take turns, and a fresh write of a
+  session with nothing waiting queues behind them too. A session keeps its
+  place only while it can use bytes: one whose own send half is full (its
+  peer reads nothing) is skipped and never holds the front, so it delays
+  nobody, though its admitted bytes count against the global half until
+  they are sent or its session ends; size `maxQueuedBytesGlobal` above what
+  stalled sessions can pin. Every release and every departure offers the
+  bytes on; nothing on the send path polls. While any session waits on the
+  global half, every write of every session takes the ordered path, in
+  steps. A client session has its own global budget, so this matters on a
+  server. Freed bytes stay with the first ready write (and the front
+  session) even when a later write's smaller remainder would fit (bounded:
+  one step).
+
+  Measured (`tools/bench/stream-fairness-server.ts`, 3 runs each, 1-minute
+  load 2.6 to 3.6): a native server with a 1.5 MiB global send half, two
+  sessions keeping it full with fresh 16 KiB writes on 32 streams each for
+  9 s through 1.5 MiB/s paths, and four more sessions each writing two
+  256 KiB writes back to back on two streams from 1.5 s: all 16 writes
+  complete, the longest wait between two of a stream's writes 0.35 to
+  0.50 s, about 2,050 fresh writes going through meanwhile. With one of
+  the two replaced by a session whose peer reads nothing, its half pinned at
+  about 1 MiB and a write of it always waiting: all 16 again, longest wait
+  0.34 to 0.49 s. Before the server line, a write refused by the global half
+  re-checked every 50 ms and the fresh writes took the bytes first: 0 of 8
+  parked writes completed in four of those six runs. Datagram sends do not take part:
   they reserve on the receive side of the session budget and release right
   after the send, so they compete with inbound stream data, not with stream
   writes.

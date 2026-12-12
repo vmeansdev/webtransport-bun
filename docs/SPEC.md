@@ -899,9 +899,13 @@ there is no cap on the whole write's time (a wasm write fails after
 `backpressureTimeoutMs` with no byte accepted by QUIC; `docs/PARITY_MATRIX.md`).
 While one of a session's writes waits, later writes of that session wait
 behind it, in the order their write promises were first polled (not call
-order); a write refused only by the server-wide cap re-checks every 50 ms and
-is not ordered across sessions (`docs/OPERATIONS.md`, "Flow-control
-windows"). Writes on one stream run one at a time, first come by first poll,
+order). On a server, writes waiting on the server-wide cap
+(`maxQueuedBytesGlobal`) are ordered across sessions as well: sessions take
+global bytes in turn, in the order they first waited, a step at a time while
+another session waits, and a session whose own send half is full (its peer
+reads nothing) is skipped, so it delays no other session; its admitted bytes
+still count against the cap until they are sent or its session ends
+(`docs/OPERATIONS.md`, "Flow-control windows"). Writes on one stream run one at a time, first come by first poll,
 each admitted whole before the next starts; a write waiting behind another on
 the same stream counts that wait against its first step and can fail with
 `E_BACKPRESSURE_TIMEOUT` while the stream is still progressing. A write that

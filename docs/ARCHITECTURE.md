@@ -143,8 +143,9 @@ Release reservation as bytes are handed off to wtransport (outgoing: the write b
 ### Native stream send admission
 Stream writes reserve send bytes stream first, then session, then global
 (`crates/native/src/client_stream/send_budget.rs`), so a narrower refusal
-never touches the global counter. While nobody in a session waits, a write
-reserves its piece directly. A write that cannot joins the session's
+never touches the global counter. While nobody in the session waits and
+nobody waits in its server's line (below), a write reserves its piece
+directly. A write that cannot joins the session's
 admission line (`client_stream/send_admission.rs`, held in the session's
 metrics on both client and server): places in join order, at most one per
 stream, because each stream's write gate lets one write at a time through.
@@ -153,11 +154,34 @@ rest of the write) may reserve; it asks for one step while another ready
 place exists, else for all the room there is. Every join, every leave (for
 any reason: admitted, timed out, dropped, stream or session ended) and
 every send release wakes that first ready place, and a woken place that is
-not first passes the wake on, so session-tier refusals never poll. A refusal
-by the global tier is not announced to the line and re-checks every 50 ms
-(`BUDGET_POLL_INTERVAL`) until the cross-session line lands. Release
+not first passes the wake on, so session-tier refusals never poll. Release
 subtracts the counters before reading the line's length and a waiting write
 joins before it attempts, all SeqCst, so one side always sees the other.
+
+Global bytes are ordered across the sessions of a server by the server's
+send line (`client_stream/send_admission_server.rs`, held in the server's
+metrics; a client session has its own metrics, so this matters on a
+server). It holds one entry per session, in the order sessions first waited
+on the global tier, and a session holds its entry only while it can use
+global bytes: it has a ready place and its own send half has room for that
+place's step. While the server line holds anyone, a session's first ready
+place may take global bytes only if its session is the front; otherwise the
+session joins the back (once) and wakes the front. An admitted session leaves
+the server line and rejoins at the back for its next piece, so sessions take
+turns, one step each while another session waits. A global refusal joins the
+server line and, if that made it the front, attempts once more; a release
+subtracts the counters before reading the server line's length (SeqCst), so
+a release between the refusal and the join is not lost. Whoever removes an
+entry, for any reason (admitted, refused by its own session or stream, its
+last place gone, the session ended, its metrics dropped), then wakes the
+front with no session lock held: wake-front reads the front, locks that
+session's line, wakes its first ready place if the session can use bytes, and
+otherwise removes the entry and tries the next. A session joining behind a
+front wakes it the same way, and a write admitted on the fast path while
+the server line is non-empty does too, since its bytes may have left the
+front unable to take a step. So a session whose half is full (a peer that
+reads nothing) never holds the front, and nothing on the send path polls.
+Memory: one entry per session with a waiting write.
 
 The write gate (`client_stream/write_gate.rs`, in the half's shared
 `WriteState`) is a fair async mutex held from a write's first piece to its
@@ -168,7 +192,10 @@ prefix resets the half before it gives the gate up. Lock order: the write
 gate (async, may be held across awaits) before the line's mutex or the FIN
 mutex; the line's mutex and the FIN mutex are each held for a few stores
 only, never together and never across an await, and no reservation is
-released or dropped while the line's mutex is held (a release takes it).
+released or dropped while the line's mutex is held (a release takes it). A
+session's line comes before the server line, which is held for one push,
+remove or read; no session's line is locked while another session's line is
+held, and wake-front holds at most one.
 
 Below the line, the vendored quinn-proto shares the peer's connection
 flow-control credit among the streams blocked on it: woken oldest first,

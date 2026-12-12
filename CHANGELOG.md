@@ -1165,16 +1165,20 @@ branch, relative to `v1.0.0-rc.5`.
   nothing is rejected before a clean FIN. A write waiting for send room
   settles at once when its half ends (`reset()`, `finish()`,
   `finishWait()`, `dispose()`, the peer's STOP_SENDING, a failed transport
-  write, the connection closing). Scope: one session; a write refused by the
-  server-wide cap still re-checks every 50 ms and can be overtaken by another
-  session's writes. Measured through a 1.5 MiB/s path (3 runs each,
+  write, the connection closing). On a server the order spans sessions:
+  sessions waiting on the server-wide cap (`maxQueuedBytesGlobal`) take
+  global bytes in turn, in the order they first waited, and a session whose
+  own half is full (its peer reads nothing) is skipped and delays nobody.
+  Measured through a 1.5 MiB/s path (3 runs each,
   `docs/OPERATIONS.md`, "Flow-control windows"): 64 concurrent 256 KiB
   writes, 64 of 64 (34 before); 8 writes parked behind 32 streams of fresh
   16 KiB writes, 8 of 8 (0 before); three back-to-back 256 KiB writes at 40
   KiB/s, 3 of 3 (the third timed out before); four back-to-back 256 KiB
-  writes on each of 64 streams, all 64 streams (10 to 16 before). Until
-  1.0.0 a waiting write re-checked every 50 ms, any later write could take
-  the bytes first, it needed room for its whole piece (up to 256 KiB at the
+  writes on each of 64 streams, all 64 streams (10 to 16 before); with two
+  sessions of a server keeping a 1.5 MiB global send half full of fresh
+  writes, four other sessions' 256 KiB writes, 16 of 16 (0 of 8 in four of
+  six runs before). Until 1.0.0 a waiting write re-checked every 50 ms, any
+  later write of any session could take the bytes first, it needed room for its whole piece (up to 256 KiB at the
   defaults), concurrent writes on one stream could interleave, and a failed
   write's admitted prefix could be followed by later data or a FIN.
 - **Engine-owned payload delivery (native).** Datagrams and stream chunks of
