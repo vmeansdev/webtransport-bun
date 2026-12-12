@@ -111,6 +111,10 @@ a minor release, unlike the other fields of this table (`docs/SPEC.md`,
 "Semver rules"). Read them for diagnosis; do not build alerts or dashboards
 that fail when one disappears.
 
+`nativeSessionRegistryEntries` counts both live server sessions and sessions
+whose local close is still tracked. It falls when their transport cleanup
+removes the entry. A closing session has already stopped accepting new work.
+
 ## Session metrics
 
 `session.metricsSnapshot()` on a server or client session returns a

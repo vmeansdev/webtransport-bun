@@ -131,6 +131,12 @@ the registered CONNECT stream before consuming those commands, so an
 immediate close retains the application’s code and reason.
 [Command queue and tests](../vendor/wtransport-fork/wtransport/src/driver/session_commands.rs) · [Peer delivery tests](../vendor/wtransport-fork/wtransport/tests/session_drain.rs)
 
+The first close starts the three-second deadline for writing the capsule
+and receiving its acknowledgement. This budget also covers a worker waiting
+to write an earlier advisory. On expiry the driver tears down the connection,
+including any partially written frame. A completed flush gets up to one more
+second for the peer to close its transport. [Driver](../vendor/wtransport-fork/wtransport/src/driver/mod.rs)
+
 ## MR-later intent
 
 The fork's feature commits are written to be proposable to upstream as they

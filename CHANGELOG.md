@@ -2376,7 +2376,7 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 - A native server session's `metricsSnapshot()` read all zeros once the
   session had closed, because the handle looked its counters up in the
-  session registry and the entry is removed on close. The handle now keeps
+  session registry after the session had stopped accepting work. The handle now keeps
   its own counter block (the atomics only, not the registry entry), so
   `datagramsIn`, `datagramsOut` and `streamsAbandoned` keep their final
   values after close, as on wasm and on native client sessions.
@@ -2405,6 +2405,10 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
   This also covers a CONNECT stream queued for registration when the
   connection ends. Repeated local drain or GOAWAY calls preserve delivery of
   the first session close with its original application code and reason.
+  Its three-second flush deadline includes time spent waiting on earlier
+  writes. Simultaneous local and peer shutdown release the tracked connection.
+  Closing from the server’s session-accepted callback delivers the application
+  code and reason to the peer and completes the server’s closed notification.
 - The W3C facade's `datagrams.maxDatagramSize` reports the configured
   `limits.maxDatagramSize` (lowered to the QUIC path maximum) instead of the
   raw path maximum, which read 1413 on loopback against a 1200 default and

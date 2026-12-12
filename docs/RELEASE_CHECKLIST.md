@@ -349,7 +349,7 @@ Attach the segment JSON, CSV, stderr/stdout logs, and aggregate JSON to the cand
 The 2-hour `soak-long` mode closes the H7 batched-datagram-delivery claim. It is
 an addition to the table above, not a discount on it: H7 evidence supplements the
 routine/RC/stable soak policy and does not replace the 24h/72h release soak. A
-stable cut still needs its mandatory 24h campaign.
+stable cut requires both campaigns on the frozen candidate.
 
 | Dispatch input | Required value |
 |----------------|----------------|

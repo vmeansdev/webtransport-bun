@@ -1149,11 +1149,14 @@ The well-known codes are `3990` (idle timeout: reported locally with reason
 `E_LIMIT_EXCEEDED`) and `3993` (server closing, reason `E_SERVER_CLOSING`).
 The reason strings are exported as constants of the same names.
 
-**A session already closing keeps its own pair.** A session the application
-closed before `server.close()` (or the peer closed) is not one the server still
-owns: shutdown waits for its close to go out instead of replacing it, so the
-peer reads the application's code and reason, on both engines and through
-every server surface. Until 1.0.0 a native server's endpoint close could
+**A session already closing keeps its own pair.** The server preserves an
+application or peer close that precedes `server.close()`. On native, the
+application close marks the registry entry as closing and stops new work.
+Server shutdown waits for that close within the acknowledgement bound above.
+For an ordinary session close, the three-second deadline starts when the
+first close is requested and covers pending command writes and the capsule’s
+acknowledgement. After a successful flush, the driver gives the peer up to
+one additional second to finish its own transport teardown. Until 1.0.0 a native server's endpoint close could
 overtake an application close issued just before `server.close()`, and its
 client read `3993` / `E_SERVER_CLOSING` (pinned by
 `test/cross-engine/server-close-session-closed.test.ts`). The wait does not
