@@ -19,7 +19,7 @@ function sanitizePromLabelName(k: string): string {
 /**
  * Convert MetricsSnapshot to Prometheus exposition format (text).
  * Gauges: sessions_active, handshakes_in_flight, streams_active, session_tasks_active, stream_tasks_active, queued_bytes_global.
- * Counters: datagrams_in, datagrams_out, datagrams_dropped, backpressure_wait_total, backpressure_timeout_total, rate_limited_total, limit_exceeded_total.
+ * Counters: datagrams_in, datagrams_out, datagrams_dropped, backpressure_wait_total, backpressure_timeout_total, stream_write_wait_total, stream_write_timeout_total, rate_limited_total, limit_exceeded_total.
  * When the snapshot has it: datagrams_dropped_transport_buffer (a share of datagrams_dropped).
  *
  * @example
@@ -74,9 +74,15 @@ export function metricsToPrometheus(
 		`# HELP ${p}backpressure_wait_total Datagram sends that waited for byte budget`,
 		`# TYPE ${p}backpressure_wait_total counter`,
 		`${p}backpressure_wait_total${metricLabels} ${m.backpressureWaitCount}`,
-		`# HELP ${p}backpressure_timeout_total Times backpressure timeout fired`,
+		`# HELP ${p}backpressure_timeout_total Datagram sends that timed out waiting for byte budget`,
 		`# TYPE ${p}backpressure_timeout_total counter`,
 		`${p}backpressure_timeout_total${metricLabels} ${m.backpressureTimeoutCount}`,
+		`# HELP ${p}stream_write_wait_total Stream writes that had to wait to be taken, once per write`,
+		`# TYPE ${p}stream_write_wait_total counter`,
+		`${p}stream_write_wait_total${metricLabels} ${m.streamWriteWaitCount}`,
+		`# HELP ${p}stream_write_timeout_total Stream writes that failed with E_BACKPRESSURE_TIMEOUT`,
+		`# TYPE ${p}stream_write_timeout_total counter`,
+		`${p}stream_write_timeout_total${metricLabels} ${m.streamWriteTimeoutCount}`,
 		`# HELP ${p}rate_limited_total Handshakes, stream opens and datagrams refused by a rate limit`,
 		`# TYPE ${p}rate_limited_total counter`,
 		`${p}rate_limited_total${metricLabels} ${m.rateLimitedCount}`,
