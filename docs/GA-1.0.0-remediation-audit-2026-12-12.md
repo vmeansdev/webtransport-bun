@@ -4,9 +4,15 @@
 
 The audit began at `d307739d` on PR #40. The two original reports retain their findings at that revision. This follow-up records what changed, which checks exercised the changes, and what still prevents release. [Round four](GA-1.0.0-audit-round-4-2026-12-12.md) · [Independent audit](GA-1.0.0-independent-audit-2026-12-12.md) · [PR #40](https://github.com/vmeansdev/webtransport-bun/pull/40)
 
+## Findings from the subsequent branch run
+
+At `d7f5d3f4`, the Linux test runner observed a native send queue containing a 16 KiB prefix followed by FIN after the write had reset. Calling `finish()` woke the writer before claiming FIN. The writer could record reset code zero and leave the gate in that interval. Both uni and bidi streams now check the reset while deciding whether to queue FIN. A deterministic bidi test holds the sender lookup until the interrupted writer reports `E_STREAM_RESET`, then inspects the actual queue. The original uni test and the new bidi test each passed 100 consecutive runs after the correction. [Hosted failure](https://github.com/vmeansdev/webtransport-bun/actions/runs/49024534743/job/150793842529) · [Fix and regression](https://github.com/vmeansdev/webtransport-bun/commit/e99aa00f)
+
+The Linux coverage job exposed a separate race in two receiver-diagnostic tests. They read a file descriptor number after dropping its socket, by which time another test could own that number. The corrected checks send from the surviving Unix datagram peer and require a connection refusal. Forced descriptor reuse reproduced the original failure. Keeping a duplicate of the socket open made the corrected assertion fail. All 86 Linux receiver-client tests passed. [Coverage failure](https://github.com/vmeansdev/webtransport-bun/actions/runs/49024534557/job/150793840746) · [Test correction](https://github.com/vmeansdev/webtransport-bun/commit/440e8ba4)
+
 ## Verification at `a8e35150`
 
-The independent follow-up and the sequential Architect and Critic reviews found no remaining P0–P3 defect in the reviewed corrections. The Linux memory diagnostic remains open. The release ledger still needs evidence for all 20 mandatory claims on a frozen candidate.
+The independent follow-up and the sequential Architect and Critic reviews closed the findings from the two original audits at this revision. The Linux memory diagnostic remains open. The release ledger still needs evidence for all 20 mandatory claims on a frozen candidate.
 
 | Check | Result |
 |---|---|
