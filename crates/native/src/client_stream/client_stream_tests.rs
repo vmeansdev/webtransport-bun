@@ -1,5 +1,6 @@
 //! Unit tests for native stream handles, budgets, batching, and bridges.
 
+use super::send_budget::SendChunk;
 use super::*;
 use crate::stream_fault::StreamFault;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -262,9 +263,9 @@ async fn a_write_larger_than_the_stream_budget_is_queued_in_order() {
         while got.len() < 300_000 {
             match write_rx.recv().await {
                 Some(StreamCmd::Data(chunk)) => {
-                    let bytes = chunk.take();
+                    let bytes = chunk.as_bytes();
                     assert!(bytes.len() <= 1 << 16);
-                    got.extend_from_slice(&bytes);
+                    got.extend_from_slice(bytes);
                 }
                 Some(_) => {}
                 None => break,
@@ -465,7 +466,7 @@ fn queued_send_bytes(b: &StreamBudget) -> (u64, u64) {
 fn parked_bridge_queue() -> (mpsc::Sender<StreamCmd>, mpsc::Receiver<StreamCmd>) {
     let (tx, rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
     for _ in 0..STREAM_CHANNEL_CAPACITY {
-        tx.try_send(StreamCmd::Data(StreamChunk::new(vec![0u8; 8], None, 0)))
+        tx.try_send(StreamCmd::Data(SendChunk::new(vec![0u8; 8], None)))
             .map_err(|_| ())
             .expect("fill the queue");
     }

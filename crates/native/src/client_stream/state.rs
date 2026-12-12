@@ -165,7 +165,7 @@ pub(super) fn admission_deadline(budget: Option<&StreamBudget>) -> Option<tokio:
 pub(crate) enum StreamCmd {
     /// Outbound stream data carrying its own byte-budget reservation, so a
     /// buffered write released on teardown cannot leak the budget.
-    Data(StreamChunk),
+    Data(super::send_budget::SendChunk),
     Finish,
     FinishWithAck(oneshot::Sender<std::result::Result<(), StreamFault>>),
 }

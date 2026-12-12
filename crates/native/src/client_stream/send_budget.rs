@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 /// The tier that refused a send reservation.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tier {
     Stream,
@@ -29,7 +28,6 @@ impl StreamBudget {
     /// Reserve `n` send bytes, narrowest tier first, so a stream or session
     /// refusal never takes and gives back global bytes other sessions wait on.
     /// A refusal rolls back the tiers already taken.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn try_reserve_send(&self, n: u64) -> Result<SendReservation, Tier> {
         let session = self.session_counter();
         let global = self.global_counter();
@@ -54,15 +52,14 @@ impl StreamBudget {
 
 /// Send bytes held on all three tiers, given back in parts as the transport
 /// accepts them and in full, for whatever is left, on drop.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct SendReservation {
     budget: StreamBudget,
     left: u64,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl SendReservation {
     /// Bytes still held.
+    #[cfg(test)]
     pub(super) fn left(&self) -> u64 {
         self.left
     }
@@ -81,5 +78,32 @@ impl SendReservation {
 impl Drop for SendReservation {
     fn drop(&mut self) {
         self.release_part(self.left);
+    }
+}
+
+/// Outbound stream data and the send bytes it holds until the bridge has
+/// written it. Dropped unwritten (a failed write, a reset, a drained queue),
+/// it gives back whatever it still holds.
+pub(crate) struct SendChunk {
+    data: Vec<u8>,
+    reservation: Option<SendReservation>,
+}
+
+impl SendChunk {
+    pub(super) fn new(data: Vec<u8>, reservation: Option<SendReservation>) -> Self {
+        Self { data, reservation }
+    }
+
+    pub(super) fn as_bytes(&self) -> &[u8] {
+        &self.data
+    }
+
+    /// Mark the chunk's session ended. A bridge whose write failed because the
+    /// session went calls this before the chunk drops, so a write its freed
+    /// bytes admit sees the end.
+    pub(super) fn end_session(&self) {
+        if let Some(reservation) = &self.reservation {
+            reservation.budget.session_metrics.lifecycle.close();
+        }
     }
 }

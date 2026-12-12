@@ -151,7 +151,7 @@ impl StreamBudget {
         &self,
         n: u64,
         deadline: tokio::time::Instant,
-    ) -> napi::Result<()> {
+    ) -> napi::Result<super::send_budget::SendReservation> {
         let session = &self.session_metrics.lifecycle;
         loop {
             let closing = session.closing();
@@ -161,13 +161,13 @@ impl StreamBudget {
             if session.is_closed() {
                 return Err(super::state::session_closed_error());
             }
-            if self.try_reserve(n) {
-                // Bytes the end freed were released after the flag was set.
+            if let Ok(reservation) = self.try_reserve_send(n) {
+                // Bytes the end freed were released after the flag was set;
+                // the reservation gives them back as it drops.
                 if session.is_closed() {
-                    self.release(n);
                     return Err(super::state::session_closed_error());
                 }
-                return Ok(());
+                return Ok(reservation);
             }
             let now = tokio::time::Instant::now();
             if now >= deadline {

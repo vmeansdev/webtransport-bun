@@ -1,5 +1,6 @@
 //! The write loop both send-half handles share: reserve, enqueue, re-check.
 
+use super::send_budget::SendChunk;
 use super::*;
 use napi::Result;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,16 +29,17 @@ pub(super) async fn admit_write(target: WriteTarget<'_>, bytes: Vec<u8>) -> Resu
         // backpressure timeout, while a slow but draining one keeps a large
         // write moving piece by piece.
         let deadline = admission_deadline(budget);
-        if let (Some(b), Some(deadline)) = (budget, deadline) {
+        let reservation = match (budget, deadline) {
             // Reliable-stream backpressure: park until budget frees (lossless)
             // instead of erroring, bounded by the backpressure timeout and
             // ended by the session's end.
-            b.reserve_for_write(sz, deadline).await?;
-        }
-        // Built immediately after reserving so the chunk owns the reservation:
-        // every early return below (the finish re-check, a send failure) drops
-        // it and releases the global/session/stream bytes.
-        let chunk = StreamChunk::new(bytes, budget.cloned(), sz);
+            (Some(b), Some(deadline)) => Some(b.reserve_for_write(sz, deadline).await?),
+            _ => None,
+        };
+        // The chunk owns the reservation: every early return below (the
+        // finish re-check, a send failure) drops it and releases the
+        // global/session/stream bytes.
+        let chunk = SendChunk::new(bytes, reservation);
         // Re-check after the awaited reservation: a finish or reset issued
         // during the park must still win, so the chunk is dropped instead of
         // written after the FIN. finish() and reset() set `finished` before
