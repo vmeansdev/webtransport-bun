@@ -1140,6 +1140,20 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Changed
 
+- **Native stream writes that wait for send room are admitted in order, a
+  step at a time.** While a stream write of a session waits for send bytes,
+  later writes on that session wait behind it instead of taking the bytes it
+  waits for; freed bytes go to the first waiting write whose own stream has
+  room for 16 KiB (or the rest of the write). A waiting write takes 16 KiB at
+  a time while another waiting write could also go, otherwise all the room
+  there is. `backpressureTimeoutMs` now bounds each step: a write fails with
+  `E_BACKPRESSURE_TIMEOUT` only after that long with none of its bytes
+  admitted, however long the whole write takes. The order is the order in
+  which writes start to wait (their first poll), not call order. A write
+  refused by the server-wide cap still re-checks every 50 ms and can be
+  overtaken by another session's writes. Until 1.0.0 a waiting write
+  re-checked every 50 ms, any later write could take the bytes first, and it
+  waited for room for its whole piece (up to 256 KiB at defaults).
 - **Native stream-send bytes are given back as the transport accepts them.**
   A native stream write's bytes count in the session's `queuedBytes` and in
   `queuedBytesGlobal` from when the write is admitted until QUIC accepts

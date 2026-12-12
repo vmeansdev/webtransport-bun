@@ -35,6 +35,8 @@ mod client_stream_tests;
 mod send_admission_tests;
 #[cfg(test)]
 mod send_budget_tests;
+#[cfg(test)]
+mod write_admit_tests;
 
 use crate::RUNTIME;
 use std::sync::atomic::{AtomicUsize, Ordering};

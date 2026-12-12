@@ -1,0 +1,350 @@
+//! The write loop: piece sizes, the ask a waiting write makes, and its
+//! per-piece deadline. A test stands in for the write bridge: chunks wait in
+//! the command queue until the test drops them, which gives their bytes back.
+
+use super::send_budget::SendChunk;
+use super::write_admit::{admit_write, WriteTarget};
+use super::*;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+const KIB: u64 = 1024;
+const STEP: u64 = 16 * KIB;
+const BOUND: Duration = Duration::from_secs(3);
+const LONG_MS: u64 = 10_000;
+
+pub(super) struct Session {
+    pub(super) server: Arc<crate::server_metrics::ServerMetrics>,
+    pub(super) session: Arc<crate::session_registry::SessionMetrics>,
+}
+
+pub(super) struct Half {
+    pub(super) handle: Arc<ClientUniSendHandle>,
+    pub(super) rx: mpsc::Receiver<StreamCmd>,
+}
+
+pub(super) type Write = JoinHandle<std::result::Result<(), String>>;
+
+impl Session {
+    pub(super) fn new() -> Self {
+        Self {
+            server: Arc::default(),
+            session: Arc::default(),
+        }
+    }
+
+    /// A stream budget of this session: `session_half` is the session's
+    /// send room.
+    pub(super) fn budget(&self, session_half: u64, stream: u64, timeout_ms: u64) -> StreamBudget {
+        StreamBudget {
+            server_metrics: Arc::clone(&self.server),
+            session_metrics: Arc::clone(&self.session),
+            stream_queued: Arc::new(AtomicU64::new(0)),
+            max_global: 1 << 40,
+            max_session: 2 * session_half,
+            max_stream: stream,
+            capacity_notify: StreamBudget::new_notify(),
+            direction: BudgetDirection::Receive,
+            backpressure_timeout_ms: timeout_ms,
+            client_log: None,
+        }
+    }
+
+    pub(super) fn half(&self, budget: StreamBudget) -> Half {
+        let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+        Half {
+            handle: Arc::new(ClientUniSendHandle::new_with_budget(tx, Some(budget))),
+            rx,
+        }
+    }
+
+    pub(super) fn line_len(&self) -> usize {
+        self.session.stream_send_line.len()
+    }
+
+    pub(super) fn queued(&self) -> u64 {
+        let session = self.session.queued_bytes_send.load(Ordering::SeqCst);
+        let global = self.server.queued_bytes_global_send.load(Ordering::SeqCst);
+        assert_eq!(session, global, "session and global send counters agree");
+        session
+    }
+
+    pub(super) async fn wait_until(&self, what: &str, check: impl Fn(&Self) -> bool) {
+        let deadline = tokio::time::Instant::now() + BOUND;
+        while !check(self) {
+            assert!(tokio::time::Instant::now() < deadline, "timed out: {what}");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+
+    /// Start a write that cannot reserve at once and wait until it is in line.
+    pub(super) async fn park(&self, half: &Half, len: u64) -> Write {
+        let before = self.line_len();
+        let write = half.write(len);
+        self.wait_until("the write is in line", |s| s.line_len() == before + 1)
+            .await;
+        write
+    }
+}
+
+impl Half {
+    pub(super) fn write(&self, len: u64) -> Write {
+        let handle = Arc::clone(&self.handle);
+        tokio::spawn(async move {
+            handle
+                .write_bytes(vec![7; len as usize])
+                .await
+                .map_err(|e| e.reason)
+        })
+    }
+
+    pub(super) fn chunk(&mut self) -> SendChunk {
+        match self.rx.try_recv() {
+            Ok(StreamCmd::Data(chunk)) => chunk,
+            Ok(_) => panic!("a control command where data was expected"),
+            Err(e) => panic!("no chunk queued: {e:?}"),
+        }
+    }
+
+    pub(super) fn chunk_sizes(&mut self) -> Vec<u64> {
+        let mut sizes = Vec::new();
+        while let Ok(cmd) = self.rx.try_recv() {
+            if let StreamCmd::Data(chunk) = cmd {
+                sizes.push(chunk.as_bytes().len() as u64);
+            }
+        }
+        sizes
+    }
+}
+
+pub(super) async fn settled(write: Write) -> std::result::Result<(), String> {
+    tokio::time::timeout(BOUND, write)
+        .await
+        .expect("the write settles in time")
+        .expect("write task")
+}
+
+pub(super) async fn pending(write: &Write) -> bool {
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    !write.is_finished()
+}
+
+/// A bridge that takes each chunk and gives its bytes back after `hold`.
+fn drain(mut rx: mpsc::Receiver<StreamCmd>, hold: Duration) -> JoinHandle<Vec<u64>> {
+    tokio::spawn(async move {
+        let mut sizes = Vec::new();
+        while let Some(cmd) = rx.recv().await {
+            if let StreamCmd::Data(chunk) = &cmd {
+                sizes.push(chunk.as_bytes().len() as u64);
+            }
+            tokio::time::sleep(hold).await;
+        }
+        sizes
+    })
+}
+
+/// Criterion 10: nobody waits, so the pieces are what they always were, and
+/// a write that fits one piece goes to the bridge without a copy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_unparked_lone_writer_gets_whole_pieces() {
+    let s = Session::new();
+    let budget = s.budget(1 << 20, 256 * KIB, LONG_MS).for_send();
+    let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+    let finished = AtomicBool::new(false);
+    let target = || WriteTarget {
+        tx: &tx,
+        budget: Some(&budget),
+        finished: &finished,
+        state: None,
+    };
+    let whole = vec![1u8; 100 * KIB as usize];
+    let at = whole.as_ptr();
+    admit_write(target(), whole).await.expect("admitted");
+    match rx.try_recv() {
+        Ok(StreamCmd::Data(chunk)) => assert_eq!(chunk.as_bytes().as_ptr(), at, "moved"),
+        _ => panic!("one chunk"),
+    }
+    let sizes = drain(rx, Duration::ZERO);
+    admit_write(target(), vec![2; 600 * KIB as usize])
+        .await
+        .expect("admitted");
+    drop(tx);
+    let sizes = tokio::time::timeout(BOUND, sizes)
+        .await
+        .expect("drained")
+        .expect("drain");
+    assert_eq!(sizes, vec![256 * KIB, 256 * KIB, 88 * KIB]);
+    assert_eq!(s.queued(), 0);
+}
+
+/// G1 on a slow path: a lone write parked behind its own stream is admitted
+/// as soon as one step of room appears, and then takes all the room there is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_parked_lone_writer_is_admitted_at_one_step_and_takes_the_room_there_is() {
+    let s = Session::new();
+    let mut half = s.half(s.budget(1 << 20, 256 * KIB, LONG_MS));
+    settled(half.write(256 * KIB))
+        .await
+        .expect("fills the stream");
+    let mut held = half.chunk();
+    let write = s.park(&half, 256 * KIB).await;
+    held.release_part(STEP as usize);
+    s.wait_until("a step went in", |s| s.queued() == 256 * KIB)
+        .await;
+    s.wait_until("parked again", |s| s.line_len() == 1).await;
+    held.release_part(40 * KIB as usize);
+    s.wait_until("the room went in", |s| s.queued() == 256 * KIB)
+        .await;
+    assert_eq!(half.chunk_sizes(), vec![STEP, 40 * KIB]);
+    drop(held);
+    settled(write).await.expect("admitted in full");
+    assert_eq!(
+        half.chunk_sizes().iter().sum::<u64>(),
+        256 * KIB - STEP - 40 * KIB
+    );
+}
+
+/// With another ready place waiting, the first ready place takes one step
+/// and goes to the back. (Once it is alone it takes the room there is, so
+/// only the pieces granted while another place stood ready are pinned.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_contended_place_takes_one_step() {
+    let s = Session::new();
+    let budget = || s.budget(64 * KIB, 256 * KIB, LONG_MS);
+    let mut holder = s.half(budget());
+    settled(holder.write(64 * KIB))
+        .await
+        .expect("fills the session");
+    let mut halves: Vec<Half> = (0..3).map(|_| s.half(budget())).collect();
+    let mut writes = Vec::new();
+    for half in &halves {
+        writes.push(s.park(half, 128 * KIB).await);
+    }
+    drop(holder.chunk());
+    s.wait_until("the freed room went in", |s| s.queued() == 64 * KIB)
+        .await;
+    s.session.lifecycle.close();
+    for write in writes {
+        assert!(settled(write).await.is_err());
+    }
+    assert_eq!(halves[0].chunk_sizes()[0], STEP, "b and c stood ready");
+    assert_eq!(halves[1].chunk_sizes()[0], STEP, "c stood ready");
+}
+
+/// G1: the timeout bounds each piece, not the write. Each piece here waits
+/// longer than half the timeout and the write takes longer than a timeout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_deadline_restarts_with_every_piece() {
+    let s = Session::new();
+    let half = s.half(s.budget(STEP, 256 * KIB, 400));
+    let Half { handle, rx } = half;
+    let sizes = drain(rx, Duration::from_millis(250));
+    let started = tokio::time::Instant::now();
+    handle
+        .write_bytes(vec![3; 3 * STEP as usize])
+        .await
+        .expect("each piece is admitted inside its own deadline");
+    assert!(started.elapsed() > Duration::from_millis(400));
+    drop(handle);
+    let sizes = tokio::time::timeout(BOUND, sizes)
+        .await
+        .expect("drained")
+        .expect("drain");
+    assert_eq!(sizes, vec![STEP; 3]);
+}
+
+/// R6: room that frees with nobody announcing it is still found by the last
+/// attempt at the deadline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_last_attempt_at_the_deadline_takes_room_freed_unannounced() {
+    let s = Session::new();
+    let half = s.half(s.budget(STEP, 256 * KIB, 300));
+    s.session.queued_bytes_send.store(STEP, Ordering::SeqCst);
+    s.server
+        .queued_bytes_global_send
+        .store(STEP, Ordering::SeqCst);
+    let started = tokio::time::Instant::now();
+    let write = s.park(&half, STEP).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    s.session.queued_bytes_send.store(0, Ordering::SeqCst);
+    s.server.queued_bytes_global_send.store(0, Ordering::SeqCst);
+    assert!(pending(&write).await, "no wake came");
+    settled(write).await.expect("the last attempt is admitted");
+    assert!(started.elapsed() >= Duration::from_millis(290));
+}
+
+/// A stream cap above 256 commands of 16 KiB: the command queue fills before
+/// the stream does, and the piece waiting for queue room still fails at its
+/// deadline and gives its bytes back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_command_queue_under_a_large_stream_cap_still_fails_at_the_deadline() {
+    let s = Session::new();
+    let half = s.half(s.budget(1 << 30, 8 << 20, 300));
+    for _ in 0..STREAM_CHANNEL_CAPACITY {
+        settled(half.write(STEP)).await.expect("queued");
+    }
+    let started = tokio::time::Instant::now();
+    let outcome = settled(half.write(STEP)).await;
+    assert!(
+        outcome
+            .as_ref()
+            .is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")),
+        "{outcome:?}"
+    );
+    assert!(started.elapsed() >= Duration::from_millis(290));
+    assert_eq!(s.queued(), STREAM_CHANNEL_CAPACITY as u64 * STEP);
+    drop(half);
+    assert_eq!(s.queued(), 0);
+}
+
+/// h5: an accepted bidi stream's send budget is made on its first write and
+/// shares its session's line, so that write waits behind the line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_write_on_an_accepted_bidi_stream_joins_the_sessions_line() {
+    let s = Session::new();
+    let half_room = 32 * KIB;
+    let mut holder = s.half(s.budget(half_room, 256 * KIB, LONG_MS));
+    settled(holder.write(half_room))
+        .await
+        .expect("fills the session");
+    let mut first = s.half(s.budget(half_room, 256 * KIB, LONG_MS));
+    let first_write = s.park(&first, half_room).await;
+
+    let (write_tx, mut write_rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+    let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+    let bidi = Arc::new(ClientBidiStreamHandle::new(read_rx, write_tx, stop_tx));
+    *bidi.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+        Arc::clone(&s.server),
+        Arc::clone(&s.session),
+        1 << 40,
+        2 * half_room,
+        256 * KIB,
+        LONG_MS,
+    ));
+    let writer = Arc::clone(&bidi);
+    let bidi_write: Write = tokio::spawn(async move {
+        writer
+            .write_bytes(vec![9; 1024])
+            .await
+            .map_err(|e| e.reason)
+    });
+    s.wait_until("the bidi write is in line", |s| s.line_len() == 2)
+        .await;
+    let mut held = holder.chunk();
+    held.release_part(STEP as usize);
+    s.wait_until("the first place took the step", |s| s.queued() == half_room)
+        .await;
+    let step = first.chunk();
+    assert_eq!(step.as_bytes().len() as u64, STEP);
+    assert!(pending(&bidi_write).await, "behind the first place");
+    drop((held, step));
+    settled(bidi_write).await.expect("then the bidi write");
+    settled(first_write)
+        .await
+        .expect("and the rest of the first write");
+    assert!(matches!(write_rx.try_recv(), Ok(StreamCmd::Data(_))));
+}

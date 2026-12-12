@@ -361,28 +361,30 @@ async fn park(s: &Session, half: &Half, len: u64) -> JoinHandle<std::result::Res
     write
 }
 
+/// Freed in steps that each fit one waiting write, the room goes to the
+/// writes in the order they parked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn parked_writes_are_admitted_in_the_order_they_parked() {
+    const PIECE: u64 = 8 * 1024;
     let s = Session::new();
     let mut holder = s.half(LONG_MS);
     settled(holder.write(HALF))
         .await
         .expect("fills the session");
-    let mut halves: Vec<Half> = (0..3).map(|_| s.half(LONG_MS)).collect();
+    let halves: Vec<Half> = (0..3).map(|_| s.half(LONG_MS)).collect();
     let mut writes = Vec::new();
     for half in &halves {
-        writes.push(park(&s, half, HALF).await);
+        writes.push(park(&s, half, PIECE).await);
     }
     let mut held = holder.chunk();
     for (i, write) in writes.into_iter().enumerate() {
-        for (later, half) in halves.iter().enumerate().skip(i + 1) {
+        for (later, half) in halves.iter().enumerate().skip(i) {
             assert!(half.rx.is_empty(), "{later} went before {i}");
         }
-        drop(held);
+        held.release_part(PIECE as usize);
         settled(write).await.expect("admitted in turn");
-        held = halves[i].chunk();
     }
-    drop(held);
+    drop((held, halves));
     assert_eq!(s.line().len(), 0);
     assert_eq!(s.queued(), 0);
 }
@@ -393,40 +395,45 @@ async fn a_fresh_write_that_would_fit_joins_the_back_while_anyone_waits_r1() {
     let s = Session::new();
     let mut holder = s.half(LONG_MS);
     settled(holder.write(HALF - 4096)).await.expect("admitted");
-    let mut first = s.half(LONG_MS);
-    let parked = park(&s, &first, HALF).await;
+    let first = s.half(LONG_MS);
+    let parked = park(&s, &first, STEP).await;
     let fresh = s.half(LONG_MS);
     let late = fresh.write(4096);
     s.wait_len(2).await;
     assert!(pending(&late).await, "4 KiB fit, but someone was waiting");
-    drop(holder.chunk());
+    let mut held = holder.chunk();
+    held.release_part((STEP - 4096) as usize);
     settled(parked)
         .await
         .expect("the first place is admitted first");
-    assert!(pending(&late).await);
-    drop(first.chunk());
+    assert!(pending(&late).await, "and took all the room");
+    drop(held);
     settled(late).await.expect("then the fresh write");
 }
 
-/// R2: bytes that do not cover the first ready place's piece stay its own:
-/// a smaller piece behind it does not take them.
+/// R2: bytes that do not cover the first ready place's step stay its own:
+/// a smaller write behind it that they would fit does not take them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn freed_bytes_short_of_the_first_place_do_not_go_to_a_place_behind_r2() {
+async fn freed_bytes_short_of_the_first_places_step_do_not_go_to_a_place_behind_r2() {
     let s = Session::new();
-    let mut a = s.half(LONG_MS);
-    let mut b = s.half(LONG_MS);
-    settled(a.write(HALF / 2)).await.expect("admitted");
-    settled(b.write(HALF / 2)).await.expect("admitted");
+    let mut holder = s.half(LONG_MS);
+    settled(holder.write(HALF)).await.expect("admitted");
     let first = s.half(LONG_MS);
     let first_write = park(&s, &first, HALF).await;
     let small = s.half(LONG_MS);
     let small_write = park(&s, &small, 1024).await;
-    drop(a.chunk());
-    assert!(pending(&small_write).await, "the half step went to nobody");
-    assert!(pending(&first_write).await);
-    drop(b.chunk());
-    settled(first_write).await.expect("the whole piece is free");
+    let mut held = holder.chunk();
+    held.release_part((STEP / 2) as usize);
+    assert!(pending(&small_write).await, "half a step went to nobody");
+    assert!(first.rx.is_empty());
+    held.release_part((STEP / 2) as usize);
+    s.wait_len(2).await;
     assert!(pending(&small_write).await);
+    assert!(!first.rx.is_empty(), "the first place took its step");
+    drop(held);
+    settled(small_write).await.expect("admitted");
+    drop(first);
+    assert!(settled(first_write).await.is_err());
 }
 
 /// A place that leaves without being admitted gives the turn on, so the next
@@ -441,9 +448,9 @@ async fn a_place_that_times_out_or_is_dropped_passes_the_turn_r7() {
         let leaver = s.half(if dropped { LONG_MS } else { 300 });
         let leaving = park(&s, &leaver, HALF).await;
         let next = s.half(LONG_MS);
-        let next_write = park(&s, &next, HALF / 2).await;
+        let next_write = park(&s, &next, STEP / 2).await;
         let mut held = holder.chunk();
-        held.release_part((HALF / 2) as usize);
+        held.release_part((STEP / 2) as usize);
         assert!(pending(&next_write).await, "the leaver is still first");
         let left = tokio::time::Instant::now();
         if dropped {
