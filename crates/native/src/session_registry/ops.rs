@@ -3,7 +3,7 @@
 use super::*;
 
 pub fn owner_of(session_id: &str) -> Option<u64> {
-    REGISTRY.get(session_id).map(|entry| entry.owner_server_id)
+    with_live(session_id, |entry, _| entry.owner_server_id)
 }
 
 /// Sum quinn transport counters over the sessions this server currently owns,
@@ -18,11 +18,11 @@ pub fn owner_of(session_id: &str) -> Option<u64> {
 pub fn owner_quic_aggregate(owner_server_id: u64) -> crate::metrics::QuicAggregate {
     let mut agg = crate::metrics::QuicAggregate::default();
     for entry in REGISTRY.iter() {
-        let state = entry.value();
-        if state.owner_server_id != owner_server_id {
+        let Some(state) = &entry.live else { continue };
+        if entry.owner_server_id != owner_server_id {
             continue;
         }
-        let stats = state.conn.quic_connection().stats();
+        let stats = entry.conn.quic_connection().stats();
         state.metrics.fold_transport_buffer_drops(
             &state.session_metrics.datagrams_evicted_counted,
             stats.datagrams_dropped,
@@ -32,6 +32,7 @@ pub fn owner_quic_aggregate(owner_server_id: u64) -> crate::metrics::QuicAggrega
     agg
 }
 
+/// Count both live sessions and connections retained to flush an application close.
 pub fn owner_entry_count(owner_server_id: u64) -> usize {
     REGISTRY
         .iter()
@@ -73,8 +74,6 @@ pub fn insert(
     let bidi_discard = StreamDiscardState::new(Arc::clone(&datagram_lifecycle_closed));
     let uni_discard = StreamDiscardState::new(Arc::clone(&datagram_lifecycle_closed));
     let state = SessionState {
-        owner_server_id,
-        conn,
         dgram_rx: Arc::new(Mutex::new(dgram_rx)),
         metrics,
         session_metrics: Arc::clone(&session_metrics),
@@ -92,7 +91,14 @@ pub fn insert(
         is_0rtt,
         handshake_confirmed: Arc::new(AtomicBool::new(!is_0rtt)),
     };
-    REGISTRY.insert(session_id, state);
+    REGISTRY.insert(
+        session_id,
+        SessionEntry {
+            owner_server_id,
+            conn,
+            live: Some(state),
+        },
+    );
     (
         dgram_tx,
         bidi_accept_tx,
@@ -106,41 +112,37 @@ pub fn insert(
 
 /// 0-RTT status of a session: (is_0rtt, handshake_confirmed flag).
 pub fn zero_rtt_state(session_id: &str) -> Option<(bool, Arc<AtomicBool>)> {
-    REGISTRY
-        .get(session_id)
-        .map(|entry| (entry.is_0rtt, Arc::clone(&entry.handshake_confirmed)))
+    with_live(session_id, |_, entry| {
+        (entry.is_0rtt, Arc::clone(&entry.handshake_confirmed))
+    })
 }
 
 pub fn get_stream_capacity_notify(session_id: &str) -> Option<Arc<Notify>> {
-    REGISTRY
-        .get(session_id)
-        .map(|entry| Arc::clone(&entry.stream_capacity_notify))
+    with_live(session_id, |_, entry| {
+        Arc::clone(&entry.stream_capacity_notify)
+    })
 }
 
 pub fn enable_bidi_discard(session_id: &str) -> Option<StreamDiscardState> {
-    REGISTRY.get(session_id).map(|entry| {
+    with_live(session_id, |_, entry| {
         entry.bidi_discard.enable();
         entry.bidi_discard.clone()
     })
 }
 
 pub fn bidi_discard_state(session_id: &str) -> Option<StreamDiscardState> {
-    REGISTRY
-        .get(session_id)
-        .map(|entry| entry.bidi_discard.clone())
+    with_live(session_id, |_, entry| entry.bidi_discard.clone())
 }
 
 pub fn enable_uni_discard(session_id: &str) -> Option<StreamDiscardState> {
-    REGISTRY.get(session_id).map(|entry| {
+    with_live(session_id, |_, entry| {
         entry.uni_discard.enable();
         entry.uni_discard.clone()
     })
 }
 
 pub fn uni_discard_state(session_id: &str) -> Option<StreamDiscardState> {
-    REGISTRY
-        .get(session_id)
-        .map(|entry| entry.uni_discard.clone())
+    with_live(session_id, |_, entry| entry.uni_discard.clone())
 }
 
 /// Everything one datagram send needs from the registry. Resolved once per
@@ -157,7 +159,7 @@ pub type DatagramSendState = (
 );
 
 pub fn get_datagram_send_state(session_id: &str) -> Option<DatagramSendState> {
-    REGISTRY.get(session_id).map(send_state_of)
+    with_live(session_id, send_state_of)
 }
 
 /// Same lookup, but only for a session this server owns.
@@ -172,25 +174,25 @@ pub fn get_datagram_send_state_for_owner(
     session_id: &str,
     owner_server_id: u64,
 ) -> Option<DatagramSendState> {
-    REGISTRY
-        .get(session_id)
-        .filter(|entry| entry.owner_server_id == owner_server_id)
-        .map(send_state_of)
+    with_live(session_id, |entry, state| {
+        (entry.owner_server_id == owner_server_id).then(|| send_state_of(entry, state))
+    })
+    .flatten()
 }
 
-fn send_state_of(entry: dashmap::mapref::one::Ref<'_, String, SessionState>) -> DatagramSendState {
+fn send_state_of(entry: &SessionEntry, state: &SessionState) -> DatagramSendState {
     (
         entry.conn.clone(),
-        Arc::clone(&entry.metrics),
-        Arc::clone(&entry.session_metrics),
-        entry.limits.clone(),
-        Arc::clone(&entry.datagram_capacity_notify),
-        Arc::clone(&entry.datagram_lifecycle_closed),
+        Arc::clone(&state.metrics),
+        Arc::clone(&state.session_metrics),
+        state.limits.clone(),
+        Arc::clone(&state.datagram_capacity_notify),
+        Arc::clone(&state.datagram_lifecycle_closed),
     )
 }
 
 pub fn get_limits(session_id: &str) -> Option<crate::limits::Limits> {
-    REGISTRY.get(session_id).map(|entry| entry.limits.clone())
+    with_live(session_id, |_, entry| entry.limits.clone())
 }
 
 /// Look up session state by id. Returns None if not found or session closed.
@@ -206,15 +208,15 @@ pub fn get(
     mpsc::Sender<CreateBiReq>,
     mpsc::Sender<CreateUniReq>,
 )> {
-    REGISTRY.get(session_id).map(|entry| {
+    with_live(session_id, |entry, state| {
         (
             entry.conn.clone(),
-            Arc::clone(&entry.dgram_rx),
-            Arc::clone(&entry.metrics),
-            Arc::clone(&entry.bidi_accept_rx),
-            Arc::clone(&entry.uni_accept_rx),
-            entry.create_bi_tx.clone(),
-            entry.create_uni_tx.clone(),
+            Arc::clone(&state.dgram_rx),
+            Arc::clone(&state.metrics),
+            Arc::clone(&state.bidi_accept_rx),
+            Arc::clone(&state.uni_accept_rx),
+            state.create_bi_tx.clone(),
+            state.create_uni_tx.clone(),
         )
     })
 }
@@ -230,7 +232,7 @@ pub fn get_stream_accept_state(
     Arc<AtomicBool>,
     Arc<Notify>,
 )> {
-    REGISTRY.get(session_id).map(|entry| {
+    with_live(session_id, |_, entry| {
         (
             Arc::clone(&entry.bidi_accept_rx),
             Arc::clone(&entry.uni_accept_rx),
@@ -253,7 +255,7 @@ pub fn get_datagram_read_state(
     Arc<AtomicBool>,
     Arc<Notify>,
 )> {
-    REGISTRY.get(session_id).map(|entry| {
+    with_live(session_id, |_, entry| {
         (
             Arc::clone(&entry.dgram_rx),
             Arc::clone(&entry.datagram_lifecycle_closed),

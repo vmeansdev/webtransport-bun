@@ -180,12 +180,15 @@ pub type CreateBiReq = oneshot::Sender<std::result::Result<ClientBidiStreamHandl
 /// Request to create a uni stream. Response via oneshot.
 pub type CreateUniReq = oneshot::Sender<std::result::Result<ClientUniSendHandle, String>>;
 
-/// Live state for an open session.
-pub struct SessionState {
-    /// Owning server instance id for isolated shutdown/rotation.
-    pub owner_server_id: u64,
-    /// Connection handle for sending datagrams and opening streams.
-    pub conn: Connection,
+/// Ownership lasts until transport cleanup. A locally closed session retains only
+/// its connection while the WebTransport driver flushes the close capsule.
+struct SessionEntry {
+    owner_server_id: u64,
+    conn: Connection,
+    live: Option<SessionState>,
+}
+
+struct SessionState {
     /// Receiver for datagrams forwarded from the connection.
     pub dgram_rx: Arc<Mutex<mpsc::Receiver<DatagramSlot>>>,
     /// Server metrics (for datagrams_out when send_datagram succeeds).
@@ -228,13 +231,13 @@ pub struct SessionState {
     pub handshake_confirmed: Arc<AtomicBool>,
 }
 
-static REGISTRY: Lazy<DashMap<String, SessionState>> = Lazy::new(DashMap::new);
+static REGISTRY: Lazy<DashMap<String, SessionEntry>> = Lazy::new(DashMap::new);
 
-/// Number of registry entries still owned by one server instance.
-/// This is diagnostic-only and intentionally scoped to the owner so a
-/// concurrent server cannot hide a retained session from close evidence.
-/// Which server owns a session, if it is still registered. Read once when a
-/// `SessionHandle` is built so per-call async-op accounting needs no lookup.
+fn with_live<T>(id: &str, f: impl FnOnce(&SessionEntry, &SessionState) -> T) -> Option<T> {
+    let entry = REGISTRY.get(id)?;
+    Some(f(&entry, entry.live.as_ref()?))
+}
+
 mod closing;
 mod datagram_slot;
 mod discard;

@@ -545,6 +545,14 @@ struct LoopbackSession {
     _shutdown: crate::server_spawn::ShutdownOnDrop,
 }
 
+#[path = "session/registry_lifecycle_tests.rs"]
+mod registry_lifecycle;
+
+fn unique_registry_owner() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0xc105_ed00);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 /// Start a loopback server, connect a real client, and return the accepted
 /// server-side session. Callers drive real QUIC streams through it.
 async fn start_loopback_session(server_id: u64) -> LoopbackSession {
@@ -827,8 +835,8 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
     use crate::datagram_batch::PreparedBatch;
     use crate::limits::Limits;
 
-    let session = start_loopback_session(u64::MAX - 40).await;
-    let server_id = u64::MAX - 40;
+    let server_id = unique_registry_owner();
+    let session = start_loopback_session(server_id).await;
     let id = session.id.clone();
     let metrics = Arc::clone(&session.metrics);
 
@@ -1408,13 +1416,14 @@ async fn close_while_parked_wakes_the_legacy_datagram_read() {
 async fn deadline_free_discards_wake_on_close_not_on_the_last_sender() {
     use crate::limits::Limits;
 
-    let session = start_loopback_session(u64::MAX - 41).await;
+    let server_id = unique_registry_owner();
+    let session = start_loopback_session(server_id).await;
     for (suffix, drain) in [("single", false), ("bulk", true)] {
         let id = format!("{}-discard-parked-{suffix}", session.id);
         // Held for the whole test: only the lifecycle signal may end these.
         let (_dgram_tx, _b, _u, _cb, _cu, _sm, _notify) = session_registry::insert(
             id.clone(),
-            u64::MAX - 41,
+            server_id,
             session.conn.clone(),
             Arc::clone(&session.metrics),
             Limits::default(),
@@ -1649,11 +1658,12 @@ async fn a_held_batch_bounds_in_flight_datagrams_to_one_channel_plus_one_batch()
 async fn close_while_parked_wakes_the_batch_datagram_read() {
     use crate::limits::Limits;
 
-    let session = start_loopback_session(u64::MAX - 41).await;
+    let server_id = unique_registry_owner();
+    let session = start_loopback_session(server_id).await;
     let id = format!("{}-batch-parked", session.id);
     let (_dgram_tx, _b, _u, _cb, _cu, _sm, _notify) = session_registry::insert(
         id.clone(),
-        u64::MAX - 41,
+        server_id,
         session.conn.clone(),
         Arc::clone(&session.metrics),
         Limits::default(),
