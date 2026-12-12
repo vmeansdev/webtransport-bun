@@ -220,6 +220,7 @@ jobs:
           bun run install:browsers
           INTEROP_EVIDENCE=1 bun run playwright test -c playwright.wasm.config.ts
           bun run verify-evidence.ts --interop interop-evidence-wasm.json
+          bun ../../scripts/release-evidence.ts scan --schema playwright-report --input interop-evidence-wasm.json
         timeout-minutes: 6
       - name: Upload wasm interop evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
@@ -400,11 +401,10 @@ jobs:
         if: always()
         run: |
           cd tools/interop
-          if [ -f fault-matrix-report.json ]; then
-            bun run verify-evidence.ts --interop fault-matrix-report.json
-            mkdir -p "$RUNNER_TEMP/fault-evidence"
-            cp fault-matrix-report.json "$RUNNER_TEMP/fault-evidence/"
-          fi
+          bun run verify-evidence.ts --interop fault-matrix-report.json
+          bun ../../scripts/release-evidence.ts scan --schema playwright-report --input fault-matrix-report.json
+          bun ../../scripts/release-evidence.ts scan --schema fault-matrix-evidence --input "$RUNNER_TEMP/fault-evidence/fault-matrix.json"
+          cp fault-matrix-report.json "$RUNNER_TEMP/fault-evidence/"
       - name: Upload fault-matrix evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4 resolved 2026-07-22
@@ -555,7 +555,7 @@ jobs:
           TMP_DIR="$(mktemp -d)"
           cd "$TMP_DIR"
           bun init -y
-          bun add file:$GITHUB_WORKSPACE/packages/webtransport
+          bun add "file:$GITHUB_WORKSPACE/packages/webtransport"
           echo 'import { createServer } from "@webtransport-bun/webtransport"; const s = createServer({ port: 19999, tls: { certPem: "", keyPem: "" }, onSession: () => {} }); console.log("ok"); s.close().then(() => process.exit(0));' > smoke.ts
           bun run smoke.ts
       - name: Upload release evidence command records
@@ -801,9 +801,9 @@ jobs:
           ldd --version | sed -n 1p
           bun -e '
             const m = { exports: {} };
-            process.dlopen(m, `${process.cwd()}/prebuilds/webtransport-native.linux-x64-gnu.node`);
+            process.dlopen(m, require("node:path").resolve("prebuilds/webtransport-native.linux-x64-gnu.node"));
             const names = Object.keys(m.exports);
-            console.log(`addon loaded, ${names.length} exports`);
+            console.log("addon loaded,", names.length, "exports");
             if (names.length === 0) process.exit(1);
           '
 
