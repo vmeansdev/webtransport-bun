@@ -187,3 +187,51 @@ async fn closing_during_accepted_dispatch_still_delivers_the_closed_event() {
     .await
     .expect("an immediately closed session must deliver both events");
 }
+
+#[tokio::test]
+async fn closed_datagram_delivery_waits_for_the_transport_before_releasing_ownership() {
+    use crate::SessionEvent;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let owner = unique_registry_owner();
+        let (tx, mut events) = tokio::sync::mpsc::channel(8);
+        let (metrics, _shutdown, port) = start_loopback_server(owner, &Default::default(), tx);
+        let cfg = crate::client::insecure_loopback_client_config().unwrap();
+        let endpoint = wtransport::Endpoint::client(cfg).unwrap();
+        let client = endpoint
+            .connect(format!("https://127.0.0.1:{port}/"))
+            .await
+            .unwrap();
+        let Some(SessionEvent::Accepted(session)) = events.recv().await else {
+            panic!("expected Accepted")
+        };
+
+        // A local close drops the delivery receiver while its capsule is still
+        // flushing. Stage those two events separately with a datagram in between.
+        let (datagrams, _, _) = session_registry::get_datagram_read_state(&session.id).unwrap();
+        datagrams.lock().await.close();
+        client.send_datagram(b"one").unwrap();
+        while metrics.datagrams_in.load(Ordering::Relaxed) == 0 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), events.recv())
+                .await
+                .is_err(),
+            "closing datagram delivery released a live transport"
+        );
+        session_registry::close_session(&session.id, 7, "done");
+        match client.accept_bi().await.unwrap_err() {
+            wtransport::error::ConnectionError::ApplicationClosed(close) => {
+                assert_eq!(close.code().into_inner(), 7);
+                assert_eq!(close.reason(), b"done");
+            }
+            other => panic!("expected the session close, got {other:?}"),
+        }
+        assert!(
+            matches!(events.recv().await, Some(SessionEvent::Closed { id, .. }) if id == session.id)
+        );
+        assert_eq!(session_registry::owner_entry_count(owner), 0);
+    })
+    .await
+    .expect("datagram and close events must finish");
+}

@@ -226,6 +226,9 @@ pub(super) fn spawn_datagram_receive_loop(
                     }
                 }
             }
+            // A local close drops the delivery receiver before its capsule is
+            // flushed. Keep ownership while the driver finishes that close.
+            conn_dgram.session_ended().await;
             emit_session_closed(
                 &id,
                 &conn_dgram,
