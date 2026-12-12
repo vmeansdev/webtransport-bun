@@ -14,6 +14,14 @@ impl ClientBidiStreamHandle {
     }
 
     /// The budget whose backpressure timeout bounds a control command's enqueue.
+    /// The half is over: a write waiting for send room settles now. Call it
+    /// after setting `finished`.
+    pub(super) fn wake_waiting_writes(&self) {
+        if let Some(state) = self.write_state() {
+            state.ended.notify_waiters();
+        }
+    }
+
     pub(super) fn send_budget_for_deadline(&self) -> Option<StreamBudget> {
         let send = self.send_budget.lock().ok()?.clone();
         send.or_else(|| self.budget.lock().ok()?.clone())
@@ -158,6 +166,7 @@ impl ClientBidiStreamHandle {
 
     pub(super) fn finish_inner(&self) -> WtResult<()> {
         self.finished.store(true, Ordering::Release);
+        self.wake_waiting_writes();
         if let Ok(tx) = self.ensure_write_tx() {
             send_ctrl_lossless(&Some(tx), StreamCmd::Finish);
         }
@@ -167,6 +176,7 @@ impl ClientBidiStreamHandle {
     pub(crate) async fn finish_wait_inner(&self) -> Result<()> {
         let _probe_method = await_probe::enter(&await_probe::FINISH_METHOD);
         self.finished.store(true, Ordering::Release);
+        self.wake_waiting_writes();
         let tx = self.ensure_write_tx()?;
         let state = self.write_state();
         let budget = self.send_budget_for_deadline();

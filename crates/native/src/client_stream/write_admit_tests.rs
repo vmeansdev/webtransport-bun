@@ -480,3 +480,114 @@ async fn a_waiting_write_settles_on_reset() {
     let outcome = a_waiting_write_settles_when(End::Reset).await;
     assert_eq!(outcome, Err("E_STREAM_RESET".to_string()));
 }
+
+#[derive(Clone, Copy, Debug)]
+enum LocalEnd {
+    Finish,
+    FinishWait,
+    Dispose,
+}
+
+/// A write waiting behind another place for session room that never frees,
+/// on a uni or a bidi handle whose bridge is the test; `end` runs on the
+/// handle and must settle the write at once.
+async fn a_waiting_write_settles_on_local(end: LocalEnd, bidi: bool) {
+    const SESSION: u64 = 32 * KIB;
+    let s = Session::new();
+    let mut holder = s.half(s.budget(SESSION, 256 * KIB, LONG_MS));
+    settled(holder.write(SESSION))
+        .await
+        .expect("fills the session");
+    let ahead = s.half(s.budget(SESSION, 256 * KIB, LONG_MS));
+    let ahead_write = s.park(&ahead, STEP).await;
+
+    let (tx, _rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+    let ended: Box<dyn Fn() -> Write + Send>;
+    let waiting = if bidi {
+        let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
+        let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+        let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
+        *handle.deferred_budget.lock().unwrap() = Some(DeferredStreamBudgetConfig::new(
+            Arc::clone(&s.server),
+            Arc::clone(&s.session),
+            1 << 40,
+            2 * SESSION,
+            256 * KIB,
+            LONG_MS,
+        ));
+        let writer = Arc::clone(&handle);
+        let write: Write = tokio::spawn(async move {
+            writer
+                .write_bytes(vec![1; 1024])
+                .await
+                .map_err(|e| e.reason)
+        });
+        ended = Box::new(move || {
+            let handle = Arc::clone(&handle);
+            tokio::spawn(async move {
+                match end {
+                    LocalEnd::Finish => handle.finish_inner().map_err(|e| e.to_string()),
+                    LocalEnd::FinishWait => handle.finish_wait_inner().await.map_err(|e| e.reason),
+                    LocalEnd::Dispose => handle.dispose().map_err(|e| e.to_string()),
+                }
+            })
+        });
+        write
+    } else {
+        let handle = Arc::new(ClientUniSendHandle::new_with_budget(
+            tx,
+            Some(s.budget(SESSION, 256 * KIB, LONG_MS)),
+        ));
+        let writer = Arc::clone(&handle);
+        let write: Write = tokio::spawn(async move {
+            writer
+                .write_bytes(vec![1; 1024])
+                .await
+                .map_err(|e| e.reason)
+        });
+        ended = Box::new(move || {
+            let handle = Arc::clone(&handle);
+            tokio::spawn(async move {
+                match end {
+                    LocalEnd::Finish => handle.finish().map_err(|e| e.to_string()),
+                    LocalEnd::FinishWait => handle.finish_wait_inner().await.map_err(|e| e.reason),
+                    LocalEnd::Dispose => handle.dispose().map_err(|e| e.to_string()),
+                }
+            })
+        });
+        write
+    };
+    s.wait_until("the write waits", |s| s.line_len() == 2).await;
+    assert!(pending(&waiting).await);
+    let at = tokio::time::Instant::now();
+    let ending = ended();
+    assert_eq!(
+        settled(waiting).await,
+        Err("E_STREAM_RESET".to_string()),
+        "{end:?} bidi={bidi}"
+    );
+    assert!(at.elapsed() < Duration::from_secs(1), "{end:?} bidi={bidi}");
+    assert_eq!(s.line_len(), 1, "its place is gone");
+    ending.abort();
+    s.session.lifecycle.close();
+    let _ = settled(ahead_write).await;
+    drop(holder.chunk());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_write_settles_on_finish() {
+    a_waiting_write_settles_on_local(LocalEnd::Finish, false).await;
+    a_waiting_write_settles_on_local(LocalEnd::Finish, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_write_settles_on_finish_wait() {
+    a_waiting_write_settles_on_local(LocalEnd::FinishWait, false).await;
+    a_waiting_write_settles_on_local(LocalEnd::FinishWait, true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_waiting_write_settles_on_dispose() {
+    a_waiting_write_settles_on_local(LocalEnd::Dispose, false).await;
+    a_waiting_write_settles_on_local(LocalEnd::Dispose, true).await;
+}

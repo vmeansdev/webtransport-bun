@@ -1140,6 +1140,13 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Changed
 
+- **A native stream write waiting for send room settles when its stream's
+  send half ends.** A `reset()`, `finish()`, `finishWait()` or `dispose()` on
+  the stream, the peer's STOP_SENDING, a failed transport write or the
+  connection closing now settles a write waiting for send bytes at once (the
+  half's recorded error, else `E_STREAM_RESET`; `E_SESSION_CLOSED` when the
+  connection closed). Until 1.0.0 such a write waited until bytes freed up or
+  until `backpressureTimeoutMs`.
 - **Native stream writes that wait for send room are admitted in order, a
   step at a time.** While a stream write of a session waits for send bytes,
   later writes on that session wait behind it instead of taking the bytes it

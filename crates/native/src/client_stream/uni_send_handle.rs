@@ -67,8 +67,15 @@ impl ClientUniSendHandle {
         self.delivered.store(true, Ordering::Release);
     }
 
-    fn dispose_resources(&self) {
+    /// The half is over: set `finished`, then wake a write waiting for send
+    /// room so it settles now.
+    fn end_half(&self) {
         self.finished.store(true, Ordering::Release);
+        self.write_error_slot.ended.notify_waiters();
+    }
+
+    fn dispose_resources(&self) {
+        self.end_half();
         if let Ok(mut write) = self.write_tx.lock() {
             write.take();
         }
@@ -149,7 +156,7 @@ impl ClientUniSendHandle {
 
     #[napi]
     pub fn finish(&self) -> WtResult<()> {
-        self.finished.store(true, Ordering::Release);
+        self.end_half();
         let tx = self
             .write_tx
             .lock()
@@ -171,7 +178,7 @@ impl ClientUniSendHandle {
 
     pub(crate) async fn finish_wait_inner(&self) -> Result<()> {
         let _probe_method = await_probe::enter(&await_probe::FINISH_METHOD);
-        self.finished.store(true, Ordering::Release);
+        self.end_half();
         let tx = self
             .write_tx
             .lock()
