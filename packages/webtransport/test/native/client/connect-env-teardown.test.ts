@@ -11,9 +11,14 @@ import { createServer, type ServerSession } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
 import { sleep, withTimeout } from "../../helpers/harness.js";
 
+import { terminateConnectWorker } from "../../helpers/terminate-connect-worker.js";
+
 async function withBlockedConnectWorker(
 	take: boolean,
-	run: (worker: Worker, session: () => Promise<ServerSession>) => Promise<void>,
+	run: (
+		terminate: () => void,
+		session: () => Promise<ServerSession>,
+	) => Promise<void>,
 ): Promise<void> {
 	const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 	if (!cert) throw new Error("certificate generation failed");
@@ -29,13 +34,15 @@ async function withBlockedConnectWorker(
 	const worker = new Worker(
 		new URL("../../helpers/blocked-connect-worker.ts", import.meta.url).href,
 	);
+	const gate = new Int32Array(new SharedArrayBuffer(4));
+	const terminate = () => terminateConnectWorker(worker, gate);
 	try {
 		const blocking = new Promise<void>((resolve) =>
 			worker.addEventListener("message", () => resolve(), { once: true }),
 		);
-		worker.postMessage({ port: server.address.port, take });
+		worker.postMessage({ port: server.address.port, take, gate: gate.buffer });
 		await withTimeout(blocking, 8000, "the worker blocks");
-		await run(worker, async () => {
+		await run(terminate, async () => {
 			await withTimeout(
 				(async () => {
 					while (sessions.length === 0) await sleep(5);
@@ -48,7 +55,7 @@ async function withBlockedConnectWorker(
 			return session;
 		});
 	} finally {
-		worker.terminate();
+		terminate();
 		await withTimeout(server.close(), 5000, "server close");
 		cert.cleanup();
 	}
@@ -56,12 +63,12 @@ async function withBlockedConnectWorker(
 
 describe("a native session whose worker is torn down", () => {
 	it("closes when the worker never took it", async () => {
-		await withBlockedConnectWorker(false, async (worker, serverSession) => {
+		await withBlockedConnectWorker(false, async (terminate, serverSession) => {
 			const session = await serverSession();
 			// Gives the client time to register the established session, so
 			// the teardown hook is what closes it; the order is not assumed.
 			await sleep(100);
-			worker.terminate();
+			terminate();
 			const info = await withTimeout(
 				session.closed,
 				3000,
@@ -74,9 +81,9 @@ describe("a native session whose worker is torn down", () => {
 	}, 20_000);
 
 	it("closes when the worker took it and still holds it", async () => {
-		await withBlockedConnectWorker(true, async (worker, serverSession) => {
+		await withBlockedConnectWorker(true, async (terminate, serverSession) => {
 			const session = await serverSession();
-			worker.terminate();
+			terminate();
 			const info = await withTimeout(
 				session.closed,
 				3000,
