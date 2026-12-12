@@ -1,5 +1,6 @@
 //! The send half's byte budget: its counters, tiered reservation, and partial release.
 
+use super::send_admission::StreamRoom;
 use super::*;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -32,19 +33,23 @@ impl StreamBudget {
     /// Reserve `n` send bytes, narrowest tier first, so a stream or session
     /// refusal never takes and gives back global bytes other sessions wait on.
     /// A refusal rolls back the tiers already taken.
+    ///
+    /// The rollbacks wake nobody. A fast-path write refused here, possibly by
+    /// another write's bytes on their way back, always joins the session line,
+    /// and joining wakes its first ready place.
     pub(super) fn try_reserve_send(&self, n: u64) -> Result<SendReservation, Tier> {
         let session = self.session_counter();
         let global = self.global_counter();
-        if !Self::try_counter(&self.stream_queued, n, self.max_stream) {
+        if !take(&self.stream_queued, n, self.max_stream) {
             return Err(Tier::Stream);
         }
-        if !Self::try_counter(session, n, Self::half(self.max_session)) {
-            self.stream_queued.fetch_sub(n, Ordering::Release);
+        if !take(session, n, Self::half(self.max_session)) {
+            self.stream_queued.fetch_sub(n, Ordering::SeqCst);
             return Err(Tier::Session);
         }
-        if !Self::try_counter(global, n, Self::half(self.max_global)) {
-            session.fetch_sub(n, Ordering::Release);
-            self.stream_queued.fetch_sub(n, Ordering::Release);
+        if !take(global, n, Self::half(self.max_global)) {
+            session.fetch_sub(n, Ordering::SeqCst);
+            self.stream_queued.fetch_sub(n, Ordering::SeqCst);
             return Err(Tier::Global);
         }
         Ok(SendReservation {
@@ -52,6 +57,46 @@ impl StreamBudget {
             left: n,
         })
     }
+
+    /// Give back send bytes and offer them to the first ready write waiting in
+    /// the session's line. The counters fall before the line's length is read,
+    /// all SeqCst: a write that joins after that read finds the bytes on its
+    /// first attempt.
+    pub(super) fn release_send(&self, n: u64) {
+        self.stream_queued.fetch_sub(n, Ordering::SeqCst);
+        self.session_counter().fetch_sub(n, Ordering::SeqCst);
+        self.global_counter().fetch_sub(n, Ordering::SeqCst);
+        self.session_metrics.stream_send_line.wake();
+    }
+
+    /// Room on the session and global send halves, whichever is less.
+    pub(super) fn shared_send_room(&self) -> u64 {
+        let session = Self::half(self.max_session)
+            .saturating_sub(self.session_counter().load(Ordering::SeqCst));
+        let global = Self::half(self.max_global)
+            .saturating_sub(self.global_counter().load(Ordering::SeqCst));
+        session.min(global)
+    }
+
+    /// What a waiting write needs to know about this stream.
+    pub(super) fn stream_room(&self) -> StreamRoom {
+        StreamRoom {
+            queued: Arc::clone(&self.stream_queued),
+            cap: self.max_stream,
+            max_reservation: self.max_reservation(),
+        }
+    }
+}
+
+/// Take `n` from `counter` if it stays within `max`. SeqCst, including the
+/// read of a refusal: see [`StreamBudget::release_send`].
+fn take(counter: &AtomicU64, n: u64, max: u64) -> bool {
+    counter
+        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |c| {
+            c.checked_add(n)
+                .and_then(|next| (next <= max).then_some(next))
+        })
+        .is_ok()
 }
 
 /// Send bytes held on all three tiers, given back in parts as the transport
@@ -73,7 +118,7 @@ impl SendReservation {
         let part = n.min(self.left);
         if part > 0 {
             self.left -= part;
-            self.budget.release(part);
+            self.budget.release_send(part);
         }
         part
     }

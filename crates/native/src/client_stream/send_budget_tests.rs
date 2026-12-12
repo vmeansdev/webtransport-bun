@@ -145,17 +145,31 @@ fn a_zero_part_releases_nothing() {
     assert_eq!(counters(&b), (50, 50, 50));
 }
 
-/// Until the session line replaces it, a write parked on its own stream
-/// learns of room through the per-stream notify, so a part must fire it.
-#[tokio::test]
-async fn a_released_part_wakes_a_write_parked_on_the_stream() {
+/// A released part offers its bytes to the session line's first ready place,
+/// which is how a write waiting on its own stream learns of the room.
+#[test]
+fn a_released_part_wakes_the_first_ready_place_in_the_session_line() {
     let b = send_budget();
     let mut reservation = reserve(&b, STREAM_CAP);
+    let line = &b.session_metrics.stream_send_line;
+    let place = line.join(b.stream_room(), 16);
+    assert!(
+        poll_once(place.turn().notified()).is_none(),
+        "not ready yet"
+    );
+    reservation.release_part(16);
+    assert!(poll_once(place.turn().notified()).is_some());
+}
+
+#[test]
+fn a_send_release_through_the_budget_wakes_the_line_not_the_stream_notifier() {
+    let b = send_budget();
+    assert!(b.try_reserve(STREAM_CAP));
+    let place = b.session_metrics.stream_send_line.join(b.stream_room(), 16);
     let notified = b.capacity_notify.notified();
     tokio::pin!(notified);
     notified.as_mut().enable();
-    reservation.release_part(16);
-    tokio::time::timeout(std::time::Duration::from_secs(1), notified)
-        .await
-        .expect("release_part notified the stream's waiters");
+    b.release(16);
+    assert!(poll_once(place.turn().notified()).is_some());
+    assert!(poll_once(notified).is_none());
 }

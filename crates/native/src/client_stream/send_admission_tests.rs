@@ -1,5 +1,6 @@
-//! The session send line on plain counters: order, first-ready selection,
-//! the step and the ask, and the tokio `Notify` behaviour the line relies on.
+//! The session send line: on plain counters (order, first-ready selection,
+//! the step and the ask, and the tokio `Notify` behaviour it relies on), then
+//! wired into the write path, where a test stands in for the write bridge.
 
 use super::send_admission::{ask, floor, LinePlace, StreamRoom, StreamSendLine, Turn};
 use super::send_budget::Tier;
@@ -231,4 +232,445 @@ fn notify_waiters_reaches_a_future_created_before_it_and_no_later_one() {
     ended.notify_waiters();
     assert!(poll_once(early).is_some());
     assert!(poll_once(ended.notified()).is_none());
+}
+
+// ----- the line wired into the write path ---------------------------------
+
+use super::send_budget::SendChunk;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+/// The session's send half: one 32 KiB piece fits, a second waits.
+const HALF: u64 = 32 * 1024;
+const BOUND: Duration = Duration::from_secs(3);
+const LONG_MS: u64 = 10_000;
+
+struct Session {
+    server: Arc<crate::server_metrics::ServerMetrics>,
+    session: Arc<crate::session_registry::SessionMetrics>,
+}
+
+/// A send half whose bridge is the test: chunks wait in `rx` until the test
+/// drops them, which gives their bytes back.
+struct Half {
+    handle: Arc<ClientUniSendHandle>,
+    rx: mpsc::Receiver<StreamCmd>,
+}
+
+impl Session {
+    fn new() -> Self {
+        Self {
+            server: Arc::default(),
+            session: Arc::default(),
+        }
+    }
+
+    fn budget(&self, timeout_ms: u64) -> StreamBudget {
+        StreamBudget {
+            server_metrics: Arc::clone(&self.server),
+            session_metrics: Arc::clone(&self.session),
+            stream_queued: Arc::new(AtomicU64::new(0)),
+            max_global: 1 << 30,
+            max_session: 2 * HALF,
+            max_stream: 2 * HALF,
+            capacity_notify: StreamBudget::new_notify(),
+            direction: BudgetDirection::Receive,
+            backpressure_timeout_ms: timeout_ms,
+            client_log: None,
+        }
+    }
+
+    fn half_with(&self, budget: StreamBudget) -> Half {
+        let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+        Half {
+            handle: Arc::new(ClientUniSendHandle::new_with_budget(tx, Some(budget))),
+            rx,
+        }
+    }
+
+    fn half(&self, timeout_ms: u64) -> Half {
+        self.half_with(self.budget(timeout_ms))
+    }
+
+    fn line(&self) -> &StreamSendLine {
+        &self.session.stream_send_line
+    }
+
+    /// Session and global send counters, which must agree.
+    fn queued(&self) -> u64 {
+        let session = self.session.queued_bytes_send.load(Ordering::SeqCst);
+        let global = self.server.queued_bytes_global_send.load(Ordering::SeqCst);
+        assert_eq!(session, global);
+        session
+    }
+
+    async fn wait_len(&self, len: usize) {
+        let deadline = tokio::time::Instant::now() + BOUND;
+        while self.line().len() != len {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the line never reached {len} (at {})",
+                self.line().len()
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    }
+}
+
+impl Half {
+    fn write(&self, len: u64) -> JoinHandle<std::result::Result<(), String>> {
+        let handle = Arc::clone(&self.handle);
+        tokio::spawn(async move {
+            handle
+                .write_bytes(vec![7; len as usize])
+                .await
+                .map_err(|e| e.reason)
+        })
+    }
+
+    fn chunk(&mut self) -> SendChunk {
+        match self.rx.try_recv() {
+            Ok(StreamCmd::Data(chunk)) => chunk,
+            Ok(_) => panic!("a control command where data was expected"),
+            Err(e) => panic!("no chunk queued: {e:?}"),
+        }
+    }
+}
+
+async fn settled(
+    write: JoinHandle<std::result::Result<(), String>>,
+) -> std::result::Result<(), String> {
+    tokio::time::timeout(BOUND, write)
+        .await
+        .expect("the write settles in time")
+        .expect("write task")
+}
+
+/// Still waiting a while later.
+async fn pending(write: &JoinHandle<std::result::Result<(), String>>) -> bool {
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    !write.is_finished()
+}
+
+/// A write that cannot reserve at once, parked as the line's newest place.
+async fn park(s: &Session, half: &Half, len: u64) -> JoinHandle<std::result::Result<(), String>> {
+    let before = s.line().len();
+    let write = half.write(len);
+    s.wait_len(before + 1).await;
+    write
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn parked_writes_are_admitted_in_the_order_they_parked() {
+    let s = Session::new();
+    let mut holder = s.half(LONG_MS);
+    settled(holder.write(HALF))
+        .await
+        .expect("fills the session");
+    let mut halves: Vec<Half> = (0..3).map(|_| s.half(LONG_MS)).collect();
+    let mut writes = Vec::new();
+    for half in &halves {
+        writes.push(park(&s, half, HALF).await);
+    }
+    let mut held = holder.chunk();
+    for (i, write) in writes.into_iter().enumerate() {
+        for (later, half) in halves.iter().enumerate().skip(i + 1) {
+            assert!(half.rx.is_empty(), "{later} went before {i}");
+        }
+        drop(held);
+        settled(write).await.expect("admitted in turn");
+        held = halves[i].chunk();
+    }
+    drop(held);
+    assert_eq!(s.line().len(), 0);
+    assert_eq!(s.queued(), 0);
+}
+
+/// R1: while anyone waits, a fresh write that would fit joins the back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fresh_write_that_would_fit_joins_the_back_while_anyone_waits_r1() {
+    let s = Session::new();
+    let mut holder = s.half(LONG_MS);
+    settled(holder.write(HALF - 4096)).await.expect("admitted");
+    let mut first = s.half(LONG_MS);
+    let parked = park(&s, &first, HALF).await;
+    let fresh = s.half(LONG_MS);
+    let late = fresh.write(4096);
+    s.wait_len(2).await;
+    assert!(pending(&late).await, "4 KiB fit, but someone was waiting");
+    drop(holder.chunk());
+    settled(parked)
+        .await
+        .expect("the first place is admitted first");
+    assert!(pending(&late).await);
+    drop(first.chunk());
+    settled(late).await.expect("then the fresh write");
+}
+
+/// R2: bytes that do not cover the first ready place's piece stay its own:
+/// a smaller piece behind it does not take them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn freed_bytes_short_of_the_first_place_do_not_go_to_a_place_behind_r2() {
+    let s = Session::new();
+    let mut a = s.half(LONG_MS);
+    let mut b = s.half(LONG_MS);
+    settled(a.write(HALF / 2)).await.expect("admitted");
+    settled(b.write(HALF / 2)).await.expect("admitted");
+    let first = s.half(LONG_MS);
+    let first_write = park(&s, &first, HALF).await;
+    let small = s.half(LONG_MS);
+    let small_write = park(&s, &small, 1024).await;
+    drop(a.chunk());
+    assert!(pending(&small_write).await, "the half step went to nobody");
+    assert!(pending(&first_write).await);
+    drop(b.chunk());
+    settled(first_write).await.expect("the whole piece is free");
+    assert!(pending(&small_write).await);
+}
+
+/// A place that leaves without being admitted gives the turn on, so the next
+/// ready place takes bytes that were already free, long before its own
+/// deadline and with no further release.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_place_that_times_out_or_is_dropped_passes_the_turn_r7() {
+    for dropped in [false, true] {
+        let s = Session::new();
+        let mut holder = s.half(LONG_MS);
+        settled(holder.write(HALF)).await.expect("admitted");
+        let leaver = s.half(if dropped { LONG_MS } else { 300 });
+        let leaving = park(&s, &leaver, HALF).await;
+        let next = s.half(LONG_MS);
+        let next_write = park(&s, &next, HALF / 2).await;
+        let mut held = holder.chunk();
+        held.release_part((HALF / 2) as usize);
+        assert!(pending(&next_write).await, "the leaver is still first");
+        let left = tokio::time::Instant::now();
+        if dropped {
+            leaving.abort();
+        } else {
+            let timed_out = settled(leaving).await;
+            assert!(
+                timed_out.is_err_and(|e| e.starts_with("E_BACKPRESSURE_TIMEOUT")),
+                "the leaver times out"
+            );
+        }
+        settled(next_write)
+            .await
+            .expect("the next place is admitted");
+        assert!(left.elapsed() < Duration::from_secs(1), "dropped={dropped}");
+        drop(held);
+        assert_eq!(s.line().len(), 0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_sessions_end_fails_every_parked_write_and_empties_the_line() {
+    let s = Session::new();
+    let mut holder = s.half(LONG_MS);
+    settled(holder.write(HALF)).await.expect("admitted");
+    let halves: Vec<Half> = (0..3).map(|_| s.half(LONG_MS)).collect();
+    let mut writes = Vec::new();
+    for half in &halves {
+        writes.push(park(&s, half, HALF / 2).await);
+    }
+    s.session.lifecycle.close();
+    for write in writes {
+        assert_eq!(settled(write).await, Err("E_SESSION_CLOSED".to_string()));
+    }
+    assert_eq!(s.line().len(), 0);
+    drop(holder.chunk());
+    assert_eq!(s.queued(), 0);
+}
+
+/// One release that frees room for several waiting pieces admits them all:
+/// each admitted place, leaving, wakes the next.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_large_release_admits_a_chain_of_parked_writes() {
+    let s = Session::new();
+    let mut holder = s.half(LONG_MS);
+    settled(holder.write(HALF)).await.expect("admitted");
+    let halves: Vec<Half> = (0..4).map(|_| s.half(LONG_MS)).collect();
+    let mut writes = Vec::new();
+    for half in &halves {
+        writes.push(park(&s, half, HALF / 4).await);
+    }
+    drop(holder.chunk());
+    for write in writes {
+        settled(write).await.expect("admitted by the one release");
+    }
+    assert_eq!(s.line().len(), 0);
+    assert_eq!(s.queued(), HALF);
+}
+
+/// The line lives in the session's metrics, which a client session and a
+/// server session both carry; a server stream's budget comes from its
+/// deferred config, a client stream's is built with the session's log.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn client_and_server_built_budgets_wait_in_the_line() {
+    for server_built in [false, true] {
+        let s = Session::new();
+        let build = |timeout_ms| {
+            if server_built {
+                DeferredStreamBudgetConfig::new(
+                    Arc::clone(&s.server),
+                    Arc::clone(&s.session),
+                    1 << 30,
+                    2 * HALF,
+                    2 * HALF,
+                    timeout_ms,
+                )
+                .materialize()
+            } else {
+                let (tx, _rx) = mpsc::channel(8);
+                let log = crate::client_log::ClientLogChannel::for_tests(tx, false);
+                StreamBudget {
+                    client_log: Some(log.for_session("client-1", "127.0.0.1", 4433)),
+                    ..s.budget(timeout_ms)
+                }
+            }
+        };
+        let mut holder = s.half_with(build(LONG_MS));
+        settled(holder.write(HALF)).await.expect("admitted");
+        let parked = s.half_with(build(LONG_MS));
+        let write = park(&s, &parked, HALF).await;
+        drop(holder.chunk());
+        settled(write).await.expect("admitted by the release");
+    }
+}
+
+/// R10: a write whose fast path is refused joins the line rather than failing
+/// or polling, and its join wakes the first ready place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_fast_path_joins_the_line_r10() {
+    let s = Session::new();
+    let mut holder = s.half(LONG_MS);
+    settled(holder.write(HALF)).await.expect("admitted");
+    assert_eq!(s.line().len(), 0);
+    let refused = s.half(LONG_MS);
+    let write = refused.write(HALF);
+    s.wait_len(1).await;
+    drop(holder.chunk());
+    settled(write).await.expect("admitted once room frees");
+}
+
+/// A grant that lands as the session ends is dropped outside the line's lock
+/// (its release takes that lock) and the write fails; nothing leaks, nothing
+/// deadlocks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_grant_racing_the_sessions_end_is_given_back_outside_the_lock() {
+    for round in 0..2000u32 {
+        let s = Session::new();
+        let mut holder = s.half(LONG_MS);
+        settled(holder.write(HALF)).await.expect("admitted");
+        let mut parked = s.half(LONG_MS);
+        let write = park(&s, &parked, HALF).await;
+        let held = holder.chunk();
+        let session = Arc::clone(&s.session);
+        let closer = tokio::task::spawn_blocking(move || {
+            for _ in 0..(round % 64) {
+                std::hint::spin_loop();
+            }
+            session.lifecycle.close();
+        });
+        drop(held);
+        closer.await.expect("closer");
+        if let Err(e) = settled(write).await {
+            assert_eq!(e, "E_SESSION_CLOSED", "round {round}");
+        }
+        while let Ok(cmd) = parked.rx.try_recv() {
+            drop(cmd);
+        }
+        assert_eq!(s.line().len(), 0, "round {round}");
+        assert_eq!(s.queued(), 0, "round {round}");
+    }
+}
+
+/// Writers on several streams of one session, room for one piece at a time,
+/// bridges giving bytes back from other threads: every admission after the
+/// first rests on exactly one release, the last on one last single release.
+/// A lost wake shows as a write that waits to its deadline.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn writers_racing_single_releases_never_wait_to_their_deadline() {
+    const STREAMS: usize = 4;
+    const ROUNDS: u32 = 4000;
+    let s = Session::new();
+    let budget = || StreamBudget {
+        max_session: 2 * (HALF / 2),
+        ..s.budget(2_000)
+    };
+    let mut handles = Vec::new();
+    let mut drains = Vec::new();
+    for _ in 0..STREAMS {
+        let (tx, mut rx) = mpsc::channel::<StreamCmd>(STREAM_CHANNEL_CAPACITY);
+        handles.push(Arc::new(ClientUniSendHandle::new_with_budget(
+            tx,
+            Some(budget()),
+        )));
+        drains.push(tokio::spawn(async move {
+            let mut n = 0u32;
+            while let Some(cmd) = rx.recv().await {
+                n = n.wrapping_add(1);
+                for _ in 0..(n % 64) {
+                    std::hint::spin_loop();
+                }
+                drop(cmd);
+            }
+        }));
+    }
+    let started = tokio::time::Instant::now();
+    for round in 0..ROUNDS {
+        let writes: Vec<_> = handles
+            .iter()
+            .map(|handle| {
+                let handle = Arc::clone(handle);
+                tokio::spawn(async move { handle.write_bytes(vec![1; (HALF / 2) as usize]).await })
+            })
+            .collect();
+        for write in writes {
+            let outcome = tokio::time::timeout(BOUND, write)
+                .await
+                .expect("settles")
+                .expect("task");
+            assert!(outcome.is_ok(), "round {round}: {outcome:?}");
+        }
+        assert!(started.elapsed() < Duration::from_secs(120), "time limit");
+    }
+    drop(handles);
+    for drain in drains {
+        tokio::time::timeout(BOUND, drain)
+            .await
+            .expect("drained")
+            .expect("drain task");
+    }
+    assert_eq!(s.line().len(), 0);
+    assert_eq!(s.queued(), 0);
+}
+
+/// R3 on the write path: a place whose own stream is short of room is
+/// skipped, so a ready place behind it is admitted with no further release.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_place_short_of_room_on_its_own_stream_does_not_hold_back_the_line_r3() {
+    let s = Session::new();
+    let roomy = || StreamBudget {
+        max_session: 1 << 30,
+        ..s.budget(LONG_MS)
+    };
+    let mut full = s.half_with(roomy());
+    settled(full.write(2 * HALF))
+        .await
+        .expect("fills its stream");
+    let blocked = park(&s, &full, HALF).await;
+    let mut held = full.chunk();
+    // More than a step, less than the parked piece.
+    held.release_part(20 * 1024);
+    let other = s.half_with(roomy());
+    settled(other.write(1024))
+        .await
+        .expect("admitted past the blocked place");
+    assert!(pending(&blocked).await);
+    drop(held);
+    settled(blocked)
+        .await
+        .expect("admitted once its stream drains");
 }
