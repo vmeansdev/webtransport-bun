@@ -190,11 +190,20 @@ async fn closing_during_accepted_dispatch_still_delivers_the_closed_event() {
 
 #[tokio::test]
 async fn closed_datagram_delivery_waits_for_the_transport_before_releasing_ownership() {
+    close_after_datagram_delivery_stops(false).await;
+}
+
+#[tokio::test]
+async fn closed_datagram_delivery_reports_the_peers_close_code_and_reason() {
+    close_after_datagram_delivery_stops(true).await;
+}
+
+async fn close_after_datagram_delivery_stops(peer_closes: bool) {
     use crate::SessionEvent;
     tokio::time::timeout(Duration::from_secs(5), async {
         let owner = unique_registry_owner();
         let (tx, mut events) = tokio::sync::mpsc::channel(8);
-        let (metrics, _shutdown, port) = start_loopback_server(owner, &Default::default(), tx);
+        let (metrics, shutdown, port) = start_loopback_server(owner, &Default::default(), tx);
         let cfg = crate::client::insecure_loopback_client_config().unwrap();
         let endpoint = wtransport::Endpoint::client(cfg).unwrap();
         let client = endpoint
@@ -219,17 +228,33 @@ async fn closed_datagram_delivery_waits_for_the_transport_before_releasing_owner
                 .is_err(),
             "closing datagram delivery released a live transport"
         );
-        session_registry::close_session(&session.id, 7, "done");
-        match client.accept_bi().await.unwrap_err() {
-            wtransport::error::ConnectionError::ApplicationClosed(close) => {
-                assert_eq!(close.code().into_inner(), 7);
-                assert_eq!(close.reason(), b"done");
+        let started = Instant::now();
+        if peer_closes {
+            client.close_session(8, "peer finished");
+        } else {
+            session_registry::close_session(&session.id, 7, "done");
+            drop(shutdown);
+            match client.accept_bi().await.unwrap_err() {
+                wtransport::error::ConnectionError::ApplicationClosed(close) => {
+                    assert_eq!(close.code().into_inner(), 7);
+                    assert_eq!(close.reason(), b"done");
+                }
+                other => panic!("expected the session close, got {other:?}"),
             }
-            other => panic!("expected the session close, got {other:?}"),
         }
-        assert!(
-            matches!(events.recv().await, Some(SessionEvent::Closed { id, .. }) if id == session.id)
-        );
+        let Some(SessionEvent::Closed { id, code, reason }) = events.recv().await else {
+            panic!("expected Closed after Accepted");
+        };
+        assert_eq!(id, session.id);
+        if peer_closes {
+            assert_eq!(code, Some(8));
+            assert_eq!(reason.as_deref(), Some("peer finished"));
+        } else {
+            assert!(
+                started.elapsed() < Duration::from_millis(500),
+                "server shutdown must stay prompt"
+            );
+        }
         assert_eq!(session_registry::owner_entry_count(owner), 0);
     })
     .await

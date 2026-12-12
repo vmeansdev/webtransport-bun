@@ -226,9 +226,10 @@ pub(super) fn spawn_datagram_receive_loop(
                     }
                 }
             }
-            // A local close drops the delivery receiver before its capsule is
-            // flushed. Keep ownership while the driver finishes that close.
-            conn_dgram.session_ended().await;
+            // Either peer can finish closing after the delivery receiver is
+            // dropped. Resolve the same terminal reason as the other transport exits.
+            let close_err = conn_dgram.closed().await;
+            let (code, reason) = resolve_close_info(&conn_dgram, &close_err).await;
             emit_session_closed(
                 &id,
                 &conn_dgram,
@@ -236,8 +237,8 @@ pub(super) fn spawn_datagram_receive_loop(
                 &sm_dgram,
                 &mut counters,
                 &closed_tx,
-                None,
-                None,
+                code,
+                reason,
                 "terminal session",
             )
             .await;
