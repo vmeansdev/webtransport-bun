@@ -1708,8 +1708,10 @@ async fn a_discarded_incoming_bidi_stream_finishes_its_reply() {
 /// nor the FIN it gets on a live connection.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn letting_go_after_the_connection_closed_sends_nothing() {
-    let b = send_budget(5000, 1 << 20);
     for how in [LetGo::Drop, LetGo::Dispose] {
+        // A budget per round: the first round's closed connection ends the
+        // session the budget belongs to, and a write on it then fails.
+        let b = send_budget(5000, 1 << 20);
         let lb = loopback_pair().await;
         let uni = open_uni_handle(&lb, &b).await;
         uni.write_bytes(vec![1]).await.expect("write");
