@@ -23,6 +23,9 @@ release date is set.
 `docs/release-status.json` is bound to no candidate (`candidate.commit: null`,
 readiness `pending`) and every claim is `pending` with no evidence IDs.
 
+The [12 December remediation audit](GA-1.0.0-remediation-audit-2026-12-12.md)
+records the branch tests, verified fixes and outstanding Linux memory gate.
+
 Why: all previously recorded evidence was bound to the pre-rewrite candidate
 `875dfbfe…`, which no longer exists after the 2026-10 history rewrite (see
 `docs/HISTORY_REWRITE_2026-10.md`), and was already stale (the branch had moved
