@@ -1,5 +1,7 @@
 # 1.0.0 Release-Readiness Audit — Round 4 (`ace1dc6a` / `development`, 2026-12-12)
 
+For the disposition of these findings and the subsequent gate runs, see the [remediation audit](GA-1.0.0-remediation-audit-2026-12-12.md).
+
 Four parallel adversarial audits were executed against `development` at `ace1dc6a` (after PRs #35–#39):
 1. **Native Engine & Vendored Forks** (`crates/native/`, `vendor/quinn-proto-fork/`, `vendor/wtransport-fork/`)
 2. **WASM Engine & TypeScript Surface** (`crates/wasm/`, `packages/webtransport/src/`)

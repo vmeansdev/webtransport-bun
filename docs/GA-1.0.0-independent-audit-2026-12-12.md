@@ -1,5 +1,7 @@
 # Independent 1.0.0 release audit, 12 December 2026
 
+For fixes, subsequent verification and open release gates, see the [remediation audit](GA-1.0.0-remediation-audit-2026-12-12.md).
+
 **Hold the release candidate and stable tags. This audit found one P0, six P1s and open P2 and P3 issues.** The release job rejects its own successful Chromium report before it can create a GitHub release. The P1 findings affect two mandatory evidence producers, three engine paths and the advertised minimum Bun version.
 
 The audit target was `d307739d3f2f1cd1a374feb9acf8d77997272817` on `docs/ga-audit-round-4-report`. Its only change from `ace1dc6a` is the round-four report itself. The initial code review, gate runs and evidence checks were recorded before reading that report. The comparison below then checked its individual claims. Here P0 means a demonstrated blocker to cutting an RC, P1 means a GA blocker or serious runtime defect, P2 means a material but narrower defect, and P3 means limited impact or hardening. The unbound candidate is a release prerequisite and is counted separately from software defects. [Audited commit](https://github.com/vmeansdev/webtransport-bun/commit/d307739d3f2f1cd1a374feb9acf8d77997272817) · [Round four](GA-1.0.0-audit-round-4-2026-12-12.md)
