@@ -1,6 +1,18 @@
 //! QPACK dynamic encoder state and table management.
 
 use super::*;
+use std::collections::HashMap;
+
+/// Each outstanding positive-RIC section needs to retain its references until
+/// the peer acknowledges the section or cancels the stream. Bound these even
+/// when all referenced inserts are already known to the peer.
+pub(super) const MAX_OUTSTANDING_SECTIONS: usize = 128;
+
+#[derive(Debug, Clone)]
+pub(super) struct SectionReferences {
+    pub(super) first: u64,
+    pub(super) ric: u64,
+}
 
 /// Encoder-side dynamic table + helpers to emit encoder-stream inserts.
 /// Outbound HEADERS use literals while the effective capacity is 0 (the RFC 9204
@@ -17,9 +29,9 @@ pub struct QpackEncoder {
     pub(super) peer_max_capacity: usize,
     /// The peer's SETTINGS_QPACK_BLOCKED_STREAMS.
     pub(super) peer_blocked_streams: u64,
-    /// Required Insert Counts of sent sections that may still be blocked at the
-    /// peer's decoder (RIC above the Known Received Count when sent).
-    pub(super) blocking_rics: Vec<u64>,
+    /// At most one unacknowledged dynamic section per stream. Subsequent
+    /// sections on that stream can still be sent as literals.
+    pub(super) pending_sections: HashMap<u64, SectionReferences>,
 }
 
 impl QpackEncoder {
@@ -32,7 +44,7 @@ impl QpackEncoder {
             local_max_capacity: max_capacity,
             peer_max_capacity: max_capacity,
             peer_blocked_streams: u64::MAX,
-            blocking_rics: Vec::new(),
+            pending_sections: HashMap::new(),
         }
     }
 
@@ -45,7 +57,7 @@ impl QpackEncoder {
             local_max_capacity,
             peer_max_capacity: 0,
             peer_blocked_streams: 0,
-            blocking_rics: Vec::new(),
+            pending_sections: HashMap::new(),
         }
     }
 
@@ -84,7 +96,6 @@ impl QpackEncoder {
             .filter(|known| *known <= self.table.insert_count())
             .ok_or(QpackError::Invalid)?;
         self.known_received_count = known;
-        self.prune_blocking();
         Ok(())
     }
 
@@ -93,23 +104,61 @@ impl QpackEncoder {
         if ric > self.known_received_count {
             self.known_received_count = ric.min(self.table.insert_count());
         }
-        self.prune_blocking();
     }
 
-    pub(super) fn prune_blocking(&mut self) {
-        let krc = self.known_received_count;
-        self.blocking_rics.retain(|ric| *ric > krc);
+    pub fn outstanding_sections(&self) -> usize {
+        self.pending_sections.len()
+    }
+
+    pub(super) fn may_track_section(&self, stream_id: u64) -> bool {
+        self.outstanding_sections() < MAX_OUTSTANDING_SECTIONS
+            && !self.pending_sections.contains_key(&stream_id)
+    }
+
+    pub(crate) fn apply_decoder_instruction(
+        &mut self,
+        instruction: DecoderInstruction,
+    ) -> Result<(), QpackError> {
+        match instruction {
+            DecoderInstruction::InsertCountIncrement(delta) => self.note_peer_ici(delta)?,
+            DecoderInstruction::SectionAcknowledgement(sid) => {
+                let section = self
+                    .pending_sections
+                    .remove(&sid)
+                    .ok_or(QpackError::Invalid)?;
+                self.note_section_ack(section.ric);
+            }
+            DecoderInstruction::StreamCancellation(sid) => {
+                self.pending_sections.remove(&sid);
+            }
+        }
+        Ok(())
+    }
+
+    /// The table evicts oldest first. Retaining everything from the oldest
+    /// outstanding reference also protects sections whose inserts are known
+    /// to the peer but whose HEADERS have yet to be processed.
+    fn eviction_floor(&self) -> u64 {
+        self.pending_sections
+            .values()
+            .map(|section| section.first - 1)
+            .fold(self.known_received_count, u64::min)
     }
 
     /// May one more section reference an insert the peer has not acknowledged?
     pub(super) fn may_block_another_stream(&self) -> bool {
-        (self.blocking_rics.len() as u64) < self.peer_blocked_streams
+        let blocking = self
+            .pending_sections
+            .values()
+            .filter(|section| section.ric > self.known_received_count)
+            .count();
+        (blocking as u64) < self.peer_blocked_streams
     }
 
     /// Emit a Set Dynamic Table Capacity instruction and apply it locally.
     pub fn set_capacity_instruction(&mut self, capacity: usize) -> Result<Vec<u8>, QpackError> {
         self.table
-            .set_capacity_with_ack_floor(capacity, Some(self.known_received_count))?;
+            .set_capacity_with_ack_floor(capacity, Some(self.eviction_floor()))?;
         let mut out = Vec::new();
         // 001 capacity (5+)
         qpack_int(0x20, 5, capacity as u64, &mut out);
@@ -132,7 +181,7 @@ impl QpackEncoder {
         self.table.insert_with_ack_floor(
             name.to_string(),
             value.to_string(),
-            Some(self.known_received_count),
+            Some(self.eviction_floor()),
         )?;
         Ok(out)
     }
@@ -140,7 +189,7 @@ impl QpackEncoder {
     /// Absolute insert index of a dynamic entry matching name+value, if any.
     pub fn find_absolute(&self, name: &str, value: &str) -> Option<u64> {
         let count = self.table.insert_count();
-        for abs in 1..=count {
+        for abs in self.table.oldest_absolute()?..=count {
             if let Some((n, v)) = self.table.get_absolute(abs) {
                 if n == name && v == value {
                     return Some(abs);

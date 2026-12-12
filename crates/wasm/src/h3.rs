@@ -268,8 +268,8 @@ pub use encode_headers::{
 use encode_headers::{encode_required_insert_count, qpack_literal};
 pub use encoder::QpackEncoder;
 pub use qpack_streams::{
-    encode_insert_count_increment, encode_section_acknowledgement, feed_decoder_stream,
-    feed_encoder_stream,
+    encode_insert_count_increment, encode_section_acknowledgement, encode_stream_cancellation,
+    feed_decoder_stream, feed_encoder_stream, DecoderInstruction,
 };
 use static_table::qpack_static;
 

@@ -71,8 +71,15 @@ impl WtEndpoint {
     ) -> ReadOutcome {
         let mut final_outcome = ReadOutcome::Open;
         for _ in 0..MAX_READ_BATCHES_PER_PUMP {
-            let mut data = Vec::with_capacity(PROTOCOL_READ_CHUNK.min(PROTOCOL_READ_BUF_CAP));
-            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, PROTOCOL_READ_CHUNK);
+            // While a complete section waits for encoder inserts, let QUIC
+            // hold further bytes, but keep observing a peer reset.
+            let limit = if self.qpack_read_blocked(h, id) {
+                0
+            } else {
+                PROTOCOL_READ_CHUNK
+            };
+            let mut data = Vec::with_capacity(limit.min(PROTOCOL_READ_BUF_CAP));
+            let outcome = read_stream(self.conns.get_mut(&h), id, &mut data, limit);
             let made_progress = !data.is_empty();
             if made_progress {
                 match kind {
@@ -105,7 +112,11 @@ impl WtEndpoint {
                 break;
             }
         }
-        final_outcome
+        if final_outcome == ReadOutcome::Finished && self.qpack_read_blocked(h, id) {
+            ReadOutcome::Open
+        } else {
+            final_outcome
+        }
     }
 
     fn read_primary_connect(&mut self, h: ConnectionHandle, id: StreamId) {
@@ -122,12 +133,12 @@ impl WtEndpoint {
         if matches!(final_outcome, ReadOutcome::Finished | ReadOutcome::Reset(_)) {
             // Only emit SessionClosed if this CONNECT was still pending
             // (Failure path already closed + reset/stop'd).
-            let closed_pending = self
+            if self
                 .sessions
-                .get_mut(&h)
-                .and_then(|s| s.pending_client_connects.remove(&id))
-                .is_some();
-            if closed_pending {
+                .get(&h)
+                .is_some_and(|s| s.pending_client_connects.contains_key(&id))
+            {
+                self.reset_pending_connect(h, id, 0);
                 if let Some(&conn) = self.handle_to_id.get(&h) {
                     self.push_session_closed(
                         conn,
@@ -160,16 +171,6 @@ impl WtEndpoint {
 
     fn read_peer_in_stream(&mut self, h: ConnectionHandle, id: StreamId, now: Instant) {
         let required_slots = self.required_event_slots_for_read(h, id);
-        let is_connect_stream = self
-            .sessions
-            .get(&h)
-            .map(|s| s.is_wt_connect(id))
-            .unwrap_or(false);
-        let is_primary_connect = self
-            .sessions
-            .get(&h)
-            .map(|s| s.connect_stream == Some(id))
-            .unwrap_or(false);
         let mut final_outcome = ReadOutcome::Open;
         for _ in 0..MAX_READ_BATCHES_PER_PUMP {
             if self.in_stream_paused(h, id) {
@@ -182,6 +183,10 @@ impl WtEndpoint {
                 self.set_last_error("E_QUEUE_FULL: event queue item cap reached");
                 self.enqueue_capacity_waiter(h);
                 return;
+            }
+            if self.qpack_read_blocked(h, id) {
+                final_outcome = read_stream(self.conns.get_mut(&h), id, &mut Vec::new(), 0);
+                break;
             }
             let read_limit = self.in_stream_read_limit(h, id);
             let mut data = Vec::with_capacity(read_limit.min(DATA_READ_BUF_CAP));
@@ -201,12 +206,28 @@ impl WtEndpoint {
                 break;
             }
         }
+        let Some(s) = self.sessions.get(&h) else {
+            return;
+        };
+        let is_connect_stream = s.is_wt_connect(id);
+        let is_primary_connect = s.connect_stream == Some(id);
         match final_outcome {
+            // The complete field section can still be decoded when the
+            // encoder stream catches up, even if its own stream has a FIN.
+            ReadOutcome::Finished if self.qpack_read_blocked(h, id) => return,
             ReadOutcome::Finished => {
                 self.release_unattributed_stream(h, id);
                 self.retire_in_stream(h, id);
             }
             ReadOutcome::Reset(code) => {
+                // end_wt_session cancels the read for an established CONNECT.
+                if !is_connect_stream
+                    && s.in_streams.get(&id).is_some_and(|st| {
+                        st.is_bidi && st.kind.is_none_or(|k| k == h3::frame::HEADERS)
+                    })
+                {
+                    self.cancel_qpack_read(h, id);
+                }
                 if let Some(code) = classify_peer_stream_code(code) {
                     self.emit_stream_reset(h, id, code);
                 }

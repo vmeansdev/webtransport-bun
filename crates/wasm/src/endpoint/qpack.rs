@@ -2,6 +2,26 @@
 
 use super::*;
 
+impl Session {
+    pub(super) fn encode_connect_request(&mut self, stream_id: StreamId) -> h3::EncodedHeaders {
+        self.qpack_encoder_send
+            .and_then(|_| {
+                h3::encode_connect_request_with(
+                    &mut self.qpack_encoder,
+                    u64::from(stream_id),
+                    &self.authority,
+                    "/",
+                )
+                .ok()
+            })
+            .unwrap_or_else(|| h3::EncodedHeaders {
+                headers_frame: h3::encode_connect_request(&self.authority, "/"),
+                encoder_stream: Vec::new(),
+                ric: 0,
+            })
+    }
+}
+
 impl WtEndpoint {
     pub(super) fn write_encoded_headers(
         &mut self,
@@ -15,41 +35,54 @@ impl WtEndpoint {
             }
         }
         self.write_protocol(h, stream_id, &encoded.headers_frame, false);
-        if encoded.ric > 0 {
-            if let Some(s) = self.sessions.get_mut(&h) {
-                s.pending_section_ric
-                    .insert(u64::from(stream_id), encoded.ric);
-            }
-        }
     }
 
-    pub(super) fn encode_status_for_session(
+    pub(super) fn write_status_headers(
         &mut self,
         h: ConnectionHandle,
+        sid: StreamId,
         status: &str,
-    ) -> h3::EncodedHeaders {
-        self.sessions
-            .get_mut(&h)
-            .and_then(|s| h3::encode_status_response_with(&mut s.qpack_encoder, status).ok())
+    ) {
+        let Some(s) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        let response = s
+            .qpack_encoder_send
+            .and_then(|_| {
+                h3::encode_status_response_with(&mut s.qpack_encoder, u64::from(sid), status).ok()
+            })
             .unwrap_or_else(|| h3::EncodedHeaders {
                 headers_frame: h3::encode_status_response(status),
                 encoder_stream: Vec::new(),
                 ric: 0,
-            })
+            });
+        self.write_encoded_headers(h, sid, response);
     }
 
-    pub(super) fn encode_connect_ok_for_session(
-        &mut self,
-        h: ConnectionHandle,
-    ) -> h3::EncodedHeaders {
+    /// Abandon our decoder's side of an HTTP request stream. The peer may
+    /// already have sent dynamic references even if no HEADERS arrived here.
+    /// Our outbound references live until its decoder sends an ACK or cancel.
+    pub(super) fn cancel_qpack_read(&mut self, h: ConnectionHandle, sid: StreamId) {
+        let Some(s) = self.sessions.get_mut(&h) else {
+            return;
+        };
+        s.qpack_blocked_streams.remove(&sid);
+        if s.qpack_decoder.max_table_capacity() > 0 {
+            if let Some(decoder) = s.qpack_decoder_send {
+                self.write_protocol(
+                    h,
+                    decoder,
+                    &h3::encode_stream_cancellation(u64::from(sid)),
+                    false,
+                );
+            }
+        }
+    }
+
+    pub(super) fn qpack_read_blocked(&self, h: ConnectionHandle, sid: StreamId) -> bool {
         self.sessions
-            .get_mut(&h)
-            .and_then(|s| h3::encode_connect_response_ok_with(&mut s.qpack_encoder).ok())
-            .unwrap_or_else(|| h3::EncodedHeaders {
-                headers_frame: h3::encode_connect_response_ok(),
-                encoder_stream: Vec::new(),
-                ric: 0,
-            })
+            .get(&h)
+            .is_some_and(|s| s.qpack_blocked_streams.contains(&sid))
     }
 
     pub(super) fn emit_qpack_section_ack(

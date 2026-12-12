@@ -69,8 +69,7 @@ impl WtEndpoint {
             };
 
             if !headers_are_webtransport_connect(&headers) {
-                let resp = self.encode_status_for_session(h, "404");
-                self.write_encoded_headers(h, stream_id, resp);
+                self.write_status_headers(h, stream_id, "404");
                 self.finish_protocol(h, stream_id);
                 continue;
             }
@@ -97,8 +96,7 @@ impl WtEndpoint {
                 Ok(()) => {}
                 Err(err) if err.starts_with("E_RATE_LIMITED") => {
                     self.set_last_error(err);
-                    let resp = self.encode_status_for_session(h, "429");
-                    self.write_encoded_headers(h, stream_id, resp);
+                    self.write_status_headers(h, stream_id, "429");
                     self.finish_protocol(h, stream_id);
                     continue;
                 }
@@ -131,14 +129,12 @@ impl WtEndpoint {
             if active >= self.wt_max_sessions as usize {
                 self.rate_limiter.release_session(id, session_id);
                 self.set_last_error("E_LIMIT_EXCEEDED: SETTINGS_WT_MAX_SESSIONS exceeded");
-                let resp = self.encode_status_for_session(h, "429");
-                self.write_encoded_headers(h, stream_id, resp);
+                self.write_status_headers(h, stream_id, "429");
                 self.finish_protocol(h, stream_id);
                 continue;
             }
 
-            let resp = self.encode_connect_ok_for_session(h);
-            self.write_encoded_headers(h, stream_id, resp);
+            self.write_status_headers(h, stream_id, "200");
             if let Some(s) = self.sessions.get_mut(&h) {
                 if !s.established || s.connect_stream.is_none() {
                     s.connect_stream = Some(stream_id);

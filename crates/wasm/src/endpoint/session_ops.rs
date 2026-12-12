@@ -48,18 +48,7 @@ impl WtEndpoint {
             self.set_last_error("E_LIMIT_EXCEEDED: stream capacity unavailable");
             return -1;
         };
-        let encoded = match h3::encode_connect_request_with(
-            &mut session.qpack_encoder,
-            &session.authority,
-            "/",
-        ) {
-            Ok(encoded) => encoded,
-            Err(_) => h3::EncodedHeaders {
-                headers_frame: h3::encode_connect_request(&session.authority, "/"),
-                encoder_stream: Vec::new(),
-                ric: 0,
-            },
-        };
+        let encoded = session.encode_connect_request(bidi);
         session.connect_deadline = None;
         session.pending_client_connects.insert(
             bidi,
@@ -109,7 +98,6 @@ impl WtEndpoint {
         } else {
             session.extra_sessions.remove(&sid);
         }
-        session.pending_client_connects.remove(&sid);
         session.capsules.remove(&sid);
         session.extra_rx.remove(&sid);
         session.datagrams_dropped.remove(&u64::from(sid));
@@ -117,15 +105,11 @@ impl WtEndpoint {
             // Leave the STOP_SENDING for when the peer has acknowledged the
             // capsule and FIN (see `connect_stop_after_fin_ack`).
             session.connect_stop_after_fin_ack.insert(sid);
+            self.cancel_qpack_read(h, sid);
             let frame = crate::capsule::close_data_frame(code, reason);
             self.write_protocol(h, sid, &frame, true);
         } else {
-            // An aborted CONNECT has nothing left to send.
-            session.pending_out.remove(&sid);
-            if let Some(conn) = self.conns.get_mut(&h) {
-                let _ = conn.send_stream(sid).reset(VarInt::from_u32(code));
-                let _ = conn.recv_stream(sid).stop(VarInt::from_u32(code));
-            }
+            self.reset_pending_connect(h, sid, code);
         }
         self.rate_limiter.release_session(conn_id, u64::from(sid));
         // Forget the CONNECT stream so it stops counting toward admission.
@@ -135,6 +119,21 @@ impl WtEndpoint {
         self.push_session_closed(conn_id, session_id, code, String::new(), String::new());
         self.refresh_idle_deadline(h);
         true
+    }
+
+    /// Abort a CONNECT before establishment, including all of its buffered
+    /// input and output. A later response cannot promote the removed request.
+    pub(super) fn reset_pending_connect(&mut self, h: ConnectionHandle, sid: StreamId, code: u32) {
+        if let Some(s) = self.sessions.get_mut(&h) {
+            s.pending_client_connects.remove(&sid);
+            s.pending_out.remove(&sid);
+        }
+        if let Some(conn) = self.conns.get_mut(&h) {
+            let code = VarInt::from_u32(code);
+            let _ = conn.send_stream(sid).reset(code);
+            let _ = conn.recv_stream(sid).stop(code);
+        }
+        self.cancel_qpack_read(h, sid);
     }
 
     /// Tell the peer this session is draining (§6): it should stop starting new

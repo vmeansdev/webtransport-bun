@@ -217,8 +217,13 @@ fn connect_fails_closed_on_session_limit_and_id_space() {
         .contains("maxSessions"));
 
     let mut client2 = WtEndpoint::new(false, caddr, saddr).unwrap();
-    client2.next_id = u32::MAX;
+    client2.next_id = u32::MAX - 1;
+    assert_eq!(client2.connect("localhost"), i64::from(u32::MAX - 1));
     assert_eq!(client2.connect("localhost"), -1);
+    assert_eq!(client2.inner.open_connections(), 1);
+    assert_eq!(client2.conns.len(), 1);
+    assert_eq!(client2.handshake_reservations.len(), 1);
+    assert_eq!(client2.session_reservations.len(), 1);
     assert!(client2
         .take_last_error()
         .unwrap_or_default()
@@ -659,4 +664,57 @@ fn open_wt_session_stream_capacity_unavailable_arm() {
             .contains("stream capacity unavailable"),
         "expected stream capacity arm"
     );
+}
+
+#[test]
+fn closing_or_expiring_a_blocked_secondary_connect_retires_its_parser_and_output() {
+    for expire in [true, false] {
+        let (mut client, h, cid) = client_with_established_peer(2);
+        let sid = StreamId::new(Side::Client, Dir::Bi, 1);
+        let now = Instant::now();
+        let reply = h3::encode_status_response_with(
+            &mut h3::QpackEncoder::new(1024),
+            u64::from(sid),
+            "200",
+        )
+        .unwrap();
+        let s = client.sessions.get_mut(&h).unwrap();
+        s.qpack_decoder = h3::QpackDecoder::new(&h3::QpackLocalSettings {
+            max_table_capacity: 1024,
+            max_blocked_streams: 1,
+        });
+        s.pending_client_connects.insert(
+            sid,
+            PendingClientConnect {
+                rx: reply.headers_frame,
+                deadline: Some(now),
+            },
+        );
+        s.pending_out.insert(
+            sid,
+            PendingOut {
+                buf: h3::encode_connect_request("localhost", "/"),
+                fin: false,
+            },
+        );
+        client.parse_pending_client_connect(h, sid);
+        assert!(client.qpack_read_blocked(h, sid));
+
+        if expire {
+            client.handle_timeout(now);
+        } else {
+            assert!(client.close_wt_session(cid, u64::from(sid), 0, b""));
+        }
+        let s = client.sessions.get_mut(&h).unwrap();
+        assert_eq!(s.active_wt_count(), 1);
+        assert!(s.qpack_blocked_streams.is_empty());
+        assert!(s.pending_out.is_empty());
+        assert!(s.pending_client_connects.is_empty());
+        h3::feed_encoder_stream(&mut s.qpack_decoder, &reply.encoder_stream).unwrap();
+        client.retry_blocked_connects(h);
+        assert!(client.sessions[&h].extra_sessions.is_empty());
+        assert!(!client.close_wt_session(cid, u64::from(sid), 0, b""));
+        assert_eq!(client.events.iter().filter(|e| matches!(e, WtEvent::SessionClosed { session_id, .. } if *session_id == u64::from(sid))).count(), 1);
+        assert!(client.sessions[&h].resolve_wt_session(0).is_some());
+    }
 }

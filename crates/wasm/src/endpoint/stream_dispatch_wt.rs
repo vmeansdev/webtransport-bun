@@ -83,7 +83,7 @@ impl WtEndpoint {
         if st.handle.is_none() {
             let handle = self.next_stream;
             let session_id = st.wt_session_id.unwrap_or(0);
-            let Some(next_stream) = self.next_stream.checked_add(1) else {
+            if i32::try_from(handle).is_err() {
                 release_recv_credit(&mut s.recv_flow, session_id, st.is_bidi);
                 st.buf.clear();
                 return InStreamRoute::RejectWt {
@@ -91,7 +91,7 @@ impl WtEndpoint {
                     bidi: st.is_bidi,
                     code: remap_wt_app_error(0),
                 };
-            };
+            }
             let Some(&conn_id) = self.handle_to_id.get(&h) else {
                 return InStreamRoute::None;
             };
@@ -129,7 +129,7 @@ impl WtEndpoint {
                     };
                 }
             };
-            self.next_stream = next_stream;
+            self.next_stream += 1;
             st.handle = Some(handle);
             self.stream_index.insert(handle, (h, id));
             self.rev_index.insert((h, id), handle);

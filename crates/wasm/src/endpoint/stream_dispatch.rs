@@ -176,6 +176,14 @@ impl WtEndpoint {
         bidi: bool,
         code: VarInt,
     ) {
+        if self
+            .sessions
+            .get(&h)
+            .and_then(|s| s.in_streams.get(&id))
+            .is_some_and(|st| st.kind == Some(h3::frame::HEADERS) && st.is_bidi)
+        {
+            self.cancel_qpack_read(h, id);
+        }
         if let Some(conn) = self.conns.get_mut(&h) {
             let _ = conn.recv_stream(id).stop(code);
             if should_reset_send_on_wt_reject(bidi) {

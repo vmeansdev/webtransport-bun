@@ -691,7 +691,7 @@ fn process_in_stream_rejects_when_handle_space_exhausted() {
     let mut server2 = WtEndpoint::new(true, saddr, caddr).unwrap();
     server2.handle_to_id.insert(h, 2);
     server2.id_to_handle.insert(2, h);
-    server2.next_stream = u32::MAX;
+    server2.next_stream = i32::MAX as u32 + 1;
     let _ = server2
         .rate_limiter
         .attach_connection(2, caddr, Instant::now());
@@ -723,6 +723,9 @@ fn process_in_stream_rejects_when_handle_space_exhausted() {
         server2.take_last_error().as_deref(),
         Some("E_LIMIT_EXCEEDED: stream handle space exhausted")
     );
+    assert!(server2.stream_index.is_empty());
+    assert!(server2.stream_reservations.is_empty());
+    assert!(!server2.sessions[&h].in_streams.contains_key(&wt2));
 }
 
 #[test]

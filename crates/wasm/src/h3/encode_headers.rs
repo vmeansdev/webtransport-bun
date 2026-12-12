@@ -26,10 +26,11 @@ pub(super) enum FieldSource {
 /// literal. On `Err` the encoder is left unchanged.
 pub(super) fn encode_section_with(
     encoder: &mut QpackEncoder,
+    stream_id: u64,
     fields: &[(&str, &str)],
     literal_frame: impl FnOnce() -> Vec<u8>,
 ) -> Result<EncodedHeaders, QpackError> {
-    if encoder.table.max_capacity() == 0 {
+    if encoder.table.max_capacity() == 0 || !encoder.may_track_section(stream_id) {
         return Ok(EncodedHeaders {
             headers_frame: literal_frame(),
             encoder_stream: Vec::new(),
@@ -61,12 +62,14 @@ pub(super) fn encode_section_with(
     }
     // A later insert may have evicted an entry an earlier field points at.
     let mut ric = 0;
+    let mut first = u64::MAX;
     for source in &sources {
         if let FieldSource::Dynamic(abs) = source {
             if scratch.table.get_absolute(*abs).is_none() {
                 return Err(QpackError::Invalid);
             }
             ric = ric.max(*abs);
+            first = first.min(*abs);
         }
     }
     let base = if ric == 0 {
@@ -85,8 +88,10 @@ pub(super) fn encode_section_with(
             FieldSource::Literal => qpack_literal(name, value, &mut out),
         }
     }
-    if ric > scratch.known_received_count {
-        scratch.blocking_rics.push(ric);
+    if ric > 0 {
+        scratch
+            .pending_sections
+            .insert(stream_id, encoder::SectionReferences { first, ric });
     }
     *encoder = scratch;
     Ok(EncodedHeaders {
@@ -99,11 +104,13 @@ pub(super) fn encode_section_with(
 /// Build CONNECT request HEADERS, using the dynamic table when the peer allows.
 pub fn encode_connect_request_with(
     encoder: &mut QpackEncoder,
+    stream_id: u64,
     authority: &str,
     path: &str,
 ) -> Result<EncodedHeaders, QpackError> {
     encode_section_with(
         encoder,
+        stream_id,
         &[
             (":method", "CONNECT"),
             (":protocol", "webtransport"),
@@ -118,17 +125,19 @@ pub fn encode_connect_request_with(
 /// Build a `:status` response, using the dynamic table when the peer allows.
 pub fn encode_status_response_with(
     encoder: &mut QpackEncoder,
+    stream_id: u64,
     status: &str,
 ) -> Result<EncodedHeaders, QpackError> {
-    encode_section_with(encoder, &[(":status", status)], || {
+    encode_section_with(encoder, stream_id, &[(":status", status)], || {
         encode_status_response(status)
     })
 }
 
 pub fn encode_connect_response_ok_with(
     encoder: &mut QpackEncoder,
+    stream_id: u64,
 ) -> Result<EncodedHeaders, QpackError> {
-    encode_status_response_with(encoder, "200")
+    encode_status_response_with(encoder, stream_id, "200")
 }
 
 /// Encode Required Insert Count + Base prefix for a field section (RFC 9204 §4.5.1).

@@ -457,6 +457,8 @@ fn encode_status_and_connect_ok_fall_back_when_dynamic_qpack_insert_fails() {
     // Tiny dynamic table cannot hold ":status"/code → encode_*_with Err → static fallback.
     let (mut server, h, sid) = server_with_request(h3::encode_get_request("localhost", "/x"));
     server.sessions.get_mut(&h).unwrap().qpack_encoder = h3::QpackEncoder::new(8);
+    server.sessions.get_mut(&h).unwrap().qpack_encoder_send =
+        Some(StreamId::new(Side::Server, Dir::Uni, 1));
     server.parse_server_connect(h, sid);
     assert!(
         server
@@ -473,6 +475,8 @@ fn encode_status_and_connect_ok_fall_back_when_dynamic_qpack_insert_fails() {
 
     let (mut server2, h2, sid2) = server_with_request(h3::encode_connect_request("localhost", "/"));
     server2.sessions.get_mut(&h2).unwrap().qpack_encoder = h3::QpackEncoder::new(8);
+    server2.sessions.get_mut(&h2).unwrap().qpack_encoder_send =
+        Some(StreamId::new(Side::Server, Dir::Uni, 1));
     server2.parse_server_connect(h2, sid2);
     assert!(
         server2.sessions.get(&h2).unwrap().established,

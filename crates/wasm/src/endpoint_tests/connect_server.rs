@@ -499,3 +499,36 @@ fn count_unlatched_connect_streams_ignores_uni_and_non_headers_streams() {
 
     assert_eq!(count_unlatched_connect_streams(&session), 1);
 }
+
+#[test]
+fn exhausted_connection_ids_refuse_new_initials_before_quic_accept() {
+    let (mut server, mut client, cid) = endpoints();
+    server.next_id = u32::MAX - 1;
+    for _ in 0..400 {
+        relay_client_to_server(&mut client, &mut server);
+        relay_server_to_client(&mut server, &mut client);
+        if client
+            .events
+            .iter()
+            .any(|e| matches!(e, WtEvent::SessionEstablished { .. }))
+        {
+            break;
+        }
+    }
+    assert!(server.id_to_handle.contains_key(&(u32::MAX - 1)));
+    assert_eq!(server.inner.open_connections(), 1);
+    assert!(client.connect("localhost") > i64::from(cid));
+    assert!(relay_client_to_server(&mut client, &mut server));
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some("E_LIMIT_EXCEEDED: connection id space exhausted")
+    );
+    assert_eq!(server.inner.open_connections(), 1);
+    assert_eq!(server.conns.len(), 1);
+    assert!(server.handshake_reservations.is_empty());
+    assert_eq!(server.session_reservations.len(), 1);
+    assert!(
+        !server.endpoint_tx.is_empty(),
+        "the refused client gets a QUIC response"
+    );
+}

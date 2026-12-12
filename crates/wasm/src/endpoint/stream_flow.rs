@@ -232,6 +232,7 @@ impl WtEndpoint {
         if id.dir() == Dir::Bi {
             let code = code.unwrap_or(crate::wt_error::WT_SESSION_GONE);
             self.reset_stopped(h, id, VarInt::from_u32(code));
+            self.stop_recv_after_close(h, id);
         }
     }
 
@@ -251,8 +252,10 @@ impl WtEndpoint {
             self.mark_stream_half_done(stream, HALF_SEND);
             return;
         }
-        // A CONNECT stream: the peer has the close capsule, so release the
-        // receive half of a session we are closing.
+        self.stop_recv_after_close(h, id);
+    }
+
+    fn stop_recv_after_close(&mut self, h: ConnectionHandle, id: StreamId) {
         let closing = self
             .sessions
             .get_mut(&h)
