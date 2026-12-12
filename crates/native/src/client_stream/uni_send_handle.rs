@@ -166,9 +166,10 @@ impl ClientUniSendHandle {
             .and_then(|guard| guard.as_ref().cloned());
         // A write in flight queues the FIN as it ends, or resets the half if
         // it leaves part of itself queued.
-        if self.write_error_slot.gate.finish() {
+        let state = &self.write_error_slot;
+        if state.gate.finish(&state.abort) {
             if let Some(tx) = tx {
-                self.write_error_slot.send_finish(&tx);
+                state.send_finish(&tx);
             }
         }
         Ok(())

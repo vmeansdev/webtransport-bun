@@ -1006,7 +1006,7 @@ async fn finish_during_a_write_with_a_prefix_resets_and_never_fins() {
     let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS));
     let write = g.write(3 * STEP, 1);
     s.wait_until("a step went in and the rest waits", |s| {
-        s.queued() == STEP && s.line_len() == 1
+        g.rx.len() == 1 && s.line_len() == 1
     })
     .await;
     g.handle.finish().expect("finish");
@@ -1017,6 +1017,40 @@ async fn finish_during_a_write_with_a_prefix_resets_and_never_fins() {
         "no FIN after the prefix"
     );
     assert_eq!(g.state.abort.code(), Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_cannot_queue_a_fin_after_the_writer_it_woke_has_reset() {
+    let s = Session::new();
+    let (tx, mut rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+    let (_read_tx, read_rx) = mpsc::channel(1);
+    let (stop_tx, _stop_rx) = oneshot::channel();
+    let handle = Arc::new(ClientBidiStreamHandle::new(read_rx, tx, stop_tx));
+    *handle.budget.lock().unwrap() = Some(s.budget(STEP, 256 * KIB, LONG_MS));
+    let writer = Arc::clone(&handle);
+    let (done, outcome) = std::sync::mpsc::channel();
+    tokio::spawn(async move {
+        let result = writer.write_bytes(vec![1; 3 * STEP as usize]).await;
+        done.send(result.map_err(|e| e.reason)).unwrap();
+    });
+    let prefix = tokio::time::timeout(BOUND, rx.recv())
+        .await
+        .expect("prefix queued in time")
+        .expect("writer sent a command");
+    assert!(matches!(&prefix, StreamCmd::Data(chunk) if chunk.as_bytes().len() == STEP as usize));
+
+    // finish() wakes the writer before it looks up the sender to claim the
+    // FIN. Hold that lookup until the writer has reset the half and exited.
+    std::thread::scope(|scope| {
+        let _sender = handle.write_tx.lock().unwrap();
+        scope.spawn(|| handle.finish().expect("finish"));
+        let result = outcome.recv_timeout(BOUND).expect("woken writer exits");
+        assert_eq!(result, Err("E_STREAM_RESET".to_string()));
+        assert_eq!(handle.write_state().unwrap().abort.code(), Some(0));
+    });
+    assert!(rx.is_empty(), "no FIN after the prefix");
+    drop(prefix);
+    assert_eq!(s.queued(), 0);
 }
 
 /// The write's last piece is past its finish check, waiting to enqueue, when

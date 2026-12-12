@@ -171,7 +171,7 @@ impl ClientBidiStreamHandle {
             // A write in flight queues the FIN as it ends, or resets the half
             // if it leaves part of itself queued.
             if let Ok(state) = self.write_state_or_init() {
-                if state.gate.finish() {
+                if state.gate.finish(&state.abort) {
                     state.send_finish(&tx);
                 }
             }
