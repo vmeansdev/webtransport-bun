@@ -168,7 +168,14 @@ impl ClientBidiStreamHandle {
         self.finished.store(true, Ordering::Release);
         self.wake_waiting_writes();
         if let Ok(tx) = self.ensure_write_tx() {
-            send_ctrl_lossless(&Some(tx), StreamCmd::Finish);
+            // A write in flight queues the FIN as it ends, or resets the half
+            // if it leaves part of itself queued.
+            if self
+                .write_state_or_init()
+                .is_ok_and(|state| state.gate.finish())
+            {
+                send_ctrl_lossless(&Some(tx), StreamCmd::Finish);
+            }
         }
         Ok(())
     }
@@ -178,18 +185,31 @@ impl ClientBidiStreamHandle {
         self.finished.store(true, Ordering::Release);
         self.wake_waiting_writes();
         let tx = self.ensure_write_tx()?;
-        let state = self.write_state();
+        let state = self.write_state_or_init()?;
         let budget = self.send_budget_for_deadline();
         let deadline = admission_deadline(budget.as_ref());
+        let target = WriteTarget {
+            tx: &tx,
+            budget: budget.as_ref(),
+            finished: &self.finished,
+            state: &state,
+        };
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        enqueue_before(
-            &tx,
-            StreamCmd::FinishWithAck(done_tx),
-            deadline,
-            state.as_deref(),
-            budget.as_ref(),
-        )
-        .await?;
+        {
+            // After the write in flight: it may have reset the half.
+            let _gate = state.gate.hold_for_finish(target, deadline).await?;
+            if state.abort.code().is_some() {
+                return Err(ended_half_error(Some(&state)));
+            }
+            enqueue_before(
+                &tx,
+                StreamCmd::FinishWithAck(done_tx),
+                deadline,
+                Some(&state),
+                budget.as_ref(),
+            )
+            .await?;
+        }
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),

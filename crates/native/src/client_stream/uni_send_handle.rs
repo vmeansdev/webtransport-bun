@@ -162,7 +162,11 @@ impl ClientUniSendHandle {
             .lock()
             .ok()
             .and_then(|guard| guard.as_ref().cloned());
-        send_ctrl_lossless(&tx, StreamCmd::Finish);
+        // A write in flight queues the FIN as it ends, or resets the half if
+        // it leaves part of itself queued.
+        if self.write_error_slot.gate.finish() {
+            send_ctrl_lossless(&tx, StreamCmd::Finish);
+        }
         Ok(())
     }
 
@@ -187,15 +191,29 @@ impl ClientUniSendHandle {
             .cloned()
             .ok_or_else(|| napi::Error::from_reason("E_STREAM_RESET"))?;
         let deadline = admission_deadline(self.budget.as_ref());
+        let state = &self.write_error_slot;
+        let target = WriteTarget {
+            tx: &tx,
+            budget: self.budget.as_ref(),
+            finished: &self.finished,
+            state,
+        };
         let (done_tx, done_rx) = oneshot::channel::<std::result::Result<(), StreamFault>>();
-        enqueue_before(
-            &tx,
-            StreamCmd::FinishWithAck(done_tx),
-            deadline,
-            Some(&self.write_error_slot),
-            self.budget.as_ref(),
-        )
-        .await?;
+        {
+            // After the write in flight: it may have reset the half.
+            let _gate = state.gate.hold_for_finish(target, deadline).await?;
+            if state.abort.code().is_some() {
+                return Err(ended_half_error(Some(state)));
+            }
+            enqueue_before(
+                &tx,
+                StreamCmd::FinishWithAck(done_tx),
+                deadline,
+                Some(state),
+                self.budget.as_ref(),
+            )
+            .await?;
+        }
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),

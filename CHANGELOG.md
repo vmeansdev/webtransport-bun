@@ -1140,6 +1140,26 @@ branch, relative to `v1.0.0-rc.5`.
 
 ### Changed
 
+- **Native writes on one stream go in one at a time, and a truncated write
+  resets its stream.** Concurrent `write()` calls on one native send handle
+  are admitted whole, one after another, in the order their promises are
+  first polled; a write waiting for an earlier one to finish counts that wait
+  against its own first step and can fail with `E_BACKPRESSURE_TIMEOUT` while
+  the stream is still making progress. A write that fails or is abandoned
+  after part of it was admitted resets the stream's send half (code 0) before
+  the next write runs, and later writes and `finishWait()` report that
+  write's error (`E_BACKPRESSURE_TIMEOUT` or `E_SESSION_CLOSED`, else
+  `E_STREAM_RESET`). Until 1.0.0 concurrent writes on one stream could
+  interleave, and a failed write left its admitted prefix to be followed by
+  later data or a FIN.
+- **A native stream's FIN never follows a truncated write.** `finish()`
+  during a write still returns at once; the FIN is queued when that write
+  ends whole, the stream is reset instead if the write leaves part of itself
+  queued, and a write that had admitted nothing is rejected and followed by a
+  clean FIN. `finishWait()` waits for the write in flight and then reports
+  the real outcome. Until 1.0.0 `finish()` queued the FIN at once, so a write
+  that had admitted part of itself could end in a clean FIN after truncated
+  data.
 - **A native stream write waiting for send room settles when its stream's
   send half ends.** A `reset()`, `finish()`, `finishWait()` or `dispose()` on
   the stream, the peer's STOP_SENDING, a failed transport write or the

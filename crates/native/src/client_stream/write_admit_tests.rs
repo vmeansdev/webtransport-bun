@@ -897,3 +897,318 @@ async fn session_close_settles_every_waiting_write_and_frees_everything() {
     }
     assert_eq!(s.queued(), 0);
 }
+
+// ----- the FIN only while no write is active (Amendment A1) -----------------
+
+/// What reached the half's command queue, in order.
+#[derive(Debug, PartialEq)]
+enum Seen {
+    /// A data chunk: its fill byte and length.
+    Data(u8, usize),
+    Finish,
+    FinishWithAck,
+}
+
+impl Gated {
+    /// Every command queued so far; a FinishWithAck is answered Ok. Fillers
+    /// (fill byte 0) are left out.
+    fn seen(&mut self) -> Vec<Seen> {
+        let mut out = Vec::new();
+        while let Ok(cmd) = self.rx.try_recv() {
+            match cmd {
+                StreamCmd::Data(chunk) if chunk.as_bytes().first() == Some(&0) => {}
+                StreamCmd::Data(chunk) => {
+                    out.push(Seen::Data(chunk.as_bytes()[0], chunk.as_bytes().len()))
+                }
+                StreamCmd::Finish => out.push(Seen::Finish),
+                StreamCmd::FinishWithAck(done) => {
+                    let _ = done.send(Ok(()));
+                    out.push(Seen::FinishWithAck);
+                }
+            }
+        }
+        out
+    }
+
+    /// Fill the command queue with one-byte chunks (fill byte 0) nobody
+    /// drains, so the next write holds the gate while it waits to enqueue.
+    async fn fill_queue(&self) {
+        for _ in 0..STREAM_CHANNEL_CAPACITY {
+            settled(self.write(1, 0)).await.expect("filler");
+        }
+    }
+
+    /// Drop `n` queued fillers, making room for `n` commands.
+    fn drop_fillers(&mut self, n: usize) {
+        for _ in 0..n {
+            match self.rx.try_recv() {
+                Ok(StreamCmd::Data(chunk)) => assert_eq!(chunk.as_bytes(), [0]),
+                _ => panic!("a filler"),
+            }
+        }
+    }
+}
+
+type Pinned<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = napi::Result<()>> + Send + 'a>>;
+
+/// Poll `fut` by hand every millisecond until it is ready or `until` holds.
+async fn drive(fut: &mut Pinned<'_>, until: impl Fn() -> bool) -> Option<napi::Result<()>> {
+    let deadline = tokio::time::Instant::now() + BOUND;
+    loop {
+        if let Some(done) = poll_once(fut.as_mut()) {
+            return Some(done);
+        }
+        if until() {
+            return None;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "drive timed out");
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_with_no_write_in_flight_queues_one_fin() {
+    let s = Session::new();
+    let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS));
+    settled(g.write(10, 1)).await.expect("write");
+    g.handle.finish().expect("finish");
+    g.handle.finish().expect("again");
+    assert_eq!(g.seen(), vec![Seen::Data(1, 10), Seen::Finish]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_during_a_write_that_admitted_nothing_rejects_it_and_fins_cleanly() {
+    let s = Session::new();
+    let mut holder = s.half(s.budget(STEP, 256 * KIB, LONG_MS));
+    settled(holder.write(STEP))
+        .await
+        .expect("fills the session");
+    let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS));
+    let write = s
+        .park(
+            &Half {
+                handle: Arc::clone(&g.handle),
+                rx: mpsc::channel(1).1,
+            },
+            STEP,
+        )
+        .await;
+    g.handle.finish().expect("finish");
+    assert_eq!(settled(write).await, Err("E_STREAM_RESET".to_string()));
+    assert_eq!(g.seen(), vec![Seen::Finish]);
+    assert_eq!(g.state.abort.code(), None);
+    drop(holder.chunk());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_during_a_write_with_a_prefix_resets_and_never_fins() {
+    let s = Session::new();
+    let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, LONG_MS));
+    let write = g.write(3 * STEP, 1);
+    s.wait_until("a step went in and the rest waits", |s| {
+        s.queued() == STEP && s.line_len() == 1
+    })
+    .await;
+    g.handle.finish().expect("finish");
+    assert!(settled(write).await.is_err());
+    assert_eq!(
+        g.seen(),
+        vec![Seen::Data(1, STEP as usize)],
+        "no FIN after the prefix"
+    );
+    assert_eq!(g.state.abort.code(), Some(0));
+}
+
+/// The write's last piece is past its finish check, waiting to enqueue, when
+/// finish() lands: the write completes, then exactly one FIN follows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_racing_a_writes_last_piece_gives_the_whole_write_then_one_fin() {
+    let s = Session::new();
+    let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, LONG_MS));
+    g.fill_queue().await;
+    let write = g.write(10, 1);
+    gate_waiter(&write).await;
+    g.handle.finish().expect("finish");
+    g.drop_fillers(STREAM_CHANNEL_CAPACITY);
+    settled(write).await.expect("the write completes");
+    s.wait_until("the FIN is queued", |_| !g.rx.is_empty())
+        .await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(g.seen(), vec![Seen::Data(1, 10), Seen::Finish]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_wait_waits_for_the_write_in_flight() {
+    let s = Session::new();
+    let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, LONG_MS));
+    g.fill_queue().await;
+    let write = g.write(10, 1);
+    gate_waiter(&write).await;
+    let handle = Arc::clone(&g.handle);
+    let finishing =
+        tokio::spawn(async move { handle.finish_wait_inner().await.map_err(|e| e.reason) });
+    gate_waiter(&finishing).await;
+    g.drop_fillers(STREAM_CHANNEL_CAPACITY);
+    settled(write).await.expect("the write completes");
+    s.wait_until("the FIN is queued", |_| g.rx.len() >= 2).await;
+    assert_eq!(g.seen(), vec![Seen::Data(1, 10), Seen::FinishWithAck]);
+    settled(finishing)
+        .await
+        .expect("finishWait reports the FIN");
+}
+
+/// finishWait behind a write that leaves a prefix: the half is reset, no FIN
+/// is queued, and finishWait reports the write's error.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn finish_wait_behind_a_truncated_write_reports_the_reset() {
+    let s = Session::new();
+    let mut g = Gated::new(&s, s.budget(STEP, 256 * KIB, 300));
+    let write = g.write(3 * STEP, 1);
+    s.wait_until("a step went in and the rest waits", |s| {
+        s.queued() == STEP && s.line_len() == 1
+    })
+    .await;
+    let handle = Arc::clone(&g.handle);
+    let finishing =
+        tokio::spawn(async move { handle.finish_wait_inner().await.map_err(|e| e.reason) });
+    assert!(settled(write).await.is_err());
+    let outcome = settled(finishing).await;
+    assert!(outcome.is_err(), "{outcome:?}");
+    assert_eq!(
+        g.seen(),
+        vec![Seen::Data(1, STEP as usize)],
+        "no FIN after the prefix"
+    );
+    assert_eq!(g.state.abort.code(), Some(0));
+}
+
+#[derive(Clone, Copy, Debug)]
+enum WaiterLeaves {
+    Ended,
+    Deadline,
+    Dropped,
+}
+
+/// A1 tests 1-3: the holder exits and hands the gate to a waiter that has not
+/// run since; finish() lands in between; the waiter then leaves without ever
+/// writing. Exactly one FIN, after the holder's data.
+async fn finish_between_a_holders_exit_and_the_next_waiters_poll(leaves: WaiterLeaves) {
+    let s = Session::new();
+    let timeout = if matches!(leaves, WaiterLeaves::Deadline) {
+        50
+    } else {
+        LONG_MS
+    };
+    let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, timeout));
+    g.fill_queue().await;
+    let holder = g.write(10, 1);
+    gate_waiter(&holder).await;
+    let handle = Arc::clone(&g.handle);
+    let mut waiter: Pinned<'_> = Box::pin(async move { handle.write_bytes(vec![2; 10]).await });
+    assert!(poll_once(waiter.as_mut()).is_none(), "queued on the gate");
+    g.drop_fillers(1);
+    settled(holder).await.expect("the holder exits");
+    if matches!(leaves, WaiterLeaves::Deadline) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    g.handle.finish().expect("finish");
+    match leaves {
+        WaiterLeaves::Dropped => drop(waiter),
+        _ => {
+            let outcome = drive(&mut waiter, || false).await.expect("settles");
+            assert!(outcome.is_err(), "{leaves:?}: the waiter never writes");
+        }
+    }
+    g.drop_fillers(STREAM_CHANNEL_CAPACITY - 1);
+    s.wait_until("the FIN is queued", |_| g.rx.len() >= 2).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(
+        g.seen(),
+        vec![Seen::Data(1, 10), Seen::Finish],
+        "{leaves:?}"
+    );
+    assert_eq!(g.state.abort.code(), None);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a1_finish_between_holder_and_waiter_the_waiter_leaving_by_ended() {
+    finish_between_a_holders_exit_and_the_next_waiters_poll(WaiterLeaves::Ended).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a1_finish_between_holder_and_waiter_the_waiter_past_its_deadline() {
+    finish_between_a_holders_exit_and_the_next_waiters_poll(WaiterLeaves::Deadline).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a1_finish_between_holder_and_waiter_the_waiter_dropped() {
+    finish_between_a_holders_exit_and_the_next_waiters_poll(WaiterLeaves::Dropped).await;
+}
+
+/// A1 test 4: the holder exits, the waiter takes the gate and admits the
+/// first piece of a multi-piece write, then finish() lands: the half is
+/// reset, and no FIN follows the truncated write.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a1_finish_while_the_next_writer_is_mid_write_resets_instead_of_fin() {
+    let s = Session::new();
+    let mut outside = s.half(s.budget(STEP + 10, 256 * KIB, LONG_MS));
+    settled(outside.write(STEP + 10))
+        .await
+        .expect("fills the session");
+    let mut g = Gated::new(&s, s.budget(STEP + 10, 256 * KIB, LONG_MS));
+    let holder = g.write(10, 1);
+    s.wait_until("the holder waits for room", |s| s.line_len() == 1)
+        .await;
+    let handle = Arc::clone(&g.handle);
+    let mut waiter: Pinned<'_> =
+        Box::pin(async move { handle.write_bytes(vec![2; 3 * STEP as usize]).await });
+    assert!(poll_once(waiter.as_mut()).is_none(), "queued on the gate");
+    drop(outside.chunk());
+    settled(holder).await.expect("the holder completes");
+    let ready = drive(&mut waiter, || s.queued() == STEP + 10 && s.line_len() == 1).await;
+    assert!(
+        ready.is_none(),
+        "the waiter admitted a step and waits for more"
+    );
+    g.handle.finish().expect("finish");
+    let outcome = drive(&mut waiter, || false).await.expect("settles");
+    assert!(outcome.is_err());
+    assert_eq!(
+        g.seen(),
+        vec![Seen::Data(1, 10), Seen::Data(2, STEP as usize)],
+        "a reset, never a FIN after the prefix"
+    );
+    assert_eq!(g.state.abort.code(), Some(0));
+}
+
+/// The writer's exit and a sync finish() race from two threads, thousands of
+/// times: exactly one FIN each round, never before the data.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_writers_exit_racing_finish_queues_exactly_one_fin() {
+    for round in 0..3000u32 {
+        let s = Session::new();
+        let mut g = Gated::new(&s, s.budget(1 << 30, 1 << 30, LONG_MS));
+        let write = g.write(10, 1);
+        let handle = Arc::clone(&g.handle);
+        let finisher = tokio::task::spawn_blocking(move || {
+            for _ in 0..(round % 128) {
+                std::hint::spin_loop();
+            }
+            handle.finish().expect("finish");
+        });
+        let outcome = settled(write).await;
+        finisher.await.expect("finisher");
+        s.wait_until("the FIN is queued", |_| {
+            g.rx.len() >= if outcome.is_ok() { 2 } else { 1 }
+        })
+        .await;
+        let seen = g.seen();
+        let expected = if outcome.is_ok() {
+            vec![Seen::Data(1, 10), Seen::Finish]
+        } else {
+            vec![Seen::Finish]
+        };
+        assert_eq!(seen, expected, "round {round}: {outcome:?}");
+    }
+}
