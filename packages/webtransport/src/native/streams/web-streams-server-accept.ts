@@ -1,4 +1,5 @@
 import { isSessionCloseError, toWebTransportError } from "../error-helpers.js";
+import { disposeHandlesAfter } from "./session-streams.js";
 import type { StreamRegistry } from "./stream-common.js";
 import type { ServerStreamResource } from "./web-streams-server-resource.js";
 
@@ -56,8 +57,18 @@ export function createServerIncomingStreamLoop<TStream>(
 			}
 			try {
 				const nativeStream = await accept();
+				if (isClosed()) {
+					// The session can end after native accepts the stream and before
+					// this continuation runs. Keep its handle until wire close even
+					// if the consumer also cancelled in the meantime.
+					if (nativeStream)
+						disposeHandlesAfter(wireAfter ?? Promise.resolve(), [nativeStream]);
+					endActiveStreams();
+					if (!cancelled) controller.close();
+					return;
+				}
 				if (cancelled) {
-					discardAccepted(nativeStream);
+					if (nativeStream) discardAccepted(nativeStream);
 					return;
 				}
 				if (!nativeStream) {
@@ -69,6 +80,7 @@ export function createServerIncomingStreamLoop<TStream>(
 				idle?.add(direct.resource.activity);
 				controller.enqueue(direct.stream);
 			} catch (err) {
+				if (cancelled) return;
 				if (isClosed() || isSessionCloseError(err)) {
 					endActiveStreams();
 					controller.close();
