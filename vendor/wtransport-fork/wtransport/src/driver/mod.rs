@@ -683,6 +683,8 @@ mod worker {
                 return error;
             }
 
+            // Registration may be queued when another branch observes the transport close.
+            self.collect_registered_session();
             match timeout(Duration::ZERO, self.connect_stream.run()).await {
                 Ok(close @ DriverError::ApplicationClosed(_)) => close,
                 _ => error,
