@@ -1199,9 +1199,7 @@ export function baselineArtifactStatusMessage(
 	if (baseline.status === "approved") {
 		return null;
 	}
-	const reason =
-		baseline.lastAttempt?.reason ?? "baseline status is not approved";
-	return `approved benchmark baseline missing at ${baselinePath}: ${reason}`;
+	return `No approved benchmark comparison is available in ${baselinePath} (status ${baseline.status}).`;
 }
 
 export function fileExists(path: string) {

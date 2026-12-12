@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 import {
 	type ApprovedBaselines,
 	type BenchmarkRun,
+	baselineArtifactStatusMessage,
 	benchmarkBindingFailures,
 	compareAgainstBaseline,
 	runCommand,
@@ -333,6 +334,13 @@ describe("Task 14 benchmark gate contract", () => {
 
 		expect(baseline).toContain('"status": "blocked"');
 		expect(baseline).toContain('"thresholds": {}');
+		const recorded = JSON.parse(baseline) as ApprovedBaselines;
+		expect(baselineArtifactStatusMessage(recorded, "baseline.json")).toBe(
+			"No approved benchmark comparison is available in baseline.json (status blocked).",
+		);
+		expect(
+			baselineArtifactStatusMessage({ ...recorded, status: "approved" }),
+		).toBeNull();
 		expect(doc).toContain("do not populate thresholds by hand");
 		expect(releaseWorkflow).toContain("bench:regress");
 		expect(releaseWorkflow).toContain("approved baseline");
