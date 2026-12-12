@@ -49,10 +49,10 @@ jobs:
         uses: github/codeql-action/init@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-21
         with:
           languages: ${{ matrix.language }}
+          build-mode: none
           config-file: ./.github/codeql/codeql-config.yml
-
-      - name: Autobuild
-        uses: github/codeql-action/autobuild@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-21
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@e4c79b4e9ebfe577d446333c2e31ed81079e7b03 # v4 resolved 2026-07-21
+        with:
+          category: "/language:${{ matrix.language }}"
