@@ -5,9 +5,9 @@ import {
 	readMayBeWaiting,
 } from "../../shared/byte-stream.js";
 import { E_SESSION_CLOSED } from "../../shared/errors.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import type { SendPolicy } from "../../shared/send-scheduler.js";
 import type { ErrorCode } from "../../shared/types.js";
-import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import type { ClientSession } from "../types/types-session.js";
 
 /** Internal transport state for facade method guards */
@@ -110,6 +110,7 @@ export function createDatagramStreams(
 	readableType: "bytes" | "default",
 ): WebTransportDatagramDuplexStream {
 	let iter: AsyncIterator<Uint8Array> | null = null;
+	let cancelled = false;
 	const getNext = async (): Promise<IteratorResult<Uint8Array>> => {
 		if (!iter) {
 			const s = await wt._getSession();
@@ -124,8 +125,11 @@ export function createDatagramStreams(
 			| ReadableByteStreamController,
 		value: Uint8Array,
 	) => {
+		wt._recordIncomingDatagram(value);
+		// An empty message contributes no bytes to an open byte stream.
+		// Leave the read outstanding for the next datagram or session close.
+		if (readableType === "bytes" && value.byteLength === 0) return;
 		const chunk = new Uint8Array(value);
-		wt._recordIncomingDatagram(chunk);
 		const byteController = controller as ReadableByteStreamController;
 		if (
 			readableType === "bytes" &&
@@ -154,6 +158,7 @@ export function createDatagramStreams(
 		// pulled per read.
 		do {
 			const { done, value } = await getNext();
+			if (cancelled) return;
 			if (done) {
 				// A BYOB read waiting here settles only with respond(0).
 				if (readableType === "bytes") {
@@ -174,6 +179,9 @@ export function createDatagramStreams(
 					{
 						type: "bytes",
 						pull,
+						cancel() {
+							cancelled = true;
+						},
 					} as unknown as object,
 					{ highWaterMark: 0 },
 				)

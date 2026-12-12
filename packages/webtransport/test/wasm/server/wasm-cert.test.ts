@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { X509Certificate } from "node:crypto";
 import {
 	generateCert,
 	serverCertificateHashes,
@@ -79,10 +80,69 @@ function bytesToB64(bytes: Uint8Array): string {
 }
 
 describe("wasm cert generation (P4)", () => {
+	test("generateCert reports stable argument, certificate and module errors", () => {
+		const module = (generate: () => string): WasmCertModule => ({
+			wt_generate_cert: generate,
+		});
+		const invalid = expect.objectContaining({ code: "E_INVALID_ARGUMENT" });
+		for (const [name, days, start] of [
+			[null, 14, 0],
+			["", 14, 0],
+			["host", Number.NaN, 0],
+			["host", 14, 1.5],
+		] as const) {
+			expect(() =>
+				generateCert(
+					module(() => {
+						throw new Error("unexpected call");
+					}),
+					name as string,
+					days,
+					start,
+				),
+			).toThrow(invalid);
+		}
+		expect(() =>
+			generateCert(
+				module(() => JSON.stringify({ error: "could not generate key" })),
+			),
+		).toThrow(
+			expect.objectContaining({
+				code: "E_TLS",
+				message: expect.stringContaining("could not generate key"),
+			}),
+		);
+		expect(() =>
+			generateCert(
+				module(() => JSON.stringify({ error: "E_INTERNAL: no clock" })),
+			),
+		).toThrow(
+			expect.objectContaining({
+				code: "E_INTERNAL",
+				message: expect.stringContaining("no clock"),
+			}),
+		);
+		for (const generate of [
+			() => "{",
+			() => "{}",
+			() => {
+				throw new Error("module failed");
+			},
+		]) {
+			expect(() => generateCert(module(generate))).toThrow(
+				expect.objectContaining({ code: "E_INTERNAL" }),
+			);
+		}
+	});
+
 	test.skipIf(!wasmAvailable)(
 		"generates a P-256 cert whose advertised hash matches SHA-256 of the DER",
 		async () => {
-			const cert = generateCert(wasm, "localhost", 14);
+			const cert = generateCert(wasm, "localhost", 30);
+			const issued = new X509Certificate(cert.certPem);
+			expect(Date.parse(issued.validTo) - Date.parse(issued.validFrom)).toBe(
+				14 * 24 * 60 * 60 * 1000,
+			);
 			expect(cert.certPem).toContain("BEGIN CERTIFICATE");
 			expect(cert.keyPem).toContain("BEGIN PRIVATE KEY");
 			expect(cert.hashBase64.length).toBeGreaterThan(0);

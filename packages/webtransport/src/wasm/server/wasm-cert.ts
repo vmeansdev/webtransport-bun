@@ -1,6 +1,10 @@
 // Cert helpers for the wasm backend: generate a short-lived P-256 cert and turn
 // its hash into a W3C `serverCertificateHashes` entry for browser clients.
 
+import { E_INTERNAL, E_TLS, WebTransportError } from "../../shared/errors.js";
+import { wasmTlsRefusalCode } from "../endpoint/endpoint-types.js";
+import { invalidOption } from "../options-defaults.js";
+
 /**
  * The slice of the raw wasm module the cert helpers call.
  *
@@ -28,6 +32,11 @@ function base64ToBytes(b64: string): Uint8Array {
 	return out;
 }
 
+/** Browsers accept a hash-pinned certificate valid for at most 14 days. */
+function clampedValidityDays(days: number): number {
+	return Math.min(14, Math.max(1, Math.floor(days)));
+}
+
 /** Generate a self-signed P-256 cert via the wasm backend. */
 export function generateCert(
 	wasm: WasmCertModule,
@@ -35,11 +44,52 @@ export function generateCert(
 	validityDays = 14,
 	notBeforeUnix: number = Math.floor(Date.now() / 1000) - 3600,
 ): GeneratedCert {
-	const json = wasm.wt_generate_cert(commonName, validityDays, notBeforeUnix);
-	const parsed = JSON.parse(json) as Partial<GeneratedCert> & {
-		error?: string;
-	};
-	if (parsed.error) throw new Error(`cert generation failed: ${parsed.error}`);
+	if (typeof wasm?.wt_generate_cert !== "function") {
+		throw invalidOption("wasm must supply wt_generate_cert");
+	}
+	if (typeof commonName !== "string" || commonName.length === 0) {
+		throw invalidOption("commonName must be a non-empty string");
+	}
+	if (!Number.isFinite(validityDays)) {
+		throw invalidOption("validityDays must be a finite number");
+	}
+	if (!Number.isSafeInteger(notBeforeUnix)) {
+		throw invalidOption("notBeforeUnix must be an integer number of seconds");
+	}
+	let parsed: (Partial<GeneratedCert> & { error?: string }) | null;
+	try {
+		parsed = JSON.parse(
+			wasm.wt_generate_cert(
+				commonName,
+				clampedValidityDays(validityDays),
+				notBeforeUnix,
+			),
+		);
+	} catch (cause) {
+		throw new WebTransportError(
+			E_INTERNAL,
+			"E_INTERNAL: certificate generator failed",
+			{ cause },
+		);
+	}
+	if (typeof parsed?.error === "string") {
+		const code = wasmTlsRefusalCode(parsed.error) ?? E_TLS;
+		throw new WebTransportError(
+			code,
+			`${code}: cert generation failed: ${parsed.error}`,
+		);
+	}
+	if (
+		typeof parsed?.certPem !== "string" ||
+		typeof parsed.keyPem !== "string" ||
+		typeof parsed.certDerBase64 !== "string" ||
+		typeof parsed.hashBase64 !== "string"
+	) {
+		throw new WebTransportError(
+			E_INTERNAL,
+			"E_INTERNAL: incomplete certificate generator result",
+		);
+	}
 	return parsed as GeneratedCert;
 }
 
@@ -54,8 +104,6 @@ export function serverCertificateHashes(
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Browsers accept `serverCertificateHashes` certs valid for at most 14 days. */
-const MAX_CERT_VALIDITY_DAYS = 14;
 /** Longest delay `setTimeout` honours; larger values fire after 1 ms. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const MIN_ROTATE_DELAY_MS = 1000;
@@ -88,10 +136,7 @@ export class WasmCertRotator {
 			throw new RangeError("validityDays must be a finite number > 0");
 		}
 		// Mirror the Rust side: whole days, clamped to 1..=14.
-		this.effectiveValidityDays = Math.min(
-			MAX_CERT_VALIDITY_DAYS,
-			Math.max(1, Math.floor(validityDays)),
-		);
+		this.effectiveValidityDays = clampedValidityDays(validityDays);
 		this.currentCert = generateCert(
 			this.wasm,
 			this.commonName,

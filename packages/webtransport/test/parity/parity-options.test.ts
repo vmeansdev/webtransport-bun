@@ -72,6 +72,52 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			wt.close();
 		});
 
+		for (const mode of [
+			"message reader",
+			"default byte reader",
+			"BYOB byte reader",
+		] as const) {
+			test(`empty datagrams followed by a payload with the ${mode}`, async () => {
+				const wt = await harness.open({
+					datagramsReadableType:
+						mode === "message reader" ? "default" : "bytes",
+				});
+				try {
+					const writer = wt.datagrams.writable.getWriter();
+					await writer.write(new Uint8Array());
+					await writer.write(Uint8Array.of(7, 9));
+					writer.releaseLock();
+					if (mode === "BYOB byte reader") {
+						const reader = wt.datagrams.readable.getReader({ mode: "byob" });
+						const next = await readWithTimeout(
+							reader,
+							4000,
+							"BYOB payload after empty",
+							new Uint8Array(8),
+						);
+						expect(next.value).toEqual(Uint8Array.of(7, 9));
+						reader.releaseLock();
+					} else {
+						const reader = wt.datagrams.readable.getReader();
+						if (mode === "message reader") {
+							expect(
+								await readWithTimeout(reader, 4000, "empty message"),
+							).toEqual({ done: false, value: new Uint8Array() });
+						}
+						const next = await readWithTimeout(
+							reader,
+							4000,
+							"payload after empty",
+						);
+						expect(next.value).toEqual(Uint8Array.of(7, 9));
+						reader.releaseLock();
+					}
+				} finally {
+					wt.close();
+				}
+			});
+		}
+
 		test("datagramsReadableType 'bytes' creates ReadableByteStream and receives datagrams", async () => {
 			const wt = await harness.open({
 				datagramsReadableType: "bytes",

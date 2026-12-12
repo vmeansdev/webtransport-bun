@@ -9,15 +9,15 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+	E_INVALID_ARGUMENT,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
+import {
 	connectWasm,
 	connectWasmUnified,
 	createUnifiedClient,
 } from "../../../src/wasm/api.js";
 import type { WasmModule } from "../../../src/wasm/endpoint/endpoint.js";
-import {
-	E_INVALID_ARGUMENT,
-	WebTransportError,
-} from "../../../src/shared/errors.js";
 import type { UdpTransport } from "../../../src/wasm/transport/wasm-relay.js";
 import {
 	loadWasmModule,
@@ -111,6 +111,30 @@ const BAD_ADDRESS = [
 ];
 
 describe("wasm connect target", () => {
+	test("createUnifiedClient requires a container, a known kind, and a callable native factory", async () => {
+		let calls = 0;
+		const create = () => {
+			calls++;
+		};
+		for (const args of [
+			undefined,
+			null,
+			1,
+			[],
+			{ create },
+			{ kind: null, create },
+			{ kind: "other", create },
+			{ kind: "native" },
+			{ kind: "native", create: 3 },
+		]) {
+			await expect(createUnifiedClient(args as never)).rejects.toMatchObject({
+				code: E_INVALID_ARGUMENT,
+				name: "WebTransportError",
+			});
+		}
+		expect(calls).toBe(0);
+	});
+
 	for (const [name, call] of Object.entries(ENTRY_POINTS)) {
 		test(`${name} refuses an authority that is not a host or host:port`, async () => {
 			for (const authority of BAD_AUTHORITY) {

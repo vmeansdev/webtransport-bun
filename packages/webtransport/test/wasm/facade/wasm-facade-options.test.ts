@@ -5,20 +5,20 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+	E_INVALID_ARGUMENT,
+	E_TLS,
+	type WebTransportError,
+} from "../../../src/shared/errors.js";
+import {
 	connectWasm,
 	createWasmServer,
 	normalizeWasmEndpointOptions,
 	serveOverUdp,
 	WasmWebTransport,
 } from "../../../src/wasm/api.js";
-import {
-	E_INVALID_ARGUMENT,
-	E_TLS,
-	type WebTransportError,
-} from "../../../src/shared/errors.js";
+import { validateWasmWebTransportOptions } from "../../../src/wasm/facade/wasm-webtransport.js";
 import { serverCertificateHashes } from "../../../src/wasm/server/wasm-cert.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
-import { validateWasmWebTransportOptions } from "../../../src/wasm/facade/wasm-webtransport.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
@@ -256,6 +256,11 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 					[
 						{ serverCertificateHashes: pin, caPem: "pem" },
 						/serverCertificateHashes and caPem are mutually exclusive/,
+						"TypeError",
+					],
+					[
+						{ certHashBase64: "AAAA", caPem: "pem" },
+						/certHashBase64 and caPem are mutually exclusive/,
 						"TypeError",
 					],
 				];

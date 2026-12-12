@@ -1,9 +1,7 @@
-import type { TicketStoreHost } from "../endpoint/endpoint.js";
 import { toUint8Array } from "../../shared/buffer-source.js";
 import {
 	E_INVALID_ARGUMENT,
 	E_UNSUPPORTED_ARGUMENT,
-	WebTransportError,
 } from "../../shared/errors.js";
 import {
 	assertBooleanOption,
@@ -16,17 +14,18 @@ import {
 	SERVER_CERTIFICATE_HASH_KEYS,
 	validateServerCertificateHashEntries,
 } from "../../shared/options/server-certificate-hashes.js";
-import type {
-	ErrorCode,
-	WebTransportCongestionControl,
-} from "../../shared/types.js";
-import type { LogEvent } from "../../shared/user-log.js";
 import {
 	createW3CMappedError,
 	validateW3CClientOptions,
 	type W3CClientOptionSurface,
 	withW3CBrowserName,
 } from "../../shared/options/w3c-client-options.js";
+import type {
+	ErrorCode,
+	WebTransportCongestionControl,
+} from "../../shared/types.js";
+import type { LogEvent } from "../../shared/user-log.js";
+import type { TicketStoreHost } from "../endpoint/endpoint.js";
 import { normalizeEndpointOptions } from "../options.js";
 import type {
 	WasmEndpointOptions,
@@ -261,9 +260,10 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 		);
 	}
 	if (certHashBase64 !== undefined && opts.caPem !== undefined) {
-		throw new WebTransportError(
-			E_INVALID_ARGUMENT as ErrorCode,
+		throw createW3CMappedError(
+			E_INVALID_ARGUMENT,
 			"E_INVALID_ARGUMENT: certHashBase64 and caPem are mutually exclusive",
+			strict,
 		);
 	}
 	return { normalized, certHashBase64 };

@@ -22,7 +22,11 @@ import {
 	WebTransportError,
 } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
-import { nextWithTimeout, readWithTimeout } from "../../helpers/harness.js";
+import {
+	nextWithTimeout,
+	readWithTimeout,
+	waitFor,
+} from "../../helpers/harness.js";
 
 describe("internal TS error propagation", () => {
 	it("native error parser only recognizes enumerated stable codes", async () => {
@@ -422,6 +426,38 @@ describe("internal TS error propagation", () => {
 		expect(calls).toContain("write");
 		expect(calls).toContain("finish");
 		expect(calls.filter((c) => c.startsWith("reset"))).toEqual([]);
+	});
+
+	it("a cancelled byte datagram read stops pulling when its in-flight empty message arrives", async () => {
+		let deliver!: (data: Uint8Array) => void;
+		const packet = new Promise<Uint8Array>((resolve) => {
+			deliver = resolve;
+		});
+		let pulls = 0;
+		const next = async () => (++pulls === 1 ? packet : null);
+		const session = __TESTING__.createNativeClientSessionForTests({
+			readDatagram: next,
+			readDatagramBatch: async () => {
+				const value = await next();
+				return value ? [value] : null;
+			},
+		});
+		const reader = new WebTransport(session, {
+			datagramsReadableType: "bytes",
+		}).datagrams.readable.getReader();
+		const read = readWithTimeout(reader, 1000, "cancel pending byte read");
+		await waitFor(
+			() => pulls,
+			(n) => n === 1,
+			1000,
+			1,
+			"first datagram requested",
+		);
+		await reader.cancel();
+		deliver(new Uint8Array());
+		expect((await read).done).toBe(true);
+		await Bun.sleep(0);
+		expect(pulls).toBe(1);
 	});
 
 	it("canceling the incoming uni reader leaves accepted streams readable", async () => {

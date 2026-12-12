@@ -1,11 +1,11 @@
-import type { WasmSession, WasmStream } from "../api.js";
 import {
 	E_SESSION_IDLE_TIMEOUT,
 	isIdleTimeoutReason,
 	type WebTransportError,
 } from "../../shared/errors.js";
-import type { WebTransportCloseInfo } from "../../shared/types.js";
 import { createW3CMappedError } from "../../shared/options/w3c-client-options.js";
+import type { WebTransportCloseInfo } from "../../shared/types.js";
+import type { WasmSession, WasmStream } from "../api.js";
 import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamReadable, toBidi } from "./wt-streams.js";
 
@@ -17,6 +17,7 @@ function createIncomingStreamQueue<T>(
 ) {
 	let controller!: ReadableStreamDefaultController<T>;
 	let pullPending = false;
+	let ended = false;
 	const pending: WasmStream[] = [];
 	const deliver = () => {
 		if (!pullPending || pending.length === 0) return;
@@ -33,7 +34,9 @@ function createIncomingStreamQueue<T>(
 		// Taken: a peer stream opens paused until now (manager-events.ts).
 		stream.resume();
 	};
-	const drain = () => {
+	const end = () => {
+		ended = true;
+		pullPending = false;
 		for (const stream of pending) reject(stream);
 		pending.length = 0;
 	};
@@ -47,23 +50,33 @@ function createIncomingStreamQueue<T>(
 				startIncoming();
 				deliver();
 			},
-			cancel: drain,
+			cancel() {
+				end();
+				// Cancellation can be the first interaction with either readable.
+				// Subscribe now to dispose of this kind even if nobody ever pulls.
+				startIncoming();
+			},
 		},
 		new CountQueuingStrategy({ highWaterMark: 0 }),
 	);
 	return {
 		readable,
 		push(stream: WasmStream) {
+			if (ended) {
+				reject(stream);
+				return;
+			}
 			pending.push(stream);
 			deliver();
 		},
-		drain,
 		error(err: Error) {
+			end();
 			try {
 				controller.error(err);
 			} catch {}
 		},
 		close() {
+			end();
 			try {
 				controller.close();
 			} catch {}
@@ -110,8 +123,6 @@ export function wireWasmIncomingStreams(
 	closed
 		.then((info) => {
 			datagrams.close();
-			bidi.drain();
-			uni.drain();
 			// W3C cleanup algorithm: a clean close closes the incoming readables,
 			// an abrupt end (idle timeout) errors them. The datagram readable
 			// keeps closing cleanly either way, and a server session closes

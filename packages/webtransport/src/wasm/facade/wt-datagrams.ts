@@ -1,10 +1,10 @@
-import type { WasmPayloadReservation, WasmSession } from "../api.js";
 import {
 	type ByteController,
 	readMayBeWaiting,
 } from "../../shared/byte-stream.js";
-import type { SendPolicy } from "../../shared/send-scheduler.js";
 import type { W3CDatagramsReadableType } from "../../shared/options/w3c-client-options.js";
+import type { SendPolicy } from "../../shared/send-scheduler.js";
+import type { WasmPayloadReservation, WasmSession } from "../api.js";
 import type { WasmWebTransport } from "./wasm-webtransport.js";
 
 /**
@@ -75,6 +75,20 @@ export function createDatagramReadable(
 		for (const reservation of queued) reservation.release();
 		queued.length = 0;
 	};
+	// Keep consuming arrivals after termination so the session releases each
+	// reservation instead of building another queue behind the closed facade.
+	const dropUnread = () => recordFacadeDatagramDrop(session);
+	const cancel = () => {
+		if (terminated) return;
+		terminated = true;
+		datagramPullPending = false;
+		releasePending();
+		session.onDatagram(dropUnread);
+	};
+	const fail = (error: unknown) => {
+		cancel();
+		datagramsController?.error(error);
+	};
 	let delivering = false;
 
 	const serveDatagram = (
@@ -131,6 +145,8 @@ export function createDatagramReadable(
 				datagramPullPending = false;
 				serveDatagram(controller, item);
 			}
+		} catch (error) {
+			fail(error);
 		} finally {
 			delivering = false;
 		}
@@ -149,6 +165,12 @@ export function createDatagramReadable(
 			recordFacadeDatagramDrop(session);
 			return;
 		}
+		// Byte streams cannot yield an empty chunk or answer a pending BYOB
+		// request with zero bytes until close. A message-mode reader can.
+		if (readableType === "bytes" && data.byteLength === 0) {
+			reservation?.release();
+			return;
+		}
 		pendingDatagrams.push({ data, reservation });
 		queuedBytes += data.byteLength;
 		while (
@@ -157,22 +179,9 @@ export function createDatagramReadable(
 		) {
 			dropOldest();
 		}
-		try {
-			deliverDatagram();
-		} catch (error) {
-			try {
-				datagramsController?.error(error);
-			} catch {}
-		}
+		deliverDatagram();
 	};
 	session.onDatagram(onArrival, { retainReservation: true });
-
-	// After cancel, close or failure nothing can consume a datagram. The session
-	// needs a callback installed to release them on arrival: without one it
-	// queues them itself and closes the session once its own byte budget is full.
-	const dropUnread = (_data: Uint8Array) => {
-		recordFacadeDatagramDrop(session);
-	};
 
 	const pull = (
 		controller:
@@ -183,12 +192,6 @@ export function createDatagramReadable(
 		datagramPullPending = true;
 		releaseQueued();
 		deliverDatagram();
-	};
-
-	const cancel = () => {
-		terminated = true;
-		releasePending();
-		session.onDatagram(dropUnread);
 	};
 
 	// Bun's `UnderlyingSource` type doesn't model `type: "bytes"` sources (its
@@ -222,9 +225,7 @@ export function createDatagramReadable(
 	return {
 		readable,
 		close() {
-			terminated = true;
-			releasePending();
-			session.onDatagram(dropUnread);
+			cancel();
 			try {
 				// A BYOB read pending at close is only answered by respond(0)
 				// after close(); without it the read never settles.
@@ -235,14 +236,7 @@ export function createDatagramReadable(
 				byobRequest?.respond(0);
 			} catch {}
 		},
-		fail(error: unknown) {
-			terminated = true;
-			releasePending();
-			session.onDatagram(dropUnread);
-			try {
-				datagramsController?.error(error);
-			} catch {}
-		},
+		fail,
 	};
 }
 
