@@ -1,0 +1,174 @@
+{
+  "expiresOn": "2027-01-12",
+  "napiCargoLockSha256": "e23c0cf7f06c72d839c7d65a6ff08cd4e7b7d25c77498c1f887bc2693d2dadc7",
+  "findings": [
+    {
+      "alert": 14,
+      "rule": "js/clear-text-logging",
+      "path": "tools/interop/prepare-certs.ts",
+      "region": [
+        347,
+        14,
+        347,
+        69
+      ],
+      "score": "7.5",
+      "sourceSha256": "0af9ba9e9c2893a234062af363804abc69dd6953a24861708b4776e5c9cbe027",
+      "flowsSha256": "4c639089f711d0cf5e9a0f6010d9c1baa66163a890215d1e724bf796c6bfbe7d"
+    },
+    {
+      "alert": 49,
+      "rule": "rust/access-invalid-pointer",
+      "path": "crates/native/src/server_napi.rs",
+      "region": [
+        23,
+        12,
+        23,
+        24
+      ],
+      "score": "7.5",
+      "sourceSha256": "836519d736d968b13f7a7e636d96fecc3cf5a774a72dad5d591bf4d92bf3f3bf",
+      "flowsSha256": "77e9f01f29eb09d99173ef75c486b8fa9d3899ae02029e3cbaa42204335239a4"
+    },
+    {
+      "alert": 63,
+      "rule": "rust/cleartext-logging",
+      "path": "crates/native/src/runtime_events.rs",
+      "region": [
+        106,
+        13,
+        112,
+        37
+      ],
+      "score": "7.5",
+      "sourceSha256": "acf0d464dac4fbfbb25eec23382fe15e70657d0989449fe2e3e287fea486d696",
+      "flowsSha256": "8b46fdd131cead7e8c06ad5fe4fa46e5e3e694f8136396988f46d14eee189f89"
+    },
+    {
+      "alert": 64,
+      "rule": "rust/access-invalid-pointer",
+      "path": "crates/native/src/client/session_handle.rs",
+      "region": [
+        18,
+        12,
+        18,
+        31
+      ],
+      "score": "7.5",
+      "sourceSha256": "e38cf4b7cd0874757b01db28ca93615e949618857b02786186db65d7b0166f98",
+      "flowsSha256": "cb202e49b7826bbfd00c721c42956bec77a9c4d8a18ff13a1568f5cd9def042f"
+    },
+    {
+      "alert": 65,
+      "rule": "rust/access-invalid-pointer",
+      "path": "crates/native/src/client_stream/bidi_handle.rs",
+      "region": [
+        15,
+        12,
+        15,
+        34
+      ],
+      "score": "7.5",
+      "sourceSha256": "871b3c0eca6ce13d378d4aebd1612d5f4effdf1a194e1e7a4eea476ae4a4dd49",
+      "flowsSha256": "13874f490ba6eefaef1ee0f97764dd43d7afe37d6680b65ad40ac999dd7b230a"
+    },
+    {
+      "alert": 66,
+      "rule": "rust/access-invalid-pointer",
+      "path": "crates/native/src/client_stream/uni_recv_handle.rs",
+      "region": [
+        15,
+        12,
+        15,
+        31
+      ],
+      "score": "7.5",
+      "sourceSha256": "9fed5c3e52b693a5e5da642e6a98e7be09b0a62fbbf2b470b85f3ff1d644b98a",
+      "flowsSha256": "11ff74dfc0c201d1f562806be9624cc843bfb51fe6bbe1c20156e7afaf652809"
+    },
+    {
+      "alert": 67,
+      "rule": "rust/access-invalid-pointer",
+      "path": "crates/native/src/client_stream/uni_send_handle.rs",
+      "region": [
+        13,
+        12,
+        13,
+        31
+      ],
+      "score": "7.5",
+      "sourceSha256": "99eeab3a6a18b07b1d6be0948de6b81ac010745b571a1a8ba944499274150da4",
+      "flowsSha256": "fd3b35796d387746bcaf16d2774db0c045b6e0c07fa9c5f37badadbd2db47956"
+    },
+    {
+      "alert": 68,
+      "rule": "rust/access-invalid-pointer",
+      "path": "crates/native/src/read_group/napi_handle.rs",
+      "region": [
+        67,
+        12,
+        67,
+        27
+      ],
+      "score": "7.5",
+      "sourceSha256": "23cf9b4583fbb09cf592c91bfcadb67d9884e680ade6122d85d03778777f0748",
+      "flowsSha256": "81933af85b6328bae0315740e01fe5fefe7427f3e9da55ab4eea2db2013e235e"
+    },
+    {
+      "alert": 69,
+      "rule": "rust/access-invalid-pointer",
+      "path": "crates/native/src/session_napi.rs",
+      "region": [
+        22,
+        12,
+        22,
+        25
+      ],
+      "score": "7.5",
+      "sourceSha256": "9a3e9c19e8255dee1d5ed099f4b721998a4c1c8b59aea42a230168442a6496be",
+      "flowsSha256": "04e060af27eb2427b41154294423ce938e72a7e72c7a625d710acd58c8c744fe"
+    },
+    {
+      "alert": 70,
+      "rule": "rust/cleartext-logging",
+      "path": "vendor/quinn-proto-fork/src/connection/mtud.rs",
+      "region": [
+        27,
+        13,
+        27,
+        70
+      ],
+      "score": "7.5",
+      "sourceSha256": "3a2917c053a6ec79e277a2fc895cf20ba8cde2b1fe8b3b8b1c96584062acf782",
+      "flowsSha256": "c22c7ce18ed16fb239d55a1a4ac731a61c6034039af516372464941d80fe2200"
+    },
+    {
+      "alert": 71,
+      "rule": "rust/cleartext-logging",
+      "path": "vendor/quinn-proto-fork/src/packet.rs",
+      "region": [
+        497,
+        13,
+        498,
+        53
+      ],
+      "score": "7.5",
+      "sourceSha256": "b73d99c36983c4c0cb47e6cc38ba7f723e2f924e397aedd63bf9b8e4cf6a57a9",
+      "flowsSha256": "7236b9157453dc1ee1e87d746b61e731b1781a968446fc28f7ca8f776c6068d3"
+    },
+    {
+      "alert": 72,
+      "rule": "js/regex-injection",
+      "path": "scripts/test-parallel.ts",
+      "region": [
+        66,
+        52,
+        66,
+        53
+      ],
+      "score": "7.5",
+      "sourceSha256": "b4255c0c12489303d5c70713299ed9f8d2d47b6d2daa9b32f0e198b9917901e1",
+      "flowsSha256": "5850be5c15bbc4bb5fa75ee44e5a4afee63bf010667e7ab1e30c7c3190b83156"
+    }
+  ]
+}

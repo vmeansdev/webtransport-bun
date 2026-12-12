@@ -85,7 +85,33 @@ describe("CI compatibility and release gates", () => {
 		});
 		expect(steps[1]?.options).toEqual({
 			category: `/language:${gh("matrix.language")}`,
+			output: `${gh("runner.temp")}/codeql-results`,
 		});
+		for (const job of [regular, tagged]) {
+			expect(job?.env).toMatchObject({
+				CODEQL_ACTION_DIFF_INFORMED_QUERIES: "false",
+				CODEQL_OVERLAY_DATABASE_MODE: "none",
+			});
+			const ordered = job?.steps ?? [];
+			const analyze = ordered.findIndex(
+				(step) =>
+					step.id === "analyze" &&
+					String(step.uses).startsWith("github/codeql-action/analyze@"),
+			);
+			const gate = ordered.findIndex((step) =>
+				String(step.run).includes(
+					'python3 scripts/check-codeql-results.py "$SARIF_DIRECTORY" "$CODEQL_LANGUAGE"',
+				),
+			);
+			expect(analyze).toBeGreaterThanOrEqual(0);
+			expect(gate).toBeGreaterThan(analyze);
+			expect(ordered[gate]?.env).toEqual({
+				CODEQL_LANGUAGE: gh("matrix.language"),
+				SARIF_DIRECTORY: gh("steps.analyze.outputs.sarif-output"),
+			});
+			expect(ordered[gate]).not.toHaveProperty("continue-on-error");
+			expect(ordered[gate]).not.toHaveProperty("if");
+		}
 		const config = Bun.YAML.parse(
 			readFileSync(
 				join(PROJECT_ROOT, ".github", "codeql", "codeql-config.yml"),

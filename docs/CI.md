@@ -130,10 +130,10 @@ docs/RELEASE_CHECKLIST.md: it does not replace the 24h/72h release soak.
 The release jobs depend on the security checks listed below.
 
 1. **security** — cargo audit, Trivy filesystem scan, Trivy library vulnerability scan (CRITICAL/HIGH blocking)
-2. **codeql** — CodeQL analysis (JS/TS + Rust)
+2. **codeql** — full JavaScript/TypeScript and Rust analysis, with a blocking check of each local SARIF for high and critical findings
 
 3. **parity** — needs [security, codeql, build]; loads the run's own linux-x64 prebuild (downloaded `prebuilds-linux-x64`, checksum-verified against its `SHA256SUMS`) through `WEBTRANSPORT_NATIVE_ADDON_PATH` and does not build the addon itself; every `parity-*.test.ts` suite against the native and the wasm backend via `scripts/parity-evidence.ts`; produces `parity-evidence.json` from the runs' JUnit reports (per backend: exact command, exit code, per-suite and per-test results, sha256 of the raw report). `passed` is computed and the job fails unless both backends exited 0, reported tests, failed none, and every suite in the checkout had a passing test
-4. **interop** — needs [security, codeql, build]; Chromium WebTransport interop (P3.3) against the same downloaded, checksum-verified linux-x64 prebuild (`WEBTRANSPORT_NATIVE_ADDON_PATH`; no local addon build, and a step fails the job if any other addon exists for the loader to fall back to); runs reconnect storms, mixed concurrency, close/reset semantics; uploads `interop-evidence.json`
+4. **interop** — needs [security, codeql, build]; Chromium WebTransport interop (P3.3) against the same downloaded, checksum-verified linux-x64 prebuild (`WEBTRANSPORT_NATIVE_ADDON_PATH`; no local addon build, and a step fails the job if any other addon exists for the loader to fall back to); runs reconnect storms, mixed concurrency, close/reset semantics; runs the release-content scan before uploading `interop-evidence.json`. The parity producer likewise scans `parity-evidence.json` before uploading it. Both scans run during branch dispatch as well as tag builds.
 5. **build** — matrix: `{linux-x64, darwin-arm64, darwin-x64, win32-x64-msvc}` — builds native addon, generates prebuilds + SHA256 checksums, uploads artifacts
 5a. **fuzz**, **coverage** — blocking. fuzz runs the release fuzz smoke with fuzz.yml's setup; coverage is coverage.yml's job verbatim (native, wasm and Bun coverage plus the risk-module floor check) on the pinned 1.95.0 toolchain
 5b. **bench-regress**, **distributed-scale** — advisory (step-level `continue-on-error`): they run and upload `bench-regress-evidence` / `distributed-scale-evidence`, which the release job requires to exist, but a failing measurement cannot block a release. There is no approved bench baseline, and `scale-10k-multisource` is not GA-required; a hosted runner cannot carry 10k sessions.
@@ -174,8 +174,7 @@ not published (the channel branch and pre-release still move).
 
 ### codeql.yml (push and pull requests to main/development, weekly schedule)
 
-CodeQL analysis for `javascript-typescript` and `rust` (`security-events:
-write`). The regular and release jobs use the same build mode, configuration and language-specific result categories. Successful analysis uploads results. High and critical alerts require review under `SECURITY.md`.
+Both language jobs run full analysis with build mode `none`. PR and release jobs use the same source coverage, query configuration and severity gate. The pinned analysis action writes one SARIF file per matrix job. The gate reads its `sarif-output` directory directly, resolves the security severity from the CodeQL rule metadata, and fails on an unreviewed result scoring 7.0 or above. Only an unexpired match against the committed, source-specific dispositions can pass. CodeQL continues to upload all findings to GitHub. [Pinned action outputs](https://github.com/github/codeql-action/blob/e4c79b4e9ebfe577d446333c2e31ed81079e7b03/analyze/action.yml) · [Triage rules and reviewed findings](../SECURITY.md#ci-scan-triage-and-suppressions)
 
 ### trivy.yml (push and pull requests to main/development, workflow_dispatch)
 

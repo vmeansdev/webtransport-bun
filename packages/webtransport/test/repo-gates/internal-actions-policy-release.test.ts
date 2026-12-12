@@ -65,6 +65,27 @@ describe("GitHub Actions release policy", () => {
 		);
 	});
 
+	it("validates the generated interop and parity evidence before their release job uploads", () => {
+		const { jobs } = parseWorkflow(RELEASE_WORKFLOW);
+		for (const [job, schema, file] of [
+			["interop", "playwright-report", "tools/interop/interop-evidence.json"],
+			["parity", "parity-evidence", "parity-evidence.json"],
+		] as const) {
+			const steps = jobs?.[job]?.steps ?? [];
+			const scan = steps.findIndex(
+				(step) =>
+					step.run ===
+					`bun scripts/release-evidence.ts scan --schema ${schema} --input ${file}`,
+			);
+			const upload = steps.findIndex((step) =>
+				String(step.uses).startsWith("actions/upload-artifact@"),
+			);
+			expect(scan).toBeGreaterThanOrEqual(0);
+			expect(upload).toBeGreaterThan(scan);
+			expect(steps[scan]).not.toHaveProperty("if");
+		}
+	});
+
 	it("makes exact package consumers release-blocking for the release workflow across all supported operating systems", () => {
 		const workflow = parseWorkflow(RELEASE_WORKFLOW);
 		const packageConsumers = workflow.jobs?.["package-consumers"];
