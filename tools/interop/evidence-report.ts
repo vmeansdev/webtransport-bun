@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { sanitizeEvidenceDocument } from "./evidence-privacy.ts";
 
 // The public Playwright configuration in the release content schema. In
@@ -65,7 +65,7 @@ function selectFields(record: Record<string, unknown>, fields: string[]) {
  * Results, errors and stats are checked unchanged by the release schema. */
 export function sanitizeReport(
 	document: unknown,
-	root = resolve(import.meta.dirname, "../.."),
+	root = fileURLToPath(new URL("../../", import.meta.url)),
 ): unknown {
 	if (isRecord(document) && isRecord(document.config)) {
 		const config = selectFields(document.config, configFields);
