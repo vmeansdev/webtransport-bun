@@ -12,6 +12,7 @@ import { loadavg } from "node:os";
 import { resolve } from "node:path";
 import {
 	connect as connectNative,
+	createServer as createNativeServer,
 	WebTransport,
 } from "../../packages/webtransport/src/index.ts";
 import {
@@ -111,6 +112,7 @@ export async function throttle(
 			else setTimeout(send, delay);
 		};
 	};
+	let closed = false;
 	const up = pacer("up");
 	const down = pacer("down");
 	let peer: { port: number; address: string } | null = null;
@@ -121,7 +123,7 @@ export async function throttle(
 			data(_socket, data) {
 				const copy = Buffer.from(data);
 				down(copy.length, () => {
-					if (peer) front.send(copy, peer.port, peer.address);
+					if (peer && !closed) front.send(copy, peer.port, peer.address);
 				});
 			},
 		},
@@ -133,7 +135,9 @@ export async function throttle(
 			data(_socket, data, port, address) {
 				peer = { port, address };
 				const copy = Buffer.from(data);
-				up(copy.length, () => back.send(copy, targetPort, "127.0.0.1"));
+				up(copy.length, () => {
+					if (!closed) back.send(copy, targetPort, "127.0.0.1");
+				});
 			},
 		},
 	});
@@ -141,6 +145,7 @@ export async function throttle(
 		port: front.port,
 		maxDelayMs,
 		close() {
+			closed = true;
 			front.close();
 			back.close();
 		},
@@ -151,7 +156,7 @@ export type Pair = {
 	client: Client;
 	/** The server's session for this client. */
 	session: PortableServerSession;
-	server: PortableServer;
+	server: Pick<PortableServer, "close">;
 	throttle: Throttle | null;
 	close(): Promise<void>;
 };
@@ -163,6 +168,9 @@ export type PairOptions = {
 	clientLimits?: Limits;
 	/** Cap the path at this many bytes/s each way. */
 	rate?: number;
+	/** Serve native through the root createServer, which takes every limit
+	 * (the portable server takes four). */
+	rootNativeServer?: boolean;
 };
 
 export async function startPair(opts: PairOptions): Promise<Pair> {
@@ -174,10 +182,21 @@ export async function startPair(opts: PairOptions): Promise<Pair> {
 	const onSession = (s: PortableServerSession) => resolveSession(s);
 	const tls = { certPem: cert.certPem, keyPem: cert.keyPem };
 	const serverLimits = opts.serverLimits ? { limits: opts.serverLimits } : {};
-	let server: PortableServer;
+	let server: Pick<PortableServer, "close">;
 	let port: number;
-	if (opts.server === "native") {
-		server = await createServer({
+	if (opts.server === "native" && opts.rootNativeServer) {
+		const root = createNativeServer({
+			host: "127.0.0.1",
+			port: 0,
+			...serverLimits,
+			tls,
+			onSession: (s) => onSession(s as unknown as PortableServerSession),
+		});
+		server = root;
+		port = root.address.port;
+	} else if (opts.server === "native") {
+		let portable: PortableServer;
+		portable = await createServer({
 			host: "127.0.0.1",
 			port: 0,
 			...serverLimits,
@@ -185,7 +204,8 @@ export async function startPair(opts: PairOptions): Promise<Pair> {
 			tls,
 			onSession,
 		});
-		port = server.address.port;
+		server = portable;
+		port = portable.address.port;
 	} else {
 		const udp = await BunUdpTransport.bind("127.0.0.1", 0);
 		port = udp.localPort as number;
