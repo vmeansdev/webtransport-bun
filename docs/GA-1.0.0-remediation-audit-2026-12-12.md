@@ -10,6 +10,8 @@ At `d7f5d3f4`, the Linux test runner observed a native send queue containing a 1
 
 The Linux coverage job exposed a separate race in two receiver-diagnostic tests. They read a file descriptor number after dropping its socket, by which time another test could own that number. The corrected checks send from the surviving Unix datagram peer and require a connection refusal. Forced descriptor reuse reproduced the original failure. Keeping a duplicate of the socket open made the corrected assertion fail. All 86 Linux receiver-client tests passed. [Coverage failure](https://github.com/vmeansdev/webtransport-bun/actions/runs/49024534557/job/150793840746) · [Test correction](https://github.com/vmeansdev/webtransport-bun/commit/440e8ba4)
 
+The follow-up review at `bfea50d5` found no further P0–P3 in these corrections. The corrected native writer passed all 37 write-admission tests on Linux arm64 and macOS arm64. The macOS Rust workspace passed 905 tests. Rebuilding the Linux addon and repeating the cold-start measurements left that gate open on both tested Bun versions. [Memory results](#linux-cold-start-memory)
+
 ## Verification at `a8e35150`
 
 The independent follow-up and the sequential Architect and Critic reviews closed the findings from the two original audits at this revision. The Linux memory diagnostic remains open. The release ledger still needs evidence for all 20 mandatory claims on a frozen candidate.
@@ -90,10 +92,14 @@ The IWA runner also labeled a locally selected stable Chrome executable as Playw
 
 At `a8e35150` both Ubuntu x64 runs were within the cap. The PR measured 12.215 MiB and the branch dispatch measured 12.320 MiB. On Linux arm64, six fresh processes used the same release-mode native binary and 20-session workload, with 1,000 datagrams and five streams per second per session for 15 seconds. All 120 sessions met the workload criteria, the service-ready ratios stayed below 1.25, and every recorded post-close owner gauge returned to zero. Bun 1.4.5 exceeded the cold-start cap in all three trials. The mapping breakdown from its first trial attributed 11.070 MiB to anonymous mappings, 5.656 MiB to Bun, 3.613 MiB to the addon and 0.188 MiB to other files. The owner of the retained anonymous pages remains unresolved. [PR measurement](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021201445/job/150782994039) · [Branch measurement](https://github.com/vmeansdev/webtransport-bun/actions/runs/49021232788/job/150783101911)
 
-| Linux arm64 runtime | Cold-start deltas in MiB, cap 13.1 | Service-ready recovery ratios, cap 1.25 |
-|---|---|---|
-| Bun 1.4.5 | 20.527, 20.547, 19.766 | 1.1410, 1.1480, 1.1144 |
-| Bun 1.3.14 | 11.453, 12.219, 10.906 | 1.0816, 1.0926, 1.0623 |
+With the corrected native writer at `bfea50d5`, six fresh Linux arm64 processes completed all 120 sessions and every recorded post-close owner gauge returned to zero. Bun 1.4.5 exceeded the cold-start cap three times. Bun 1.3.14 exceeded it once. All six service-ready ratios passed.
+
+| Revision | Linux arm64 runtime | Cold-start deltas in MiB, cap 13.1 | Service-ready recovery ratios, cap 1.25 |
+|---|---|---|---|
+| `a8e35150` | Bun 1.4.5 | 20.527, 20.547, 19.766 | 1.1410, 1.1480, 1.1144 |
+| `a8e35150` | Bun 1.3.14 | 11.453, 12.219, 10.906 | 1.0816, 1.0926, 1.0623 |
+| `bfea50d5` | Bun 1.4.5 | 20.613, 19.957, 17.946 | 1.1382, 1.1437, 1.0992 |
+| `bfea50d5` | Bun 1.3.14 | 13.840, 11.496, 11.352 | 1.1018, 1.0701, 1.0854 |
 
 The strict Ubuntu x64 PR jobs recorded 14.21 MiB and 14.09 MiB against the 13.1 MiB cap. The original branch push recorded 14.00 MiB at `d307739d`. The active-session and queue gauges drained and the service-ready recovery comparator passed. Three successive 20-session campaigns inside one Bun process on Linux arm64 ended at 73.23, 71.78 and 72.63 MiB. The cold-start gate remains open. [First rerun](https://github.com/vmeansdev/webtransport-bun/actions/runs/49005659985/job/150732521478) · [Second rerun](https://github.com/vmeansdev/webtransport-bun/actions/runs/49006987908/job/150736846731) · [Original run](https://github.com/vmeansdev/webtransport-bun/actions/runs/48995048011/job/150698129172) · [Acceptance criteria](TESTPLAN.md)
 

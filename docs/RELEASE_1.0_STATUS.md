@@ -177,8 +177,9 @@ Hosted checks ran the Linux prebuild and glibc floor, Debian 12 load,
 i686 WASM, package-consumer and interop jobs. The audit-branch push
 `d307739d` failed the strict Linux cold-start residency check at 14.00 MB
 against the 13.1 MB cap. Its PR check passed. At `a8e35150` both Ubuntu
-x64 jobs passed. Three strict Linux arm64 trials exceeded the same cap on
-Bun 1.4.5 and all three passed on Bun 1.3.14. The candidate manifest still
+x64 jobs passed. With the corrected native writer at `bfea50d5`, three
+strict Linux arm64 trials exceeded the cap on Bun 1.4.5, as did one of
+three trials on Bun 1.3.14. The candidate manifest still
 has zero entries. [Memory measurements](GA-1.0.0-remediation-audit-2026-12-12.md#linux-cold-start-memory) · [Push](https://github.com/vmeansdev/webtransport-bun/actions/runs/48995048011) · [PR](https://github.com/vmeansdev/webtransport-bun/actions/runs/48995052751)
 
 The last public npm staging attempt at rc.5 failed with `ENEEDAUTH`.
