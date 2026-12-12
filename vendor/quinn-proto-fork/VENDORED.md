@@ -29,6 +29,7 @@ show exactly one.
 | fork `f8265342` | `ConnectionStats::datagrams_dropped: u64` (the struct is `#[non_exhaustive]`, so adding a field breaks no caller). `DatagramState::received` increments it once per buffered datagram it evicts ("dropping stale datagram") to make room for a newer one; `datagram_recv_buffer_overflow` asserts it. Nothing else changes: the eviction itself, its order and the `debug!` log stay as upstream has them. | `src/connection/{datagrams,mod,stats}.rs`, `src/tests/mod.rs` |
 | local, not yet on the fork | `poll_transmit` exempts a closing connection's packet (ACK and CONNECTION_CLOSE only) from congestion control and pacing, as RFC 9002 section 7 says. Upstream applied both whenever stream data or control frames were still queued, so a connection closed with its congestion window full never sent the close: a wasm endpoint frees the connection at shutdown, and its peer waited for the idle timeout. `close_is_not_blocked_by_congestion_control` covers it. **This commit must be added to the fork branch** (`git format-patch` it from this repository with `--relative=vendor/quinn-proto-fork`), so the tree is again "published crate + fork commits". | `src/connection/mod.rs`, `src/tests/mod.rs` |
 | local, not yet on the fork | `ConnectionStats::datagrams_dropped_outgoing: u64`: `Datagrams::send` with `drop` set counts each queued datagram `make_space_for` discards, oldest first, to fit a newer one in the full send buffer (upstream logs it at `trace!` only). `make_space_for` returns the count; the eviction itself is unchanged. `datagram_send_buffer_overflow_is_counted` covers it. **Add this commit to the fork branch** as for the row above. | `src/connection/{datagrams,stats}.rs`, `src/tests/mod.rs` |
+| local, not on the fork | Connection credit is shared among the streams waiting for it. Upstream kept the streams blocked on connection-level flow control in a `Vec`, woke them last in first out and let whichever woken writer ran first take all of the freed credit; that writer retries at once (quinn's `write_all` loops on a partial write), so it blocks again ahead of the writers that have not run yet and wins the next increase too. 64 concurrent 256 KiB writes through a 1.5 MiB/s path then went out one stream after another: 48 streams waited over 2.5 s for their first byte, up to 10.7 s. Now `connection_blocked` is a FIFO `VecDeque`, and when credit is available `poll` wakes every blocked stream, oldest first, with a share of `ceil(peer credit / takers)` (peer credit: `max_data - data_sent`; takers: the woken streams plus streams still holding an unspent share) stored in `Send::connection_credit`. The local send window, which acknowledgements free a packet at a time, is not shared: splitting it cut small writes into pieces of a few bytes. A write is capped by that share; once it is spent the next write blocks and queues the stream behind the others. A share reserves nothing, so credit a woken stream never uses stays available. Streams that never blocked write as upstream. `connection_credit_reaches_every_blocked_stream` covers it. Re-applying on a new quinn-proto: the change is the `connection_blocked`/`poll` code in `src/connection/streams/state.rs` (`share_connection_credit`), the `connection_credit` field in `send.rs` and its four uses in `SendStream::write_source` (`mod.rs`); `git format-patch --relative=vendor/quinn-proto-fork` this commit. Not offered upstream (maintainer decision). | `src/connection/streams/{mod,send,state}.rs`, `src/tests/mod.rs` |
 | lockfile bump | rustls 0.23.45 → 0.23.46 and rustls-webpki 0.103.15 → 0.103.16, the versions the root lockfile uses, to clear RustSec advisories against the suite's test dependencies. webpki-root-certs 1.0.9 (RUSTSEC-2026-0383) is unchanged. Nothing that ships reads this lockfile. | `Cargo.lock` |
 
 `git log -- vendor/quinn-proto-fork` lists every change; `diff -r` of `src/`
@@ -41,7 +42,7 @@ shows exactly the fork commit and the local changes above.
 cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
 ```
 
-runs the crate's own suite (314 unit tests plus 3 doc tests) against the
+runs the crate's own suite (316 unit tests plus 3 doc tests) against the
 published `Cargo.lock` with the bumps listed above. CI runs it next to the wtransport fork's suite.
 
 ## Regenerating for a new quinn-proto release X
@@ -63,6 +64,12 @@ published `Cargo.lock` with the bumps listed above. CI runs it next to the wtran
 5. Update the upstream and fork commits above.
 
 ## Dropping it
+
+The connection-credit sharing above has no upstream counterpart and is not
+offered upstream, so the fork cannot be dropped while it is needed: a
+quinn-proto without it lets one stream take every connection credit increase
+while the others wait (re-measure with `STREAM_FAIRNESS_RUN=1
+STREAM_FAIRNESS_ONLY=i-256-wide bun tools/bench/stream-fairness.ts`).
 
 When a quinn-proto release ships an equivalent counter (or upstream accepts the
 fork commit), delete this directory and the four `[patch.crates-io]`

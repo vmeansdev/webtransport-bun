@@ -1848,6 +1848,80 @@ fn conn_flow_control() {
 }
 
 #[test]
+fn connection_credit_reaches_every_blocked_stream() {
+    // Streams blocked on connection-level flow control all get a share of
+    // each credit increase, whatever order the application runs the woken
+    // writers in. Upstream woke them last in, first out and let the first one
+    // to write take all of it, so a writer that retries at once (as quinn's
+    // `write_all` does) could take every increase until it had nothing left.
+    const STREAMS: usize = 8;
+    for reverse in [false, true] {
+        let _guard = subscribe();
+        let server = ServerConfig {
+            transport: Arc::new(TransportConfig {
+                receive_window: 16_000u32.into(),
+                ..TransportConfig::default()
+            }),
+            ..server_config()
+        };
+        let mut pair = Pair::new(Default::default(), server);
+        let (client_ch, server_ch) = pair.connect();
+        let msg = [0xAB; 64 * 1024];
+        let streams = (0..STREAMS)
+            .map(|_| pair.client_streams(client_ch).open(Dir::Uni).unwrap())
+            .collect::<Vec<_>>();
+        for &s in &streams {
+            while pair.client_send(client_ch, s).write(&msg).is_ok() {}
+        }
+        pair.drive();
+        while pair.client_conn_mut(client_ch).poll().is_some() {}
+
+        let mut accepted = Vec::new();
+        for step in 0..4 {
+            while let Some(s) = pair.server_streams(server_ch).accept(Dir::Uni) {
+                accepted.push(s);
+            }
+            let mut released = 0;
+            for &s in &accepted {
+                let mut recv = pair.server_recv(server_ch, s);
+                let mut chunks = recv.read(false).unwrap();
+                while let Ok(Some(chunk)) = chunks.next(usize::MAX) {
+                    released += chunk.bytes.len();
+                }
+                let _ = chunks.finalize();
+            }
+            pair.drive();
+
+            let mut woken = Vec::new();
+            while let Some(event) = pair.client_conn_mut(client_ch).poll() {
+                if let Event::Stream(StreamEvent::Writable { id }) = event {
+                    woken.push(id);
+                }
+            }
+            if reverse {
+                woken.reverse();
+            }
+            let mut granted = Vec::new();
+            for id in woken {
+                let mut bytes = 0;
+                while let Ok(n) = pair.client_send(client_ch, id).write(&msg) {
+                    bytes += n;
+                }
+                granted.push(bytes);
+            }
+            pair.drive();
+
+            assert_eq!(granted.len(), STREAMS, "step {step}: every stream is woken");
+            let share = released.div_ceil(STREAMS);
+            assert!(
+                granted.iter().all(|&bytes| bytes > 0 && bytes <= share),
+                "step {step}, reverse {reverse}: {released} bytes released, granted {granted:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn stop_opens_bidi() {
     let _guard = subscribe();
     let mut pair = Pair::default();

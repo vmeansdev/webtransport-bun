@@ -13,6 +13,10 @@ pub(super) struct Send {
     pub(super) fin_pending: bool,
     /// Whether this stream is in the `connection_blocked` list of `Streams`
     pub(super) connection_blocked: bool,
+    /// Connection credit left of the share this stream was woken with
+    ///
+    /// Caps its writes; at zero its next write queues it behind the streams still blocked.
+    pub(super) connection_credit: Option<u64>,
     /// Value of `max_data` for which a `STREAM_DATA_BLOCKED` frame was most recently queued
     ///
     /// A new frame is only queued once the peer has raised the limit.
@@ -30,6 +34,7 @@ impl Send {
             priority: 0,
             fin_pending: false,
             connection_blocked: false,
+            connection_credit: None,
             data_blocked_limit: None,
             stop_reason: None,
         })

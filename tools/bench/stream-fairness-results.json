@@ -9427,5 +9427,5512 @@
         }
       }
     ]
+  },
+  "afterConnectionCreditShare": {
+    "commit": "93f418f84ee574f54357da8f2fac2e6db5fb0598",
+    "note": "measured on the tree of 93f418f8 (connection-credit sharing in vendor/quinn-proto-fork), built and measured before it was committed (the bench scripts read HEAD, then its parent)",
+    "createdAt": "2026-12-12T03:02:24.848Z",
+    "runtime": "bun 1.4.5",
+    "platform": "darwin/arm64",
+    "results": [
+      {
+        "preflight": "check-load: load 6.25 on 10 cores",
+        "case": "i-256",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          6.25,
+          5.44
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1054,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 34,
+        "streamsComplete": 34,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 30
+        },
+        "failAtMs": [
+          5007,
+          5011
+        ],
+        "lastWriteDoneMs": 5011,
+        "firstAdmittedMs": {
+          "p50": 2290,
+          "p90": 4480,
+          "max": 4999
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4841,
+          "max": 5004,
+          "overHalfTimeout": 45
+        },
+        "receiver": {
+          "streamsSeen": 34,
+          "bytes": 8912896,
+          "firstByteMs": {
+            "p50": 2913,
+            "max": 5646
+          },
+          "lastByteMs": 5816,
+          "admittedToLastByteMs": {
+            "p50": 1316,
+            "max": 1827
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 639,
+            "max": 1052,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 30,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "readMethod": 64,
+            "directBudgetWait": 0,
+            "finishMethod": 12,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 64,
+            "bridgeSelect": 0,
+            "permitWait": 0,
+            "bridgeSend": 0,
+            "rxMutex": 0,
+            "writeMethod": 60,
+            "rxRecv": 0
+          },
+          "msInside": {
+            "readMethod": 283350,
+            "directBudgetWait": 0,
+            "finishMethod": 45150,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 283350,
+            "bridgeSelect": 0,
+            "permitWait": 0,
+            "bridgeSend": 0,
+            "rxMutex": 0,
+            "writeMethod": 219350,
+            "rxRecv": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 5.44 on 10 cores",
+        "case": "i-256",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          5.44,
+          5.08
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1058,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 34,
+        "streamsComplete": 34,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 30
+        },
+        "failAtMs": [
+          5008,
+          5011
+        ],
+        "lastWriteDoneMs": 5011,
+        "firstAdmittedMs": {
+          "p50": 2284,
+          "p90": 4478,
+          "max": 5004
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4840,
+          "max": 5005,
+          "overHalfTimeout": 45
+        },
+        "receiver": {
+          "streamsSeen": 34,
+          "bytes": 8912896,
+          "firstByteMs": {
+            "p50": 2912,
+            "max": 5645
+          },
+          "lastByteMs": 5816,
+          "admittedToLastByteMs": {
+            "p50": 1318,
+            "max": 1839
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 637,
+            "max": 1058,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 30,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "rxMutex": 0,
+            "readMethod": 64,
+            "directQuinnRead": 64,
+            "rxRecv": 0,
+            "directBudgetWait": 1,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 60,
+            "bridgeSend": 0,
+            "finishMethod": 12,
+            "permitWait": 0
+          },
+          "msInside": {
+            "rxMutex": 0,
+            "readMethod": 282950,
+            "directQuinnRead": 282950,
+            "rxRecv": 0,
+            "directBudgetWait": 50,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 219300,
+            "bridgeSend": 0,
+            "finishMethod": 44900,
+            "permitWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 5.08 on 10 cores",
+        "case": "i-256",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          5.08,
+          4.76
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1064,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 34,
+        "streamsComplete": 34,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 30
+        },
+        "failAtMs": [
+          5007,
+          5011
+        ],
+        "lastWriteDoneMs": 5011,
+        "firstAdmittedMs": {
+          "p50": 2278,
+          "p90": 4469,
+          "max": 4989
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4830,
+          "max": 5003,
+          "overHalfTimeout": 45
+        },
+        "receiver": {
+          "streamsSeen": 34,
+          "bytes": 8912896,
+          "firstByteMs": {
+            "p50": 2912,
+            "max": 5645
+          },
+          "lastByteMs": 5815,
+          "admittedToLastByteMs": {
+            "p50": 1318,
+            "max": 1855
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 636,
+            "max": 1055,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 30,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "directBudgetWait": 0,
+            "finishMethod": 12,
+            "directQuinnRead": 64,
+            "readMethod": 64,
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "bridgeSend": 0,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 60
+          },
+          "msInside": {
+            "directBudgetWait": 0,
+            "finishMethod": 45150,
+            "directQuinnRead": 283750,
+            "readMethod": 283750,
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "bridgeSend": 0,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 219350
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 4.76 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.76,
+          4.13
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1319,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 963,
+        "writesOk": 957,
+        "streamsComplete": 58,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 6
+        },
+        "failAtMs": [
+          5011,
+          6760
+        ],
+        "lastWriteDoneMs": 8395,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 4,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 1902,
+          "max": 5003,
+          "overHalfTimeout": 29
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 15679488,
+          "firstByteMs": {
+            "p50": 46,
+            "max": 75
+          },
+          "lastByteMs": 10244,
+          "admittedToLastByteMs": {
+            "p50": 2038,
+            "max": 3686
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 483,
+            "max": 4638,
+            "overHalfTimeout": 19
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 6,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "readMethod": 64,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "rxMutex": 0,
+            "writeMethod": 64,
+            "finishMethod": 34,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 64,
+            "bridgeSelect": 0,
+            "directBudgetWait": 0
+          },
+          "msInside": {
+            "readMethod": 542000,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "rxMutex": 0,
+            "writeMethod": 411650,
+            "finishMethod": 125600,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 542000,
+            "bridgeSelect": 0,
+            "directBudgetWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 4.13 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.13,
+          3.8
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1325,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 954,
+        "writesOk": 947,
+        "streamsComplete": 57,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 7
+        },
+        "failAtMs": [
+          6382,
+          7238
+        ],
+        "lastWriteDoneMs": 8298,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 4,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 1382,
+          "max": 5003,
+          "overHalfTimeout": 19
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 15515648,
+          "firstByteMs": {
+            "p50": 46,
+            "max": 74
+          },
+          "lastByteMs": 10135,
+          "admittedToLastByteMs": {
+            "p50": 2018,
+            "max": 2646
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 382,
+            "max": 4429,
+            "overHalfTimeout": 10
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 7,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 64,
+            "bridgeSelect": 0,
+            "bridgeSend": 0,
+            "writeMethod": 64,
+            "finishMethod": 52,
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "readMethod": 64
+          },
+          "msInside": {
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 566900,
+            "bridgeSelect": 0,
+            "bridgeSend": 0,
+            "writeMethod": 443300,
+            "finishMethod": 115750,
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "readMethod": 566900
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 3.80 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.8,
+          3.61
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1324,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 945,
+        "writesOk": 937,
+        "streamsComplete": 56,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 8
+        },
+        "failAtMs": [
+          5009,
+          7429
+        ],
+        "lastWriteDoneMs": 8108,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 4,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 1712,
+          "max": 5002,
+          "overHalfTimeout": 25
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 15351808,
+          "firstByteMs": {
+            "p50": 46,
+            "max": 74
+          },
+          "lastByteMs": 10025,
+          "admittedToLastByteMs": {
+            "p50": 2078,
+            "max": 2908
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 428,
+            "max": 4482,
+            "overHalfTimeout": 11
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 8,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0,
+            "writeMethod": 64,
+            "finishMethod": 45,
+            "directBudgetWait": 0,
+            "bridgeSelect": 0,
+            "permitWait": 0,
+            "directQuinnRead": 64,
+            "bridgeSend": 0,
+            "rxRecv": 0,
+            "readMethod": 64
+          },
+          "msInside": {
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0,
+            "writeMethod": 412750,
+            "finishMethod": 119900,
+            "directBudgetWait": 0,
+            "bridgeSelect": 0,
+            "permitWait": 0,
+            "directQuinnRead": 541600,
+            "bridgeSend": 0,
+            "rxRecv": 0,
+            "readMethod": 541600
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 3.61 on 10 cores",
+        "case": "i-256",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.61,
+          3.93
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1330,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9689,
+        "firstAdmittedMs": {
+          "p50": 9679,
+          "p90": 9680,
+          "max": 9680
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 9679,
+          "max": 9680,
+          "overHalfTimeout": 56
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 423,
+            "max": 452
+          },
+          "lastByteMs": 10964,
+          "admittedToLastByteMs": {
+            "p50": 1273,
+            "max": 2286
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 57,
+            "max": 170,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "permitWait": 0,
+            "bridgeSend": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 64,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 0,
+            "readMethod": 64,
+            "finishMethod": 0,
+            "directBudgetWait": 0
+          },
+          "msInside": {
+            "permitWait": 0,
+            "bridgeSend": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 625650,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 0,
+            "readMethod": 625650,
+            "finishMethod": 0,
+            "directBudgetWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 3.93 on 10 cores",
+        "case": "i-256",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.93,
+          3.76
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1328,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9682,
+        "firstAdmittedMs": {
+          "p50": 9674,
+          "p90": 9675,
+          "max": 9675
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 9674,
+          "max": 9675,
+          "overHalfTimeout": 56
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 422,
+            "max": 451
+          },
+          "lastByteMs": 10961,
+          "admittedToLastByteMs": {
+            "p50": 1275,
+            "max": 2266
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 63,
+            "max": 170,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "readMethod": 64,
+            "bridgeSend": 0,
+            "finishMethod": 0,
+            "rxMutex": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "directQuinnRead": 64
+          },
+          "msInside": {
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "readMethod": 620600,
+            "bridgeSend": 0,
+            "finishMethod": 0,
+            "rxMutex": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "directQuinnRead": 620600
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 3.76 on 10 cores",
+        "case": "i-16",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.76,
+          3.54
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 235,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 1024,
+        "writesOk": 1024,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9684,
+        "firstAdmittedMs": {
+          "p50": 5,
+          "p90": 6,
+          "max": 6
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 777,
+          "max": 859,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 55,
+            "max": 83
+          },
+          "lastByteMs": 10937,
+          "admittedToLastByteMs": {
+            "p50": 1252,
+            "max": 1935
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 63,
+            "max": 119,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "readMethod": 64,
+            "writeMethod": 0,
+            "directQuinnRead": 64,
+            "bridgeSelect": 0,
+            "bridgeSend": 0,
+            "finishMethod": 0,
+            "permitWait": 0
+          },
+          "msInside": {
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "readMethod": 691900,
+            "writeMethod": 0,
+            "directQuinnRead": 691900,
+            "bridgeSelect": 0,
+            "bridgeSend": 0,
+            "finishMethod": 0,
+            "permitWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 3.54 on 10 cores",
+        "case": "i-16",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.54,
+          3.39
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 235,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 1024,
+        "writesOk": 1024,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9594,
+        "firstAdmittedMs": {
+          "p50": 4,
+          "p90": 4,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 691,
+          "max": 860,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 53,
+            "max": 82
+          },
+          "lastByteMs": 10937,
+          "admittedToLastByteMs": {
+            "p50": 1330,
+            "max": 1504
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 64,
+            "max": 236,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "rxRecv": 0,
+            "bridgeSend": 0,
+            "readMethod": 64,
+            "finishMethod": 0,
+            "directBudgetWait": 0,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0,
+            "writeMethod": 0,
+            "permitWait": 0,
+            "directQuinnRead": 64
+          },
+          "msInside": {
+            "rxRecv": 0,
+            "bridgeSend": 0,
+            "readMethod": 691600,
+            "finishMethod": 0,
+            "directBudgetWait": 0,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0,
+            "writeMethod": 0,
+            "permitWait": 0,
+            "directQuinnRead": 691600
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 3.39 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.39,
+          3.03
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1327,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 391,
+            "max": 504
+          },
+          "lastByteMs": 10953,
+          "admittedToLastByteMs": {
+            "p50": 10878,
+            "max": 10942
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 510,
+            "max": 567,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "bridgeBudgetWait": 0,
+            "finishMethod": 64,
+            "directQuinnRead": 64,
+            "writeMethod": 0,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "readMethod": 64,
+            "directBudgetWait": 0
+          },
+          "msInside": {
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "bridgeBudgetWait": 0,
+            "finishMethod": 619500,
+            "directQuinnRead": 617700,
+            "writeMethod": 0,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "readMethod": 617700,
+            "directBudgetWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 3.03 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.03,
+          2.81
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1327,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 393,
+            "max": 504
+          },
+          "lastByteMs": 10951,
+          "admittedToLastByteMs": {
+            "p50": 10877,
+            "max": 10940
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 510,
+            "max": 569,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeSend": 0,
+            "rxRecv": 0,
+            "permitWait": 0,
+            "directBudgetWait": 1,
+            "bridgeSelect": 0,
+            "writeMethod": 0,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 64,
+            "readMethod": 64,
+            "finishMethod": 64,
+            "rxMutex": 0
+          },
+          "msInside": {
+            "bridgeSend": 0,
+            "rxRecv": 0,
+            "permitWait": 0,
+            "directBudgetWait": 50,
+            "bridgeSelect": 0,
+            "writeMethod": 0,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 620900,
+            "readMethod": 620950,
+            "finishMethod": 622300,
+            "rxMutex": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.81 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.81,
+          2.45
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1297,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 10,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 390,
+            "max": 504
+          },
+          "lastByteMs": 10950,
+          "admittedToLastByteMs": {
+            "p50": 10839,
+            "max": 10940
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 510,
+            "max": 568,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "writeMethod": 0,
+            "finishMethod": 64,
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "readMethod": 64,
+            "directQuinnRead": 64,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0
+          },
+          "msInside": {
+            "writeMethod": 0,
+            "finishMethod": 618100,
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "readMethod": 616400,
+            "directQuinnRead": 616400,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.45 on 10 cores",
+        "case": "i-256-wide",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.45,
+          2.69
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1328,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9675,
+        "firstAdmittedMs": {
+          "p50": 9666,
+          "p90": 9667,
+          "max": 9668
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 9666,
+          "max": 9668,
+          "overHalfTimeout": 56
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 417,
+            "max": 447
+          },
+          "lastByteMs": 10962,
+          "admittedToLastByteMs": {
+            "p50": 1282,
+            "max": 2260
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 63,
+            "max": 173,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "permitWait": 0,
+            "readMethod": 64,
+            "rxMutex": 0,
+            "directQuinnRead": 64,
+            "bridgeBudgetWait": 0,
+            "rxRecv": 0,
+            "writeMethod": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "bridgeSelect": 0,
+            "finishMethod": 0
+          },
+          "msInside": {
+            "permitWait": 0,
+            "readMethod": 620850,
+            "rxMutex": 0,
+            "directQuinnRead": 620850,
+            "bridgeBudgetWait": 0,
+            "rxRecv": 0,
+            "writeMethod": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "bridgeSelect": 0,
+            "finishMethod": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.69 on 10 cores",
+        "case": "i-256-wide",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.69,
+          2.31
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1328,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9674,
+        "firstAdmittedMs": {
+          "p50": 9665,
+          "p90": 9666,
+          "max": 9667
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 9665,
+          "max": 9667,
+          "overHalfTimeout": 56
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 418,
+            "max": 446
+          },
+          "lastByteMs": 10960,
+          "admittedToLastByteMs": {
+            "p50": 1281,
+            "max": 2262
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 73,
+            "max": 177,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "writeMethod": 0,
+            "rxMutex": 0,
+            "bridgeSelect": 0,
+            "bridgeSend": 0,
+            "directQuinnRead": 64,
+            "rxRecv": 0,
+            "finishMethod": 0,
+            "bridgeBudgetWait": 0,
+            "directBudgetWait": 0,
+            "readMethod": 64,
+            "permitWait": 0
+          },
+          "msInside": {
+            "writeMethod": 0,
+            "rxMutex": 0,
+            "bridgeSelect": 0,
+            "bridgeSend": 0,
+            "directQuinnRead": 619800,
+            "rxRecv": 0,
+            "finishMethod": 0,
+            "bridgeBudgetWait": 0,
+            "directBudgetWait": 0,
+            "readMethod": 619800,
+            "permitWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.31 on 10 cores",
+        "case": "i-256-wide-rx",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.31,
+          2.73
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 5464,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 48,
+            "max": 77
+          },
+          "lastByteMs": 10934,
+          "admittedToLastByteMs": {
+            "p50": 10902,
+            "max": 10923
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 71,
+            "max": 85,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "directQuinnRead": 64,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "rxRecv": 0,
+            "finishMethod": 64,
+            "readMethod": 64,
+            "rxMutex": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "writeMethod": 0,
+            "bridgeSelect": 0
+          },
+          "msInside": {
+            "directQuinnRead": 689150,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "rxRecv": 0,
+            "finishMethod": 689950,
+            "readMethod": 689150,
+            "rxMutex": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "writeMethod": 0,
+            "bridgeSelect": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.73 on 10 cores",
+        "case": "i-256-wide-rx",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.73,
+          2.77
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 5464,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 4,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 49,
+            "max": 77
+          },
+          "lastByteMs": 10937,
+          "admittedToLastByteMs": {
+            "p50": 10903,
+            "max": 10926
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 73,
+            "max": 87,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "permitWait": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "finishMethod": 64,
+            "readMethod": 64,
+            "writeMethod": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 64,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0
+          },
+          "msInside": {
+            "permitWait": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "finishMethod": 690200,
+            "readMethod": 687650,
+            "writeMethod": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 687650,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.77 on 10 cores",
+        "case": "i-256-wide-rx",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.77,
+          2.56
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 5464,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 48,
+            "max": 76
+          },
+          "lastByteMs": 10933,
+          "admittedToLastByteMs": {
+            "p50": 10902,
+            "max": 10923
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 87,
+            "max": 115,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "directQuinnRead": 64,
+            "readMethod": 64,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "writeMethod": 0,
+            "bridgeBudgetWait": 0,
+            "directBudgetWait": 0,
+            "finishMethod": 64,
+            "bridgeSelect": 0
+          },
+          "msInside": {
+            "directQuinnRead": 689250,
+            "readMethod": 689250,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "writeMethod": 0,
+            "bridgeBudgetWait": 0,
+            "directBudgetWait": 0,
+            "finishMethod": 690750,
+            "bridgeSelect": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.56 on 10 cores",
+        "case": "ii",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.56,
+          3.1
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1318,
+          "down": 2
+        },
+        "streams": 8,
+        "writes": 8,
+        "writesOk": 0,
+        "streamsComplete": 0,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 8
+        },
+        "failAtMs": [
+          6023,
+          6024
+        ],
+        "lastWriteDoneMs": 6024,
+        "firstAdmittedMs": {
+          "p50": null,
+          "p90": null,
+          "max": null
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5002,
+          "max": 5002,
+          "overHalfTimeout": 8
+        },
+        "receiver": {
+          "streamsSeen": 32,
+          "bytes": 17022976,
+          "firstByteMs": {
+            "p50": 31,
+            "max": 45
+          },
+          "lastByteMs": 11109,
+          "admittedToLastByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": null,
+            "max": null,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "supply": {
+          "streams": 32,
+          "writes": 1040,
+          "failed": 1
+        },
+        "readerErrors": 9,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "writeMethod": 40,
+            "directQuinnRead": 40,
+            "bridgeBudgetWait": 0,
+            "readMethod": 40,
+            "bridgeSelect": 0,
+            "finishMethod": 31,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "rxMutex": 0
+          },
+          "msInside": {
+            "writeMethod": 326000,
+            "directQuinnRead": 382600,
+            "bridgeBudgetWait": 0,
+            "readMethod": 382600,
+            "bridgeSelect": 0,
+            "finishMethod": 54350,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "rxMutex": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 3.10 on 10 cores",
+        "case": "ii",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.1,
+          3.01
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1327,
+          "down": 2
+        },
+        "streams": 8,
+        "writes": 8,
+        "writesOk": 0,
+        "streamsComplete": 0,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 8
+        },
+        "failAtMs": [
+          6026,
+          6027
+        ],
+        "lastWriteDoneMs": 6027,
+        "firstAdmittedMs": {
+          "p50": null,
+          "p90": null,
+          "max": null
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5004,
+          "max": 5005,
+          "overHalfTimeout": 8
+        },
+        "receiver": {
+          "streamsSeen": 32,
+          "bytes": 17121280,
+          "firstByteMs": {
+            "p50": 31,
+            "max": 45
+          },
+          "lastByteMs": 11165,
+          "admittedToLastByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": null,
+            "max": null,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "supply": {
+          "streams": 32,
+          "writes": 1045,
+          "failed": 0
+        },
+        "readerErrors": 8,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "readMethod": 40,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 40,
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 40,
+            "finishMethod": 32,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "permitWait": 0
+          },
+          "msInside": {
+            "readMethod": 386450,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 329350,
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 386450,
+            "finishMethod": 55750,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "permitWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 3.01 on 10 cores",
+        "case": "ii",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.01,
+          2.5
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1322,
+          "down": 2
+        },
+        "streams": 8,
+        "writes": 8,
+        "writesOk": 0,
+        "streamsComplete": 0,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 8
+        },
+        "failAtMs": [
+          6027,
+          6027
+        ],
+        "lastWriteDoneMs": 6027,
+        "firstAdmittedMs": {
+          "p50": null,
+          "p90": null,
+          "max": null
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5004,
+          "max": 5005,
+          "overHalfTimeout": 8
+        },
+        "receiver": {
+          "streamsSeen": 32,
+          "bytes": 17039360,
+          "firstByteMs": {
+            "p50": 31,
+            "max": 44
+          },
+          "lastByteMs": 11117,
+          "admittedToLastByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": null,
+            "max": null,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "supply": {
+          "streams": 32,
+          "writes": 1043,
+          "failed": 3
+        },
+        "readerErrors": 11,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "writeMethod": 40,
+            "directBudgetWait": 0,
+            "rxRecv": 0,
+            "finishMethod": 29,
+            "directQuinnRead": 40,
+            "permitWait": 0,
+            "bridgeSend": 0,
+            "readMethod": 40,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0
+          },
+          "msInside": {
+            "writeMethod": 326200,
+            "directBudgetWait": 0,
+            "rxRecv": 0,
+            "finishMethod": 50300,
+            "directQuinnRead": 380900,
+            "permitWait": 0,
+            "bridgeSend": 0,
+            "readMethod": 380900,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.50 on 10 cores",
+        "case": "ii",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.5,
+          2.28
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1326,
+          "down": 1
+        },
+        "streams": 8,
+        "writes": 8,
+        "writesOk": 8,
+        "streamsComplete": 8,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 6871,
+        "firstAdmittedMs": {
+          "p50": 5692,
+          "p90": 5864,
+          "max": 5864
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5692,
+          "max": 5864,
+          "overHalfTimeout": 8
+        },
+        "receiver": {
+          "streamsSeen": 40,
+          "bytes": 16154624,
+          "firstByteMs": {
+            "p50": 39,
+            "max": 2117
+          },
+          "lastByteMs": 10548,
+          "admittedToLastByteMs": {
+            "p50": 1262,
+            "max": 1365
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 163,
+            "max": 166,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "supply": {
+          "streams": 32,
+          "writes": 858,
+          "failed": 0
+        },
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "readMethod": 40,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "directQuinnRead": 40,
+            "bridgeSend": 0,
+            "finishMethod": 0,
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "rxMutex": 0
+          },
+          "msInside": {
+            "readMethod": 374850,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "directQuinnRead": 374850,
+            "bridgeSend": 0,
+            "finishMethod": 0,
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "rxMutex": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.28 on 10 cores",
+        "case": "ii",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.28,
+          2.01
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1327,
+          "down": 1
+        },
+        "streams": 8,
+        "writes": 8,
+        "writesOk": 8,
+        "streamsComplete": 8,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 7369,
+        "firstAdmittedMs": {
+          "p50": 5678,
+          "p90": 6362,
+          "max": 6362
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5678,
+          "max": 6362,
+          "overHalfTimeout": 8
+        },
+        "receiver": {
+          "streamsSeen": 40,
+          "bytes": 16105472,
+          "firstByteMs": {
+            "p50": 38,
+            "max": 2101
+          },
+          "lastByteMs": 10513,
+          "admittedToLastByteMs": {
+            "p50": 1317,
+            "max": 1363
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 165,
+            "max": 176,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "supply": {
+          "streams": 32,
+          "writes": 855,
+          "failed": 0
+        },
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "directQuinnRead": 40,
+            "bridgeSend": 0,
+            "rxRecv": 0,
+            "finishMethod": 0,
+            "writeMethod": 0,
+            "rxMutex": 0,
+            "directBudgetWait": 0,
+            "readMethod": 40,
+            "permitWait": 0,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0
+          },
+          "msInside": {
+            "directQuinnRead": 376450,
+            "bridgeSend": 0,
+            "rxRecv": 0,
+            "finishMethod": 0,
+            "writeMethod": 0,
+            "rxMutex": 0,
+            "directBudgetWait": 0,
+            "readMethod": 376450,
+            "permitWait": 0,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.01 on 10 cores",
+        "case": "iii",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 40960,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.01,
+          1.85
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 5952,
+          "down": 38
+        },
+        "streams": 1,
+        "writes": 3,
+        "writesOk": 2,
+        "streamsComplete": 0,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 1
+        },
+        "failAtMs": [
+          5909,
+          5909
+        ],
+        "lastWriteDoneMs": 5909,
+        "firstAdmittedMs": {
+          "p50": 2,
+          "p90": 2,
+          "max": 2
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5006,
+          "max": 5006,
+          "overHalfTimeout": 1
+        },
+        "receiver": {
+          "streamsSeen": 1,
+          "bytes": 244537,
+          "firstByteMs": {
+            "p50": 77,
+            "max": 77
+          },
+          "lastByteMs": 6183,
+          "admittedToLastByteMs": {
+            "p50": 5280,
+            "max": 5280
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 72,
+            "max": 72,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "directQuinnRead": 1,
+            "finishMethod": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "readMethod": 1,
+            "rxMutex": 0,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "writeMethod": 1,
+            "permitWait": 0
+          },
+          "msInside": {
+            "directQuinnRead": 6000,
+            "finishMethod": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "readMethod": 6000,
+            "rxMutex": 0,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "writeMethod": 5700,
+            "permitWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 1.85 on 10 cores",
+        "case": "iii",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 40960,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.85,
+          1.63
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 5952,
+          "down": 38
+        },
+        "streams": 1,
+        "writes": 3,
+        "writesOk": 2,
+        "streamsComplete": 0,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 1
+        },
+        "failAtMs": [
+          5906,
+          5906
+        ],
+        "lastWriteDoneMs": 5906,
+        "firstAdmittedMs": {
+          "p50": 1,
+          "p90": 1,
+          "max": 1
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5005,
+          "max": 5005,
+          "overHalfTimeout": 1
+        },
+        "receiver": {
+          "streamsSeen": 1,
+          "bytes": 244538,
+          "firstByteMs": {
+            "p50": 74,
+            "max": 74
+          },
+          "lastByteMs": 6181,
+          "admittedToLastByteMs": {
+            "p50": 5280,
+            "max": 5280
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 70,
+            "max": 70,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeSelect": 0,
+            "finishMethod": 0,
+            "directBudgetWait": 0,
+            "directQuinnRead": 1,
+            "rxRecv": 0,
+            "bridgeSend": 0,
+            "writeMethod": 1,
+            "permitWait": 0,
+            "readMethod": 1,
+            "rxMutex": 0,
+            "bridgeBudgetWait": 0
+          },
+          "msInside": {
+            "bridgeSelect": 0,
+            "finishMethod": 0,
+            "directBudgetWait": 0,
+            "directQuinnRead": 5950,
+            "rxRecv": 0,
+            "bridgeSend": 0,
+            "writeMethod": 5700,
+            "permitWait": 0,
+            "readMethod": 5950,
+            "rxMutex": 0,
+            "bridgeBudgetWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 1.63 on 10 cores",
+        "case": "iii",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 40960,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.63,
+          1.84
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 6346,
+          "down": 39
+        },
+        "streams": 1,
+        "writes": 3,
+        "writesOk": 3,
+        "streamsComplete": 1,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 13637,
+        "firstAdmittedMs": {
+          "p50": 893,
+          "p90": 893,
+          "max": 893
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 6800,
+          "max": 6800,
+          "overHalfTimeout": 1
+        },
+        "receiver": {
+          "streamsSeen": 1,
+          "bytes": 786432,
+          "firstByteMs": {
+            "p50": 41,
+            "max": 41
+          },
+          "lastByteMs": 19778,
+          "admittedToLastByteMs": {
+            "p50": 6141,
+            "max": 6141
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 72,
+            "max": 72,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeSend": 0,
+            "finishMethod": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "writeMethod": 0,
+            "permitWait": 0,
+            "directBudgetWait": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 1,
+            "readMethod": 1,
+            "bridgeBudgetWait": 0
+          },
+          "msInside": {
+            "bridgeSend": 0,
+            "finishMethod": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "writeMethod": 0,
+            "permitWait": 0,
+            "directBudgetWait": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 19150,
+            "readMethod": 19150,
+            "bridgeBudgetWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 1.84 on 10 cores",
+        "case": "iii",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 40960,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.84,
+          1.74
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 6346,
+          "down": 39
+        },
+        "streams": 1,
+        "writes": 3,
+        "writesOk": 3,
+        "streamsComplete": 1,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 13638,
+        "firstAdmittedMs": {
+          "p50": 893,
+          "p90": 893,
+          "max": 893
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 6800,
+          "max": 6800,
+          "overHalfTimeout": 1
+        },
+        "receiver": {
+          "streamsSeen": 1,
+          "bytes": 786432,
+          "firstByteMs": {
+            "p50": 42,
+            "max": 42
+          },
+          "lastByteMs": 19778,
+          "admittedToLastByteMs": {
+            "p50": 6140,
+            "max": 6140
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 72,
+            "max": 72,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "directQuinnRead": 1,
+            "readMethod": 1,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "finishMethod": 0,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "writeMethod": 0
+          },
+          "msInside": {
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "directQuinnRead": 19200,
+            "readMethod": 19200,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "finishMethod": 0,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "writeMethod": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 1.74 on 10 cores",
+        "case": "iv",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.74,
+          1.56
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1067,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 100,
+        "writesOk": 48,
+        "streamsComplete": 12,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 52
+        },
+        "failAtMs": [
+          5009,
+          5012
+        ],
+        "lastWriteDoneMs": 7159,
+        "firstAdmittedMs": {
+          "p50": 2158,
+          "p90": 4996,
+          "max": 4998
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5003,
+          "max": 5006,
+          "overHalfTimeout": 56
+        },
+        "receiver": {
+          "streamsSeen": 12,
+          "bytes": 12582912,
+          "firstByteMs": {
+            "p50": 2851,
+            "max": 5834
+          },
+          "lastByteMs": 8210,
+          "admittedToLastByteMs": {
+            "p50": 1331,
+            "max": 1523
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 684,
+            "max": 828,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 52,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "rxRecv": 0,
+            "finishMethod": 4,
+            "bridgeSelect": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 64,
+            "bridgeSend": 0,
+            "writeMethod": 64,
+            "directBudgetWait": 0,
+            "readMethod": 64
+          },
+          "msInside": {
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "rxRecv": 0,
+            "finishMethod": 15350,
+            "bridgeSelect": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 366300,
+            "bridgeSend": 0,
+            "writeMethod": 307450,
+            "directBudgetWait": 0,
+            "readMethod": 366300
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 1.56 on 10 cores",
+        "case": "iv",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.56,
+          2.07
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1061,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 100,
+        "writesOk": 48,
+        "streamsComplete": 12,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 52
+        },
+        "failAtMs": [
+          5009,
+          5012
+        ],
+        "lastWriteDoneMs": 7161,
+        "firstAdmittedMs": {
+          "p50": 2159,
+          "p90": 5002,
+          "max": 5003
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5003,
+          "max": 5006,
+          "overHalfTimeout": 56
+        },
+        "receiver": {
+          "streamsSeen": 12,
+          "bytes": 12582912,
+          "firstByteMs": {
+            "p50": 2854,
+            "max": 5827
+          },
+          "lastByteMs": 8208,
+          "admittedToLastByteMs": {
+            "p50": 1355,
+            "max": 1499
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 683,
+            "max": 820,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 52,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "readMethod": 64,
+            "finishMethod": 4,
+            "directQuinnRead": 64,
+            "writeMethod": 64,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "permitWait": 0,
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0
+          },
+          "msInside": {
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "readMethod": 363050,
+            "finishMethod": 15450,
+            "directQuinnRead": 363050,
+            "writeMethod": 307250,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "permitWait": 0,
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.07 on 10 cores",
+        "case": "iv",
+        "client": "wasm",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.07,
+          1.52
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1346,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 256,
+        "writesOk": 256,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 42592,
+        "firstAdmittedMs": {
+          "p50": 11201,
+          "p90": 11210,
+          "max": 11365
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 11201,
+          "max": 11365,
+          "overHalfTimeout": 64
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 67108864,
+          "firstByteMs": {
+            "p50": 485,
+            "max": 513
+          },
+          "lastByteMs": 43812,
+          "admittedToLastByteMs": {
+            "p50": 1253,
+            "max": 1364
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 180,
+            "max": 207,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "finishMethod": 0,
+            "rxRecv": 0,
+            "writeMethod": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 64,
+            "permitWait": 0,
+            "directBudgetWait": 0,
+            "readMethod": 64,
+            "bridgeSelect": 0
+          },
+          "msInside": {
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "finishMethod": 0,
+            "rxRecv": 0,
+            "writeMethod": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 2667350,
+            "permitWait": 0,
+            "directBudgetWait": 0,
+            "readMethod": 2667350,
+            "bridgeSelect": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 1.52 on 10 cores",
+        "case": "v",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": null,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.52,
+          1.45
+        ],
+        "forwarderMaxDelayMs": null,
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9077,
+        "firstAdmittedMs": {
+          "p50": 3685,
+          "p90": 8083,
+          "max": 9070
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3685,
+          "max": 9070,
+          "overHalfTimeout": 39
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 3844,
+            "max": 9227
+          },
+          "lastByteMs": 10716,
+          "admittedToLastByteMs": {
+            "p50": 2983,
+            "max": 3145
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 140,
+            "max": 176,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "rxRecv": 0,
+            "finishMethod": 4,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "bridgeSelect": 0,
+            "writeMethod": 60,
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "directQuinnRead": 60,
+            "readMethod": 60
+          },
+          "msInside": {
+            "rxRecv": 0,
+            "finishMethod": 35950,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "bridgeSelect": 0,
+            "writeMethod": 246500,
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "directQuinnRead": 254400,
+            "readMethod": 254400
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 1.45 on 10 cores",
+        "case": "v",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": null,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.65,
+          1.77
+        ],
+        "forwarderMaxDelayMs": null,
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9076,
+        "firstAdmittedMs": {
+          "p50": 3665,
+          "p90": 8027,
+          "max": 9071
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3665,
+          "max": 9071,
+          "overHalfTimeout": 39
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 3844,
+            "max": 9215
+          },
+          "lastByteMs": 10692,
+          "admittedToLastByteMs": {
+            "p50": 3020,
+            "max": 3153
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 140,
+            "max": 176,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "finishMethod": 4,
+            "permitWait": 0,
+            "readMethod": 60,
+            "bridgeSend": 0,
+            "writeMethod": 60,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 60
+          },
+          "msInside": {
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "finishMethod": 35650,
+            "permitWait": 0,
+            "readMethod": 253800,
+            "bridgeSend": 0,
+            "writeMethod": 246000,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 253800
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 1.77 on 10 cores",
+        "case": "v",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": null,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.77,
+          1.64
+        ],
+        "forwarderMaxDelayMs": null,
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 8724,
+        "firstAdmittedMs": {
+          "p50": 3992,
+          "p90": 8042,
+          "max": 8719
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3992,
+          "max": 8719,
+          "overHalfTimeout": 40
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 4004,
+            "max": 8863
+          },
+          "lastByteMs": 10690,
+          "admittedToLastByteMs": {
+            "p50": 3101,
+            "max": 3283
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 139,
+            "max": 170,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "readMethod": 60,
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "writeMethod": 60,
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "bridgeSend": 0,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 60,
+            "finishMethod": 4,
+            "bridgeSelect": 0
+          },
+          "msInside": {
+            "readMethod": 248800,
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "writeMethod": 243000,
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "bridgeSend": 0,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 248750,
+            "finishMethod": 36000,
+            "bridgeSelect": 0
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 1.64 on 10 cores",
+        "case": "v",
+        "client": "wasm",
+        "server": "wasm",
+        "pathRateBytesPerSec": null,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.64,
+          1.63
+        ],
+        "forwarderMaxDelayMs": null,
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 5841,
+        "firstAdmittedMs": {
+          "p50": 5786,
+          "p90": 5834,
+          "max": 5835
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5786,
+          "max": 5835,
+          "overHalfTimeout": 33
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 574,
+            "max": 614
+          },
+          "lastByteMs": 8363,
+          "admittedToLastByteMs": {
+            "p50": 2541,
+            "max": 3783
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 1995,
+            "max": 3649,
+            "overHalfTimeout": 6
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {},
+          "msInside": {}
+        }
+      },
+      {
+        "preflight": "check-load: load 1.62 on 10 cores",
+        "case": "v",
+        "client": "wasm",
+        "server": "wasm",
+        "pathRateBytesPerSec": null,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.63,
+          1.73
+        ],
+        "forwarderMaxDelayMs": null,
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 5773,
+        "firstAdmittedMs": {
+          "p50": 5763,
+          "p90": 5765,
+          "max": 5765
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 5763,
+          "max": 5765,
+          "overHalfTimeout": 38
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 566,
+            "max": 666
+          },
+          "lastByteMs": 8170,
+          "admittedToLastByteMs": {
+            "p50": 2378,
+            "max": 3591
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 1841,
+            "max": 2910,
+            "overHalfTimeout": 3
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {},
+          "msInside": {}
+        }
+      },
+      {
+        "preflight": "check-load: load 1.73 on 10 cores",
+        "case": "i-256",
+        "client": "wasm",
+        "server": "wasm",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.73,
+          1.66
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 2578,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 8398,
+        "firstAdmittedMs": {
+          "p50": 7813,
+          "p90": 8365,
+          "max": 8390
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 7813,
+          "max": 8390,
+          "overHalfTimeout": 49
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 2888,
+            "max": 2923
+          },
+          "lastByteMs": 10958,
+          "admittedToLastByteMs": {
+            "p50": 2442,
+            "max": 2611
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 431,
+            "max": 523,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {},
+          "msInside": {}
+        }
+      },
+      {
+        "preflight": "check-load: load 1.66 on 10 cores",
+        "case": "i-256",
+        "client": "wasm",
+        "server": "wasm",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.66,
+          1.48
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 2566,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 8386,
+        "firstAdmittedMs": {
+          "p50": 7693,
+          "p90": 8350,
+          "max": 8379
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 7693,
+          "max": 8379,
+          "overHalfTimeout": 49
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 2884,
+            "max": 2921
+          },
+          "lastByteMs": 10962,
+          "admittedToLastByteMs": {
+            "p50": 2430,
+            "max": 2888
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 420,
+            "max": 920,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {},
+          "msInside": {}
+        }
+      },
+      {
+        "preflight": "check-load: load 1.48 on 10 cores",
+        "case": "i-256",
+        "client": "wasm",
+        "server": "wasm",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.48,
+          1.65
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 2581,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 8359,
+        "firstAdmittedMs": {
+          "p50": 7553,
+          "p90": 8284,
+          "max": 8350
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 7553,
+          "max": 8350,
+          "overHalfTimeout": 49
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 2888,
+            "max": 2925
+          },
+          "lastByteMs": 10967,
+          "admittedToLastByteMs": {
+            "p50": 2456,
+            "max": 3575
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 354,
+            "max": 985,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {},
+          "msInside": {}
+        }
+      },
+      {
+        "preflight": "check-load: load 1.65 on 10 cores",
+        "case": "vi-echo",
+        "client": "wasm",
+        "server": "wasm",
+        "pathRateBytesPerSec": null,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.65,
+          1.63
+        ],
+        "forwarderMaxDelayMs": null,
+        "streams": 128,
+        "writes": 128,
+        "writesOk": 128,
+        "streamsComplete": 128,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9741,
+        "firstAdmittedMs": {
+          "p50": 9365,
+          "p90": 9719,
+          "max": 9730
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 9365,
+          "max": 9730,
+          "overHalfTimeout": 112
+        },
+        "receiver": {
+          "streamsSeen": 0,
+          "bytes": 0,
+          "firstByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "lastByteMs": null,
+          "admittedToLastByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": null,
+            "max": null,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 128,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {},
+          "msInside": {}
+        }
+      },
+      {
+        "preflight": "check-load: load 1.58 on 10 cores",
+        "case": "vi-echo",
+        "client": "wasm",
+        "server": "wasm",
+        "pathRateBytesPerSec": null,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.58,
+          1.72
+        ],
+        "forwarderMaxDelayMs": null,
+        "streams": 128,
+        "writes": 128,
+        "writesOk": 128,
+        "streamsComplete": 128,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9741,
+        "firstAdmittedMs": {
+          "p50": 9235,
+          "p90": 9605,
+          "max": 9730
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 9235,
+          "max": 9730,
+          "overHalfTimeout": 112
+        },
+        "receiver": {
+          "streamsSeen": 0,
+          "bytes": 0,
+          "firstByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "lastByteMs": null,
+          "admittedToLastByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": null,
+            "max": null,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 128,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {},
+          "msInside": {}
+        }
+      },
+      {
+        "preflight": "check-load: load 1.72 on 10 cores",
+        "case": "vi-echo",
+        "client": "wasm",
+        "server": "wasm",
+        "pathRateBytesPerSec": null,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          1.72,
+          2.38
+        ],
+        "forwarderMaxDelayMs": null,
+        "streams": 128,
+        "writes": 128,
+        "writesOk": 128,
+        "streamsComplete": 128,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 9409,
+        "firstAdmittedMs": {
+          "p50": 8923,
+          "p90": 9380,
+          "max": 9398
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 8923,
+          "max": 9398,
+          "overHalfTimeout": 112
+        },
+        "receiver": {
+          "streamsSeen": 0,
+          "bytes": 0,
+          "firstByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "lastByteMs": null,
+          "admittedToLastByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": null,
+            "max": null,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 128,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {},
+          "msInside": {}
+        }
+      },
+      {
+        "preflight": "check-load: load 2.38 on 10 cores",
+        "case": "vi-echo",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": null,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.38,
+          2.38
+        ],
+        "forwarderMaxDelayMs": null,
+        "streams": 128,
+        "writes": 128,
+        "writesOk": 128,
+        "streamsComplete": 128,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 1535,
+        "firstAdmittedMs": {
+          "p50": 730,
+          "p90": 1368,
+          "max": 1529
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 730,
+          "max": 1529,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 0,
+          "bytes": 0,
+          "firstByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "lastByteMs": null,
+          "admittedToLastByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": null,
+            "max": null,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 128,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "finishMethod": 4,
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "readMethod": 248,
+            "directQuinnRead": 248,
+            "writeMethod": 124
+          },
+          "msInside": {
+            "finishMethod": 1550,
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "readMethod": 180250,
+            "directQuinnRead": 180200,
+            "writeMethod": 88850
+          }
+        }
+      },
+      {
+        "preflight": "check-load: load 2.38 on 10 cores",
+        "case": "vi-echo",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": null,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          2.38,
+          3.15
+        ],
+        "forwarderMaxDelayMs": null,
+        "streams": 128,
+        "writes": 128,
+        "writesOk": 128,
+        "streamsComplete": 128,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 1588,
+        "firstAdmittedMs": {
+          "p50": 780,
+          "p90": 1424,
+          "max": 1574
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 780,
+          "max": 1574,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 0,
+          "bytes": 0,
+          "firstByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "lastByteMs": null,
+          "admittedToLastByteMs": {
+            "p50": null,
+            "max": null
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": null,
+            "max": null,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 128,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "writeMethod": 124,
+            "readMethod": 248,
+            "permitWait": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "finishMethod": 4,
+            "directQuinnRead": 248,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "directBudgetWait": 0
+          },
+          "msInside": {
+            "writeMethod": 94000,
+            "readMethod": 190300,
+            "permitWait": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "finishMethod": 1200,
+            "directQuinnRead": 190300,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "directBudgetWait": 0
+          }
+        }
+      }
+    ]
+  },
+  "connectionCreditCauseSeparation": {
+    "note": "native client and server, one build of the parent commit with an uncommitted QUINN_FAIR_MODE switch in vendor/quinn-proto-fork: lifo = upstream wake order with a greedy take; fifo = oldest-blocked first, greedy take; share = upstream order, each woken stream capped to ceil(credit / takers); both = fifo + share (what was committed, which later stopped sharing the local send window). Three rounds, modes interleaved.",
+    "createdAt": "2026-12-12",
+    "results": [
+      {
+        "mode": "lifo",
+        "preflight": "check-load: load 4.31 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.31,
+          4.32
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 258,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 12,
+        "firstAdmittedMs": {
+          "p50": 4,
+          "p90": 7,
+          "max": 9
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4,
+          "max": 9,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 4177,
+            "max": 9593
+          },
+          "lastByteMs": 10930,
+          "admittedToLastByteMs": {
+            "p50": 6922,
+            "max": 10918
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 4165,
+            "max": 9581,
+            "overHalfTimeout": 41
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "finishMethod": 64,
+            "directQuinnRead": 64,
+            "readMethod": 64,
+            "rxRecv": 0,
+            "writeMethod": 0,
+            "bridgeSelect": 0
+          },
+          "msInside": {
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0,
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "finishMethod": 425800,
+            "directQuinnRead": 424300,
+            "readMethod": 424300,
+            "rxRecv": 0,
+            "writeMethod": 0,
+            "bridgeSelect": 0
+          }
+        }
+      },
+      {
+        "mode": "lifo",
+        "preflight": "check-load: load 4.32 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.32,
+          4.89
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1324,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 905,
+        "writesOk": 894,
+        "streamsComplete": 53,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 11
+        },
+        "failAtMs": [
+          5014,
+          6702
+        ],
+        "lastWriteDoneMs": 7524,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 4,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 2909,
+          "max": 5006,
+          "overHalfTimeout": 34
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 14647296,
+          "firstByteMs": {
+            "p50": 45,
+            "max": 74
+          },
+          "lastByteMs": 9552,
+          "admittedToLastByteMs": {
+            "p50": 1772,
+            "max": 3410
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 2038,
+            "max": 5739,
+            "overHalfTimeout": 28
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 11,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "bridgeSelect": 0,
+            "rxRecv": 0,
+            "readMethod": 64,
+            "writeMethod": 64,
+            "finishMethod": 30,
+            "rxMutex": 0,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "directBudgetWait": 0,
+            "directQuinnRead": 64,
+            "permitWait": 0
+          },
+          "msInside": {
+            "bridgeSelect": 0,
+            "rxRecv": 0,
+            "readMethod": 471700,
+            "writeMethod": 361400,
+            "finishMethod": 97550,
+            "rxMutex": 0,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "directBudgetWait": 0,
+            "directQuinnRead": 471700,
+            "permitWait": 0
+          }
+        }
+      },
+      {
+        "mode": "fifo",
+        "preflight": "check-load: load 4.89 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.89,
+          5.24
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1294,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 5368,
+            "max": 10666
+          },
+          "lastByteMs": 10939,
+          "admittedToLastByteMs": {
+            "p50": 6711,
+            "max": 10928
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 5358,
+            "max": 10655,
+            "overHalfTimeout": 48
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeSelect": 0,
+            "writeMethod": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 64,
+            "directBudgetWait": 0,
+            "finishMethod": 64,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "readMethod": 64,
+            "bridgeSend": 0
+          },
+          "msInside": {
+            "bridgeSelect": 0,
+            "writeMethod": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 415950,
+            "directBudgetWait": 0,
+            "finishMethod": 417450,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "readMethod": 415950,
+            "bridgeSend": 0
+          }
+        }
+      },
+      {
+        "mode": "fifo",
+        "preflight": "check-load: load 5.24 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          5.24,
+          4.74
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1326,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 982,
+        "writesOk": 977,
+        "streamsComplete": 59,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 5
+        },
+        "failAtMs": [
+          6383,
+          7893
+        ],
+        "lastWriteDoneMs": 8555,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 3,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 1686,
+          "max": 5002,
+          "overHalfTimeout": 12
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16007168,
+          "firstByteMs": {
+            "p50": 46,
+            "max": 74
+          },
+          "lastByteMs": 10436,
+          "admittedToLastByteMs": {
+            "p50": 1601,
+            "max": 3089
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 1582,
+            "max": 3077,
+            "overHalfTimeout": 7
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 5,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "readMethod": 64,
+            "finishMethod": 38,
+            "bridgeSend": 0,
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0,
+            "rxRecv": 0,
+            "permitWait": 0,
+            "bridgeSelect": 0,
+            "writeMethod": 64,
+            "directQuinnRead": 64,
+            "rxMutex": 0
+          },
+          "msInside": {
+            "readMethod": 541250,
+            "finishMethod": 107550,
+            "bridgeSend": 0,
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0,
+            "rxRecv": 0,
+            "permitWait": 0,
+            "bridgeSelect": 0,
+            "writeMethod": 428000,
+            "directQuinnRead": 541250,
+            "rxMutex": 0
+          }
+        }
+      },
+      {
+        "mode": "share",
+        "preflight": "check-load: load 4.74 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.74,
+          4.58
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 258,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 10,
+        "firstAdmittedMs": {
+          "p50": 4,
+          "p90": 6,
+          "max": 7
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4,
+          "max": 7,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 224,
+            "max": 6962
+          },
+          "lastByteMs": 10928,
+          "admittedToLastByteMs": {
+            "p50": 8495,
+            "max": 10918
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 214,
+            "max": 6952,
+            "overHalfTimeout": 16
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "directQuinnRead": 64,
+            "finishMethod": 64,
+            "bridgeSelect": 0,
+            "permitWait": 0,
+            "directBudgetWait": 0,
+            "writeMethod": 0,
+            "bridgeSend": 0,
+            "readMethod": 64,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "bridgeBudgetWait": 0
+          },
+          "msInside": {
+            "directQuinnRead": 568500,
+            "finishMethod": 569050,
+            "bridgeSelect": 0,
+            "permitWait": 0,
+            "directBudgetWait": 0,
+            "writeMethod": 0,
+            "bridgeSend": 0,
+            "readMethod": 568500,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "bridgeBudgetWait": 0
+          }
+        }
+      },
+      {
+        "mode": "share",
+        "preflight": "check-load: load 4.58 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.58,
+          4.67
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1323,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 925,
+        "writesOk": 915,
+        "streamsComplete": 54,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 10
+        },
+        "failAtMs": [
+          5010,
+          7368
+        ],
+        "lastWriteDoneMs": 7859,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 4,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 1844,
+          "max": 5002,
+          "overHalfTimeout": 26
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 14991360,
+          "firstByteMs": {
+            "p50": 46,
+            "max": 74
+          },
+          "lastByteMs": 9785,
+          "admittedToLastByteMs": {
+            "p50": 2173,
+            "max": 2877
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 564,
+            "max": 4327,
+            "overHalfTimeout": 13
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 10,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "readMethod": 64,
+            "permitWait": 0,
+            "writeMethod": 64,
+            "bridgeBudgetWait": 0,
+            "bridgeSelect": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "finishMethod": 47,
+            "directQuinnRead": 64,
+            "directBudgetWait": 0,
+            "bridgeSend": 0
+          },
+          "msInside": {
+            "readMethod": 535450,
+            "permitWait": 0,
+            "writeMethod": 409350,
+            "bridgeBudgetWait": 0,
+            "bridgeSelect": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "finishMethod": 114450,
+            "directQuinnRead": 535450,
+            "directBudgetWait": 0,
+            "bridgeSend": 0
+          }
+        }
+      },
+      {
+        "mode": "both",
+        "preflight": "check-load: load 4.67 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.67,
+          4.34
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1313,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 4,
+          "p90": 7,
+          "max": 9
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4,
+          "max": 9,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 391,
+            "max": 502
+          },
+          "lastByteMs": 10950,
+          "admittedToLastByteMs": {
+            "p50": 10864,
+            "max": 10939
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 516,
+            "max": 569,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "directBudgetWait": 0,
+            "bridgeSelect": 0,
+            "bridgeSend": 0,
+            "writeMethod": 0,
+            "finishMethod": 64,
+            "rxMutex": 0,
+            "readMethod": 64,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 64,
+            "bridgeBudgetWait": 0
+          },
+          "msInside": {
+            "directBudgetWait": 0,
+            "bridgeSelect": 0,
+            "bridgeSend": 0,
+            "writeMethod": 0,
+            "finishMethod": 620400,
+            "rxMutex": 0,
+            "readMethod": 617100,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 617100,
+            "bridgeBudgetWait": 0
+          }
+        }
+      },
+      {
+        "mode": "both",
+        "preflight": "check-load: load 4.34 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.34,
+          3.99
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1323,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 893,
+        "writesOk": 880,
+        "streamsComplete": 51,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 13
+        },
+        "failAtMs": [
+          5012,
+          7030
+        ],
+        "lastWriteDoneMs": 7561,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 3,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 1362,
+          "max": 5004,
+          "overHalfTimeout": 19
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 14417920,
+          "firstByteMs": {
+            "p50": 46,
+            "max": 74
+          },
+          "lastByteMs": 9499,
+          "admittedToLastByteMs": {
+            "p50": 1983,
+            "max": 2839
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 185,
+            "max": 3533,
+            "overHalfTimeout": 4
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 13,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "bridgeBudgetWait": 0,
+            "finishMethod": 51,
+            "permitWait": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 64,
+            "readMethod": 64,
+            "rxRecv": 0,
+            "bridgeSend": 0,
+            "bridgeSelect": 0,
+            "directBudgetWait": 0,
+            "writeMethod": 64
+          },
+          "msInside": {
+            "bridgeBudgetWait": 0,
+            "finishMethod": 101850,
+            "permitWait": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 539750,
+            "readMethod": 539750,
+            "rxRecv": 0,
+            "bridgeSend": 0,
+            "bridgeSelect": 0,
+            "directBudgetWait": 0,
+            "writeMethod": 422700
+          }
+        }
+      },
+      {
+        "mode": "lifo",
+        "preflight": "check-load: load 3.99 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.99,
+          3.53
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1327,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 4,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 5360,
+            "max": 10660
+          },
+          "lastByteMs": 10938,
+          "admittedToLastByteMs": {
+            "p50": 6722,
+            "max": 10927
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 5349,
+            "max": 10649,
+            "overHalfTimeout": 48
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeSend": 0,
+            "writeMethod": 0,
+            "directQuinnRead": 64,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "directBudgetWait": 0,
+            "finishMethod": 64,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "readMethod": 64,
+            "bridgeBudgetWait": 0
+          },
+          "msInside": {
+            "bridgeSend": 0,
+            "writeMethod": 0,
+            "directQuinnRead": 412200,
+            "rxRecv": 0,
+            "bridgeSelect": 0,
+            "directBudgetWait": 0,
+            "finishMethod": 413400,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "readMethod": 412200,
+            "bridgeBudgetWait": 0
+          }
+        }
+      },
+      {
+        "mode": "lifo",
+        "preflight": "check-load: load 3.53 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.53,
+          4.06
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1324,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 1005,
+        "writesOk": 1003,
+        "streamsComplete": 62,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 2
+        },
+        "failAtMs": [
+          6518,
+          7715
+        ],
+        "lastWriteDoneMs": 8741,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 3,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 2195,
+          "max": 5001,
+          "overHalfTimeout": 24
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16433152,
+          "firstByteMs": {
+            "p50": 45,
+            "max": 74
+          },
+          "lastByteMs": 10713,
+          "admittedToLastByteMs": {
+            "p50": 1945,
+            "max": 3011
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 2054,
+            "max": 5790,
+            "overHalfTimeout": 22
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 2,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "finishMethod": 40,
+            "readMethod": 64,
+            "rxRecv": 0,
+            "directQuinnRead": 64,
+            "writeMethod": 64,
+            "bridgeSelect": 0,
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "bridgeBudgetWait": 0,
+            "permitWait": 0,
+            "directBudgetWait": 0
+          },
+          "msInside": {
+            "finishMethod": 120050,
+            "readMethod": 559650,
+            "rxRecv": 0,
+            "directQuinnRead": 559650,
+            "writeMethod": 437700,
+            "bridgeSelect": 0,
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "bridgeBudgetWait": 0,
+            "permitWait": 0,
+            "directBudgetWait": 0
+          }
+        }
+      },
+      {
+        "mode": "fifo",
+        "preflight": "check-load: load 4.06 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.06,
+          8.59
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 80,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 12,
+        "firstAdmittedMs": {
+          "p50": 4,
+          "p90": 7,
+          "max": 10
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4,
+          "max": 10,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 4196,
+            "max": 9548
+          },
+          "lastByteMs": 10960,
+          "admittedToLastByteMs": {
+            "p50": 7944,
+            "max": 10948
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 5195,
+            "max": 9536,
+            "overHalfTimeout": 47
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "rxMutex": 0,
+            "finishMethod": 64,
+            "readMethod": 64,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 0,
+            "directQuinnRead": 64,
+            "bridgeSelect": 0,
+            "bridgeSend": 0
+          },
+          "msInside": {
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "rxMutex": 0,
+            "finishMethod": 463200,
+            "readMethod": 457050,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "writeMethod": 0,
+            "directQuinnRead": 457050,
+            "bridgeSelect": 0,
+            "bridgeSend": 0
+          }
+        }
+      },
+      {
+        "mode": "fifo",
+        "preflight": "check-load: load 8.59 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          8.59,
+          8.72
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 157,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 980,
+        "writesOk": 976,
+        "streamsComplete": 60,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 4
+        },
+        "failAtMs": [
+          5028,
+          6472
+        ],
+        "lastWriteDoneMs": 8737,
+        "firstAdmittedMs": {
+          "p50": 4,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 2187,
+          "max": 5002,
+          "overHalfTimeout": 27
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 15990784,
+          "firstByteMs": {
+            "p50": 58,
+            "max": 87
+          },
+          "lastByteMs": 10516,
+          "admittedToLastByteMs": {
+            "p50": 2018,
+            "max": 6779
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 731,
+            "max": 2631,
+            "overHalfTimeout": 4
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 4,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "finishMethod": 48,
+            "permitWait": 0,
+            "bridgeSelect": 0,
+            "writeMethod": 64,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "readMethod": 64,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 64
+          },
+          "msInside": {
+            "finishMethod": 132700,
+            "permitWait": 0,
+            "bridgeSelect": 0,
+            "writeMethod": 456900,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "readMethod": 587700,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 587650
+          }
+        }
+      },
+      {
+        "mode": "share",
+        "preflight": "check-load: load 8.72 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          8.72,
+          8.26
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1327,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 12,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 6,
+          "max": 9
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3,
+          "max": 9,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 392,
+            "max": 9160
+          },
+          "lastByteMs": 10949,
+          "admittedToLastByteMs": {
+            "p50": 8085,
+            "max": 10938
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 380,
+            "max": 9149,
+            "overHalfTimeout": 16
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "writeMethod": 0,
+            "permitWait": 0,
+            "rxMutex": 0,
+            "readMethod": 64,
+            "bridgeSelect": 0,
+            "rxRecv": 0,
+            "finishMethod": 64,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 64
+          },
+          "msInside": {
+            "writeMethod": 0,
+            "permitWait": 0,
+            "rxMutex": 0,
+            "readMethod": 506000,
+            "bridgeSelect": 0,
+            "rxRecv": 0,
+            "finishMethod": 506700,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 506000
+          }
+        }
+      },
+      {
+        "mode": "share",
+        "preflight": "check-load: load 8.26 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          8.26,
+          7.68
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 160,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 900,
+        "writesOk": 888,
+        "streamsComplete": 52,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 12
+        },
+        "failAtMs": [
+          5707,
+          6719
+        ],
+        "lastWriteDoneMs": 7711,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 4,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 1386,
+          "max": 5003,
+          "overHalfTimeout": 16
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 14548992,
+          "firstByteMs": {
+            "p50": 44,
+            "max": 73
+          },
+          "lastByteMs": 9476,
+          "admittedToLastByteMs": {
+            "p50": 2236,
+            "max": 3608
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 60,
+            "max": 3008,
+            "overHalfTimeout": 1
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 12,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "finishMethod": 52,
+            "bridgeBudgetWait": 0,
+            "bridgeSelect": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "readMethod": 64,
+            "writeMethod": 64,
+            "permitWait": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 64
+          },
+          "msInside": {
+            "finishMethod": 123350,
+            "bridgeBudgetWait": 0,
+            "bridgeSelect": 0,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "readMethod": 553350,
+            "writeMethod": 429650,
+            "permitWait": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 553350
+          }
+        }
+      },
+      {
+        "mode": "both",
+        "preflight": "check-load: load 7.68 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          7.68,
+          7.26
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1329,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 7,
+          "max": 9
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3,
+          "max": 9,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 392,
+            "max": 501
+          },
+          "lastByteMs": 10951,
+          "admittedToLastByteMs": {
+            "p50": 10873,
+            "max": 10940
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 516,
+            "max": 567,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeBudgetWait": 0,
+            "finishMethod": 64,
+            "readMethod": 64,
+            "directBudgetWait": 0,
+            "writeMethod": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 64,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "bridgeSelect": 0
+          },
+          "msInside": {
+            "bridgeBudgetWait": 0,
+            "finishMethod": 623500,
+            "readMethod": 622850,
+            "directBudgetWait": 0,
+            "writeMethod": 0,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "directQuinnRead": 622850,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "bridgeSelect": 0
+          }
+        }
+      },
+      {
+        "mode": "both",
+        "preflight": "check-load: load 7.26 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          7.26,
+          6.7
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1324,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 909,
+        "writesOk": 899,
+        "streamsComplete": 54,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 10
+        },
+        "failAtMs": [
+          5013,
+          6360
+        ],
+        "lastWriteDoneMs": 7725,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 4,
+          "max": 5
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 2403,
+          "max": 5004,
+          "overHalfTimeout": 31
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 14729216,
+          "firstByteMs": {
+            "p50": 45,
+            "max": 73
+          },
+          "lastByteMs": 9608,
+          "admittedToLastByteMs": {
+            "p50": 2088,
+            "max": 3260
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 178,
+            "max": 4522,
+            "overHalfTimeout": 19
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 10,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "finishMethod": 41,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "writeMethod": 64,
+            "readMethod": 64,
+            "rxMutex": 0,
+            "directQuinnRead": 64,
+            "bridgeBudgetWait": 0,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0
+          },
+          "msInside": {
+            "finishMethod": 116700,
+            "directBudgetWait": 0,
+            "bridgeSend": 0,
+            "writeMethod": 372050,
+            "readMethod": 500800,
+            "rxMutex": 0,
+            "directQuinnRead": 500800,
+            "bridgeBudgetWait": 0,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "bridgeSelect": 0
+          }
+        }
+      },
+      {
+        "mode": "lifo",
+        "preflight": "check-load: load 6.70 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          6.7,
+          6.11
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1318,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 5366,
+            "max": 10664
+          },
+          "lastByteMs": 10942,
+          "admittedToLastByteMs": {
+            "p50": 6723,
+            "max": 10932
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 5355,
+            "max": 10654,
+            "overHalfTimeout": 48
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeSelect": 0,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 64,
+            "writeMethod": 0,
+            "finishMethod": 64,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "readMethod": 64,
+            "directBudgetWait": 0,
+            "bridgeSend": 0
+          },
+          "msInside": {
+            "bridgeSelect": 0,
+            "permitWait": 0,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 411350,
+            "writeMethod": 0,
+            "finishMethod": 412350,
+            "rxMutex": 0,
+            "rxRecv": 0,
+            "readMethod": 411350,
+            "directBudgetWait": 0,
+            "bridgeSend": 0
+          }
+        }
+      },
+      {
+        "mode": "lifo",
+        "preflight": "check-load: load 6.11 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          6.11,
+          5.41
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1325,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 1003,
+        "writesOk": 1001,
+        "streamsComplete": 62,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 2
+        },
+        "failAtMs": [
+          5015,
+          7049
+        ],
+        "lastWriteDoneMs": 8724,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 4,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 2422,
+          "max": 5007,
+          "overHalfTimeout": 31
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16400384,
+          "firstByteMs": {
+            "p50": 46,
+            "max": 74
+          },
+          "lastByteMs": 10690,
+          "admittedToLastByteMs": {
+            "p50": 1873,
+            "max": 4830
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 2260,
+            "max": 3975,
+            "overHalfTimeout": 26
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 2,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "directQuinnRead": 64,
+            "bridgeSend": 0,
+            "writeMethod": 64,
+            "finishMethod": 33,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "rxMutex": 0,
+            "bridgeBudgetWait": 0,
+            "bridgeSelect": 0,
+            "readMethod": 64
+          },
+          "msInside": {
+            "directQuinnRead": 532000,
+            "bridgeSend": 0,
+            "writeMethod": 415600,
+            "finishMethod": 114350,
+            "permitWait": 0,
+            "rxRecv": 0,
+            "directBudgetWait": 0,
+            "rxMutex": 0,
+            "bridgeBudgetWait": 0,
+            "bridgeSelect": 0,
+            "readMethod": 532000
+          }
+        }
+      },
+      {
+        "mode": "fifo",
+        "preflight": "check-load: load 5.41 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          5.41,
+          5.27
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 258,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 10,
+        "firstAdmittedMs": {
+          "p50": 4,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 4173,
+            "max": 9586
+          },
+          "lastByteMs": 10928,
+          "admittedToLastByteMs": {
+            "p50": 7935,
+            "max": 10918
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 5193,
+            "max": 9576,
+            "overHalfTimeout": 47
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "writeMethod": 0,
+            "bridgeSend": 0,
+            "readMethod": 64,
+            "bridgeSelect": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 64,
+            "bridgeBudgetWait": 0,
+            "finishMethod": 64,
+            "rxRecv": 0
+          },
+          "msInside": {
+            "directBudgetWait": 0,
+            "permitWait": 0,
+            "writeMethod": 0,
+            "bridgeSend": 0,
+            "readMethod": 467100,
+            "bridgeSelect": 0,
+            "rxMutex": 0,
+            "directQuinnRead": 467100,
+            "bridgeBudgetWait": 0,
+            "finishMethod": 468050,
+            "rxRecv": 0
+          }
+        }
+      },
+      {
+        "mode": "fifo",
+        "preflight": "check-load: load 5.27 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          5.27,
+          5.05
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1308,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 1013,
+        "writesOk": 1012,
+        "streamsComplete": 63,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 1
+        },
+        "failAtMs": [
+          5674,
+          5674
+        ],
+        "lastWriteDoneMs": 8925,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 3,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 1712,
+          "max": 5003,
+          "overHalfTimeout": 9
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16580608,
+          "firstByteMs": {
+            "p50": 46,
+            "max": 75
+          },
+          "lastByteMs": 10809,
+          "admittedToLastByteMs": {
+            "p50": 1708,
+            "max": 3040
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 1604,
+            "max": 4807,
+            "overHalfTimeout": 8
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 1,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "writeMethod": 64,
+            "bridgeSelect": 0,
+            "rxRecv": 0,
+            "bridgeSend": 0,
+            "readMethod": 64,
+            "finishMethod": 41,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "directQuinnRead": 64,
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0
+          },
+          "msInside": {
+            "writeMethod": 449000,
+            "bridgeSelect": 0,
+            "rxRecv": 0,
+            "bridgeSend": 0,
+            "readMethod": 567050,
+            "finishMethod": 117550,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "directQuinnRead": 567050,
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0
+          }
+        }
+      },
+      {
+        "mode": "share",
+        "preflight": "check-load: load 5.05 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          5.05,
+          4.73
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 223,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 11,
+        "firstAdmittedMs": {
+          "p50": 4,
+          "p90": 6,
+          "max": 8
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 4,
+          "max": 8,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 225,
+            "max": 8928
+          },
+          "lastByteMs": 10929,
+          "admittedToLastByteMs": {
+            "p50": 8466,
+            "max": 10918
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 214,
+            "max": 8917,
+            "overHalfTimeout": 16
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "directQuinnRead": 64,
+            "directBudgetWait": 0,
+            "rxMutex": 0,
+            "finishMethod": 64,
+            "readMethod": 64,
+            "writeMethod": 0,
+            "rxRecv": 0
+          },
+          "msInside": {
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "bridgeSend": 0,
+            "permitWait": 0,
+            "directQuinnRead": 562900,
+            "directBudgetWait": 0,
+            "rxMutex": 0,
+            "finishMethod": 564450,
+            "readMethod": 562900,
+            "writeMethod": 0,
+            "rxRecv": 0
+          }
+        }
+      },
+      {
+        "mode": "share",
+        "preflight": "check-load: load 4.73 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.73,
+          4.32
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1341,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 958,
+        "writesOk": 952,
+        "streamsComplete": 58,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 6
+        },
+        "failAtMs": [
+          5014,
+          7207
+        ],
+        "lastWriteDoneMs": 8260,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 4,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 1512,
+          "max": 5007,
+          "overHalfTimeout": 26
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 15597568,
+          "firstByteMs": {
+            "p50": 46,
+            "max": 74
+          },
+          "lastByteMs": 10224,
+          "admittedToLastByteMs": {
+            "p50": 2061,
+            "max": 2935
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 249,
+            "max": 4562,
+            "overHalfTimeout": 13
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 6,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "writeMethod": 64,
+            "rxRecv": 0,
+            "readMethod": 64,
+            "finishMethod": 53,
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "directQuinnRead": 64,
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0,
+            "permitWait": 0,
+            "bridgeSelect": 0
+          },
+          "msInside": {
+            "writeMethod": 428600,
+            "rxRecv": 0,
+            "readMethod": 555600,
+            "finishMethod": 140000,
+            "rxMutex": 0,
+            "bridgeSend": 0,
+            "directQuinnRead": 555600,
+            "directBudgetWait": 0,
+            "bridgeBudgetWait": 0,
+            "permitWait": 0,
+            "bridgeSelect": 0
+          }
+        }
+      },
+      {
+        "mode": "both",
+        "preflight": "check-load: load 4.32 on 10 cores",
+        "case": "i-256-wide",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          4.32,
+          3.96
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 259,
+          "down": 1
+        },
+        "streams": 64,
+        "writes": 64,
+        "writesOk": 64,
+        "streamsComplete": 64,
+        "failCodes": {},
+        "failAtMs": null,
+        "lastWriteDoneMs": 12,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 7,
+          "max": 9
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 3,
+          "max": 9,
+          "overHalfTimeout": 0
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 16777216,
+          "firstByteMs": {
+            "p50": 226,
+            "max": 420
+          },
+          "lastByteMs": 10936,
+          "admittedToLastByteMs": {
+            "p50": 10887,
+            "max": 10925
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 220,
+            "max": 408,
+            "overHalfTimeout": 0
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 0,
+        "readerErrorCodes": [],
+        "awaitProbe": {
+          "max": {
+            "bridgeBudgetWait": 0,
+            "writeMethod": 0,
+            "directBudgetWait": 0,
+            "readMethod": 64,
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "bridgeSelect": 0,
+            "finishMethod": 64,
+            "bridgeSend": 0,
+            "directQuinnRead": 64
+          },
+          "msInside": {
+            "bridgeBudgetWait": 0,
+            "writeMethod": 0,
+            "directBudgetWait": 0,
+            "readMethod": 673850,
+            "rxRecv": 0,
+            "rxMutex": 0,
+            "permitWait": 0,
+            "bridgeSelect": 0,
+            "finishMethod": 675350,
+            "bridgeSend": 0,
+            "directQuinnRead": 673850
+          }
+        }
+      },
+      {
+        "mode": "both",
+        "preflight": "check-load: load 3.96 on 10 cores",
+        "case": "i-16",
+        "client": "native",
+        "server": "native",
+        "pathRateBytesPerSec": 1572864,
+        "backpressureTimeoutMs": 5000,
+        "load": [
+          3.96,
+          3.51
+        ],
+        "forwarderMaxDelayMs": {
+          "up": 1325,
+          "down": 2
+        },
+        "streams": 64,
+        "writes": 923,
+        "writesOk": 913,
+        "streamsComplete": 54,
+        "failCodes": {
+          "E_BACKPRESSURE_TIMEOUT": 10
+        },
+        "failAtMs": [
+          5012,
+          7389
+        ],
+        "lastWriteDoneMs": 7893,
+        "firstAdmittedMs": {
+          "p50": 3,
+          "p90": 4,
+          "max": 4
+        },
+        "longestGapBetweenAdmissionsMs": {
+          "p50": 1665,
+          "max": 5004,
+          "overHalfTimeout": 29
+        },
+        "receiver": {
+          "streamsSeen": 64,
+          "bytes": 14958592,
+          "firstByteMs": {
+            "p50": 46,
+            "max": 73
+          },
+          "lastByteMs": 9761,
+          "admittedToLastByteMs": {
+            "p50": 2058,
+            "max": 2968
+          },
+          "longestArrivalGapAfterAdmitMs": {
+            "p50": 185,
+            "max": 4383,
+            "overHalfTimeout": 10
+          }
+        },
+        "echoedFully": 0,
+        "readerErrors": 10,
+        "readerErrorCodes": [
+          "E_STREAM_RESET"
+        ],
+        "awaitProbe": {
+          "max": {
+            "bridgeSend": 0,
+            "rxRecv": 0,
+            "finishMethod": 48,
+            "directBudgetWait": 0,
+            "writeMethod": 64,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 64,
+            "readMethod": 64,
+            "rxMutex": 0,
+            "permitWait": 0
+          },
+          "msInside": {
+            "bridgeSend": 0,
+            "rxRecv": 0,
+            "finishMethod": 114000,
+            "directBudgetWait": 0,
+            "writeMethod": 413500,
+            "bridgeSelect": 0,
+            "bridgeBudgetWait": 0,
+            "directQuinnRead": 538900,
+            "readMethod": 538900,
+            "rxMutex": 0,
+            "permitWait": 0
+          }
+        }
+      }
+    ]
   }
 }

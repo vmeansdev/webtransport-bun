@@ -185,7 +185,13 @@ carries the published 0.11.19 crate plus one commit that adds
 branch: a closing connection's CONNECTION_CLOSE is exempt from congestion
 control and pacing (RFC 9002 section 7), without which a wasm server that shut
 down with its congestion window full never told its clients (see
-`VENDORED.md`; push it to the fork before the next rebase).
+`VENDORED.md`; push it to the fork before the next rebase). A further local
+change shares connection flow-control credit among the streams waiting for
+it (FIFO wake, each woken stream capped to an equal share), without which one
+stream took every credit increase and 64 concurrent writers through a slow
+path were sent one after another. That change is kept only here: by
+maintainer decision it is not offered upstream, so every re-vendoring must
+re-apply it and re-run its test and the `i-256-wide` fairness case.
 
 - Upstream: `quinn-rs/quinn` tag `quinn-proto-0.11.19` (`8192ed39`).
 - Fork: [`vmeansdev/quinn`](https://github.com/vmeansdev/quinn), branch
@@ -234,11 +240,12 @@ down with its congestion window full never told its clients (see
   `cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml`
   (Linux) next to the wtransport fork's suite, as does
   `scripts/test_ci_local.sh`, against that `Cargo.lock`.
-- **Do not edit the vendored tree beyond the fork commit.** The one exception
-  is `Cargo.lock`, which may be bumped to clear an advisory against a test or
-  optional dependency (record it in `VENDORED.md`). A further source change
-  belongs on the fork branch first, so the vendored tree stays "published
-  crate + fork commits".
+- **Do not edit the vendored tree beyond the changes `VENDORED.md` lists.**
+  `Cargo.lock` may be bumped to clear an advisory against a test or optional
+  dependency (record it in `VENDORED.md`). A further source change belongs on
+  the fork branch first, so the vendored tree stays "published crate + fork
+  commits", except a change the maintainer keeps local (the connection-credit
+  sharing); `VENDORED.md` marks each one and says how to re-apply it.
 
 ### Rebasing onto a new quinn-proto release
 

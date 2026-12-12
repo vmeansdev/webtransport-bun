@@ -240,7 +240,7 @@ impl<'a> SendStream<'a> {
             return Err(WriteError::Blocked);
         }
 
-        let limit = self.state.write_limit();
+        let mut limit = self.state.write_limit();
 
         let max_send_data = self.state.max_send_data(self.id);
 
@@ -251,14 +251,18 @@ impl<'a> SendStream<'a> {
             .map(get_or_insert_send(max_send_data))
             .ok_or(WriteError::ClosedStream)?;
 
+        if let Some(credit) = stream.connection_credit {
+            limit = limit.min(credit);
+        }
         if limit == 0 {
+            stream.connection_credit = None;
             trace!(
                 stream = %self.id, max_data = self.state.max_data, data_sent = self.state.data_sent,
                 "write blocked by connection-level flow control or send window"
             );
             if !stream.connection_blocked {
                 stream.connection_blocked = true;
-                self.state.connection_blocked.push(self.id);
+                self.state.connection_blocked.push_back(self.id);
             }
             // Only report blocking on the peer's limit, not on our own send window
             if self.state.data_sent == self.state.max_data
@@ -274,6 +278,7 @@ impl<'a> SendStream<'a> {
         let written = match stream.write(source, limit) {
             Ok(written) => written,
             Err(WriteError::Blocked) => {
+                stream.connection_credit = None;
                 if stream.data_blocked_limit != Some(stream.max_data) {
                     stream.data_blocked_limit = Some(stream.max_data);
                     self.pending.stream_data_blocked.insert(self.id);
@@ -282,6 +287,9 @@ impl<'a> SendStream<'a> {
             }
             Err(e) => return Err(e),
         };
+        if let Some(credit) = &mut stream.connection_credit {
+            *credit -= written.bytes as u64;
+        }
         self.state.data_sent += written.bytes as u64;
         self.state.buffered_data += written.bytes as u64;
         trace!(stream = %self.id, "wrote {} bytes", written.bytes);

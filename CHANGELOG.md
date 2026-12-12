@@ -1292,6 +1292,19 @@ unstable `__TESTING__.serverInternals(server)` accessor (`docs/SPEC.md`,
 
 ### Fixed
 
+- No stream is starved of connection flow-control credit by streams that
+  wrote after it. When the peer's connection window held writes back, the
+  vendored quinn-proto woke the waiting streams last in, first out and the
+  first one to write took the whole increase, then queued again ahead of the
+  rest; one stream won every increase until it was done. Now every waiting
+  stream is woken, oldest first, with an equal share of each increase.
+  Measured through a 1.5 MiB/s path with 64 streams writing 256 KiB at once:
+  native, with caps raised so all 64 writes are accepted at once, accepted
+  bytes waited up to 10.7 s before leaving and 48 streams went over 2.5 s
+  without a byte; now the longest gap is about 0.57 s (3 runs). A WASM client
+  to a WASM server now completes all 64 writes (45 to 47 before), and 128
+  WASM writers echoed on loopback all complete (94, 99 and 128 before).
+  `docs/OPERATIONS.md` states how each engine shares send capacity.
 - Concurrent wasm stream writes on one connection share freed send capacity
   in turn: the endpoint wakes the write that has waited longest since it last
   got bytes in, and each write that gets bytes in wakes the next. Every parked
