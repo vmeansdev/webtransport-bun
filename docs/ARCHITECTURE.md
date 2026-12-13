@@ -26,6 +26,16 @@ On connection, an enabled endpoint schedules 64 extra drive opportunities
 during transmit polls to flush session tickets and retires the entry on the
 last poll or when the connection disappears.
 
+## WASM host reservations and close
+
+The JavaScript host mirrors retained bytes globally, per connection and session
+pair, and per stream for stream payloads. Refused tokens return immediately.
+Release subtracts only the retained balance of its owner, removes empty keys
+and returns each token once. A successful engine release can drive progress.
+Each progress pass wakes one writer, prioritizing the oldest outstanding need.
+Closing connections precedes returning held reservations. The endpoint flushes
+close frames before freeing the engine and wakes all remaining writers.
+
 ## UDP send-ring diagnostics
 
 With diagnostics armed, only a successful transition to full begins an episode.

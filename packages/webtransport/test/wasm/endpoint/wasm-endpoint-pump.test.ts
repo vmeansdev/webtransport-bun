@@ -233,3 +233,63 @@ describe("wasm EndpointPump", () => {
 		});
 	});
 });
+
+test("only successful token releases drive progress and close flushes held releases before freeing", () => {
+	for (const explicit of [true, false]) {
+		const { udp } = fakeUdp();
+		const calls: string[] = [];
+		const pump = makePump(
+			{
+				wt_release_host_reservation: (id, token) => {
+					calls.push("release " + id + " " + token);
+					return token !== 2;
+				},
+				wt_poll_transmits: () => {
+					calls.push("flush");
+					return new Uint8Array(0);
+				},
+				wt_poll_event: () => undefined as never,
+				wt_next_timeout_ms: () => -1,
+				wt_close_all: (id, code) => {
+					calls.push("close " + id + " " + code);
+				},
+				wt_close_endpoint: (id) => {
+					calls.push("free " + id);
+				},
+			},
+			udp,
+		);
+		expect(pump.releaseHostReservation(0)).toBe(false);
+		expect(pump.releaseHostReservation(2)).toBe(false);
+		expect(calls).toEqual(["release 7 2"]);
+		expect(pump.releaseHostReservation(3)).toBe(true);
+		expect(calls.slice(1, 3)).toEqual(["release 7 3", "flush"]);
+		calls.length = 0;
+		pump.holdReleases();
+		expect(pump.releaseHostReservation(4)).toBe(true);
+		pump.holdReleases();
+		expect(pump.releaseHostReservation(5)).toBe(true);
+		expect(calls).toEqual([]);
+		if (explicit) {
+			pump.beginClose();
+			pump.beginClose();
+		}
+		pump.finishClose();
+		pump.finishClose();
+		pump.beginClose();
+		expect(pump.releaseHostReservation(6)).toBe(false);
+		expect(calls.slice(0, 4)).toEqual([
+			"close 7 0",
+			"release 7 4",
+			"release 7 5",
+			"flush",
+		]);
+		expect(calls.filter((c) => c !== "flush")).toEqual([
+			"close 7 0",
+			"release 7 4",
+			"release 7 5",
+			"free 7",
+		]);
+		expect(calls.at(-1)).toBe("free 7");
+	}
+});
