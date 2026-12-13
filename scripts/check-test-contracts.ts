@@ -8,7 +8,14 @@ const read = (path: string) => readFileSync(resolve(root, path), "utf8");
 const rustTest = /^\s*#\[(?:tokio::)?test(?:\([^\]]*\))?\]/m;
 export function suiteAlias(path: string) {
 	if (path.startsWith("crates/") && path.endsWith(".rs")) {
-		return rustTest.test(read(path))
+		const src = read(path);
+		// Some helpers are in test submodules, others are test-only functions
+		// embedded in production modules without a test declaration.
+		const helper =
+			path.includes("_tests/") ||
+			/#\[cfg\(test\)\]\s*(?:pub(?:\(\w+\))?\s+)?fn \w+_for_tests\b/.test(src);
+		return rustTest.test(src) ||
+			(helper && /\bassert(?:_eq|_ne|_matches)?!/.test(src))
 			? path.replace(/^crates\/(\w+)\/src\//, "rs/$1/").slice(0, -3)
 			: undefined;
 	}

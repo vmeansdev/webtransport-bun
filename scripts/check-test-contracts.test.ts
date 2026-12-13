@@ -56,3 +56,16 @@ test("count registrations once at the outer call", () => {
 		).map((s) => s.kind),
 	).toEqual(["case", "assertion"]);
 });
+
+test("test-only Rust assertion helpers are indexed without a test attribute", () => {
+	const { suites } = verify();
+	for (const alias of [
+		"rs/wasm/endpoint_tests/helpers",
+		"rs/wasm/endpoint_tests/session_lifecycle",
+		"rs/native/client_stream/send_admission",
+	]) {
+		const path = suites.get(alias);
+		if (!path) throw Error(`Missing helper ${alias}`);
+		expect(sites(path).some((site) => site.kind === "assertion")).toBe(true);
+	}
+});

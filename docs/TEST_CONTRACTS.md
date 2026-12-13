@@ -4,7 +4,7 @@ Use these IDs to find suites exercising each requirement. Public behavior follow
 
 Run `bun scripts/check-test-contracts.ts --json` to look up suite paths, declaration lines, assertion sites and associated IDs. Package suites omit `packages/webtransport/test/`. Rust uses `rs/<crate>/` for `crates/<crate>/src/` and omits `.rs`. Other locations are repository relative. All aliases omit `.test.ts` where present.
 
-The gate checks tracked TypeScript test, spec and Playwright files, package helpers calling expect, crate files containing Rust test attributes, and Python test files. The index lists static sites. Generated cases can share a declaration. Custom matchers, macros, helpers and indirect registrations can escape static discovery. A suite link identifies a review scope. It does not certify every assertion or every input partition. Add the relevant rule and suite together when expanding coverage.
+The gate checks tracked TypeScript test, spec and Playwright files, package helpers calling expect, crate files containing Rust test attributes and assertion helpers under `_tests/` or marked with a test-only `_for_tests` function, and Python test files. The index lists static sites. Generated cases can share a declaration. Custom matchers, macros, helpers and indirect registrations can escape static discovery. A suite link identifies a review scope. It does not certify every assertion or every input partition. Add the relevant rule and suite together when expanding coverage.
 
 | ID | Source | Required behavior | Suites |
 |---|---|---|---|
@@ -78,3 +78,7 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | DOM | SPEC.md | Use the strict browser error names in Mapping rules. Sink codes and the server closing reason have no browser name. | unit/contract-boundaries |
 | TIMERS | ARCHITECTURE.md | Pre-aborted sleep schedules nothing. Deadline expiry preserves an explicit reason or reports E_BACKPRESSURE_TIMEOUT with the effective delay of at least one millisecond. | unit/runtime-portability |
 | BATCH-ORDER | PARITY_MATRIX.md | A previous send batch must leave no extra drain that can start a low-priority job before a higher-priority job submitted before the next scheduled drain. | cross-engine/stream-open-options |
+| FIXTURE-WASM | WASM_PROTOCOL_SCOPE.md | Require an established session and valid stream before driving the endpoint fixture. A failed setup must fail the test. | rs/wasm/endpoint_tests/helpers rs/wasm/endpoint_tests/session_lifecycle |
+| FIXTURE-POISON | ARCHITECTURE.md | Verify the admission mutex is actually poisoned before testing recovery. | rs/native/client_stream/send_admission |
+| DATAGRAM-RELEASE | ARCHITECTURE.md | Release queue reservations exactly once on take, drop or disconnect. Bound backing storage and keep wakeups scoped to the owning server. Timeout must not count as a drop. | rs/native/session_registry_tests |
+| ABORT | ARCHITECTURE.md | A pending sleep rejects with the abort reason and cancels its timer. Runtime code must work without Bun.sleep. | unit/runtime-portability |

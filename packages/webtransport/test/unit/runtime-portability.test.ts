@@ -63,7 +63,7 @@ describe("runtime-portable deadline helpers", () => {
 		}) as typeof clearTimeout;
 	}
 
-	it("sleep resolves early when aborted and clears its timer", async () => {
+	it("sleep rejects when aborted and clears its timer", async () => {
 		installTimerSpies();
 		const controller = new AbortController();
 		const sleepPromise = sleep(1_000, controller.signal);

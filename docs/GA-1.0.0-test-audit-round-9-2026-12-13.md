@@ -1,6 +1,6 @@
 # 1.0.0 test audit, round 9 — 2026-12-13
 
-The baseline was PR #40 at `f7d3d430`. The [register](TEST_CONTRACTS.md) links 390 suites to 70 named obligations. It includes internal invariants, tooling and test helpers. These are suite-level links. The [site index command](TESTPLAN.md) locates static assertions but cannot determine the correct answer to each one. An independently reviewed expectation for every generated case and a repository-wide branch mutation score remain open.
+The baseline was PR #40 at `f7d3d430`. The [register](TEST_CONTRACTS.md) links 393 suites and helpers to 74 named obligations. It includes internal invariants, tooling and test helpers. These are suite-level links. The [site index command](TESTPLAN.md) locates static assertions but cannot determine the correct answer to each one. An independently reviewed expectation for every generated case and a repository-wide branch mutation score remain open.
 
 ## Confirmed defects
 
