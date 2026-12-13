@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { E_BACKPRESSURE_TIMEOUT } from "../../../src/shared/errors.js";
 import {
 	connectWasm,
 	createWasmServer,
 	type WasmSession,
 } from "../../../src/wasm/api.js";
-import { E_BACKPRESSURE_TIMEOUT } from "../../../src/shared/errors.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
+import { withTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
@@ -45,44 +46,58 @@ describe("wasm multi-session product surface", () => {
 				"127.0.0.1:5544",
 				"127.0.0.1:4433",
 			);
-			await primary.ready;
+			try {
+				await withTimeout(primary.ready, 3000, "primary ready");
+				const secondary = await withTimeout(
+					clientMgr.openSession(primary.conn),
+					3000,
+					"second session",
+				);
+				await withTimeout(secondary.ready, 3000, "secondary ready");
+				expect(primary.sessionId).not.toBe(secondary.sessionId);
+				expect(serverSessions.length).toBe(2);
 
-			const secondary = await clientMgr.openSession(primary.conn);
-			await secondary.ready;
-
-			expect(primary.sessionId).not.toBe(secondary.sessionId);
-			expect(serverSessions.length).toBe(2);
-
-			let primaryEcho: Uint8Array | null = null;
-			let secondaryEcho: Uint8Array | null = null;
-			primary.onDatagram((d) => {
-				primaryEcho = d.slice();
-			});
-			secondary.onDatagram((d) => {
-				secondaryEcho = d.slice();
-			});
-
-			await primary.sendDatagram(new TextEncoder().encode("from-primary"));
-			await secondary.sendDatagram(new TextEncoder().encode("from-secondary"));
-
-			const deadline = Date.now() + 3000;
-			while (
-				(primaryEcho === null || secondaryEcho === null) &&
-				Date.now() < deadline
-			) {
-				await Bun.sleep(5);
+				const messages: string[][] = [[], []];
+				const first = Promise.withResolvers<void>();
+				const second = Promise.withResolvers<void>();
+				const surviving = Promise.withResolvers<void>();
+				primary.onDatagram((d) => {
+					const value = new TextDecoder().decode(d);
+					messages[0]?.push(value);
+					if (value === "still-alive") surviving.resolve();
+					else first.resolve();
+				});
+				secondary.onDatagram((d) => {
+					messages[1]?.push(new TextDecoder().decode(d));
+					second.resolve();
+				});
+				await primary.sendDatagram(new TextEncoder().encode("from-primary"));
+				await secondary.sendDatagram(
+					new TextEncoder().encode("from-secondary"),
+				);
+				await withTimeout(
+					Promise.all([first.promise, second.promise]),
+					3000,
+					"both isolated echoes",
+				);
+				expect(messages).toEqual([["from-primary"], ["from-secondary"]]);
+				secondary.close();
+				await withTimeout(secondary.closed, 3000, "secondary closed");
+				await primary.sendDatagram(new TextEncoder().encode("still-alive"));
+				await withTimeout(
+					surviving.promise,
+					3000,
+					"primary echo after secondary close",
+				);
+				expect(messages).toEqual([
+					["from-primary", "still-alive"],
+					["from-secondary"],
+				]);
+			} finally {
+				primary.close();
+				await clientMgr.close();
+				await server.close();
 			}
-			expect(new TextDecoder().decode(primaryEcho!)).toBe("from-primary");
-			expect(new TextDecoder().decode(secondaryEcho!)).toBe("from-secondary");
-
-			secondary.close();
-			await secondary.closed;
-			// Primary must still be usable after secondary SessionClosed.
-			await primary.sendDatagram(new TextEncoder().encode("still-alive"));
-
-			primary.close();
-			clientMgr.close();
-			server.close();
 		},
 	);
 
@@ -105,7 +120,7 @@ describe("wasm multi-session product surface", () => {
 				"127.0.0.1:5544",
 				"127.0.0.1:4433",
 			);
-			await primary.ready;
+			await withTimeout(primary.ready, 3000, "primary ready");
 			await expect(clientMgr.openSession(primary.conn)).rejects.toThrow(
 				/E_LIMIT_EXCEEDED/,
 			);
@@ -144,9 +159,9 @@ describe("wasm multi-session product surface", () => {
 				"127.0.0.1:4433",
 			);
 			try {
-				await primary.ready;
+				await withTimeout(primary.ready, 3000, "primary ready");
 				const secondary = await clientMgr.openSession(primary.conn);
-				await secondary.ready;
+				await withTimeout(secondary.ready, 3000, "secondary ready");
 				const deadline = Date.now() + 3000;
 				while (serverSessions.length < 2 && Date.now() < deadline) {
 					await Bun.sleep(5);
@@ -191,7 +206,7 @@ describe("wasm multi-session product surface", () => {
 
 				// Closing the full session releases its bytes and nothing else.
 				full.close();
-				await Promise.race([full.closed, Bun.sleep(2000)]);
+				await withTimeout(full.closed, 2000, "session with full queue closes");
 				expect(full.metricsSnapshot().queuedBytes).toBe(0);
 				expect(server.metricsSnapshot().queuedBytesGlobal).toBe(0);
 				await sibling.sendDatagram(new Uint8Array(100));
@@ -223,9 +238,9 @@ describe("wasm multi-session product surface", () => {
 				"127.0.0.1:4433",
 			);
 			try {
-				await primary.ready;
+				await withTimeout(primary.ready, 3000, "primary ready");
 				const secondary = await clientMgr.openSession(primary.conn);
-				await secondary.ready;
+				await withTimeout(secondary.ready, 3000, "secondary ready");
 				const deadline = Date.now() + 3000;
 				while (serverSessions.length < 2 && Date.now() < deadline) {
 					await Bun.sleep(5);

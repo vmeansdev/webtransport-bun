@@ -520,7 +520,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 					"127.0.0.1:4433",
 					{ limits: { handshakeTimeoutMs: 100, idleTimeoutMs: 1000 } },
 				),
-			).rejects.toThrow(/E_HANDSHAKE_TIMEOUT/);
+			).rejects.toMatchObject({ code: "E_HANDSHAKE_TIMEOUT" });
 			expect(Date.now() - handshakeStarted).toBeLessThan(1_000);
 
 			const transport = droppableTransportPair();
@@ -632,10 +632,14 @@ describe("wasm resource governor (Task 6 RED)", () => {
 
 				const refusedByRate = sameIp.connectClient("localhost");
 				const refusedByCap = overCap.connectClient("localhost");
-				await within(
+				const rejected = await within(
 					Promise.allSettled([refusedByRate.ready, refusedByCap.ready]),
 					"refused clients settle",
 				);
+				expect(rejected).toMatchObject([
+					{ status: "rejected", reason: { code: "E_RATE_LIMITED" } },
+					{ status: "rejected", reason: { code: "E_LIMIT_EXCEEDED" } },
+				]);
 
 				const deadline = Date.now() + 3_000;
 				let metrics = server.metricsSnapshot();
@@ -666,6 +670,24 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				expect(metrics.unknownSniRejectedCount).toBe(
 					tls.unknownSniRejectedCount,
 				);
+				// Distinct nonzero values catch missing and transposed fields even
+				// though this real handshake used only the default certificate.
+				const original = server.endpoint.tlsSnapshot;
+				try {
+					server.endpoint.tlsSnapshot = () =>
+						JSON.stringify({
+							defaultCertSelections: 2,
+							sniCertSelections: 3,
+							unknownSniRejectedCount: 5,
+						});
+					expect(server.metricsSnapshot()).toMatchObject({
+						defaultCertSelections: 2,
+						sniCertSelections: 3,
+						unknownSniRejectedCount: 5,
+					});
+				} finally {
+					server.endpoint.tlsSnapshot = original;
+				}
 			} finally {
 				admitted.close();
 				sameIp.close();

@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { connectWasm } from "../../../src/wasm/api.js";
-import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
 import { createServer as createNativeServer } from "../../../src/index.js";
 import type { LogEvent } from "../../../src/shared/user-log.js";
+import { connectWasm } from "../../../src/wasm/api.js";
 import { createServer as createWasmServer } from "../../../src/wasm/server/wasm-create-server.js";
+import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import { childResult, runChild } from "../../helpers/child.js";
 import { sleep, withTimeout } from "../../helpers/harness.js";
@@ -105,7 +105,7 @@ describe.skipIf(!wasmAvailable)("wasm client log events", () => {
 			peerIp: addr.address,
 			peerPort: addr.port,
 		});
-		expect(typeof detailed.events[0]?.sessionId).toBe("string");
+		expect(detailed.events[0]?.sessionId).toBe(`${s2.conn}:${s2.sessionId}`);
 
 		const failed = collector();
 		await expect(
@@ -134,6 +134,7 @@ describe.skipIf(!wasmAvailable)("wasm client log events", () => {
 		const local = { address: "127.0.0.1", port: nextPort(11600, 500) };
 		const sa = await connect({ ...pooled, log: a.log }, local);
 		const sb = await connect({ ...pooled, log: b.log }, local);
+		expect(managers.get(sa)).toBeDefined();
 		expect(managers.get(sa)).toBe(managers.get(sb));
 		expect(() => sa.createUnidirectionalStream()).toThrow("E_LIMIT_EXCEEDED");
 		expect(a.events.map((e) => e.msg)).toStrictEqual([
@@ -142,7 +143,7 @@ describe.skipIf(!wasmAvailable)("wasm client log events", () => {
 		expect(b.events).toStrictEqual([]);
 		expect(() => sb.createUnidirectionalStream()).toThrow("E_LIMIT_EXCEEDED");
 		expect(a.events).toHaveLength(1);
-		expect(b.events).toHaveLength(1);
+		expect(b.events).toStrictEqual(a.events);
 	}, 20_000);
 
 	test("a throwing callback breaks neither the connect nor the session", async () => {
