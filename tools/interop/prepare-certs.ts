@@ -1,15 +1,16 @@
 #!/usr/bin/env bun
 
 import { execFileSync } from "node:child_process";
+import { createPrivateKey, X509Certificate } from "node:crypto";
 import {
 	existsSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	writeFileSync,
-	rmSync,
 	renameSync,
+	rmSync,
+	writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,16 +64,24 @@ function runOpenSSL(args: string[]): Buffer {
 }
 
 function isLocalhostCertificateSummary(summary: string): boolean {
-	const hasSubject =
-		summary.includes("CN = localhost") ||
-		summary.includes("CN=localhost") ||
-		summary.includes("Subject: CN = localhost") ||
-		summary.includes("Subject:CN=localhost");
-	const hasLocalhostDns = summary.includes("DNS:localhost");
-	const hasLoopbackIp =
-		summary.includes("IP Address:127.0.0.1") ||
-		summary.includes("IP:127.0.0.1");
-	return hasSubject && hasLocalhostDns && hasLoopbackIp;
+	// Bind the CN to the subject (not the issuer), and read complete SAN
+	// entries. Substrings also match localhost.test and 127.0.0.10.
+	const lines = summary.split(/\r?\n/).map((line) => line.trim());
+	if (
+		!lines.some((line) =>
+			/^(?:subject=|Subject:)\s*\/?CN\s*=\s*localhost$/.test(line),
+		)
+	)
+		return false;
+	const index = lines.findIndex((line) =>
+		/^X509v3 Subject Alternative Name:(?:\s*critical)?$/.test(line),
+	);
+	if (index < 0) return false;
+	const names = lines[index + 1]?.split(",").map((name) => name.trim()) ?? [];
+	return (
+		names.includes("DNS:localhost") &&
+		(names.includes("IP Address:127.0.0.1") || names.includes("IP:127.0.0.1"))
+	);
 }
 
 function readCertificateSummary(certPath: string): string {
@@ -98,7 +107,17 @@ function readCertificateSummary(certPath: string): string {
 	}
 }
 
-function verifyGeneratedMaterial(certPath: string, keyPath: string): void {
+function verifyGeneratedMaterial(
+	certPath: string,
+	keyPath: string,
+	nowMs = Date.now(),
+): void {
+	const certificate = new X509Certificate(readFileSync(certPath));
+	const validFrom = Date.parse(certificate.validFrom);
+	if (!Number.isFinite(validFrom) || validFrom > nowMs)
+		throw new Error("certificate is not yet valid");
+	if (!certificate.checkPrivateKey(createPrivateKey(readFileSync(keyPath))))
+		throw new Error("certificate and private key do not match");
 	const keySummary = runOpenSSL([
 		"pkey",
 		"-in",
@@ -178,13 +197,13 @@ export function resolvePublishedMaterialPaths(
 	return buildMaterialPaths(certDir);
 }
 
-function hasValidMaterial(certDir: string): boolean {
+function hasValidMaterial(certDir: string, nowMs = Date.now()): boolean {
 	const { certPath, keyPath } = resolvePublishedMaterialPaths(certDir);
 	if (!existsSync(certPath) || !existsSync(keyPath)) {
 		return false;
 	}
 	try {
-		verifyGeneratedMaterial(certPath, keyPath);
+		verifyGeneratedMaterial(certPath, keyPath, nowMs);
 		return true;
 	} catch {
 		return false;

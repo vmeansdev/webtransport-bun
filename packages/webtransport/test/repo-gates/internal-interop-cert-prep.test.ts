@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { execFileSync } from "node:child_process";
+import { generateKeyPairSync, X509Certificate } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
@@ -22,11 +23,14 @@ import {
 	resolvePublishedMaterialPaths,
 } from "../../../../tools/interop/prepare-certs.ts";
 
+const originalCertDir = process.env.WEBTRANSPORT_INTEROP_CERT_DIR;
 const tempRoots: string[] = [];
 const trackedPids: number[] = [];
 
 afterEach(() => {
-	delete process.env.WEBTRANSPORT_INTEROP_CERT_DIR;
+	if (originalCertDir === undefined)
+		delete process.env.WEBTRANSPORT_INTEROP_CERT_DIR;
+	else process.env.WEBTRANSPORT_INTEROP_CERT_DIR = originalCertDir;
 	for (const pid of trackedPids.splice(0)) {
 		try {
 			process.kill(pid, "SIGKILL");
@@ -132,6 +136,31 @@ describe("interop cert preparation", () => {
 		expect(INTEROP_TESTING.isLocalhostCertificateSummary(summary)).toBe(false);
 	});
 
+	for (const [field, subject, sans] of [
+		["subject", "CN=localhost.test", "DNS:localhost, IP Address:127.0.0.1"],
+		[
+			"issuer only",
+			"CN=other\nIssuer: CN=localhost",
+			"DNS:localhost, IP Address:127.0.0.1",
+		],
+		["DNS suffix", "CN=localhost", "DNS:localhost.test, IP Address:127.0.0.1"],
+		["IP suffix", "CN=localhost", "DNS:localhost, IP Address:127.0.0.10"],
+		["alternate IP syntax", "CN=localhost", "DNS:localhost, IP:127.0.0.11"],
+		[
+			"other extension",
+			"CN=localhost",
+			"DNS:localhost\nOther: IP Address:127.0.0.1",
+		],
+	] as const) {
+		it(`rejects a near-match localhost certificate (${field})`, () => {
+			expect(
+				INTEROP_TESTING.isLocalhostCertificateSummary(
+					`subject=${subject}\nX509v3 Subject Alternative Name:\n    ${sans}`,
+				),
+			).toBe(false);
+		});
+	}
+
 	it("does not clear a young ownerless prep lock", () => {
 		const certDir = makeTempCertDir();
 		const lockDir = join(dirname(certDir), `.${basename(certDir)}.lock`);
@@ -153,9 +182,9 @@ describe("interop cert preparation", () => {
 		const generation = readFileSync(currentPath, "utf8").trim();
 		const material = INTEROP_TESTING.resolvePublishedMaterialPaths(certDir);
 
-		expect(generation).toContain("generation-");
-		expect(material.certPath).toContain(generation);
-		expect(material.keyPath).toContain(generation);
+		expect(generation).toMatch(/^generation-\d+-\d+-[a-f0-9]+$/);
+		expect(material.certPath).toBe(join(certDir, generation, "cert.pem"));
+		expect(material.keyPath).toBe(join(certDir, generation, "key.pem"));
 		expect(existsSync(material.certPath)).toBe(true);
 		expect(existsSync(material.keyPath)).toBe(true);
 		expect(readFileSync(material.certPath, "utf8")).toBe("fake cert\n");
@@ -177,11 +206,43 @@ describe("interop cert preparation", () => {
 			{ encoding: "utf8" },
 		);
 
-		expect(generation).toContain("generation-");
-		expect(material.certPath).toContain(generation);
+		expect(generation).toMatch(/^generation-\d+-\d+-[a-f0-9]+$/);
+		expect(material.certPath).toBe(join(certDir, generation, "cert.pem"));
 		expect(keySummary).toMatch(/ASN1 OID: prime256v1|NIST CURVE: P-256/);
 		expect(INTEROP_TESTING.hasValidMaterial(certDir)).toBe(true);
 	}, 30_000);
+
+	it("rejects a matching-curve key from a different pair and regenerates the pair", async () => {
+		const certDir = makeTempCertDir();
+		process.env.WEBTRANSPORT_INTEROP_CERT_DIR = certDir;
+		await ensureInteropCerts();
+		const material = resolvePublishedMaterialPaths(certDir);
+		const { privateKey } = generateKeyPairSync("ec", {
+			namedCurve: "prime256v1",
+		});
+		writeFileSync(
+			material.keyPath,
+			privateKey.export({ format: "pem", type: "pkcs8" }),
+		);
+		expect(INTEROP_TESTING.hasValidMaterial(certDir)).toBe(false);
+		await ensureInteropCerts();
+		expect(resolvePublishedMaterialPaths(certDir).certDir).not.toBe(
+			material.certDir,
+		);
+		expect(INTEROP_TESTING.hasValidMaterial(certDir)).toBe(true);
+	}, 30000);
+
+	it("rejects a certificate before notBefore, accepting equality", async () => {
+		const certDir = makeTempCertDir();
+		process.env.WEBTRANSPORT_INTEROP_CERT_DIR = certDir;
+		await ensureInteropCerts();
+		const { certPath } = resolvePublishedMaterialPaths(certDir);
+		const start = Date.parse(
+			new X509Certificate(readFileSync(certPath)).validFrom,
+		);
+		expect(INTEROP_TESTING.hasValidMaterial(certDir, start - 1)).toBe(false);
+		expect(INTEROP_TESTING.hasValidMaterial(certDir, start)).toBe(true);
+	}, 30000);
 
 	it("defaults release loops to ten iterations and gives interop runs fresh state", () => {
 		const runRoot = makeTempCertDir();
