@@ -43,12 +43,13 @@ await client.sendDatagram(new Uint8Array([9, 9, 9]));
 const got = await nextWithin(fromClient, "client datagram");
 console.log("datagram=" + Array.from(got.value ?? []).join(","));
 for (let i = 0; i < 50; i += 1) await session.sendDatagram(new Uint8Array([i]));
-let seen = 0;
+// Datagram arrival order is unspecified. Count distinct expected payloads.
+const seen = new Set();
 for (let i = 0; i < 50; i += 1) {
 	const back = await nextWithin(fromServer, "server datagram");
-	if (back.value?.length === 1 && back.value[0] === i) seen += 1;
+	if (back.value?.length === 1 && back.value[0] < 50) seen.add(back.value[0]);
 }
-console.log("downstream=" + seen);
+console.log("downstream=" + seen.size);
 const m = __TESTING__.serverInternals(server).metricsSnapshot();
 console.log("batchCalls=" + (m.udpSendBatchCalls ?? -1) + " batchMessages=" + (m.udpSendBatchMessages ?? -1) + " batchFallback=" + (m.udpSendBatchFallback ?? -1) + " batchBlocked=" + (m.udpSendBatchBlocked ?? -1) + " batchDropped=" + (m.udpSendBatchDropped ?? -1) + " batchCongestionDropped=" + (m.udpSendBatchCongestionDropped ?? -1) + " batchErrors=" + (m.udpSendBatchErrors ?? -1));
 await fromClient.return?.();
@@ -140,6 +141,8 @@ describe("server udp send batch", () => {
 		const c = counters(stdout);
 		// Every server transmit went through the flusher: batched on Linux,
 		// one at a time elsewhere. Nothing dropped, nothing errored.
+		expect(c.batchMessages).toBeGreaterThanOrEqual(0);
+		expect(c.batchFallback).toBeGreaterThanOrEqual(0);
 		expect((c.batchMessages ?? 0) + (c.batchFallback ?? 0)).toBeGreaterThan(0);
 		expect(c.batchDropped).toBe(0);
 		expect(c.batchCongestionDropped).toBe(0);
@@ -212,5 +215,9 @@ describe("server udp send batch", () => {
 		expect(rejected.stderr).toContain(
 			"webtransport-native: warning: WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE must be wait or drop, got 'retry'; ignoring it and using the default (wait)",
 		);
+		expect(
+			rejected.stderr.split("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE ")
+				.length - 1,
+		).toBe(1);
 	}, 60_000);
 });

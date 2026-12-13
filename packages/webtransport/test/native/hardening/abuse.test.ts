@@ -35,7 +35,10 @@ describe("abuse resistance (P0-D)", () => {
 			expect(failed).toHaveLength(attempts - burst);
 			for (const result of failed)
 				expect(result.reason).toMatchObject({ code: E_RATE_LIMITED });
-			expect(server.metricsSnapshot().rateLimitedCount).toBe(attempts - burst);
+			const snapshot = server.metricsSnapshot();
+			expect(snapshot.rateLimitedCount).toBe(attempts - burst);
+			expect(snapshot.datagramsDropped).toBe(0);
+			expect(snapshot.datagramsDroppedRateLimited).toBe(0);
 		});
 	}, 20000);
 });

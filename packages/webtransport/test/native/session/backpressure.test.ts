@@ -58,7 +58,9 @@ describe("backpressure (P0-C)", () => {
 		});
 		try {
 			const big = new Uint8Array(1500);
-			await expect(client.sendDatagram(big)).rejects.toThrow(/E_QUEUE_FULL/);
+			await expect(client.sendDatagram(big)).rejects.toMatchObject({
+				code: E_QUEUE_FULL,
+			});
 		} finally {
 			client.close();
 			await server.close();
@@ -154,6 +156,7 @@ describe("backpressure (P0-C)", () => {
 				"backpressure echoed datagram read",
 			);
 			expect(first.done).toBe(false);
+			expect(first.value).toEqual(dgram);
 		} finally {
 			client.close();
 			await server.close();
@@ -178,22 +181,23 @@ describe("backpressure (P0-C)", () => {
 		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
 			tls: { insecureSkipVerify: true },
 			limits: {
-				maxQueuedBytesGlobal: 1200,
-				maxQueuedBytesPerSession: 1200,
+				maxQueuedBytesGlobal: 511,
+				maxQueuedBytesPerSession: 511,
 			},
 		});
 		try {
-			const payload = new Uint8Array(1200);
-			const results = await Promise.all(
-				Array.from({ length: 16 }, () =>
-					client.sendDatagram(payload).then(
-						() => "ok",
-						(err: Error & { code?: string }) => err.code ?? err.message,
-					),
-				),
+			// Keep both payloads below the transport limit and straddle the byte cap.
+			await expect(
+				client.sendDatagram(new Uint8Array(512)),
+			).rejects.toMatchObject({ code: E_QUEUE_FULL });
+			expect(client.metricsSnapshot().queuedBytes).toBe(0);
+			await expect(
+				client.sendDatagram(new Uint8Array(511)),
+			).resolves.toBeUndefined();
+			await waitFor(
+				() => client.metricsSnapshot().queuedBytes,
+				(n) => n === 0,
 			);
-			expect(results).toContain(E_QUEUE_FULL);
-			expect(client.metricsSnapshot().queuedBytes).toBeLessThanOrEqual(1200);
 		} finally {
 			client.close();
 			await server.close();
@@ -350,11 +354,11 @@ describe("backpressure (P0-C)", () => {
 			expect(Date.now() - startedAt).toBeGreaterThanOrEqual(75);
 
 			const after = server.metricsSnapshot();
-			expect(after.backpressureWaitCount).toBeGreaterThan(
-				before.backpressureWaitCount,
+			expect(after.backpressureWaitCount).toBe(
+				before.backpressureWaitCount + 1,
 			);
-			expect(after.backpressureTimeoutCount).toBeGreaterThan(
-				before.backpressureTimeoutCount,
+			expect(after.backpressureTimeoutCount).toBe(
+				before.backpressureTimeoutCount + 1,
 			);
 		} finally {
 			client.close();
@@ -435,20 +439,20 @@ describe("backpressure observability (P1.2)", () => {
 				);
 			},
 		});
+		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
+			tls: { insecureSkipVerify: true },
+		});
 		try {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
-			await client.sendDatagram(new Uint8Array([1, 2, 3]));
-			// Counters are shape checks only; avoid blocking on echoed datagram delivery.
-			await Bun.sleep(50);
-
+			const data = new Uint8Array([1, 2, 3]);
+			await client.sendDatagram(data);
+			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();
+			const echoed = await nextWithTimeout(iter, 3000, "observability echo");
+			expect(echoed.value).toEqual(data);
 			const m = server.metricsSnapshot();
-			expect(typeof m.backpressureWaitCount).toBe("number");
-			expect(typeof m.backpressureTimeoutCount).toBe("number");
-			expect(m.backpressureWaitCount).toBeGreaterThanOrEqual(0);
-			expect(m.backpressureTimeoutCount).toBeGreaterThanOrEqual(0);
+			expect(m.backpressureWaitCount).toBe(0);
+			expect(m.backpressureTimeoutCount).toBe(0);
 		} finally {
+			client.close();
 			await server.close();
 		}
 	}, 10000);
