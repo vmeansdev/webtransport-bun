@@ -4,8 +4,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { WebTransport } from "../../src/index.js";
-import { nextPort } from "../helpers/network.js";
+import { waitFor } from "../helpers/harness.js";
 import {
 	createParityHarness,
 	isWasmParityBackend,
@@ -31,8 +30,8 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 			await harness.openAndClose({ allowPooling: true });
 			await harness.openAndClose({ allowPooling: true });
 			const after = harness.poolMetrics();
-			expect(after.misses).toBeGreaterThanOrEqual(before.misses + 1);
-			expect(after.hits).toBeGreaterThanOrEqual(before.hits + 1);
+			expect(after.misses).toBe(before.misses + 1);
+			expect(after.hits).toBe(before.hits + 1);
 		});
 	});
 
@@ -75,10 +74,8 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 				requireUnreliable: true,
 			});
 			const after = harness.poolMetrics();
-			// Different compatibility key requires at least one miss.
-			expect(after.misses).toBeGreaterThanOrEqual(before.misses + 1);
-			// Hits can rise from unrelated concurrent files in full-suite CI runs.
-			expect(after.hits).toBeGreaterThanOrEqual(before.hits);
+			expect(after.misses).toBe(before.misses + 2);
+			expect(after.hits).toBe(before.hits);
 		});
 	});
 
@@ -94,8 +91,8 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 				congestionControl: "low-latency",
 			});
 			const after = harness.poolMetrics();
-			expect(after.misses).toBeGreaterThanOrEqual(before.misses + 2);
-			expect(after.hits).toBeGreaterThanOrEqual(before.hits);
+			expect(after.misses).toBe(before.misses + 2);
+			expect(after.hits).toBe(before.hits);
 		});
 	});
 
@@ -111,7 +108,8 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 				limits: { idleTimeoutMs: 40_000 },
 			});
 			const after = harness.poolMetrics();
-			expect(after.misses).toBeGreaterThanOrEqual(before.misses + 2);
+			expect(after.misses).toBe(before.misses + 2);
+			expect(after.hits).toBe(before.hits);
 		});
 	});
 
@@ -127,23 +125,28 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 				congestionControl: "throughput",
 			});
 			const after = harness.poolMetrics();
-			expect(after.misses).toBeGreaterThanOrEqual(before.misses + 1);
-			expect(after.hits).toBeGreaterThanOrEqual(before.hits + 1);
+			expect(after.misses).toBe(before.misses + 1);
+			expect(after.hits).toBe(before.hits + 1);
 		});
 	});
 
 	test("pool metrics snapshot returns hit/miss counters", async () => {
 		await withHarness(async (harness) => {
 			const s = harness.poolMetrics();
-			expect(typeof s.hits).toBe("number");
-			expect(typeof s.misses).toBe("number");
+			expect(Number.isSafeInteger(s.hits)).toBe(true);
+			expect(s.hits).toBeGreaterThanOrEqual(0);
+			expect(Number.isSafeInteger(s.misses)).toBe(true);
+			expect(s.misses).toBeGreaterThanOrEqual(0);
 			// Eviction accounting differs by design: native splits idle from
 			// broken, wasm keeps one combined counter.
 			if (isWasmParityBackend()) {
-				expect(typeof s.evictions).toBe("number");
+				expect(Number.isSafeInteger(s.evictions)).toBe(true);
+				expect(s.evictions).toBeGreaterThanOrEqual(0);
 			} else {
-				expect(typeof s.evictIdle).toBe("number");
-				expect(typeof s.evictBroken).toBe("number");
+				expect(Number.isSafeInteger(s.evictIdle)).toBe(true);
+				expect(s.evictIdle).toBeGreaterThanOrEqual(0);
+				expect(Number.isSafeInteger(s.evictBroken)).toBe(true);
+				expect(s.evictBroken).toBeGreaterThanOrEqual(0);
 			}
 		});
 	});
@@ -153,27 +156,28 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 		async () => {
 			// Native-only: this asserts the dedicated `evictBroken` counter, which
 			// the wasm pool does not keep separately (it has one `evictions` total).
-			const port = nextPort(16511, 1000);
-			const url = `https://127.0.0.1:${port}`;
 			const harness = await createParityHarness({ onSession: () => {} });
 			const before = harness.poolMetrics();
 
 			try {
 				for (let attempt = 0; attempt < 3; attempt++) {
-					const wt = new WebTransport(url, {
+					const error = await harness.handshakeTimeoutError({
 						allowPooling: true,
-						tls: { insecureSkipVerify: true },
-						limits: { handshakeTimeoutMs: 100 },
 					});
-					await expect(wt.ready).rejects.toThrow(/E_HANDSHAKE_TIMEOUT/);
-					wt.close();
-					await wt.closed.catch(() => {});
+					expect(error).toMatchObject({ code: "E_HANDSHAKE_TIMEOUT" });
 				}
 
-				const after = harness.poolMetrics();
-				expect(after.evictBroken).toBeGreaterThanOrEqual(
-					(before.evictBroken ?? 0) + 1,
+				// The JS handshake timer can reject ready before native teardown evicts the endpoint.
+				const expected = (before.evictBroken ?? 0) + 3;
+				const after = await waitFor(
+					() => harness.poolMetrics(),
+					(s) => (s.evictBroken ?? 0) >= expected,
+					2000,
+					10,
+					"three broken endpoint evictions",
 				);
+				expect(after.evictBroken).toBe(expected);
+				expect(after.misses).toBe(before.misses + 3);
 			} finally {
 				await harness.close();
 			}

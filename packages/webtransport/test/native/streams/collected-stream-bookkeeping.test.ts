@@ -71,6 +71,7 @@ testFinalizers(
 			handle,
 		);
 		const records = take();
+		expect(records.length).toBeGreaterThan(0);
 		for (const r of records) if (r.target === stream) r.notify();
 		expect(streams.trackedHandleCount).toBe(1);
 		const wire = Promise.withResolvers<void>();
@@ -80,8 +81,9 @@ testFinalizers(
 		wire.resolve();
 		await wire.promise;
 		expect(handle.disposed).toBe(1);
-		for (const r of records)
-			if (r.target === handle) expect(r.unregister()).toBe(false);
+		const handles = records.filter((r) => r.target === handle);
+		expect(handles).toHaveLength(1);
+		expect(handles[0]?.unregister()).toBe(false);
 	},
 );
 
@@ -122,10 +124,13 @@ testFinalizers(
 			);
 		const dropped = await open();
 		const collected = take();
+		expect(collected.length).toBeGreaterThan(0);
 		const closed = await open();
 		const closedRecords = take();
+		expect(closedRecords.length).toBeGreaterThan(0);
 		const live = await open();
 		const liveRecords = take();
+		expect(liveRecords.length).toBeGreaterThan(0);
 		const draining = await withTimeout(
 			sessionWebStreams(facade).createBidirectionalStream(),
 			2000,
@@ -169,11 +174,13 @@ testFinalizers(
 			ownerFor({ read: async () => null }).owner,
 		);
 		const collected = take();
+		expect(collected.length).toBeGreaterThan(0);
 		const active = feedable();
 		const reader = pump
 			.attach(active.handle, ownerFor({ read: async () => null }).owner)
 			.getReader();
 		const started = take();
+		expect(started.length).toBeGreaterThan(0);
 		const read = readWithTimeout(reader, 2000, "active feeder");
 		await tick();
 		const stillRegistered = started.some((record) => record.unregister());
@@ -212,8 +219,10 @@ testFinalizers(
 		const activity = new StreamActivity();
 		idle.add(activity, {});
 		const old = take();
+		expect(old.length).toBeGreaterThan(0);
 		idle.add(activity, {});
 		const replacement = take();
+		expect(replacement.length).toBeGreaterThan(0);
 		activity.at = Number.NEGATIVE_INFINITY;
 		for (const r of old) {
 			expect(r.unregister()).toBe(false);
