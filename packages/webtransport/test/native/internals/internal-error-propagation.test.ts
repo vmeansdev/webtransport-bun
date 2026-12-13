@@ -231,6 +231,7 @@ describe("internal TS error propagation", () => {
 		await Bun.write(
 			script,
 			`
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 			const { __TESTING__ } = await import(${JSON.stringify(internalModule)});
 			const cfg = __TESTING__.datagramBatchConfigForTests();
 			if (cfg.batchSize !== 0) throw new Error("child did not resolve the legacy knob");
@@ -245,7 +246,7 @@ describe("internal TS error propagation", () => {
 				close: () => {},
 			});
 			try {
-				await failing.incomingDatagrams()[Symbol.asyncIterator]().next();
+				await childWait.nextWithTimeout(failing.incomingDatagrams()[Symbol.asyncIterator](), 30000, "child pull");
 				results.propagated = "no-throw";
 			} catch (e: any) {
 				results.propagated = e?.code ?? String(e);
@@ -256,7 +257,7 @@ describe("internal TS error propagation", () => {
 				readDatagramBatch: async () => { batchCalls++; return null; },
 				close: () => {},
 			});
-			const end = await closing.incomingDatagrams()[Symbol.asyncIterator]().next();
+			const end = await childWait.nextWithTimeout(closing.incomingDatagrams()[Symbol.asyncIterator](), 30000, "child pull");
 			results.closeIsEof = end.done;
 			results.batchCalls = batchCalls;
 			console.log("__RESULT__" + JSON.stringify(results));

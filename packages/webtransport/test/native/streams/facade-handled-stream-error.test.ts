@@ -111,6 +111,7 @@ describe("handled facade stream errors", () => {
 });
 
 const strictBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 const { generateCertForNames } = await import(${JSON.stringify(new URL("../../helpers/certs.ts", import.meta.url).href)});
 const cert = generateCertForNames(["localhost", "127.0.0.1"]);
@@ -126,7 +127,7 @@ writer.closed.catch(() => {});
 await writer.write(new Uint8Array([1]));
 const bounded = (p, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what)), 5000))]);
 while (sessions.length === 0) await bounded(Bun.sleep(5), "session");
-const { value } = await bounded(sessions[0].incomingBidirectionalStreams.getReader().read(), "incoming");
+const { value } = await bounded(childWait.readWithTimeout(sessions[0].incomingBidirectionalStreams.getReader(), 30000, "child pull"), "incoming");
 await value.readable.cancel(41);
 let failure;
 for (let i = 0; i < 200 && failure === undefined; i++) {

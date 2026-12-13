@@ -65,6 +65,7 @@ setInterval(() => {}, 1000);
 
 function childServerScript(clientScript: string): string {
 	return `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 import { createServer } from ${JSON.stringify(PUBLIC_MODULE)};
 import { generateCertForNames } from ${JSON.stringify(CERTS_MODULE)};
 
@@ -79,7 +80,7 @@ const server = createServer({
 	limits: { maxSessions: 64, maxHandshakesInFlight: 64 },
 	onSession: (session) => {
 		void (async () => {
-			for await (const _dg of session.incomingDatagrams()) received++;
+			await childWait.forEachWithTimeout(session.incomingDatagrams(),30000,"receive",()=>{received++;});
 		})().catch(() => {});
 	},
 });

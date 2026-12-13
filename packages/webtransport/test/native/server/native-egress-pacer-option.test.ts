@@ -14,6 +14,7 @@ const BASE_PORT = 27_400;
 const PORT_SPREAD = 60;
 
 const CHILD = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 const { __TESTING__, createServer } = await import(${JSON.stringify(
 	new URL("../../../src/index.ts", import.meta.url).href,
 )});
@@ -51,7 +52,7 @@ try {
 	const admission = server.sendDatagramMirrorPaced([session.id], new Uint8Array([7, 7]));
 	console.log("admitted=" + admission.admitted);
 	const got = await Promise.race([
-		fromServer.next(),
+		childWait.nextWithTimeout(fromServer, 30000, "child pull"),
 		Bun.sleep(5_000).then(() => ({ value: undefined })),
 	]);
 	console.log("delivered=" + Array.from(got.value ?? []).join(","));

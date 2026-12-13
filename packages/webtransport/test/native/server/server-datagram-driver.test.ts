@@ -17,6 +17,7 @@ const BASE_PORT = 26_900;
 const PORT_SPREAD = 60;
 
 const CHILD = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 const { __TESTING__, createServer } = await import(${JSON.stringify(
 	new URL("../../../src/index.ts", import.meta.url).href,
 )});
@@ -38,7 +39,7 @@ const session = await accepted.promise;
 const fromClient = session.incomingDatagrams()[Symbol.asyncIterator]();
 const fromServer = client.incomingDatagrams()[Symbol.asyncIterator]();
 const nextWithin = (iterator, label) => Promise.race([
-	iterator.next(),
+	childWait.nextWithTimeout(iterator, 30000, "child pull"),
 	Bun.sleep(5_000).then(() => { throw new Error(label + " timed out"); }),
 ]);
 let up = 0, down = 0;

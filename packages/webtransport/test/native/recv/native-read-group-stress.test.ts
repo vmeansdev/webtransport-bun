@@ -6,7 +6,8 @@ import { nextPort } from "../../helpers/network.js";
 // Real transfers over the W3C surface on both ends: server-accepted bidi and
 // uni readables (direct or group-fed), and the client's created-bidi readable
 // (direct, fix B), with a BYOB read on the client.
-const transferBody = `${guardSrc}
+const transferBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
 	const port = Number(process.env.WT_TEST_PORT);
@@ -19,7 +20,7 @@ const transferBody = `${guardSrc}
 		const r = readable.getReader();
 		let n = 0, sum = 0, chunks = 0;
 		for (;;) {
-			const { done, value } = await guard(r.read(), 10_000, "drain read");
+			const { done, value } = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "drain read");
 			if (done) break;
 			chunks++;
 			n += value.byteLength;
@@ -40,7 +41,7 @@ const transferBody = `${guardSrc}
 			const uni = session.incomingUnidirectionalStreams.getReader();
 			const work = [];
 			for (let s = 0; s < STREAMS; s++) {
-				const { value: stream } = await guard(bidi.read(), 10_000, "server accept bidi " + s);
+				const { value: stream } = await guard(childWait.readWithTimeout(bidi, 30000, "child pull"), 10_000, "server accept bidi " + s);
 				work.push((async () => {
 					const got = await drain(stream.readable);
 					const w = stream.writable.getWriter();
@@ -51,7 +52,7 @@ const transferBody = `${guardSrc}
 					return got;
 				})());
 			}
-			const { value: recv } = await guard(uni.read(), 10_000, "server accept uni");
+			const { value: recv } = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept uni");
 			const uniGot = await drain(recv);
 			resolveServer({ bidi: await guard(Promise.all(work), 30_000, "server bidi drains"), uni: uniGot });
 		},
@@ -90,7 +91,7 @@ const transferBody = `${guardSrc}
 			echoes.push((async () => {
 				let n = 0;
 				for (;;) {
-					const { done, value } = await guard(r.read(new Uint8Array(777)), 10_000, "client byob read");
+					const { done, value } = await guard(childWait.readWithTimeout(r, 30000, "child pull", new Uint8Array(777)), 10_000, "client byob read");
 					if (done) break;
 					n += value.byteLength;
 				}
@@ -198,7 +199,8 @@ describe("real transfers (fixes A and B)", () => {
 // half-close — STOP_SENDING for the peer's half, the writable keeps working.
 // The Node adapter fix B replaced intended this (`destroyOnReadableCancel =
 // false`) but its async iterator's `return()` destroyed the duplex anyway.
-const halfCloseBody = `${guardSrc}
+const halfCloseBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const port = Number(process.env.WT_TEST_PORT);
 	let resolveGot;
@@ -209,13 +211,13 @@ const halfCloseBody = `${guardSrc}
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
 			const r = session.incomingBidirectionalStreams.getReader();
-			const { value: stream } = await guard(r.read(), 10_000, "server accept");
+			const { value: stream } = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "server accept");
 			const w = stream.writable.getWriter();
 			await guard(w.write(new Uint8Array([1])), 10_000, "server write");
 			const rd = stream.readable.getReader();
 			let n = 0, error = null;
 			try {
-				for (;;) { const x = await guard(rd.read(), 10_000, "server read"); if (x.done) break; n += x.value.byteLength; }
+				for (;;) { const x = await guard(childWait.readWithTimeout(rd, 30000, "child pull"), 10_000, "server read"); if (x.done) break; n += x.value.byteLength; }
 			} catch (e) { error = String(e); }
 			resolveGot({ n, error });
 		},
@@ -226,7 +228,7 @@ const halfCloseBody = `${guardSrc}
 	const w = writable.getWriter();
 	await guard(w.write(new Uint8Array(10)), 10_000, "client write 10");
 	const rr = readable.getReader();
-	await guard(rr.read(), 10_000, "client read");
+	await guard(childWait.readWithTimeout(rr, 30000, "child pull"), 10_000, "client read");
 	await guard(rr.cancel("done reading"), 10_000, "client cancel");
 	await Bun.sleep(100);
 	let writeError = null;
@@ -264,7 +266,8 @@ describe("client bidi readable cancel (fix B, B4)", () => {
 // in the transport, under the same budgets. C-B1: streams that
 // were attached and never read are released from the pump when the session
 // closes, and every native feeder ends.
-const stalledBody = `${guardSrc}
+const stalledBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
 	// One entry per crossing: every teardown crosses the drain boundary.
@@ -294,11 +297,11 @@ const stalledBody = `${guardSrc}
 			session = s;
 			const uni = s.incomingUnidirectionalStreams.getReader();
 			for (let i = 0; i < STREAMS + UNREAD; i++) {
-				const { value: readable } = await guard(uni.read(), 10_000, "server accept " + i);
+				const { value: readable } = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept " + i);
 				// The last UNREAD streams are accepted and never read.
 				if (i >= STREAMS) continue;
 				const r = readable.getReader();
-				const { value } = await guard(r.read(), 10_000, "server first read " + i);
+				const { value } = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "server first read " + i);
 				consumed.push(value.byteLength);
 				// ...and then this consumer stalls.
 			}
@@ -419,7 +422,8 @@ describe("read group under stalled consumers (A-B1, C-B1)", () => {
 // idle. The pump stops with every cancel (it was the last stream); whatever
 // read won the race with the abort must not stay in the native group's queue
 // or hold receive budget. Run with chunk batching off and on.
-const raceBody = `${guardSrc}
+const raceBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
 	// One entry per crossing: every teardown crosses the drain boundary.
@@ -441,11 +445,11 @@ const raceBody = `${guardSrc}
 			const uni = s.incomingUnidirectionalStreams.getReader();
 			for (let i = 0; i < ROUNDS; i++) {
 				starts[i].resolve();
-				const { value: readable } = await guard(uni.read(), 10_000, "server accept " + i);
+				const { value: readable } = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept " + i);
 				const r = readable.getReader();
-				await guard(r.read(), 10_000, "server first read " + i);
+				await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "server first read " + i);
 				// A read is in flight natively while data keeps arriving...
-				const pending = r.read();
+				const pending = childWait.readWithTimeout(r, 30000, "child pull");
 				await Bun.sleep(i % 3);
 				// ...and the stream is cancelled under it.
 				await guard(r.cancel("race"), 10_000, "server cancel " + i);
@@ -537,7 +541,8 @@ describe("read group teardown race (r2 A-B1)", () => {
 // blocked synchronously, so every feeder completes and queues while the
 // pump's next() cannot resolve. When the thread is released, one crossing
 // carries every stream's entry.
-const oneCrossingBody = `${guardSrc}
+const oneCrossingBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
 	const port = Number(process.env.WT_TEST_PORT);
@@ -551,7 +556,7 @@ const oneCrossingBody = `${guardSrc}
 		onSession: async (s) => {
 			const uni = s.incomingUnidirectionalStreams.getReader();
 			for (let i = 0; i < STREAMS; i++) {
-				const { value: readable } = await guard(uni.read(), 10_000, "server accept " + i);
+				const { value: readable } = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept " + i);
 				readers.push(readable.getReader());
 			}
 			accepted.resolve();
@@ -570,9 +575,9 @@ const oneCrossingBody = `${guardSrc}
 	}
 	await guard(accepted.promise, 10_000, "server accepted all");
 	// Drain each header so every feeder is started and parked.
-	for (const [i, r] of readers.entries()) await guard(r.read(), 10_000, "header read " + i);
+	for (const [i, r] of readers.entries()) await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "header read " + i);
 	// Every stream now has a read waiting on an empty queue.
-	const pending = readers.map((r, i) => guard(r.read(), 10_000, "payload read " + i));
+	const pending = readers.map((r, i) => guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "payload read " + i));
 	await Bun.sleep(20);
 	__TESTING__.resetReadGroupDiagnosticsForTests();
 	// Issue every payload write at once and let the microtasks hand them to
@@ -622,7 +627,8 @@ describe("one crossing for many streams (r4 N-1)", () => {
 // too: that chunk waits in the readable's queue still charged to the session
 // and global receive budgets, and a cancel, or the session ending, releases
 // the charge.
-const directHoldBody = `${guardSrc}
+const directHoldBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const port = Number(process.env.WT_TEST_PORT);
 	const sessions = [];
@@ -635,7 +641,7 @@ const directHoldBody = `${guardSrc}
 			sessions.push(s);
 			const uni = s.incomingUnidirectionalStreams.getReader();
 			for (;;) {
-				const next = await guard(uni.read(), 10_000, "server accept").catch(() => ({ done: true }));
+				const next = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept").catch(() => ({ done: true }));
 				if (next.done) return;
 				accepted.push(next.value);
 			}
@@ -654,7 +660,7 @@ const directHoldBody = `${guardSrc}
 		await guard(w.write(new Uint8Array(100).fill(1)), 10_000, "first write");
 		await settle("accepted", () => accepted.length > 0);
 		const r = accepted.shift().getReader();
-		const first = await guard(r.read(), 10_000, "first read");
+		const first = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "first read");
 		// The read ahead parks for the next chunk; this one lands in the queue.
 		await guard(w.write(new Uint8Array(300).fill(2)), 10_000, "second write");
 		await settle("charged", () => queued() > 0);

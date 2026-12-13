@@ -21,6 +21,7 @@ const BASE_PORT = 26_800;
 const PORT_SPREAD = 60;
 
 const CHILD = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 const { __TESTING__, createServer } = await import(${JSON.stringify(
 	new URL("../../../src/index.ts", import.meta.url).href,
 )});
@@ -43,15 +44,7 @@ const client = await connectWithRetry("https://127.0.0.1:" + port, {
 const session = await accepted.promise;
 const fromClient = session.incomingDatagrams()[Symbol.asyncIterator]();
 const fromServer = client.incomingDatagrams()[Symbol.asyncIterator]();
-// The timer is cleared once next() settles: a pending one would hold the
-// child open for its full 5 s after the work is done.
-const nextWithin = (iterator, label) => {
-	let timer;
-	const timeout = new Promise((_, reject) => {
-		timer = setTimeout(() => reject(new Error(label + " timed out")), 5_000);
-	});
-	return Promise.race([iterator.next(), timeout]).finally(() => clearTimeout(timer));
-};
+const nextWithin = (iterator,label) => childWait.nextWithTimeout(iterator,5000,label);
 await client.sendDatagram(new Uint8Array([9, 9, 9]));
 const got = await nextWithin(fromClient, "client datagram");
 console.log("datagram=" + Array.from(got.value ?? []).join(","));

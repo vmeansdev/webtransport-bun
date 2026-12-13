@@ -165,6 +165,7 @@ describe("the receive-side crossing", () => {
 // One real transfer over a real stream, in-process client and server, so the
 // batched arm is compared against the control on identical bytes.
 const transferBody = `
+const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 	const { connect, createServer } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
 	const port = Number(process.env.WT_TEST_PORT);
@@ -179,7 +180,7 @@ const transferBody = `
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
 			const reader = session.incomingBidirectionalStreams.getReader();
-			const { value: duplex } = await reader.read();
+			const { value: duplex } = await childWait.readWithTimeout(reader, 30000, "child pull");
 			reader.releaseLock();
 			// Let the burst pile up first: coalescing is opportunistic by
 			// design, so a reader that keeps pace with a slow sender would make
@@ -190,7 +191,7 @@ const transferBody = `
 			let sum = 0;
 			let sizes = [];
 			for (;;) {
-				const next = await body.read();
+				const next = await childWait.readWithTimeout(body, 30000, "child pull");
 				if (next.done) break;
 				sizes.push(next.value.byteLength);
 				received += next.value.byteLength;
@@ -227,11 +228,11 @@ const transferBody = `
 	let echoSum = 0;
 	const echoSizes = [];
 	await Bun.sleep(200);
-	for await (const chunk of stream) {
+	await childWait.forEachWithTimeout(stream,30000,"child iteration",chunk=>{
 		echoSizes.push(chunk.byteLength);
 		echoed += chunk.byteLength;
 		for (let i = 0; i < chunk.length; i++) echoSum = (echoSum + chunk[i]) % 65521;
-	}
+	});
 	report({
 		cfg: __TESTING__.streamBatchConfigForTests(),
 		expected: { received: TOTAL, sum: expectedSum },
