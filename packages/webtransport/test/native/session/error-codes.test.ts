@@ -20,6 +20,7 @@ import {
 	readWithTimeout,
 	waitFor,
 	withHarness,
+	withTimeout,
 } from "../../helpers/harness.js";
 import { nextPort } from "../../helpers/network.js";
 
@@ -64,6 +65,7 @@ describe("P0.2 stable error codes", () => {
 			);
 			await Bun.sleep(1500);
 
+			const beforeConnect = performance.now();
 			const client = h.track(
 				await connectWithRateLimitRetry(`https://127.0.0.1:${port}`, 4000),
 			);
@@ -74,10 +76,14 @@ describe("P0.2 stable error codes", () => {
 				25,
 				"server onSession acceptance",
 			);
-			const info = await serverSession.closed;
+			const info = await withTimeout(serverSession.closed, 5000, "idle close");
 			client.close();
 
-			expect(String(info?.reason ?? "")).toContain(E_SESSION_IDLE_TIMEOUT);
+			expect(performance.now() - beforeConnect).toBeGreaterThanOrEqual(1000);
+			expect(info).toMatchObject({
+				code: 3990,
+				reason: E_SESSION_IDLE_TIMEOUT,
+			});
 		});
 	}, 15000);
 
@@ -127,8 +133,8 @@ describe("P0.2 stable error codes", () => {
 			}
 			c1.close();
 
-			expect(err).toBeDefined();
-			expect((err as WebTransportError).code).toBe(E_RATE_LIMITED);
+			expect(err).toBeInstanceOf(WebTransportError);
+			expect(err).toMatchObject({ code: E_RATE_LIMITED });
 			const acceptedLogs = logs.filter((entry) =>
 				entry.msg.includes("session accepted"),
 			);
@@ -212,10 +218,12 @@ describe("P0.2 stable error codes", () => {
 				await Bun.sleep(50);
 			}
 			if (!err) await Promise.race([errPromise, Bun.sleep(500)]);
-			expect(err).toBeDefined();
-			expect(err).toBeInstanceOf(Error);
 			expect(err).toBeInstanceOf(WebTransportError);
-			expect(err).toMatchObject({ code: E_STOP_SENDING });
+			expect(err).toMatchObject({
+				code: E_STOP_SENDING,
+				source: "stream",
+				streamErrorCode: 0,
+			});
 		});
 	}, 15000);
 
@@ -249,12 +257,6 @@ describe("P0.2 stable error codes", () => {
 				}),
 			);
 			const stream = await client.createBidirectionalStream();
-			await new Promise<void>((resolve, reject) => {
-				stream.write(Buffer.from("trigger"), (e?: Error | null) =>
-					e ? reject(e) : resolve(),
-				);
-			});
-
 			let err: unknown = null;
 			const errPromise = new Promise<void>((resolve) => {
 				stream.once("error", (e) => {
@@ -262,12 +264,21 @@ describe("P0.2 stable error codes", () => {
 					resolve();
 				});
 			});
+			await new Promise<void>((resolve, reject) => {
+				stream.write(Buffer.from("trigger"), (e?: Error | null) =>
+					e ? reject(e) : resolve(),
+				);
+			});
+
 			stream.resume();
 			await Promise.race([errPromise, Bun.sleep(3000)]);
 
-			expect(err).toBeDefined();
 			expect(err).toBeInstanceOf(WebTransportError);
-			expect(err).toMatchObject({ code: E_STREAM_RESET });
+			expect(err).toMatchObject({
+				code: E_STREAM_RESET,
+				source: "stream",
+				streamErrorCode: 42,
+			});
 		});
 	}, 15000);
 });

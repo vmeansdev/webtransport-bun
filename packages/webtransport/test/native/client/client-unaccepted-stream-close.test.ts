@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from "bun:test";
 import { once } from "node:events";
+import type { ReadableStreamDefaultReader } from "node:stream/web";
 import {
 	connect,
 	createServer,
@@ -46,10 +47,25 @@ function startServer(): Harness {
 		port: server.address.port,
 		session,
 		stop: async () => {
-			await within(server.close(), 5000, "server close").catch(() => {});
-			cert.cleanup();
+			try {
+				await within(server.close(), 5000, "server close");
+			} finally {
+				cert.cleanup();
+			}
 		},
 	};
+}
+
+async function expectPeerPayload(
+	reader: ReadableStreamDefaultReader<Uint8Array>,
+) {
+	const bytes: number[] = [];
+	while (bytes.length < 3) {
+		const part = await readWithTimeout(reader, 5000, "peer bytes");
+		if (part.done || !part.value.length) throw new Error("short peer payload");
+		bytes.push(...part.value);
+	}
+	expect(bytes).toEqual([7, 8, 9]);
 }
 
 type Settled = "pending" | { done: boolean } | { error: string };
@@ -92,6 +108,7 @@ describe("client bidi stream read when the server closes the session", () => {
 			);
 			await Bun.sleep(50);
 			const session = await within(h.session, 5000, "server session");
+			expect(pending.value).toBe("pending");
 			session.close({ code: 77, reason: "abort mid-stream" });
 			expect(await outcome(pending)).toEqual({ error: "E_SESSION_CLOSED" });
 		} finally {
@@ -143,10 +160,10 @@ describe("client bidi stream read when the server closes the session", () => {
 			const peer = accepted.value as { writable: WritableStream<Uint8Array> };
 			await peer.writable.getWriter().write(new Uint8Array([7, 8, 9]));
 			const reader = bidi.readable.getReader();
-			const first = await readWithTimeout(reader, 5000, "first read");
-			expect(first.value?.byteLength).toBe(3);
+			await expectPeerPayload(reader);
 			const pending = track(readWithTimeout(reader, 5000, "pending read"));
 			await Bun.sleep(50);
+			expect(pending.value).toBe("pending");
 			session.close({ code: 77, reason: "abort mid-stream" });
 			expect(await outcome(pending)).toEqual({ error: "E_SESSION_CLOSED" });
 		} finally {
@@ -204,8 +221,7 @@ describe("client bidi stream read when the server closes the session", () => {
 			await w.write(new Uint8Array([7, 8, 9]));
 			await within(w.close(), 5000, "server FIN");
 			const reader = bidi.readable.getReader();
-			const first = await readWithTimeout(reader, 5000, "first read");
-			expect(first.value?.byteLength).toBe(3);
+			await expectPeerPayload(reader);
 			const end = await readWithTimeout(reader, 5000, "eof read");
 			expect(end.done).toBe(true);
 			session.close({ code: 1, reason: "bye" });
@@ -228,6 +244,9 @@ describe("Node-stream client bidi when the server closes the session", () => {
 			duplex.on("end", () => {
 				ended = true;
 			});
+			const closed = new Promise<void>((resolve) =>
+				duplex.once("close", () => resolve()),
+			);
 			const failed = once(duplex, "error").then(
 				([e]) => (e as { code?: string }).code,
 			);
@@ -239,6 +258,7 @@ describe("Node-stream client bidi when the server closes the session", () => {
 			expect(await within(failed, 5000, "duplex error")).toBe(
 				"E_SESSION_CLOSED",
 			);
+			await within(closed, 5000, "duplex close");
 			expect(ended).toBe(false);
 		} finally {
 			await h.stop();
