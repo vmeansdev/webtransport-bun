@@ -151,9 +151,11 @@ export async function nextWithTimeout<T>(
 	iter: AsyncIterator<T>,
 	timeoutMs: number,
 	label: string,
+	onDeadline?: () => void,
 ): Promise<IteratorResult<T>> {
 	return withTimeout(iter.next(), timeoutMs, label, {
 		onTimeout: async () => {
+			onDeadline?.();
 			try {
 				await iter.return?.();
 			} catch {
