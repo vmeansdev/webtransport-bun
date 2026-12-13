@@ -1,6 +1,6 @@
 # 1.0.0 test audit, round 6 — 2026-12-13
 
-The baseline was PR #40 at `ee76eb8760a4fd964c508ce08cf281033cfab136`. This round follows the [round 5 findings and repairs](GA-1.0.0-test-audit-round-5-2026-12-13.md). It found two test defects. Neither required a runtime change.
+The baseline was PR #40 at `ee76eb8760a4fd964c508ce08cf281033cfab136`. This round follows the [round 5 findings and repairs](GA-1.0.0-test-audit-round-5-2026-12-13.md). The initial pass found two test defects. The full suite and hosted checks exposed two additional setup problems, described below. The repairs affect tests and their fixtures only.
 
 ## Findings and repairs
 
@@ -33,3 +33,18 @@ The 17 TypeScript fixtures cover seven dormant WASM-only registrations, two buff
 - The optional standalone interop TypeScript project reported 89 diagnostics on both revisions, identical after normalizing line locations. The root typecheck excludes that project.
 
 The evidence is branch-local. No frozen-candidate claim or memory threshold changed.
+
+## Supplemental matcher inversions
+
+A second pass toggled matcher negation at 5,558 of the 5,567 TypeScript sites. Seven failure-only guards were tested by forcing the operation to succeed instead. Two Windows sites remain unrun. Of the 5,558 inversions, 5,544 failed the test process, including all 82 Playwright sites with the fixture qualifications above. The other 14 were investigated individually.
+
+- Two were the WASM callback results repaired above.
+- Twelve were positive `toThrow` checks using asymmetric expectations in native 0-RTT, WASM limits, certificate handling and server-session parity. Bun 1.4.5 passed both the positive and negated forms for matching exceptions, including in an isolated reproduction. At every site, substituting a bogus expected code failed and replacing the operation with a nonthrowing function failed. The original positive assertions were retained. Negation alone is an unreliable mutation for this matcher on this runtime.
+
+## Full-suite follow-up
+
+**P2 — A blocked-write helper could return a completed write.** The original package run recorded 3,198 passes, 13 skips, one todo and one failure. Two buffered writes resolved in the native Node receiver and native server case. Independently, a controlled writer that completed at 1,100 ms was returned as blocked when another writer's separate quiet interval expired at about 1,300 ms. The shared helper now refills progressing writers until all outstanding writes share a one-second quiet interval. It bounds setup at 15 seconds and 100 MiB per writer. The stale implementation failed the staggered regression. Both regression tests passed on Bun 1.3.14 and 1.4.5.
+
+**Open boundary behavior.** The corrected helper alone did not eliminate the native failure. With six streams, 256 KiB writes and the default window, two of 50 trials recorded successful completion after local close initiation. With 64 KiB and 128 KiB receive windows the counts were 15 and 10 respectively. These observations cannot order write admission against receipt of the close at the remote peer. The case now uses 2 MiB writes to keep the peer blocked through teardown. All 50 trials with that input passed. Only this combination uses the larger input. All six promises still have to reject with `E_SESSION_CLOSED` and no stream code. Injecting either a resolved outcome or `E_STOP_SENDING` failed the case. This change does not establish a production fix for the smaller-write race.
+
+**P2 — Installed-browser reset setup depended on unreliable delivery.** The [Firefox job](https://github.com/vmeansdev/webtransport-bun/actions/runs/49050009649/job/150878172235) showed a session opening and a five-second timeout with no reset command logged by the server. Where delivery failed remains unknown. Installed browsers now send each marked command on a reliable uni stream. The server acts at FIN and the client waits for the target stream before firing the reset. The original datagram route and datagram tests remain. Local Firefox passed all nine checks with code 211 and failed only the reset check with a substituted code of 212. Chromium passed all eight WASM interop checks.
