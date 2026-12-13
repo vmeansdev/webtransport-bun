@@ -312,7 +312,7 @@ function coverageJob(workflow: string) {
 			jobs: {
 				coverage: {
 					permissions: Record<string, string>;
-					"timeout-minutes": number;
+					"timeout-minutes": number | string;
 					steps: { name?: string; uses?: string; run?: string }[];
 				};
 			};
@@ -369,7 +369,9 @@ describe("Task 14 coverage workflow", () => {
 
 		const job = coverageJob(workflow);
 		expect(job.permissions).toEqual({ contents: "read" });
-		expect(job["timeout-minutes"]).toBeGreaterThan(0);
+		expect(job["timeout-minutes"]).toBe(
+			"${{ github.event_name == 'pull_request' && 10 || 45 }}",
+		);
 		expect(
 			job.steps.some((step) =>
 				step.run?.includes(
