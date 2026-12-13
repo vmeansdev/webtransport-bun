@@ -7,7 +7,6 @@ import {
 	generateCertForNames,
 	generateLocalhostCert,
 } from "../../helpers/certs.js";
-import { nextPort } from "../../helpers/network.js";
 import {
 	connectWithRetry,
 	createLocalhostCertFixture,
@@ -140,16 +139,18 @@ describe("TLS contract (P0.3)", () => {
 	});
 
 	it("connect with serverName override uses host for SNI (connect-path smoke)", async () => {
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
 
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true, serverName: "localhost" },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true, serverName: "localhost" },
+			},
+		);
 		try {
 			expect(client.id).toBeDefined();
 		} finally {
@@ -161,17 +162,19 @@ describe("TLS contract (P0.3)", () => {
 	it("connect accepts client idleTimeoutMs and keepAliveIntervalMs and still connects", async () => {
 		// Exercises the client liveness config plumbing (idle timeout + keep-alive)
 		// and confirms the defaults/overrides don't break a normal connection.
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
 		try {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true, serverName: "localhost" },
-				limits: { idleTimeoutMs: 20_000, keepAliveIntervalMs: 5_000 },
-			});
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true, serverName: "localhost" },
+					limits: { idleTimeoutMs: 20_000, keepAliveIntervalMs: 5_000 },
+				},
+			);
 			expect(client.id).toBeDefined();
 			client.close();
 		} finally {
@@ -180,18 +183,19 @@ describe("TLS contract (P0.3)", () => {
 	}, 15000);
 
 	it("connect with serverName and caPem passes strict SNI/cert verification", async () => {
-		const port = nextPort(24460, 2000);
-
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
 			onSession: () => {},
 		});
 
 		try {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: generatedCert.certPem, serverName: "localhost" },
-			});
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: generatedCert.certPem, serverName: "localhost" },
+				},
+			);
 			expect(client.id).toBeDefined();
 			client.close();
 		} finally {
@@ -200,16 +204,18 @@ describe("TLS contract (P0.3)", () => {
 	}, 20000);
 
 	it("connect with caPem accepts option and is used for verification", async () => {
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
 			onSession: () => {},
 		});
 		try {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { caPem: generatedCert.certPem, serverName: "localhost" },
-			});
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { caPem: generatedCert.certPem, serverName: "localhost" },
+				},
+			);
 			expect(client.id).toBeDefined();
 			client.close();
 		} finally {
@@ -220,22 +226,24 @@ describe("TLS contract (P0.3)", () => {
 	it("allowPooling does not reuse an endpoint across distinct CA bundles", async () => {
 		const foreign = generateLocalhostCert();
 		if (!foreign) throw new Error("failed to generate foreign certificate");
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
 			onSession: () => {},
 		});
 
 		try {
-			const trusted = await connect(`https://127.0.0.1:${port}`, {
-				allowPooling: true,
-				tls: { caPem: generatedCert.certPem, serverName: "localhost" },
-			});
+			const trusted = await connect(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					allowPooling: true,
+					tls: { caPem: generatedCert.certPem, serverName: "localhost" },
+				},
+			);
 			trusted.close();
 
 			await expect(
-				connect(`https://127.0.0.1:${port}`, {
+				connect(`https://127.0.0.1:${server.address.port}`, {
 					allowPooling: true,
 					tls: { caPem: foreign.certPem, serverName: "localhost" },
 				}),
@@ -247,16 +255,15 @@ describe("TLS contract (P0.3)", () => {
 	}, 20000);
 
 	it("connect with caPem containing no valid cert rejects with E_TLS", async () => {
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
 
 		try {
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${port}`, {
+				connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: {
 						caPem: "-----BEGIN NOT-A-CERT-----\nxxx\n-----END NOT-A-CERT-----",
 					},
@@ -268,16 +275,15 @@ describe("TLS contract (P0.3)", () => {
 	}, 15000);
 
 	it("connect with malformed certificate PEM in caPem rejects with invalid CA PEM error", async () => {
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
 
 		try {
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${port}`, {
+				connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: {
 						caPem:
 							"-----BEGIN CERTIFICATE-----\n!!not-base64!!\n-----END CERTIFICATE-----",
@@ -290,9 +296,8 @@ describe("TLS contract (P0.3)", () => {
 	}, 15000);
 
 	it("connect with parseable-but-invalid certificate in caPem rejects with no accepted certificates error", async () => {
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
@@ -300,7 +305,7 @@ describe("TLS contract (P0.3)", () => {
 		try {
 			// Valid PEM framing + base64 payload, but payload is not a valid X.509 cert.
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${port}`, {
+				connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
 					tls: {
 						caPem:
 							"-----BEGIN CERTIFICATE-----\nAQIDBAUGBwgJCgsMDQ4PEA==\n-----END CERTIFICATE-----",
@@ -333,17 +338,19 @@ describe("TLS contract (P0.3)", () => {
 		const leafPem = `${shortCert.certPem.split("-----END CERTIFICATE-----")[0]}-----END CERTIFICATE-----\n`;
 		const der = new X509Certificate(leafPem).raw;
 		const value = new Uint8Array(createHash("sha256").update(der).digest());
-		const port = nextPort(24460, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: shortCert.certPem, keyPem: shortCert.keyPem },
 			onSession: () => {},
 		});
 		try {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { serverName: "localhost" },
-				serverCertificateHashes: [{ algorithm: "sha-256", value }],
-			});
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { serverName: "localhost" },
+					serverCertificateHashes: [{ algorithm: "sha-256", value }],
+				},
+			);
 			expect(client.id).toBeDefined();
 			client.close();
 		} finally {
@@ -367,17 +374,19 @@ describe("TLS contract (P0.3)", () => {
 		const leafPem = `${sec1Cert.certPem.split("-----END CERTIFICATE-----")[0]}-----END CERTIFICATE-----\n`;
 		const der = new X509Certificate(leafPem).raw;
 		const value = new Uint8Array(createHash("sha256").update(der).digest());
-		const port = nextPort(26520, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: sec1Cert.certPem, keyPem: sec1Cert.keyPem },
 			onSession: () => {},
 		});
 		try {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { serverName: "localhost" },
-				serverCertificateHashes: [{ algorithm: "sha-256", value }],
-			});
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { serverName: "localhost" },
+					serverCertificateHashes: [{ algorithm: "sha-256", value }],
+				},
+			);
 			expect(client.id).toBeDefined();
 			client.close();
 		} finally {
