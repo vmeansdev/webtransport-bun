@@ -1002,7 +1002,7 @@ falls back to its default. The process is never aborted.
 |---|---|---|
 | `WEBTRANSPORT_NATIVE_SERVER_WORKERS` | `2` | integer `1..=8` (server Tokio workers) |
 | `WEBTRANSPORT_NATIVE_SERVER_RECV_RUNTIME` | `shared` | `shared` \| `dedicated` (endpoint driver on its own thread) |
-| `WEBTRANSPORT_NATIVE_ACK_CADENCE` | `default` | `default` \| `relaxed` (requests ACK_FREQUENCY from the client) |
+| `WEBTRANSPORT_NATIVE_ACK_CADENCE` | `default` | `default` \| `relaxed` (requests ACK_FREQUENCY from the client with an ack-eliciting threshold of 10 and a maximum ACK delay of 100 ms) |
 | `WEBTRANSPORT_NATIVE_UDP_SEND_BATCH` | `0` (off) | `0` or `2..=1024` (cross-connection `sendmmsg` batch) |
 | `WEBTRANSPORT_NATIVE_UDP_SEND_BATCH_WAIT_US` | `0` | `0..=5000` |
 | `WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE` | `wait` | `wait` \| `drop` |

@@ -131,13 +131,15 @@ mod tests {
         let mut transport = QuicTransportConfig::default();
         apply(&mut transport, AckCadenceMode::Relaxed);
         let debug = format!("{transport:?}");
-        assert!(
-            debug.contains("ack_frequency_config: Some"),
-            "expected an ack_frequency_config in {debug}"
-        );
-        assert!(
-            debug.contains("100"),
-            "expected the 100ms max_ack_delay to show up in {debug}"
-        );
+        // The pinned transport exposes its private ACK fields through Debug.
+        // Match only the requested ACK configuration, not unrelated limits.
+        let ack = debug
+            .split_once("ack_frequency_config: Some(AckFrequencyConfig { ")
+            .and_then(|(_, rest)| rest.split_once(" })"))
+            .map(|(fields, _)| fields)
+            .expect("relaxed mode requests ACK_FREQUENCY");
+        let fields: Vec<_> = ack.split(", ").collect();
+        assert!(fields.contains(&"ack_eliciting_threshold: 10"), "{ack}");
+        assert!(fields.contains(&"max_ack_delay: Some(100ms)"), "{ack}");
     }
 }

@@ -1372,3 +1372,44 @@ fn batched_sends_arrive_in_order() {
         );
     }
 }
+
+#[test]
+fn configured_batch_refuses_drop_before_startup() {
+    // Each combination needs a fresh process because the knobs are cached.
+    const CHILD: &str = "WT_TEST_BATCH_MODE_CHILD";
+    if let Ok(mode) = std::env::var(CHILD) {
+        let result = validate_configured_output_mode();
+        if mode == "reject" {
+            assert!(result.unwrap_err().contains("must be wait"));
+        } else {
+            assert_eq!(result, Ok(()));
+        }
+        return;
+    }
+    for (batch, mode, expected) in [
+        ("2", "drop", "reject"),
+        ("0", "drop", "accept"),
+        ("2", "wait", "accept"),
+    ] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, expected)
+            .env("WEBTRANSPORT_NATIVE_UDP_SEND_BATCH", batch)
+            .env("WEBTRANSPORT_NATIVE_UDP_SEND_EAGAIN_MODE", mode)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success(), "batch={batch}, mode={mode}");
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("batch mode child timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+}
