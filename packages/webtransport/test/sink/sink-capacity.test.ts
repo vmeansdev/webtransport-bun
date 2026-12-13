@@ -44,7 +44,7 @@ try {
 	try {
 		sinks.push(open(streams[1024]));
 	} catch (e) {
-		if (!(e instanceof Error)) throw e;
+		if (!(e instanceof Error) || Object.getPrototypeOf(e) !== Error.prototype) throw e;
 		error = e.message;
 	}
 	const full = active();

@@ -252,11 +252,9 @@ describe("adversarial protocol harness (raw QUIC/H3)", () => {
 				expect(peakHandshakesInFlight).toBeLessThanOrEqual(
 					maxHandshakesInFlight,
 				);
-				// A session task starts before CONNECT, so this sampled gauge
-				// includes incomplete handshakes. It is only a smoke check.
-				expect(peakSessionTasksActive).toBeLessThanOrEqual(
-					maxHandshakesInFlight,
-				);
+				// A task can outlive its handshake permit. Observe overlap here
+				// and verify actual task drain below.
+				console.info(`sampled session task peak: ${peakSessionTasksActive}`);
 				// A fixture can reach its final marker after reporting that it
 				// skipped the connected phase. Check completion and diagnostics.
 				const output = await new Response(proc.stdout).text();
@@ -298,7 +296,9 @@ describe("adversarial protocol harness (raw QUIC/H3)", () => {
 					return (
 						m.sessionsActive === 0 &&
 						m.streamsActive === 0 &&
-						m.handshakesInFlight === 0
+						m.handshakesInFlight === 0 &&
+						m.sessionTasksActive === 0 &&
+						m.queuedBytesGlobal === 0
 					);
 				}, 12000);
 				const final = server.metricsSnapshot();
@@ -307,6 +307,7 @@ describe("adversarial protocol harness (raw QUIC/H3)", () => {
 				expect(final.streamsActive).toBe(0);
 				expect(final.handshakesInFlight).toBe(0);
 				expect(final.queuedBytesGlobal).toBe(0);
+				expect(final.sessionTasksActive).toBe(0);
 
 				// (4) Exactly one further admission for the post-workload echo.
 				expect(final.handshakeLatency?.count).toBe(2);
