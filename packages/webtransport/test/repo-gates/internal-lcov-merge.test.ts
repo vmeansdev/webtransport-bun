@@ -57,7 +57,7 @@ test("uses the producer's Windows checkout and emits slash-separated LCOV paths"
 	expect(mergeLcov([raw], root)).toBe(`${record("packages/a.ts", 5, 2)}\n`);
 });
 
-test("an isolated retry supplies the reported test count and its own coverage", () => {
+test("a passing retry preserves the failure and only its own coverage", () => {
 	const fixture = mkdtempSync(join(tmpdir(), "wt-runner-retry-"));
 	try {
 		const checkout = join(fixture, "checkout");
@@ -110,7 +110,8 @@ if (existsSync("attempted")) {
 				timeout: 15_000,
 			},
 		);
-		expect(run.status, run.stderr).toBe(0);
+		expect(run.status, run.stderr).toBe(1);
+		expect(run.stdout).toContain("first attempt");
 		expect(run.stdout).toContain("passed alone, failed in the pool");
 		expect(run.stdout).toMatch(/coverage: merged 1 reports?\b/);
 		expect(run.stdout).toMatch(/test-parallel: 2 tests in 1 files?\b/);

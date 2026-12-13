@@ -534,6 +534,9 @@ jobs:
           --name "bun-test-${{ runner.os }}" --
           bun scripts/test-parallel.ts packages
           --ignore '**/test/wasm/**'
+      - name: Tooling and release gate unit tests
+        if: runner.os == 'Linux'
+        run: bun test scripts/ tools/load/ tools/bench/ tools/fuzz/ tools/interop/tests/*.test.ts
       - name: Flake guard (critical suite P3-10 x3)
         run: |
           for i in 1 2 3; do

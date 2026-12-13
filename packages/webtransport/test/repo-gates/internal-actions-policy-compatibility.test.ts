@@ -19,6 +19,15 @@ function workflow(name: string) {
 }
 
 describe("CI compatibility and release gates", () => {
+	it("runs the tooling and release gate tests on Linux", () => {
+		const steps = parseWorkflow(TEST_WORKFLOW).jobs?.test?.steps ?? [];
+		expect(steps).toContainEqual({
+			name: "Tooling and release gate unit tests",
+			if: "runner.os == 'Linux'",
+			run: "bun test scripts/ tools/load/ tools/bench/ tools/fuzz/ tools/interop/tests/*.test.ts",
+		});
+	});
+
 	it("tests integration pushes, exact tags, manual dispatches and pull requests", () => {
 		for (const name of ["test.yml", "coverage.yml"]) {
 			const triggers = workflow(name).on;

@@ -7,9 +7,8 @@
  * The suite is mostly waiting on I/O, so a pool cuts the wall time to about
  * the sum of the file times divided by the workers, and never below the
  * slowest file. The default is two workers per core: the tests wait far more
- * than they compute. A file that fails is run again alone, after the pool is
- * done, before it is reported, so a failure caused by a neighbour (a shared
- * fixed port, CPU starvation) is told apart from a real one.
+ * than they compute. A diagnostic rerun helps identify contention.
+ * Any first failure fails the gate, including when the rerun succeeds.
  *
  * With --coverage-dir each process writes its own LCOV report and the
  * reports from successful attempts are merged into <dir>/lcov.info. Line hits are summed per line,
@@ -132,13 +131,16 @@ await Promise.all(
 			const file = job.length === 1 ? (job[0] ?? "") : together.join(" + ");
 			slowest.push({ file, seconds: result.seconds });
 			if (result.code === 0) tests += result.tests;
-			else failed.push(job);
+			else {
+				console.log(`FAILED in pool: ${file}\n${result.output}`);
+				failed.push(job);
+			}
 		}
 	}),
 );
 const poolSeconds = (performance.now() - started) / 1000;
 
-let exitCode = 0;
+const exitCode = failed.length ? 1 : 0;
 for (const job of failed) {
 	const name = job.length === 1 ? job[0] : together.join(" + ");
 	const again = await run(job);
@@ -147,8 +149,7 @@ for (const job of failed) {
 		console.log(`passed alone, failed in the pool: ${name}`);
 		continue;
 	}
-	exitCode = 1;
-	console.log(`FAILED: ${name}\n${again.output}`);
+	console.log(`FAILED again: ${name}\n${again.output}`);
 }
 if (coverageDir) {
 	const reports = [
