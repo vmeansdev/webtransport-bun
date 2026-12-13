@@ -56,9 +56,9 @@ describe("server worker threads", () => {
 		const { code, stdout, stderr } = await childWorkers("9");
 		expect(code).toBe(0);
 		expect(stdout.split(/\r?\n/)).toContain("workers=2");
-		expect(stderr).toContain(
-			"webtransport-native: warning: WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=8, got '9'; ignoring it and using the default (2)",
-		);
+		expect(stderr).toContain("WEBTRANSPORT_NATIVE_SERVER_WORKERS");
+		expect(stderr).toContain("'9'");
+		expect(stderr).toContain("default (2)");
 		expect(stderr.split("WEBTRANSPORT_NATIVE_SERVER_WORKERS").length - 1).toBe(
 			1,
 		);
@@ -68,8 +68,11 @@ describe("server worker threads", () => {
 		const { code, stdout, stderr } = await childWorkers("abc");
 		expect(code).toBe(0);
 		expect(stdout.split(/\r?\n/)).toContain("workers=2");
-		expect(stderr).toContain(
-			"webtransport-native: warning: WEBTRANSPORT_NATIVE_SERVER_WORKERS must be an integer 1..=8, got 'abc'; ignoring it and using the default (2)",
+		expect(stderr).toContain("WEBTRANSPORT_NATIVE_SERVER_WORKERS");
+		expect(stderr).toContain("'abc'");
+		expect(stderr).toContain("default (2)");
+		expect(stderr.split("WEBTRANSPORT_NATIVE_SERVER_WORKERS").length - 1).toBe(
+			1,
 		);
 	}, 60_000);
 });

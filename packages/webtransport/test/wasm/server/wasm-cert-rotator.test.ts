@@ -113,7 +113,7 @@ describe("WasmCertRotator scheduling", () => {
 		}
 		expect(delays.length).toBe(1);
 		expect(delays[0]).toBeLessThanOrEqual(MAX_TIMER_MS);
-		expect(delays[0]).toBeGreaterThan(0);
+		expect(delays[0]).toBe(12 * DAY_MS);
 	});
 
 	test("rejects non-finite or non-positive validityDays", () => {
@@ -143,8 +143,9 @@ describe("WasmCertRotator failures and stop", () => {
 		expect(attempts).toBe(1);
 		expect(String(errors[0])).toContain("boom");
 		expect(errors.length).toBe(1);
-		// Retry comes soon (bounded retry delay), not after another 12 days.
-		jest.advanceTimersByTime(10 * 60 * 1000);
+		jest.advanceTimersByTime(59_999);
+		expect(attempts).toBe(1);
+		jest.advanceTimersByTime(1);
 		expect(attempts).toBe(2);
 		expect(errors.length).toBe(1);
 	});
@@ -172,7 +173,9 @@ describe("WasmCertRotator failures and stop", () => {
 			cause: { message: "gen failed" },
 		});
 		fail = false;
-		jest.advanceTimersByTime(10 * 60 * 1000);
+		jest.advanceTimersByTime(59_999);
+		expect(wasm.calls).toEqual([14]);
+		jest.advanceTimersByTime(1);
 		expect(errors.length).toBe(1);
 		expect(wasm.calls.length).toBe(2);
 	});

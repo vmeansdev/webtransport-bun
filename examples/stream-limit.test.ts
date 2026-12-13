@@ -28,27 +28,34 @@ function sourceFrom(chunks: Uint8Array[]) {
 }
 
 describe("example stream body limits", () => {
-	for (const label of ["bidi", "uni"]) {
-		test(`${label} accepts exactly the configured cap`, async () => {
-			const source = sourceFrom([
-				new Uint8Array(EXAMPLE_MAX_STREAM_BODY_BYTES - 1),
-				new Uint8Array(1),
-			]);
-			const chunks = await readLimitedChunks(source);
-			expect(chunks).toHaveLength(2);
-			expect(chunks.reduce((total, chunk) => total + chunk.byteLength, 0)).toBe(
-				EXAMPLE_MAX_STREAM_BODY_BYTES,
-			);
-			expect(source.wasReturned()).toBe(false);
-		});
+	const limit = 256 * 1024;
 
-		test(`${label} cancels one byte over the configured cap`, async () => {
-			const source = sourceFrom([
-				new Uint8Array(EXAMPLE_MAX_STREAM_BODY_BYTES),
-				new Uint8Array(1),
-			]);
-			await expect(readLimitedChunks(source)).rejects.toThrow(/exceeds/);
-			expect(source.wasReturned()).toBe(true);
-		});
-	}
+	test("accepts exactly 256 KiB without cancelling", async () => {
+		expect(EXAMPLE_MAX_STREAM_BODY_BYTES).toBe(limit);
+		const first = new Uint8Array(limit - 1);
+		first[0] = 7;
+		const last = Uint8Array.of(9);
+		const source = sourceFrom([first.slice(), last.slice()]);
+		const chunks = await readLimitedChunks(source);
+		expect(chunks).toEqual([first, last]);
+		expect(source.wasReturned()).toBe(false);
+	});
+
+	test("cancels a cumulative body one byte over 256 KiB", async () => {
+		const source = sourceFrom([new Uint8Array(limit), Uint8Array.of(1)]);
+		const pending = readLimitedChunks(source);
+		await expect(pending).rejects.toBeInstanceOf(RangeError);
+		await expect(pending).rejects.toThrow(
+			"stream body exceeds the 262144-byte example limit",
+		);
+		expect(source.wasReturned()).toBe(true);
+	});
+
+	test("honors a smaller explicit limit even on the first chunk", async () => {
+		const source = sourceFrom([Uint8Array.of(1, 2)]);
+		await expect(readLimitedChunks(source, 1)).rejects.toThrow(
+			"stream body exceeds the 1-byte example limit",
+		);
+		expect(source.wasReturned()).toBe(true);
+	});
 });

@@ -239,7 +239,7 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 		try {
 			expect(await until(pair.established)).toBe(true);
 			const stream = pair.client.openStream(pair.conn, 0n, true);
-			expect(stream).toBeGreaterThanOrEqual(0);
+			expect(stream).toBeGreaterThan(0);
 			const bytes = new TextEncoder().encode("ca-verified");
 			pair.client.streamWrite(stream, bytes);
 			expect(await until(() => echo.length >= bytes.length)).toBe(true);

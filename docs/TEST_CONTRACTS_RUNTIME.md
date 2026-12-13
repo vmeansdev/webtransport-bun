@@ -29,8 +29,8 @@ Sweeping removes idle entries from both sets after the configured lifetime.
 
 A test ring requires power-of-two data capacity of at least 1,024 bytes.
 The public sink retains its larger 64 KiB minimum. A UDP batch flusher panic
-must wake blocked users with an I/O error of kind Other identifying
-`UDP flusher panicked`.
+must wake blocked users with an I/O error of kind Other. The propagated stored error reads
+`UDP batch output terminated`.
 
 ## Native test reflector
 
@@ -90,7 +90,7 @@ The parser also accepts `raid` as an alias for `raid-subscriber`.
 Host UDP diagnostics are opt-in. Read InDatagrams, NoPorts, InErrors,
 OutDatagrams, RcvbufErrors and SndbufErrors by name. A missing or malformed
 selected field invalidates the sample. Ignore extras. Preserve connect,
-steady, drain and idle separately. Percentiles use the nearest zero-based
+steady, drain and idle separately, using null for absent samples. Percentiles use the nearest zero-based
 rank to p × (n − 1), rounding halves up. An empty set has no percentile.
 
 A phase barrier requires a directory, identity and quorum. Time out if
@@ -124,3 +124,247 @@ Report shard count, target slot and one-based server ID, both CID lengths
 Key per-shard windows and phase counts by server ID. Preserve absent
 snapshots as null. Include the storm timeline, Unix sever milliseconds,
 reconnect Initial count and nullable sever barrier.
+
+## WASM endpoint state
+
+Server construction without a server crypto configuration must return
+`E_INTERNAL: server config required`. Early data is opt-in. A missing
+connection neither offers nor accepts it. The generated default certificate
+uses a base64-encoded SHA-256 pin equal to its TLS snapshot fingerprint.
+Start all active session and closed session counters at zero. Clamp the raw
+WebTransport session setting to 1–256. Primary session ID is zero. Additional
+sessions have positive IDs. Count a primary only with a live CONNECT stream,
+established and still open. Count established secondary sessions separately.
+
+The handshake timer defaults to 10,000 ms and starts during connect.
+Preserve the configured idle timeout independently. The next wake is the
+earliest pending deadline in milliseconds, positive for future deadlines,
+zero for due deadlines and −1 for none. Expire a pending CONNECT only once.
+Ignore a closed attempt and the stale handshake deadline of a live primary.
+After an established primary closes, include the sessionless grace timer.
+A pending secondary timeout reports closure of that session ID.
+
+Only queue a nonempty UDP transmit with a known destination. Preserve its
+bytes and destination together. Both roles require establishment before
+sending application datagrams. Refuse pending sessions with
+`E_SESSION_CLOSED: session not established` before considering budget.
+An established sender out of byte credit reports
+`E_WOULD_BLOCK: datagram byte budget full`. Ingress rate refusal applies
+on the server before accounting delivery bytes.
+
+Emit stream data for positive length or FIN, including on self-opened
+bidirectional streams. An open empty read makes no progress. Stop a batch
+on termination or lack of progress. Park an open stalled read on byte
+backpressure only when its byte allowance is zero. Wait for event capacity
+only when the required event count is positive and cannot fit. QPACK can
+block only with a nonzero blocked-stream allowance.
+
+Accept a valid Initial into pending state when capacity allows. On timeout,
+protocol failure or peer termination issue one connection close. Oversized
+control frames use H3_EXCESSIVE_LOAD. During closing repeat the original
+close for subsequent peer traffic. Preserve code and reason until QUIC
+drains after three probe timeouts. Forward pending endpoint events before
+retiring the connection and release its ID and slot exactly once.
+Bound closing connections by session plus in-flight handshake limits.
+Evict the oldest first. Unknown closing handles are inert.
+Malformed capsules including per-push overflow end only the session,
+with H3_MESSAGE_ERROR, an empty peer reason and separate diagnostic
+`E_PROTOCOL: malformed WebTransport capsule`.
+
+### Session lifecycle and streams
+
+Close or cancel an existing session once with one local session close event.
+Reject a second close with E_SESSION_CLOSED. Missing sessions cannot drain.
+Deliver the application close code once. On server close defer STOP_SENDING
+on the CONNECT receive half until the peer acknowledges the close capsule
+and FIN, then release that half and any pending stop state.
+
+After establishment, losing the last live session arms a grace period equal
+to the handshake timeout. Keep the connection available until expiry.
+A new session cancels the grace timer and its later close starts a new one.
+While armed include the deadline in the next wake. When due and still
+sessionless, retire the transport after the session event. Emit one normal
+connection close, code zero, with no error or diagnostic on either side.
+
+Distinguish raw signed stream handles from unsigned endpoint handles.
+Assign stream IDs visible to the host from one through 2,147,483,647.
+Exhaustion returns −1 with `E_LIMIT_EXCEEDED: stream handle space exhausted`
+before opening another QUIC stream. Never recycle or wrap handles.
+A slot refusal counts once per logical open. A retry while full returns
+−1 without recounting. An unknown owner fails with
+`E_SESSION_CLOSED: unknown WebTransport session id`.
+Saturate raw stream reset codes at the unsigned 32-bit maximum.
+
+Treat control and QPACK encoder and decoder tags as protocol instructions.
+HEADERS starts CONNECT handling only for bidirectional streams. Classify
+WT unidirectional and bidirectional markers as application streams, with
+wire type 0x41 for bidirectional. Ignore other unsupported stream tags.
+For a missing or protocol-only stream reserve no application event slots.
+Reserve two before classification or first WT delivery for opening plus
+data. Once opened, including a locally opened bidi, reserve only one.
+Read one byte at a time until the type and WT session ID are known.
+Use 64 KiB reads for protocol data. A missing owner or missing application
+handle has zero payload allowance. Otherwise use remaining byte credit.
+
+## Runtime probes
+
+A native sink that reaches clean EOF does not stop the finished source.
+Closing a sink or stalling it past the configured heartbeat interval stops
+the source with zero. Fullness alone cannot shorten the stall interval.
+The native send-buffer eviction fixture must exercise both transmission
+and eviction. Require a live receiver, at least one delivered packet and
+unchanged eviction totals after a drained close. Do not require losslessness.
+The interop certificate subprocess fixture records the real descendant PID
+before failure. Its marker must appear within one second and that process
+must be gone within the following 1.5-second observation window on Unix.
+
+## Raw WASM governor
+
+Default limits are 2,000 sessions, 200 in-flight handshakes, 200 streams
+of each direction per session, 50,000 streams globally and 1,200 bytes per
+datagram. Queued bytes default to 512 MiB globally, 2 MiB per session and
+256 KiB per stream. Backpressure, handshake and idle timers default to
+5,000, 10,000 and 60,000 ms respectively. Preserve explicit internal limits
+including zero queue caps. Durations must be positive through 2,147,483,647
+ms and handshake must not exceed idle. Report an internal error naming
+any out-of-range field. Stream limits cannot exceed global stream capacity.
+A stream budget cannot exceed the session budget or a session budget the
+global one. Available bytes are the minimum remaining at applicable levels.
+Datagrams bypass stream limits. A bare FIN requires no byte credit.
+
+Handshake, stream-open and datagram-ingress buckets default to rates of
+20, 200 and 2,000 per second and bursts of 40, 400 and 5,000 respectively.
+Require positive integer rates internally. Use independent dimensions.
+Ignore ports and canonicalize mapped IPv4 before address and prefix lookup.
+Native IPv6 addresses have individual WASM allowances under a shared /64.
+Use a /24 for IPv4 aggregation. Buckets start full. Refill in millionths of
+a token up to burst, preserving the previous clock until a full quantum
+accrues. Record each denial once under its dimension and identify prefix
+denials separately. Open-session refusals count as handshake refusals.
+
+Limit each address and prefix table to the larger of 64, twice maxSessions
+and twice maxHandshakesInFlight. Never scan below capacity. To admit a
+fresh key at capacity scan once, removing all expired unowned entries or,
+if necessary, the least recently used unowned entry. Do not evict live
+owners. An all-owned table rejects a new key with E_RATE_LIMITED.
+Each connection pins its address and prefix. Reattaching replaces ownership
+and releases old sessions. Clearing removes all buckets and ownership.
+Missing ownership raises E_INTERNAL naming the requested operation.
+Each session, including another on the same connection, consumes one of
+the IP's handshake burst slots. Repeated acquisition of the same session
+is idempotent. Return each slot once, remove empty records and return all
+remaining slots on connection teardown. Keep other owners' balances intact.
+
+Transfer only a live queued-byte reservation to the host. Distinguish the
+wrong kind, a consumed reservation and a missing governor as internal errors.
+Retain all byte charges until the host releases the positive unsigned
+32-bit token. Wrap past the maximum to one and skip every outstanding token.
+When exhausted report `E_LIMIT_EXCEEDED: host reservation token space exhausted`
+and refund only the failed transfer. Release succeeds once per token.
+Bulk release returns the number of tokens retired. Partial byte release
+subtracts only from that owner and removes an entry when it reaches zero.
+
+## Runtime and evidence fixtures
+
+Of three normal client teardowns at least two must complete before the
+one-second receive-forwarder fallback. In the portable loopback datagram
+fixture require at least six of eight deliveries on each engine. These
+are regression thresholds for these workloads only.
+
+Parse trimmed stream batch size as decimal digits only. Invalid or nonfinite
+values disable batching. Count batch calls including terminal crossings,
+and report largest payload without accumulating across reads. For a read
+group use dispatched data, terminal, total byte and largest-entry counts.
+Compute mean over data entries. If every native entry was batched, report
+the dispatched data count as batched. Otherwise report native batched entries.
+Recognize peer resets only in wire strings and Error instances carrying peer
+reset detail. Local resets and plain message objects are not peer signals.
+An empty addon search diagnoses no load attempts. A missing explicitly
+requested addon names its path. Freeze batch configuration. Enable datagram
+batch diagnostics only on `1`. Payload delivery defaults to arraybuffer unless
+`buffer-copy` is requested. Engine-owned allocations cap at 262,144 bytes.
+
+On child failure report label, exit code and signal, spelling a missing signal
+as none. Leave ownerless certificate locks younger than 60 seconds in place.
+Publish each prepared certificate and private key together in a fresh
+`generation-<milliseconds>-<pid>-<hex>` directory selected by the current
+marker. Preserve both staged files byte for byte as cert.pem and key.pem.
+Success prints only `prepared interop certs`. Cold-loop verification defaults
+to ten iterations. Honor a positive explicit count and isolate roots,
+certificate directories and both QUIC and health ports by iteration.
+
+Reject evidence-named release assets outside recorded entries and recognized
+fragments with status one and identify the unclassified name. Reject malformed
+archives and preserve every member's raw bytes. The manifest requires schema
+version, repository, package version, candidate, registry digest, promotion
+and entries. Each entry requires ID, claim IDs, asset, size, SHA-256, commit,
+status, producer, creation timestamp and files. A null candidate commit
+requires null tag, version, registry hash and promotion with zero entries.
+A bound commit requires string tag, version and registry hash.
+Fault reports use a full 40-hex source commit in CI and for bound runs.
+Only an unbound local probe may identify itself as `local-unbound`.
+
+### Runtime adapters
+
+Direct Sockets must fail explicitly if UDPSocket is unavailable. Expose a
+bound local port when supplied and do not invent one for a connected peer.
+A WASM debug session ID combines connection and session numbers with a colon.
+Missing or failed snapshots produce zero transport statistics. Logging with
+no sink or a throwing sink cannot affect operations. Clearing a sink disables
+later delivery. Reject unavailable TLS updates before logging an attempt.
+Preserve existing error codes or classify uncoded TLS refusal as E_TLS.
+Emit one tls_update_failed event with the refusal. Invalid live TLS snapshots
+fall back to default certificate present, unknown SNI rejected and no names.
+Preserve valid names and policy. Ticket retrieval failure skips import, logs
+ticket_hydrate_failed with the authority and reports the original error once.
+Hold releases, mark sessions, begin close, settle datagrams, streams and
+reservations, capture metrics, finish close, close transport and notify the
+listener in order. Report individual failures and continue even if reporting
+throws. Parse destinations into unbracketed addresses and numeric ports.
+Keep coded constructor errors intact and prefix unclassified failures once
+with E_INTERNAL. Limits select options, an event callback alone does not.
+On manager shutdown before establishment or a closed sentinel without detail
+use E_SESSION_CLOSED. Reject ready and closed with one shared WebTransportError
+preserving engine detail such as E_HANDSHAKE_TIMEOUT or identifying closure
+before session establishment when detail is missing.
+
+## Throughput and fan-out fixtures
+
+For the datagram receive probe compare legacy arm 0 with batch size 64.
+Require exactly one run per arm for rounds one through three in any order.
+Offered and received rates, saturation values and the final throughput
+ratio must be finite and positive. Incomplete or invalid runs are
+inconclusive. For each arm report minimum and median received rates and
+maximum saturation. If legacy receives at least 90% of offered load the
+comparison is inconclusive. Only the legacy arm determines this check.
+Otherwise divide batched median by legacy median. Proceed at or above 2×.
+For smaller ratios report stop with the ratio to four decimal places.
+
+When measured, include mean fill, batch read calls, materialized items and
+the percent call reduction (one minus calls divided by items). Explain
+why few items per batch leave little to amortize. With measured drain data
+include its rate, source and rounded gap relative to legacy throughput.
+Batching depends on backlog at the reader. Omit unmeasured explanations.
+Saturation determines whether comparison is possible, not the cause of a
+measured slowdown.
+
+The fan-out arithmetic below is a local regression contract for finite
+fixture inputs. The historical amendment cited for this workload is absent
+from this checkout. These unit checks do not establish prior registration,
+a live measurement or the operation of a release gate.
+
+Use either a fixed per-subscriber rate or a constant aggregate divided by
+the subscriber count. Round rate divided by tick frequency to the nearest
+integer with halves up and at least one datagram per tick. The nominal
+frame-gap fraction is one divided by datagrams per tick. Accept half to
+twice this fraction inclusive. Require median ingest-to-forward lag of at
+least 100,000 ns, positive arrivals and publisher stamps on at least 99%.
+Report every failed check in order of lag, cadence and stamp provenance.
+
+A saturated generator or missing delivery or latency measurement makes the
+sink precheck inconclusive. Require delivery of at least 99% and one-way
+p99 strictly below 33,300,000 ns. Otherwise report sink saturation.
+Require publisher sends of at least 90% of effective rate times drive
+duration and fewer than 10% skipped ticks out of skipped plus sent events.
+Forward at least 90% of arrivals times subscribers. No arrivals imply no
+forwarding obligation.

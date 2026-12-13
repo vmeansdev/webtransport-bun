@@ -7,7 +7,7 @@
  * `sendOrder` as WebIDL `long long` does, without `[EnforceRange]`.
  */
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import {
 	connect,
 	createServer as createNativeServer,
@@ -365,20 +365,35 @@ test("SendScheduler preserves the next group and individual rejection on removal
 	expect(failed?.status === "rejected" && failed.reason).toBe(failure);
 });
 
-async function rejectBigInt(wt: WebTransport | WasmWebTransport) {
+async function rejectBigInt(
+	wt: WebTransport | WasmWebTransport,
+	session: Opener,
+) {
 	const options = { sendOrder: Object(7n) } as never;
-	await expect(
-		Promise.resolve().then(() => wt.createBidirectionalStream(options)),
-	).rejects.toBeInstanceOf(TypeError);
-	await expect(
-		Promise.resolve().then(() => wt.createUnidirectionalStream(options)),
-	).rejects.toBeInstanceOf(TypeError);
-	expect(() => wt.datagrams.createWritable(options)).toThrow(TypeError);
+	const bidi = spyOn(session, "createBidirectionalStream");
+	const uni = spyOn(session, "createUnidirectionalStream");
+	try {
+		await expect(wt.createBidirectionalStream(options)).rejects.toBeInstanceOf(
+			TypeError,
+		);
+		expect(bidi).not.toHaveBeenCalled();
+		await expect(wt.createUnidirectionalStream(options)).rejects.toBeInstanceOf(
+			TypeError,
+		);
+		expect(uni).not.toHaveBeenCalled();
+		expect(() => wt.datagrams.createWritable(options)).toThrow(TypeError);
+	} finally {
+		bidi.mockRestore();
+		uni.mockRestore();
+	}
 }
 test("native sendOrder rejects boxed BigInt before allocating", async () => {
 	const pair = await nativePair();
 	try {
-		await rejectBigInt(new WebTransport(pair.client as never));
+		await rejectBigInt(
+			new WebTransport(pair.client as never),
+			pair.client as Opener,
+		);
 	} finally {
 		await pair.close();
 	}
@@ -388,7 +403,7 @@ test.skipIf(!wasm)(
 	async () => {
 		const pair = await wasmPair();
 		try {
-			await rejectBigInt(pair.facade);
+			await rejectBigInt(pair.facade, pair.client as Opener);
 		} finally {
 			await pair.close();
 		}

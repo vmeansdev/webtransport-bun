@@ -85,6 +85,29 @@ console.log(JSON.stringify(warnings));
 	}
 });
 
+test("dial rejection fails both promises without overwriting failed state", async () => {
+	const failure = new Error("dial rejected");
+	let state: WebTransportState = "connecting";
+	const transitions: WebTransportState[] = [];
+	const { ready, closed } = wireConnectLifecycle({
+		sessionPromise: Promise.reject(failure),
+		getState: () => state,
+		setState(next) {
+			state = next;
+			transitions.push(next);
+		},
+		setSession() {
+			throw Error("rejected dial installed a session");
+		},
+		getPendingCloseInfo: () => null,
+		isClosedWhileConnecting: () => false,
+		setFailConnecting() {},
+	});
+	expect(await ready.catch((reason) => reason)).toBe(failure);
+	expect(await closed.catch((reason) => reason)).toBe(failure);
+	expect(transitions).toEqual(["failed"]);
+});
+
 test("session settlement closes connected transports without overwriting failed state", async () => {
 	for (const failed of [false, true]) {
 		let state: WebTransportState = "connecting";

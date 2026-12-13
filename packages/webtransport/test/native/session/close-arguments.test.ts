@@ -251,7 +251,9 @@ describe("close() argument validation", () => {
 	it("returns sessionsActive to 0 after a valid close following rejected ones", async () => {
 		const p = await serverPair();
 		try {
-			expect(() => p.call({ code: "7" })).toThrow();
+			expect(() => p.call({ code: "7" })).toThrow(
+				expect.objectContaining({ code: E_INVALID_ARGUMENT }),
+			);
 			expect(server.metricsSnapshot().sessionsActive).toBeGreaterThanOrEqual(1);
 			p.call({ code: 7, reason: "bye" });
 			await bounded(p.closerClosed(), "closer closed");

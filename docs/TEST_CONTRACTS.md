@@ -736,3 +736,221 @@ initial limits fill only previously unspecified dimensions.
   immediately without an item. Pending and EOF both end the current batch.
 - The WASM loopback handshake probe returns an `OK` prefix only after both
   peers report successful connection.
+
+### Transport fixture identities and diagnostics
+
+- A QUIC-LB generator accepts IDs with its configured length, rotation and
+  server identifier, including those from another generator using the same
+  configuration. Reject foreign routing fields. No time-based CID expiry is
+  configured. Pure decoders return null for missing header or insufficient
+  bytes and return an independent copy of the requested server identifier.
+- The WASM log callback identifies established sessions by connection number
+  and decimal session identifier. Preserve close codes on each side. Attribute
+  a rejected outgoing datagram to sendDatagram. A successful TLS update
+  reports the active certificate digest. Strip certificate and private key
+  PEM outside debug mode. In debug mode retain supplied diagnostic fields.
+  A resolver without a default serializes false presence and a null hash.
+  Repeated removal of the same SNI key reports absence.
+- The WASM browser harness must serve a successful execution identity
+  identifying WASM under Bun. Reconnect waits for each close before opening
+  again. The credit probe completes 450 uni writes, allowing retries only
+  for Firefox's known pending-open timeout.
+- Only native test internals expose reflector control. A matching action
+  yields a 48-byte acknowledgement retaining sequence, echoing original
+  actual time, recording monotonic server time and clearing intended time.
+  Unmatched and disabled traffic reaches the application unchanged. A
+  rejected rule update must leave the previous rule active.
+- The WASM engine admits two sessions per connection by default. Count
+  pending bidirectional HEADERS independently of unidirectional control
+  streams. Raw server admission refuses a third at that default cap.
+- Legacy stream handles without a unidirectional callback fall back to
+  polling. Missing internal queue, batch and data-entry telemetry is zero.
+  Missing connection statistics are null and absent optional diagnostics
+  read as undefined. Send-group configuration remains immutable.
+- The internal send scheduler rotates active groups round-robin, skipping
+  exhausted groups after failure. Early facade closure rejects both ready
+  and closed with one shared session error. Closed TLS mutation fails with
+  E_SESSION_CLOSED.
+- The 400-round native retention probe requires at least 380 accepts and
+  380 rejected closes to exercise the leak path. Excluding one retained
+  control, fewer than 50 writable streams and controllers may remain.
+  The ten-stream probe requires fewer than ten live handles after collection.
+
+### Repository diagnostic fixtures
+
+- The channel CLI requires a full git object ID before shortening, reads
+  HEAD without modifying the package in version mode, and emits usage on
+  stderr with exit status two for an unsupported channel.
+- Hygiene failures name the tracked or staged path. A clean documentation
+  check emits a success marker. Diagnostics identify the offending document
+  and policy. Do not claim zero known priority defects without review
+  evidence. Mark obsolete native-only guidance historical and distinguish
+  configured targets from verified support. The repository README follows
+  release-status.json, including pending status. Keep transient channel
+  wording out of the published package README.
+
+### Parity and process fixture controls
+
+- Each generated case for datagram delivery or stream settlement at session
+  end must supply its own expected outcome. Both engines must match it.
+  The silent-peer handshake control uses a four-second deadline with 50 ms
+  of early tolerance. Prompt peer refusal is a different outcome.
+- A server send-buffer request of zero starts without a knob warning.
+  A valid nonzero request either succeeds without a knob warning or produces
+  an ordinary startup failure. In the Bun subprocess this uncaught error
+  exits with status one and identifies both the requested size and the
+  smaller effective size. An abnormal process exit is not evidence of an
+  operating-system cap.
+- For the two-worker teardown fixture, allow certificate-generation output
+  before the first TLS warning. Each worker uses insecure verification
+  with warnings enabled. Require only those two warnings from that point.
+- The soak process probe requires child exit within one second after a
+  bounded read times out. The charged-memory ceiling in MB is the larger
+  of 1,024 and 3.5 times the session count. A caller may reduce that ceiling.
+  Record delivery settings as requested and as resolved by the library,
+  including clamped batch size, payload mode and diagnostics state.
+
+### Transport regression probes
+
+- Native client datagram retention also requires depth below 64 and
+  WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN different from 0. Either path
+  returns identical bytes. On native read-owner release expose a callable
+  error accessor, returning undefined for clean release.
+- QUIC-LB nonces must vary. The eight-octet fixture draws 1,000 values and
+  treats a collision as a regression signal. A failed steering setup
+  preserves the OS error and identifies the failing program path.
+- A native identity with no tickets exports no vault token. A refused
+  over-budget WASM datagram reports E_QUEUE_FULL. A blocked write on a
+  failed connection reports a nonempty error without a session-gone marker.
+- Reject pooling with explicit certificate hashes as NotSupportedError
+  with E_UNSUPPORTED_ARGUMENT. Byte, packet and pool eviction totals are
+  nonnegative safe integers. Do not send invalid mirror payloads to native.
+- Verify that a burst triggers rate refusal before measuring concurrent
+  progress, then require an exact three-byte echo from the compliant peer.
+- WASM wire constants are 0x170d7b68 for WT_SESSION_GONE and 0x3994bd84
+  for WT_BUFFERED_STREAM_REJECTED. The internal encoder precomputes the
+  exact event size to reserve sufficient room for a single-pass encode.
+
+### Worker and reference timing
+
+- Lazily install a single native receive bridge on first demand. Repeated
+  requests must preserve the same receiver and pending data.
+- The egress worker exits after five seconds with no queued work. Clear
+  its running flag on exit or failure. A clean guard must leave a successor
+  running. Count every clump, marking one late only beyond 150 µs slack.
+- A Direct Sockets drain may notify once per settled write plus one final
+  notification. A rejected write leaves pending totals unchanged and
+  increments the drop count once.
+- For reference client load, select tick arrivals with `tick`, otherwise
+  use uniform arrivals. Select reconnect mode with `reconnect`, defaulting
+  to load for unknown modes. Missing or invalid integer arguments retain
+  their supplied defaults.
+- Schedule the first event one period after the anchor. Advance both the
+  monotonic deadline and intended nanoseconds by one period per index.
+  Catch-up skips missed deadlines through the current instant once. Finish
+  any outstanding datagram due at or before the duration boundary, even if
+  a simultaneous stream tick runs first.
+- Report maximum and mean drive windows in seconds and the number of
+  contributing sessions, all zero when idle. Report successful reconnects
+  as observed reconnects. A post-accept refusal moves one session from
+  successful to failed.
+
+### UDP output probes
+
+- A full socket ring parks each poller with its latest waker. Recheck
+  capacity after registration. On drain, wake outside the lock and report
+  successful readiness unless refilled or terminal. A stale full observation
+  cannot block a newer drain. Peer-specific hints cannot override a full ring.
+- Count and byte credits cover both queued and in-flight output. Check
+  capacity before accepting ownership. Return all credits on completion or
+  terminal failure. Recovery from a poisoned lock preserves existing usage.
+- Preserve the first terminal error for sends, writable polls, receives and
+  output waits. Wake pending readers and writers. Shutdown signals
+  `ConnectionAborted` and must not join the flusher from itself. Never
+  dequeue new output after failure. A connected partial batch waits for
+  its configured interval unless it fills first.
+- Resume a partial send at its unsent suffix. In wait mode retry interrupted
+  sends directly and wait for writable capacity on each would-block. A
+  failed wait preserves its error. Zero progress or a short direct datagram
+  is `WriteZero`. The legacy drop helper counts only the unsent suffix and
+  never waits. Startup forbids that mode when batching is enabled.
+- Preserve destination, source and ECN when splitting GSO into separate
+  datagrams without segmentation flags. Stop at the first hard error.
+  Priority attempts bypass the ring on complete success or hard error.
+  Segmented output and would-block use ring admission instead.
+- Output completion is per socket and requires zero pending credits plus
+  a successful terminal check. Kernel delivery alone is insufficient.
+  A deadline with outstanding work returns `TimedOut`. Queue residence
+  counts retained entries and bytes independently from socket wait time.
+
+See [test harness and fixture contracts](TEST_CONTRACTS_HARNESS.md) for the wait scanner, structure checks, platform probes, reference placement and workload measurement rules.
+
+- Prefilled UDP output must consume full groups in FIFO order and then
+  the remaining partial group. A live producer may deliver just one item
+  before the flush deadline. In isolated loopback, account for each full
+  ring retry and every accepted datagram through Linux batch or portable
+  fallback counters. Reject any transmit larger than ten times 65,535 bytes
+  with `InvalidInput` before taking ownership.
+
+### Repository evidence checks
+
+- Check repository-relative Markdown links in `AGENTS.md` and docs. Ignore
+  external URLs, page anchors and code blocks. Exit one on missing targets
+  or root escapes and name the source and broken reference. Limit
+  `AGENTS.md` to 100 lines and identify that maximum on overflow.
+- Validate a supplied IWA candidate against the current full commit before
+  checkout. Accept an omitted candidate, reject branch names and mismatches.
+- Parity discovery requires at least nine `parity-*.test.ts` suites under
+  `packages/webtransport/test/parity`. Invalid CLI arguments print usage
+  and exit two. Every requested backend must supply a successful process,
+  at least one reported case, a pass in every listed suite and no failures.
+  Name the offending suite or failed prerequisite.
+- Reject unbalanced JUnit. Preserve each file, nested suite names, decoded
+  case name, line and status. Distinguish todo from ordinary skipped cases,
+  counting both as skipped in totals. Sum case seconds in milliseconds per
+  suite and use elapsed wall time for the backend. Publish JUnit format,
+  UTF-8 byte length and SHA-256 digest of the original report without its
+  host metadata. Keep the output valid against the parity evidence schema.
+- Interop detection looks for a configuration object. Schema validation
+  checks the web server environment. Separately scan the whole document for
+  private paths and secrets. Functional readiness need not be an interop
+  report. Browser datagram statistics require a non-array dictionary and
+  permit omitted counters.
+- Validate faults against the required profile even if the submitted data
+  disables them. For every required fault and for forwarding, require a
+  positive safe integer count and identify the failed profile and operation.
+
+### WASM defaults and private probes
+
+- The WASM limits default to 2,000 sessions, 200 bidirectional and 200
+  unidirectional streams per session, a 1,200-byte maximum datagram, 2 MiB
+  queued per session and 256 KiB queued per stream. Backpressure times out
+  at 5,000 ms and idle sessions at 60,000 ms. Dynamic QPACK uses 4,096 bytes
+  and 16 blocked streams by default when enabled. Clamp raw settings to
+  65,536 bytes and 128 blocked streams.
+- `createIwaServer` is the WASM `createServer` alias. Without an injected
+  bind or Direct Sockets, report `E_UNSUPPORTED_ARGUMENT`. Omit `localPort`
+  for a zero port and expose the actual bound port. Pass nonzero ports
+  explicitly. Share outstanding module initialization across callers,
+  discard failures on settlement and retain successes until reset.
+- Ticket store reads leave a snapshot available for a later take. Taking
+  deletes the backing entry atomically. A failed file claim must preserve
+  its original error and cannot authorize deletion of an unclaimed file.
+- The native mirror failure table reserves index zero. Codes one through
+  four represent session closed, queue full, would block and excess targets.
+- Taking a host reservation diagnostic returns and clears the last error.
+  A subsequent take returns an empty string until a new error is recorded.
+
+### Internal assertion boundaries
+
+- The low-level ring writer supports power-of-two data regions starting
+  at 1,024 bytes. Its maximum payload is one quarter of that region minus
+  a 32-byte record header. The public sink option has its own higher floor.
+- A native write failure classified as locally closed or a QUIC protocol
+  failure maps to E_STREAM_RESET. Session termination maps separately to
+  E_SESSION_CLOSED. The simulated shutdown fixture allows 500 ms for the
+  registry event. The 30 ms drain and stream-open probes allow two seconds
+  for scheduling. Stream opens allow two milliseconds of timer rounding.
+- A capsule value may contain up to 1,028 bytes, including an unknown type.
+  An incomplete capsule retains fewer than 1,044 bytes including both
+  variable-length integers. Protocol errors terminate parsing.

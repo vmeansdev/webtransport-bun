@@ -23,6 +23,39 @@ setDefaultTimeout(30_000);
 const { runPolicy, cleanup } = createPolicyRunner();
 afterEach(cleanup);
 
+function commands(script: unknown) {
+	return String(script)
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => line && !line.startsWith("#"));
+}
+
+function requiredStep(
+	steps: Record<string, unknown>[],
+	matches: (step: Record<string, unknown>) => boolean,
+) {
+	const index = steps.findIndex(matches);
+	expect(index).toBeGreaterThanOrEqual(0);
+	expect(steps[index]).not.toHaveProperty("if");
+	expect(steps[index]).not.toHaveProperty("continue-on-error");
+	return index;
+}
+
+function browserJob(name: string) {
+	const job = parseWorkflow(TEST_WORKFLOW).jobs?.[name];
+	expect(job).toMatchObject({ needs: ["wasm"], "runs-on": "macos-latest" });
+	expect(job).not.toHaveProperty("if");
+	const steps = job?.steps ?? [];
+	const download = requiredStep(steps, (step) =>
+		String(step.uses).startsWith("actions/download-artifact@"),
+	);
+	expect(steps[download]?.with).toMatchObject({
+		name: "wasm-pkg",
+		path: "crates/wasm/pkg",
+	});
+	return { job, steps, download };
+}
+
 describe("GitHub Actions release policy", () => {
 	it("requires coverage and both advisory measurement reports before release", () => {
 		const workflow = parseWorkflow(RELEASE_WORKFLOW);
@@ -121,6 +154,7 @@ describe("GitHub Actions release policy", () => {
 		expect(releaseNeeds).toContain("package-consumers");
 
 		const lanes = packageConsumers?.strategy?.matrix?.include ?? [];
+		expect(lanes).toHaveLength(9);
 		expect(
 			new Set(
 				lanes.map(
@@ -186,6 +220,7 @@ describe("GitHub Actions release policy", () => {
 		expect(packageConsumers).toBeDefined();
 
 		const lanes = packageConsumers?.strategy?.matrix?.include ?? [];
+		expect(lanes).toHaveLength(9);
 		expect(
 			new Set(
 				lanes.map(
@@ -209,32 +244,51 @@ describe("GitHub Actions release policy", () => {
 	});
 
 	it("resolves local CI cargo commands through the release toolchain policy", () => {
-		expect(LOCAL_CI_SCRIPT).toContain(".github/release-toolchain.json");
-		expect(LOCAL_CI_SCRIPT).toContain("RUST_TOOLCHAIN");
-		expect(LOCAL_CI_SCRIPT).toContain('cargo +"$RUST_TOOLCHAIN" fmt --check');
-		expect(LOCAL_CI_SCRIPT).toContain(
+		const local = commands(LOCAL_CI_SCRIPT);
+		expect(local[0]).toBe("set -euo pipefail");
+		expect(
+			local.find(
+				(line) => line.startsWith("node -e") && line.includes("policy.rust[0]"),
+			),
+		).toContain(".github/release-toolchain.json");
+		expect(local).toContain('export RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN"');
+		expect(local).toContain('cargo +"$RUST_TOOLCHAIN" fmt --check');
+		const build = local.indexOf(
 			'rustup run "$RUST_TOOLCHAIN" bun run build:native',
 		);
-		expect(LOCAL_CI_SCRIPT).toContain(
-			"cargo install cargo-audit --locked --version",
+		expect(build).toBeGreaterThanOrEqual(0);
+		expect(local.indexOf("bun run test:packages:cold-loop")).toBeGreaterThan(
+			build,
 		);
-		expect(LOCAL_CI_SCRIPT).toContain('cargo +"$RUST_TOOLCHAIN" audit');
-		expect(LOCAL_CI_SCRIPT).toContain(
+		expect(
+			local.find(
+				(line) =>
+					line.startsWith("node -e") && line.includes("policy.cargoAudit[0]"),
+			),
+		).toContain(".github/release-toolchain.json");
+		expect(local).toContain('RUST_TOOLCHAIN="$RUST_VERSION"');
+		expect(local).toContain(
+			'cargo install cargo-audit --locked --version "$CARGO_AUDIT_VERSION"',
+		);
+		expect(local).toContain('cargo +"$RUST_TOOLCHAIN" audit');
+		expect(local).toContain(
 			'cargo +"$RUST_TOOLCHAIN" audit --file crates/wasm/Cargo.lock',
 		);
 	});
 
 	it("runs the WASM interop checks in the installed Safari, Firefox and Chrome on macOS", () => {
-		const job = TEST_WORKFLOW.slice(
-			TEST_WORKFLOW.indexOf("\n  wasm-installed-browsers:"),
-			TEST_WORKFLOW.indexOf("\n  wasm-i686:"),
+		const { job, steps, download } = browserJob("wasm-installed-browsers");
+		expect(job?.strategy).toMatchObject({
+			"fail-fast": false,
+			matrix: { browser: ["safari", "firefox", "chrome"] },
+		});
+		const run = requiredStep(steps, (step) =>
+			commands(step.run).includes('bun run "test:wasm-server:$BROWSER"'),
 		);
-		expect(job).toContain("needs: [wasm]");
-		expect(job).toContain("runs-on: macos-latest");
-		expect(job).toContain("browser: [safari, firefox, chrome]");
-		expect(job).toContain("fail-fast: false");
-		expect(job).toContain("name: wasm-pkg");
-		expect(job).toContain('bun run "test:wasm-server:$BROWSER"');
+		expect(run).toBeGreaterThan(download);
+		expect(steps[run]?.env).toMatchObject({
+			BROWSER: `\${{ matrix.browser }}`,
+		});
 		const interopPackage = JSON.parse(
 			readFileSync(
 				join(PROJECT_ROOT, "tools", "interop", "package.json"),
@@ -253,44 +307,81 @@ describe("GitHub Actions release policy", () => {
 		// The real browsers, opened without WebDriver, with every wait bounded,
 		// Firefox and Chrome on throwaway profiles, and no flag that relaxes
 		// certificate checks.
-		expect(runner).toContain('["open", "-a", "Safari", url]');
-		expect(runner).toContain('"-profile"');
-		expect(runner).toContain("--user-data-dir=");
+		const launch = runner
+			.slice(runner.indexOf("async function openBrowser("))
+			.replace(/\/\/[^\n]*/g, "")
+			.replace(/\s+/g, " ");
+		expect(launch).toContain(
+			'if (browser === "safari") { const opened = Bun.spawn(["open", "-a", "Safari", url]',
+		);
+		expect(launch).toContain(
+			'const profile = await mkdtemp(join(tmpdir(), "wt-firefox-profile-"));',
+		);
+		expect(launch).toContain(
+			'Bun.spawn( [ firefoxBin, "-headless", "-no-remote", "-new-instance", "-profile", profile, url, ]',
+		);
+		expect(launch).toContain(
+			'if (browser === "chrome") { const profile = await mkdtemp(join(tmpdir(), "wt-chrome-profile-")); const chrome = Bun.spawn( [ chromeBin, "--headless=new", `--user-data-dir=$' +
+				"{profile}`",
+		);
 		expect(runner).not.toContain("ignore-certificate-errors");
-		expect(runner).toContain("Bun.sleep(RESULT_MS)");
+		expect(launch).toContain(
+			"const report = await Promise.race([ delivered, Bun.sleep(RESULT_MS).then(",
+		);
 	});
 
 	it("runs the WASM interop specs in WebKit on macOS against the wasm job's package", () => {
-		const job = TEST_WORKFLOW.slice(
-			TEST_WORKFLOW.indexOf("\n  wasm-webkit:"),
-			TEST_WORKFLOW.indexOf("\n  wasm-i686:"),
+		const { steps, download } = browserJob("wasm-webkit");
+		const run = requiredStep(steps, (step) =>
+			commands(step.run).includes(
+				"WASM_INTEROP_BROWSER=webkit bun run playwright test -c playwright.wasm.config.ts",
+			),
 		);
-		expect(job).toContain("needs: [wasm]");
-		expect(job).toContain("runs-on: macos-latest");
-		expect(job).toContain("name: wasm-pkg");
-		expect(job).toContain("bun run playwright install webkit");
-		expect(job).toContain(
+		expect(run).toBeGreaterThan(download);
+		const lines = commands(steps[run]?.run);
+		expect(
+			lines.indexOf("bun run playwright install webkit"),
+		).toBeGreaterThanOrEqual(0);
+		expect(lines.at(-1)).toBe(
 			"WASM_INTEROP_BROWSER=webkit bun run playwright test -c playwright.wasm.config.ts",
 		);
-		expect(TEST_WORKFLOW).toContain("path: crates/wasm/pkg/");
+		const producers = parseWorkflow(TEST_WORKFLOW).jobs?.wasm?.steps ?? [];
+		requiredStep(
+			producers,
+			(step) =>
+				String(step.uses).startsWith("actions/upload-artifact@") &&
+				(step.with as { name?: string })?.name === "wasm-pkg" &&
+				(step.with as { path?: string })?.path === "crates/wasm/pkg/",
+		);
 	});
 
 	it("runs the WASM interop specs in Firefox as well as Chromium", () => {
-		expect(TEST_WORKFLOW).toContain(
+		const steps = parseWorkflow(TEST_WORKFLOW).jobs?.wasm?.steps ?? [];
+		const firefox = requiredStep(steps, (step) =>
+			commands(step.run).includes(
+				"WASM_INTEROP_BROWSER=firefox bun run playwright test -c playwright.wasm.config.ts",
+			),
+		);
+		expect(commands(steps[firefox]?.run).slice(-2)).toEqual([
 			"bun run playwright install --with-deps firefox",
-		);
-		expect(TEST_WORKFLOW).toContain(
 			"WASM_INTEROP_BROWSER=firefox bun run playwright test -c playwright.wasm.config.ts",
-		);
-		// The evidence run names no browser, so it stays on the Chromium default.
-		expect(TEST_WORKFLOW).toContain(
-			"INTEROP_EVIDENCE=1 bun run playwright test -c playwright.wasm.config.ts",
+		]);
+		requiredStep(steps, (step) =>
+			commands(step.run).includes(
+				"INTEROP_EVIDENCE=1 bun run playwright test -c playwright.wasm.config.ts",
+			),
 		);
 		const config = readFileSync(
 			join(PROJECT_ROOT, "tools", "interop", "playwright.wasm.config.ts"),
 			"utf8",
 		);
-		expect(config).toContain('process.env.WASM_INTEROP_BROWSER ?? "chromium"');
+		expect(config).toContain(
+			'const requested = process.env.WASM_INTEROP_BROWSER ?? "chromium";',
+		);
+		expect(config).toContain("const browserName = requested as Browser;");
+		expect(config).toMatch(
+			/projects:\s*\[\s*\{[^}]*\}[^}]*use:\s*\{ browserName \}/,
+		);
 	});
 
 	it("runs both vendored suites on every supported OS and in local CI", () => {
@@ -310,7 +401,9 @@ describe("GitHub Actions release policy", () => {
 			const step = job?.steps?.find((step) => step.run === `cargo ${command}`);
 			expect(step).toBeDefined();
 			expect(step).not.toHaveProperty("if");
-			expect(LOCAL_CI_SCRIPT).toContain(`cargo +"$RUST_TOOLCHAIN" ${command}`);
+			expect(commands(LOCAL_CI_SCRIPT)).toContain(
+				`cargo +"$RUST_TOOLCHAIN" ${command}`,
+			);
 		}
 	});
 
@@ -321,10 +414,10 @@ describe("GitHub Actions release policy", () => {
 			"WEBTRANSPORT_REQUIRE_WASM=1 bun run test:wasm:interop",
 			"bun run test:interop:wasm-server",
 		]) {
-			expect(LOCAL_CI_SCRIPT).toContain(step);
+			expect(commands(LOCAL_CI_SCRIPT)).toContain(step);
 		}
-		expect(ROOT_PACKAGE_JSON.scripts?.["test:interop:wasm-server"]).toContain(
-			"playwright test -c playwright.wasm.config.ts",
+		expect(ROOT_PACKAGE_JSON.scripts?.["test:interop:wasm-server"]).toBe(
+			"bun run build:wasm && cd tools/interop && bunx playwright test -c playwright.wasm.config.ts",
 		);
 	});
 
@@ -335,15 +428,21 @@ describe("GitHub Actions release policy", () => {
 		expect(ROOT_PACKAGE_JSON.devDependencies?.["@napi-rs/cli"]).toBe(
 			RELEASE_TOOLCHAIN.napiRsCli[0],
 		);
-		expect(NATIVE_BUILD_SCRIPT).toContain(".github");
-		expect(NATIVE_BUILD_SCRIPT).toContain("release-toolchain.json");
-		expect(NATIVE_BUILD_SCRIPT).toContain(
-			'"rustup",\n\t\t"run",\n\t\trustToolchain',
+		const source = NATIVE_BUILD_SCRIPT.replace(/\/\/[^\n]*/g, "").replace(
+			/\s+/g,
+			" ",
 		);
-		expect(NATIVE_BUILD_SCRIPT).toContain('"node_modules", "@napi-rs", "cli"');
-		expect(NATIVE_BUILD_SCRIPT).not.toContain(
-			'bun",\n\t\t"x",\n\t\t"@napi-rs/cli"',
+		expect(source).toContain(
+			'const policyPath = resolve(root, ".github", "release-toolchain.json"); const policy = JSON.parse( readFileSync(policyPath, "utf8"), )',
 		);
+		expect(source).toContain("const rustToolchain = policy.rust[0];");
+		expect(source).toContain(
+			'const napiCliDir = resolve(root, "node_modules", "@napi-rs", "cli");',
+		);
+		expect(source).toContain(
+			'const child = Bun.spawn( [ "rustup", "run", rustToolchain, "bun", resolve(napiCliDir, napiCliBin), "build",',
+		);
+		expect(source).not.toMatch(/"bun",\s*"x",\s*"@napi-rs\/cli"/);
 	});
 
 	it("pins rust-toolchain.toml to the release Rust toolchain", () => {
@@ -357,9 +456,9 @@ describe("GitHub Actions release policy", () => {
 
 	it("fails closed for direct root release:npm publishing", () => {
 		const releaseNpm = ROOT_PACKAGE_JSON.scripts?.["release:npm"];
-		expect(releaseNpm).toBeDefined();
-		expect(releaseNpm).toContain("Direct npm publishing is disabled");
-		expect(releaseNpm).not.toContain("npm publish -w");
+		expect(releaseNpm).toBe(
+			`node -e "console.error('Direct npm publishing is disabled. Use the GitHub Actions publish workflow from a successful release run.'); process.exit(1)"`,
+		);
 	});
 
 	it("produces CI evidence artifacts for the command-record claims", () => {
@@ -380,34 +479,90 @@ describe("GitHub Actions release policy", () => {
 		expect(collector?.steps?.[0]?.env).toEqual({
 			JOB_RESULTS: expr("toJSON(needs.*.result)"),
 		});
-		expect(collector?.steps?.[0]?.run).toContain('all(.[]; . == "success")');
-		for (const artifact of [
-			`release-evidence-native-gates-${expr("matrix.os")}`,
-			`release-evidence-runtime-consumers-${expr("matrix.os")}-node${expr("matrix.node-version")}`,
-			"release-evidence-wasm-gates",
-			"release-evidence-wasm-interop",
-			"release-evidence-cross-platform",
-			"release-evidence-runtime-consumers",
-		])
-			expect(TEST_WORKFLOW).toContain(`name: ${artifact}`);
-		for (const recorded of [
-			`--name "cargo-test-${expr("runner.os")}" -- cargo test --workspace`,
-			"--name test-wasm -- bun run test:wasm",
-			"--name wasm-qpack --",
-			"--name wasm-multi-session --",
-			"--name wasm-0rtt --",
-			"--name wasm-facade --",
-		])
-			expect(TEST_WORKFLOW).toContain(recorded);
+		expect(collector?.steps?.[0]?.run).toBe(
+			`jq -e 'length > 0 and all(.[]; . == "success")' <<< "$JOB_RESULTS"`,
+		);
+		const records = `\${{ runner.temp }}/release-evidence/`;
+		for (const [producer, name, path] of [
+			["test", `release-evidence-native-gates-${expr("matrix.os")}`, records],
+			[
+				"package-consumers",
+				`release-evidence-runtime-consumers-${expr("matrix.os")}-node${expr("matrix.node-version")}`,
+				records,
+			],
+			["wasm", "release-evidence-wasm-gates", records],
+			[
+				"wasm",
+				"release-evidence-wasm-interop",
+				"tools/interop/interop-evidence-wasm.json",
+			],
+			[
+				"release-evidence",
+				"release-evidence-cross-platform",
+				"cross-platform/",
+			],
+			[
+				"release-evidence",
+				"release-evidence-runtime-consumers",
+				"runtime-consumers/",
+			],
+		] as const) {
+			const step = workflow.jobs?.[producer]?.steps?.find(
+				(step) =>
+					String(step.uses).startsWith("actions/upload-artifact@") &&
+					(step.with as { name?: string })?.name === name,
+			);
+			expect(step?.with).toMatchObject({ name, path });
+		}
+		for (const [producer, record] of [
+			["test", `"cargo-test-${expr("runner.os")}" -- cargo test --workspace`],
+			["wasm", "test-wasm -- bun run test:wasm"],
+			[
+				"wasm",
+				"wasm-qpack -- bun test packages/webtransport/test/wasm/limits/wasm-qpack-options.test.ts",
+			],
+			[
+				"wasm",
+				"wasm-multi-session -- bun test packages/webtransport/test/wasm/client/wasm-multi-session.test.ts",
+			],
+			[
+				"wasm",
+				"wasm-0rtt -- bun test packages/webtransport/test/wasm/client/wasm-0rtt.test.ts",
+			],
+			[
+				"wasm",
+				"wasm-facade -- bun test packages/webtransport/test/wasm/facade/wasm-facade.test.ts packages/webtransport/test/wasm/facade/wasm-facade-options.test.ts",
+			],
+		] as const) {
+			requiredStep(workflow.jobs?.[producer]?.steps ?? [], (step) =>
+				commands(step.run).includes(
+					`bun scripts/record-command.ts --out "$RUNNER_TEMP/release-evidence" --name ${record}`,
+				),
+			);
+		}
 	});
 
 	it("publishes pre-release versions to the next dist-tag only", () => {
-		expect(PUBLISH_WORKFLOW).toContain(
-			'if (.packageVersion | contains("-")) then "next" else "latest" end',
+		const steps = parseWorkflow(PUBLISH_WORKFLOW).jobs?.publish?.steps ?? [];
+		const stamp = requiredStep(steps, (step) =>
+			commands(step.run).includes(
+				'STAMPED="$(bun scripts/stamp-version-from-tag.ts "$RELEASE_TAG" --check)"',
+			),
 		);
-		expect(PUBLISH_WORKFLOW).toContain(
-			'bun scripts/stamp-version-from-tag.ts "$RELEASE_TAG" --check',
+		const stage = requiredStep(steps, (step) => step.id === "stage");
+		expect(stamp).toBeLessThan(stage);
+		const run = commands(steps[stage]?.run);
+		const choose = run.indexOf(
+			`DIST_TAG="$(jq -er 'if (.packageVersion | contains("-")) then "next" else "latest" end' "$RUNNER_TEMP/npm-publish-input/candidate-identity.json")"`,
 		);
+		expect(choose).toBeGreaterThanOrEqual(0);
+		expect(
+			run.findIndex(
+				(line) =>
+					line.startsWith("npm stage publish ") &&
+					line.includes('--tag "$DIST_TAG"'),
+			),
+		).toBeGreaterThan(choose);
 		const untagged = runPolicy(
 			mutatePublishWorkflow(
 				'--provenance --tag "$DIST_TAG" --registry',
@@ -428,18 +583,36 @@ describe("GitHub Actions release policy", () => {
 	});
 
 	it("stages the npm version for maintainer approval and never publishes it directly", () => {
-		expect(PUBLISH_WORKFLOW).toContain(
-			'npm stage publish "$TARBALL" --ignore-scripts --access public --provenance --tag "$DIST_TAG"',
+		const job = parseWorkflow(PUBLISH_WORKFLOW).jobs?.publish;
+		expect(job).toMatchObject({
+			outputs: { stage_id: `\${{ steps.stage.outputs.stage_id }}` },
+		});
+		const steps = job?.steps ?? [];
+		const node = requiredStep(steps, (step) =>
+			String(step.uses).startsWith("actions/setup-node@"),
 		);
-		expect(PUBLISH_WORKFLOW).toContain(
-			'echo "stage_id=$STAGE_ID" >> "$GITHUB_OUTPUT"',
+		expect(steps[node]?.with).toMatchObject({ "node-version": "22.23.1" });
+		const npm = requiredStep(
+			steps,
+			(step) => step.run === "npm install --global npm@11.18.0",
 		);
-		expect(PUBLISH_WORKFLOW).toContain('>> "$GITHUB_STEP_SUMMARY"');
-		expect(PUBLISH_WORKFLOW).toContain(
-			"stage_id: ${{ steps.stage.outputs.stage_id }}",
+		const stage = requiredStep(steps, (step) => step.id === "stage");
+		expect(node).toBeLessThan(npm);
+		expect(npm).toBeLessThan(stage);
+		const run = commands(steps[stage]?.run);
+		const publish = run.indexOf(
+			'npm stage publish "$TARBALL" --ignore-scripts --access public --provenance --tag "$DIST_TAG" --registry=https://registry.npmjs.org/ --json > "$RUNNER_TEMP/npm-stage-publish.json"',
 		);
-		expect(PUBLISH_WORKFLOW).toContain('node-version: "22.23.1"');
-		expect(PUBLISH_WORKFLOW).toContain("npm install --global npm@11.18.0");
+		expect(publish).toBeGreaterThanOrEqual(0);
+		const missing = run.indexOf('if [ -z "$STAGE_ID" ]; then');
+		expect(missing).toBeGreaterThan(publish);
+		const end = run.indexOf("fi", missing);
+		expect(run.slice(missing, end)).toContain("exit 1");
+		expect(
+			run.indexOf('echo "stage_id=$STAGE_ID" >> "$GITHUB_OUTPUT"'),
+		).toBeGreaterThan(end);
+		expect(run.at(-2)).toContain("npm stage approve $STAGE_ID");
+		expect(run.at(-1)).toBe('} >> "$GITHUB_STEP_SUMMARY"');
 		expect(runPolicy(PUBLISH_WORKFLOW, "publish.yml").status).toBe(0);
 		// A direct publish is refused even with provenance and the dist-tag.
 		const direct = runPolicy(
@@ -576,16 +749,33 @@ describe("GitHub Actions release policy", () => {
 		expect(gateIndex).toBeGreaterThan(-1);
 		expect(gateIndex).toBeLessThan(createIndex);
 		const gate = steps[gateIndex] as { if?: string; run?: string };
-		expect(gate.if).toContain("!contains(github.ref_name, '-')");
-		expect(gate.run).toContain("--ga-tag");
-		expect(gate.run).toContain("--require-ready");
+		expect(gate.if).toBe(`\${{ !contains(github.ref_name, '-') }}`);
+		expect(gate).toMatchObject({ env: { GA_TAG: `\${{ github.ref_name }}` } });
+		expect(gate).not.toHaveProperty("continue-on-error");
+		expect(commands(gate.run)[0]).toBe("set -euo pipefail");
+		expect(commands(gate.run).slice(-2)).toEqual([
+			'bun "$RUNNER_TEMP/evidence-record/scripts/release-evidence.ts" verify \\',
+			'--root "$RUNNER_TEMP/evidence-record" --ga-tag "$GA_TAG" --require-ready',
+		]);
 		const verifyWorkflow = readFileSync(
 			join(PROJECT_ROOT, ".github", "workflows", "release-evidence-verify.yml"),
 			"utf8",
 		);
-		expect(verifyWorkflow).toContain("schedule:");
-		expect(verifyWorkflow).toContain("verify --require-ready");
-		expect(verifyWorkflow).toContain("verify --integrity-only");
+		const verify = parseWorkflow(verifyWorkflow);
+		expect(verify.on?.schedule).toEqual([{ cron: "17 5 * * *" }]);
+		const checks = verify.jobs?.verify?.steps ?? [];
+		const index = requiredStep(checks, (step) =>
+			commands(step.run).includes(
+				"bun scripts/release-evidence.ts verify --require-ready",
+			),
+		);
+		expect(commands(checks[index]?.run).slice(-5)).toEqual([
+			`if [ "$(jq -r '.candidate.readiness' docs/release-status.json)" = "ready" ]; then`,
+			"bun scripts/release-evidence.ts verify --require-ready",
+			"else",
+			"bun scripts/release-evidence.ts verify --integrity-only",
+			"fi",
+		]);
 	});
 
 	it("has CI producers for the fault-matrix and supply-chain claims", () => {
@@ -593,24 +783,33 @@ describe("GitHub Actions release policy", () => {
 			join(PROJECT_ROOT, ".github", "workflows", "test.yml"),
 			"utf8",
 		);
-		const faultJob = test.slice(
-			test.indexOf("\n  fault-matrix:"),
-			test.indexOf("\n  test:"),
-		);
-		expect(faultJob).toContain("playwright.fault.config.ts");
-		expect(faultJob).toContain('INTEROP_EVIDENCE: "1"');
-		expect(faultJob).toContain(
-			"verify-evidence.ts --interop fault-matrix-report.json",
-		);
-		expect(faultJob).toContain("name: release-evidence-fault-matrix");
 		const faultSteps = parseWorkflow(test).jobs?.["fault-matrix"]?.steps ?? [];
+		const faultRun = requiredStep(
+			faultSteps,
+			(step) =>
+				step.run ===
+				"cd tools/interop && bun run playwright test -c playwright.fault.config.ts",
+		);
+		expect(faultSteps[faultRun]?.env).toMatchObject({
+			INTEROP_EVIDENCE: "1",
+			WT_FAULT_EVIDENCE_PATH: `\${{ runner.temp }}/fault-evidence/fault-matrix.json`,
+		});
 		const validation = faultSteps.findIndex(
 			(step) => step.id === "validate_fault",
 		);
 		const upload = faultSteps.findIndex(
 			(step) => step.name === "Upload fault-matrix evidence",
 		);
-		expect(validation).toBeGreaterThanOrEqual(0);
+		expect(validation).toBeGreaterThan(faultRun);
+		expect(commands(faultSteps[validation]?.run)).toContain(
+			"bun run verify-evidence.ts --interop fault-matrix-report.json",
+		);
+		expect(faultSteps[upload]?.with).toMatchObject({
+			name: "release-evidence-fault-matrix",
+		});
+		expect(String(faultSteps[upload]?.uses)).toStartWith(
+			"actions/upload-artifact@",
+		);
 		expect(upload).toBeGreaterThan(validation);
 		expect(faultSteps[upload]?.if).toBe(
 			"success() && steps.validate_fault.outcome == 'success'",
@@ -630,28 +829,74 @@ describe("GitHub Actions release policy", () => {
 			join(PROJECT_ROOT, "tools", "interop", "playwright.fault.config.ts"),
 			"utf8",
 		);
-		expect(faultConfig).toContain("./evidence-sanitizer.ts");
-		expect(faultConfig).toContain('"fault-matrix-report.json"');
+		expect(faultConfig.replace(/\s+/g, " ")).toContain(
+			'reporter: process.env.INTEROP_EVIDENCE === "1" ? [ ["list"], ["json", { outputFile: "fault-matrix-report.json" }], [ "./evidence-sanitizer.ts", { outputFile: "fault-matrix-report.json" }, ], ]',
+		);
 		const supply = readFileSync(
 			join(PROJECT_ROOT, ".github", "workflows", "supply-chain.yml"),
 			"utf8",
 		);
-		expect(supply).toContain("workflow_dispatch:");
-		expect(supply).toContain("if: startsWith(github.ref, 'refs/tags/v')");
-		expect(supply).toContain(
-			'stamp-version-from-tag.ts "$GITHUB_REF_NAME" --check',
+		const workflow = parseWorkflow(supply);
+		expect(Object.keys(workflow.on ?? {})).toEqual(["workflow_dispatch"]);
+		expect(workflow).toMatchObject({ permissions: {} });
+		const job = workflow.jobs?.["audit-signatures"];
+		expect(job?.if).toBe("startsWith(github.ref, 'refs/tags/v')");
+		expect((job as { permissions?: unknown })?.permissions).toEqual({
+			contents: "read",
+		});
+		expect(JSON.stringify(workflow)).not.toMatch(/secrets[.[]|id-token/i);
+		const steps = job?.steps ?? [];
+		const version = requiredStep(
+			steps,
+			(step) =>
+				step.id === "version" &&
+				commands(step.run).includes(
+					'VERSION="$(bun scripts/stamp-version-from-tag.ts "$GITHUB_REF_NAME" --check)"',
+				),
 		);
-		expect(supply).toContain('"@webtransport-bun/webtransport@$VERSION"');
-		expect(supply).toContain("--name npm-audit-signatures");
-		expect(supply).toContain("npm audit signatures");
-		expect(supply).toContain("name: release-evidence-supply-chain");
-		// publish.yml only stages: the audit refuses until the version is live.
-		const refuse = supply.indexOf("Refuse until the version is live on npm");
-		expect(refuse).toBeGreaterThan(-1);
-		expect(refuse).toBeLessThan(supply.indexOf("--name npm-install-published"));
-		expect(supply).toContain('if [ "$LIVE" != "$VERSION" ]; then');
-		expect(supply).toContain("is not live on npm yet");
-		expect(supply).not.toMatch(/contents:\s*write|id-token|secrets\./);
+		const refuse = requiredStep(
+			steps,
+			(step) => step.name === "Refuse until the version is live on npm",
+		);
+		expect(refuse).toBeGreaterThan(version);
+		const live = commands(steps[refuse]?.run);
+		expect(live.slice(-4)).toEqual([
+			'if [ "$LIVE" != "$VERSION" ]; then',
+			expect.stringContaining("is not live on npm yet"),
+			"exit 1",
+			"fi",
+		]);
+		expect(live.at(-5)).toContain(
+			'npm view "@webtransport-bun/webtransport@$VERSION" version',
+		);
+		const audit = requiredStep(
+			steps,
+			(step) =>
+				step.name === "Install the published version and audit its signatures",
+		);
+		expect(audit).toBeGreaterThan(refuse);
+		for (const index of [refuse, audit])
+			expect(steps[index]?.env).toMatchObject({
+				VERSION: `\${{ steps.version.outputs.version }}`,
+			});
+		const record =
+			'bun "$GITHUB_WORKSPACE/scripts/record-command.ts" --out "$RUNNER_TEMP/release-evidence" \\';
+		expect(commands(steps[audit]?.run).slice(-6)).toEqual([
+			record,
+			"--name npm-install-published -- \\",
+			'npm install --ignore-scripts --save-exact "@webtransport-bun/webtransport@$VERSION"',
+			record,
+			"--name npm-audit-signatures -- \\",
+			"npm audit signatures",
+		]);
+		const supplyUpload = steps.findIndex((step) =>
+			String(step.uses).startsWith("actions/upload-artifact@"),
+		);
+		expect(supplyUpload).toBeGreaterThan(audit);
+		expect(steps[supplyUpload]?.with).toMatchObject({
+			name: "release-evidence-supply-chain",
+			path: `\${{ runner.temp }}/release-evidence/`,
+		});
 	});
 
 	it("justifies contents: write only for an executed release-evidence upload", () => {
@@ -691,29 +936,72 @@ jobs:
 		expect(evidence).toBeDefined();
 		// distributed-scale only supplies the advisory campaign outcome.
 		expect(evidence?.needs).toEqual(["release", "distributed-scale"]);
-		expect(evidence?.if).toContain("contains(github.ref_name, '-')");
+		expect(evidence?.if).toBe(
+			"startsWith(github.ref, 'refs/tags/v') && contains(github.ref_name, '-')",
+		);
 		expect(evidence?.permissions).toEqual({
 			actions: "read",
 			contents: "write",
 		});
-		expect(RELEASE_WORKFLOW).toContain(
-			"prerelease: $" + "{{ contains(github.ref_name, '-') }}",
+		const release = workflow.jobs?.release?.steps ?? [];
+		const create = requiredStep(
+			release,
+			(step) => step.name === "Create release",
 		);
-		expect(RELEASE_WORKFLOW).toContain(
-			"bun scripts/release-evidence.ts upload",
+		expect(release[create]?.with).toMatchObject({
+			prerelease: `\${{ contains(github.ref_name, '-') }}`,
+		});
+		const steps = workflow.jobs?.["evidence-assets"]?.steps ?? [];
+		const collect = requiredStep(steps, (step) =>
+			commands(step.run).includes("bun scripts/release-evidence.ts fetch \\"),
 		);
-		expect(RELEASE_WORKFLOW).toContain("--redact-host-paths");
-		expect(RELEASE_WORKFLOW).not.toContain("--create-prerelease");
-		// CI evidence is the run's own artifacts, fetched by name.
-		expect(RELEASE_WORKFLOW).toContain("bun scripts/release-evidence.ts fetch");
-		expect(RELEASE_WORKFLOW).not.toContain("release-evidence.ts package");
-		// The published version is stamped from the tag before the tarball is
-		// built, and the candidate identity records it.
-		expect(RELEASE_WORKFLOW).toContain(
+		const fetch = commands(steps[collect]?.run);
+		const start = fetch.indexOf("bun scripts/release-evidence.ts fetch \\");
+		expect(fetch.slice(start + 1, start + 4)).toEqual([
+			'--fragment "$FRAGMENT" --commit "$CANDIDATE_COMMIT" --tag "$RELEASE_TAG" \\',
+			'--repo "$GITHUB_REPOSITORY" --workflow release --run "$RUN_ID" \\',
+			'--out-dir "$OUT" --repo-root "$GITHUB_WORKSPACE" --redact-host-paths "$@"',
+		]);
+		expect(fetch).toContain(
+			'echo "EVIDENCE_FRAGMENT=$FRAGMENT" >> "$GITHUB_ENV"',
+		);
+		expect(steps.flatMap((step) => commands(step.run)).join(" ")).not.toMatch(
+			/--create-prerelease|release-evidence\.ts\s+package/,
+		);
+		const upload = requiredStep(
+			steps,
+			(step) =>
+				step.run ===
+				'bun scripts/release-evidence.ts upload --fragment "$EVIDENCE_FRAGMENT" --assets-dir "$EVIDENCE_OUT" --tag "$RELEASE_TAG" --execute',
+		);
+		expect(upload).toBeGreaterThan(collect);
+		const build = requiredStep(
+			release,
+			(step) => step.name === "Build and smoke the exact npm package tarball",
+		);
+		const lines = commands(release[build]?.run);
+		const stamp = lines.indexOf(
 			'bun scripts/stamp-version-from-tag.ts "$RELEASE_TAG"',
 		);
-		expect(RELEASE_WORKFLOW).toContain(
-			'.packageVersion == ($tag | ltrimstr("v"))',
+		expect(stamp).toBeGreaterThanOrEqual(0);
+		expect(
+			lines.indexOf("bun scripts/test-package-artifact.ts build \\"),
+		).toBeGreaterThan(stamp);
+		const bind = requiredStep(
+			release,
+			(step) =>
+				step.name === "Bind npm publish input to this immutable release run",
+		);
+		expect(bind).toBeGreaterThan(build);
+		const checks = commands(release[bind]?.run);
+		expect(checks[0]).toBe("set -euo pipefail");
+		const predicate = checks.findIndex((line) =>
+			line.includes('.packageVersion == ($tag | ltrimstr("v"))'),
+		);
+		expect(predicate).toBeGreaterThan(0);
+		expect(checks[predicate - 8]).toBe("jq -e \\");
+		expect(checks[predicate + 1]).toBe(
+			'"$OUTPUT_DIR/candidate-identity.json" >/dev/null',
 		);
 	});
 });

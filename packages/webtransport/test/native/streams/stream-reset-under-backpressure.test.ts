@@ -105,19 +105,20 @@ describe("write deadline and reset under backpressure", () => {
 					stalled.on("error", () => {});
 					const closedP = closed(stalled);
 					const chunk = new Uint8Array(512);
-					const started = Date.now();
+					let started = performance.now();
 					let failure: Error | null | undefined = null;
 					// The peer never reads. Small writes fill the QUIC window, then
 					// the 256-command queue, before the 256 KiB byte budget binds.
 					const stopAt = Date.now() + 20_000;
 					while (!failure && Date.now() < stopAt) {
+						started = performance.now();
 						failure = await within(
 							writeOnce(stalled, chunk),
 							"write callback",
 							BACKPRESSURE_MS + WAIT_MS,
 						);
 					}
-					const elapsedMs = Date.now() - started;
+					const elapsedMs = performance.now() - started;
 					await within(closedP, "server stalled stream close");
 					// a new stream on the same session must not inherit the stall
 					const sibling = await open();
@@ -156,7 +157,7 @@ describe("write deadline and reset under backpressure", () => {
 			expect(result.destroyed).toBe(true);
 			// the write failed at its deadline, with generous scheduling slack
 			expect(result.elapsedMs).toBeGreaterThanOrEqual(450);
-			expect(result.elapsedMs).toBeLessThan(15_000);
+			expect(result.elapsedMs).toBeLessThan(BACKPRESSURE_MS + 1500);
 
 			await settles(
 				() => server.metricsSnapshot().streamsActive <= 1,

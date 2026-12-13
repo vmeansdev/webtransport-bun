@@ -689,9 +689,17 @@ describe("wasm facade waitUntilAvailable", () => {
 		});
 		const facade = new WasmWebTransport(scripted.session);
 
+		const started = performance.now();
 		await expect(
 			facade.createBidirectionalStream({ waitUntilAvailable: true }),
-		).rejects.toMatchObject({ code: E_BACKPRESSURE_TIMEOUT });
+		).rejects.toMatchObject({
+			code: E_BACKPRESSURE_TIMEOUT,
+			message: expect.stringContaining("30ms"),
+		});
+		const elapsed = performance.now() - started;
+		// Deadline timers use whole milliseconds. Allow a timer tick of rounding.
+		expect(elapsed).toBeGreaterThanOrEqual(28);
+		expect(elapsed).toBeLessThan(2000);
 		expect(attempts).toBeGreaterThan(1);
 	});
 

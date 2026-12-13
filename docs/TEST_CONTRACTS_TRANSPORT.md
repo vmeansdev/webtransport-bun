@@ -59,3 +59,95 @@ The internal WASM ticket handle is the four ASCII bytes `WT0T` followed by
 32 opaque bytes. Export transfers ownership. Import consumes the matching
 handle once. A malformed, legacy or unknown handle cannot consume another
 entry. Use the [vault capacity and restore rules](TEST_CONTRACTS.md).
+
+## Bounded workload checks
+
+In the unread-stream regression, send 300 chunks of 64 KiB with the receiver
+left unread for 1.5 seconds. At least one chunk must clear and fewer than
+100 may complete. This gives the stalled sender less than one third of the
+transfer and leaves room for buffering. A send failure cannot satisfy it.
+The churn fixture maintains ten base sessions and targets twenty opens per
+second for 2.5 seconds. Require at least 40 launches (80% of target) and an
+achieved rate above ten per second to distinguish churn from a serial trickle.
+These are fixture thresholds, not service performance promises.
+
+## Stream and datagram boundaries
+
+The internal native limits debug view identifies the session limit by name.
+For a positive configured server keepalive cap the interval at one third
+of idle time, rounded down with a one-millisecond minimum. The client
+uses its own half-idle rule.
+Clean uni receive disposal leaves stop handling to the handle. If an
+explicit terminal operation fails, the warning must name the operation
+and include its cause. Direct read owners must address the current handle.
+Cancellation sends the application stop code before applying the selected
+half-close or destruction policy. A cleanup error cannot prevent destruction.
+
+Report WASM queue exhaustion as `E_QUEUE_FULL` with the exhausted limit name.
+A stream overflow delivers previously admitted bytes before its reset.
+Notify an already subscribed reset consumer synchronously with code zero.
+The raw datagram sender validates maximum size before connection lookup.
+Use `E_LIMIT_EXCEEDED` for oversized datagrams, `E_SESSION_CLOSED` for
+a missing connection or inactive session and a retryable `E_WOULD_BLOCK`
+for exhausted byte budgets. A write to a reset stream returns −1 with
+`E_STREAM_RESET`. Pausing or resuming an unknown stream has no effect.
+Opening with closed send credit can defer the header, but application
+payload must wait behind it. Reset discards only that stream's backlog.
+
+The portable entry must not statically load Node built-ins or the native
+adapter. Select native on Bun without Direct Sockets and load the adapter
+dynamically. A module-load failure preserves the missing dependency name.
+A transport wiring failure must preserve its own cause across cleanup.
+Free only acquired endpoints once and transfer disposal responsibility to
+the manager after successful setup.
+
+## Cumulative flow control
+
+Keep bidirectional stream, unidirectional stream and data limits separate.
+Each MAX capsule supplies an absolute value. Repeats are idempotent.
+A value below the previous grant, a stream limit above 2⁶⁰ or an absent
+MAX integer leaves existing state intact. Distinguish the three diagnostics
+as `flow-control limit decreased`, `WT_MAX_STREAMS above 2^60` and
+`malformed flow-control capsule`. BLOCKED messages give no credit and
+change no limit, even when their advisory value is missing.
+
+Account for earlier opens and written bytes when adopting an initial limit.
+Only an unset dimension can take an initial value. An opening needs unused
+credit. Bound each write by both the request and remaining credit. Accrue
+only written bytes. Saturate counters and clamp negative remainders to zero.
+
+For each receive direction advertise the configured window up to 2⁶⁰.
+Count every observed opening even when it exceeds that grant. Count at most
+one release per opening. Apply the [cumulative grant threshold](TEST_CONTRACTS.md#wasm-cumulative-grants)
+to each direction separately. Taking a grant updates the advertised value
+immediately. A zero window never opens, even after an unauthorized attempt.
+
+## Campaign controls
+
+Ordinary soak dispatch defaults to one hour in shared mode. Require a
+datagram batch (default 64, inclusive range 0–256) and a positive RSS
+ceiling in MB (default 1,750). The optional committed-memory abort limit
+defaults to 1,500 MB and zero disables it. Heap debugging accepts exactly
+0 or 1. Refer to the [release checklist](RELEASE_CHECKLIST.md) for the
+stricter fixed H7 tuple. A shared four-CPU, 8 GiB fixture uses the medium
+profile with 150 sessions, 150 datagrams per second and two streams per second.
+
+Campaign numbers use canonical unsigned decimal strings without leading
+zeroes and may not exceed 9,007,199,254,740,991. Ordinary campaigns allow
+an optional candidate ref up to 200 shell-safe characters. Require a seed
+of 1–128 and a continuity token of 1–256 shell-safe characters. Evidence
+identifiers combine claim, artifact, run and attempt separated by hyphens.
+
+Scale workloads require a positive whole session count, finite positive
+recovery threshold and at least one enabled stream or datagram rate.
+Compare active stream counts against their pre-overload baseline at
+recovery, allowing transient work during the overload. Convert numeric
+`ps` RSS readings from KiB to MiB by dividing by 1,024. Column labels are
+not measurements. Record the last observation separately from the peak
+and preserve child exit metadata.
+
+Handshake p99 is mandatory. Enqueue and stream-opening p99 are mandatory
+when the respective workload rate is positive. Inactive lanes may omit
+measurements. All supplied latency measurements, including zero, must be
+finite and nonnegative. Report missing observations separately from invalid
+ones and name the affected measurement.
