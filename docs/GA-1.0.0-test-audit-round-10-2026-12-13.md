@@ -87,3 +87,5 @@ Start with pending reads during close, late feeder results and failed stream
 handoffs. Check subprocess coverage separately for loader and exit paths.
 Use platform-specific runs for Windows file operations. A hit alone cannot
 establish the expected outcome. No release sign-off follows from this audit.
+
+[Round 11](GA-1.0.0-test-audit-round-11-2026-12-13.md) follows up on these gaps and the separate deep test audit.
