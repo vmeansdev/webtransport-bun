@@ -1,10 +1,11 @@
 import { Duplex, type DuplexOptions } from "node:stream";
 import { checkStreamErrorCode, sendResetCode } from "../../shared/errors.js";
-import type { NativeReadableOwner } from "../recv/native-readable.js";
-import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
-import { bidiDirectReadOwner } from "./stream-bidi-direct-read.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
+import type { NativeReadableOwner } from "../recv/native-readable.js";
+import { discardUnread } from "./discard-unread.js";
 import { SessionEndDrain } from "./session-end-drain.js";
+import { bidiDirectReadOwner } from "./stream-bidi-direct-read.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,
@@ -242,7 +243,7 @@ export class BidiStream
 		const drained = this.#readableEnded
 			? undefined
 			: this.#drain.drainNode(() => this.#readNode());
-		if (!drained && this.readableLength > 0) this.destroy(sessionClosedError());
+		if (!drained && this.readableLength > 0) discardUnread(this);
 		return drained;
 	}
 

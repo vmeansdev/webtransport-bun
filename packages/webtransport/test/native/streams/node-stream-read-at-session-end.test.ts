@@ -106,7 +106,7 @@ async function serverSendsThenCloses(kind: Kind, mode: Mode) {
 			});
 			return { bytes, end: "end" };
 		} catch (err) {
-			return { end: (err as { code?: string }).code ?? String(err) };
+			return { bytes, end: (err as { code?: string }).code ?? String(err) };
 		}
 	} finally {
 		await server.close();
@@ -126,12 +126,13 @@ describe("a native client's Node stream when the server finishes it and closes t
 
 		it(`${kind}: a stream first read after the session closed fails with E_SESSION_CLOSED`, async () => {
 			expect(await serverSendsThenCloses(kind, "late")).toEqual({
+				bytes: 0,
 				end: "E_SESSION_CLOSED",
 			});
 		}, 30_000);
 
 		it(`${kind}: a stream the server left unfinished fails with E_SESSION_CLOSED`, async () => {
-			expect(await serverSendsThenCloses(kind, "unfinished")).toEqual({
+			expect(await serverSendsThenCloses(kind, "unfinished")).toMatchObject({
 				end: "E_SESSION_CLOSED",
 			});
 		}, 30_000);

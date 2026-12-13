@@ -491,3 +491,48 @@ it("direct read failures distinguish peer reset, session end and local failure",
 		expect(events).toEqual([...expected]);
 	}
 });
+
+for (const kind of ["uni", "bidi"])
+	for (const mode of ["inherited", "encoded", "locked"]) {
+		it(`${kind} discards unread bytes and FIN without publishing data (${mode})`, async () => {
+			const options = {
+				handleId: 71,
+				nativeHandle: { read: async () => null },
+			};
+			const stream =
+				kind === "uni" ? new RecvStream(options) : new BidiStream(options);
+			const events: string[] = [];
+			const closed = Promise.withResolvers<void>();
+			stream.pause();
+			if (mode === "encoded") stream.setEncoding("utf8");
+			if (mode !== "inherited")
+				Object.defineProperty(stream, "emit", {
+					value: stream.emit.bind(stream),
+					configurable: mode !== "locked",
+				});
+			const before = Object.getOwnPropertyDescriptor(stream, "emit");
+			stream.on("data", () => events.push("data"));
+			stream.once("data", () => events.push("once"));
+			stream.on("end", () => events.push("end"));
+			stream.on("error", (error) =>
+				events.push((error as Error & { code: string }).code),
+			);
+			stream.on("close", () => {
+				events.push("close");
+				closed.resolve();
+			});
+			const listeners = stream.rawListeners("data");
+			stream.push(Buffer.from("hé"));
+			stream.push(Buffer.from("llo"));
+			stream.push(null);
+			expect(stream.readableLength).toBe(mode === "encoded" ? 5 : 6);
+			stream[WT_SESSION_END]();
+			stream[WT_SESSION_END]();
+			expect(stream.readableLength).toBe(0);
+			expect(stream.read()).toBeNull();
+			expect(Object.getOwnPropertyDescriptor(stream, "emit")).toEqual(before);
+			expect(stream.rawListeners("data")).toEqual(listeners);
+			await withTimeout(closed.promise, 1000, "discard close");
+			expect(events).toEqual(["E_SESSION_CLOSED", "close"]);
+		});
+	}

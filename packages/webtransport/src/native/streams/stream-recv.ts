@@ -3,9 +3,11 @@ import {
 	checkStreamErrorCode,
 	teardownStreamErrorCode,
 } from "../../shared/errors.js";
-import type { NativeReadableOwner } from "../recv/native-readable.js";
-import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
 import { StreamActivity } from "../../shared/stream-idle.js";
+import type { StreamSinkHandle, StreamSinkOptions } from "../../sink/sink.js";
+import type { NativeReadableOwner } from "../recv/native-readable.js";
+import { discardUnread } from "./discard-unread.js";
+import { SessionEndDrain } from "./session-end-drain.js";
 import {
 	DEFAULT_STRICT_STREAM_ERRORS,
 	type DirectReadMapping,
@@ -19,7 +21,6 @@ import {
 	WT_SESSION_END,
 	WT_STOP_SENDING,
 } from "./stream-common.js";
-import { SessionEndDrain } from "./session-end-drain.js";
 import {
 	openNodeReadSink,
 	readNativeIntoNode,
@@ -136,7 +137,7 @@ export class RecvStream
 		if (this.#direct)
 			return this.#direct.released?.() ? this.#drain.start() : undefined;
 		const drained = this.#drain.drainNode(() => this.#readNode());
-		if (!drained && this.readableLength > 0) this.destroy(sessionClosedError());
+		if (!drained && this.readableLength > 0) discardUnread(this);
 		return drained;
 	}
 
