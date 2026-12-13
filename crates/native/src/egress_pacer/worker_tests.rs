@@ -1,0 +1,45 @@
+use super::*;
+
+#[test]
+fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(false);
+        return;
+    }
+    let running = |value| pacer().queue.lock().unwrap().thread_running = value;
+    running(true);
+    // The retiring worker may have a successor by the time its guard drops.
+    drop(ExitGuard { clean: true });
+    assert!(pacer().queue.lock().unwrap().thread_running);
+    drop(ExitGuard { clean: false });
+    assert!(!pacer().queue.lock().unwrap().thread_running);
+    running(true);
+    let (done, receiver) = std::sync::mpsc::channel();
+    let start = Instant::now();
+    std::thread::spawn(move || {
+        run(PacerConfig {
+            pps: 1000,
+            clump: 1,
+            queue_ms: 10,
+        });
+        done.send(()).unwrap();
+    });
+    receiver
+        .recv_timeout(IDLE_EXIT + Duration::from_secs(3))
+        .expect("pacer failed to exit on idle");
+    assert!(start.elapsed() >= IDLE_EXIT);
+    assert!(!pacer().queue.lock().unwrap().thread_running);
+}
+
+#[test]
+fn only_a_clump_departing_beyond_slack_increments_lateness() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(false);
+        return;
+    }
+    record_clump(Instant::now() + Duration::from_secs(30));
+    assert_eq!(LATE_CLUMPS.load(Ordering::Relaxed), 0);
+    record_clump(Instant::now() - Duration::from_millis(100));
+    assert_eq!(LATE_CLUMPS.load(Ordering::Relaxed), 1);
+    assert_eq!(CLUMPS.load(Ordering::Relaxed), 2);
+}

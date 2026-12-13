@@ -58,14 +58,8 @@ async fn endpoint_shutdown_claims_live_sessions_before_waiting_for_local_closes(
         assert_eq!(session_registry::owner_entry_count(owner), 0);
         match session.conn.closed().await {
             wtransport::error::ConnectionError::ApplicationClosed(close) => {
-                assert_eq!(
-                    close.code().into_inner(),
-                    crate::SERVER_CLOSING_CLOSE_CODE as u64
-                );
-                assert_eq!(
-                    close.reason(),
-                    crate::SERVER_CLOSING_CLOSE_REASON.as_bytes()
-                );
+                assert_eq!(close.code().into_inner(), 3993);
+                assert_eq!(close.reason(), b"E_SERVER_CLOSING");
             }
             other => panic!("expected server shutdown, got {other:?}"),
         }

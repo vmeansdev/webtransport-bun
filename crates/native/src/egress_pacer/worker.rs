@@ -261,3 +261,7 @@ fn record_clump(txtime: Instant) {
     LATE_NANOS_MAX.fetch_max(nanos, Ordering::Relaxed);
     LATE_NANOS_MAX_WINDOW.fetch_max(nanos, Ordering::Relaxed);
 }
+
+#[cfg(test)]
+#[path = "worker_tests.rs"]
+mod lifecycle_tests;

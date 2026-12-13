@@ -417,6 +417,15 @@ fn deframer_cuts_frames_at_every_split_point() {
                 .unwrap();
         }
         assert_eq!(seen, frames, "split at {split}");
+        let mut owned = Deframer::new(config.clone()).unwrap();
+        let mut output = Vec::new();
+        for part in [&wire[..split], &wire[split..]] {
+            owned
+                .push_bytes(&bytes::Bytes::copy_from_slice(part), &mut output)
+                .unwrap();
+        }
+        assert_eq!(output, frames, "owned split at {split}");
+        assert_eq!(owned.pending_bytes(), 0);
         assert_eq!(deframer.pending_bytes(), 0);
     }
 }
@@ -1113,4 +1122,158 @@ fn sink_slots_refuse_overflow_and_return_every_permit() {
     assert!(try_acquire_sink_slot().is_none());
     drop(held);
     assert_eq!(SINKS_ACTIVE.load(std::sync::atomic::Ordering::Acquire), 0);
+}
+
+#[test]
+fn exact_tail_cost_distinguishes_normal_padding_and_wrap() {
+    // At byte 928 there are 96 bytes left. Probe both inclusive boundaries
+    // and one aligned size on each side of the wrap threshold.
+    for (length, cost, stored) in [(32, 64, 64), (40, 96, 96), (64, 96, 96), (72, 200, 104)] {
+        let mut buffer = TestBuffer::new(1024);
+        let base = buffer.base();
+        // SAFETY: the aligned backing buffer outlives the ring and synchronous reader.
+        let mut ring =
+            unsafe { SinkRing::init(base, buffer.len(), 1024, 0, OverflowMode::Block).unwrap() };
+        let mut consumer = RefConsumer::new(base, 1024);
+        let err = ring.push(RecordType::Data, 0, 0, &[7; 225]).unwrap_err();
+        assert!(err.starts_with("E_SINK_OVERSIZED:"));
+        assert_eq!(ring.fill(), 0);
+        for size in [224, 224, 224, 128] {
+            let payload = vec![3; size];
+            assert_eq!(
+                ring.push(RecordType::Data, 1, 0, &payload).unwrap(),
+                PushOutcome::Written
+            );
+            assert_eq!(consumer.next().unwrap().payload, payload);
+        }
+        let data = vec![6; length];
+        assert_eq!(
+            ring.push(RecordType::Data, 2, 0, &data).unwrap(),
+            PushOutcome::Written
+        );
+        assert_eq!(ring.fill(), cost);
+        if cost == 200 {
+            assert_eq!(consumer.read_u32(928, 0), 96);
+            assert_eq!(consumer.read_u32(928, 4) & 255, RecordType::Wrap as u32);
+        }
+        assert_eq!(
+            consumer.read_u32(if cost == 200 { 0 } else { 928 }, 0),
+            stored
+        );
+        assert_eq!(consumer.next().unwrap().payload, data);
+        assert_eq!(ring.fill(), 0);
+        assert_eq!(ring.high_water_bytes(), 256);
+    }
+}
+
+#[test]
+fn terminal_reserves_space_before_disclosing_pending_gap() {
+    for shift in [false, true] {
+        let mut buffer = TestBuffer::new(1024);
+        let base = buffer.base();
+        // SAFETY: the backing buffer is aligned and retained until the reader is done.
+        let mut ring = unsafe {
+            SinkRing::init(
+                base,
+                buffer.len(),
+                1024,
+                FLAG_DROP_NEWEST,
+                OverflowMode::DropNewest,
+            )
+            .unwrap()
+        };
+        let mut consumer = RefConsumer::new(base, 1024);
+        if shift {
+            assert_eq!(
+                ring.push(RecordType::Data, 0, 0, &[4; 24]).unwrap(),
+                PushOutcome::Written
+            );
+            consumer.next().unwrap();
+        }
+        for size in [224, 224, 224, 96] {
+            assert_eq!(
+                ring.push(RecordType::Data, 0, 0, &vec![5; size]).unwrap(),
+                PushOutcome::Written
+            );
+        }
+        assert_eq!(ring.fill(), 896);
+        for offset in [768, 776] {
+            assert_eq!(
+                ring.push(RecordType::Data, 0, offset, &[6; 8]).unwrap(),
+                PushOutcome::Dropped
+            );
+        }
+        assert_eq!(ring.dropped_records(), 2);
+        assert_eq!(ring.dropped_bytes(), 16);
+        // Unshifted: gap + terminal cost 96. Shifted: 32 + WRAP 40 + 64
+        // would cost 136, beyond the 128-byte reserve.
+        assert!(ring.push_terminal(RecordType::Error, 1, 784, &[8; 32], 0));
+        assert!(!ring.push_terminal(RecordType::Eof, 2, 784, &[], 0));
+        for _ in 0..4 {
+            assert_eq!(consumer.next().unwrap().kind, RecordType::Data as u8);
+        }
+        if !shift {
+            let gap = consumer.next().unwrap();
+            assert_eq!(gap.kind, RecordType::DropGap as u8);
+            assert_eq!(gap.stream_offset, 768);
+            assert_eq!(gap.aux, 2);
+        }
+        let terminal = consumer.next().unwrap();
+        assert_eq!(terminal.kind, RecordType::Error as u8);
+        assert_eq!(terminal.payload, [8; 32]);
+        assert!(consumer.next().is_none());
+    }
+}
+
+#[test]
+fn pending_gap_and_next_data_are_admitted_together() {
+    let mut buffer = TestBuffer::new(1024);
+    let base = buffer.base();
+    // SAFETY: the aligned region outlives both ring and synchronous reader.
+    let mut ring = unsafe {
+        SinkRing::init(
+            base,
+            buffer.len(),
+            1024,
+            FLAG_DROP_NEWEST,
+            OverflowMode::DropNewest,
+        )
+        .unwrap()
+    };
+    let mut consumer = RefConsumer::new(base, 1024);
+    let mut offset = 0;
+    for size in [32, 224, 224, 224, 32] {
+        assert_eq!(
+            ring.push(RecordType::Data, 0, offset, &vec![7; size])
+                .unwrap(),
+            PushOutcome::Written
+        );
+        offset += size as u64;
+    }
+    assert_eq!(
+        ring.push(RecordType::Data, 1, offset, &[8; 8]).unwrap(),
+        PushOutcome::Dropped
+    );
+    consumer.next().unwrap();
+    // Exactly 64 bytes of ordinary space. A 40-byte record fits alone but
+    // the mandatory 32-byte gap makes it too large.
+    assert_eq!(
+        ring.push(RecordType::Data, 2, offset + 8, &[9; 8]).unwrap(),
+        PushOutcome::Dropped
+    );
+    assert_eq!(ring.fill(), 832);
+    consumer.next().unwrap();
+    assert_eq!(
+        ring.push(RecordType::Data, 3, offset + 16, &[10; 8])
+            .unwrap(),
+        PushOutcome::Written
+    );
+    for _ in 0..3 {
+        consumer.next().unwrap();
+    }
+    let gap = consumer.next().unwrap();
+    assert_eq!(gap.kind, RecordType::DropGap as u8);
+    assert_eq!(gap.aux, 2);
+    assert_eq!(gap.stream_offset, offset);
+    assert_eq!(consumer.next().unwrap().payload, [10; 8]);
 }

@@ -62,11 +62,9 @@ pub(crate) const QPACK_DYNAMIC_PRESET_CAPACITY: u64 = 4096;
 /// [`MAX_QPACK_TABLE_CAPACITY`]. `qpackBlockedStreams` is intentionally not a
 /// settable option: the fork always advertises zero.
 ///
-/// A `qpackMaxTableCapacity` that is present but not a non-negative integer is
-/// an error rather than an absent value. The facade already rejects one, so
-/// reaching here means an internal caller bypassed it, and falling through to
-/// the preset would answer a malformed request with a dynamic table nobody
-/// asked for.
+/// The public facade rejects null. At the internal JSON boundary null
+/// means omitted. Any other supplied value must be a nonnegative integer
+/// so a malformed request cannot silently select the dynamic preset.
 pub(crate) fn parse_qpack_max_table_capacity(
     opts: &serde_json::Value,
 ) -> std::result::Result<u64, String> {

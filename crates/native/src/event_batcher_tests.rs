@@ -88,3 +88,15 @@ fn the_channel_holds_exactly_its_capacity() {
     drop(tx);
     drop(rt);
 }
+
+#[tokio::test]
+async fn closing_an_empty_event_batcher_never_delivers_an_empty_batch() {
+    let (delivered, dropped, deliver) = recorder();
+    let tx = spawn_event_batcher(&tokio::runtime::Handle::current(), 8, 2, 10000, deliver);
+    drop(tx);
+    tokio::time::timeout(std::time::Duration::from_secs(2), dropped)
+        .await
+        .expect("batcher exit")
+        .expect_err("delivery guard dropped");
+    assert!(delivered.lock().unwrap().is_empty());
+}

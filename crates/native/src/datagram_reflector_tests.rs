@@ -506,3 +506,46 @@ fn full_registry_reclaims_only_expired_hints_when_admitting_a_new_peer() {
     assert!(registry.take_at(c, later + ttl));
     assert_eq!(registry.expired, 1);
 }
+
+#[test]
+fn configured_bypass_controls_mark_and_cancel_independently() {
+    let peer: SocketAddr = "127.0.0.1:39141".parse().unwrap();
+    let enabled = configured_ring_bypass_mode() == ReflectRingBypassMode::On;
+    let consume = || {
+        priority_registry()
+            .lock()
+            .unwrap()
+            .take_at(peer, Instant::now())
+    };
+    mark_ring_bypass(peer);
+    assert_eq!(consume(), enabled);
+    restore_ring_bypass(peer);
+    cancel_ring_bypass(peer);
+    assert_eq!(consume(), !enabled);
+}
+
+#[test]
+fn reflector_reports_the_first_panic_before_resuming_work() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let diagnostic = crate::lib_tests::diagnostic_child(false);
+        let marker = "a reflected datagram send panicked";
+        assert_eq!(diagnostic.matches(marker).count(), 1, "{diagnostic}");
+        assert!(
+            diagnostic.find(marker).unwrap() < diagnostic.find("next job started").unwrap(),
+            "{diagnostic}"
+        );
+        return;
+    }
+    let queue = ReflectQueue::spawn(4).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    queue
+        .enqueue(Box::new(|| panic!("isolated reflector failure")))
+        .unwrap();
+    queue
+        .enqueue(Box::new(move || {
+            eprintln!("next job started");
+            tx.send(()).unwrap();
+        }))
+        .unwrap();
+    rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap();
+}

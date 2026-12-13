@@ -156,7 +156,7 @@ pub(super) fn flush(
         SendEagainMode::Wait,
         |offset, remaining| {
             backpressure.check()?;
-            let sent = unsafe {
+            let mut send = || unsafe {
                 libc::sendmmsg(
                     fd,
                     msgs.as_mut_ptr().add(offset),
@@ -164,6 +164,9 @@ pub(super) fn flush(
                     0,
                 )
             };
+            #[cfg(test)]
+            let mut send = || tests::send_or_block(&mut send);
+            let sent = send();
             if sent < 0 {
                 let error = io::Error::last_os_error();
                 if error.kind() == io::ErrorKind::WouldBlock {
@@ -224,7 +227,11 @@ pub(super) fn wait_writable(
             events: libc::POLLOUT,
             revents: 0,
         };
-        let result = unsafe { libc::poll(&mut pfd, 1, CONTROL_POLL.as_millis() as libc::c_int) };
+        let mut poll =
+            || unsafe { libc::poll(&mut pfd, 1, CONTROL_POLL.as_millis() as libc::c_int) };
+        #[cfg(test)]
+        let mut poll = || tests::poll_or_interrupt(&mut poll);
+        let result = poll();
         backpressure.check()?;
         if result < 0 {
             let error = io::Error::last_os_error();

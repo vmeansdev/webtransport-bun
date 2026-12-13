@@ -1188,6 +1188,17 @@ async fn the_terminal_sequence_settles_a_queue_no_reader_will_ever_take() {
 /// expires, the final drain still runs, and the callback already fired.
 #[tokio::test(flavor = "current_thread")]
 async fn a_forwarder_that_never_signals_cannot_wedge_teardown() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let stderr = crate::lib_tests::diagnostic_child(false);
+        assert_eq!(
+            stderr
+                .matches("client receive forwarder did not signal exit within")
+                .count(),
+            1,
+            "{stderr}"
+        );
+        return;
+    }
     let h = DatagramTestHarness::new("batch-terminal-timeout", 16, 1 << 20);
     h.charge_and_enqueue(payload(1));
     // Held for the whole test: this stands in for a forwarder that panicked
@@ -2093,4 +2104,98 @@ fn an_environment_teardown_closes_the_handles_it_never_took() {
     assert!(untaken_closed.load(Ordering::Relaxed));
     assert!(registry.get("teardown-taken").is_some());
     assert!(!taken_closed.load(Ordering::Relaxed));
+}
+
+#[test]
+fn callback_cleanup_reports_only_recovered_registry_poison() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
+        handle_connect_callback_status(Some("healthy-control"), napi::Status::Closing);
+        let poisoned = std::panic::catch_unwind(|| {
+            let _guard = CLIENT_HANDLE_REGISTRY.lock().unwrap();
+            panic!("isolated registry poison");
+        });
+        assert!(poisoned.is_err());
+        assert!(CLIENT_HANDLE_REGISTRY.is_poisoned());
+        handle_connect_callback_status(Some("poisoned-control"), napi::Status::Closing);
+        return;
+    }
+    let stderr = crate::lib_tests::diagnostic_child(false);
+    let diagnostics: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("client handle registry mutex was poisoned"))
+        .collect();
+    assert_eq!(diagnostics, ["webtransport-native: connect callback cleanup client handle registry mutex was poisoned; recovered entry mutation for poisoned-control"]);
+}
+
+#[test]
+fn disconnected_client_close_reports_the_lost_signal() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let diagnostic = crate::lib_tests::diagnostic_child(true);
+        assert_eq!(
+            diagnostic
+                .matches("client close signal channel closed (expected)")
+                .count(),
+            1,
+            "{diagnostic}"
+        );
+        return;
+    }
+    let (tx, rx) = watch::channel((0u32, String::new()));
+    drop(rx);
+    let handle = ClientSessionHandle {
+        id: "detached".into(),
+        peer_ip: "127.0.0.1".into(),
+        peer_port: 4433,
+        dgram_send_tx: None,
+        dgram_recv_rx: Arc::new(TokioMutex::new(mpsc::channel(1).1)),
+        datagram_budget_bytes: 1024,
+        backpressure_timeout_ms: 50,
+        max_datagram_size: 1200,
+        stream_open_bi_tx: None,
+        stream_open_uni_tx: None,
+        stream_accept_bi_tx: None,
+        stream_accept_uni_tx: None,
+        close_tx: Some(Arc::new(tx)),
+        client_metrics: Arc::default(),
+        closed: Arc::default(),
+        datagram_lifecycle_notify: Arc::default(),
+        transport: Arc::default(),
+        send_line: Arc::default(),
+        zero_rtt: None,
+    };
+    handle.initiate_close(5, "bye".into());
+    assert!(handle.closed.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn connect_dispatch_retains_only_the_requested_endpoint_owner() {
+    // Pool metrics and ticket state are global. Never perturb concurrent tests.
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(false);
+        return;
+    }
+    use wtransport::{Endpoint, Identity, ServerConfig};
+    for (pooled, early) in [(true, false), (false, true), (false, false)] {
+        let server = Endpoint::server(
+            ServerConfig::builder()
+                .with_bind_address(([127, 0, 0, 1], 0).into())
+                .with_identity(Identity::self_signed(["localhost", "127.0.0.1"]).unwrap())
+                .build(),
+        )
+        .unwrap();
+        let addr = server.local_addr().unwrap();
+        let accept = async { server.accept().await.await.unwrap().accept().await.unwrap() };
+        let opts =
+            json!({"allowPooling":pooled,"enable0Rtt":early,"tls":{"insecureSkipVerify":true}});
+        let url = format!("https://{addr}/");
+        let dial = super::run_connect(&url, opts.to_string());
+        let (_peer, result) =
+            tokio::time::timeout(Duration::from_secs(4), async { tokio::join!(accept, dial) })
+                .await
+                .expect("loopback handshake");
+        let (_, _, _, _conn, endpoint, guard, ticket) = result.unwrap();
+        assert_eq!(guard.is_some(), pooled);
+        assert_eq!(endpoint.is_some(), !pooled);
+        assert_eq!(ticket.is_some(), early);
+    }
 }

@@ -543,3 +543,17 @@ fn second_instance_without_reuse_port_still_reports_addr_in_use() {
     .expect_err("a plain bind must not join the reusePort group");
     assert!(is_addr_in_use_error(&err), "unexpected bind error: {err}");
 }
+
+#[cfg(not(unix))]
+#[test]
+fn unsupported_reuse_port_refuses_only_opted_in_binds() {
+    let addr = "127.0.0.1:0".parse().expect("loopback");
+    let err = super::bind_socket_with_options(addr, true, None).expect_err("unsupported reusePort");
+    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+    assert_eq!(
+        err.to_string(),
+        "reusePort requires SO_REUSEPORT, which this platform does not provide"
+    );
+    let socket = super::bind_socket_with_options(addr, false, None).expect("plain bind");
+    assert_ne!(socket.local_addr().unwrap().port(), 0);
+}

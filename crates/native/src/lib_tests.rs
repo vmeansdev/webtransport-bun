@@ -400,7 +400,10 @@ fn diagnostic_stderr_separates_opt_in_and_channel_pressure() {
             );
         }
         assert_eq!(rx.try_recv().unwrap().msg, "native warning (redacted)");
-        assert!(rx.try_recv().is_err());
+        assert!(matches!(
+            rx.try_recv(),
+            Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+        ));
         crate::runtime_events::report_channel_closed("sample");
         return;
     }

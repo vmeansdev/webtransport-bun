@@ -175,3 +175,17 @@ fn live_sockarray_insert_and_noexist_refusal() {
     let _ = std::fs::remove_file(&pin_path);
     let _ = std::fs::remove_dir(&pin_dir);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn nonexistent_sockarray_pin_reports_the_failed_stage() {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let steering = ReusePortSteering {
+        sock_array_pin_path: "/dev/null/not-a-pin".into(),
+        key: 0,
+        attach_prog_pin_path: None,
+    };
+    let error = install(&socket, &steering).unwrap_err();
+    assert!(error.contains("steering sockarray pin"), "{error}");
+    assert!(error.contains(&steering.sock_array_pin_path), "{error}");
+}

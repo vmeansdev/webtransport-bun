@@ -2287,3 +2287,116 @@ async fn finish_ack_preserves_the_bridge_fault_only_when_the_reply_is_lost() {
         check_finish_reply(bidi.finish_wait_inner(), rx, state, fault, reply, expected).await;
     }
 }
+
+#[tokio::test]
+async fn pending_sink_exit_times_out_before_observing_the_sticky_signal() {
+    let sink = Arc::new(sink_ref::ActiveSink {
+        stop: Arc::new(crate::stream_sink::SinkStop::new()),
+        exited: Arc::new(crate::stream_sink::SinkStop::new()),
+        counters: Arc::default(),
+        buffer_ref: Arc::default(),
+    });
+    assert!(!wait_sink_exit(sink.clone(), 1.0).await);
+    sink.exited.fire();
+    assert!(wait_sink_exit(sink, 0.0).await);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn batch_eof_starts_the_idle_send_watch_for_a_lazy_bidi() {
+    let lb = loopback_pair().await;
+    let (_slot, handle, mut peer_send, _peer_recv) = accepted_server_bidi(&lb).await;
+    assert_eq!(Arc::strong_count(&handle.lazy_send_stream), 1);
+    tokio::time::timeout(std::time::Duration::from_secs(5), peer_send.finish())
+        .await
+        .expect("bounded FIN")
+        .expect("peer FIN");
+    let terminal = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        handle.read_batch_inner(4096),
+    )
+    .await
+    .expect("bounded batch")
+    .expect("batch");
+    assert!(terminal.is_none());
+    assert_eq!(Arc::strong_count(&handle.lazy_send_stream), 2);
+    handle.dispose().expect("dispose");
+}
+
+#[test]
+fn live_bidi_counter_is_released_once_even_after_explicit_release_and_drop() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(false);
+        return;
+    }
+    let before = LIVE_BIDI_HANDLES.load(Ordering::Acquire);
+    let handle =
+        ClientBidiStreamHandle::new(mpsc::channel(1).1, mpsc::channel(1).0, oneshot::channel().0);
+    assert_eq!(LIVE_BIDI_HANDLES.load(Ordering::Acquire), before + 1);
+    handle.release_live_counter();
+    assert_eq!(LIVE_BIDI_HANDLES.load(Ordering::Acquire), before);
+    handle.release_live_counter();
+    drop(handle);
+    assert_eq!(LIVE_BIDI_HANDLES.load(Ordering::Acquire), before);
+}
+
+#[tokio::test(start_paused = true)]
+async fn full_receive_budget_waits_until_its_deadline() {
+    let count = Arc::new(AtomicU64::new(0));
+    let b = budget(&count);
+    assert!(b.try_reserve(b.max_stream));
+    let start = tokio::time::Instant::now();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), b.reserve_or_wait(1))
+        .await
+        .expect("bounded budget wait");
+    assert!(!result);
+    assert_eq!(start.elapsed(), std::time::Duration::from_secs(1));
+    assert_eq!(count.load(Ordering::Acquire), b.max_stream);
+    b.release(b.max_stream);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn direct_batch_requires_exclusive_ownership_and_restores_the_deferred_reader() {
+    use super::read_single::ReadHandle;
+    use crate::read_ownership::ReadOwnershipState;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let lb = loopback_pair().await;
+        let (mut peer, _recv) = lb.client.open_bi().await.unwrap().await.unwrap();
+        peer.write_all(&[9]).await.unwrap();
+        let (send, recv) = lb.server.accept_bi().await.unwrap();
+        let (_slot, guard) = server_slot(true);
+        let handle = ClientBidiStreamHandle::new_deferred(recv, send, guard, None);
+        let count = Arc::new(AtomicU64::new(0));
+        *handle.budget.lock().unwrap() = Some(budget(&count));
+        assert!(handle.read_ownership.begin_direct_read());
+        assert!(read_deferred_direct_batch(handle.direct_ctx(), 8)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            handle.read_ownership.state(),
+            ReadOwnershipState::DirectReadActive
+        );
+        handle.read_ownership.end_direct_read_keep();
+        let batch = read_deferred_direct_batch(handle.direct_ctx(), 8)
+            .await
+            .unwrap()
+            .expect("direct path")
+            .expect("data");
+        assert_eq!(batch.to_contiguous(), vec![9]);
+        assert_eq!(count.load(Ordering::Acquire), 1);
+        assert_eq!(handle.read_ownership.state(), ReadOwnershipState::Deferred);
+        assert!(handle.deferred_recv.lock().unwrap().is_some());
+        drop(batch);
+        assert_eq!(count.load(Ordering::Acquire), 0);
+        handle.read_aborted.store(true, Ordering::Release);
+        let err = read_deferred_direct_batch(handle.direct_ctx(), 8)
+            .await
+            .err()
+            .expect("pre-existing stop");
+        assert_eq!(err.reason, "E_STREAM_RESET");
+        assert_eq!(handle.read_ownership.state(), ReadOwnershipState::Consumed);
+        handle.dispose().unwrap();
+    })
+    .await
+    .expect("bounded direct read");
+}

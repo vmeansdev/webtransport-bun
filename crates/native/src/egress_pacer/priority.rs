@@ -156,7 +156,11 @@ pub(super) fn apply_priority(request: &PriorityRequest) -> PriorityAchieved {
             _ => "unknown",
         };
         let mut param = libc::sched_param { sched_priority: 0 };
-        if libc::sched_getparam(0, &mut param) == 0 {
+        #[cfg(test)]
+        use super::tests::sched_getparam;
+        #[cfg(not(test))]
+        use libc::sched_getparam;
+        if sched_getparam(0, &mut param) == 0 {
             achieved.rt_priority = param.sched_priority;
         }
         // `-1` is a legal nice level, so errno is the only way to tell a real

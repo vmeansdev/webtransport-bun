@@ -122,12 +122,9 @@ fn zero_copy_threshold_bounds_backing_overhead_to_two_x() {
     }
 }
 
-#[tokio::test]
-async fn into_transport_slot_uses_the_backing_retention_policy() {
+async fn with_registry_pair(check: impl AsyncFnOnce(Connection, Connection)) {
     use wtransport::{ClientConfig, Endpoint, Identity, ServerConfig};
 
-    // Obtain actual transport-backed datagrams. Keeping the original Bytes
-    // alive makes pointer identity distinguish retention from a fresh copy.
     timeout(Duration::from_secs(10), async {
         let local = ([127, 0, 0, 1], 0);
         let server = Endpoint::server(
@@ -148,7 +145,16 @@ async fn into_transport_slot_uses_the_backing_retention_policy() {
         let (sender, receiver) = tokio::join!(client.connect(url), async {
             server.accept().await.await.unwrap().accept().await.unwrap()
         });
-        let sender = sender.unwrap();
+        check(sender.unwrap(), receiver).await;
+    })
+    .await
+    .expect("registry loopback timed out");
+}
+
+#[tokio::test]
+async fn into_transport_slot_uses_the_backing_retention_policy() {
+    // Keep the original backing alive to distinguish retention from copying.
+    with_registry_pair(async |sender, receiver| {
         let metrics = Arc::new(ServerMetrics::default());
         let sm = Arc::new(SessionMetrics::default());
         for (len, retained) in [(1, false), (749, false), (750, true), (1100, true)] {
@@ -175,8 +181,7 @@ async fn into_transport_slot_uses_the_backing_retention_policy() {
             assert_eq!(sm.queued_bytes.load(Ordering::Relaxed), 0);
         }
     })
-    .await
-    .expect("loopback retention check timed out");
+    .await;
 }
 
 // Session close drops every still-queued slot; each reservation must be
@@ -880,33 +885,38 @@ fn unknown_session_has_no_datagram_read_state() {
 // `release_datagram_capacity` fires the capacity notifier on every send, so
 // sharing it would wake a parked reader proportionally to the send rate on
 // the exact hot path the batch read exists to speed up.
-#[test]
-fn close_funnel_wires_dedicated_datagram_lifecycle_notify() {
-    let source = include_str!("session_registry/lifecycle.rs");
-    let body = source
-        .split("fn mark_state_closed_and_notify(")
-        .nth(1)
-        .and_then(|body| body.split("\n}").next())
-        .expect("mark_state_closed_and_notify must be parseable");
-    assert_eq!(
-        body.matches("session_metrics.lifecycle.close()").count(),
-        1,
-        "the single close funnel must close the session's lifecycle"
-    );
-    // The registry's read-side notifier and flag are the lifecycle's own, so
-    // closing the lifecycle wakes those waiters.
-    let ops = include_str!("session_registry/ops.rs");
-    assert!(ops.contains("datagram_lifecycle_notify = session_metrics.lifecycle.notifier()"));
-    assert!(ops.contains("datagram_lifecycle_closed = session_metrics.lifecycle.flag()"));
-    let lifecycle = SessionLifecycle::default();
-    let notify = lifecycle.notifier();
-    let woken = notify.notified();
-    tokio::pin!(woken);
-    assert!(!is_ready(woken.as_mut()));
-    assert!(!lifecycle.flag().load(Ordering::Acquire));
-    lifecycle.close();
-    assert!(is_ready(woken.as_mut()));
-    assert!(lifecycle.flag().load(Ordering::Acquire));
+#[tokio::test]
+async fn close_funnel_wires_dedicated_datagram_lifecycle_notify() {
+    with_registry_pair(async |_sender, receiver| {
+        let id = "registry-close-funnel";
+        let owner = u64::MAX - 738;
+        let (_, _, _, _, _, metrics, capacity) = insert(
+            id.into(),
+            owner,
+            receiver,
+            Arc::new(ServerMetrics::default()),
+            crate::limits::Limits::default(),
+            false,
+        );
+        let (_, closed, notify) = get_datagram_read_state(id).unwrap();
+        assert_eq!(owner_quic_aggregate(owner).sessions, 1);
+        assert_eq!(owner_quic_aggregate(owner + 1).sessions, 0);
+        assert!(Arc::ptr_eq(&closed, &metrics.lifecycle.flag()));
+        assert!(Arc::ptr_eq(&notify, &metrics.lifecycle.notifier()));
+        let woken = notify.notified();
+        tokio::pin!(woken);
+        assert!(!is_ready(woken.as_mut()));
+        capacity.notify_waiters();
+        assert!(!is_ready(woken.as_mut()));
+        assert!(!closed.load(Ordering::Acquire));
+        close_session(id, 0, "done");
+        assert!(is_ready(woken.as_mut()));
+        assert!(closed.load(Ordering::Acquire));
+        assert!(get_datagram_read_state(id).is_none());
+        assert_eq!(owner_quic_aggregate(owner).sessions, 0);
+        remove(id);
+    })
+    .await;
 }
 
 fn is_ready(fut: std::pin::Pin<&mut tokio::sync::futures::Notified<'_>>) -> bool {

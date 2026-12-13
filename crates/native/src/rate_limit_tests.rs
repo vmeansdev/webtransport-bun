@@ -491,3 +491,31 @@ fn zero_primary_capacity_keeps_one_overflow_bucket_per_server() {
     assert_eq!(table.overflow.len(), 2);
     assert_eq!(table.overflow_hits.load(Ordering::Relaxed), 4);
 }
+
+#[test]
+fn last_release_reclaims_both_session_keys_without_discarding_live_counts() {
+    let ip = unique_ip();
+    let prefix = ip_prefix(ip);
+    let server = 0xfe10_0001;
+    for _ in 0..2 {
+        assert!(try_acquire_per_ip_session_with_prefix(server, ip, 2, 2));
+    }
+    release_per_ip_session(server, ip);
+    assert_eq!(
+        PER_IP_SESSIONS
+            .get(&(server, ip))
+            .unwrap()
+            .load(Ordering::SeqCst),
+        1
+    );
+    assert_eq!(
+        PER_PREFIX_SESSIONS
+            .get(&(server, prefix))
+            .unwrap()
+            .load(Ordering::SeqCst),
+        1
+    );
+    release_per_ip_session(server, ip);
+    assert!(!PER_IP_SESSIONS.contains_key(&(server, ip)));
+    assert!(!PER_PREFIX_SESSIONS.contains_key(&(server, prefix)));
+}

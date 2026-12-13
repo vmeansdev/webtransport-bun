@@ -61,7 +61,9 @@ fn generated_cids_carry_the_configured_rotation_and_server_id() {
     for _ in 0..64 {
         let cid = gen.generate_cid();
         let bytes: &[u8] = &cid;
-        assert_eq!(bytes.len(), cfg.cid_len());
+        assert_eq!(bytes.len(), 11);
+        assert_eq!(bytes[0] >> 5, 3);
+        assert_eq!(&bytes[1..3], &[0xAB, 0xCD]);
         assert_eq!(decode_config_rotation(bytes), Some(3));
         assert_eq!(decode_server_id(bytes, 2), Some(&[0xAB, 0xCD][..]));
     }
@@ -73,16 +75,18 @@ fn nonces_differ_across_many_generations() {
     let mut gen = QuicLbCidGenerator::new(cfg.clone());
     let mut seen = HashSet::new();
     let mut low_bits = HashSet::new();
+    let mut nonces = HashSet::new();
     for _ in 0..1000 {
         let cid = gen.generate_cid();
         let bytes: &[u8] = &cid;
+        nonces.insert(bytes[3..].to_vec());
         low_bits.insert(bytes[0] & 0b0001_1111);
         assert!(
             seen.insert(bytes.to_vec()),
             "a repeated CID would spin quinn's new_cid uniqueness loop"
         );
     }
-    assert_eq!(seen.len(), 1000);
+    assert_eq!(nonces.len(), 1000);
     // The five low bits are random, not a constant (§3.3). Seeing at least
     // half the codepoints in 1000 draws is overwhelming for a real CSPRNG.
     assert!(
@@ -160,4 +164,19 @@ fn factory_builds_generators_that_agree_on_the_server_id() {
 #[test]
 fn cid_lifetime_is_none_so_quinn_does_not_time_out_cids() {
     assert_eq!(QuicLbCidGenerator::new(config()).cid_lifetime(), None);
+}
+
+#[test]
+fn raw_quic_lb_parser_distinguishes_null_from_invalid_or_configured_options() {
+    for json in [serde_json::json!({}), serde_json::json!({"quicLb":null})] {
+        assert!(parse_quic_lb_options(&json).expect("no routing").is_none());
+    }
+    assert!(
+        matches!(parse_quic_lb_options(&serde_json::json!({"quicLb":false})),Err(message) if message=="quicLb must be an object")
+    );
+    assert!(
+        parse_quic_lb_options(&serde_json::json!({"quicLb":{"serverId":[1],"nonceLen":8}}))
+            .expect("configured")
+            .is_some()
+    );
 }

@@ -17,6 +17,9 @@ impl std::fmt::Debug for BatchedUdpSocket {
     }
 }
 
+#[cfg(test)]
+static PANIC_ON_START: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl BatchedUdpSocket {
     pub(crate) fn spawn(
         inner: Arc<dyn AsyncUdpSocket>,
@@ -47,6 +50,10 @@ impl BatchedUdpSocket {
             .name("wt-udp-send-batch".to_string())
             .spawn(move || {
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    #[cfg(test)]
+                    if PANIC_ON_START.swap(false, Ordering::SeqCst) {
+                        panic!("flusher failure probe");
+                    }
                     flusher_loop(rx, flusher_socket, batch, wait, &flusher_backpressure)
                 }));
                 if outcome.is_err() {
@@ -199,4 +206,27 @@ impl AsyncUdpSocket for BatchedUdpSocket {
     fn may_fragment(&self) -> bool {
         self.inner.may_fragment()
     }
+}
+
+#[tokio::test]
+async fn flusher_panic_closes_the_socket_instead_of_leaving_a_stalled_driver() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(false);
+        return;
+    }
+    let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    sender.set_nonblocking(true).unwrap();
+    let worker = sender.try_clone().unwrap();
+    let inner =
+        wtransport::quinn::Runtime::wrap_udp_socket(&wtransport::quinn::TokioRuntime, sender)
+            .unwrap();
+    PANIC_ON_START.store(true, Ordering::SeqCst);
+    let mut socket = BatchedUdpSocket::spawn(inner, worker, 16, Duration::ZERO).unwrap();
+    socket.flusher.take().unwrap().join().unwrap();
+    let error = socket.backpressure.check().unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert!(
+        error.to_string().contains("UDP batch output terminated"),
+        "{error}"
+    );
 }

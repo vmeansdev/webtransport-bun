@@ -91,3 +91,19 @@ impl Drop for ClientLinePlace {
         }
     }
 }
+
+#[tokio::test]
+async fn stale_turn_notification_does_not_skip_the_front_or_end_the_wait() {
+    use std::future::Future;
+    use std::task::{Context, Waker};
+    let line = Arc::new(ClientSendLine::default());
+    let first = ClientSendLine::join(&line);
+    let second = ClientSendLine::join(&line);
+    second.turn.notify_one();
+    let mut waiting =
+        Box::pin(second.wait_turn(Instant::now() + std::time::Duration::from_secs(5)));
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(waiting.as_mut().poll(&mut cx).is_pending());
+    drop(first);
+    assert_eq!(waiting.as_mut().poll(&mut cx), std::task::Poll::Ready(true));
+}

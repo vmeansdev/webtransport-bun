@@ -62,6 +62,10 @@ fn a_slightly_late_cursor_keeps_the_cadence() {
 
 #[test]
 fn a_cursor_past_the_horizon_restarts_instead_of_bursting() {
+    if std::env::var(CHILD).as_deref() != Ok("reset") {
+        run_pacer_child("reset");
+        return;
+    }
     let cfg = cfg(75_000, 32);
     let mut core = PacerCore::new(&cfg);
     let start = Instant::now();
@@ -77,9 +81,8 @@ fn a_cursor_past_the_horizon_restarts_instead_of_bursting() {
         "a long stall must not owe the schedule a catch-up burst"
     );
     assert_eq!(core.resets, 1);
-    // The process-wide counter the stats report moved too. Only a lower
-    // bound is sound: parallel tests may add their own resets.
-    assert!(RESETS.load(Ordering::Relaxed) > before);
+    // No other schedule can contribute to the child process counter.
+    assert_eq!(RESETS.load(Ordering::Relaxed), before + 1);
 }
 
 /// The paced envelope is a set: every target carries its own decision, and a
@@ -909,5 +912,69 @@ fn diagnostic_priority_warns_only_for_malformed_configuration() {
                 .count(),
             usize::from(enabled)
         );
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn priority_discloses_the_kernel_result_even_after_scheduler_refusal() {
+    // Limit scheduling changes and the achieved snapshot to this child.
+    if std::env::var(CHILD).as_deref() != Ok("readback") {
+        run_pacer_child("readback");
+        return;
+    }
+    let achieved = apply_priority(&PriorityRequest {
+        // Zero is outside SCHED_RR's range, even with CAP_SYS_NICE.
+        rr_priority: Some(0),
+        nice: Some(-20),
+        malformed: false,
+    });
+    *priority_achieved().lock().unwrap() = Some(achieved);
+    let value = &priority_json()["achieved"];
+    assert!(value["schedErrno"].as_i64().is_some_and(|e| e > 0));
+    // SAFETY: Both getters address this thread and param is valid writable storage.
+    let mut param = libc::sched_param { sched_priority: 0 };
+    let nice = unsafe {
+        assert_eq!(libc::sched_getparam(0, &mut param), 0);
+        *libc::__errno_location() = 0;
+        let level = libc::getpriority(libc::PRIO_PROCESS as _, 0);
+        assert_eq!(*libc::__errno_location(), 0);
+        level
+    };
+    assert_eq!(value["rtPriority"], param.sched_priority);
+    assert_eq!(value["nice"], nice);
+    if nice != -20 {
+        assert!(value["niceErrno"].as_i64().is_some_and(|e| e > 0));
+    }
+}
+
+#[cfg(target_os = "linux")]
+thread_local! {
+    static PARAM_RESULT: std::cell::Cell<Option<(i32, i32)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn sched_getparam(pid: libc::pid_t, param: &mut libc::sched_param) -> i32 {
+    if let Some((status, priority)) = PARAM_RESULT.take() {
+        param.sched_priority = priority;
+        return status;
+    }
+    // SAFETY: the caller supplies valid writable storage for the kernel result.
+    unsafe { libc::sched_getparam(pid, param) }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn priority_uses_the_returned_parameter_only_when_the_query_succeeds() {
+    if std::env::var(CHILD).as_deref() != Ok("param") {
+        run_pacer_child("param");
+        return;
+    }
+    // A failed syscall may leave unusable data in the output slot.
+    for (status, written, expected) in [(0, 37, 37), (-1, 81, 0)] {
+        PARAM_RESULT.set(Some((status, written)));
+        let achieved = apply_priority(&PriorityRequest::default());
+        *priority_achieved().lock().unwrap() = Some(achieved);
+        assert_eq!(priority_json()["achieved"]["rtPriority"], expected);
     }
 }
