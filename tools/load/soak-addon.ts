@@ -109,7 +109,7 @@ export function resolveRssCeilMb(
 	return Math.min(value, proportional);
 }
 
-const RSS_CEIL_MB = resolveRssCeilMb(process.env.SOAK_RSS_CEIL_MB, SESSIONS);
+export const RSS_CEIL_MB = resolveRssCeilMb(process.env.SOAK_RSS_CEIL_MB, SESSIONS);
 const MAX_AGGREGATE_GAP_MS = parseInt(
 	process.env.SOAK_MAX_SEGMENT_GAP_MS ?? `${5 * 60 * 1000}`,
 	10,
@@ -1144,7 +1144,9 @@ function gitTreeDirty(): boolean {
 
 /** Both delivery knobs come from the library's own resolved snapshot; the
  * harness never re-parses `WEBTRANSPORT_DATAGRAM_BATCH` itself. */
-function resolveH7Delivery(mainLoad: LoadClientSummary): H7DeliveryRecord {
+export function resolveH7Delivery(
+	mainLoad: Pick<LoadClientSummary, "datagramsSent" | "datagramsReceived">,
+): H7DeliveryRecord {
 	const testing = __TESTING__ as unknown as {
 		datagramBatchConfigForTests: () => {
 			batchSize: number;

@@ -1774,11 +1774,44 @@ describe("h7 hosted evidence contract", () => {
 	});
 
 	test("records the resolved knob and ceiling and carries them into the aggregate", () => {
-		const harness = readFileSync(HARNESS, "utf8");
-		expect(harness).toContain("datagramBatchResolved");
-		expect(harness).toContain("rssCeilMb: RSS_CEIL_MB");
-		expect(harness).toContain("datagramBatchConfigForTests");
-		expect(harness).toContain("nativePayloadDeliveryModeForTests");
+		// The knobs are resolved at import. Use a fresh process with a
+		// request above both caps, distinct from either resolved value.
+		const probe = spawnSync(
+			process.execPath,
+			[
+				"-e",
+				`import { resolveH7Delivery, RSS_CEIL_MB } from ${JSON.stringify(HARNESS)};
+				console.log(JSON.stringify({ ceiling: RSS_CEIL_MB,
+					delivery: resolveH7Delivery({datagramsSent: 4, datagramsReceived: 3}) }));`,
+			],
+			{
+				env: {
+					...process.env,
+					SOAK_SESSIONS: "250",
+					SOAK_RSS_CEIL_MB: "1750",
+					WEBTRANSPORT_DATAGRAM_BATCH: "999",
+					WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS: "0",
+					WEBTRANSPORT_PAYLOAD_DELIVERY: "buffer-copy",
+				},
+				encoding: "utf8",
+				timeout: 10000,
+			},
+		);
+		expect(probe.status, probe.stderr).toBe(0);
+		expect(JSON.parse(probe.stdout)).toEqual({
+			ceiling: 1024,
+			delivery: {
+				datagramBatchRequested: "999",
+				datagramBatchResolved: 256,
+				payloadDeliveryRequested: "buffer-copy",
+				payloadDeliveryResolved: "buffer-copy",
+				diagnosticsEnabled: false,
+				diagnostics: null,
+				datagramsSent: 4,
+				datagramsReceived: 3,
+				deliveryRatio: 0.75,
+			},
+		});
 
 		const aggregate = aggregateSegments([h7Segment()]) as unknown as Record<
 			string,
