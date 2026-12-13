@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { runBroadcastClients } from "../../../../examples/scenarios/broadcast/client.js";
 import { startBroadcastServer } from "../../../../examples/scenarios/broadcast/server.js";
 import { generateDevTls } from "../../../../examples/scenarios/shared/dev-tls.js";
-import { forEachWithTimeout } from "../helpers/harness.js";
+import { forEachWithTimeout, withTimeout } from "../helpers/harness.js";
 
 const SERVER_CLI = resolve(
 	import.meta.dir,
@@ -76,11 +76,16 @@ describe("scenario example: broadcast", () => {
 			expect(report.subscribers).toBe(20);
 			expect(report.silentSessions).toBe(0);
 			expect(report.received).toBeGreaterThan(0);
-			expect(report.delivery).toBeGreaterThan(0.5);
+			expect(report.expected).toBeGreaterThanOrEqual(report.subscribers);
+			expect(report.received).toBeGreaterThan(report.expected / 2);
+			expect(report.delivery).toBeCloseTo(report.received / report.expected, 5);
 			const stats = ticker.stats();
 			expect(stats.ticks).toBeGreaterThan(0);
 			expect(stats.accepted).toBeGreaterThan(0);
 			expect(stats.queueFull).toBe(0);
+			const metrics = ticker.server.metricsSnapshot();
+			expect(metrics.datagramMirrorCalls).toBe(stats.ticks);
+			expect(metrics.datagramMirrorPacedCalls).toBe(0);
 		} finally {
 			await ticker.close();
 		}
@@ -131,7 +136,9 @@ describe("scenario example: broadcast", () => {
 			expect(report.connectFailures).toBe(0);
 			expect(report.subscribers).toBe(20);
 			expect(report.silentSessions).toBe(0);
-			expect(report.delivery).toBeGreaterThan(0.5);
+			expect(report.expected).toBeGreaterThanOrEqual(report.subscribers);
+			expect(report.received).toBeGreaterThan(report.expected / 2);
+			expect(report.delivery).toBeCloseTo(report.received / report.expected, 5);
 
 			// The CLI prints its counters every 5 s. Read the next line rather
 			// than sending SIGINT: Windows has no signals, so a SIGINT handler
@@ -147,8 +154,11 @@ describe("scenario example: broadcast", () => {
 			expect(final.datagramMirrorCalls).toBe(0);
 		} finally {
 			child.kill("SIGKILL");
-			await Promise.race([child.exited, Bun.sleep(5000)]);
-			rmSync(dir, { recursive: true, force: true });
+			try {
+				await withTimeout(child.exited, 5000, "broadcast child exit");
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
 		}
 	}, 30_000);
 });

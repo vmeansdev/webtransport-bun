@@ -95,3 +95,27 @@ it("omits unavailable transport drop and abandonment counters and preserves expl
 		);
 	}
 });
+
+it("retains cumulative Rust histogram counts and applies labels to every sample", () => {
+	const legacy = {
+		...snapshot,
+		handshake_latency: {
+			le: [0.001, 0.005],
+			cumulative_count: [1, 3],
+			count: 4,
+			sum_secs: 0.021,
+		},
+	};
+	const samples = metricsToPrometheus(legacy, { "node-id": 'a"b' })
+		.split("\n")
+		.filter((line) =>
+			line.startsWith("webtransport_handshake_latency_seconds_"),
+		);
+	expect(samples).toEqual([
+		'webtransport_handshake_latency_seconds_bucket{le="0.001",node_id="a\\"b"} 1',
+		'webtransport_handshake_latency_seconds_bucket{le="0.005",node_id="a\\"b"} 3',
+		'webtransport_handshake_latency_seconds_bucket{le="+Inf",node_id="a\\"b"} 4',
+		'webtransport_handshake_latency_seconds_count{node_id="a\\"b"} 4',
+		'webtransport_handshake_latency_seconds_sum{node_id="a\\"b"} 0.021',
+	]);
+});

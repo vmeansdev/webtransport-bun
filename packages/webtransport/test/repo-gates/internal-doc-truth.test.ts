@@ -86,6 +86,7 @@ describe("documentation truth policy", () => {
 			const policy = getAt(fixture.registry.claims, 0).producers?.[0] ?? {};
 			policy.workflow = ".github/workflows/scratch.yml";
 		});
+		expect(unknown.status).toBe(1);
 		expect(unknown.stderr).toContain(
 			"workflow .github/workflows/scratch.yml does not exist",
 		);
@@ -103,6 +104,7 @@ describe("documentation truth policy", () => {
 			const policy = getAt(fixture.registry.claims, 0).producers?.[0] ?? {};
 			policy.jobs = ["lint"];
 		});
+		expect(job.status).toBe(1);
 		expect(job.stderr).toContain(".github/workflows/test.yml has no job lint");
 		const artifact = runPolicy((fixture) => {
 			const policy = getAt(fixture.registry.claims, 1).producers?.[0] ?? {};
@@ -446,6 +448,7 @@ describe("documentation truth policy", () => {
 
 	it("accepts a state-neutral package README", () => {
 		const result = runPolicy(() => {});
+		expect(result.status, result.stderr).toBe(0);
 		expect(result.stderr).not.toContain("packages/webtransport/README.md");
 	});
 

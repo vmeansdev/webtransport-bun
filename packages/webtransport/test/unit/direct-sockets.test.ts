@@ -1,15 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import {
-	WasmTransportManager,
 	normalizeWasmEndpointOptions,
+	WasmTransportManager,
 } from "../../src/wasm/api.js";
-import { fakeModuleWithHostTokens } from "../helpers/wasm-limits-setup.js";
+import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import {
 	DIRECT_SOCKETS_MAX_PENDING_WRITE_BYTES,
 	DIRECT_SOCKETS_MAX_PENDING_WRITES,
 	DirectSocketsUdpTransport,
 } from "../../src/wasm/transport/direct-sockets.js";
+import { fakeModuleWithHostTokens } from "../helpers/wasm-limits-setup.js";
 
 type Deferred = {
 	resolve: () => void;
@@ -104,10 +104,8 @@ describe("Direct Sockets UDP backpressure", () => {
 			for (let i = 0; i < DIRECT_SOCKETS_MAX_PENDING_WRITES; i += 1) {
 				transport.send(payload, { address: "127.0.0.1", port: 4433 });
 			}
-			transport.send(new Uint8Array(DIRECT_SOCKETS_MAX_PENDING_WRITE_BYTES), {
-				address: "127.0.0.1",
-				port: 4433,
-			});
+			// A one-byte overflow isolates count from the independent byte cap.
+			transport.send(payload, { address: "127.0.0.1", port: 4433 });
 			payload[0] = 99;
 
 			await waitFor(() => state.writes.length === 1, "first UDP write");
@@ -120,12 +118,14 @@ describe("Direct Sockets UDP backpressure", () => {
 			expect(transport.droppedWriteCount).toBe(1);
 			expect(state.writes[0]?.data).toEqual(Uint8Array.of(7));
 
-			while (transport.pendingWriteCount > 0) {
+			for (let i = 0; i < DIRECT_SOCKETS_MAX_PENDING_WRITES; i++) {
 				await waitFor(() => state.deferred.length > 0, "pending UDP writer");
 				state.deferred.shift()?.resolve();
 				await Bun.sleep(0);
 			}
+			expect(transport.pendingWriteCount).toBe(0);
 			expect(transport.pendingWriteBytes).toBe(0);
+			expect(state.writes).toHaveLength(DIRECT_SOCKETS_MAX_PENDING_WRITES);
 			expect(writableNotifications).toBeGreaterThan(0);
 
 			await transport.close();
@@ -136,6 +136,48 @@ describe("Direct Sockets UDP backpressure", () => {
 			} else {
 				(globalThis as { UDPSocket?: unknown }).UDPSocket = prior;
 			}
+		}
+	});
+
+	test("the byte cap rejects a single excess byte with count capacity still available", async () => {
+		const state: FakeSocketState = { deferred: [], writes: [], closed: false };
+		const prior = installFakeSocket(state);
+		try {
+			const dest = { address: "127.0.0.1", port: 4433 };
+			const transport = await DirectSocketsUdpTransport.connect(
+				dest.address,
+				dest.port,
+			);
+			try {
+				transport.send(Uint8Array.of(1), dest);
+				transport.send(
+					new Uint8Array(DIRECT_SOCKETS_MAX_PENDING_WRITE_BYTES - 1),
+					dest,
+				);
+				expect(transport.pendingWriteBytes).toBe(4_194_304);
+				expect(transport.droppedWriteCount).toBe(0);
+				transport.send(Uint8Array.of(2), dest);
+				expect(transport.pendingWriteCount).toBe(2);
+				expect(transport.pendingWriteBytes).toBe(4_194_304);
+				expect(transport.droppedWriteCount).toBe(1);
+				await waitFor(
+					() => state.deferred.length === 1,
+					"active byte-cap write",
+				);
+				state.deferred.shift()?.resolve();
+				await waitFor(
+					() => transport.pendingWriteCount === 1,
+					"return one byte",
+				);
+				transport.send(Uint8Array.of(3), dest);
+				expect(transport.pendingWriteBytes).toBe(4_194_304);
+				expect(transport.droppedWriteCount).toBe(1);
+			} finally {
+				await transport.close();
+			}
+			expect(transport.pendingWriteBytes).toBe(0);
+		} finally {
+			(globalThis as { UDPSocket?: unknown }).UDPSocket = prior;
 		}
 	});
 

@@ -13,6 +13,7 @@ import {
 	WebTransport,
 } from "../../src/index.js";
 import {
+	normalizeRingBytes,
 	openReadSinkOnNativeHandle,
 	type SinkCapableNativeHandle,
 	validateStreamSinkOptions,
@@ -60,12 +61,12 @@ const BAD_SINK_OPTIONS: [string, unknown][] = [
 ];
 
 const neverNative = new Proxy({} as SinkCapableNativeHandle, {
-	get: () => () => {
+	get: () => {
 		throw new Error("the native handle must not be reached");
 	},
 });
 const neverWasm = new Proxy({} as WasmSinkStream, {
-	get: () => () => {
+	get: () => {
 		throw new Error("the wasm stream must not be reached");
 	},
 });
@@ -85,7 +86,15 @@ describe("openReadSink options", () => {
 		});
 	}
 
-	it("accepts every documented value", () => {
+	it("normalizes positive requests to a bounded power of two", () => {
+		expect(normalizeRingBytes(undefined)).toBe(4 * 1024 * 1024);
+		expect(normalizeRingBytes(1)).toBe(65_536);
+		expect(normalizeRingBytes(65_536)).toBe(65_536);
+		expect(normalizeRingBytes(65_536.5)).toBe(131_072);
+		expect(normalizeRingBytes(2 ** 30 + 1)).toBe(2 ** 30);
+	});
+
+	it("accepts documented sink settings", () => {
 		for (const opts of [
 			undefined,
 			{},
@@ -95,6 +104,15 @@ describe("openReadSink options", () => {
 			{ clock: "wall" },
 			{ backpressureTimeoutMs: 1, idleTimeoutMs: 2 ** 31 - 1 },
 			{ ringBytes: 65_536.5 },
+			...([1, 2, 4, 8] as const).map((lengthWidth) => ({
+				framing: {
+					...FRAMING,
+					headerBytes: 8,
+					lengthWidth,
+					endianness: "le",
+					lengthIncludesHeader: true,
+				},
+			})),
 			{
 				framing: {
 					...FRAMING,
