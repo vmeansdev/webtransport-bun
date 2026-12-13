@@ -212,7 +212,8 @@ impl ClientBidiStreamHandle {
         match done_rx.await {
             Ok(Ok(())) => Ok(()),
             Ok(Err(fault)) => Err(fault.into_napi()),
-            Err(_) => Err(napi::Error::from_reason("E_STREAM_RESET")),
+            // Queue drain can drop the reply after recording STOP_SENDING or closure.
+            Err(_) => Err(ended_half_error(Some(&state))),
         }
     }
 }

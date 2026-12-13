@@ -2213,3 +2213,71 @@ fn a_stop_is_answered_with_the_peers_own_wire_code() {
         .expect("varint");
     assert_eq!(stop_answer_code(app), app);
 }
+
+#[derive(Clone, Copy)]
+enum FinishReply {
+    Dropped,
+    Success,
+    Error,
+}
+
+async fn check_finish_reply(
+    waiter: impl std::future::Future<Output = napi::Result<()>>,
+    mut rx: mpsc::Receiver<StreamCmd>,
+    state: WriteErrorSlot,
+    fault: Option<StreamFault>,
+    reply: FinishReply,
+    expected: std::result::Result<(), &'static str>,
+) {
+    tokio::pin!(waiter);
+    assert!(poll_once(waiter.as_mut()).is_none());
+    let StreamCmd::FinishWithAck(done) = rx.try_recv().expect("FIN queued") else {
+        panic!("expected acknowledgement sender")
+    };
+    // The bridge records a terminal fault before draining pending commands.
+    if let Some(reason) = fault {
+        state.record_fault(reason);
+    }
+    match reply {
+        FinishReply::Dropped => drop(done),
+        FinishReply::Success => done.send(Ok(())).unwrap(),
+        FinishReply::Error => done.send(Err(StreamFault::PeerStopped(42))).unwrap(),
+    }
+    let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), waiter)
+        .await
+        .expect("finish must settle")
+        .map_err(|error| error.reason);
+    assert_eq!(outcome, expected.map_err(String::from));
+}
+
+#[tokio::test]
+async fn finish_ack_preserves_the_bridge_fault_only_when_the_reply_is_lost() {
+    let closed = Some(StreamFault::Code("E_SESSION_CLOSED"));
+    for (fault, reply, expected) in [
+        (None, FinishReply::Dropped, Err("E_STREAM_RESET")),
+        (
+            Some(StreamFault::PeerStopped(41)),
+            FinishReply::Dropped,
+            Err("E_STOP_SENDING: stream stopped by peer (code 41)"),
+        ),
+        (closed, FinishReply::Dropped, Err("E_SESSION_CLOSED")),
+        (closed, FinishReply::Success, Ok(())),
+        (
+            closed,
+            FinishReply::Error,
+            Err("E_STOP_SENDING: stream stopped by peer (code 42)"),
+        ),
+    ] {
+        let (tx, rx) = mpsc::channel(1);
+        let state = WriteState::new(BridgeRuntime::Server);
+        let uni = ClientUniSendHandle::new_with_budget_and_slot(tx, None, Some(state.clone()));
+        check_finish_reply(uni.finish_wait_inner(), rx, state, fault, reply, expected).await;
+
+        let (tx, rx) = mpsc::channel(1);
+        let (_read_tx, read_rx) = mpsc::channel(1);
+        let (stop_tx, _stop_rx) = oneshot::channel();
+        let bidi = ClientBidiStreamHandle::new(read_rx, tx, stop_tx);
+        let state = bidi.write_state_or_init().expect("bidi write state");
+        check_finish_reply(bidi.finish_wait_inner(), rx, state, fault, reply, expected).await;
+    }
+}
