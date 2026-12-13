@@ -356,6 +356,13 @@ describe("wasm facade incoming streams", () => {
 		await readable.cancel();
 		expect(incoming.calls).toEqual(["resume", "pause", "stop:0"]);
 		expect(retained.released).toBe(true);
+		const late = reservation(1);
+		incoming.pushData(Uint8Array.of(7), false, late);
+		expect(late.released).toBe(true);
+		expect(incoming.calls).toEqual(["resume", "pause", "stop:0"]);
+		expect(() =>
+			(readable as unknown as { openReadSink(): unknown }).openReadSink(),
+		).toThrow("E_SINK_READ_ACTIVE");
 	});
 
 	// The cancel reason IS the STOP_SENDING application code, matching what the
