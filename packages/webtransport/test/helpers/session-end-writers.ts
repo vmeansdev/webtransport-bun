@@ -98,6 +98,7 @@ export async function startServer(
 	cleanups: (() => unknown)[],
 	idle: boolean,
 	portable = false,
+	nativeSessionBytes?: number,
 ) {
 	if (!wasm || !cert) throw new Error("wasm pkg unavailable");
 	const sessions: Loose[] = [];
@@ -131,7 +132,10 @@ export async function startServer(
 			port: 0,
 			tls,
 			onSession,
-			limits: lim,
+			limits:
+				nativeSessionBytes === undefined
+					? lim
+					: { ...lim, maxQueuedBytesPerSession: nativeSessionBytes },
 		});
 		cleanups.push(() => srv.close());
 		return { srv, sessions, port: srv.address.port, vanish: () => {} };
