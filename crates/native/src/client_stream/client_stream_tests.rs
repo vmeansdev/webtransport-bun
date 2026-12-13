@@ -2434,3 +2434,38 @@ async fn live_deferred_uni_installs_one_receiver_even_when_ensured_twice() {
     .await
     .expect("deferred uni bridge must deliver the first peer chunk");
 }
+
+#[tokio::test]
+async fn read_group_selects_the_requested_read_and_forwards_the_batch_budget() {
+    use std::cell::{Cell, RefCell};
+    use std::future::ready;
+    use std::time::Duration;
+
+    // The same EOF can arrive via either path. Observe the actual read calls.
+    for (budget, singles, batches) in [(0, 1, vec![]), (1, 0, vec![1]), (12345, 0, vec![12345])] {
+        let group = crate::read_group::StreamReadGroup::new();
+        group.prepare(7, 65536).unwrap();
+        let single_calls = Cell::new(0);
+        let batch_calls = RefCell::new(Vec::new());
+        let feed = read_single::feed_read_group(
+            group.id(),
+            7,
+            budget,
+            || {
+                single_calls.set(single_calls.get() + 1);
+                ready(Ok(None))
+            },
+            |limit| {
+                batch_calls.borrow_mut().push(limit);
+                ready(Ok(None))
+            },
+        );
+        let result = tokio::time::timeout(Duration::from_secs(3), feed)
+            .await
+            .expect("EOF must terminate the feeder");
+        assert_eq!(result, None, "budget {budget}");
+        assert_eq!(single_calls.get(), singles, "budget {budget}");
+        assert_eq!(batch_calls.into_inner(), batches, "budget {budget}");
+        assert_eq!(group.live_keys(), 0, "budget {budget}");
+    }
+}
