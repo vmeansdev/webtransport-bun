@@ -155,20 +155,6 @@
       "score": "7.5",
       "sourceSha256": "b73d99c36983c4c0cb47e6cc38ba7f723e2f924e397aedd63bf9b8e4cf6a57a9",
       "flowsSha256": "7236b9157453dc1ee1e87d746b61e731b1781a968446fc28f7ca8f776c6068d3"
-    },
-    {
-      "alert": 72,
-      "rule": "js/regex-injection",
-      "path": "scripts/test-parallel.ts",
-      "region": [
-        66,
-        52,
-        66,
-        53
-      ],
-      "score": "7.5",
-      "sourceSha256": "ca038552a5b4455983a68ab09ff4c4575e063cab944422a7a9ee84b82a3de8e1",
-      "flowsSha256": "5850be5c15bbc4bb5fa75ee44e5a4afee63bf010667e7ab1e30c7c3190b83156"
     }
   ]
 }

@@ -63,7 +63,7 @@ if (!Number.isInteger(workers) || workers < 1) {
 const files = [...new Glob("**/*.test.ts").scanSync({ cwd: dir })]
 	.map((f) => join(dir, f).replaceAll("\\", "/"))
 	.filter((f) => !f.includes("node_modules/"))
-	.filter((f) => !ignored.some((glob) => glob.match(f)))
+	.filter((f) => !ignored.some((glob) => Glob.prototype.match.call(glob, f)))
 	.sort();
 if (files.length === 0) {
 	console.error(`test-parallel: no test files under ${dir}`);
