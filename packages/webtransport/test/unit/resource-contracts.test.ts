@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { sendDatagramMirrorChecked } from "../../src/native/datagrams/datagram-mirror-core.js";
+import { normalizeRingBytes } from "../../src/sink/sink.js";
 import { ServerBidiResource } from "../../src/native/streams/web-streams-server-resource.js";
 import {
 	decodeMirrorAdmission,
@@ -404,5 +406,26 @@ test("a failed native reset does not obscure write failure or close the readable
 		expect(resource.readOwner.current()).toMatchObject({ id: 77 });
 		resource.readOwner.onEnd();
 		expect(events).toEqual(["reset:0", "dispose", "released"]);
+	}
+});
+
+test("mirror rejects non-array targets before dispatch", () => {
+	let dispatched = false;
+	expect(() =>
+		sendDatagramMirrorChecked(
+			() => {
+				dispatched = true;
+				throw new Error("unexpected dispatch");
+			},
+			"peer" as never,
+			Uint8Array.of(1),
+		),
+	).toThrow(TypeError);
+	expect(dispatched).toBe(false);
+});
+
+test("ring normalization rejects nonpositive and nonfinite sizes before clamping", () => {
+	for (const size of [0, -1, Number.NaN, Infinity, -Infinity]) {
+		expect(() => normalizeRingBytes(size)).toThrow(/E_SINK_BAD_OPTIONS/);
 	}
 });

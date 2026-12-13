@@ -79,7 +79,25 @@ describe("WasmServerSession native-shaped surface", () => {
 		} as unknown as WasmSession;
 		const ss = toWasmServerSession(fake);
 		expect(ss.id).toBe("7");
+		expect(ss.sessionId).toBe(7n);
 		expect(ss.peer).toEqual({ ip: "127.0.0.1", port: 4433 });
+	});
+
+	test("stream callback receives the original stream and claims the callback surface", () => {
+		const stream = {};
+		let delivered: unknown;
+		const facade = toWasmServerSession({
+			onIncomingStream(cb: (value: unknown) => void) {
+				cb(stream);
+			},
+		} as unknown as WasmSession);
+		facade.onIncomingStream((value) => {
+			delivered = value;
+		});
+		expect(delivered).toBe(stream);
+		expect(() => facade.incomingBidirectionalStreams).toThrow(
+			expect.objectContaining({ code: "E_INVALID_ARGUMENT" }),
+		);
 	});
 
 	test.skipIf(!wasmAvailable)(
@@ -287,6 +305,12 @@ describe("WasmServerSession native-shaped surface", () => {
 					strictW3CErrors: true,
 				});
 				viaWeb.incomingDatagrams();
+				expect(() => viaWeb.onIncomingStream(() => {})).toThrow(
+					expect.objectContaining({
+						code: "E_INVALID_ARGUMENT",
+						name: "TypeError",
+					}),
+				);
 				expect(() => viaWeb.onDatagram(() => {})).toThrow(
 					expect.objectContaining({
 						code: "E_INVALID_ARGUMENT",
