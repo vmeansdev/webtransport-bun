@@ -11,7 +11,13 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
-	block,
+	nextWithTimeout,
+	readWithTimeout,
+	waitFor,
+	withTimeout,
+} from "../helpers/harness.js";
+import {
+	blockAll,
 	type Engine,
 	type Loose,
 	openClient,
@@ -20,12 +26,6 @@ import {
 	WAIT_MS,
 	writerOf,
 } from "../helpers/session-end-writers.js";
-import {
-	nextWithTimeout,
-	readWithTimeout,
-	waitFor,
-	withTimeout,
-} from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
 
 const ENGINES: Engine[] = ["native", "wasm"];
@@ -151,16 +151,25 @@ async function oneCase(receiver: Receiver, peer: Engine, ending: Ending) {
 				writers.push(w);
 			}
 		}
-		const blocked = await Promise.all(writers.map(block));
+		// A 256 KiB write sometimes completed during teardown with a
+		// native Node receiver. Admission and remote close can race.
+		// Keep the write larger than the queue, receive window and read-ahead.
+		const largeWrite =
+			receiver.side === "client" &&
+			receiver.api === "node" &&
+			receiver.engine === "native" &&
+			peer === "native";
+		const blocked = await blockAll(
+			writers,
+			largeWrite ? 2 * 1024 * 1024 : undefined,
+		);
 
 		if (ending === "client close") client.close();
 		else if (ending === "session close")
 			session.close({ code: 7, reason: "bye" });
 		else void Promise.resolve(rig.srv.close()).catch(() => {});
 
-		const outcomes = await Promise.all(
-			blocked.map((b) => settle(b.pending, WAIT_MS)),
-		);
+		const outcomes = await Promise.all(blocked.map((p) => settle(p, WAIT_MS)));
 		expect(held.every((h) => h !== undefined)).toBe(true);
 		return writers.map((w, i) => {
 			const e = outcomes[i] as Loose;

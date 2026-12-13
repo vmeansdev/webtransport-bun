@@ -6,7 +6,7 @@
 import { expect } from "bun:test";
 import { withTimeout } from "./harness.js";
 import {
-	block,
+	blockAll,
 	type ClientApi,
 	type Ending,
 	type Engine,
@@ -113,9 +113,7 @@ export async function runCase(c: Case): Promise<void> {
 		const writers = all.filter((w) =>
 			w.name.startsWith("client") ? watchClient : watchServer,
 		);
-		const blocked = (await Promise.all(writers.map(block))).map(
-			(b) => b.pending,
-		);
+		const blocked = await blockAll(writers);
 
 		if (c.ending === "client close") client.close();
 		else if (c.ending === "session close")

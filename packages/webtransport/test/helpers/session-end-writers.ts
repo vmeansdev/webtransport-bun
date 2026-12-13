@@ -4,11 +4,12 @@
  * writers on every stream kind that a test fills until a write stays blocked
  * on flow control.
  */
-import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
-import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
+
 import { connect, createServer, WebTransport } from "../../src/index.js";
 import { createServer as createPortableServer } from "../../src/portable.js";
+import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
 import { createServer as createWasmServer } from "../../src/wasm/server/wasm-create-server.js";
+import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import { nextWithTimeout, readWithTimeout, withTimeout } from "./harness.js";
 import { loadWasmModule, wasmAvailable } from "./wasm-availability.js";
 
@@ -29,8 +30,8 @@ export type Writer = {
 export type Loose = any;
 
 export const WAIT_MS = 5000;
-const CHUNK = 256 * 1024;
-const PENDING_MS = 1000;
+export { blockAll } from "./blocked-writers.js";
+
 // The receive side must not give up on the unread stream before the session ends.
 const limits = { backpressureTimeoutMs: 30_000 };
 const vanishLimits = {
@@ -79,23 +80,6 @@ export function writerOf(name: string, stream: Loose): Writer {
 				),
 			),
 	};
-}
-
-/**
- * Write until one write stays pending, and return that write boxed so the
- * caller's await does not wait for it.
- */
-export async function block(w: Writer): Promise<{ pending: Promise<unknown> }> {
-	for (let i = 0; i < 400; i++) {
-		const p = w.write(new Uint8Array(CHUNK));
-		p.catch(() => {});
-		if (
-			(await Promise.race([p.then(() => "written"), sleep(PENDING_MS)])) ===
-			"pending"
-		)
-			return { pending: p };
-	}
-	throw new Error(`${w.name}: never blocked`);
 }
 
 export function settle(p: Promise<unknown>, ms: number): Promise<unknown> {
