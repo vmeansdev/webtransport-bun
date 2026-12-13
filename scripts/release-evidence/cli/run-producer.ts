@@ -62,6 +62,7 @@ export function verifiedRunProducer(
 		);
 	const sourceProblem = runSourceProblem(run, commit);
 	if (sourceProblem) throw new Error(`run ${runId} ${sourceProblem}`);
+	const path = runWorkflowPath(repository, runId, root);
 	if (run.status === "completed") {
 		if (status === "passed" && run.conclusion !== "success")
 			throw new Error(
@@ -69,12 +70,15 @@ export function verifiedRunProducer(
 			);
 	} else {
 		const self =
+			run.status === "in_progress" &&
+			run.workflowName === "release" &&
+			workflowPathOf(path) === ".github/workflows/release.yml" &&
 			process.env.GITHUB_RUN_ID === runId &&
 			process.env.GITHUB_SHA === commit &&
 			process.env.GITHUB_REPOSITORY === repository;
 		if (!self)
 			throw new Error(
-				`run ${runId} is ${run.status}; only a completed run, or the run packaging its own evidence, can be a producer`,
+				`run ${runId} is ${run.status}; only a completed run, or the in-progress release run packaging its own evidence, can be a producer`,
 			);
 		const failed = (run.jobs ?? []).filter(
 			(job) =>
@@ -99,7 +103,6 @@ export function verifiedRunProducer(
 	// Producer policy from the registry pinned at the candidate: the run must
 	// be the registered workflow file (reviewed content), with the registered
 	// job having succeeded, and the artifact must carry a registered name.
-	const path = runWorkflowPath(repository, runId, root);
 	const registry = parseRegistry(registryTextAt(root, commit));
 	const claims = claimIds.map((id) => {
 		const claim = registry.claims.find((c) => c.id === id);

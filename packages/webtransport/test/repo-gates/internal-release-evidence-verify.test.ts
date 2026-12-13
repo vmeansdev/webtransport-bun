@@ -50,6 +50,7 @@ describe("release evidence lifecycle", () => {
 		const upload = cli(fixture, "upload", "--execute");
 		expect(upload.status).toBe(1);
 		expect(upload.stderr).toContain("assets are immutable");
+		expect(readFileSync(path)).toEqual(downloaded);
 	});
 
 	it("never promotes from local assets or a stale candidate", () => {
@@ -140,6 +141,9 @@ describe("release evidence lifecycle", () => {
 			"--execute",
 		);
 		expect(other.status).toBe(1);
+		expect(other.stderr).toContain(
+			`tag v1.0.0-rc.9 points to ${"8".repeat(40)}`,
+		);
 		const calls = readState(fixture).calls.map((c) => `${c[0]} ${c[1]}`);
 		expect(calls).not.toContain("release create");
 		expect(calls).not.toContain("release upload");
@@ -180,7 +184,11 @@ describe("release evidence lifecycle", () => {
 				}
 			}
 		});
-		expect(cli(fixture, "verify").status).toBe(1);
+		const incomplete = cli(fixture, "verify");
+		expect(incomplete.status).toBe(1);
+		expect(incomplete.stderr).toContain(
+			"claim iwa-direct-sockets status=pending",
+		);
 		const integrity = cli(fixture, "verify", "--integrity-only");
 		expect(integrity.status, integrity.stderr).toBe(0);
 	});
