@@ -68,3 +68,7 @@ The [coverage job at 537077be](https://github.com/vmeansdev/webtransport-bun/act
 A deterministic native regression reproduced one way to lose a reset. The bridge polled its abort signal, then the sender requested reset and dropped the last command sender before the queue poll returned. The bridge chose implicit FIN. It now rechecks the stored reset code when the queue closes. The regression failed before the change and passed afterward, preserving the first reset code. Normal disposal without a reset still finishes. The historical CI trace cannot identify the exact ordering of that one EOF.
 
 The parity fixture now retains both streams and checks slot occupancy. Five local coverage runs against the rebuilt addon passed both the parity case and the original 200-stream reset test, with its EOF assertion intact.
+
+## Follow-up
+
+[Round 6](GA-1.0.0-test-audit-round-6-2026-12-13.md) records the assertion inventory, surviving mutations, repairs and remaining platform gaps.
