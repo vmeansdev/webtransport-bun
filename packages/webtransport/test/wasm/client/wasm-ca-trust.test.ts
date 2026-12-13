@@ -123,23 +123,24 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 			"127.0.0.1:4433",
 			ca.certPem,
 		);
-		expect(endpoint).toBeDefined();
+		expect(endpoint).toBeInstanceOf(WasmEndpoint);
 		endpoint.close();
 	});
 
-	test("accepts a multi-anchor bundle", () => {
-		const relay = new InMemoryRelay();
-		const first = generatedCert("ca1.example");
-		const second = generatedCert("ca2.example");
-		const endpoint = WasmEndpoint.createCaVerifiedClient(
-			wasm,
-			relay.a,
-			"127.0.0.1:5544",
-			"127.0.0.1:4433",
-			`${first.certPem}\n${second.certPem}`,
-		);
-		expect(endpoint).toBeDefined();
-		endpoint.close();
+	test("both anchors of a bundle validate their own issuing chains", async () => {
+		const first = generateTestCaChain(wasm, "localhost");
+		const second = generateTestCaChain(wasm, "localhost");
+		expect(first.caPem).not.toBe(second.caPem);
+		const bundle = `${first.caPem}\n${second.caPem}`;
+		for (const chain of [first, second]) {
+			const pair = caTrustedPair(chain, bundle);
+			try {
+				expect(await until(pair.established)).toBe(true);
+			} finally {
+				pair.client.close();
+				pair.server.close();
+			}
+		}
 	});
 
 	test("distinct CA fixtures produce distinct pooled trust identities", async () => {
@@ -210,7 +211,7 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 
 	test("completes a handshake and echoes over a CA-verified chain", async () => {
 		const chain = generateTestCaChain(wasm, "localhost");
-		let echo: Uint8Array | null = null;
+		const echo: number[] = [];
 		let serverRef: WasmEndpoint | null = null;
 		let clientRef: WasmEndpoint | null = null;
 		const pair = caTrustedPair(
@@ -228,25 +229,25 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 				onStreamOpened: (_conn, _session, stream) =>
 					clientRef?.streamResume(stream),
 				onStreamData: (_conn, _stream, data) => {
-					if (data.length > 0) echo = data.slice();
+					echo.push(...data);
 				},
 			},
 		);
 		serverRef = pair.server;
 		clientRef = pair.client;
 
-		expect(await until(pair.established)).toBe(true);
-
-		const stream = pair.client.openStream(pair.conn, 0n, true);
-		expect(stream).toBeGreaterThanOrEqual(0);
-		pair.client.streamWrite(stream, new TextEncoder().encode("ca-verified"));
-		expect(await until(() => echo !== null)).toBe(true);
-		expect(new TextDecoder().decode(echo as unknown as Uint8Array)).toBe(
-			"ca-verified",
-		);
-
-		pair.client.close();
-		pair.server.close();
+		try {
+			expect(await until(pair.established)).toBe(true);
+			const stream = pair.client.openStream(pair.conn, 0n, true);
+			expect(stream).toBeGreaterThanOrEqual(0);
+			const bytes = new TextEncoder().encode("ca-verified");
+			pair.client.streamWrite(stream, bytes);
+			expect(await until(() => echo.length >= bytes.length)).toBe(true);
+			expect(echo).toEqual(Array.from(bytes));
+		} finally {
+			pair.client.close();
+			pair.server.close();
+		}
 	});
 
 	test("a client trusting a different CA fails the handshake with E_TLS", async () => {

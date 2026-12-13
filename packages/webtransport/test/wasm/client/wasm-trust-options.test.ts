@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+	E_INVALID_ARGUMENT,
+	E_TLS,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
+import {
 	connectWasm,
 	createUnifiedClient,
 	normalizeWasmEndpointOptions,
@@ -12,14 +17,9 @@ import type {
 } from "../../../src/wasm/endpoint/endpoint.js";
 import { WasmEndpoint } from "../../../src/wasm/endpoint/endpoint.js";
 import { makeManagedEndpoint } from "../../../src/wasm/manager/manager-ops.js";
-import {
-	E_INVALID_ARGUMENT,
-	E_TLS,
-	WebTransportError,
-} from "../../../src/shared/errors.js";
 import { createServer as createWasmServer } from "../../../src/wasm/server/wasm-create-server.js";
-import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import type { UdpTransport } from "../../../src/wasm/transport/wasm-relay.js";
+import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import { withTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
@@ -167,12 +167,23 @@ describe.skipIf(!wasmAvailable)(
 			});
 			cleanup.push(() => server.close());
 			const local = () => ({ address: "127.0.0.1", port: nextPort++ });
+			let packets = 0;
+			const clientUdp = (from: ReturnType<typeof local>): UdpTransport => {
+				const udp = relay.endpoint(from);
+				return {
+					...udp,
+					send(data, dest) {
+						packets++;
+						udp.send(data, dest);
+					},
+				};
+			};
 			const dial = async (opts: Record<string, unknown>) => {
 				const from = local();
 				const { session, manager } = await withTimeout(
 					connectWasm(
 						wasm,
-						relay.endpoint(from),
+						clientUdp(from),
 						"localhost",
 						`${from.address}:${from.port}`,
 						`${addr.address}:${addr.port}`,
@@ -191,7 +202,7 @@ describe.skipIf(!wasmAvailable)(
 					createUnifiedClient({
 						kind: "wasm",
 						wasm,
-						udp: relay.endpoint(from),
+						udp: clientUdp(from),
 						authority: "localhost",
 						addr: `${from.address}:${from.port}`,
 						peerAddr: `${addr.address}:${addr.port}`,
@@ -203,11 +214,18 @@ describe.skipIf(!wasmAvailable)(
 				cleanup.push(() => manager.close());
 				return transport;
 			};
-			return { server, sessions, dial, dialUnified };
+			return {
+				server,
+				sessions,
+				dial,
+				dialUnified,
+				packetCount: () => packets,
+			};
 		}
 
 		test('"" and null trust material never dial, on connectWasm and createUnifiedClient', async () => {
-			const { sessions, dial, dialUnified } = await selfSignedServer();
+			const { sessions, dial, dialUnified, packetCount } =
+				await selfSignedServer();
 			for (const key of TRUST_KEYS) {
 				for (const value of ["", null]) {
 					for (const connect of [dial, dialUnified]) {
@@ -220,6 +238,7 @@ describe.skipIf(!wasmAvailable)(
 					}
 				}
 			}
+			expect(packetCount()).toBe(0);
 			expect(sessions).toHaveLength(0);
 		});
 
@@ -233,6 +252,7 @@ describe.skipIf(!wasmAvailable)(
 				code: E_TLS,
 			});
 
+			expect(sessions).toHaveLength(1);
 			await dial({});
 			expect(sessions).toHaveLength(2);
 		});
