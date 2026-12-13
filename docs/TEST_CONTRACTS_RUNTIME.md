@@ -419,3 +419,19 @@ For 32 packets per clump at 75,000 packets/s, use a 426,666 ns interval.
 Preserve the cursor through two clump intervals inclusive and restart above
 that threshold. Attempt one nonblocking diagnostic send per frame, even on
 EAGAIN. After a failure, issue no more sends.
+
+### Native cleanup and external buffer ownership
+
+- The first connect for a JavaScript environment installs one cleanup hook.
+  Subsequent connects reuse it and every successful watch returns that
+  environment's key. Propagate a registration error and undo the reservation
+  so a later connect can retry.
+- A sink release request returns false and keeps the buffer pinned until the
+  producer exits, even after a stop request. After exit, dispatch release for
+  the producer's own pin and report success. A detached sink has no pin left
+  to release and also reports success.
+- A null finalizer hint performs no release. A present hint identifies the
+  allocation to release exactly once. Only successful external buffer creation
+  transfers ownership to the finalizer. If the engine forbids external
+  buffers, copy into engine storage and reclaim the original locally. Any
+  other creation error requires local reclamation and failure propagation.

@@ -11,6 +11,7 @@ import {
 	MAX_KEY,
 	type NativeReadGroup,
 	pullAnswered,
+	readGroupKeyAvailable,
 	type Sink,
 	settlePull,
 	startDrain,
@@ -47,7 +48,7 @@ export class ReadGroupPump {
 		for (;;) {
 			const key = this.#nextKey;
 			this.#nextKey = key >= MAX_KEY ? 1 : key + 1;
-			if (!this.#sinks.has(key) && !this.#feeding.has(key)) return key;
+			if (readGroupKeyAvailable(key, this.#sinks, this.#feeding)) return key;
 		}
 	}
 

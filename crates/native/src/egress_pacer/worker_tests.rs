@@ -44,3 +44,30 @@ fn only_a_clump_departing_beyond_slack_increments_lateness() {
     assert_eq!(LATE_CLUMPS.load(Ordering::Relaxed), 1);
     assert_eq!(CLUMPS.load(Ordering::Relaxed), 2);
 }
+
+#[test]
+fn idle_retirement_requires_an_expired_wait_and_an_empty_queue() {
+    let mut queue = super::super::core::Queue::default();
+    assert!(
+        should_retire(true, &queue),
+        "empty worker retires on timeout"
+    );
+    assert!(
+        !should_retire(false, &queue),
+        "spurious wake keeps the worker"
+    );
+    queue.jobs.push_back(Job {
+        owner_server_id: 1,
+        targets: vec!["peer".into()],
+        payload: Arc::new(vec![1]),
+        bytes: 5,
+    });
+    assert!(
+        !should_retire(true, &queue),
+        "work arriving at timeout must be drained"
+    );
+    assert!(
+        !should_retire(false, &queue),
+        "notified worker must drain the job"
+    );
+}

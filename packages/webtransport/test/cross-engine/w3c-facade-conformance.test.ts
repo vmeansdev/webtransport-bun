@@ -17,6 +17,7 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 } from "../../src/shared/errors.js";
 import {
+	removeGroupFromRotation,
 	type SendPolicy,
 	SendScheduler,
 } from "../../src/shared/send-scheduler.js";
@@ -57,6 +58,19 @@ function enqueueAll(
 }
 
 describe("SendScheduler order (shared by native and wasm facades)", () => {
+	it("retires the drained group without skipping its successor", () => {
+		const order = [5, 7, 9];
+		const next = removeGroupFromRotation(order, 7, 2);
+		expect(order, "drained group must leave the rotation").toEqual([5, 9]);
+		expect(order[next]).toBe(9);
+		expect(removeGroupFromRotation(order, 7, next)).toBe(next);
+		expect(order).toEqual([5, 9]);
+		const first = removeGroupFromRotation(order, 9, 0);
+		expect(order[first]).toBe(5);
+		removeGroupFromRotation(order, 5, first);
+		expect(order).toEqual([]);
+	});
+
 	it("dispatches higher sendOrder first within one tick", async () => {
 		const s = new SendScheduler();
 		const { order, done } = enqueueAll(

@@ -57,3 +57,42 @@ fn shared_bytes_slicing_has_no_steady_state_allocation() {
         "steady-state Bytes::slice must be a refcount bump"
     );
 }
+
+#[test]
+fn finalization_only_dispatches_a_present_ownership_hint() {
+    let mut observed = Vec::new();
+    accounting::with_finalize_hint(ptr::null_mut(), |p| observed.push(p));
+    assert!(observed.is_empty(), "null hint must not release ownership");
+    let mut token = 7u8;
+    let hint = std::ptr::from_mut(&mut token).cast::<c_void>();
+    accounting::with_finalize_hint(hint, |p| observed.push(p));
+    assert_eq!(observed, [hint]);
+}
+
+#[test]
+fn only_external_buffer_refusal_selects_the_copy_path() {
+    use accounting::{external_disposition, ExternalDisposition};
+    assert_eq!(
+        external_disposition(sys::Status::napi_no_external_buffers_allowed),
+        ExternalDisposition::Copy,
+        "external buffer refusal must select the copy fallback"
+    );
+    assert_eq!(
+        external_disposition(sys::Status::napi_generic_failure),
+        ExternalDisposition::Reject
+    );
+}
+
+#[test]
+fn only_success_transfers_the_external_buffer_to_the_finalizer() {
+    use accounting::{external_disposition, ExternalDisposition};
+    assert_eq!(
+        external_disposition(sys::Status::napi_ok),
+        ExternalDisposition::Transfer,
+        "only successful creation transfers ownership"
+    );
+    assert_eq!(
+        external_disposition(sys::Status::napi_invalid_arg),
+        ExternalDisposition::Reject
+    );
+}

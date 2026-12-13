@@ -143,11 +143,18 @@ impl ClientBidiStreamHandle {
                 runtime: self.bridge_runtime,
             },
         );
-        // No read will ever see the receive half end now.
+        self.watch_after_sink_open(&opened);
+        opened
+    }
+
+    pub(super) fn watch_after_sink_open(
+        &self,
+        opened: &napi::bindgen_prelude::Either<StreamSinkOpenInfo, String>,
+    ) {
+        // Only a successful handoff prevents JS reads from observing the end.
         if matches!(opened, napi::bindgen_prelude::Either::A(_)) {
             self.watch_idle_send_half();
         }
-        opened
     }
 
     /// Signal the sink task to stop. Returns false when no sink is open.

@@ -6,7 +6,7 @@ impl SinkRing {
     /// Ring-space cost of writing `rec_len` with the tail at `tail`,
     /// including the WRAP record or pad-to-end extension the position
     /// forces. Exact, not an upper bound: admission decisions use it.
-    fn cost_at(&self, tail: u32, rec_len: u32) -> u32 {
+    pub(super) fn cost_at(&self, tail: u32, rec_len: u32) -> u32 {
         let remainder = self.data_capacity - (tail & self.mask());
         if remainder >= rec_len + RECORD_HEADER_BYTES as u32 {
             rec_len
@@ -43,6 +43,18 @@ impl SinkRing {
         }
     }
 
+    /// The stored record length at the current position. None requests a
+    /// WRAP header followed by the unpadded record at position zero.
+    pub(super) fn stored_length(remainder: u32, rec_len: u32) -> Option<u32> {
+        if remainder >= rec_len + RECORD_HEADER_BYTES as u32 {
+            Some(rec_len)
+        } else if remainder >= rec_len {
+            Some(remainder)
+        } else {
+            None
+        }
+    }
+
     /// Write one record at the tail, applying the WRAP / pad-to-end geometry
     /// rules, and publish TAIL. `cost` must be `cost_at(tail, rec_len)` and
     /// already admitted against the relevant budget.
@@ -60,11 +72,8 @@ impl SinkRing {
         let tail = self.tail();
         let mut pos = tail & self.mask();
         let remainder = self.data_capacity - pos;
-        let stored_len = if remainder >= rec_len + RECORD_HEADER_BYTES as u32 {
-            rec_len
-        } else if remainder >= rec_len {
-            // Pad-to-end: the record absorbs the short remainder.
-            remainder
+        let stored_len = if let Some(len) = Self::stored_length(remainder, rec_len) {
+            len
         } else {
             self.write_header(pos, remainder, RecordType::Wrap, 0, 0, 0, 0);
             pos = 0;

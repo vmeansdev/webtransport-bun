@@ -2469,3 +2469,77 @@ async fn read_group_selects_the_requested_read_and_forwards_the_batch_budget() {
         assert_eq!(group.live_keys(), 0, "budget {budget}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_successful_sink_handoff_arms_the_idle_send_watch() {
+    use crate::stream_sink::StreamSinkOpenInfo;
+    use napi::bindgen_prelude::Either;
+
+    let lb = loopback_pair().await;
+    let (_slot, handle) = deferred_server_bidi(&lb).await;
+    handle.watch_after_sink_open(&Either::B("E_SINK_LIMIT".into()));
+    assert!(
+        handle.idle_send_watch.lock().unwrap().is_none(),
+        "refused sink leaves the reader in charge"
+    );
+    handle.watch_after_sink_open(&Either::A(StreamSinkOpenInfo {
+        data_capacity: 1024,
+        flags: 0,
+        monotonic_anchor_us: 0.0,
+        wall_anchor_us: 0.0,
+    }));
+    assert!(
+        handle.idle_send_watch.lock().unwrap().is_some(),
+        "sink handoff must arm the peer stop watcher"
+    );
+    assert!(handle.write_tx.lock().unwrap().is_none());
+    handle.dispose().expect("dispose the watched handle");
+    assert!(handle.idle_send_watch.lock().unwrap().is_none());
+}
+
+#[test]
+fn reset_signals_a_parked_bidi_bridge_without_queue_space() {
+    let (tx, rx) = parked_bridge_queue();
+    let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(1);
+    let (stop_tx, _stop_rx) = oneshot::channel::<u32>();
+    let handle = ClientBidiStreamHandle::new(read_rx, tx, stop_tx);
+    let state = handle.write_state_or_init().expect("active write bridge");
+    assert_eq!(state.abort.code(), None);
+    handle.reset_inner(73).expect("out of band reset");
+    assert_eq!(
+        state.abort.code(),
+        Some(73),
+        "reset must signal the parked bridge immediately"
+    );
+    assert_eq!(rx.len(), STREAM_CHANNEL_CAPACITY);
+    handle.reset_inner(74).expect("repeat reset");
+    assert_eq!(state.abort.code(), Some(73), "first reset wins");
+}
+
+#[test]
+fn sink_pin_release_requires_producer_exit_even_after_stop() {
+    use sink_bridge::release_after_exit;
+
+    let sink = Arc::new(ActiveSink {
+        stop: Arc::new(crate::stream_sink::SinkStop::new()),
+        exited: Arc::new(crate::stream_sink::SinkStop::new()),
+        counters: Arc::default(),
+        buffer_ref: Arc::default(),
+    });
+    let slot = std::sync::Mutex::new(Some(sink.clone()));
+    let mut releases = Vec::new();
+    for stopping in [false, true] {
+        if stopping {
+            sink.stop.fire();
+        }
+        let done = release_after_exit(&slot, |pin| releases.push(pin.clone()));
+        assert!(releases.is_empty(), "pin must outlive the producer");
+        assert!(!done);
+    }
+    sink.exited.fire();
+    assert!(release_after_exit(&slot, |pin| releases.push(pin.clone())));
+    assert_eq!(releases.len(), 1);
+    assert!(Arc::ptr_eq(&releases[0], &sink.buffer_ref));
+    *slot.lock().unwrap() = None;
+    assert!(release_after_exit(&slot, |_| panic!("no pin after detach")));
+}

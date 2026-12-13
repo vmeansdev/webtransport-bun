@@ -90,9 +90,22 @@ export class SendScheduler {
 
 	#removeGroup(groupId: number): void {
 		this.#queues.delete(groupId);
-		const idx = this.#groupOrder.indexOf(groupId);
-		if (idx >= 0) this.#groupOrder.splice(idx, 1);
-		if (this.#rrIdx > idx && idx >= 0) this.#rrIdx--;
-		if (this.#rrIdx < 0) this.#rrIdx = 0;
+		this.#rrIdx = removeGroupFromRotation(
+			this.#groupOrder,
+			groupId,
+			this.#rrIdx,
+		);
 	}
+}
+
+/** Retire a drained group and keep the cursor on the next active group. */
+export function removeGroupFromRotation(
+	order: number[],
+	groupId: number,
+	next: number,
+): number {
+	const idx = order.indexOf(groupId);
+	if (idx >= 0) order.splice(idx, 1);
+	if (next > idx && idx >= 0) next--;
+	return Math.max(0, next);
 }

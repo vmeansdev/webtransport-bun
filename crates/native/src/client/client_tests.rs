@@ -2277,3 +2277,28 @@ fn teardown_reports_only_recovered_registry_poison() {
         "{recovery}"
     );
 }
+
+#[test]
+fn environment_registration_installs_once_and_retries_failed_hooks() {
+    use super::env_teardown::register_once;
+
+    let hooked = std::sync::Mutex::new(std::collections::HashSet::new());
+    let mut installed = Vec::new();
+    let mut install = |key| {
+        installed.push(key);
+        Ok::<_, &str>(())
+    };
+    for key in [7, 7, 8] {
+        assert_eq!(register_once(&hooked, key, &mut install), Ok(key));
+    }
+    assert_eq!(installed, [7, 8], "install once per distinct environment");
+
+    let failed = register_once(&hooked, 9, |_| Err::<(), _>("hook refused"));
+    assert_eq!(failed, Err("hook refused"));
+    register_once(&hooked, 9, |key| {
+        installed.push(key);
+        Ok::<_, &str>(())
+    })
+    .unwrap();
+    assert_eq!(installed, [7, 8, 9], "retry a failed hook installation");
+}

@@ -23,21 +23,13 @@ pub struct SinkRing {
 unsafe impl Send for SinkRing {}
 
 impl SinkRing {
-    /// Validate a caller-supplied buffer and stamp the config line. `base`
-    /// must be 8-aligned (SAB backing stores are) and `len` must cover the
-    /// header lines plus a power-of-two data region within bounds.
-    ///
-    /// # Safety
-    /// `base..base+len` must be valid for reads and writes for the lifetime
-    /// of the returned ring and of every consumer attached to the same
-    /// buffer, and no other producer may exist for it.
-    pub unsafe fn init(
+    /// Decide whether the declared geometry is usable before touching the buffer.
+    /// The caller still owns the allocation and lifetime checks required by init.
+    pub(super) fn validate_layout(
         base: *mut u8,
         len: usize,
         data_capacity: u32,
-        flags: u32,
-        mode: OverflowMode,
-    ) -> Result<Self, String> {
+    ) -> Result<(), String> {
         if base.is_null() || !(base as usize).is_multiple_of(8) {
             return Err("E_SINK_BAD_BUFFER: backing store is not 8-aligned".to_string());
         }
@@ -54,6 +46,25 @@ impl SinkRing {
                 DATA_OFFSET + data_capacity as usize
             ));
         }
+        Ok(())
+    }
+
+    /// Validate a caller-supplied buffer and stamp the config line. `base`
+    /// must be 8-aligned (SAB backing stores are) and `len` must cover the
+    /// header lines plus a power-of-two data region within bounds.
+    ///
+    /// # Safety
+    /// `base..base+len` must be valid for reads and writes for the lifetime
+    /// of the returned ring and of every consumer attached to the same
+    /// buffer, and no other producer may exist for it.
+    pub unsafe fn init(
+        base: *mut u8,
+        len: usize,
+        data_capacity: u32,
+        flags: u32,
+        mode: OverflowMode,
+    ) -> Result<Self, String> {
+        Self::validate_layout(base, len, data_capacity)?;
         std::ptr::write_bytes(base, 0, DATA_OFFSET);
         let ring = Self {
             base,

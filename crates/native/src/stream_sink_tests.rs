@@ -1300,3 +1300,125 @@ fn pending_gap_and_next_data_are_admitted_together() {
     assert_eq!(gap.stream_offset, offset);
     assert_eq!(consumer.next().unwrap().payload, [10; 8]);
 }
+
+#[test]
+fn layout_validation_rejects_bad_geometry_before_touching_memory() {
+    let mut buffer = TestBuffer::new(1024);
+    let base = buffer.base();
+    let len = buffer.len();
+    // Only the validator sees these inputs. Never call unsafe init with them.
+    for ptr in [std::ptr::null_mut(), base.wrapping_add(1)] {
+        assert!(
+            SinkRing::validate_layout(ptr, len, 1024).is_err(),
+            "null and unaligned addresses must fail validation"
+        );
+    }
+    for capacity in [512, 1536, 1 << 31] {
+        assert!(
+            SinkRing::validate_layout(base, usize::MAX, capacity).is_err(),
+            "the ring requires a bounded power-of-two capacity"
+        );
+    }
+    assert!(
+        SinkRing::validate_layout(base, len - 1, 1024).is_err(),
+        "one missing byte must reject the declared layout"
+    );
+    assert!(SinkRing::validate_layout(base, len, 1024).is_ok());
+}
+
+#[test]
+fn admission_and_placement_agree_with_the_last_header_boundary() {
+    let mut buffer = TestBuffer::new(1024);
+    // SAFETY: this aligned buffer outlives the ring. No records are written.
+    let ring = unsafe {
+        SinkRing::init(buffer.base(), buffer.len(), 1024, 0, OverflowMode::Block).unwrap()
+    };
+    // 96 bytes left. Leaving exactly one header is legal. Leaving only
+    // 24 bytes requires padding. An overrun instead needs a new header.
+    for (record, cost, stored) in [
+        (64, 64, Some(64)),
+        (72, 96, Some(96)),
+        (96, 96, Some(96)),
+        (104, 200, None),
+    ] {
+        assert_eq!(
+            ring.cost_at(928, record),
+            cost,
+            "wrong admission cost for record {record}"
+        );
+        assert_eq!(
+            SinkRing::stored_length(96, record),
+            stored,
+            "wrong placement for record {record}"
+        );
+    }
+}
+
+#[test]
+fn maximum_record_publishes_payload_and_peak_occupancy() {
+    let mut buffer = TestBuffer::new(1024);
+    let base = buffer.base();
+    // SAFETY: the aligned region outlives the only producer and synchronous reader.
+    let mut ring =
+        unsafe { SinkRing::init(base, buffer.len(), 1024, 0, OverflowMode::Block).unwrap() };
+    let consumer = RefConsumer::new(base, 1024);
+    let outcome = ring.push(RecordType::Data, 0, 0, &[0xab; 224]);
+    assert_eq!(
+        outcome.expect("224 bytes must fit the payload cap"),
+        PushOutcome::Written,
+        "an empty ring must admit a maximum-sized record"
+    );
+    assert_eq!(ring.fill(), 256, "data alone must not emit a phantom gap");
+    assert_eq!(
+        consumer.read_u32(0, 32),
+        0xabab_abab,
+        "the first payload word must be copied"
+    );
+    assert_eq!(ring.high_water_bytes(), 256, "the peak includes the header");
+}
+
+#[test]
+fn full_ring_preserves_the_first_loss_and_queues_the_gap_before_eof() {
+    let mut buffer = TestBuffer::new(1024);
+    let base = buffer.base();
+    // SAFETY: the backing region is aligned and retained until the reader is done.
+    let mut ring = unsafe {
+        SinkRing::init(
+            base,
+            buffer.len(),
+            1024,
+            FLAG_DROP_NEWEST,
+            OverflowMode::DropNewest,
+        )
+        .unwrap()
+    };
+    let consumer = RefConsumer::new(base, 1024);
+    let mut offset = 0;
+    for size in [224, 224, 224, 96] {
+        assert_eq!(
+            ring.push(RecordType::Data, 0, offset, &vec![7; size])
+                .unwrap(),
+            PushOutcome::Written,
+            "without losses all 896 ordinary bytes must be usable"
+        );
+        offset += size as u64;
+    }
+    for start in [768, 776] {
+        assert_eq!(
+            ring.push(RecordType::Data, 1, start, &[8; 8]).unwrap(),
+            PushOutcome::Dropped
+        );
+    }
+    assert_eq!(
+        ring.pending_gap_start_offset, 768,
+        "retain the first lost offset"
+    );
+    assert!(
+        ring.push_terminal(RecordType::Eof, 2, 784, &[], 0),
+        "the first terminal must win"
+    );
+    assert_eq!(ring.fill(), 960, "space remains for both gap and EOF");
+    assert_eq!(consumer.read_u32(896, 4) & 255, RecordType::DropGap as u32);
+    assert_eq!(consumer.read_u32(896, 28), 2);
+    assert_eq!(consumer.read_u32(928, 4) & 255, RecordType::Eof as u32);
+}
