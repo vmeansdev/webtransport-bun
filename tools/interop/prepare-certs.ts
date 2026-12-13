@@ -362,6 +362,5 @@ if (import.meta.main) {
 	if (!existsSync(certPath) || !existsSync(keyPath)) {
 		throw new Error(`interop certs missing after preparation: ${certDir}`);
 	}
-	const certPreview = readFileSync(certPath, "utf8").split("\n")[0] ?? "";
-	console.log(`prepared interop certs in ${certDir} (${certPreview})`);
+	console.log("prepared interop certs");
 }

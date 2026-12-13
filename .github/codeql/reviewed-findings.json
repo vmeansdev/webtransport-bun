@@ -3,20 +3,6 @@
   "napiCargoLockSha256": "e23c0cf7f06c72d839c7d65a6ff08cd4e7b7d25c77498c1f887bc2693d2dadc7",
   "findings": [
     {
-      "alert": 14,
-      "rule": "js/clear-text-logging",
-      "path": "tools/interop/prepare-certs.ts",
-      "region": [
-        347,
-        14,
-        347,
-        69
-      ],
-      "score": "7.5",
-      "sourceSha256": "0af9ba9e9c2893a234062af363804abc69dd6953a24861708b4776e5c9cbe027",
-      "flowsSha256": "4c639089f711d0cf5e9a0f6010d9c1baa66163a890215d1e724bf796c6bfbe7d"
-    },
-    {
       "alert": 49,
       "rule": "rust/access-invalid-pointer",
       "path": "crates/native/src/server_napi.rs",

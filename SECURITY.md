@@ -135,7 +135,6 @@ Each reviewed result is bound to its rule, numerical severity, path, source rang
 
 | Alert | Reviewed expression and justification |
 |---|---|
-| 14 | The interop certificate utility logs its configured output directory. The flagged environment input is the filesystem path `WEBTRANSPORT_INTEROP_CERT_DIR`. The preview beside it is the first line of the verified public certificate. |
 | 49, 64–69 | The seven named `#[napi]` handle declarations use the pinned napi-rs implementation to recover their wrapped native object. The reported null value initializes an out-parameter. The generated wrapper checks the status of `napi_unwrap` before using the pointer returned for the heap-backed object. Each declaration has its own entry. |
 | 63 | The native diagnostic stderr hook includes a generated session correlation ID when `WEBTRANSPORT_NATIVE_STDERR_WARNINGS=1`. Its default is off. This review covers the recorded flow from that identifier. |
 | 70, 71 | The two Quinn debug assertions interpolate a minimum MTU and the numeric packet length required for a header protection sample. Both assertions format integers. |

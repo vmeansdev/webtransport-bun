@@ -266,3 +266,16 @@ describe("interop cert preparation", () => {
 		);
 	});
 });
+
+it("reports successful preparation without disclosing paths or certificate material", () => {
+	const output = execFileSync(
+		process.execPath,
+		[join(import.meta.dir, "../../../../tools/interop/prepare-certs.ts")],
+		{
+			env: { ...process.env, WEBTRANSPORT_INTEROP_CERT_DIR: makeTempCertDir() },
+			encoding: "utf8",
+			timeout: 10000,
+		},
+	);
+	expect(output.trimEnd()).toBe("prepared interop certs");
+}, 15000);
