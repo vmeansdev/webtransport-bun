@@ -157,13 +157,11 @@ async function oneCase(
 				writers.push(w);
 			}
 		}
-		// A 256 KiB write sometimes completed during teardown with a
-		// native Node receiver. Admission and remote close can race.
+		// A 256 KiB write sometimes completed during teardown with native
+		// peers in either direction. Admission and remote close can race.
 		// Keep the write larger than the queue, receive window and read-ahead.
 		const largeWrite =
 			nativeSessionBytes === undefined &&
-			receiver.side === "client" &&
-			receiver.api === "node" &&
 			receiver.engine === "native" &&
 			peer === "native";
 		const blocked = await blockAll(
