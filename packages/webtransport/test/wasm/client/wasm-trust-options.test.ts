@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
 	E_INVALID_ARGUMENT,
 	E_TLS,
@@ -6,6 +6,7 @@ import {
 } from "../../../src/shared/errors.js";
 import {
 	connectWasm,
+	connectWasmUnified,
 	createUnifiedClient,
 	normalizeWasmEndpointOptions,
 	validateWasmConnectOptions,
@@ -258,3 +259,148 @@ describe.skipIf(!wasmAvailable)(
 		});
 	},
 );
+
+import { WasmTransportManager } from "../../../src/wasm/manager/manager.js";
+
+describe("WASM connection configuration snapshot", () => {
+	test("hash entries and limits are validated and consumed once", () => {
+		let values = 0,
+			algorithms = 0,
+			limits = 0;
+		const result = validateWasmConnectOptions({
+			limits: {
+				get maxSessions() {
+					return ++limits === 1 ? 7 : -1;
+				},
+			},
+			serverCertificateHashes: [
+				{
+					get algorithm() {
+						algorithms++;
+						return "sha-256" as const;
+					},
+					get value() {
+						return new Uint8Array(32).fill(++values);
+					},
+				},
+			],
+		});
+		expect(result.normalized.limits.maxSessions).toBe(7);
+		expect(result.certHashBase64).toBe(
+			"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+		);
+		expect([values, algorithms, limits]).toEqual([1, 1, 1]);
+	});
+	test("hidden pins still preclude pooling and unknown own keys are rejected", () => {
+		expect(
+			refusal(() =>
+				validateWasmConnectOptions(
+					Object.defineProperty({ allowPooling: true }, "certHashBase64", {
+						value: "AA==",
+					}),
+				),
+			).code,
+		).toBe("E_UNSUPPORTED_ARGUMENT");
+		expect(
+			refusal(() =>
+				validateWasmConnectOptions({
+					["__proto__"]: undefined,
+				} as WasmConnectOptions),
+			).code,
+		).toBe(E_INVALID_ARGUMENT);
+	});
+	for (const path of ["direct", "wrapper", "selector"]) {
+		test(`${path} rejects pooled pins before acquiring the transport`, async () => {
+			const { wasm, calls } = recordingWasm();
+			let pooling = 0,
+				strict = 0;
+			const input = {
+				get allowPooling() {
+					return ++pooling === 1;
+				},
+				get strictW3CErrors() {
+					return ++strict === 1;
+				},
+				certHashBase64: "AA==",
+			};
+			const pending =
+				path === "selector"
+					? createUnifiedClient(
+							Object.defineProperties(
+								{
+									kind: "wasm" as const,
+									wasm,
+									udp: stubUdp,
+									authority: "example.org",
+								},
+								Object.getOwnPropertyDescriptors(input),
+							),
+						)
+					: path === "direct"
+						? connectWasm(
+								wasm,
+								stubUdp,
+								"example.org",
+								undefined,
+								undefined,
+								input,
+							)
+						: connectWasmUnified(
+								wasm,
+								stubUdp,
+								"example.org",
+								undefined,
+								undefined,
+								input,
+							);
+			await expect(
+				withTimeout<unknown>(pending, WAIT_MS, "pin refusal"),
+			).rejects.toMatchObject({
+				name: "NotSupportedError",
+				code: "E_UNSUPPORTED_ARGUMENT",
+			});
+			expect([pooling, strict]).toEqual([1, 1]);
+			expect(calls).toEqual([]);
+		});
+	}
+	test("the manager receives the CA used to compute its key", async () => {
+		const { wasm } = recordingWasm();
+		let reads = 0;
+		let ca = "original";
+		const options = {
+			allowPooling: true,
+			get caPem() {
+				reads++;
+				return ca;
+			},
+		};
+		const stop = new Error("stop before opening endpoint");
+		const create = spyOn(WasmTransportManager, "create").mockImplementation(
+			() => {
+				throw stop;
+			},
+		);
+		try {
+			const pending = connectWasm(
+				wasm,
+				stubUdp,
+				"example.org",
+				undefined,
+				undefined,
+				options,
+			);
+			ca = "changed";
+			await expect(
+				withTimeout(pending, WAIT_MS, "CA fingerprint"),
+			).rejects.toThrow("stop before opening endpoint");
+			expect(create).toHaveBeenCalledTimes(1);
+			const args = create.mock.calls[0]!;
+			expect(args[0]).toBe(wasm);
+			expect(args[1]).toBe(stubUdp);
+			expect(args[9]).toBe("original");
+			expect(reads).toBe(1);
+		} finally {
+			create.mockRestore();
+		}
+	});
+});

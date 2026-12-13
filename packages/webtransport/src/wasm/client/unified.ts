@@ -1,7 +1,6 @@
 import {
 	assertFunctionOption,
 	assertKnownKeys,
-	assertOptionsContainer,
 	assertRequiredContainer,
 	optionKeys,
 } from "../../shared/options/options.js";
@@ -12,6 +11,7 @@ import { wasmToWebTransportLike } from "../facade/webtransport-like-wasm.js";
 import type { WasmTransportManager } from "../manager/manager.js";
 import { invalidOption } from "../options-defaults.js";
 import type { UdpTransport } from "../transport/wasm-relay.js";
+import { captureFields, captureWasmConnectOptions } from "./capture-options.js";
 import { connectWasm, type WasmConnectOptions } from "./connect.js";
 import { WASM_CONNECT_OPTION_KEYS } from "./connect-options.js";
 
@@ -71,7 +71,7 @@ export async function connectWasmUnified(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ transport: WebTransportLike; manager: WasmTransportManager }> {
-	assertOptionsContainer(opts);
+	opts = captureWasmConnectOptions(opts, WASM_CONNECT_OPTION_KEYS);
 	// connectWasm checks every option before it dials and applies the
 	// connect-time ones; the facade takes only what applies to a wrapper.
 	const wrapOptions = {
@@ -174,6 +174,7 @@ export async function createUnifiedClient(
 		);
 	}
 	if (kind === "wasm") {
+		args = captureFields(args, WASM_CLIENT_ARGS_KEYS, kind);
 		assertKnownKeys(
 			args,
 			WASM_CLIENT_ARGS_KEYS,

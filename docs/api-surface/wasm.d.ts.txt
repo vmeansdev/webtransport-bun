@@ -301,10 +301,10 @@ export declare const WASM_CONNECT_OPTION_KEYS: readonly ["certHashBase64", "caPe
 
 // wasm/client/connect.d.ts
 import type { WasmModule } from "../endpoint/endpoint.js";
-import type { UdpTransport } from "../transport/wasm-relay.js";
-import { type WasmConnectOptions } from "./connect-options.js";
 import { WasmTransportManager } from "../manager/manager.js";
 import type { WasmSession } from "../session/session.js";
+import type { UdpTransport } from "../transport/wasm-relay.js";
+import { type WasmConnectOptions } from "./connect-options.js";
 export type { WasmConnectOptions } from "./connect-options.js";
 export declare function connectWasm(wasm: WasmModule, udp: UdpTransport, authority: string, addr?: string, peerAddr?: string, opts?: WasmConnectOptions): Promise<{
     session: WasmSession;

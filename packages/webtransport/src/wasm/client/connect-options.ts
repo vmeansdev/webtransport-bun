@@ -7,7 +7,6 @@ import {
 	assertBooleanOption,
 	assertFunctionOption,
 	assertKnownEntryKeys,
-	assertOptionsContainer,
 	optionKeys,
 } from "../../shared/options/options.js";
 import {
@@ -32,6 +31,7 @@ import type {
 	WasmLimitsOptions,
 	WasmNormalizedEndpointOptions,
 } from "../options-defaults.js";
+import { captureWasmConnectOptions } from "./capture-options.js";
 
 export interface WasmConnectOptions {
 	/**
@@ -193,7 +193,13 @@ export function validateWasmConnectOptions(opts: WasmConnectOptions): {
 	normalized: WasmNormalizedEndpointOptions;
 	certHashBase64: string | undefined;
 } {
-	assertOptionsContainer(opts);
+	return validateCapturedOptions(
+		captureWasmConnectOptions(opts, WASM_CONNECT_OPTION_KEYS),
+	);
+}
+
+/** @internal */
+export function validateCapturedOptions(opts: WasmConnectOptions) {
 	// `log` and `debug` here are the client log, not the endpoint's ops log.
 	const { log, debug, ...endpointOptions } = opts;
 	let normalized: WasmNormalizedEndpointOptions;

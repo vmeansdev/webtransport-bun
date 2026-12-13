@@ -1,4 +1,18 @@
 import type { WasmModule } from "../endpoint/endpoint.js";
+import { WasmTransportManager } from "../manager/manager.js";
+import { awaitClientReady, sessionKey } from "../manager/reservations.js";
+import type { WasmNormalizedEndpointOptions } from "../options-defaults.js";
+import type { WasmSession } from "../session/session.js";
+import { closeUdpTransport } from "../transport/udp-close.js";
+import type { UdpTransport } from "../transport/wasm-relay.js";
+import { captureWasmConnectOptions } from "./capture-options.js";
+import { bindSessionLog, connectTarget, WasmClientLog } from "./client-log.js";
+import {
+	validateCapturedOptions,
+	WASM_CONNECT_OPTION_KEYS,
+	type WasmConnectOptions,
+} from "./connect-options.js";
+import { assertConnectTarget } from "./connect-target.js";
 import {
 	wasmCaFingerprint,
 	wasmPoolKey,
@@ -7,18 +21,6 @@ import {
 	wasmPoolRelease,
 	wasmPoolTake,
 } from "./wasm-endpoint-pool.js";
-import { closeUdpTransport } from "../transport/udp-close.js";
-import type { UdpTransport } from "../transport/wasm-relay.js";
-import { bindSessionLog, connectTarget, WasmClientLog } from "./client-log.js";
-import {
-	validateWasmConnectOptions,
-	type WasmConnectOptions,
-} from "./connect-options.js";
-import { assertConnectTarget } from "./connect-target.js";
-import { WasmTransportManager } from "../manager/manager.js";
-import type { WasmNormalizedEndpointOptions } from "../options-defaults.js";
-import { awaitClientReady, sessionKey } from "../manager/reservations.js";
-import type { WasmSession } from "../session/session.js";
 
 export type { WasmConnectOptions } from "./connect-options.js";
 
@@ -29,7 +31,6 @@ function acquirePooledManager(args: {
 	peerAddr: string;
 	opts: WasmConnectOptions;
 	normalized: WasmNormalizedEndpointOptions;
-	certHashBase64: string | undefined;
 	caFingerprint: string | undefined;
 }): { mgr: WasmTransportManager; lease: () => void } {
 	const {
@@ -39,7 +40,6 @@ function acquirePooledManager(args: {
 		peerAddr,
 		opts,
 		normalized,
-		certHashBase64,
 		caFingerprint,
 	} = args;
 	// `assertConnectTarget` has checked both: a host[:port] and a socket address.
@@ -56,11 +56,7 @@ function acquirePooledManager(args: {
 		requireUnreliable: opts.requireUnreliable,
 		congestionControl: opts.congestionControl,
 		tlsFingerprint:
-			certHashBase64 !== undefined
-				? `cert:${certHashBase64}`
-				: caFingerprint !== undefined
-					? `ca:${caFingerprint}`
-					: "accept-any",
+			caFingerprint !== undefined ? `ca:${caFingerprint}` : "accept-any",
 		peerAddr,
 		addr,
 		limits: normalized.limits,
@@ -113,7 +109,8 @@ export async function connectWasm(
 	peerAddr = "127.0.0.1:443",
 	opts: WasmConnectOptions = {},
 ): Promise<{ session: WasmSession; manager: WasmTransportManager }> {
-	const { normalized, certHashBase64 } = validateWasmConnectOptions(opts);
+	opts = captureWasmConnectOptions(opts, WASM_CONNECT_OPTION_KEYS);
+	const { normalized, certHashBase64 } = validateCapturedOptions(opts);
 	assertConnectTarget(authority, addr, peerAddr, opts.strictW3CErrors);
 	const logger = opts.log
 		? new WasmClientLog(
@@ -193,7 +190,6 @@ async function dial(
 				peerAddr,
 				opts,
 				normalized,
-				certHashBase64,
 				caFingerprint,
 			}));
 			if (udpNeedsClose) {
