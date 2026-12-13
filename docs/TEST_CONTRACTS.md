@@ -235,3 +235,28 @@ The pending event queue allows 65,536 entries. Charge an empty datagram
 or empty non-FIN data event one byte and an empty FIN zero. Host token
 exhaustion closes only the affected connection and preserves outstanding
 tokens. The internal session limit clamps to 1–256.
+
+### Stream and browser observations
+
+The stream batching probe sends 512 KiB per direction in 1 KiB writes
+with a 200 ms receiver pause. In this workload the default maximum chunk
+is at most 4,096 bytes. With a 64 KiB budget expect a maximum above 4,096,
+a larger echo maximum and fewer chunks with a higher mean in both
+directions. These checks depend on backlog and do not guarantee application
+chunk boundaries.
+
+Compare browser echoes byte for byte through FIN, including a leading BOM.
+The reset probe expects the sent stream error code in Chromium and Firefox.
+WebKit 27.2 reports zero against both servers. Recheck that observation
+when changing browser versions.
+
+The release UDP impairment matrix fixes loss, duplication, reordering,
+delay, jitter, burst loss and black-hole recovery to seeds `0x1a2b3c4d`,
+`0x2a3b4c5d`, `0x3a4b5c6d`, `0x4a5b6c7d`, `0x5a6b7c8d`, `0x6a7b8c9d` and
+`0x7a8b9cad` respectively. Compare each direction separately.
+
+For WASM handshake admission, a /24 or /64 prefix multiplies both the
+per-address burst and refill rate by eight. A burst of 24 distinct IPv4
+addresses sharing one /24 at the same instant, with a one-token per-address
+burst and one token per second, must establish eight sessions and reject
+sixteen. At 125 ms the prefix can admit another address.

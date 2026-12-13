@@ -13,10 +13,6 @@ import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	DATAGRAM_MIRROR_MAX,
-	MIRROR_FAILURE_CODES,
-} from "../../../src/native/datagrams/datagram-mirror.js";
 import type {
 	ClientSession,
 	LimitsOptions,
@@ -29,6 +25,10 @@ import {
 	E_SESSION_CLOSED,
 	WebTransportError,
 } from "../../../src/index.js";
+import {
+	DATAGRAM_MIRROR_MAX,
+	MIRROR_FAILURE_CODES,
+} from "../../../src/native/datagrams/datagram-mirror.js";
 import { nextWithTimeout } from "../../helpers/harness.js";
 import { connectWithRetry, nextPort } from "../../helpers/network.js";
 
@@ -133,7 +133,8 @@ describe("mirror send: the envelope", () => {
 			expect(mirrored.sent).toBe(1);
 			expect(mirrored.failures).toEqual([]);
 			const after = only.server.metricsSnapshot().datagramsOut;
-			expect(after - midway).toBe(midway - before);
+			expect(midway - before).toBe(1);
+			expect(after - midway).toBe(1);
 
 			const viaMirror = await receive(only.toClient, 1, "mirror-of-1");
 			expect(viaMirror[0]).toEqual(viaSingle[0] as Uint8Array);
@@ -225,19 +226,19 @@ describe("mirror send: the envelope", () => {
 			name: m[1] as string,
 			value: Number(m[2]),
 		}));
-		expect(variants.map((v) => v.name)).toEqual([
-			"SessionClosed",
-			"QueueFull",
-			"WouldBlock",
-			"TooManyTargets",
+		expect(variants).toEqual([
+			{ name: "SessionClosed", value: 1 },
+			{ name: "QueueFull", value: 2 },
+			{ name: "WouldBlock", value: 3 },
+			{ name: "TooManyTargets", value: 4 },
 		]);
-		// Every native value decodes, and the table carries nothing native never
-		// emits: index 0 is the reserved skew slot and stays undefined.
-		expect(MIRROR_FAILURE_CODES.length).toBe(variants.length + 1);
-		expect(MIRROR_FAILURE_CODES[0]).toBeUndefined();
-		for (const variant of variants) {
-			expect(MIRROR_FAILURE_CODES[variant.value]).toBeDefined();
-		}
+		expect(MIRROR_FAILURE_CODES).toEqual([
+			undefined,
+			"E_SESSION_CLOSED",
+			"E_QUEUE_FULL",
+			"E_QUEUE_FULL",
+			"E_INVALID_ARGUMENT",
+		]);
 	});
 
 	it("M-T4: the payload is copied before the call returns", async () => {
@@ -383,10 +384,12 @@ describe("mirror send: the cap", () => {
 			const whole = server.sendDatagramMirror(ids, union);
 			const first = server.sendDatagramMirror([ids[0] as string], union);
 			const second = server.sendDatagramMirror([ids[1] as string], union);
-			expect(whole.sent).toBe(first.sent + second.sent);
-			expect(whole.failures.length).toBe(
-				first.failures.length + second.failures.length,
-			);
+			expect([whole.sent, first.sent, second.sent]).toEqual([2, 1, 1]);
+			expect([
+				...whole.failures,
+				...first.failures,
+				...second.failures,
+			]).toEqual([]);
 			for (const s of subscribers) {
 				expect(await receive(s.toClient, 2, "split equals union")).toEqual([
 					union,
@@ -410,6 +413,7 @@ describe("mirror send: the cap", () => {
 			...rust.matchAll(/DATAGRAM_MIRROR_MAX:\s*u32\s*=\s*([\d_]+)/g),
 		];
 		expect(declared.length).toBe(1);
+		expect(DATAGRAM_MIRROR_MAX).toBe(10_000);
 		expect(Number((declared[0]?.[1] as string).replaceAll("_", ""))).toBe(
 			DATAGRAM_MIRROR_MAX,
 		);
@@ -443,6 +447,12 @@ describe("mirror send: the cap", () => {
 		await withSubscribers(1, async ({ server, ids }) => {
 			expect(() =>
 				server.sendDatagramMirror(
+					"invalid" as unknown as string[],
+					payload(0x85),
+				),
+			).toThrow(TypeError);
+			expect(() =>
+				server.sendDatagramMirror(
 					[ids[0] as string, 7 as unknown as string],
 					payload(0x85),
 				),
@@ -461,7 +471,7 @@ describe("mirror send: metrics", () => {
 			const before = server.metricsSnapshot();
 			expect(before.datagramMirrorCalls).toBe(0);
 			expect(before.datagramMirrorTargets).toBe(0);
-			const asyncBefore = before.datagramSendsAsync ?? 0;
+			expect(before.datagramSendsAsync).toBe(0);
 			const perSessionBefore = subscribers.map(
 				(s) => s.server.metricsSnapshot().datagramsOut,
 			);
@@ -475,7 +485,7 @@ describe("mirror send: metrics", () => {
 			expect(after.datagramMirrorTargets).toBe(3);
 			// No promise was handed to JavaScript, so the meter that names that
 			// exposure must not move.
-			expect(after.datagramSendsAsync ?? 0).toBe(asyncBefore);
+			expect(after.datagramSendsAsync).toBe(0);
 
 			// A mirrored datagram is indistinguishable from a looped one in the
 			// per-session counters, which is what a delivery ratio reads.
