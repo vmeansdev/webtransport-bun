@@ -239,3 +239,41 @@ fn concurrent_updates_and_phase_cuts_preserve_count_and_high_water() {
     assert!(snapshot.phase_high_water.iter().all(|&value| value <= 4));
     assert!(snapshot.phase_high_water.iter().any(|&value| value > 0));
 }
+
+#[test]
+fn diagnostic_registry_controls_order_capacity_and_terminal_state() {
+    let Ok(flag) = std::env::var("WT_TEST_DIAGNOSTIC_CHILD") else {
+        for enabled in [false, true] {
+            crate::lib_tests::diagnostic_child(enabled);
+        }
+        return;
+    };
+    let active = flag == "1";
+    let snapshot =
+        |phase| serde_json::from_str::<serde_json::Value>(&control(phase).unwrap()).unwrap();
+    assert_eq!(snapshot(None)["enabled"], active);
+    assert!(control(Some("unknown")).is_err());
+    if !active {
+        assert!(register("reflector").is_none());
+        assert_eq!(snapshot(Some("connect"))["phase"], "unarmed");
+        return;
+    }
+    let first = register("reflector").unwrap();
+    assert!(control(Some("steady")).is_err());
+    assert_eq!(snapshot(Some("connect"))["phase"], "connect");
+    let held = first.mutation().unwrap();
+    assert_eq!(snapshot(Some("connect"))["phase"], "connect");
+    drop(held);
+    for phase in ["steady", "drain", "idle"] {
+        assert_eq!(snapshot(Some(phase))["phase"], phase);
+    }
+    assert!(control(Some("connect")).is_err());
+    for _ in 1..64 {
+        assert!(register("reflector").is_some());
+    }
+    assert!(register("reflector").is_none());
+    assert_eq!(snapshot(None)["errors"], 1);
+    assert_eq!(snapshot(Some("closed"))["finalized"], true);
+    assert!(control(Some("idle")).is_err());
+    assert!(register("reflector").is_none());
+}

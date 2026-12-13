@@ -344,3 +344,85 @@ fn release_then_drop_gives_the_slot_back_once() {
     drop(guard);
     assert_eq!(metrics.sessions_active.load(Ordering::SeqCst), 1);
 }
+
+// These process-wide switches are cached on first use. Isolate both settings
+// without changing the environment of any concurrent test.
+pub(crate) fn diagnostic_child(enabled: bool) -> String {
+    use std::process::{Command, Stdio};
+    let flag = if enabled { "1" } else { "0" };
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            std::thread::current().name().unwrap(),
+            "--nocapture",
+        ])
+        .env("WT_TEST_DIAGNOSTIC_CHILD", flag)
+        .env("WEBTRANSPORT_NATIVE_SEND_PATH_DIAGNOSTICS", flag)
+        .env("WEBTRANSPORT_NATIVE_STDERR_WARNINGS", flag)
+        .env("WEBTRANSPORT_LOG_EXPECTED_CHANNEL_CLOSES", flag)
+        .env(
+            "WEBTRANSPORT_PACER_NICE",
+            if enabled { "typo" } else { "0" },
+        )
+        .env_remove("WEBTRANSPORT_PACER_SCHED")
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    while child.try_wait().unwrap().is_none() {
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("diagnostic child timed out");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{stderr}");
+    stderr
+}
+
+#[test]
+fn diagnostic_stderr_separates_opt_in_and_channel_pressure() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let sink = Some(tx);
+        for level in ["warn", "error"] {
+            crate::runtime_events::emit_log(
+                &sink,
+                true,
+                level,
+                format_args!("sample"),
+                Some("s"),
+                Some("p"),
+                Some(9),
+            );
+        }
+        assert_eq!(rx.try_recv().unwrap().msg, "native warning (redacted)");
+        assert!(rx.try_recv().is_err());
+        crate::runtime_events::report_channel_closed("sample");
+        return;
+    }
+    for enabled in [false, true] {
+        let stderr = diagnostic_child(enabled);
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|l| l.starts_with("webtransport-native: "))
+            .collect();
+        let dropped = "webtransport-native: log event dropped (queue full or closed)";
+        if enabled {
+            assert_eq!(
+                lines,
+                [
+                    "webtransport-native: [warn] sample session=s peer=p:9",
+                    "webtransport-native: [error] sample session=s peer=p:9",
+                    dropped,
+                    "webtransport-native: sample channel closed (expected)"
+                ]
+            );
+        } else {
+            assert_eq!(lines, ["webtransport-native: [error]", dropped]);
+        }
+    }
+}

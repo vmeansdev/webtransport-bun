@@ -166,3 +166,96 @@ fn pool_key_shares_equivalent_effective_settings() {
         key_with(None, false, false, shape(0, 0, 0, &d)),
     );
 }
+
+#[tokio::test]
+async fn pool_admission_respects_both_caps_and_evicts_only_the_failed_identity() {
+    use super::{now_ms, pool_metrics_snapshot, ClientPoolManager, PoolEntry};
+    use std::sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    };
+    let pool = Arc::new(ClientPoolManager::new());
+    let make_endpoint = || {
+        wtransport::Endpoint::client(crate::client::insecure_loopback_client_config().unwrap())
+            .unwrap()
+    };
+    let occupied = Arc::new(PoolEntry {
+        endpoint: make_endpoint(),
+        active_refs: AtomicU64::new(500),
+        last_used_ms: AtomicU64::new(now_ms()),
+    });
+    let base = key(None, false, true);
+    {
+        let mut entries = pool.entries.lock().unwrap();
+        // One live endpoint suffices to model the occupied table without
+        // allocating a separate UDP socket for every synthetic compatibility key.
+        for port in 1..=256 {
+            entries.insert(
+                PoolKey {
+                    port,
+                    ..base.clone()
+                },
+                occupied.clone(),
+            );
+        }
+    }
+    let refusal = pool
+        .acquire_connect(base.clone(), "invalid", 500, || {
+            panic!("must refuse before allocation")
+        })
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(
+        refusal.to_string(),
+        "E_LIMIT_EXCEEDED: connection pool full"
+    );
+    let known = PoolKey { port: 1, ..base };
+    let capped = pool
+        .acquire_connect(known.clone(), "invalid", 500, || panic!("must reuse"))
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(
+        capped.to_string(),
+        "E_LIMIT_EXCEEDED: max sessions per pool key"
+    );
+    assert_eq!(occupied.active_refs.load(Ordering::SeqCst), 500);
+    occupied.active_refs.store(499, Ordering::SeqCst);
+    // A malformed URL fails locally after acquisition, with no network I/O.
+    let before = pool_metrics_snapshot();
+    let failure = pool
+        .acquire_connect(known.clone(), "invalid", 500, || panic!("must hit"))
+        .await
+        .err()
+        .unwrap();
+    assert!(!failure.to_string().contains("E_LIMIT_EXCEEDED"));
+    let hit = pool_metrics_snapshot();
+    assert_eq!(hit.hits, before.hits + 1);
+    assert_eq!(hit.misses, before.misses);
+    assert_eq!(occupied.active_refs.load(Ordering::SeqCst), 499);
+    assert!(!pool.entries.lock().unwrap().contains_key(&known));
+    assert!(pool
+        .acquire_connect(known.clone(), "invalid", 500, || Ok(make_endpoint()))
+        .await
+        .is_err());
+    let miss = pool_metrics_snapshot();
+    assert_eq!(miss.hits, hit.hits);
+    assert_eq!(miss.misses, hit.misses + 1);
+    assert!(!pool.entries.lock().unwrap().contains_key(&known));
+    let replacement = Arc::new(PoolEntry {
+        endpoint: make_endpoint(),
+        active_refs: AtomicU64::new(1),
+        last_used_ms: AtomicU64::new(now_ms()),
+    });
+    pool.entries
+        .lock()
+        .unwrap()
+        .insert(known.clone(), replacement.clone());
+    pool.release_failed_entry(&known, &occupied);
+    assert!(Arc::ptr_eq(
+        &pool.entries.lock().unwrap()[&known],
+        &replacement
+    ));
+    assert_eq!(replacement.active_refs.load(Ordering::SeqCst), 1);
+}

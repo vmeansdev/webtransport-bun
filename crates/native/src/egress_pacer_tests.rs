@@ -893,3 +893,21 @@ fn microbench_schedule_overhead_and_smoothness() {
         "{worst_run} tight departures in a row is a catch-up burst, bound is {burst_bound}"
     );
 }
+
+#[test]
+fn diagnostic_priority_warns_only_for_malformed_configuration() {
+    if let Ok(mode) = std::env::var("WT_TEST_DIAGNOSTIC_CHILD") {
+        assert_eq!(priority_json()["knobMalformed"], mode == "1");
+        assert_eq!(priority_json()["knobMalformed"], mode == "1");
+        return;
+    }
+    for enabled in [false, true] {
+        let stderr = crate::lib_tests::diagnostic_child(enabled);
+        assert_eq!(
+            stderr
+                .matches("WEBTRANSPORT_PACER_NICE must be an integer")
+                .count(),
+            usize::from(enabled)
+        );
+    }
+}

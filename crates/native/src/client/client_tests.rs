@@ -10,7 +10,6 @@ use super::{
     settle_client_receive_accounting_after_close, try_reserve_client_queued_bytes,
     ClientDatagramReadState, ClientMetrics, ClientSessionHandle, CongestionControlMode,
     ForwarderDoneGuard, CLIENT_DATAGRAM_RECV_CAPACITY, CLIENT_HANDLE_REGISTRY, DATAGRAM_BATCH_MAX,
-    MAX_QPACK_TABLE_CAPACITY, QPACK_DYNAMIC_PRESET_CAPACITY,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -104,6 +103,7 @@ fn non_tls_connect_failures_keep_their_codes() {
         "bad frame",
     ));
     assert!(!proto.starts_with("E_"), "{proto}");
+    assert!(proto.contains("bad frame"), "{proto}");
 }
 
 #[test]
@@ -264,7 +264,10 @@ fn pinned_hash_tls_config_builds_without_default_provider() {
     let root_store = std::sync::Arc::new(rustls::RootCertStore::empty());
     let cfg = build_client_tls_config(root_store, false, &[[0u8; 32]])
         .expect("pinned-hash TLS config must build without a provider panic");
-    assert!(!cfg.alpn_protocols.is_empty());
+    assert_eq!(
+        cfg.alpn_protocols,
+        [wtransport::proto::WEBTRANSPORT_ALPN.to_vec()]
+    );
 }
 
 // The public idle floor is 1000 ms. Exercise defensive internal inputs
@@ -420,6 +423,7 @@ fn the_connect_destination_is_named_from_the_resolver_or_an_ip_host_and_not_from
 #[test]
 fn stream_caps_admit_up_to_the_cap_per_direction_and_release_on_drop() {
     let m = Arc::new(super::ClientMetrics::default());
+    assert!(!m.try_admit_stream(true, 0));
     assert!(m.try_admit_stream(true, 2));
     let held = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
     assert!(m.try_admit_stream(true, 2));
@@ -709,10 +713,7 @@ fn parse_qpack_capacity_defaults_to_static_only() {
 
 #[test]
 fn parse_qpack_capacity_preset_expands_to_4096() {
-    assert_eq!(
-        qpack_capacity(json!({ "enableDynamicQpack": true })),
-        QPACK_DYNAMIC_PRESET_CAPACITY
-    );
+    assert_eq!(qpack_capacity(json!({ "enableDynamicQpack": true })), 4096);
 }
 
 #[test]
@@ -732,7 +733,7 @@ fn parse_qpack_capacity_explicit_wins_over_preset() {
 fn parse_qpack_capacity_clamps_to_max() {
     assert_eq!(
         qpack_capacity(json!({ "qpackMaxTableCapacity": 1_000_000 })),
-        MAX_QPACK_TABLE_CAPACITY
+        65536
     );
 }
 
@@ -755,7 +756,7 @@ fn parse_qpack_capacity_rejects_a_value_that_is_not_a_count() {
     // An explicit null is absence, not a malformed value.
     assert_eq!(
         qpack_capacity(json!({ "qpackMaxTableCapacity": null, "enableDynamicQpack": true })),
-        QPACK_DYNAMIC_PRESET_CAPACITY
+        4096
     );
 }
 
@@ -908,13 +909,40 @@ async fn a_batch_drains_in_order_up_to_its_cap_and_leaves_the_rest_queued() {
     assert_eq!(h.queued_bytes(), 0);
 }
 
+// A scheduler yield alone cannot prove the read was ever polled. Keep
+// the same task and waker across enqueue and close to exercise wake-ups.
+async fn park_read<F>(read: F) -> tokio::task::JoinHandle<F::Output>
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    let (observed, pending) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(async move {
+        tokio::pin!(read);
+        let mut observed = Some(observed);
+        std::future::poll_fn(|cx| {
+            let state = read.as_mut().poll(cx);
+            if let Some(tx) = observed.take() {
+                tx.send(state.is_pending()).expect("receiver");
+            }
+            state
+        })
+        .await
+    });
+    assert!(timeout(BOUND, pending)
+        .await
+        .expect("first poll")
+        .expect("read task"));
+    task
+}
+
 /// A batch never resolves empty: with nothing queued it parks for the first
 /// item and returns it alone.
 #[tokio::test(flavor = "current_thread")]
 async fn a_batch_parks_for_its_first_item_and_never_resolves_empty() {
     let h = DatagramTestHarness::new("batch-first-item", 8, 1 << 20);
     let state = h.read_state();
-    let parked = tokio::spawn(async move { state.read_batch(16).await });
+    let parked = park_read(async move { state.read_batch(16).await }).await;
 
     tokio::task::yield_now().await;
     assert!(
@@ -992,7 +1020,7 @@ async fn each_drained_item_decrements_queued_bytes_exactly_once() {
 
     // A second read on an empty-but-open queue parks; it must not refund.
     let state = h.read_state();
-    let parked = tokio::spawn(async move { state.read_batch(4).await });
+    let parked = park_read(async move { state.read_batch(4).await }).await;
     tokio::task::yield_now().await;
     assert_eq!(h.queued_bytes(), 0);
     mark_client_closed_and_notify(&h.closed, &h.lifecycle_notify);
@@ -1015,7 +1043,10 @@ async fn a_held_batch_releases_exactly_its_own_slots() {
         h.charge_and_enqueue(payload(1));
     }
     assert!(
-        h.sender().try_send(payload(2)).is_err(),
+        matches!(
+            h.sender().try_send(payload(2)),
+            Err(mpsc::error::TrySendError::Full(_))
+        ),
         "the channel is full at its named capacity"
     );
 
@@ -1030,7 +1061,10 @@ async fn a_held_batch_releases_exactly_its_own_slots() {
         h.charge_and_enqueue(payload(3));
     }
     assert!(
-        h.sender().try_send(payload(4)).is_err(),
+        matches!(
+            h.sender().try_send(payload(4)),
+            Err(mpsc::error::TrySendError::Full(_))
+        ),
         "a held batch releases its own slots and not one more"
     );
 
@@ -1058,10 +1092,13 @@ async fn a_close_drops_queued_datagrams_instead_of_draining_them() {
         for origin in ["local", "terminal"] {
             let h = DatagramTestHarness::new("batch-drop-not-drain", 16, 1 << 20);
             let state = h.read_state();
-            let parked = match lane {
-                "batch" => tokio::spawn(async move { state.read_batch(8).await }),
-                _ => tokio::spawn(async move { state.read_one().await.map(|one| vec![one]) }),
-            };
+            let parked = park_read(async move {
+                match lane {
+                    "batch" => state.read_batch(8).await,
+                    _ => state.read_one().await.map(|one| vec![one]),
+                }
+            })
+            .await;
             tokio::task::yield_now().await;
             assert!(
                 !parked.is_finished(),
@@ -1669,7 +1706,7 @@ async fn the_forwarder_done_signal_fires_on_panic_unwind() {
         panic!("forwarder body panicked");
     });
     assert!(timeout(BOUND, exited).await.expect("bounded").is_ok());
-    assert!(panicked.await.is_err());
+    assert!(panicked.await.expect_err("panic expected").is_panic());
 }
 
 /// The napi read lanes both go through one routine, so `read_one` is the
@@ -1860,7 +1897,11 @@ async fn the_client_send_line_serves_places_in_join_order() {
     assert!(first.wait_turn(later).await);
     // A place leaving from the middle gives nobody a turn.
     drop(second);
-    assert!(!third.wait_turn(soon).await);
+    assert!(
+        !third
+            .wait_turn(tokio::time::Instant::now() + Duration::from_millis(30))
+            .await
+    );
     let waiting = tokio::spawn(async move { third.wait_turn(later).await });
     tokio::task::yield_now().await;
     drop(first);

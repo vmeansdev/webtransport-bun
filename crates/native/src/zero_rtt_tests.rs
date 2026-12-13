@@ -99,9 +99,10 @@ fn import_unknown_token_returns_false() {
 #[test]
 fn vault_server_name_validation() {
     assert!(parse_vault_server_name(Some("not a hostname !!".to_string())).is_err());
-    assert!(parse_vault_server_name(Some("localhost".to_string()))
-        .expect("valid")
-        .is_some());
+    assert_eq!(
+        parse_vault_server_name(Some("localhost".to_string())).expect("valid"),
+        Some(name("localhost"))
+    );
     assert!(parse_vault_server_name(None).expect("absent").is_none());
     assert!(parse_vault_server_name(Some(String::new()))
         .expect("empty treated as absent")
@@ -214,7 +215,10 @@ fn evicted_identity_gets_a_fresh_empty_entry_and_old_arc_still_works() {
         Some(rustls::NamedGroup::X25519)
     );
     store_a.set_kx_hint(name("a2.example"), rustls::NamedGroup::X25519);
-    assert!(!cfg_a.alpn_protocols.is_empty());
+    assert_eq!(
+        cfg_a.alpn_protocols,
+        [wtransport::proto::WEBTRANSPORT_ALPN.to_vec()]
+    );
 
     // Next use of the evicted identity builds a new, empty entry.
     let (_, store_a2) = shared_tls_in(&cache, &key_a, None, &[[10u8; 32]]).expect("a again");
