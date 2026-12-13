@@ -396,7 +396,8 @@ fn export_import_client_tickets_round_trips_across_stores() {
     let mut pair = Pair::new(server_cfg, client_cfg).expect("pair");
     let ch1 = pair.begin_connect().expect("connect1");
     pair.drive_until_connected(ch1).expect("handshake1");
-    assert!(client_store.client_ticket_count("localhost") > 0);
+    let issued = client_store.client_ticket_count("localhost");
+    assert!(issued > 0);
     pair.close_client(ch1);
 
     let blob = client_store
@@ -407,8 +408,11 @@ fn export_import_client_tickets_round_trips_across_stores() {
     // Fresh store + ClientConfig sharing the same crypto base would be
     // required for quinn has_0rtt; here we only assert vault hydrate.
     let hydrated = Arc::new(InMemoryTicketStore::new(64));
+    // Looking up the wrong authority must not consume the real ticket.
+    assert!(!hydrated.import_client_tickets("other.example", &blob));
+    assert_eq!(hydrated.client_ticket_count("other.example"), 0);
     assert!(hydrated.import_client_tickets("localhost", &blob));
-    assert!(hydrated.client_ticket_count("localhost") > 0);
+    assert_eq!(hydrated.client_ticket_count("localhost"), issued);
     assert!(!hydrated.import_client_tickets("localhost", &blob));
 }
 
@@ -428,8 +432,8 @@ fn vault_blob_rejects_sequential_u64_forge() {
     let blob = client_store
         .export_client_tickets("localhost")
         .expect("export");
-    assert_eq!(blob.len(), super::CLIENT_TICKET_BLOB_LEN);
-    assert_eq!(&blob[..4], super::CLIENT_TICKET_BLOB_MAGIC);
+    assert_eq!(blob.len(), 4 + 32);
+    assert_eq!(&blob[..4], b"WT0T");
 
     // Legacy sequential forge: WT0T + u64 LE id — wrong length / not in vault.
     let mut forged = Vec::from(*super::CLIENT_TICKET_BLOB_MAGIC);
@@ -453,7 +457,8 @@ fn vault_evicts_oldest_when_at_capacity() {
     let _vault = VAULT_TESTS.write().unwrap_or_else(|e| e.into_inner());
     super::client_ticket_vault_clear_for_test();
     let mut blobs = Vec::new();
-    for i in 0..(super::MAX_CLIENT_TICKET_VAULT_ENTRIES + 2) {
+    const CAP: usize = 64;
+    for i in 0..(CAP + 2) {
         let name = format!("host{i}.example");
         let blob = super::client_ticket_vault_put(super::ExportedClientTickets {
             server_name: rustls::pki_types::ServerName::try_from(name).expect("name"),
@@ -462,10 +467,7 @@ fn vault_evicts_oldest_when_at_capacity() {
         });
         blobs.push(blob);
     }
-    assert_eq!(
-        super::client_ticket_vault_len_for_test(),
-        super::MAX_CLIENT_TICKET_VAULT_ENTRIES
-    );
+    assert_eq!(super::client_ticket_vault_len_for_test(), CAP);
     let probe = Arc::new(InMemoryTicketStore::new(8));
     assert!(
         !probe.import_client_tickets("host0.example", &blobs[0]),
@@ -475,7 +477,8 @@ fn vault_evicts_oldest_when_at_capacity() {
         !probe.import_client_tickets("host1.example", &blobs[1]),
         "second-oldest must also be gone"
     );
-    let newest_name = format!("host{}.example", super::MAX_CLIENT_TICKET_VAULT_ENTRIES + 1);
+    assert!(probe.import_client_tickets("host2.example", &blobs[2]));
+    let newest_name = format!("host{}.example", CAP + 1);
     assert!(probe.import_client_tickets(&newest_name, blobs.last().unwrap()));
 }
 

@@ -119,7 +119,13 @@ fn quic_windows_follow_the_byte_budgets_as_on_native() {
         // its event queue and its QUIC window holds one more.
         accept_peer_streams(&mut server);
         let accepted = drive(&mut server, &mut client);
+        assert!(
+            accepted > unaccepted,
+            "{sessions}: no credit returned after acceptance"
+        );
         assert!(accepted >= per_stream, "{sessions}: {accepted}");
+        let charged = server.governor.snapshot(0, None).queued_bytes_global;
+        assert!((1..=per_stream).contains(&charged), "{sessions}: {charged}");
         assert!(
             accepted <= 2 * per_stream + 16 * 1024,
             "{sessions}: {accepted}"
@@ -199,6 +205,9 @@ fn a_server_idle_timeout_closes_a_quiet_session_whose_client_pings_slower() {
         handshake_timeout_ms: 1_000,
         ..WasmLimits::default()
     };
+    // Idle time can start during the handshake. Bracket setup so that
+    // scheduler delays during it cannot make a correct timeout look early.
+    let before_handshake = Instant::now();
     let (mut server, mut client, _cid) =
         establish_pair_with_limits(server_limits, WasmLimits::default(), 2);
     let caddr: SocketAddr = CADDR.parse().unwrap();
@@ -227,8 +236,11 @@ fn a_server_idle_timeout_closes_a_quiet_session_whose_client_pings_slower() {
             }
         }
         while let Some(ev) = server.poll_event() {
-            if matches!(ev, WtEvent::ConnectionClosed { .. }) && closed_at.is_none() {
-                closed_at = Some(now - t0);
+            if let WtEvent::ConnectionClosed { code, detail, .. } = ev {
+                assert_eq!(code, 3990);
+                assert_eq!(detail, "E_SESSION_IDLE_TIMEOUT");
+                assert!(now - before_handshake >= Duration::from_millis(1_500));
+                assert!(closed_at.replace(now - t0).is_none(), "duplicate close");
             }
         }
         while client.poll_event().is_some() {}
