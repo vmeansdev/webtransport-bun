@@ -135,15 +135,21 @@ async fn queued_drain_keeps_the_first_diagnostic_and_counts_every_error() {
     assert_eq!(sink.completed(), 1);
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn queued_drain_without_a_deadline_stops_when_the_queue_goes_idle() {
     let (tx, mut rx) = tokio::sync::mpsc::channel::<Box<FakeDiscardStream>>(1);
     tx.try_send(Box::new(FakeDiscardStream(Ok(())))).unwrap();
     let sink = FakeDiscardSink::default();
     let mut outcome = StreamDiscardOutcome::default();
 
-    let started = std::time::Instant::now();
-    let keep_waiting = drain_queued_discard_streams(&mut rx, &sink, None, &mut outcome).await;
+    assert_eq!(STREAM_DISCARD_QUEUE_IDLE, Duration::from_millis(100));
+    let started = tokio::time::Instant::now();
+    let keep_waiting = tokio::time::timeout(
+        Duration::from_secs(1),
+        drain_queued_discard_streams(&mut rx, &sink, None, &mut outcome),
+    )
+    .await
+    .expect("idle queue must yield");
     let elapsed = started.elapsed();
 
     // The sender is still open: the loop must end on the idle window, not
@@ -151,10 +157,7 @@ async fn queued_drain_without_a_deadline_stops_when_the_queue_goes_idle() {
     assert!(keep_waiting, "an idle queue hands off to the wait phase");
     assert!(!outcome.timed_out);
     assert_eq!(sink.completed(), 1);
-    assert!(
-        elapsed >= STREAM_DISCARD_QUEUE_IDLE,
-        "idle window must be observed, took {elapsed:?}"
-    );
+    assert_eq!(elapsed, Duration::from_millis(100));
     drop(tx);
 }
 
@@ -408,11 +411,18 @@ fn session_metrics_snapshot_from_reads_atomics() {
     sm.streams_bidi_active.store(2, Ordering::Relaxed);
     sm.streams_uni_active.store(1, Ordering::Relaxed);
     sm.queued_bytes.store(99, Ordering::Relaxed);
+    sm.queued_bytes_send.store(7, Ordering::Relaxed);
+    sm.stream_write_wait_count.store(12, Ordering::Relaxed);
+    sm.stream_write_timeout_count.store(4, Ordering::Relaxed);
+    sm.streams_abandoned.store(8, Ordering::Relaxed);
     let snap = session_metrics_snapshot_from(Some(&sm));
     assert_eq!(snap.datagrams_in, 3.0);
     assert_eq!(snap.datagrams_out, 5.0);
     assert_eq!(snap.streams_active, 3);
-    assert_eq!(snap.queued_bytes, 99.0);
+    assert_eq!(snap.queued_bytes, 106.0);
+    assert_eq!(snap.stream_write_wait_count, 12.0);
+    assert_eq!(snap.stream_write_timeout_count, 4.0);
+    assert_eq!(snap.streams_abandoned, Some(8.0));
     let empty = session_metrics_snapshot_from(None);
     assert_eq!(empty.streams_active, 0);
 }
@@ -456,7 +466,7 @@ async fn wait_capacity_with_timeout_unknown_session_is_closed() {
     let err = wait_session_stream_capacity("no-such-session".into(), 30, "bidi")
         .await
         .unwrap_err();
-    assert!(err.reason.contains("E_SESSION_CLOSED"));
+    assert!(err.reason.starts_with("E_SESSION_CLOSED"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -464,7 +474,7 @@ async fn wait_capacity_returns_closed_when_snapshot_missing() {
     let err = wait_stream_kind_capacity_with_timeout(50, "bidi", &mut || None)
         .await
         .unwrap_err();
-    assert!(err.reason.contains("E_SESSION_CLOSED"));
+    assert!(err.reason.starts_with("E_SESSION_CLOSED"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -501,7 +511,7 @@ async fn wait_capacity_times_out_when_cap_never_frees() {
     })
     .await
     .unwrap_err();
-    assert!(err.reason.contains("E_BACKPRESSURE_TIMEOUT"));
+    assert!(err.reason.starts_with("E_BACKPRESSURE_TIMEOUT"));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -529,9 +539,12 @@ async fn wait_capacity_wakes_when_notify_fires() {
     // Let waiter enroll on Notify before waking.
     tokio::task::yield_now().await;
     tokio::time::sleep(Duration::from_millis(5)).await;
+    assert_eq!(polls.load(Ordering::Relaxed), 1);
+    assert!(!waiter.is_finished());
     notify.notify_waiters();
-    waiter
+    tokio::time::timeout(Duration::from_millis(250), waiter)
         .await
+        .expect("capacity should wake before the deadline")
         .expect("join")
         .expect("notify must unblock capacity wait");
     assert!(polls.load(Ordering::Relaxed) >= 2);
@@ -808,7 +821,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     let err = send_datagram_for_session(&closed_id, b"x")
         .await
         .unwrap_err();
-    assert!(err.reason.contains("E_SESSION_CLOSED"));
+    assert!(err.reason.starts_with("E_SESSION_CLOSED"));
 
     // A dead connection surfaces as a closed session and is never counted.
     let dead_id = format!("{id}-dead");
@@ -822,7 +835,7 @@ async fn loopback_datagram_discard_and_dead_connection_sends() {
     );
     session.conn.close(wtransport::VarInt::from_u32(0), b"bye");
     let err = send_datagram_for_session(&dead_id, b"x").await.unwrap_err();
-    assert!(err.reason.contains("E_SESSION_CLOSED"));
+    assert!(err.reason.starts_with("E_SESSION_CLOSED"));
     assert_eq!(
         dead_sm.datagrams_out.load(Ordering::Relaxed),
         0,
@@ -944,7 +957,7 @@ async fn loopback_datagram_batch_shares_one_deadline_and_reserves_per_element() 
         "element 0 could never be reserved, so nothing after it was attempted"
     );
     assert!(
-        elapsed < Duration::from_millis(1_500),
+        (Duration::from_millis(145)..Duration::from_millis(1_500)).contains(&elapsed),
         "32 elements shared one 150 ms deadline; per-element deadlines would \
          have cost ~4.8 s, and this took {elapsed:?}"
     );
@@ -1102,7 +1115,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let queue_err = send_datagram_for_session(&id, &oversized)
         .await
         .unwrap_err();
-    assert!(queue_err.reason.contains("E_QUEUE_FULL"));
+    assert!(queue_err.reason.starts_with("E_QUEUE_FULL"));
 
     // The promise-free send: same outcomes, no N-API future, and it does
     // not count against the parking-path exposure meter.
@@ -1160,7 +1173,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let closed = send_datagram_for_session("missing-loopback", b"x")
         .await
         .unwrap_err();
-    assert!(closed.reason.contains("E_SESSION_CLOSED"));
+    assert!(closed.reason.starts_with("E_SESSION_CLOSED"));
 
     // A handle keeps its session's 0-RTT state past the registry entry, so
     // a session read for the first time after it ended still says whether
@@ -1205,26 +1218,24 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         );
     drop(create_bi_rx);
     drop(create_uni_rx);
-    assert!(
-        create_bidi_stream_for_session(&client_id).await.is_err(),
-        "create_bidi without handler must fail"
-    );
-    assert!(
-        create_uni_stream_for_session(&client_id).await.is_err(),
-        "create_uni without handler must fail"
-    );
-    assert!(
-        create_bidi_stream_for_session("missing-create")
-            .await
-            .is_err(),
-        "missing session create_bidi must fail"
-    );
-    assert!(
-        create_uni_stream_for_session("missing-create")
-            .await
-            .is_err(),
-        "missing session create_uni must fail"
-    );
+    for target in [client_id.as_str(), "missing-create"] {
+        assert_eq!(
+            create_bidi_stream_for_session(target)
+                .await
+                .err()
+                .expect("no bidi handler")
+                .reason,
+            "E_SESSION_CLOSED"
+        );
+        assert_eq!(
+            create_uni_stream_for_session(target)
+                .await
+                .err()
+                .expect("no uni handler")
+                .reason,
+            "E_SESSION_CLOSED"
+        );
+    }
 
     // Zero timeout while over capacity hits the deadline branch before sleep.
     let notify = Arc::new(Notify::new());
@@ -1241,7 +1252,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     })
     .await
     .unwrap_err();
-    assert!(deadline_err.reason.contains("E_BACKPRESSURE_TIMEOUT"));
+    assert!(deadline_err.reason.starts_with("E_BACKPRESSURE_TIMEOUT"));
 
     // No budget: the synchronous send declines instead of waiting, and only
     // the fallback pays for a promise — which is exactly what the counter
@@ -1261,7 +1272,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
     let timeout_err = send_datagram_for_session(&client_id, b"a")
         .await
         .unwrap_err();
-    assert!(timeout_err.reason.contains("E_BACKPRESSURE_TIMEOUT"));
+    assert!(timeout_err.reason.starts_with("E_BACKPRESSURE_TIMEOUT"));
     assert_eq!(
         metrics
             .datagram_sends_async
@@ -1273,7 +1284,7 @@ async fn loopback_covers_datagram_stream_and_stats_paths() {
         .await
         .unwrap_err();
     assert!(
-        too_large_err.reason.contains("E_QUEUE_FULL"),
+        too_large_err.reason.starts_with("E_QUEUE_FULL"),
         "a send larger than the session budget can never wait its way in"
     );
     crate::server_metrics::ServerMetrics::release_session_queued_bytes(
@@ -1745,10 +1756,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     while legacy_rx.lock().await.try_recv().is_ok() {
         remaining += 1;
     }
-    assert_eq!(
-        remaining, 3,
-        "every queued datagram was dropped, not delivered"
-    );
+    assert_eq!(remaining, 3, "all queued datagrams remained unread at EOF");
 
     let batch_id = format!("{}-batch-drop", session.id);
     let (batch_tx, .., batch_sm, batch_notify) = session_registry::insert(
@@ -1788,10 +1796,7 @@ async fn a_closed_session_drops_queued_datagrams_instead_of_draining_them() {
     while batch_rx.lock().await.try_recv().is_ok() {
         remaining += 1;
     }
-    assert_eq!(
-        remaining, 3,
-        "every queued datagram was dropped, not delivered"
-    );
+    assert_eq!(remaining, 3, "all queued datagrams remained unread at EOF");
 
     session_registry::remove(&legacy_id);
     session_registry::remove(&batch_id);
@@ -1845,8 +1850,16 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths() {
         &session.metrics,
     );
     assert_eq!(outcome.sent, 1);
-    assert_eq!(outcome.failed.len(), 1);
-    assert_eq!(outcome.codes.len(), 1);
+    assert_eq!(outcome.failed, vec![1]);
+    assert_eq!(
+        outcome.codes,
+        vec![crate::datagram_mirror::MirrorFailure::SessionClosed as u8]
+    );
+    let mirrored = tokio::time::timeout(Duration::from_secs(5), conn.receive_datagram())
+        .await
+        .expect("mirror timeout")
+        .expect("mirror payload");
+    assert_eq!(mirrored.as_ref(), b"mirror-ping");
 
     // Paced mirror returns None when no egress pacer env is active.
     assert!(send_datagram_mirror_paced_for_owner(
@@ -1866,7 +1879,10 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths() {
     bi_tx.finish().await.expect("finish");
     assert!(handle_bidi_probe_for_session(&id).await.unwrap());
     let mut echoed = Vec::new();
-    bi_rx.read_to_end(&mut echoed).await.expect("read echo");
+    tokio::time::timeout(Duration::from_secs(5), bi_rx.read_to_end(&mut echoed))
+        .await
+        .expect("bidi echo timeout")
+        .expect("read echo");
     assert_eq!(echoed, b"probe:bidi-echo:ok");
 
     // Uni probe: unknown -> 0; echo prefix -> 2; non-echo -> 1; empty -> 1.
@@ -1880,6 +1896,15 @@ async fn loopback_datagram_mirror_and_native_stream_probes_cover_paths() {
     u_echo.write_all(b"probe:uni-echo:ok").await.expect("write");
     u_echo.finish().await.expect("finish");
     assert_eq!(handle_uni_probe_for_session(&id).await.unwrap(), 2);
+    let response = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut stream = conn.accept_uni().await.expect("uni echo stream");
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.expect("uni echo");
+        response
+    })
+    .await
+    .expect("uni echo timeout");
+    assert_eq!(response, b"probe:uni-echo:ok");
 
     let mut u_plain = conn.open_uni().await.expect("open uni").await.expect("uni");
     u_plain.write_all(b"plain").await.expect("write");

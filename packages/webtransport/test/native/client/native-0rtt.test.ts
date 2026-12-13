@@ -26,7 +26,7 @@ import {
 	importTicketVault,
 	type ServerSession,
 } from "../../../src/index.js";
-import { nextPort } from "../../helpers/network.js";
+import { withTimeout } from "../../helpers/harness.js";
 
 // Real 0-RTT handshake + resumption round trips; the 5s default is too tight
 // on the slowest shared macOS lane (measured on the former Bun 1.3.9 lane).
@@ -82,22 +82,22 @@ async function primeTicket(port: number, serverName: string): Promise<void> {
 	);
 	await Bun.sleep(200);
 	first.close();
-	await first.closed;
+	await withTimeout(first.closed, 3000, "0-RTT session close");
 }
 
 describe("native 0-RTT", () => {
 	it(
 		"sessions report no 0-RTT involvement when the feature is off",
 		async () => {
-			const port = nextPort(24310, 2000);
 			const serverSessions: ServerSession[] = [];
 			const server = createServer({
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				onSession: (session) => {
 					serverSessions.push(session);
 				},
 			});
+			const port = server.address.port;
 			try {
 				const client = await connectWithRetry(
 					`https://127.0.0.1:${port}`,
@@ -146,12 +146,12 @@ describe("native 0-RTT", () => {
 	it(
 		"rejects enable0Rtt combined with allowPooling",
 		async () => {
-			const port = nextPort(24320, 2000);
 			const server = createServer({
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				onSession: () => {},
 			});
+			const port = server.address.port;
 			try {
 				await expect(
 					connect(`https://127.0.0.1:${port}`, {
@@ -169,15 +169,15 @@ describe("native 0-RTT", () => {
 	it(
 		"resumed reconnect rides 0-RTT: client offers early data and it is accepted",
 		async () => {
-			const port = nextPort(24330, 2000);
 			const name = "resume.test";
 			const server = createServer({
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				enable0Rtt: true,
 				allowEarlySession: true, // observe without the deferral for this test
 				onSession: () => {},
 			});
+			const port = server.address.port;
 			try {
 				await primeTicket(port, name);
 
@@ -193,7 +193,7 @@ describe("native 0-RTT", () => {
 				);
 				expect(second.accepted0Rtt).toBe(true);
 				second.close();
-				await second.closed;
+				await withTimeout(second.closed, 3000, "0-RTT session close");
 			} finally {
 				await server.close();
 			}
@@ -204,13 +204,13 @@ describe("native 0-RTT", () => {
 	it(
 		"a plain (non-resumed) connect never offers early data even with enable0Rtt",
 		async () => {
-			const port = nextPort(24335, 2000);
 			const server = createServer({
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				enable0Rtt: true,
 				onSession: () => {},
 			});
+			const port = server.address.port;
 			try {
 				const first = await connectWithRetry(
 					`https://127.0.0.1:${port}`,
@@ -219,7 +219,7 @@ describe("native 0-RTT", () => {
 				expect(first.has0Rtt).toBe(false);
 				expect(first.handshakeConfirmed).toBe(true);
 				first.close();
-				await first.closed;
+				await withTimeout(first.closed, 3000, "0-RTT session close");
 			} finally {
 				await server.close();
 			}
@@ -230,11 +230,10 @@ describe("native 0-RTT", () => {
 	it(
 		"defers onSession until the handshake is confirmed (default replay-safety policy)",
 		async () => {
-			const port = nextPort(24350, 2000);
 			const name = "deferred.test";
 			const confirmedAtCallback: boolean[] = [];
 			const server = createServer({
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				enable0Rtt: true,
 				// allowEarlySession omitted -> deferred default.
@@ -242,6 +241,7 @@ describe("native 0-RTT", () => {
 					confirmedAtCallback.push(session.handshakeConfirmed);
 				},
 			});
+			const port = server.address.port;
 			try {
 				await primeTicket(port, name);
 
@@ -259,7 +259,7 @@ describe("native 0-RTT", () => {
 				// that makes the replayable session request safe by default.
 				expect(confirmedAtCallback.every((c) => c === true)).toBe(true);
 				second.close();
-				await second.closed;
+				await withTimeout(second.closed, 3000, "0-RTT session close");
 			} finally {
 				await server.close();
 			}
@@ -271,11 +271,10 @@ describe("native 0-RTT", () => {
 		it(
 			`resumed dispatch while handshake replies are held (allowEarlySession=${allowEarlySession})`,
 			async () => {
-				const port = nextPort(24360, 2000);
 				const name = `early-${allowEarlySession}.test`;
 				const confirmations: boolean[] = [];
 				const server = createServer({
-					port,
+					port: 0,
 					tls: { certPem: "", keyPem: "" },
 					enable0Rtt: true,
 					allowEarlySession,
@@ -283,6 +282,7 @@ describe("native 0-RTT", () => {
 						confirmations.push(session.handshakeConfirmed);
 					},
 				});
+				const port = server.address.port;
 				let peer = 0;
 				let closing = false;
 				let hold = false;
@@ -317,6 +317,7 @@ describe("native 0-RTT", () => {
 						clientOpts(name, true),
 					);
 					pending.catch(() => {});
+					await waitUntil(() => replies.length > 0, 1000);
 					const early = await waitUntil(() => confirmations.length === 2, 1500);
 					hold = false;
 					for (const bytes of replies) relay.send(bytes, peer, "127.0.0.1");
@@ -327,6 +328,7 @@ describe("native 0-RTT", () => {
 							true,
 						);
 						expect(second.accepted0Rtt).toBe(true);
+						expect(replies.length).toBeGreaterThan(0);
 						expect(early).toBe(allowEarlySession);
 						expect(
 							await waitUntil(() => confirmations.length === 2, 3000),
@@ -335,7 +337,7 @@ describe("native 0-RTT", () => {
 					} finally {
 						closing = true;
 						second.close();
-						await second.closed;
+						await withTimeout(second.closed, 3000, "0-RTT session close");
 					}
 				} finally {
 					relay.close();
@@ -348,14 +350,14 @@ describe("native 0-RTT", () => {
 	it(
 		"vault export/import is an opaque, consume-once, process-local round trip",
 		async () => {
-			const port = nextPort(24340, 2000);
 			const name = "vault.test";
 			const server = createServer({
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				enable0Rtt: true,
 				onSession: () => {},
 			});
+			const port = server.address.port;
 			try {
 				await primeTicket(port, name);
 
@@ -376,8 +378,12 @@ describe("native 0-RTT", () => {
 					clientOpts(name, true),
 				);
 				expect(resumed.has0Rtt).toBe(true);
+				expect(await waitUntil(() => resumed.handshakeConfirmed, 3000)).toBe(
+					true,
+				);
+				expect(resumed.accepted0Rtt).toBe(true);
 				resumed.close();
-				await resumed.closed;
+				await withTimeout(resumed.closed, 3000, "0-RTT session close");
 			} finally {
 				await server.close();
 			}

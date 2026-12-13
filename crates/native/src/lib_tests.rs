@@ -24,8 +24,39 @@ fn only_the_literal_one_enables_stderr_warnings() {
     assert!(!parse_stderr_warnings(Some("0")));
 }
 
+// The runtime is process-global. An inherited measurement override must not
+// change either default-topology test or be removed from other running tests.
+fn isolated_default_worker_test() -> bool {
+    const KEY: &str = "WEBTRANSPORT_NATIVE_SERVER_WORKERS";
+    if std::env::var_os(KEY).is_none() {
+        return false;
+    }
+    let test = std::thread::current();
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test.name().unwrap()])
+        .env_remove(KEY)
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(status.success(), "default server runtime child failed");
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("default server runtime child timed out");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn server_runtime_has_two_workers() {
+    if isolated_default_worker_test() {
+        return;
+    }
     assert_eq!(
         RUNTIME.metrics().num_workers(),
         2,
@@ -37,16 +68,20 @@ fn server_runtime_has_two_workers() {
 
 #[test]
 fn server_runtime_runs_tasks_on_two_wt_server_threads() {
-    let rendezvous = Arc::new(std::sync::Barrier::new(2));
+    if isolated_default_worker_test() {
+        return;
+    }
+    let mut releases = Vec::new();
     let (tx, rx) = std::sync::mpsc::channel();
 
     for _ in 0..2 {
-        let rendezvous = Arc::clone(&rendezvous);
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        releases.push(release);
         let tx = tx.clone();
         RUNTIME.spawn(async move {
-            rendezvous.wait();
             let thread = std::thread::current();
             let _ = tx.send((thread.id(), thread.name().unwrap_or_default().to_string()));
+            let _ = wait.recv_timeout(Duration::from_secs(12));
         });
     }
     drop(tx);
@@ -59,11 +94,12 @@ fn server_runtime_runs_tasks_on_two_wt_server_threads() {
         );
     }
 
+    drop(releases);
     let distinct: HashSet<_> = observed.iter().map(|(id, _)| *id).collect();
     assert_eq!(distinct.len(), 2, "expected two distinct worker threads");
     for (_, name) in &observed {
         assert!(
-            name.starts_with("wt-server"),
+            name == "wt-server",
             "worker thread named {name:?} must keep the wt-server name"
         );
     }
@@ -137,12 +173,21 @@ async fn bounded_discard_stall_does_not_block_other_streams() {
     let permits = Arc::new(Semaphore::new(DISCARD_DRAIN_CONCURRENCY));
     let discard = StreamDiscardState::for_test();
 
+    let (started, polled) = tokio::sync::oneshot::channel();
     let stalled = tokio::spawn(run_bounded_discard(
         Arc::clone(&permits),
         discard.clone(),
         Duration::from_secs(60),
-        std::future::pending(),
+        async move {
+            started.send(()).unwrap();
+            std::future::pending().await
+        },
     ));
+    tokio::time::timeout(Duration::from_secs(2), polled)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(permits.available_permits(), DISCARD_DRAIN_CONCURRENCY - 1);
 
     for _ in 0..8 {
         run_bounded_discard(
@@ -158,6 +203,8 @@ async fn bounded_discard_stall_does_not_block_other_streams() {
     assert!(discard.error().is_none());
     assert!(!stalled.is_finished());
     stalled.abort();
+    assert!(stalled.await.unwrap_err().is_cancelled());
+    assert_eq!(permits.available_permits(), DISCARD_DRAIN_CONCURRENCY);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -262,7 +309,7 @@ fn server_udp_send_buffer_rejects_out_of_range_or_non_decimal_values() {
         let err = parse_server_udp_send_buffer_bytes(Some(raw))
             .expect_err("the parser must reject an invalid send-buffer knob");
         assert!(err.contains("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES"));
-        assert!(err.contains(raw));
+        assert!(err.ends_with(&format!("got '{raw}'")));
     }
 }
 
@@ -280,7 +327,10 @@ fn counters(metrics: &Arc<ServerMetrics>, id: &str) -> SessionCounters {
 #[test]
 fn dropping_an_unreleased_guard_gives_the_session_slot_back() {
     let metrics = Arc::new(ServerMetrics::default());
+    let other = counters(&metrics, "sess-counters-keep");
     drop(counters(&metrics, "sess-counters-drop"));
+    assert_eq!(metrics.sessions_active.load(Ordering::SeqCst), 1);
+    drop(other);
     assert_eq!(metrics.sessions_active.load(Ordering::SeqCst), 0);
 }
 

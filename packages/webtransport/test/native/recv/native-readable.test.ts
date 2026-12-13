@@ -66,15 +66,15 @@ describe("direct native readable (fix B)", () => {
 		expect(h.inFlight).toBe(1);
 		// Nobody waited for that chunk: it stays queued and nothing further is
 		// read, however long the reader stalls.
-		h.settle(new Uint8Array(4));
+		h.settle(Uint8Array.of(11, 12, 13, 14));
 		await tick();
 		await tick();
 		expect(h.reads).toBe(2);
 		expect(h.inFlight).toBe(0);
 		// The queued chunk answers the next read without crossing the addon.
-		expect(
-			(await readWithTimeout(reader, READ_MS, "queued")).value?.byteLength,
-		).toBe(4);
+		expect((await readWithTimeout(reader, READ_MS, "queued")).value).toEqual(
+			Uint8Array.of(11, 12, 13, 14),
+		);
 		await tick();
 		expect(h.reads).toBe(2);
 		reader.releaseLock();

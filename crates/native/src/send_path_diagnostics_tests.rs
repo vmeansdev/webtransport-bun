@@ -39,6 +39,7 @@ fn late_component_reports_creation_phase_without_fabricated_earlier_cuts() {
     assert_eq!(snap.created_phase, "steady");
     assert_eq!(snap.phase, "steady");
     assert!(snap.cuts.is_empty());
+    assert_eq!(snap.gauges.len(), 4);
     assert!(snap.gauges.iter().all(|entry| entry.gauge.phase == 2));
     component.advance(3, now_ns()).unwrap();
     let snap = component.snapshot();
@@ -144,8 +145,25 @@ fn exclusive_nanosecond_buckets_cover_sub_microsecond_and_long_waits() {
     assert_eq!(snapshot.buckets[0], 3);
     assert_eq!(snapshot.buckets[1], 1);
     assert_eq!(snapshot.buckets[3], 1);
+    assert_eq!(snapshot.buckets[21], 1);
     assert_eq!(snapshot.crossed_phase, 0);
     assert_eq!(snapshot.overflow, 0);
+}
+
+#[test]
+fn histogram_boundaries_are_inclusive_with_one_overflow_bucket() {
+    for index in 0..31 {
+        let upper = 1000_u64 << index;
+        let bank = PhaseHistogram::default();
+        bank.observe(upper, false);
+        bank.observe(upper + 1, false);
+        let snap = bank.snapshot();
+        assert_eq!(snap.buckets.len(), 32);
+        assert_eq!(snap.buckets[index], 1);
+        assert_eq!(snap.buckets[index + 1], 1);
+        assert_eq!(snap.count, 2);
+        assert_eq!(snap.overflow, u64::from(index == 30));
+    }
 }
 
 #[test]
@@ -190,7 +208,10 @@ fn gauge_rejects_underflow_overflow_and_invalid_phase_without_mutation() {
     gauge.advance(1).unwrap();
     assert!(gauge.advance(0).is_err());
     assert!(gauge.advance(9).is_err());
-    assert_eq!(gauge.snapshot().current, 0);
+    let snap = gauge.snapshot();
+    assert_eq!(snap.current, 0);
+    assert_eq!(snap.phase, 1);
+    assert_eq!(snap.phase_high_water, [0; 5]);
 }
 
 #[test]
