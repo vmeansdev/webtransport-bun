@@ -33,3 +33,25 @@ directional counters and first-abandonment warnings. Internal zero idle retains 
 - The assertion inventory at `ee813c72` contained 11,811 sites. Review covered 531 retained and 340 new or rewritten sites. Another 10,782 require semantic comparison and 158 require helper context. Twenty baseline expressions were superseded.
 - At the replay checkpoint, 661 of 967 historical mutations had an observed failure, including 112 of 202 prior survivors. There were 206 green, 51 unreached, 30 timed out, 18 excluded and one unattributed. A failure alone does not establish causality. Replays span multiple revisions and environments. Five final isolated native inversions each failed their intended test after a passing control.
 - These are interim counts. Green replays need equivalence or test-gap analysis. Platform-specific and unsafe cases remain separate. The Linux cold-start limit remains 13.1 MiB.
+
+## Follow-up checkpoint
+
+The reflector now has a full-registry test at and just beyond the hint TTL.
+Its FIFO test has a finite deadline. Further tests exercise WASM callback ownership,
+session identity, malformed mirror targets and invalid ring sizes. All six targeted
+TypeScript inversions failed with passing controls. The parallel native parity rig
+could select an occupied UDP port. Holding that port reproduced the startup failure.
+An OS-assigned port passed the same control and the full 3,411-test run at
+`8ca7057b`. This brought historical coverage to 469 hits and 167 unresolved lines.
+
+The runtime warning test uses isolated module instances with simulated versions.
+It passed under Bun 1.3.14 and 1.4.5 and detected six inversions. Including that
+test, 1,093 of 11,831 assertion sites have a recorded comparison. The outstanding
+10,738 include 158 requiring helper context.
+
+The updated replay breakdown is 671 observed failures, 196 green, 51 unreached,
+30 timeouts, 18 excluded and one unattributed. Of 202 original survivors, 116
+had observed failures. Two timeouts were traced to inverted conditions that
+prevented key allocation and scheduler queue removal. Both clean controls
+passed with the same diagnostic loop guard. They remain in the timeout count
+because the guard was specific to the investigation.
