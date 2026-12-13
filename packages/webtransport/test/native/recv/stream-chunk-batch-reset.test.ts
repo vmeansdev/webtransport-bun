@@ -81,7 +81,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 							bytes += next.value.byteLength;
 						}
 					} catch (err) {
-						note({ end: "error", bytes, code: String((err && err.message) || err) });
+						note({ end: "error", bytes, code: err?.code });
 					}
 				})();
 			});
@@ -151,6 +151,6 @@ describe("receive batching and a peer reset", () => {
 		expect(clean).toEqual([]);
 		// And the reported terminal is the peer's reset, not some other error.
 		const codes = new Set(res.outcomes.map((o) => o.code));
-		for (const code of codes) expect(code).toContain("E_STREAM_RESET");
+		expect([...codes]).toEqual(["E_STREAM_RESET"]);
 	}, 180_000);
 });
