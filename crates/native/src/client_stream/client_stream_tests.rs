@@ -55,8 +55,8 @@ fn stream_chunk_take_then_drop_releases_once() {
     assert!(b.try_reserve(400));
     let chunk = StreamChunk::new(vec![9u8; 400], Some(b.clone()), 400);
     let data = chunk.take();
-    assert_eq!(data.len(), 400);
-    assert_eq!(data[0], 9);
+    assert_eq!(data, vec![9u8; 400]);
+    assert_eq!(b.session_metrics.queued_bytes.load(Ordering::Relaxed), 0);
     assert_eq!(
         b.server_metrics.queued_bytes_global.load(Ordering::Relaxed),
         0
@@ -84,7 +84,8 @@ fn batch_budget_is_clamped_to_the_stream_window() {
     assert_eq!(resolve_batch_budget(4096, Some(&b)), 4096);
     assert_eq!(resolve_batch_budget(0, Some(&b)), 1);
     // Without a budget the addon's own ceiling is the only bound.
-    assert_eq!(resolve_batch_budget(u32::MAX, None), STREAM_BATCH_MAX_BYTES);
+    assert_eq!(STREAM_BATCH_MAX_BYTES, 1 << 20);
+    assert_eq!(resolve_batch_budget(u32::MAX, None), 1 << 20);
     assert_eq!(resolve_batch_budget(0, None), 1);
 }
 
@@ -547,7 +548,7 @@ fn a_fin_waiting_for_a_channel_slot_runs_on_its_bridge_runtime() {
     }
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_write_behind_a_full_command_queue_fails_at_the_deadline_and_releases_its_bytes() {
     let b = send_budget(200, 1 << 20);
     let (tx, _rx) = parked_bridge_queue();
@@ -560,15 +561,15 @@ async fn a_write_behind_a_full_command_queue_fails_at_the_deadline_and_releases_
     )
     .await
     .expect("the write must fail at its deadline, not pend until the session ends");
+    assert_eq!(started.elapsed(), std::time::Duration::from_millis(200));
     assert!(outcome
         .expect_err("queue is full")
         .reason
         .starts_with("E_BACKPRESSURE_TIMEOUT"),);
-    assert!(started.elapsed() < std::time::Duration::from_millis(1000));
     assert_eq!(queued_send_bytes(&b), (0, 0), "the reservation is released");
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn a_bidi_write_behind_a_full_command_queue_fails_at_the_deadline() {
     let (tx, _rx) = parked_bridge_queue();
     let (_read_tx, read_rx) = mpsc::channel::<StreamChunk>(STREAM_CHANNEL_CAPACITY);
@@ -583,12 +584,14 @@ async fn a_bidi_write_behind_a_full_command_queue_fails_at_the_deadline() {
         200,
     ));
 
+    let started = tokio::time::Instant::now();
     let outcome = tokio::time::timeout(
         std::time::Duration::from_millis(1500),
         handle.write_bytes(vec![1u8; 512]),
     )
     .await
     .expect("the write must fail at its deadline, not pend");
+    assert_eq!(started.elapsed(), std::time::Duration::from_millis(200));
     assert!(outcome
         .expect_err("queue is full")
         .reason
@@ -598,18 +601,20 @@ async fn a_bidi_write_behind_a_full_command_queue_fails_at_the_deadline() {
     assert_eq!(send.stream_queued.load(Ordering::Relaxed), 0);
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn finish_wait_behind_a_full_command_queue_fails_at_the_deadline() {
     let b = send_budget(200, 1 << 20);
     let (tx, _rx) = parked_bridge_queue();
     let handle = ClientUniSendHandle::new_with_budget(tx, Some(b));
 
+    let started = tokio::time::Instant::now();
     let outcome = tokio::time::timeout(
         std::time::Duration::from_millis(1500),
         handle.finish_wait_inner(),
     )
     .await
     .expect("finishWait must be bounded");
+    assert_eq!(started.elapsed(), std::time::Duration::from_millis(200));
     assert!(outcome
         .expect_err("queue is full")
         .reason
@@ -2190,12 +2195,13 @@ async fn a_stop_racing_the_start_of_a_direct_read_reaches_the_peer() {
         stop.await.expect("join").expect("stop");
         let stopped = tokio::time::timeout(timeout, peer.stopped()).await;
         assert!(
-            stopped.is_ok(),
-            "round {round}: the peer never saw the stop"
+            matches!(&stopped, Ok(wtransport::error::StreamWriteError::Stopped(code)) if code.into_inner() == 9),
+            "round {round}: expected STOP_SENDING(9), got {stopped:?}"
         );
         let _ = tokio::time::timeout(timeout, read)
             .await
-            .expect("the read ends");
+            .expect("the read ends")
+            .expect("reader task did not panic");
     }
 }
 

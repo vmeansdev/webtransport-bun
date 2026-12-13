@@ -122,6 +122,7 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 					5000,
 					"parity robustness multi-writer datagram read",
 				);
+				expect(value).toHaveLength(1);
 				const first = value?.[0];
 				if (first !== undefined) seen.add(first);
 			}
