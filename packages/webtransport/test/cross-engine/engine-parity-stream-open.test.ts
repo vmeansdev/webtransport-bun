@@ -540,16 +540,7 @@ const cases: ParityCase[] = [
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {
-		const register = c.knownDivergence
-			? (name: string, fn: () => Promise<void>, ms: number) =>
-					test.todo(`${name} [${c.knownDivergence}]`, fn, ms)
-			: test;
-		if (c.knownDivergence && c.wasmMatchesExpected) {
-			test(`${c.name} [wasm alone]`, async () => {
-				expect(await c.run("wasm")).toStrictEqual(c.expected);
-			}, 30_000);
-		}
-		register(
+		test(
 			c.name,
 			async () => {
 				const native = await c.run("native");

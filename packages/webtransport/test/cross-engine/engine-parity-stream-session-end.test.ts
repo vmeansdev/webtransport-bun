@@ -596,16 +596,23 @@ async function waitingOpensAtSessionEnd(
 			endSeen = true;
 		};
 		from.closed.then(sawEnd, sawEnd);
-		const whenOpened = () => (endSeen ? "opened" : BEFORE_END);
+		// Keep any pre-close grant alive until every waiter has settled. Its
+		// collection would return another slot and invalidate the bound.
+		const granted = { bidi: [] as unknown[], uni: [] as unknown[] };
+		const whenOpened = (kind: keyof typeof granted) => (stream: unknown) => {
+			if (endSeen) return "opened";
+			granted[kind].push(stream);
+			return BEFORE_END;
+		};
 		const opens: Promise<unknown>[] = [];
 		for (let i = 0; i < WAITING_OPENS; i++) {
 			opens.push(
 				from
 					.createBidirectionalStream({ waitUntilAvailable: true })
-					.then(whenOpened),
+					.then(whenOpened("bidi")),
 				from
 					.createUnidirectionalStream({ waitUntilAvailable: true })
-					.then(whenOpened),
+					.then(whenOpened("uni")),
 			);
 		}
 		for (const open of opens) open.catch(() => {});
@@ -631,7 +638,10 @@ async function waitingOpensAtSessionEnd(
 			(outcome) => "ok" in outcome && outcome.ok === BEFORE_END,
 		);
 		// One slot of each kind is all a peer's STOP_SENDING can free.
-		expect(beforeEnd.length).toBeLessThanOrEqual(held.length);
+		const allowed = ender === "local close" ? 0 : 1;
+		expect(granted.bidi.length).toBeLessThanOrEqual(allowed);
+		expect(granted.uni.length).toBeLessThanOrEqual(allowed);
+		expect(beforeEnd.length).toBe(granted.bidi.length + granted.uni.length);
 		const ended = [
 			...new Set(
 				outcomes
@@ -711,7 +721,7 @@ function waitingOpenAtSessionEndCases(): ParityCase[] {
 	return (["client", "server"] as const).flatMap((side): ParityCase[] => [
 		...enders.map(
 			(ender): ParityCase => ({
-				name: `${side} opens waiting for a slot when the session ends by ${ender}: every one rejects with E_SESSION_CLOSED, none opens`,
+				name: `${side} opens waiting for a slot when the session ends by ${ender}: after observing closure, all waiters reject with E_SESSION_CLOSED`,
 				expected: {
 					whileHeld: "pending",
 					settled: WAITING_OPENS * 2,
@@ -830,24 +840,11 @@ const cases: ParityCase[] = [
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {
-		const register = c.knownDivergence
-			? (name: string, fn: () => Promise<void>, ms: number) =>
-					test.todo(`${name} [${c.knownDivergence}]`, fn, ms)
-			: test;
-		if (c.knownDivergence && c.wasmMatchesExpected) {
-			test(`${c.name} [wasm alone]`, async () => {
-				expect(await c.run("wasm")).toStrictEqual(c.expected);
-			}, 30_000);
-		}
-		register(
-			c.name,
-			async () => {
-				const native = await c.run("native");
-				const wasm = await c.run("wasm");
-				expect(wasm).toStrictEqual(native);
-				if ("expected" in c) expect(native).toStrictEqual(c.expected);
-			},
-			30_000,
-		);
+		test(c.name, async () => {
+			const native = await c.run("native");
+			const wasm = await c.run("wasm");
+			expect(wasm).toStrictEqual(native);
+			if ("expected" in c) expect(native).toStrictEqual(c.expected);
+		}, 30_000);
 	}
 });

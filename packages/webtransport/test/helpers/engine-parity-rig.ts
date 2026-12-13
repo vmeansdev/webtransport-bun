@@ -81,10 +81,6 @@ export type ParityCase = {
 	run(engine: Engine): Promise<unknown>;
 	/** Optionally pin the shared answer too, not only equality. */
 	expected?: unknown;
-	/** The engines are known to differ here; names the phase that fixes it.
-	 * With `expected` set, `wasmMatchesExpected` still pins the wasm side. */
-	knownDivergence?: string;
-	wasmMatchesExpected?: boolean;
 };
 
 export const WAIT_MS = 5000;
