@@ -630,11 +630,11 @@ describe("one crossing for many streams (r4 N-1)", () => {
 const directHoldBody = `
 const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
+
 	const sessions = [];
 	const accepted = [];
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (s) => {
@@ -649,30 +649,33 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	});
 	const settle = async (label, cond) => {
 		for (let i = 0; i < 100 && !cond(); i++) await Bun.sleep(10);
-		return cond();
+		if (!cond()) throw new Error("accounting deadline: " + label);
 	};
 	const queued = () => server.metricsSnapshot().queuedBytesGlobal;
 	const out = {};
 	for (const end of ["cancel", "session close"]) {
-		const wt = new WebTransport("https://127.0.0.1:" + port, { tls: { insecureSkipVerify: true } });
+		const wt = new WebTransport("https://127.0.0.1:" + server.address.port, { tls: { insecureSkipVerify: true } });
 		await guard(wt.ready, 10_000, "client ready");
 		const w = (await guard(wt.createUnidirectionalStream(), 10_000, "client open")).getWriter();
 		await guard(w.write(new Uint8Array(100).fill(1)), 10_000, "first write");
 		await settle("accepted", () => accepted.length > 0);
 		const r = accepted.shift().getReader();
 		const first = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "first read");
-		// The read ahead parks for the next chunk; this one lands in the queue.
-		await guard(w.write(new Uint8Array(300).fill(2)), 10_000, "second write");
-		await settle("charged", () => queued() > 0);
-		const held = queued();
+		// Delivery can precede the next native pull releasing the first
+		// charge. Establish an empty baseline before the second write.
 		const session = sessions.at(-1);
-		const sessionHeld = session.metricsSnapshot?.().queuedBytes ?? -1;
+		const sessionBytes = () => session.metricsSnapshot().queuedBytes;
+		await settle("first release", () => queued() === 0 && sessionBytes() === 0);
+		await guard(w.write(new Uint8Array(300).fill(2)), 10_000, "second write");
+		await settle("charged", () => queued() > 0 && sessionBytes() > 0);
+		const held = queued();
+		const sessionHeld = sessionBytes();
 		if (end === "cancel") await guard(r.cancel("stop"), 10_000, "cancel");
 		else {
 			session.close();
 			await guard(session.closed.catch(() => undefined), 10_000, "session closed");
 		}
-		await settle("released", () => queued() === 0);
+		await settle("released", () => queued() === 0 && sessionBytes() === 0);
 		out[end] = { first: first.value.byteLength, held, sessionHeld, after: queued() };
 		wt.close();
 	}
@@ -687,7 +690,6 @@ describe("direct readable read-ahead accounting", () => {
 			await runChild(directHoldBody, {
 				WEBTRANSPORT_STREAM_READ_GROUP: "0",
 				WEBTRANSPORT_STREAM_BATCH_BYTES: undefined,
-				WT_TEST_PORT: String(nextPort(29100, 100)),
 			}),
 		);
 		const charged = { first: 100, held: 300, sessionHeld: 300, after: 0 };
