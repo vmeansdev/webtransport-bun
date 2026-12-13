@@ -468,7 +468,7 @@ describe("wasm facade datagram bound follows the session budget", () => {
 				maxQueuedBytesPerSession: 64 * 1024,
 				maxQueuedBytesPerStream: 64 * 1024,
 			};
-			const { session } = await connectWasm(
+			const { session, manager } = await connectWasm(
 				wasm,
 				relay.endpoint({ address: LOCAL, port: 7501 }),
 				"localhost",
@@ -483,36 +483,44 @@ describe("wasm facade datagram bound follows the session budget", () => {
 			const serverSession = server.sessions[0] as WasmSession;
 			expect(session.maxQueuedBytesPerSession).toBe(64 * 1024);
 			for (let i = 0; i < 100; i++) {
-				await serverSession.sendDatagram(new Uint8Array(1000));
+				await serverSession.sendDatagram(new Uint8Array(1000).fill(i));
 			}
+			// A full queue is not an arrival barrier. Reading before the last
+			// packet arrives frees space for it and measures cumulative traffic.
+			// This dedicated client has one session and no unrelated drops.
 			await until(
-				() => session.metricsSnapshot().queuedBytes === 65_000,
+				() =>
+					session.metricsSnapshot().datagramsIn +
+						manager.metricsSnapshot().datagramsDropped ===
+					100,
 				3000,
-				"filled facade datagram queue",
+				"all 100 datagrams accepted or dropped before the first read",
 			);
+			expect(session.metricsSnapshot()).toMatchObject({
+				datagramsIn: 65,
+				queuedBytes: 65_000,
+			});
+			expect(manager.metricsSnapshot().datagramsDropped).toBe(35);
 			const reader = facade.datagrams.readable.getReader();
+			const seen = new Set<number>();
 			let bytes = 0;
-			for (;;) {
+			for (let i = 0; i < 65; i++) {
 				const next = await readWithTimeout(
 					reader,
-					150,
+					1000,
 					"facade datagram drain",
-				).catch((error: unknown) => {
-					if (
-						error instanceof Error &&
-						error.message === "timeout after 150ms: facade datagram drain"
-					)
-						return null;
-					throw error;
-				});
-				if (next === null) break;
+				);
 				if (next.done) throw new Error("facade datagrams ended during drain");
+				const id = next.value[0] as number;
+				expect(id).toBeLessThan(100);
+				expect(seen.has(id)).toBe(false);
+				expect(next.value).toEqual(new Uint8Array(1000).fill(id));
+				seen.add(id);
 				bytes += next.value.byteLength;
 			}
 			expect(bytes).toBe(65_000);
-			// The whole budget, as native queues unread datagrams up to it (until
-			// 1.0.0 the facade kept half, dropping datagrams native delivers).
-			expect(bytes).toBeLessThanOrEqual(64 * 1024);
+			expect(session.metricsSnapshot().queuedBytes).toBe(0);
+			reader.releaseLock();
 		},
 	);
 });

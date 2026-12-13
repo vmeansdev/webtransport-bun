@@ -156,17 +156,17 @@ function nativeTls(): { certPem: string; keyPem: string } {
 async function createNativeHarness(
 	opts?: HarnessOptions,
 ): Promise<ParityHarness> {
-	const port = nextPort(15550, 1000);
 	const server: PortableServer = await createPortableServer({
 		backend: "native",
 		host: "127.0.0.1",
-		port,
+		port: 0,
 		tls: nativeTls(),
 		limits: opts?.serverLimits,
 		onSession: async (s) => {
 			await opts?.onSession?.(s);
 		},
 	});
+	const port = server.address.port;
 	const url = `https://127.0.0.1:${port}`;
 	// Warm the listener.
 	const warm = await openWTWithRetry(url, {

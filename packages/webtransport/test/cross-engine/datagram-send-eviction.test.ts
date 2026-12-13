@@ -2,13 +2,16 @@
  * A native client sends 1200 datagrams unpaced to a WASM server in the same
  * process, whose acknowledgements lag behind while the sending loop holds the
  * thread: the client's QUIC transport drops the oldest queued datagrams from
- * its full send buffer. Every datagram must be accounted for: delivered,
- * dropped by the server, or counted in the client session's
- * `datagramsDroppedOutgoing` (docs/METRICS.md), which keeps its value after
- * the session closes.
+ * its full send buffer. Count at the sender: frames transmitted plus
+ * evictions must equal accepted sends. UDP can lose a transmitted datagram
+ * before the server sees it, even on loopback (docs/METRICS.md).
  */
 import { describe, expect, it } from "bun:test";
-import { connect, type ClientSession } from "../../src/index.js";
+import {
+	connect,
+	type ClientSession,
+	type QuicConnectionStats,
+} from "../../src/index.js";
 import type { WasmServerSession } from "../../src/wasm/server/wasm-server-session.js";
 import { createServer } from "../../src/wasm/server/wasm-create-server.js";
 import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
@@ -21,7 +24,7 @@ const WAIT_MS = 5000;
 describe.skipIf(!wasmAvailable)(
 	"native client datagram send-buffer evictions",
 	() => {
-		it("every unpaced datagram is delivered, dropped by the server, or counted as dropped outgoing", async () => {
+		it("every accepted datagram becomes a transmitted frame or an outgoing eviction", async () => {
 			const wasm = await loadWasmModule();
 			const cert = JSON.parse(
 				wasm.wt_generate_cert(
@@ -71,7 +74,28 @@ describe.skipIf(!wasmAvailable)(
 						"send",
 					);
 				}
-				await sleep(800);
+				const sender = client as ClientSession & {
+					_connectionStats(): QuicConnectionStats | null;
+				};
+				const deadline = Date.now() + WAIT_MS;
+				// A resolved send only enters the native queue. Wait for that queue
+				// and the QUIC send buffer before freezing either cumulative counter.
+				let snapshot = client.metricsSnapshot();
+				let frames = sender._connectionStats()?.datagramFramesSent;
+				while (
+					Date.now() < deadline &&
+					(snapshot.datagramsOut !== SENDS ||
+						(frames ?? 0) + (snapshot.datagramsDroppedOutgoing ?? 0) < SENDS)
+				) {
+					await sleep(10);
+					snapshot = client.metricsSnapshot();
+					frames = sender._connectionStats()?.datagramFramesSent;
+				}
+				const outgoing = snapshot.datagramsDroppedOutgoing;
+				expect(snapshot.datagramsOut).toBe(SENDS);
+				expect(outgoing).toBeGreaterThan(0);
+				expect(frames).toBeGreaterThan(0);
+				expect(frames! + outgoing!).toBe(SENDS);
 				const incoming = session.incomingDatagrams()[Symbol.asyncIterator]();
 				let delivered = 0;
 				while (delivered <= SENDS) {
@@ -86,11 +110,9 @@ describe.skipIf(!wasmAvailable)(
 					expect(next.done).not.toBe(true);
 					delivered++;
 				}
-				expect(delivered).toBeLessThanOrEqual(SENDS);
+				expect(delivered).toBeGreaterThan(0);
 				const serverDropped = server.metricsSnapshot().datagramsDropped;
-				const outgoing = client.metricsSnapshot().datagramsDroppedOutgoing ?? 0;
-				expect(outgoing).toBeGreaterThan(0);
-				expect(delivered + serverDropped + outgoing).toBe(SENDS);
+				expect(delivered + serverDropped).toBeLessThanOrEqual(frames!);
 				client.close();
 				await withTimeout(client.closed, WAIT_MS, "closed");
 				expect(client.metricsSnapshot().datagramsDroppedOutgoing).toBe(

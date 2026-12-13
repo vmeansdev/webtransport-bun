@@ -24,12 +24,7 @@ import {
 import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamWritable } from "./wt-writable.js";
 
-/**
- * Wrap a `WasmStream` as a WHATWG `ReadableStream` (enqueue on data, close on
- * fin, error on reset). When the consumer falls behind (desiredSize <= 0) the
- * wasm stream is paused so QUIC flow control throttles the sender; `pull`
- * resumes it.
- */
+/** Pause the WASM receive side on backpressure and resume on byte-stream pull. */
 export function streamReadable(
 	stream: WasmStream,
 	strictW3CErrors: boolean,
