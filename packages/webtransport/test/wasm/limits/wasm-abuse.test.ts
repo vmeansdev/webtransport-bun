@@ -174,29 +174,33 @@ describe.skipIf(!wasmAvailable)("real wasm abuse controls", () => {
 			),
 		);
 
+		// At eight tokens per second a loaded runner can legitimately admit
+		// a ninth peer after 125 ms. Freeze the WASM monotonic clock for this
+		// burst only. Bound the poll by count because waitFor uses that clock.
+		const now = performance.now;
+		const instant = performance.now();
 		try {
+			performance.now = () => instant;
 			for (const client of clients) client.connect("localhost");
-
-			await waitFor(
-				() => parseSnapshot(server).rateLimitedByPrefixCount ?? 0,
-				(rejected) => rejected > 0,
-				5_000,
-				5,
-				"prefix bucket rejects part of the flood",
-			);
+			for (let poll = 0; poll < 500; poll++) {
+				const rejected = parseSnapshot(server).rateLimitedByPrefixCount ?? 0;
+				if (serverEstablished.length + rejected >= ATTACKERS) break;
+				await Bun.sleep(5);
+			}
 
 			const snapshot = parseSnapshot(server);
-			expect(serverEstablished.length).toBeLessThanOrEqual(8);
-			expect(snapshot.rateLimitedByPrefixCount ?? 0).toBeGreaterThan(0);
-			// All 24 addresses collapse onto a single aggregate bucket.
+			expect(serverEstablished).toHaveLength(8);
+			expect(new Set(serverEstablished).size).toBe(8);
+			expect(snapshot.rateLimitedByPrefixCount).toBe(ATTACKERS - 8);
 			expect(snapshot.rateLimitPrefixBucketCount).toBe(1);
-			expect(snapshot.rateLimitedHandshakeCount ?? 0).toBeGreaterThan(0);
+			expect(snapshot.rateLimitedHandshakeCount).toBe(ATTACKERS - 8);
 
 			// The error names the prefix, not the peer's address.
 			const serverError = server.takeLastError();
 			expect(serverError).toContain(E_RATE_LIMITED);
 			expect(serverError).not.toContain("203.0.113.");
 		} finally {
+			performance.now = now;
 			for (const client of clients) client.close();
 			server.close();
 		}
