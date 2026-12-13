@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { childResult, runChild } from "../../helpers/child.js";
 import { guardSrc } from "../../helpers/native-readable-setup.js";
-import { nextPort } from "../../helpers/network.js";
 
 // Real transfers over the W3C surface on both ends: server-accepted bidi and
 // uni readables (direct or group-fed), and the client's created-bidi readable
@@ -10,7 +9,6 @@ const transferBody = `
 const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
 	const STREAMS = 8;
 	const TOTAL = 132_000;
 	const CHUNK = 1000;
@@ -33,7 +31,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	let resolveServer;
 	const serverDone = new Promise((r) => { resolveServer = r; });
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
@@ -69,7 +67,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		return { n, sum };
 	}
 
-	const wt = new WebTransport("https://127.0.0.1:" + port, {
+	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 	await guard(wt.ready, 10_000, "client ready");
@@ -159,7 +157,6 @@ describe("real transfers (fixes A and B)", () => {
 			const res = childResult(
 				await runChild(transferBody, {
 					...arm.env,
-					WT_TEST_PORT: String(nextPort(28600, 200)),
 				}),
 			) as {
 				cfg: { enabled: boolean; active: boolean };
@@ -202,11 +199,10 @@ describe("real transfers (fixes A and B)", () => {
 const halfCloseBody = `
 const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
 	let resolveGot;
 	const got = new Promise((r) => { resolveGot = r; });
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
@@ -222,7 +218,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			resolveGot({ n, error });
 		},
 	});
-	const wt = new WebTransport("https://127.0.0.1:" + port, { tls: { insecureSkipVerify: true } });
+	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, { tls: { insecureSkipVerify: true } });
 	await guard(wt.ready, 10_000, "client ready");
 	const { readable, writable } = await guard(wt.createBidirectionalStream(), 10_000, "client open");
 	const w = writable.getWriter();
@@ -245,11 +241,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 
 describe("client bidi readable cancel (fix B, B4)", () => {
 	it("stops only the receive half: the writable still delivers and FINs", async () => {
-		const res = childResult(
-			await runChild(halfCloseBody, {
-				WT_TEST_PORT: String(nextPort(28800, 100)),
-			}),
-		) as {
+		const res = childResult(await runChild(halfCloseBody, {})) as {
 			writeError: string | null;
 			server: { n: number; error: string | null };
 		};
@@ -272,7 +264,6 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
 	// One entry per crossing: every teardown crosses the drain boundary.
 	if (process.env.WT_MAX_ENTRIES) __TESTING__.setReadGroupMaxEntriesForTests(Number(process.env.WT_MAX_ENTRIES));
-	const port = Number(process.env.WT_TEST_PORT);
 	const STREAMS = 16;
 	const UNREAD = 4;
 	const PER_STREAM = 256 * 1024;
@@ -289,7 +280,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	const ready = new Promise((r) => { resolveReady = r; });
 	__TESTING__.resetReadGroupDiagnosticsForTests();
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		limits,
@@ -308,7 +299,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			resolveReady();
 		},
 	});
-	const wt = new WebTransport("https://127.0.0.1:" + port, {
+	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 	await guard(wt.ready, 10_000, "client ready");
@@ -366,7 +357,6 @@ describe("read group under stalled consumers (A-B1, C-B1)", () => {
 				WEBTRANSPORT_STREAM_READ_GROUP: undefined,
 				WEBTRANSPORT_STREAM_BATCH_BYTES: undefined,
 				WT_MAX_ENTRIES: "1",
-				WT_TEST_PORT: String(nextPort(28900, 100)),
 			}),
 		) as {
 			stalled: {
@@ -428,7 +418,6 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
 	// One entry per crossing: every teardown crosses the drain boundary.
 	if (process.env.WT_MAX_ENTRIES) __TESTING__.setReadGroupMaxEntriesForTests(Number(process.env.WT_MAX_ENTRIES));
-	const port = Number(process.env.WT_TEST_PORT);
 	const ROUNDS = 60;
 	const leftovers = [];
 	// The client opens round i's stream only when the server is ready for it,
@@ -437,7 +426,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	let resolveDone;
 	const done = new Promise((r) => { resolveDone = r; });
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (s) => {
@@ -466,7 +455,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			}
 		},
 	});
-	const wt = new WebTransport("https://127.0.0.1:" + port, {
+	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 	await guard(wt.ready, 10_000, "client ready");
@@ -512,7 +501,6 @@ describe("read group teardown race (r2 A-B1)", () => {
 					WEBTRANSPORT_STREAM_READ_GROUP: undefined,
 					WEBTRANSPORT_STREAM_BATCH_BYTES: arm.batch,
 					WT_MAX_ENTRIES: arm.maxEntries,
-					WT_TEST_PORT: String(nextPort(29000, 100)),
 				}),
 			) as {
 				serverError: string | null;
@@ -545,12 +533,11 @@ const oneCrossingBody = `
 const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});${guardSrc}
 	const { createServer, WebTransport } = await import(PUBLIC_MODULE);
 	const { __TESTING__ } = await import(INTERNAL_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
 	const STREAMS = 6;
 	const accepted = Promise.withResolvers();
 	const readers = [];
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (s) => {
@@ -562,7 +549,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			accepted.resolve();
 		},
 	});
-	const wt = new WebTransport("https://127.0.0.1:" + port, {
+	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 	await guard(wt.ready, 10_000, "client ready");
@@ -612,7 +599,6 @@ describe("one crossing for many streams (r4 N-1)", () => {
 			await runChild(oneCrossingBody, {
 				WEBTRANSPORT_STREAM_READ_GROUP: undefined,
 				WEBTRANSPORT_STREAM_BATCH_BYTES: undefined,
-				WT_TEST_PORT: String(nextPort(29100, 100)),
 			}),
 		) as {
 			lengths: number[];

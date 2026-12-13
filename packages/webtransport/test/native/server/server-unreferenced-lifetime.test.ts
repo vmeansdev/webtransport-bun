@@ -7,29 +7,24 @@
 
 import { describe, expect, it } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { connect, createServer } from "../../../src/index.js";
+import { connect, createServer, E_INTERNAL } from "../../../src/index.js";
 import { liveServerCountForTests } from "../../../src/native/server/server.js";
+import { runChild } from "../../helpers/child.js";
 import { readWithTimeout, withTimeout } from "../../helpers/harness.js";
 
 const INDEX_URL = new URL("../../../src/index.ts", import.meta.url).href;
 const REPO_ROOT = fileURLToPath(new URL("../../../../..", import.meta.url));
 
-function childScript(afterListen: string): string {
-	return `
-const { createServer } = await import(${JSON.stringify(INDEX_URL)});
-const server = createServer({
+const LISTEN = `createServer({
 	port: 0,
 	host: "127.0.0.1",
 	tls: { certPem: "", keyPem: "" },
 	onSession: () => {},
-});
-console.log("PORT " + server.address.port);
-${afterListen}
-`;
-}
+})`;
 
-function spawnChild(afterListen: string) {
-	return Bun.spawn(["bun", "-e", childScript(afterListen)], {
+function spawnChild(body: string) {
+	const script = `const { createServer } = await import(${JSON.stringify(INDEX_URL)});\n${body}`;
+	return Bun.spawn([process.execPath, "-e", script], {
 		cwd: REPO_ROOT,
 		env: {
 			...process.env,
@@ -47,9 +42,13 @@ async function readPort(stdout: ReadableStream<Uint8Array>): Promise<number> {
 	try {
 		const deadline = Date.now() + 15_000;
 		while (Date.now() < deadline) {
-			const match = /PORT (\d+)/.exec(text);
+			const match = /^PORT (\d+)\r?\n/m.exec(text);
 			if (match) return Number(match[1]);
-			const chunk = await readWithTimeout(reader, 15_000, "child port line");
+			const chunk = await readWithTimeout(
+				reader,
+				Math.max(1, deadline - Date.now()),
+				"child port line",
+			);
 			if (chunk.done) break;
 			text += decoder.decode(chunk.value);
 		}
@@ -72,37 +71,54 @@ async function dial(port: number): Promise<string> {
 	}
 }
 
-function listenWithoutKeepingTheHandle(): number {
-	return createServer({
-		port: 0,
-		host: "127.0.0.1",
-		tls: { certPem: "", keyPem: "" },
-		onSession: () => {},
-	}).address.port;
+// A deliberately unreachable server cannot be closed in-process. Use an
+// interactive child so its listener and event-loop reference die with it.
+async function withListener(
+	body: string,
+	check: (port: number, child: ReturnType<typeof spawnChild>) => Promise<void>,
+) {
+	const child = spawnChild(body);
+	const stderr = new Response(child.stderr).text();
+	try {
+		const port = await readPort(child.stdout);
+		await check(port, child);
+	} finally {
+		if (child.exitCode === null) child.kill("SIGKILL");
+		await withTimeout(
+			Promise.all([child.exited, stderr]),
+			5000,
+			"listener child exit",
+		);
+	}
 }
 
 describe("unreferenced native server lifetime", () => {
 	it("keeps serving after the last reference is dropped and GC runs", async () => {
-		const port = listenWithoutKeepingTheHandle();
-		for (let round = 0; round < 5; round++) {
-			Bun.gc(true);
-			await Bun.sleep(20);
-		}
-		expect(await dial(port)).toBe("connected");
-	}, 20_000);
+		await withListener(
+			`
+const port = ${LISTEN}.address.port;
+for (let round = 0; round < 5; round++) {
+	Bun.gc(true);
+	await Bun.sleep(20);
+}
+console.log("PORT " + port);
+`,
+			async (port) => {
+				expect(await dial(port)).toBe("connected");
+			},
+		);
+	}, 30_000);
 
 	it("a process whose only reference is a module-level const keeps serving", async () => {
-		const child = spawnChild("");
-		try {
-			const port = await readPort(child.stdout);
-			await Bun.sleep(3000);
-			expect(child.exitCode).toBeNull();
-			expect(await dial(port)).toBe("connected");
-			expect(child.exitCode).toBeNull();
-		} finally {
-			child.kill();
-			await withTimeout(child.exited, 5000, "child exit after kill");
-		}
+		await withListener(
+			`const server = ${LISTEN}; console.log("PORT " + server.address.port);`,
+			async (port, child) => {
+				await Bun.sleep(3000);
+				expect(child.exitCode).toBeNull();
+				expect(await dial(port)).toBe("connected");
+				expect(child.exitCode).toBeNull();
+			},
+		);
 	}, 30_000);
 
 	it("holds a handle from a successful start until close and never for a failed start", async () => {
@@ -113,29 +129,40 @@ describe("unreferenced native server lifetime", () => {
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
-		expect(liveServerCountForTests()).toBe(before + 1);
-		expect(() =>
-			createServer({
-				port: server.address.port,
-				host: "127.0.0.1",
-				tls: { certPem: "", keyPem: "" },
-				onSession: () => {},
-			}),
-		).toThrow();
-		expect(liveServerCountForTests()).toBe(before + 1);
-		await server.close();
+		try {
+			expect(liveServerCountForTests()).toBe(before + 1);
+			expect(() =>
+				createServer({
+					port: server.address.port,
+					host: "127.0.0.1",
+					tls: { certPem: "", keyPem: "" },
+					onSession: () => {},
+				}),
+			).toThrow(
+				expect.objectContaining({
+					code: E_INTERNAL,
+					message: expect.stringMatching(/^E_INTERNAL: server startup failed/),
+				}),
+			);
+			expect(liveServerCountForTests()).toBe(before + 1);
+		} finally {
+			await withTimeout(server.close(), 5000, "retained server close");
+		}
 		expect(liveServerCountForTests()).toBe(before);
-	});
+	}, 10_000);
 
 	it("a closed server lets the process exit on its own", async () => {
-		const child = spawnChild('await server.close();\nconsole.log("CLOSED");');
-		try {
-			const code = await withTimeout(child.exited, 10_000, "exit after close");
-			const stdout = await new Response(child.stdout).text();
-			expect(code).toBe(0);
-			expect(stdout).toContain("CLOSED");
-		} finally {
-			child.kill();
-		}
+		const { exitCode, stdout, stderr } = await runChild(
+			`
+const { createServer } = await import(PUBLIC_MODULE);
+const server = ${LISTEN};
+await server.close();
+console.log("CLOSED");
+`,
+			{},
+			10_000,
+		);
+		expect(exitCode, stderr).toBe(0);
+		expect(stdout.split(/\r?\n/)).toContain("CLOSED");
 	}, 30_000);
 });

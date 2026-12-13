@@ -45,12 +45,10 @@
 
 import { describe, expect, it } from "bun:test";
 import { childResult, runChild } from "../../helpers/child.js";
-import { nextPort } from "../../helpers/network.js";
 
 const body = `
 const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
 	const { connect, createServer, WT_RESET } = await import(PUBLIC_MODULE);
-	const port = Number(process.env.WT_TEST_PORT);
 	const STREAMS = Number(process.env.WT_TEST_STREAMS);
 	const CHUNKS = 4000;
 	const CHUNK = 512;
@@ -62,7 +60,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	};
 
 	const server = createServer({
-		port,
+		port: 0,
 		host: "127.0.0.1",
 		tls: { certPem: "", keyPem: "" },
 		onSession: async (session) => {
@@ -88,7 +86,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		},
 	});
 
-	const client = await connect("https://127.0.0.1:" + port, {
+	const client = await connect("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
 	});
 
@@ -128,7 +126,6 @@ describe("receive batching and a peer reset", () => {
 			await runChild(
 				body,
 				{
-					WT_TEST_PORT: String(nextPort(28700, 300)),
 					WT_TEST_STREAMS: "200",
 					WEBTRANSPORT_STREAM_BATCH_BYTES: "1048576",
 				},

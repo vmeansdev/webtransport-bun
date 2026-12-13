@@ -10,14 +10,8 @@ import { describe, expect, it } from "bun:test";
 import {
 	__TESTING__,
 	createServer,
-	E_SERVER_CLOSING,
 	type ServerSession,
 } from "../../../src/index.js";
-import { SERVER_CLOSING_CLOSE_CODE } from "../../../src/native/server/server-close.js";
-import { nextPort } from "../../helpers/network.js";
-
-const BASE_PORT = 27_600;
-const PORT_SPREAD = 60;
 
 function accept(id: string) {
 	return { name: "session", id, peerIp: "127.0.0.1", peerPort: 40_000 };
@@ -26,7 +20,7 @@ function accept(id: string) {
 function serverWithSpy() {
 	const seen: ServerSession[] = [];
 	const server = createServer({
-		port: nextPort(BASE_PORT, PORT_SPREAD),
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		onSession: (session) => {
 			seen.push(session);
@@ -48,8 +42,8 @@ describe("late accepted-session events after close()", () => {
 			Bun.sleep(2_000).then(() => null),
 		]);
 		expect(info).toEqual({
-			code: SERVER_CLOSING_CLOSE_CODE,
-			reason: E_SERVER_CLOSING,
+			code: 3993,
+			reason: "E_SERVER_CLOSING",
 		});
 	});
 

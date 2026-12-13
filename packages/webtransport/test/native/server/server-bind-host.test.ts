@@ -2,6 +2,9 @@ import { describe, expect, it } from "bun:test";
 import { createSocket } from "node:dgram";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
+import { isBuiltin } from "node:module";
+import { networkInterfaces } from "node:os";
+import ts from "typescript";
 import { fileURLToPath } from "node:url";
 import { normalizeBindHost } from "../../../src/shared/bind-host.js";
 import {
@@ -10,7 +13,7 @@ import {
 	E_INVALID_ARGUMENT,
 	WebTransportError,
 } from "../../../src/index.js";
-import { nextPort } from "../../helpers/network.js";
+import { withTimeout } from "../../helpers/harness.js";
 
 const CONNECT_OPTS = {
 	tls: { insecureSkipVerify: true, serverName: "bind-host.test" },
@@ -66,7 +69,12 @@ describe("normalizeBindHost is web-safe and matches the native bind parser", () 
 			),
 			"utf8",
 		);
-		expect(source).not.toMatch(/from\s+"node:/);
+		const imports = ts.preProcessFile(source, true, true).importedFiles;
+		expect(
+			imports
+				.map(({ fileName }) => fileName)
+				.filter((name) => name.startsWith("node:") || isBuiltin(name)),
+		).toEqual([]);
 	});
 
 	it("agrees with node:net isIP on every literal the native bind can parse", () => {
@@ -113,7 +121,7 @@ describe("createServer host", () => {
 		try {
 			createServer({
 				host: "localhost",
-				port: nextPort(25820, 1000),
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				onSession: () => {},
 			});
@@ -125,34 +133,69 @@ describe("createServer host", () => {
 		expect((caught as Error).message).toContain('"localhost"');
 	});
 
-	it("binds a loopback literal only to that address", async () => {
-		const port = nextPort(25820, 1000);
+	it("accepts a connection on the selected loopback address", async () => {
 		const server = createServer({
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
 		try {
-			expect(server.address).toEqual({ host: "127.0.0.1", port });
+			const { port } = server.address;
+			expect(port).toBeGreaterThan(0);
+			expect(server.address.host).toBe("127.0.0.1");
 			expect(await reaches(`https://127.0.0.1:${port}`)).toBe(true);
 		} finally {
 			await server.close();
 		}
 	});
 
+	// server.address echoes the requested host. Reserve the same port on
+	// another local address to catch a socket actually bound to 0.0.0.0.
+	const otherAddress = Object.values(networkInterfaces())
+		.flat()
+		.find((entry) => entry?.family === "IPv4" && !entry.internal)?.address;
+	it.skipIf(!otherAddress)(
+		"leaves the selected port free on another interface",
+		async () => {
+			const server = createServer({
+				host: "127.0.0.1",
+				port: 0,
+				tls: { certPem: "", keyPem: "" },
+				onSession: () => {},
+			});
+			const probe = createSocket("udp4");
+			try {
+				const { port } = server.address;
+				await withTimeout(
+					new Promise<void>((resolve, reject) => {
+						probe.once("error", reject);
+						probe.bind(port, otherAddress, resolve);
+					}),
+					2000,
+					"bind on a second interface",
+				);
+				expect(probe.address()).toMatchObject({ address: otherAddress, port });
+			} finally {
+				probe.close();
+				await server.close();
+			}
+		},
+	);
+
 	it.skipIf(!ipv6)(
 		'"::" accepts IPv4 and IPv6 clients, so localhost works whichever family resolves first',
 		async () => {
-			const port = nextPort(25820, 1000);
 			const server = createServer({
 				host: "[::]",
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				onSession: () => {},
 			});
 			try {
-				expect(server.address).toEqual({ host: "::", port });
+				const { port } = server.address;
+				expect(port).toBeGreaterThan(0);
+				expect(server.address.host).toBe("::");
 				expect(await reaches(`https://127.0.0.1:${port}`)).toBe(true);
 				expect(await reaches(`https://[::1]:${port}`)).toBe(true);
 				expect(await reaches(`https://localhost:${port}`)).toBe(true);

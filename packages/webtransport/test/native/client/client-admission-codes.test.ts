@@ -7,6 +7,7 @@ import {
 	WebTransportError,
 } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
+import { withTimeout } from "../../helpers/harness.js";
 
 const OPEN_RATE_LIMITS = {
 	handshakesPerSec: 10_000,
@@ -34,19 +35,25 @@ describe("admission refusals reach the client as E_LIMIT_EXCEEDED", () => {
 		});
 		const sessions: ClientSession[] = [];
 		const failures: unknown[] = [];
+		let cleaningUp = false;
 		try {
 			const url = `https://127.0.0.1:${server.address.port}/`;
-			await Promise.race([
+			await withTimeout(
 				Promise.all(
 					Array.from({ length: 40 }, () =>
 						connect(url, { tls: { insecureSkipVerify: true } }).then(
-							(s) => sessions.push(s),
+							(session) => {
+								if (cleaningUp) session.close();
+								else sessions.push(session);
+							},
 							(e) => failures.push(e),
 						),
 					),
 				),
-				Bun.sleep(15_000),
-			]);
+				15_000,
+				"all 40 admission attempts settle",
+			);
+			expect(sessions.length + failures.length).toBe(40);
 			// A wave of 40 simultaneous dials against a cap of 1 always
 			// overflows; every overflowing dial must carry the admission code.
 			expect(failures.length).toBeGreaterThan(0);
@@ -55,6 +62,7 @@ describe("admission refusals reach the client as E_LIMIT_EXCEEDED", () => {
 			);
 			expect(server.metricsSnapshot().limitExceededCount).toBeGreaterThan(0);
 		} finally {
+			cleaningUp = true;
 			for (const s of sessions) s.close();
 			await server.close();
 			cert.cleanup();
@@ -91,8 +99,12 @@ describe("admission refusals reach the client as E_LIMIT_EXCEEDED", () => {
 			// the third session either fails to connect or closes straight away.
 			if (err === undefined) {
 				const third = sessions[2] as ClientSession;
-				const info = await Promise.race([third.closed, Bun.sleep(5000)]);
-				expect(info).toMatchObject({ code: 3992 });
+				const info = await withTimeout(
+					third.closed,
+					5000,
+					"over-limit session closes",
+				);
+				expect(info).toMatchObject({ code: 3992, reason: E_LIMIT_EXCEEDED });
 			} else {
 				expect(codeOf(err)).toBe(E_LIMIT_EXCEEDED);
 				// The addon's N-API status is not part of the message.

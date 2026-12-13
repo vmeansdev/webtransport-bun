@@ -10,11 +10,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { fileURLToPath } from "node:url";
-import { nextPort } from "../../helpers/network.js";
-
-const BASE_PORT = 26_900;
-const PORT_SPREAD = 60;
+import { runChild } from "../../helpers/child.js";
 
 const CHILD = `
 const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
@@ -24,32 +20,28 @@ const { __TESTING__, createServer } = await import(${JSON.stringify(
 const { connectWithRetry } = await import(${JSON.stringify(
 	new URL("../../helpers/network.ts", import.meta.url).href,
 )});
-const port = ${nextPort(BASE_PORT, PORT_SPREAD)};
 const accepted = Promise.withResolvers();
 const server = createServer({
-	port,
+	port: 0,
 	tls: { certPem: "", keyPem: "" },
 	onSession: (s) => accepted.resolve(s),
 });
 console.log("datagramDriver=" + __TESTING__.serverInternals(server).serverDatagramDriver());
-const client = await connectWithRetry("https://127.0.0.1:" + port, {
+const client = await connectWithRetry("https://127.0.0.1:" + server.address.port, {
 	tls: { insecureSkipVerify: true },
 });
-const session = await accepted.promise;
+const session = await childWait.withTimeout(accepted.promise, 5000, "accepted session");
 const fromClient = session.incomingDatagrams()[Symbol.asyncIterator]();
 const fromServer = client.incomingDatagrams()[Symbol.asyncIterator]();
-const nextWithin = (iterator, label) => Promise.race([
-	childWait.nextWithTimeout(iterator, 30000, "child pull"),
-	Bun.sleep(5_000).then(() => { throw new Error(label + " timed out"); }),
-]);
+const nextWithin = (iterator, label) => childWait.nextWithTimeout(iterator, 5000, label);
 let up = 0, down = 0;
 for (let i = 0; i < 50; i += 1) {
 	await client.sendDatagram(new Uint8Array([i]));
 	const got = await nextWithin(fromClient, "client datagram");
-	if (got.value && got.value[0] === i) up += 1;
+	if (got.value?.length === 1 && got.value[0] === i) up += 1;
 	await session.sendDatagram(new Uint8Array([i]));
 	const back = await nextWithin(fromServer, "server datagram");
-	if (back.value && back.value[0] === i) down += 1;
+	if (back.value?.length === 1 && back.value[0] === i) down += 1;
 }
 console.log("up=" + up + " down=" + down);
 const m = __TESTING__.serverInternals(server).metricsSnapshot();
@@ -60,33 +52,13 @@ client.close();
 await server.close();
 `;
 
-async function child(
-	pump: string | undefined,
-): Promise<{ code: number; stdout: string; stderr: string }> {
-	const env = { ...process.env };
-	if (pump === undefined) delete env.WTRANSPORT_DATAGRAM_PUMP;
-	else env.WTRANSPORT_DATAGRAM_PUMP = pump;
-	const proc = Bun.spawn(["bun", "-e", CHILD], {
-		env,
-		cwd: fileURLToPath(new URL("../../../../..", import.meta.url)),
-		stdout: "pipe",
-		stderr: "pipe",
-	});
-	// The literal fixture creates no subprocesses; killing this owned child
-	// closes both output pipes even if native startup or shutdown stalls.
-	const timeout = setTimeout(() => {
-		if (proc.exitCode === null) proc.kill("SIGKILL");
-	}, 15_000);
-	try {
-		const [stdout, stderr, code] = await Promise.all([
-			new Response(proc.stdout).text(),
-			new Response(proc.stderr).text(),
-			proc.exited,
-		]);
-		return { code, stdout, stderr };
-	} finally {
-		clearTimeout(timeout);
-	}
+async function child(pump: string | undefined) {
+	const {
+		exitCode: code,
+		stdout,
+		stderr,
+	} = await runChild(CHILD, { WTRANSPORT_DATAGRAM_PUMP: pump }, 15_000);
+	return { code, stdout, stderr };
 }
 
 function value(stdout: string, key: string): string {
