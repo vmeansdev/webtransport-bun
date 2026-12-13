@@ -89,10 +89,7 @@ fn parse_private_key_rejects_missing_key_material() {
 fn default_dev_resolver_produces_cert() {
     let resolver = build_default_dev_resolver().expect("resolver");
     let tls_config = build_server_tls_config(resolver).expect("tls config");
-    assert_eq!(
-        tls_config.alpn_protocols,
-        vec![wtransport::proto::WEBTRANSPORT_ALPN.to_vec()]
-    );
+    assert_eq!(tls_config.alpn_protocols, vec![b"h3".to_vec()]);
 }
 
 #[test]

@@ -209,11 +209,32 @@ async fn panic_scopes_are_contained() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn panic_verbose_env_path_is_contained() {
-    let _guard = lock_env().await;
+async fn panic_diagnostics_include_details_only_when_enabled() {
+    let Ok(flag) = std::env::var("WT_TEST_DIAGNOSTIC_CHILD") else {
+        for verbose in [false, true] {
+            let stderr = crate::lib_tests::diagnostic_child(verbose);
+            let reports: Vec<_> = stderr
+                .lines()
+                .filter(|line| line.starts_with("webtransport-native: QUIC task panicked"))
+                .collect();
+            assert_eq!(reports.len(), 1, "{stderr}");
+            if verbose {
+                assert!(
+                    reports[0].starts_with("webtransport-native: QUIC task panicked (contained): ")
+                );
+                assert!(reports[0].contains("tracked boom"));
+            } else {
+                assert_eq!(
+                    reports[0],
+                    "webtransport-native: QUIC task panicked (contained)"
+                );
+            }
+        }
+        return;
+    };
     clear_stall_env();
+    std::env::set_var("WEBTRANSPORT_VERBOSE_PANICS", flag);
     let metrics = Arc::new(ServerMetrics::default());
-    std::env::set_var("WEBTRANSPORT_VERBOSE_PANICS", "1");
     spawn_tracked(
         Arc::clone(&metrics),
         96,
@@ -221,9 +242,7 @@ async fn panic_verbose_env_path_is_contained() {
         PanicScope::LogOnly,
         panic_task(),
     );
-
     wait_for(|| tracked_idle(&metrics, &[96])).await;
-    std::env::remove_var("WEBTRANSPORT_VERBOSE_PANICS");
 }
 
 #[tokio::test(flavor = "current_thread")]

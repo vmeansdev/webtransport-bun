@@ -2236,3 +2236,28 @@ async fn client_receive_retains_only_large_payloads_below_queue_depth_cap() {
         );
     }
 }
+
+#[test]
+fn teardown_reports_only_recovered_registry_poison() {
+    use super::env_teardown::{note_untaken, release_env};
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_some() {
+        note_untaken("healthy-teardown", 1);
+        release_env(1);
+        let poisoned = std::panic::catch_unwind(|| {
+            let _guard = CLIENT_HANDLE_REGISTRY.lock().unwrap();
+            panic!("isolated teardown poison");
+        });
+        assert!(poisoned.is_err());
+        assert!(CLIENT_HANDLE_REGISTRY.is_poisoned());
+        note_untaken("poisoned-teardown", 2);
+        release_env(2);
+        release_env(2);
+        return;
+    }
+    let stderr = crate::lib_tests::diagnostic_child(false);
+    let diagnostics: Vec<_> = stderr
+        .lines()
+        .filter(|line| line.contains("client handle registry mutex was poisoned"))
+        .collect();
+    assert_eq!(diagnostics, ["webtransport-native: environment teardown client handle registry mutex was poisoned; recovered entry mutation for poisoned-teardown"]);
+}
