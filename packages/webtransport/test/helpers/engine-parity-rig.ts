@@ -151,10 +151,10 @@ export async function startRig(
 	const clients: { close(): void }[] = [];
 
 	if (engine === "native") {
-		const port = nextPort(6000, 1000);
+		// Parallel processes cannot reserve a shared UDP port in a JS-local set.
 		const server = await createServer({
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			...opts,
 			backend: "native",
 			tls: nativeTls,
