@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { ServerBidiResource } from "../../src/native/streams/web-streams-server-resource.js";
 import {
 	decodeMirrorAdmission,
 	decodeMirrorReports,
@@ -334,4 +335,74 @@ test("server binding exposes only available diagnostics and reports an unavailab
 		"end snapshot",
 	);
 	expect(serverInternals(full).ownedSessionCountForTests()).toBe(2);
+});
+
+function failingTeardown(events: string[]) {
+	const fail = (event: string): never => {
+		events.push(event);
+		throw Error("transport closed");
+	};
+	return new ServerBidiResource(
+		{
+			id: 77,
+			read: async () => null,
+			write: async () => "E_STREAM_RESET",
+			finish: async () => null,
+			stopSending: (code) => fail("stop:" + code),
+			reset: (code) => fail("reset:" + code),
+			dispose: () => fail("dispose"),
+		},
+		() => events.push("released"),
+	);
+}
+
+test("failed bidi teardown steps do not suppress later steps or release twice", () => {
+	const events: string[] = [];
+	const resource = failingTeardown(events);
+	resource.stopSending(3);
+	resource.dispose();
+	resource.dispose();
+	expect(events).toEqual([
+		"stop:3",
+		"stop:0",
+		"reset:0",
+		"dispose",
+		"released",
+	]);
+	expect(resource.readOwner.current()).toBeNull();
+});
+
+test("disposing during a pending drain waits for the connection before touching the wire", async () => {
+	const events: string[] = [];
+	const resource = failingTeardown(events);
+	let finish!: () => void;
+	const closed = new Promise<void>((resolve) => {
+		finish = resolve;
+	});
+	resource.readOwner.released = () => true;
+	resource.endWithSession(closed);
+	expect(resource.readOwner.current()).toMatchObject({ id: 77 });
+	resource.dispose();
+	expect(events).toEqual(["released"]);
+	expect(resource.readOwner.current()).toBeNull();
+	finish();
+	await closed;
+	resource.dispose();
+	expect(events).toEqual(["released", "stop:0", "reset:0", "dispose"]);
+});
+
+test("a failed native reset does not obscure write failure or close the readable sibling", async () => {
+	for (const op of ["write", "abort"]) {
+		const events: string[] = [];
+		const resource = failingTeardown(events);
+		if (op === "write")
+			await expect(resource.write(Uint8Array.of(1))).rejects.toMatchObject({
+				code: "E_STREAM_RESET",
+			});
+		else resource.abort(undefined);
+		expect(events).toEqual(["reset:0"]);
+		expect(resource.readOwner.current()).toMatchObject({ id: 77 });
+		resource.readOwner.onEnd();
+		expect(events).toEqual(["reset:0", "dispose", "released"]);
+	}
 });

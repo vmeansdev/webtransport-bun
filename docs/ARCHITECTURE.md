@@ -97,6 +97,11 @@ always present; the others exist only when their feature is in use:
   dropped). Stream open/accept and the bulk `discard_datagrams` loop **keep**
   their hops: opens never bound the cadence (~1,530/s either way), and the bulk
   drain is one spawn then a native loop that must not monopolise the JS thread.
+- For native stream discard, the accept loop records direct completions in
+  the session's cumulative counter without waking the wrapper on every
+  stream. Direct consumers observe the count at their bounded deadline.
+  A wrapper that drains an already queued handle records completion and
+  wakes its waiter immediately.
 - `scripts/check-doc-truth.ts` source-policies both runtime declarations, their
   individual worker counts, and their dedicated thread names. It rejects a
   worker count derived from `available_parallelism()`, and pins the server

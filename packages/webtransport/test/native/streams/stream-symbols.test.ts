@@ -1,4 +1,11 @@
+import { withTimeout } from "../../helpers/harness.js";
+import { bidiDirectReadOwner } from "../../../src/native/streams/stream-bidi-direct-read.js";
 import { describe, expect, it } from "bun:test";
+import {
+	WT_DIRECT_READ_OWNER,
+	WT_WRITE_ERROR,
+	WT_SESSION_END,
+} from "../../../src/native/streams/stream-common.js";
 import {
 	BidiStream,
 	RecvStream,
@@ -272,4 +279,176 @@ describe("WT stream symbols", () => {
 			),
 		).toBe(true);
 	});
+});
+
+describe("direct owners and native sinks", () => {
+	for (const kind of ["uni", "bidi"] as const) {
+		it(`forwards ${kind} sink options and relinquishes the buffer once`, async () => {
+			const calls: string[] = [];
+			const native = {
+				read: async () => null,
+				write: async () => {},
+				finish() {},
+				openReadSink(_: Uint8Array, opts: { dataCapacity: number }) {
+					calls.push("open:" + opts.dataCapacity);
+					return {
+						dataCapacity: opts.dataCapacity,
+						flags: 0,
+						monotonicAnchorUs: 0,
+						wallAnchorUs: 0,
+					};
+				},
+				sinkCloseBegin() {
+					calls.push("begin");
+				},
+				async sinkWaitExit() {
+					calls.push("exit");
+				},
+				sinkReleaseBuffer() {
+					calls.push("release");
+					return true;
+				},
+			};
+			const stream =
+				kind === "uni"
+					? new RecvStream({ handleId: 1, nativeHandle: native })
+					: new BidiStream({ handleId: 2, nativeHandle: native });
+			try {
+				const sink = stream.openReadSink({ ringBytes: 65536 });
+				await sink.close();
+				await sink.close();
+				expect(calls).toEqual(["open:65536", "begin", "exit", "release"]);
+			} finally {
+				stream.destroy();
+			}
+		});
+		it(`invalidates a retained ${kind} owner on session close`, async () => {
+			const native = {
+				read: async () => null,
+				write: async () => {},
+				finish() {},
+			};
+			const stream =
+				kind === "uni"
+					? new RecvStream({ handleId: 1, nativeHandle: native })
+					: new BidiStream({ handleId: 2, nativeHandle: native });
+			const owner = stream[WT_DIRECT_READ_OWNER]({
+				toError: (e) => e,
+				destroyOnCancel: kind === "uni",
+			})!;
+			expect(owner.current()).toBe(native);
+			if (stream instanceof BidiStream)
+				expect(stream[WT_WRITE_ERROR]()).toBeNull();
+			await stream[WT_SESSION_END]();
+			expect(owner.current()).toBeNull();
+			expect(owner.releasedError?.()).toMatchObject({
+				code: "E_SESSION_CLOSED",
+			});
+			if (stream instanceof BidiStream)
+				expect(stream[WT_WRITE_ERROR]()).toMatchObject({
+					code: "E_SESSION_CLOSED",
+				});
+			stream.destroy();
+		});
+	}
+	it("preserves the read failure when stop and disposal both fail", () => {
+		const calls: string[] = [];
+		const native = {
+			read: async () => null,
+			stopSending(code?: number) {
+				calls.push("stop:" + code);
+				throw Error("closed");
+			},
+			dispose() {
+				calls.push("dispose");
+				throw Error("gone");
+			},
+		};
+		const stream = new RecvStream({ handleId: 3, nativeHandle: native });
+		const owner = stream[WT_DIRECT_READ_OWNER]({
+			toError: (e) => e,
+			destroyOnCancel: true,
+		})!;
+		const error = new Error("read failure");
+		expect(owner.onError(error)).toBe(error);
+		expect(stream.destroyed).toBe(true);
+		expect(calls).toEqual(["stop:0", "dispose"]);
+	});
+});
+
+it("a retained send-only wrapper reports session termination before the next write", () => {
+	const stream = new SendStream({
+		handleId: 4,
+		nativeHandle: { write: async () => {}, finish() {} },
+	});
+	expect(stream[WT_WRITE_ERROR]()).toBeNull();
+	stream[WT_SESSION_END]();
+	expect(stream[WT_WRITE_ERROR]()).toMatchObject({ code: "E_SESSION_CLOSED" });
+	stream.destroy();
+});
+
+it("direct cancel follows the selected ownership policy without repeating destruction", () => {
+	for (const destroyOnCancel of [false, true]) {
+		for (const destroyed of [false, true]) {
+			const events: string[] = [];
+			const unexpected = () => {
+				throw Error("unexpected read transition");
+			};
+			const owner = bidiDirectReadOwner(
+				{
+					handle: () => null,
+					sessionEnded: () => false,
+					readStarted: unexpected,
+					readableEnded: () => events.push("read end"),
+					readFailed: unexpected,
+					endWithSession: unexpected,
+					stopSending: (code) => events.push("stop:" + code),
+					destroyed: () => destroyed,
+					destroy: () => events.push("destroy"),
+				},
+				{ toError: (e) => e, destroyOnCancel },
+			);
+			owner.onCancel({ streamErrorCode: 17 });
+			expect(events).toEqual(
+				!destroyOnCancel
+					? ["stop:17", "read end"]
+					: destroyed
+						? ["stop:17"]
+						: ["stop:17", "destroy"],
+			);
+		}
+	}
+});
+
+it("the facade half-close policy leaves the native send half usable", async () => {
+	const events: string[] = [];
+	const stream = new BidiStream({
+		handleId: 5,
+		nativeHandle: {
+			read: async () => null,
+			write: async (chunk: Buffer) => {
+				events.push("write:" + chunk[0]);
+			},
+			finish() {},
+			stopSending: (code: number) => events.push("stop:" + code),
+		},
+	});
+	const owner = stream[WT_DIRECT_READ_OWNER]({
+		toError: (e) => e,
+		destroyOnCancel: false,
+	})!;
+	try {
+		owner.onCancel({ streamErrorCode: 17 });
+		expect(stream.destroyed).toBe(false);
+		await withTimeout(
+			new Promise<void>((resolve, reject) =>
+				stream.write(Buffer.of(9), (err) => (err ? reject(err) : resolve())),
+			),
+			1000,
+			"write after cancel",
+		);
+		expect(events).toEqual(["stop:17", "write:9"]);
+	} finally {
+		stream.destroy();
+	}
 });

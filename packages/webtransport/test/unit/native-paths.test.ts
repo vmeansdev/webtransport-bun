@@ -1,4 +1,11 @@
+import {
+	buildNativeAddonLoadErrorMessage,
+	requireNativeAddon,
+} from "../../src/native/addon.js";
+import { resolve } from "node:path";
 import { expect, test } from "bun:test";
+import { isPeerStreamReset } from "../../src/shared/errors.js";
+import { __TESTING__ } from "../../src/index.js";
 import { Readable } from "node:stream";
 import { decodeMirrorAdmission } from "../../src/native/datagrams/datagram-mirror-paced.js";
 import {
@@ -110,8 +117,11 @@ test("stream terminal state takes precedence over a stale handle", async () => {
 		const events: unknown[] = [];
 		const state = { sessionEnded, sendError: prior, handle: null };
 		const cb = (err?: Error | null) => events.push(err);
-		writeNodeChunk(state, Buffer.of(1), cb, cb);
-		finishNodeWriter(state, cb, cb);
+		const unexpected = () => {
+			throw Error("terminal state attempted a native write");
+		};
+		writeNodeChunk(state, Buffer.of(1), cb, unexpected);
+		finishNodeWriter(state, cb, unexpected);
 		expect(events).toHaveLength(2);
 		if (sessionEnded)
 			for (const e of events)
@@ -221,4 +231,142 @@ test("socket cleanup attempts unlock even after synchronous cancellation failure
 		},
 	);
 	expect(order).toEqual(["end", "unlock"]);
+});
+
+test("a rejected native read preserves a reset unless the session ended in flight", async () => {
+	for (const closing of [false, true]) {
+		const stream = new Readable({ read() {} });
+		const errors: unknown[] = [];
+		stream.destroy = ((reason?: Error) => {
+			errors.push(reason);
+			return stream;
+		}) as typeof stream.destroy;
+		let ended = false;
+		const read = readNativeIntoNode(
+			stream,
+			{
+				async read() {
+					throw new Error("E_STREAM_RESET: reset");
+				},
+			},
+			{
+				sessionEnded: () => ended,
+				destroyed: () => false,
+				endWithSession() {
+					throw Error("unexpected session transition");
+				},
+			},
+		);
+		ended = closing;
+		expect(await read).toBe("done");
+		expect(errors).toEqual([
+			expect.objectContaining({
+				code: closing ? "E_SESSION_CLOSED" : "E_STREAM_RESET",
+			}),
+		]);
+		expect(stream.readableLength).toBe(0);
+	}
+});
+
+test("an untouched reader opens a native sink and releases the exact shared buffer after exit", async () => {
+	const events: string[] = [];
+	let buffer: ArrayBufferLike | undefined;
+	const handle = {
+		openReadSink(bytes: Uint8Array, opts: { dataCapacity: number }) {
+			buffer = bytes.buffer;
+			expect(opts.dataCapacity).toBe(65536);
+			events.push("open");
+			return {
+				dataCapacity: 65536,
+				flags: 0,
+				monotonicAnchorUs: 12,
+				wallAnchorUs: 23,
+			};
+		},
+		sinkCloseBegin() {
+			events.push("begin");
+		},
+		async sinkWaitExit() {
+			events.push("exit");
+		},
+		sinkReleaseBuffer() {
+			events.push("release");
+			return true;
+		},
+	};
+	const stream = new Readable({ read() {} });
+	const sink = openNodeReadSink(stream, handle, false, false, {
+		ringBytes: 65536,
+	});
+	try {
+		expect(sink.buffer).toBeInstanceOf(SharedArrayBuffer);
+		expect(buffer).toBe(sink.buffer);
+		expect(sink.descriptor).toMatchObject({
+			dataCapacity: 65536,
+			monotonicAnchorUs: 12,
+			wallAnchorUs: 23,
+		});
+	} finally {
+		await sink.close();
+		stream.destroy();
+	}
+	expect(events).toEqual(["open", "begin", "exit", "release"]);
+});
+
+test("strict unhandled stream errors surface asynchronously only without an application listener", () => {
+	const file = new URL("../../src/native/streams/stream-io.ts", import.meta.url)
+		.href;
+	for (const handled of [false, true]) {
+		const child = Bun.spawnSync(
+			[
+				process.execPath,
+				"-e",
+				`
+ import {EventEmitter} from "node:events";
+ import {reportUnhandledStreamErrors} from ${JSON.stringify(file)};
+ const stream=new EventEmitter();
+ const error=new Error("strict sentinel");
+ process.once("uncaughtException",e=>{console.log(e===error?"original":"different");process.exitCode=42;});
+ reportUnhandledStreamErrors(stream,"recv",true);
+ if(${handled})stream.on("error",()=>console.log("handled"));
+ stream.emit("error",error);
+ console.log("returned");
+ `,
+			],
+			{ timeout: 5000 },
+		);
+		expect(child.stdout.toString().trim().split(/\r?\n/)).toEqual(
+			handled ? ["handled", "returned"] : ["returned", "original"],
+		);
+		expect(child.exitCode).toBe(handled ? 0 : 42);
+	}
+});
+
+test("peer reset identification accepts wire strings and Error objects but not lookalikes", () => {
+	const text = "E_STREAM_RESET: stream reset by peer (code 17)";
+	expect(isPeerStreamReset(text)).toBe(true);
+	expect(isPeerStreamReset(new Error(text))).toBe(true);
+	expect(isPeerStreamReset({ message: text })).toBe(false);
+	expect(isPeerStreamReset("E_STREAM_RESET: reset locally")).toBe(false);
+});
+test("the built native addon provides separate closable read groups", () => {
+	const first = __TESTING__.createNativeReadGroupForTests();
+	try {
+		const second = __TESTING__.createNativeReadGroupForTests();
+		try {
+			expect(first).not.toBeNull();
+			expect(second).not.toBeNull();
+			expect(first!.id).not.toBe(second!.id);
+		} finally {
+			second?.close();
+		}
+	} finally {
+		first?.close();
+	}
+});
+
+test("an empty addon search is distinct from a missing second copy", () => {
+	expect(buildNativeAddonLoadErrorMessage([])).toContain("no load attempts");
+	const request = resolve(import.meta.dir, "absent-copy.node");
+	expect(() => requireNativeAddon(request)).toThrow(request);
 });

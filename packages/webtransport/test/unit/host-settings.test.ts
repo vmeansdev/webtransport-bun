@@ -1,4 +1,6 @@
-import { expect, test } from "bun:test";
+import fs from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import { wasmPoolKey } from "../../src/wasm/client/wasm-endpoint-pool.js";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -66,3 +68,71 @@ test("ticket reads distinguish missing keys and non-regular files", async () => 
 		rmSync(root, { recursive: true, force: true });
 	}
 });
+
+test("endpoint reuse requires identical ticket store ownership", () => {
+	const input = {
+		scheme: "https",
+		host: "localhost",
+		port: 443,
+		tlsFingerprint: "pinned",
+	};
+	const store = {};
+	const key = wasmPoolKey({ ...input, ticketStore: store });
+	expect(wasmPoolKey({ ...input, ticketStore: store })).toBe(key);
+	expect(wasmPoolKey({ ...input, ticketStore: {} })).not.toBe(key);
+	expect(wasmPoolKey(input)).not.toBe(key);
+	expect(wasmPoolKey({ ...input, ticketStore: null })).toBe(wasmPoolKey(input));
+});
+
+test.skipIf(process.platform === "win32")(
+	"ticket replacement between inspection and open cannot redirect a read",
+	async () => {
+		const root = mkdtempSync(join(tmpdir(), "wt-switch-"));
+		try {
+			const host = new FileTicketStoreHost(root);
+			await host.put("a", Uint8Array.of(7));
+			const file = join(root, readdirSync(root)[0]!);
+			const target = join(root, "target");
+			writeFileSync(target, "unchanged");
+			for (const replacement of ["missing", "directory", "symlink", "io"]) {
+				writeFileSync(file, "before");
+				let intercepted = false;
+				const original = fs.statSync(file);
+				const isFile = fs.Stats.prototype.isFile;
+				// Replace only this inode after lstat classified it, before O_NOFOLLOW.
+				const hook = spyOn(fs.Stats.prototype, "isFile").mockImplementation(
+					function (this: fs.Stats) {
+						const regular = isFile.call(this);
+						if (this.dev !== original.dev || this.ino !== original.ino)
+							return regular;
+						if (intercepted && replacement === "io")
+							throw Object.assign(Error("fixture read error"), { code: "EIO" });
+						if (!intercepted) {
+							intercepted = true;
+							if (replacement !== "io") rmSync(file);
+							if (replacement === "directory") mkdirSync(file);
+							if (replacement === "symlink") symlinkSync(target, file);
+						}
+						return regular;
+					},
+				);
+				try {
+					const read = host.get("a");
+					if (replacement === "missing") expect(await read).toBeNull();
+					else if (replacement === "directory")
+						await expect(read).rejects.toThrow("non-regular");
+					else if (replacement === "symlink")
+						await expect(read).rejects.toThrow("symlink");
+					else await expect(read).rejects.toMatchObject({ code: "EIO" });
+					expect(intercepted).toBe(true);
+				} finally {
+					hook.mockRestore();
+					rmSync(file, { recursive: true, force: true });
+				}
+			}
+			expect(readFileSync(target, "utf8")).toBe("unchanged");
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	},
+);

@@ -102,3 +102,20 @@ impl StreamDiscardState {
         Self::new(Arc::new(AtomicBool::new(false)))
     }
 }
+
+#[cfg(test)]
+#[test]
+fn direct_discard_counts_without_waking_but_wrapper_completion_wakes() {
+    use std::future::Future;
+    use std::task::{Context, Waker};
+    let state = StreamDiscardState::for_test();
+    let mut waiter = std::pin::pin!(state.shared.notify.notified());
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(waiter.as_mut().poll(&mut cx).is_pending());
+    state.record_direct(Ok(()));
+    assert_eq!(state.completed(), 1);
+    assert!(waiter.as_mut().poll(&mut cx).is_pending());
+    state.record(Ok(()));
+    assert_eq!(state.completed(), 2);
+    assert!(waiter.as_mut().poll(&mut cx).is_ready());
+}

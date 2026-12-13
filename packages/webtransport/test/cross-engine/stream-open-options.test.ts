@@ -7,6 +7,12 @@
  * `sendOrder` as WebIDL `long long` does, without `[EnforceRange]`.
  */
 
+import {
+	createPollingCapacityWaiter,
+	boundNativeCapacityWait,
+	openStreamWithWait,
+	adoptOpenedStream,
+} from "../../src/native/streams/stream-open.js";
 import { afterAll, describe, expect, test } from "bun:test";
 import {
 	connect,
@@ -151,6 +157,64 @@ async function wasmPair() {
 }
 
 describe("session stream-open options", () => {
+	test("invalid wait flags reject before a native open", async () => {
+		let attempts = 0;
+		for (const value of [0, "false", null, {}]) {
+			await expect(
+				openStreamWithWait(
+					async () => ++attempts,
+					{ waitUntilAvailable: value as boolean },
+					50,
+					() => false,
+				),
+			).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
+		}
+		expect(attempts).toBe(0);
+	});
+
+	test("capacity waiters retain receiver, direction and remaining budget", async () => {
+		const calls: string[] = [];
+		const handle = {
+			async waitBidiCapacity(ms: number) {
+				expect(this).toBe(handle);
+				calls.push("bidi:" + ms);
+			},
+			async waitUniCapacity(ms: number) {
+				expect(this).toBe(handle);
+				calls.push("uni:" + ms);
+			},
+		};
+		await boundNativeCapacityWait(handle, "bidi")!(17);
+		await boundNativeCapacityWait(handle, "uni")!(31);
+		expect(calls).toEqual(["bidi:17", "uni:31"]);
+		expect(boundNativeCapacityWait({}, "uni")).toBeUndefined();
+	});
+
+	test("closure during a polling wait or during adoption never hands out a dead stream", async () => {
+		let closed = false;
+		const poll = createPollingCapacityWaiter(() => closed);
+		await poll(1);
+		closed = true;
+		await expect(poll(20)).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
+		closed = false;
+		const stream = {};
+		expect(
+			adoptOpenedStream(
+				() => stream,
+				() => closed,
+			),
+		).toBe(stream);
+		expect(() =>
+			adoptOpenedStream(
+				() => {
+					closed = true;
+					return stream;
+				},
+				() => closed,
+			),
+		).toThrow("E_SESSION_CLOSED");
+	});
+
 	test("native ClientSession and ServerSession take only waitUntilAvailable", async () => {
 		const pair = await nativePair();
 		try {
