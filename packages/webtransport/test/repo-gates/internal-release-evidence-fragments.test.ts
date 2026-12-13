@@ -37,9 +37,9 @@ describe("release evidence lifecycle", () => {
 		const other = makeFixture();
 		readyCandidate(other);
 		attach(other, "evidence-Dump.txt", "x");
-		expect(cli(other, "verify", "--integrity-only").stderr).toContain(
-			"has an evidence name but is neither",
-		);
+		const nearMiss = cli(other, "verify", "--integrity-only");
+		expect(nearMiss.status).toBe(1);
+		expect(nearMiss.stderr).toContain("has an evidence name but is neither");
 	});
 
 	it("verify parses, binds and privacy-scans every fragment asset", () => {

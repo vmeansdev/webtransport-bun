@@ -336,6 +336,10 @@ describe("release evidence bundles", () => {
 		expect(Buffer.from(first).equals(Buffer.from(second))).toBe(true);
 		const read = readTarGz(first);
 		expect(read.map((m) => m.name)).toEqual(["a/first.json", "b/second.txt"]);
+		expect(read.map((m) => new TextDecoder().decode(m.data))).toEqual([
+			"{}\n",
+			"two\n",
+		]);
 		expect(() =>
 			createTarGz([{ name: "../escape", data: new Uint8Array() }]),
 		).toThrow();
@@ -396,7 +400,8 @@ describe("release evidence bundles", () => {
 	];
 	for (const [label, build] of crafted) {
 		it(`rejects a bundle with ${label}`, () => {
-			expect(() => readTarGz(build())).toThrow();
+			const malformed = build();
+			expect(() => readTarGz(malformed)).toThrow();
 		});
 	}
 });
@@ -433,7 +438,22 @@ describe("manifest and claim registry contract", () => {
 			"files",
 		]);
 		// The schema expresses the bound/unbound coupling.
-		expect(JSON.stringify(schema.allOf)).toContain("claimRegistrySha256");
+		const [binding] = schema.allOf;
+		expect(binding.if.properties.candidate.properties.commit).toEqual({
+			type: "null",
+		});
+		expect(binding.then.properties).toEqual({
+			candidate: { properties: { tag: { type: "null" } } },
+			packageVersion: { type: "null" },
+			claimRegistrySha256: { type: "null" },
+			promotion: { type: "null" },
+			entries: { maxItems: 0 },
+		});
+		expect(binding.else.properties).toEqual({
+			candidate: { properties: { tag: { type: "string" } } },
+			packageVersion: { type: "string" },
+			claimRegistrySha256: { type: "string" },
+		});
 		const committed = JSON.parse(
 			readFileSync(
 				join(PROJECT_ROOT, "docs", "release-evidence-manifest.json"),
@@ -447,6 +467,7 @@ describe("manifest and claim registry contract", () => {
 		expect(
 			validateManifest({
 				...committed,
+				packageVersion: null,
 				candidate: { commit: "a".repeat(40), tag: TAG },
 			}).join("\n"),
 		).toContain("packageVersion");
