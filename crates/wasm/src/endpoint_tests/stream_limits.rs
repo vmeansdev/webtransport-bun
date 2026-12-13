@@ -37,12 +37,31 @@ fn outgoing_stream_limit_rejects_before_allocating_a_quic_stream_or_handle() {
         client.open_stream(conn, 0, true) > 0,
         "exact limit succeeds"
     );
+    // The parser accepts both WebTransport signals. Verify what was sent
+    // independently of the bidi direction already carried by the QUIC id.
+    let sid = StreamId::new(quinn_proto::Side::Client, quinn_proto::Dir::Bi, 1);
+    let mut signal = None;
+    for _ in 0..400 {
+        relay_client_to_server(&mut client, &mut server);
+        relay_server_to_client(&mut server, &mut client);
+        signal = server
+            .sessions
+            .values()
+            .find_map(|s| s.in_streams.get(&sid)?.kind);
+        if signal.is_some() {
+            break;
+        }
+    }
+    assert_eq!(signal, Some(0x41));
     let next_handle = client.next_stream;
     assert_eq!(client.open_stream(conn, 0, true), -1, "limit+1 fails");
     assert_eq!(
         client.next_stream, next_handle,
         "rejected open must not consume or expose a stream handle"
     );
+    assert_eq!(client.governor.snapshot(conn, None).limit_exceeded_count, 1);
+    assert_eq!(client.retry_open_stream(conn, 0, true), -1);
+    assert_eq!(client.governor.snapshot(conn, None).limit_exceeded_count, 1);
     assert_eq!(client.stream_index.len(), 1);
     assert_eq!(client.stream_reservations.len(), 1);
     assert_eq!(

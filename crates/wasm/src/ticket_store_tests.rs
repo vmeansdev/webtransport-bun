@@ -519,3 +519,35 @@ fn real_client_ticket_queue_caps_at_eight_and_drains_exactly_eight() {
     }
     assert!(dest.take_tls13_ticket(&name).is_none());
 }
+
+#[test]
+fn vault_restore_requeues_once_and_evicts_the_oldest_when_a_dial_filled_the_gap() {
+    let _vault = VAULT_TESTS.write().unwrap_or_else(|e| e.into_inner());
+    super::client_ticket_vault_clear_for_test();
+    let exported = || super::ExportedClientTickets {
+        server_name: rustls::pki_types::ServerName::try_from("restore.example").unwrap(),
+        kx_hint: None,
+        tls13: vec![],
+    };
+    let token = [7; super::CLIENT_TICKET_TOKEN_LEN];
+    super::client_ticket_vault_restore(token, exported());
+    super::client_ticket_vault_restore(token, exported());
+    {
+        let vault = super::vault::client_ticket_vault()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!(vault.order.iter().copied().collect::<Vec<_>>(), [token]);
+    }
+    let pending = super::client_ticket_vault_take(&token).unwrap();
+    // A concurrent dial can occupy the vacated slot before a mismatched
+    // authority returns the ticket. Restoration must still obey the cap.
+    for i in 10..74 {
+        super::client_ticket_vault_restore([i; super::CLIENT_TICKET_TOKEN_LEN], exported());
+    }
+    super::client_ticket_vault_restore(token, pending);
+    assert_eq!(super::client_ticket_vault_len_for_test(), 64);
+    assert!(super::client_ticket_vault_take(&[10; super::CLIENT_TICKET_TOKEN_LEN]).is_none());
+    assert!(super::client_ticket_vault_take(&[11; super::CLIENT_TICKET_TOKEN_LEN]).is_some());
+    assert!(super::client_ticket_vault_take(&token).is_some());
+    super::client_ticket_vault_clear_for_test();
+}

@@ -491,6 +491,15 @@ fn parse_client_connect_blocked_fail_closed() {
 
 #[test]
 fn pending_connect_peer_fin_before_200_emits_session_closed() {
+    check_pending_connect_fin(false);
+}
+
+#[test]
+fn pending_connect_200_and_fin_in_one_delivery_establishes_then_closes() {
+    check_pending_connect_fin(true);
+}
+
+fn check_pending_connect_fin(with_response: bool) {
     let (mut server, mut client, cid) = establish_pair(2);
     // Send only the HEADERS frame type. A complete CONNECT would make our
     // loopback server automatically send 200 before the injected FIN.
@@ -531,11 +540,15 @@ fn pending_connect_peer_fin_before_200_emits_session_closed() {
 
         for (&handle, session) in &server.sessions {
             if session.in_streams.contains_key(&stream) {
-                server
-                    .conns
-                    .get_mut(&handle)
-                    .expect("live peer")
-                    .send_stream(stream)
+                let peer = server.conns.get_mut(&handle).expect("live peer");
+                if with_response {
+                    let response = h3::encode_status_response("200");
+                    assert_eq!(
+                        peer.send_stream(stream).write(&response).unwrap(),
+                        response.len()
+                    );
+                }
+                peer.send_stream(stream)
                     .finish()
                     .expect("FIN secondary CONNECT");
                 finished_peer = true;
@@ -550,15 +563,50 @@ fn pending_connect_peer_fin_before_200_emits_session_closed() {
         "server must observe and FIN the secondary CONNECT"
     );
 
+    if with_response {
+        // Queue the complete response flight in QUIC without running the usual
+        // repeated application pumps. One pending read must process both the
+        // status and FIN. A later pump would conceal a stale promoted session.
+        let now = Instant::now();
+        let mut packets = Vec::new();
+        server.poll_transmits(now, &mut packets);
+        let mut response = Vec::new();
+        for (packet, _) in packets {
+            if let Some(DatagramEvent::ConnectionEvent(handle, event)) = client.inner.handle(
+                now,
+                SADDR.parse().unwrap(),
+                None,
+                None,
+                BytesMut::from(packet.as_slice()),
+                &mut response,
+            ) {
+                assert_eq!(handle, h);
+                client.conns.get_mut(&handle).unwrap().handle_event(event);
+            }
+        }
+        stream_read_one::PROTOCOL_READS.set(0);
+        client.read_one(h, stream, now);
+        assert_eq!(
+            stream_read_one::PROTOCOL_READS.get(),
+            1,
+            "stop immediately after FIN"
+        );
+    }
+    let mut established = false;
     let mut closed = false;
     for _ in 0..400 {
-        let _ = relay_client_to_server(&mut client, &mut server);
-        let _ = relay_server_to_client(&mut server, &mut client);
+        if !with_response {
+            let _ = relay_client_to_server(&mut client, &mut server);
+            let _ = relay_server_to_client(&mut server, &mut client);
+        }
         while let Some(ev) = client.poll_event() {
-            assert!(
-                !matches!(ev, WtEvent::SessionEstablished { session_id, .. } if session_id == secondary),
-                "secondary CONNECT established despite early FIN"
-            );
+            if matches!(ev,WtEvent::SessionEstablished {session_id,..} if session_id==secondary) {
+                assert!(
+                    with_response && !closed && !established,
+                    "unexpected secondary establishment"
+                );
+                established = true;
+            }
             if let WtEvent::SessionClosed {
                 conn,
                 session_id,
@@ -568,23 +616,27 @@ fn pending_connect_peer_fin_before_200_emits_session_closed() {
             {
                 if session_id == secondary {
                     assert_eq!(conn, cid);
-                    assert_eq!(detail, "E_SESSION_CLOSED: CONNECT ended before a response");
+                    assert_eq!(established, with_response);
+                    assert!(!closed);
+                    if with_response {
+                        assert_eq!(detail, "");
+                    } else {
+                        assert_eq!(detail, "E_SESSION_CLOSED: CONNECT ended before a response");
+                    }
                     closed = true;
                 }
             }
         }
         while server.poll_event().is_some() {}
-        if closed {
+        if closed || with_response {
             break;
         }
         let now = Instant::now();
         server.handle_timeout(now);
         client.handle_timeout(now);
     }
-    assert!(
-        closed,
-        "FIN before final headers must close the pending CONNECT"
-    );
+    assert!(!client.sessions[&h].extra_sessions.contains(&stream));
+    assert!(closed, "FIN must close the secondary CONNECT");
 }
 
 #[test]
@@ -754,4 +806,19 @@ fn closing_or_expiring_a_blocked_secondary_connect_retires_its_parser_and_output
         assert_eq!(client.events.iter().filter(|e| matches!(e, WtEvent::SessionClosed { session_id, .. } if *session_id == u64::from(sid))).count(), 1);
         assert!(client.sessions[&h].resolve_wt_session(0).is_some());
     }
+}
+
+#[test]
+fn rejecting_blocked_request_releases_its_qpack_slot() {
+    let (mut server, h, sid) = server_with_request(Vec::new());
+    server
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .qpack_blocked_streams
+        .insert(sid);
+    assert!(server.qpack_read_blocked(h, sid));
+    server.reject_in_stream(h, sid, true, quinn_proto::VarInt::from_u32(0));
+    assert!(!server.qpack_read_blocked(h, sid));
+    assert!(!server.sessions[&h].in_streams.contains_key(&sid));
 }

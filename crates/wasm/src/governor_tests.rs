@@ -1641,6 +1641,10 @@ fn open_sessions_per_ip_are_capped_at_handshakes_burst() {
     assert_eq!(limiter.snapshot().rate_limited_handshake_count, 1);
 
     limiter.release_session(1, 4);
+    assert_eq!(
+        limiter.session_slots[&1],
+        std::collections::HashSet::from([0])
+    );
     assert_eq!(limiter.acquire_session(2, 0), Ok(()));
     assert_eq!(
         limiter.open_sessions.get(&PeerKey::from_socket_addr(a)),
@@ -1662,6 +1666,7 @@ fn session_slot_is_released_once_and_reacquire_is_idempotent() {
     limiter.release_session(1, 0);
     limiter.release_session(1, 0);
     limiter.release_session(1, 8);
+    assert!(!limiter.session_slots.contains_key(&1));
     // Connection 2's slot survives the repeated releases on connection 1.
     assert_eq!(
         limiter.open_sessions.get(&PeerKey::from_socket_addr(a)),

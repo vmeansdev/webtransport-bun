@@ -80,11 +80,16 @@ fn a_connection_over_max_sessions_is_closed_with_3992_at_its_connect() {
         )),
         "client events: {client_events:?}"
     );
-    assert!(
-        server_events
-            .iter()
-            .any(|ev| matches!(ev, WtEvent::ConnectionClosed { code: 3992, .. })),
-        "server events: {server_events:?}"
+    let server_closes: Vec<_> = server_events
+        .iter()
+        .filter_map(|ev| match ev {
+            WtEvent::ConnectionClosed { code, detail, .. } => Some((*code, detail.as_str())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        server_closes,
+        [(3992, "E_LIMIT_EXCEEDED: maxSessions reached")]
     );
     assert!(server_events
         .iter()

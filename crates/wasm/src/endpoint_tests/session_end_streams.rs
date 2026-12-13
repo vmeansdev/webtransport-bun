@@ -75,10 +75,9 @@ fn assert_quiet_session_end(server: &mut WtEndpoint, client: &mut WtEndpoint) {
     assert!(sev
         .iter()
         .any(|ev| matches!(ev, WtEvent::SessionClosed { .. })));
-    assert!(cev.iter().any(|ev| matches!(
-        ev,
-        WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
-    )));
+    assert!(cev
+        .iter()
+        .any(|ev| matches!(ev, WtEvent::SessionClosed { .. })));
     assert!(server.stream_index.is_empty(), "server kept the stream");
     assert!(client.stream_index.is_empty(), "client kept the stream");
 }
@@ -94,6 +93,8 @@ fn peer_stream_codes_are_classified() {
         classify_peer_stream_code(remap_application_error(0)),
         Some(0)
     );
+    assert_eq!(WT_SESSION_GONE, 0x170d_7b68);
+    assert_eq!(WT_BUFFERED_STREAM_REJECTED, 0x3994_bd84);
     assert_eq!(classify_peer_stream_code(u64::from(WT_SESSION_GONE)), None);
     // Any other code passes through clamped, as native's peer_app_code does.
     assert_eq!(

@@ -337,7 +337,7 @@ fn parse_connect_qpack_blocked_with_zero_max_closes() {
             ..Session::default()
         },
     );
-    client.parse_client_connect(h2);
+    client.retry_blocked_connects(h2);
     assert!(client.events.iter().any(|e| matches!(
         e,
         WtEvent::ConnectionClosed {

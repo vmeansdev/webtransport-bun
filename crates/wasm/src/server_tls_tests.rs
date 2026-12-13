@@ -1,5 +1,11 @@
 use super::*;
 
+fn independent_leaf_digest(der: &[u8]) -> String {
+    use base64::Engine as _;
+    use sha2::{Digest, Sha256};
+    base64::engine::general_purpose::STANDARD.encode(Sha256::digest(der))
+}
+
 fn generated_certified_key(common_name: &str) -> Arc<CertifiedKey> {
     let gen = crate::cert::generate(common_name, 14, 1_700_000_000).expect("cert");
     certified_key_from_der(gen.cert_der, gen.key_der).expect("certified key")
@@ -32,7 +38,7 @@ fn resolver_serves_default_when_no_sni_configured() {
     assert_eq!(snapshot["defaultCertPresent"], true);
     assert_eq!(
         snapshot["defaultCertHashBase64"],
-        crate::cert::sha256_base64(default.cert[0].as_ref())
+        independent_leaf_digest(default.cert[0].as_ref())
     );
     assert_eq!(
         served_leaf(&tls, "unmapped.test"),
@@ -119,12 +125,12 @@ fn upsert_and_remove_edit_the_sni_map_in_place() {
 #[test]
 fn replace_default_rotates_and_changes_the_exported_hash() {
     let first = generated_certified_key("first.test");
-    let first_hash = Some(crate::cert::sha256_base64(first.cert[0].as_ref()));
+    let first_hash = Some(independent_leaf_digest(first.cert[0].as_ref()));
     let resolver = LiveServerCertResolver::new(Some(first), UnknownSniPolicy::Reject);
     assert_eq!(resolver.default_cert_hash_base64(), first_hash);
 
     let second = generated_certified_key("second.test");
-    let second_hash = Some(crate::cert::sha256_base64(second.cert[0].as_ref()));
+    let second_hash = Some(independent_leaf_digest(second.cert[0].as_ref()));
     assert_ne!(first_hash, second_hash);
     resolver.replace_default(second);
     assert_eq!(resolver.default_cert_hash_base64(), second_hash);
@@ -160,7 +166,7 @@ fn certified_key_from_pem_rejects_missing_cert_and_key() {
 #[test]
 fn server_config_with_live_resolver_sets_h3_alpn_and_returns_matching_resolver() {
     let gen = crate::cert::generate("cfg.test", 14, 1_700_000_000).expect("cert");
-    let expected_hash = crate::cert::sha256_base64(&gen.cert_der);
+    let expected_hash = independent_leaf_digest(&gen.cert_der);
     let (cfg, resolver) =
         server_config_with_live_resolver(gen.cert_der, gen.key_der).expect("server config");
     assert_eq!(cfg.alpn_protocols, vec![b"h3".to_vec()]);

@@ -162,3 +162,33 @@ fn recv_packet_rejects_invalid_source_without_peer_fallback() {
 
     wt_close_endpoint(eid);
 }
+
+#[test]
+fn bridge_timestamp_requires_finite_exact_signed_seconds() {
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            super::parse_unix_seconds(value).unwrap_err(),
+            "E_INTERNAL: notBeforeUnix must be finite"
+        );
+    }
+    for value in [-0.5, 1.25, 2f64.powi(63), -2f64.powi(64)] {
+        assert_eq!(
+            super::parse_unix_seconds(value).unwrap_err(),
+            "E_INTERNAL: notBeforeUnix must be an integer"
+        );
+    }
+    for value in [i64::MIN, -1, 0, 1, i64::MAX - 1023] {
+        assert_eq!(super::parse_unix_seconds(value as f64), Ok(value));
+    }
+}
+
+#[test]
+fn bridge_constructor_keeps_server_available_and_gates_unpinned_client() {
+    for server in [true, false] {
+        let id = super::wt_new_endpoint(server, "127.0.0.1:4433", "127.0.0.1:5544");
+        if id != 0 {
+            wt_close_endpoint(id);
+        }
+        assert_eq!(id != 0, server || cfg!(feature = "dev-insecure"));
+    }
+}
