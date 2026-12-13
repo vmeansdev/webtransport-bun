@@ -46,6 +46,10 @@ export function streamReadable(
 	let delivering = false;
 	let again = false;
 	let finPending = false;
+	// Closing the byte controller can consume an empty FIN before a pull.
+	// A later sink still owns that EOF, unless the session ended first.
+	let closedBeforePull = false;
+	let terminalError: ReturnType<typeof createW3CMappedError> | undefined;
 	let didPull = false;
 	let sinkTaken = false;
 	const pending: Array<{
@@ -80,22 +84,26 @@ export function streamReadable(
 	// Ends the readable when its session ends, even after the transport
 	// finished the stream: bytes and a FIN not yet delivered are discarded
 	// (docs/SPEC.md, "Streams at session end").
-	const endWithSession = () => {
+	const failReadable = (error: ReturnType<typeof createW3CMappedError>) => {
+		if (terminalError || cancelled) return;
+		terminalError = error;
 		releasePending();
 		settle();
 		answerPull();
 		try {
-			controller.error(
-				createW3CMappedError(
-					E_SESSION_CLOSED,
-					`${E_SESSION_CLOSED}: the stream's session has ended`,
-					strictW3CErrors,
-				),
-			);
+			controller.error(error);
 		} catch {
-			// Already closed or errored: a settled stream stays settled.
+			// The web controller may already have closed on an unread FIN.
 		}
 	};
+	const endWithSession = () =>
+		failReadable(
+			createW3CMappedError(
+				E_SESSION_CLOSED,
+				`${E_SESSION_CLOSED}: the stream's session has ended`,
+				strictW3CErrors,
+			),
+		);
 	const settle = () => {
 		live?.delete(endWithSession);
 	};
@@ -133,6 +141,7 @@ export function streamReadable(
 		if (pending.length > 0) return;
 		if (finPending) {
 			finPending = false;
+			closedBeforePull = !didPull;
 			wanted = false;
 			try {
 				close();
@@ -174,7 +183,7 @@ export function streamReadable(
 				controller = sourceController;
 				stream.onData(
 					(data, fin, reservation) => {
-						if (cancelled) {
+						if (cancelled || terminalError) {
 							reservation?.release();
 							return;
 						}
@@ -189,23 +198,16 @@ export function streamReadable(
 					},
 					{ retainReservation: true, wrapped: true },
 				);
-				live?.add(endWithSession);
+				if (!closedBeforePull) live?.add(endWithSession);
 				stream.onReset((code) => {
-					releasePending();
-					settle();
-					answerPull();
-					try {
-						controller.error(
-							createW3CMappedError(
-								E_STREAM_RESET,
-								`${E_STREAM_RESET}: stream reset by peer (code ${code})`,
-								strictW3CErrors,
-								{ streamErrorCode: code },
-							),
-						);
-					} catch {
-						// Already closed/errored — a settled stream stays settled.
-					}
+					failReadable(
+						createW3CMappedError(
+							E_STREAM_RESET,
+							`${E_STREAM_RESET}: stream reset by peer (code ${code})`,
+							strictW3CErrors,
+							{ streamErrorCode: code },
+						),
+					);
 				});
 				stream.onSessionEnded(endWithSession);
 			},
@@ -260,10 +262,16 @@ export function streamReadable(
 		if (didPull || cancelled || sinkTaken) {
 			throw new Error("E_SINK_READ_ACTIVE");
 		}
+		// An empty FIN unregisters the web controller. Consult the session
+		// directly so idle completed streams need no strong live-set entry.
+		if (!terminalError && stream._isSessionEnded()) endWithSession();
+		if (terminalError) throw terminalError;
 		sinkTaken = true;
+		settle();
 		cancelled = true; // this adapter is out of the delivery path for good
 		const handover: CapturedWasmChunk[] = pending.splice(0);
-		if (finPending) handover.push({ data: new Uint8Array(0), fin: true });
+		if (finPending || closedBeforePull)
+			handover.push({ data: new Uint8Array(0), fin: true });
 		finPending = false;
 		return stream._activity.attachSink(
 			openWasmReadSink(stream, opts, handover),

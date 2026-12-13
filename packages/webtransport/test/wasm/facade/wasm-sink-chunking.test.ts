@@ -5,23 +5,29 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { connectWasm, createWasmServer } from "../../../src/wasm/api.js";
-import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
 import type {
 	StreamSinkHandle,
 	StreamSinkOptions,
 } from "../../../src/sink/sink.js";
-import { SinkReader, type SinkRecord } from "../../../src/sink-reader.js";
 import {
 	openWasmReadSink,
 	type WasmSinkStream,
 } from "../../../src/sink/wasm-sink.js";
+import { SinkReader, type SinkRecord } from "../../../src/sink-reader.js";
+import {
+	connectWasm,
+	createWasmServer,
+	WasmStream,
+} from "../../../src/wasm/api.js";
+import { streamReadable } from "../../../src/wasm/facade/wt-streams.js";
 import { WasmWebTransport } from "../../../src/wasm/facade/wasm-webtransport.js";
+import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
 import { nextWithTimeout, readWithTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
 } from "../../helpers/wasm-availability.js";
+import { fakeManager } from "../../helpers/wasm-limits-setup.js";
 
 const wasm = wasmAvailable
 	? await loadWasmModule()
@@ -321,3 +327,94 @@ describe("wasm sink internal faults (G1)", () => {
 		expect(unhandled).toEqual([]);
 	});
 });
+
+test("sink takeover includes a pending FIN delivered without data before the first pull", async () => {
+	const { manager } = fakeManager();
+	const stream = new WasmStream(manager, 1, 7, false, true);
+	const readable = streamReadable(stream, false);
+	stream._pushData(new Uint8Array(), true);
+	const handle = (readable as unknown as SinkReadable).openReadSink({
+		ringBytes: RING_64K,
+	});
+	try {
+		const result = await collect(readerFor(handle), 0, 1000);
+		expect(result.records.map((record) => record.type)).toEqual(["eof"]);
+		expect(result.ended).toBe(true);
+	} finally {
+		await handle.close();
+	}
+});
+
+for (const split of [false, true]) {
+	test(`sink receives buffered bytes then one EOF with split FIN=${split}`, async () => {
+		const { manager } = fakeManager();
+		const stream = new WasmStream(manager, 1, 7, false, true);
+		const live = new Set<() => void>();
+		const readable = streamReadable(
+			stream,
+			false,
+			live,
+		) as unknown as SinkReadable;
+		stream._pushData(Uint8Array.of(5, 9), !split);
+		if (split) stream._pushData(new Uint8Array(), true);
+		const handle = readable.openReadSink({ ringBytes: RING_64K });
+		try {
+			expect(live.size).toBe(0);
+			const result = await collect(readerFor(handle), 0, 1000);
+			expect(result.records.map((record) => record.type)).toEqual([
+				"data",
+				"eof",
+			]);
+			expect(concatData(result.records)).toEqual(Uint8Array.of(5, 9));
+			expect(result.ended).toBe(true);
+			expect(() => readable.openReadSink()).toThrow("E_SINK_READ_ACTIVE");
+		} finally {
+			await handle.close();
+		}
+	});
+}
+for (const termination of [
+	"reset",
+	"shutdown",
+	"fin-then-shutdown",
+	"buffered-fin-then-shutdown",
+]) {
+	test(`pre-pull sink rejects ${termination} without retaining buffered bytes`, () => {
+		const { manager } = fakeManager();
+		const stream = new WasmStream(manager, 1, 7, false, true);
+		const live = new Set<() => void>();
+		const readable = streamReadable(
+			stream,
+			false,
+			live,
+		) as unknown as SinkReadable;
+		let releases = 0;
+		const empty = termination === "fin-then-shutdown";
+		stream._pushData(
+			empty ? new Uint8Array() : Uint8Array.of(8),
+			termination.includes("fin"),
+			{
+				release() {
+					releases++;
+				},
+			} as NonNullable<Parameters<typeof stream._pushData>[2]>,
+		);
+		if (termination === "reset") stream._pushReset(71);
+		stream._closeFromConnection();
+		for (const end of [...live]) end();
+		let error: unknown;
+		try {
+			const handle = readable.openReadSink({ ringBytes: RING_64K });
+			void handle.close();
+		} catch (reason) {
+			error = reason;
+		}
+		expect(error).toMatchObject(
+			termination === "reset"
+				? { code: "E_STREAM_RESET", streamErrorCode: 71 }
+				: { code: "E_SESSION_CLOSED" },
+		);
+		expect(releases).toBe(1);
+		expect(live.size).toBe(0);
+	});
+}

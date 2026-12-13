@@ -250,11 +250,11 @@ export class WasmStream {
 	}
 
 	/**
-	 * Whether the stream's session ended. A stream whose halves both ended
+	 * @internal Whether the stream's session ended. A stream whose halves both ended
 	 * left the manager's map, so the session-end sweep never reaches it; its
 	 * session still says so.
 	 */
-	private _isSessionEnded(): boolean {
+	_isSessionEnded(): boolean {
 		return this.sessionEnded || this.session?._ended === true;
 	}
 
