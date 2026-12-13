@@ -30,16 +30,16 @@ test("ring header and size checks follow layout version 1", () => {
 	for (const capacity of [512, 1025, 2 ** 31])
 		expect(
 			() => new RingWriter(new SharedArrayBuffer(1216), capacity, 0, false),
-		).toThrow(/E_SINK_BAD_OPTIONS/);
+		).toThrow(/^E_SINK_BAD_OPTIONS: /);
 	expect(
 		() => new RingWriter(new SharedArrayBuffer(1215), 1024, 0, false),
-	).toThrow(/E_SINK_BAD_BUFFER/);
-	expect(() => push(225)).toThrow(/E_SINK_OVERSIZED/);
+	).toThrow(/^E_SINK_BAD_BUFFER: /);
+	expect(() => push(225)).toThrow(/^E_SINK_OVERSIZED: /);
 	expect(() => writer.pushTerminal(1, 0n, 0n, new Uint8Array(), 0)).toThrow(
-		/E_SINK_INTERNAL/,
+		/^E_SINK_INTERNAL: /,
 	);
 	expect(() => writer.pushTerminal(4, 0n, 0n, new Uint8Array(33), 0)).toThrow(
-		/E_SINK_INTERNAL/,
+		/^E_SINK_INTERNAL: /,
 	);
 	expect(writer.state()).toBe(0);
 	expect(word(64)).toBe(0);
@@ -49,7 +49,12 @@ test("backpressure preserves the terminal reserve and commits once", () => {
 	fill();
 	expect(push(1)).toBe("wouldblock");
 	expect([wide(72), wide(80)]).toEqual([0n, 0n]);
-	expect(writer.pushTerminal(5, 12n, 768n, new Uint8Array(32), 91)).toBe(true);
+	const timestamp = (1n << 45n) + 12n;
+	const offset = (1n << 37n) + 768n;
+	const resetPayload = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+	expect(writer.pushTerminal(5, timestamp, offset, resetPayload, 91)).toBe(
+		true,
+	);
 	expect(writer.pushTerminal(3, 13n, 768n, new Uint8Array(), 0)).toBe(false);
 	expect(writer.state()).toBe(1);
 	expect(word(64)).toBe(960);
@@ -60,7 +65,8 @@ test("backpressure preserves the terminal reserve and commits once", () => {
 		word(pos + 24),
 		word(pos + 28),
 	]).toEqual([64, 5, 32, 91]);
-	expect([wide(pos + 8), wide(pos + 16)]).toEqual([12n, 768n]);
+	expect([wide(pos + 8), wide(pos + 16)]).toEqual([timestamp, offset]);
+	expect(new Uint8Array(view.buffer, pos + 32, 32)).toEqual(resetPayload);
 	writer.setExited();
 	expect(writer.state()).toBe(2);
 });
@@ -100,6 +106,8 @@ test("pad a short remainder or emit WRAP before a larger record", () => {
 		expect(word(64)).toBe(size === 80 ? 1024 : 1184);
 		const pos = size === 80 ? 192 + 896 : 192;
 		expect(word(pos + 24)).toBe(size);
-		expect(view.getUint8(pos + 32)).toBe(42);
+		expect(new Uint8Array(view.buffer, pos + 32, size)).toEqual(
+			new Uint8Array(size).fill(42),
+		);
 	}
 });

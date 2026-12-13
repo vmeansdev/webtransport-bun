@@ -20,10 +20,10 @@ async function checkReader<T>(
 ) {
 	const iter = values[Symbol.asyncIterator]();
 	expect(source.locked).toBe(false);
-	expect(await nextWithTimeout(iter, 1000, "first item")).toEqual({
-		done: false,
-		value: item,
-	});
+	const first = await nextWithTimeout(iter, 1000, "first item");
+	expect(first.done).toBe(false);
+	if (item instanceof Uint8Array) expect(first.value).toEqual(item);
+	else expect(first.value).toBe(item);
 	expect(source.locked).toBe(true);
 	if (early) {
 		if (!iter.return) throw Error("missing iterator cleanup");
@@ -98,7 +98,13 @@ for (const [name, adapt] of [
 			await view.sendDatagram(Uint8Array.of(5));
 			expect(sent.map((v) => Array.from(v))).toEqual([[7, 9], [5]]);
 			expect(await view.getStats?.()).toEqual(stats);
-			expect(() => view.close({ code: -1 })).toThrow(/E_INVALID_ARGUMENT/);
+			let failure: unknown;
+			try {
+				view.close({ code: -1 });
+			} catch (error) {
+				failure = error;
+			}
+			expect(failure).toMatchObject({ code: "E_INVALID_ARGUMENT" });
 			expect(closes).toEqual([]);
 			view.close({ code: 41, reason: "local" });
 			expect(closes).toEqual([{ closeCode: 41, reason: "local" }]);

@@ -166,10 +166,14 @@ test("endpoint retains totals but zeroes live gauges and never calls a freed eng
 	expect(ops.dumpClientTicket("a")).toBeNull();
 	expect(ops.takeLastError()).toBe("");
 	expect(ops.sendDatagram(4, 1n, Uint8Array.of(1))).toBe(false);
-	expect(ops.takeDatagramSendError()).toContain("E_SESSION_CLOSED");
+	expect(ops.takeDatagramSendError()).toBe(
+		"E_SESSION_CLOSED: endpoint is closed",
+	);
 	expect(ops.takeDatagramSendError()).toBe("");
 	expect(ops.streamWrite(4, Uint8Array.of(1))).toBe(-1);
-	expect(ops.takeStreamWriteError()).toContain("E_SESSION_CLOSED");
+	expect(ops.takeStreamWriteError()).toBe(
+		"E_SESSION_CLOSED: endpoint is closed",
+	);
 	expect(ops.takeStreamWriteError()).toBe("");
 	expect(JSON.parse(ops.governorSnapshot())).toEqual({
 		sessionsActive: 0,
