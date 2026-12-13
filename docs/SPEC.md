@@ -672,7 +672,7 @@ callback per packet or per stream.
 | The connect failed | `warn` | `connect failed: <E_CODE>`, the code the `connect()` promise rejects with (`E_TLS`, `E_HANDSHAKE_TIMEOUT`, `E_LIMIT_EXCEEDED`, `E_RATE_LIMITED`, ...; a pool-level refusal is logged by the connect that hit it) | text becomes `connect failed to <host>:<port>: <full error message>` |
 | The server refused a session after accepting the handshake | `warn` | `session refused by the server: E_LIMIT_EXCEEDED` (or `E_RATE_LIMITED`) | `sessionId`, `peerIp`, `peerPort` |
 | The session idled out | `info` | `session closed: idle timeout (E_SESSION_IDLE_TIMEOUT)` | same |
-| The server shut the session down while closing | `info` | `session closed: the server is shutting down (E_SERVER_CLOSING)` | same |
+| The server sent the shutdown pair (3993, `E_SERVER_CLOSING`) | `info` | `session closed: the server is shutting down (E_SERVER_CLOSING)` | same |
 | A local stream open refused at the session's cap | `warn` | `limit exceeded: maxStreamsPerSessionBidi (E_LIMIT_EXCEEDED)` (or `...Uni`) | same |
 | A native wait for queue room ran out | `warn` | `backpressure timeout: datagram send (E_BACKPRESSURE_TIMEOUT)`, `... stream write ...` or `... stream read ...` | same |
 | The first stream of the session released by garbage collection | `warn` | the server's abandoned-stream warning (see docs/OPERATIONS.md) | same |
@@ -889,6 +889,13 @@ discards whatever the peer's application had not read (see "At session end"
 below). Until 1.0.0 a wasm finish completed as soon as the FIN was queued and
 gave the slot back at once, so `await writer.close(); session.close()` lost
 the bytes still in flight.
+
+A successful native write means the local send queue accepted the entire
+write. It does not confirm delivery. A peer can initiate close before the
+writer observes it. A stopped sibling can release shared capacity during
+that interval, allowing the last piece to enter the queue. Once the writer
+observes session closure, a write still waiting for capacity fails with
+`E_SESSION_CLOSED`.
 
 Native stream writes are admitted in steps. A write's bytes enter the
 stream's queue ahead of QUIC in pieces charged to the byte budgets; a write

@@ -161,6 +161,7 @@ export async function openClient(
 	port: number,
 	cleanups: (() => unknown)[],
 	idle: boolean,
+	nativeSessionBytes?: number,
 ) {
 	if (!wasm || !cert) throw new Error("wasm pkg unavailable");
 	const lim = idle ? vanishLimits : limits;
@@ -187,7 +188,10 @@ export async function openClient(
 	if (engine === "native") {
 		const wt = new WebTransport(url, {
 			serverCertificateHashes: hashes,
-			limits: lim,
+			limits:
+				nativeSessionBytes === undefined
+					? lim
+					: { ...lim, maxQueuedBytesPerSession: nativeSessionBytes },
 		} as Loose);
 		cleanups.push(() => wt.close());
 		await withTimeout(wt.ready, WAIT_MS, "native ready");

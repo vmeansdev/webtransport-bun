@@ -106,7 +106,7 @@ async function oneCase(
 	receiver: Receiver,
 	peer: Engine,
 	ending: Ending,
-	nativeSessionBytes?: number,
+	nativeWriterSessionBytes?: number,
 ) {
 	const cleanups: (() => unknown)[] = [];
 	try {
@@ -116,7 +116,7 @@ async function oneCase(
 			cleanups,
 			false,
 			!byClient && receiver.portable,
-			nativeSessionBytes,
+			byClient ? nativeWriterSessionBytes : undefined,
 		);
 		const client = await openClient(
 			byClient ? receiver.engine : peer,
@@ -124,6 +124,7 @@ async function oneCase(
 			rig.port,
 			cleanups,
 			false,
+			byClient ? undefined : nativeWriterSessionBytes,
 		);
 		await waitFor(
 			() => rig.sessions.length,
@@ -161,7 +162,7 @@ async function oneCase(
 		// peers in either direction. Admission and remote close can race.
 		// Keep the write larger than the queue, receive window and read-ahead.
 		const largeWrite =
-			nativeSessionBytes === undefined &&
+			nativeWriterSessionBytes === undefined &&
 			receiver.engine === "native" &&
 			peer === "native";
 		const blocked = await blockAll(
@@ -205,6 +206,15 @@ describe.skipIf(!wasmAvailable)(
 				{ side: "client", engine: "native", api: "node" },
 				"native",
 				"client close",
+				4 * 1024 * 1024,
+			);
+			expect(ends).toEqual(expectedEnds);
+		}, 60_000);
+		test("native portable session close rejects six independent 256 KiB writes", async () => {
+			const ends = await oneCase(
+				{ side: "server", engine: "native", portable: true },
+				"native",
+				"session close",
 				4 * 1024 * 1024,
 			);
 			expect(ends).toEqual(expectedEnds);

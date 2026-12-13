@@ -897,6 +897,36 @@ async fn session_close_settles_every_waiting_write_and_frees_everything() {
     assert_eq!(s.queued(), 0);
 }
 
+// A peer may stop a sibling before its session close reaches this writer.
+// Hold the sibling's reservation instead of relying on packet timing.
+#[tokio::test]
+async fn sibling_release_can_finish_admission_only_while_the_session_is_live() {
+    for close_first in [false, true] {
+        let s = Session::new();
+        let mut sibling = s.half(s.budget(2 * STEP, 2 * STEP, LONG_MS));
+        let mut writer = s.half(s.budget(2 * STEP, 2 * STEP, LONG_MS));
+        settled(sibling.write(STEP)).await.unwrap();
+        let held = sibling.chunk();
+        let write = s.park(&writer, 2 * STEP).await;
+        assert_eq!(s.queued(), 2 * STEP);
+        if close_first {
+            s.session.lifecycle.close();
+            drop(held);
+            assert_eq!(settled(write).await.unwrap_err(), "E_SESSION_CLOSED");
+            assert_eq!(s.queued(), STEP);
+            assert_eq!(writer.chunk_sizes(), [STEP]);
+        } else {
+            drop(held);
+            settled(write).await.unwrap();
+            s.session.lifecycle.close();
+            assert_eq!(s.queued(), 2 * STEP);
+            assert_eq!(writer.chunk_sizes(), [STEP, STEP]);
+        }
+        assert_eq!(s.line_len(), 0);
+        assert_eq!(s.queued(), 0);
+    }
+}
+
 // ----- the FIN only while no write is active (Amendment A1) -----------------
 
 /// What reached the half's command queue, in order.
