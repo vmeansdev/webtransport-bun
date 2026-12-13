@@ -168,7 +168,17 @@ describe("native datagram reflector", () => {
 			const delivered = await next(fromClient, "unmatched passthrough");
 			expect(Array.from(delivered)).toEqual([9, 9, 9]);
 
-			const m = server.metricsSnapshot();
+			// The peer can receive the reply before the sending worker
+			// increments its completion counter. Inspect one settled snapshot.
+			const m = await waitFor(
+				() => server.metricsSnapshot(),
+				(metrics) =>
+					(metrics.datagramReflectSent ?? 0) > 0 ||
+					(metrics.datagramReflectSendErrors ?? 0) > 0,
+				2_000,
+				5,
+				"reflector send accounting",
+			);
 			expect(m.datagramReflectHits).toBe(1);
 			expect(m.datagramReflectSent).toBe(1);
 			expect(m.datagramReflectSendErrors).toBe(0);

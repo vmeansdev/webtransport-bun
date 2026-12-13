@@ -59,6 +59,14 @@ async function serverSendsThenCloses(kind: Kind, mode: Mode) {
 				"accept",
 			);
 			if (accepted.done) return;
+			// Accepting the WT stream header does not mean the client has
+			// received the uni stream. Wait for its application-level signal.
+			const go = await readWithTimeout(
+				accepted.value.readable.getReader(),
+				WAIT_MS,
+				"client ready",
+			);
+			if (go.done || go.value[0] !== 0x67) throw new Error("missing go signal");
 			const total = mode === "late" ? LATE_BYTES : BYTES;
 			const rest = new Uint8Array(total - (uni ? 1 : 0)).fill(5);
 			const finish = mode !== "unfinished";
