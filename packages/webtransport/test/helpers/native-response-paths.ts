@@ -32,6 +32,17 @@ try {
 	const acceptedUni = await nextWithTimeout(uni, 3000, "accept uni");
 	if (acceptedBi.done || acceptedUni.done)
 		throw new Error("peer stream ended before accept");
+	// Admission belongs to live handles. A collected uni stream can release
+	// its slot before the next open, even without an explicit close.
+	const held = [
+		outboundBi,
+		outboundUni,
+		incomingBi,
+		incomingUni,
+		acceptedBi.value,
+		acceptedUni.value,
+	];
+	Bun.gc(true);
 	const denied = await Promise.allSettled([
 		client.createBidirectionalStream(),
 		client.createUnidirectionalStream(),
@@ -42,6 +53,8 @@ try {
 			result.reason?.code !== "E_LIMIT_EXCEEDED"
 		)
 			throw new Error("expected a stream limit rejection");
+	if (held.some((stream) => stream.destroyed))
+		throw new Error("stream closed before limit check");
 	client.close();
 	await withTimeout(session.closed, 3000, "session closed");
 	console.log("accepted both, refused both, session closed");
