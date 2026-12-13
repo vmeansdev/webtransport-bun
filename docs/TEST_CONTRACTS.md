@@ -185,3 +185,29 @@ These checks exercise implementation details outside the public API.
   with saturation to recover intended time. Skip one tick per full interval
   of lag. Count a due slice only once, and sever only indices below the
   cohort cutoff.
+
+### Reference workloads and Linux receiver diagnostics
+
+- G6 supports 1–64 shards. Opening destination connection IDs are 8–20
+  bytes and registered IDs are 20 bytes. Use the first draw that routes to
+  the requested shard. Assign the cohort by global index modulo shard count.
+- For MMO storm survivors, exclude severed sessions from loss and timing.
+  Include drain samples only in the combined steady and drain interval.
+  Derive RTT and hold time only from reflected acknowledgements. Cap wall
+  clock ticks due at capacity. Unpresented ticks are the positive part of
+  due minus processed. Reconciliation requires fired, skipped and
+  unpresented ticks to sum to ticks due.
+- G6RD1 uses a nonblocking, close-on-exec Unix datagram socket on Linux.
+  Check the peer PID and UID. Disabled diagnostics perform no I/O. Use a
+  64-character lowercase hexadecimal token and 1–128 distinct bound endpoints.
+- Separate fields with tabs and terminate each line with LF. READY sends
+  `G6RD1 READY token pid ns count` and one zero-based index and socket
+  address per following line. Require positive PID and timestamp. Within
+  two seconds the peer must return exactly `ARMED\n` followed by the
+  original READY bytes. Limit the reply to 16,384 bytes and READY to 16,378.
+- PHASE sends `G6RD1 PHASE token sequence name before after`. Start at
+  sequence one. Emit connect, steady, drain, idle and stop in order.
+  Storm runs insert storm and post-storm immediately after drain. Finish
+  once with `G6RD1 END token sequence ns` at the next sequence. Timestamps
+  must never decrease. Limit PHASE and END to 512 bytes each and total
+  output to 10 frames and 32,768 bytes. A failed exchange ends the run.

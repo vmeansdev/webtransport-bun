@@ -651,6 +651,13 @@ to cover one stream window). Set them and only the transport moves — the
 governors, backpressure and the datagram channel stay where you put them.
 Native backend only.
 
+QUIC windows are bounded to 1 through 2⁶² − 1 bytes. The stream receive
+window has a further minimum of one maximum datagram payload. The default
+connection windows cover at least that stream window, but explicit connection
+windows can be smaller. The base policy leaves transport datagram buffers
+unspecified. The H1B policy requests 256 KiB for receive and 64 KiB for send,
+each raised as needed to hold one maximum payload.
+
 **Budget them explicitly.** Per session, the advertised worst case is
 
 ```
@@ -659,8 +666,9 @@ receiveWindow + sendWindow + datagramChannelCapacity × maxDatagramSize
 
 where `datagramChannelCapacity` is the server's per-session datagram channel:
 a fixed 2048 entries (the client's is a fixed 256). It is not derived from your
-limits. The addon computes `ceil(maxQueuedBytesPerSession / maxDatagramSize)`
-for a diagnostic, but nothing applies that value. The datagram term is in
+limits. The diagnostic divides the session byte limit by the maximum payload,
+treating each as at least one, rounds up and clamps the result to 1–2048.
+It does not resize the channel. The datagram term is in
 practice `min(2048 × maxDatagramSize, maxQueuedBytesPerSession)`, because every
 queued datagram is also charged to the per-session byte budget.
 `maxQueuedBytesGlobal` does **not** bound the windows — it is a different
