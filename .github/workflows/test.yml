@@ -277,6 +277,7 @@ jobs:
         with:
           bun-version: "1.3.14"
       - name: Full package suite on the minimum supported Bun
+        timeout-minutes: 12
         env:
           WEBTRANSPORT_REQUIRE_WASM: "1"
           WEBTRANSPORT_REQUIRE_WASM_DIST: "1"
@@ -595,6 +596,7 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
       - name: Unit tests
+        timeout-minutes: 12
         # Wasm Bun suites are ubuntu-only (wasm job). Exclude them here so
         # existsSync(pkg) skipIf cannot false-green the OS/bun matrix.
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).

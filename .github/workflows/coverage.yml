@@ -95,6 +95,7 @@ jobs:
       - name: WASM coverage
         run: cargo llvm-cov --manifest-path crates/wasm/Cargo.toml --branch --json --output-path coverage/wasm-coverage.json
       - name: Bun coverage
+        timeout-minutes: 12
         run: |
           # One process per test file in a pool; the wasm suite shares one
           # process because Bun's LCOV has no per-function records, so the

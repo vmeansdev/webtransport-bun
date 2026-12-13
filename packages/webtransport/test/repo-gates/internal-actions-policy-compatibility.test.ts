@@ -19,6 +19,23 @@ function workflow(name: string) {
 }
 
 describe("CI compatibility and release gates", () => {
+	for (const [file, job, name] of [
+		["test.yml", "test", "Unit tests"],
+		["test.yml", "wasm", "Full package suite on the minimum supported Bun"],
+		["coverage.yml", "coverage", "Bun coverage"],
+		["release.yml", "coverage", "Bun coverage"],
+	] as const) {
+		it(`bounds the full test pool in ${file} / ${job}`, () => {
+			const step = workflow(file).jobs?.[job]?.steps?.find(
+				(s) => s.name === name,
+			);
+			expect(step?.run).toContain("bun scripts/test-parallel.ts packages");
+			expect(step?.["timeout-minutes"]).toBe(12);
+			expect(step).not.toHaveProperty("continue-on-error");
+			expect(step).not.toHaveProperty("if");
+		});
+	}
+
 	it("runs the tooling and release gate tests on Linux", () => {
 		const steps = parseWorkflow(TEST_WORKFLOW).jobs?.test?.steps ?? [];
 		expect(steps).toContainEqual({
