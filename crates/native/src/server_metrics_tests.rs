@@ -29,7 +29,7 @@ fn concurrent_handshake_admission_never_exceeds_cap() {
     }
     let admitted = threads
         .into_iter()
-        .filter_map(|thread| thread.join().ok())
+        .map(|thread| thread.join().expect("handshake admission worker"))
         .filter(|admitted| *admitted)
         .count();
 
@@ -80,8 +80,40 @@ fn hammer(admit: Admit, sessions: usize, g: u64, s: u64) -> (usize, u64, u64) {
         metrics.streams_active.load(Ordering::Relaxed),
         admitted as u64
     );
+    let sum = || {
+        counters
+            .iter()
+            .map(|c| c.load(Ordering::Relaxed))
+            .sum::<u64>()
+    };
+    assert_eq!(sum(), admitted as u64);
+    // A worker for a full session can hold a global slot until rollback,
+    // temporarily turning away the final attempt from another session.
+    // Once workers stop, account for every slot and fill the available ones.
+    let mut total = admitted;
+    if sessions == 2 {
+        assert!(admitted >= s as usize && admitted <= g as usize);
+        for counter in counters.iter() {
+            let before = counter.load(Ordering::Relaxed);
+            assert!(before <= s);
+            let room = (s - before).min(g - total as u64);
+            for _ in 0..room {
+                assert!(admit(&metrics, counter, g, s));
+                total += 1;
+            }
+            assert_eq!(counter.load(Ordering::Relaxed), before + room);
+        }
+        assert_eq!(total as u64, g);
+        for counter in counters.iter() {
+            let before = counter.load(Ordering::Relaxed);
+            assert!(!admit(&metrics, counter, g, s));
+            assert_eq!(counter.load(Ordering::Relaxed), before);
+            assert_eq!(metrics.streams_active.load(Ordering::Relaxed), g);
+            assert_eq!(sum(), g);
+        }
+    }
     (
-        admitted,
+        total,
         peak_g.load(Ordering::Relaxed),
         peak_s.load(Ordering::Relaxed),
     )
@@ -108,6 +140,21 @@ fn stream_admission_two_sessions_share_global_cap() {
     // 2 sessions x 20 would be 40; the global cap of 30 binds.
     assert_eq!(admitted, 30);
     assert!(pg <= 30 && ps <= 20);
+}
+
+#[test]
+fn an_outstanding_global_reservation_can_temporarily_block_another_session() {
+    // Model the point after reserving globally but before checking the
+    // already-full session. The next test exercises the actual rollback.
+    let m = ServerMetrics::default();
+    let other = AtomicU64::new(9);
+    m.streams_active.store(20 + 9 + 1, Ordering::Relaxed);
+    assert!(!m.try_admit_stream_with_session(&other, 30, 20));
+    assert_eq!(other.load(Ordering::Relaxed), 9);
+    m.streams_active.fetch_sub(1, Ordering::Relaxed);
+    assert!(m.try_admit_stream_with_session(&other, 30, 20));
+    assert_eq!(other.load(Ordering::Relaxed), 10);
+    assert_eq!(m.streams_active.load(Ordering::Relaxed), 30);
 }
 
 #[test]
@@ -141,12 +188,16 @@ fn only_the_first_abandoned_stream_is_logged_and_all_are_counted() {
     metrics.set_abandoned_stream_log(&tx);
 
     metrics.record_stream_abandoned();
-    metrics.record_stream_abandoned();
 
     let event = rx.try_recv().expect("the first one is logged");
     assert_eq!(event.level, "warn");
     assert_eq!(event.msg, super::ABANDONED_STREAM_WARNING);
-    assert!(rx.try_recv().is_err(), "logged once");
+    assert_eq!(metrics.snapshot(None).streams_abandoned, Some(1.0));
+    metrics.record_stream_abandoned();
+    assert!(matches!(
+        rx.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
     assert_eq!(metrics.snapshot(None).streams_abandoned, Some(2.0));
 
     // The metrics outlive the server; they must not hold its log open.
@@ -184,7 +235,11 @@ async fn stream_admission_guard_released_when_create_future_is_cancelled() {
     assert_eq!(session.streams_bidi_active.load(Ordering::Relaxed), 1);
     assert!(!metrics.try_admit_stream_with_session(&session.streams_bidi_active, 1, 1));
     task.abort();
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+    let cancelled = tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("aborted create task must exit")
+        .expect_err("pending task cannot finish normally");
+    assert!(cancelled.is_cancelled());
     assert_eq!(metrics.streams_active.load(Ordering::Relaxed), 0);
     assert_eq!(session.streams_bidi_active.load(Ordering::Relaxed), 0);
     assert!(metrics.try_admit_stream_with_session(&session.streams_bidi_active, 1, 1));
