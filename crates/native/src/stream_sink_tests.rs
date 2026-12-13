@@ -1304,26 +1304,31 @@ fn pending_gap_and_next_data_are_admitted_together() {
 #[test]
 fn layout_validation_rejects_bad_geometry_before_touching_memory() {
     let mut buffer = TestBuffer::new(1024);
+    buffer.0.fill(0xa5a5_a5a5_a5a5_a5a5);
+    let before = buffer.0.clone();
     let base = buffer.base();
     let len = buffer.len();
     // Only the validator sees these inputs. Never call unsafe init with them.
     for ptr in [std::ptr::null_mut(), base.wrapping_add(1)] {
         assert!(
-            SinkRing::validate_layout(ptr, len, 1024).is_err(),
+            SinkRing::validate_layout(ptr.addr(), len, 1024).is_err(),
             "null and unaligned addresses must fail validation"
         );
+        assert_eq!(buffer.0, before, "invalid geometry changed backing bytes");
     }
     for capacity in [512, 1536, 1 << 31] {
         assert!(
-            SinkRing::validate_layout(base, usize::MAX, capacity).is_err(),
+            SinkRing::validate_layout(base.addr(), usize::MAX, capacity).is_err(),
             "the ring requires a bounded power-of-two capacity"
         );
+        assert_eq!(buffer.0, before, "invalid geometry changed backing bytes");
     }
     assert!(
-        SinkRing::validate_layout(base, len - 1, 1024).is_err(),
+        SinkRing::validate_layout(base.addr(), len - 1, 1024).is_err(),
         "one missing byte must reject the declared layout"
     );
-    assert!(SinkRing::validate_layout(base, len, 1024).is_ok());
+    assert_eq!(buffer.0, before, "short layout changed backing bytes");
+    assert!(SinkRing::validate_layout(base.addr(), len, 1024).is_ok());
 }
 
 #[test]
@@ -1421,4 +1426,97 @@ fn full_ring_preserves_the_first_loss_and_queues_the_gap_before_eof() {
     assert_eq!(consumer.read_u32(896, 4) & 255, RecordType::DropGap as u32);
     assert_eq!(consumer.read_u32(896, 28), 2);
     assert_eq!(consumer.read_u32(928, 4) & 255, RecordType::Eof as u32);
+}
+
+// Bytes alone cannot reveal reads or transient writes. Restrict the address
+// to the alignment predicate and require validation before any init work.
+#[test]
+fn layout_validation_is_numeric_and_precedes_all_memory_access() {
+    use syn::{parse_quote, Expr, ImplItem, Item, Stmt};
+    fn body(source: &str, name: &str) -> syn::Block {
+        let file = syn::parse_file(source).unwrap();
+        let mut methods = file
+            .items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Impl(i) if *i.self_ty == parse_quote!(SinkRing) => Some(i.items),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|item| match item {
+                ImplItem::Fn(f) if f.sig.ident == name => Some(f.block),
+                _ => None,
+            });
+        let result = methods.next().expect("missing ring method");
+        assert!(methods.next().is_none(), "ambiguous ring method");
+        result
+    }
+    let init = body(include_str!("stream_sink/ring.rs"), "init");
+    assert_eq!(
+        init.stmts.first(),
+        Some(&parse_quote!(Self::validate_layout(base.addr(), len, data_capacity)?;)),
+        "init must validate before accessing memory"
+    );
+    let source = include_str!("stream_sink/geometry.rs");
+    let file = syn::parse_file(source).unwrap();
+    assert!(file.attrs.contains(&parse_quote!(#![forbid(unsafe_code)])));
+    let layout = body(source, "validate_layout");
+    let predicates: [Expr; 3] = [
+        parse_quote!(address == 0 || !address.is_multiple_of(8)),
+        parse_quote!(
+            !data_capacity.is_power_of_two()
+                || !(MIN_DATA_CAPACITY..=MAX_DATA_CAPACITY).contains(&data_capacity)
+        ),
+        parse_quote!(len < DATA_OFFSET + data_capacity as usize),
+    ];
+    assert_eq!(
+        layout.stmts.len(),
+        4,
+        "geometry must contain only numeric checks and success"
+    );
+    for (stmt, predicate) in layout.stmts[..3].iter().zip(predicates) {
+        let Stmt::Expr(Expr::If(check), None) = stmt else {
+            panic!("expected geometry check")
+        };
+        assert_eq!(*check.cond, predicate, "unexpected geometry operation");
+        assert!(check.else_branch.is_none());
+        // Diagnostics may interpolate the numeric inputs. No other work,
+        // arbitrary macro arguments or calls may be hidden in these failure paths.
+        let [Stmt::Expr(Expr::Return(ret), Some(_))] = &check.then_branch.stmts[..] else {
+            panic!("geometry failure must return immediately")
+        };
+        let Some(Expr::Call(err)) = ret.expr.as_deref() else {
+            panic!("expected Err")
+        };
+        assert_eq!(*err.func, parse_quote!(Err));
+        assert_eq!(err.args.len(), 1);
+        match &err.args[0] {
+            Expr::Macro(m) if m.mac.path.is_ident("format") => {
+                let args = m
+                    .mac
+                    .parse_body_with(
+                        syn::punctuated::Punctuated::<Expr, syn::Token![,]>::parse_terminated,
+                    )
+                    .unwrap();
+                assert!(
+                    matches!(args.first(), Some(Expr::Lit(l)) if matches!(l.lit, syn::Lit::Str(_)))
+                );
+                assert!(
+                    args.len() == 1
+                        || (args.len() == 2
+                            && args[1] == parse_quote!(DATA_OFFSET + data_capacity as usize))
+                );
+            }
+            Expr::MethodCall(m)
+                if m.method == "to_string"
+                    && m.args.is_empty()
+                    && matches!(&*m.receiver, Expr::Lit(l) if matches!(l.lit, syn::Lit::Str(_))) => {
+            }
+            _ => panic!("unexpected geometry diagnostic"),
+        }
+    }
+    assert_eq!(
+        layout.stmts.last(),
+        Some(&Stmt::Expr(parse_quote!(Ok(())), None))
+    );
 }

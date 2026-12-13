@@ -23,32 +23,6 @@ pub struct SinkRing {
 unsafe impl Send for SinkRing {}
 
 impl SinkRing {
-    /// Decide whether the declared geometry is usable before touching the buffer.
-    /// The caller still owns the allocation and lifetime checks required by init.
-    pub(super) fn validate_layout(
-        base: *mut u8,
-        len: usize,
-        data_capacity: u32,
-    ) -> Result<(), String> {
-        if base.is_null() || !(base as usize).is_multiple_of(8) {
-            return Err("E_SINK_BAD_BUFFER: backing store is not 8-aligned".to_string());
-        }
-        if !data_capacity.is_power_of_two()
-            || !(MIN_DATA_CAPACITY..=MAX_DATA_CAPACITY).contains(&data_capacity)
-        {
-            return Err(format!(
-                "E_SINK_BAD_OPTIONS: data capacity {data_capacity} must be a power of two in [{MIN_DATA_CAPACITY}, {MAX_DATA_CAPACITY}]"
-            ));
-        }
-        if len < DATA_OFFSET + data_capacity as usize {
-            return Err(format!(
-                "E_SINK_BAD_BUFFER: buffer holds {len} bytes, layout needs {}",
-                DATA_OFFSET + data_capacity as usize
-            ));
-        }
-        Ok(())
-    }
-
     /// Validate a caller-supplied buffer and stamp the config line. `base`
     /// must be 8-aligned (SAB backing stores are) and `len` must cover the
     /// header lines plus a power-of-two data region within bounds.
@@ -64,7 +38,7 @@ impl SinkRing {
         flags: u32,
         mode: OverflowMode,
     ) -> Result<Self, String> {
-        Self::validate_layout(base, len, data_capacity)?;
+        Self::validate_layout(base.addr(), len, data_capacity)?;
         std::ptr::write_bytes(base, 0, DATA_OFFSET);
         let ring = Self {
             base,

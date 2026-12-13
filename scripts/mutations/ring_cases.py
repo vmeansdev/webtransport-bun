@@ -1,4 +1,5 @@
 """Contained ring probes. The runner permits inversions only in the named test."""
+GEOMETRY_FILE = "crates/native/src/stream_sink/geometry.rs"
 RING = "crates/native/src/stream_sink/ring.rs"
 PUSH = "crates/native/src/stream_sink/ring_push.rs"
 NORMAL = "remainder >= rec_len + RECORD_HEADER_BYTES as u32"
@@ -7,10 +8,10 @@ GAP = "self.pending_gap_records > 0"
 EMPTY = "self.pending_gap_records == 0"
 
 TARGETS = {
-    482: (RING, None, "base.is_null() || !(base as usize).is_multiple_of(8)"),
-    483: (RING, None, """!data_capacity.is_power_of_two()
+    482: (GEOMETRY_FILE, None, "address == 0 || !address.is_multiple_of(8)"),
+    483: (GEOMETRY_FILE, None, """!data_capacity.is_power_of_two()
             || !(MIN_DATA_CAPACITY..=MAX_DATA_CAPACITY).contains(&data_capacity)"""),
-    484: (RING, None, "len < DATA_OFFSET + data_capacity as usize"),
+    484: (GEOMETRY_FILE, None, "len < DATA_OFFSET + data_capacity as usize"),
     485: (PUSH, f"if {NORMAL} {{\n            rec_len", NORMAL),
     486: (PUSH, f"else if {PAD} {{\n            remainder", PAD),
     487: (PUSH, f"if {NORMAL} {{\n            Some(rec_len)", NORMAL),
