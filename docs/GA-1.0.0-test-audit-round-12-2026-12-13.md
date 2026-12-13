@@ -1,7 +1,42 @@
 # 1.0.0 test audit, round 12
 
-Checkpoint on PR #40 through `ee813c72`, 2026-12-13. The broader review remains open.
-This records branch testing only. It grants no frozen-candidate evidence or memory exception.
+PR #40, 2026-12-13. This records branch testing only. It grants no
+frozen-candidate evidence or memory exception. The 13.1 MiB cap is unchanged.
+
+## Follow-up through `c8c33e8d`
+
+Six reviewers reopened the full 11,836-site baseline. The current inventory
+has 13,291 static assertion sites. Of these, 10,306 map one-to-one to
+unchanged baseline expressions and 2,985 need separate judgments. Counts
+refer to source sites. A parameterized site can run more than once.
+The earlier checkpoints below describe previous revisions.
+
+- The native read-group stress test assumed concurrent stream upgrades
+  completed in opening order. Six concurrent controls reproduced failures
+  with intact data. Match each body to its own header and still require
+  all six distinct streams in a single crossing. Thirty repeats passed.
+- WASM pooling could read a different trust policy after validation.
+  Capture inputs once, including nested limits and pin entries. A pooled
+  pin is forbidden, so the former pool-key branch was removed. Its
+  historical mutant is obsolete and must not count as a kill.
+- Injected WASM conversion exceptions stalled a waiting reader. Enqueue
+  refusal and cancellation could also retain a live hook and payload
+  reservation. The first test masked this by manually flushing all hooks.
+  The revised test measures each release before session close and keeps an
+  unrelated hook live. Eleven recovery cases passed and six isolated
+  mutations failed between green controls. Reachability of the injected
+  exceptions through ordinary public inputs remains unproven.
+- The four platform-specific guard inversions failed at their intended
+  assertions on [Windows and Linux](https://github.com/vmeansdev/webtransport-bun/actions/runs/49149456185).
+  The temporary workflow was removed. The six remaining coverage shards
+  classify 147 historical lines, including child-process execution,
+  unsupported inputs and one deleted branch.
+
+A failure elsewhere in a suite is insufficient mutation evidence. An
+unrelated stream failure initially hid a surviving diagnostic change.
+The dedicated panic test now checks the message with diagnostics enabled
+and disabled. Watchdog expirations and unsafe substitutions remain separate
+from assertion failures. Passing PR checks alone cannot freeze a release.
 
 ## Individual review restarted on 2026-12-13
 
