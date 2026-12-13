@@ -573,3 +573,142 @@ test("one incoming controller refusing idle timeout cannot suppress the other di
 		),
 	).rejects.toMatchObject({ code: "E_SESSION_IDLE_TIMEOUT" });
 });
+
+for (const bidi of [false, true])
+	for (const mode of ["queued", "later", "cancel", "enqueue"] as const) {
+		test(`incoming ${bidi ? "bidi" : "uni"} recovers after conversion failure (${mode})`, async () => {
+			const closed = Promise.withResolvers<{ reason: string }>();
+			let push!: (stream: WasmStream) => void;
+			const live = new Set<() => void>();
+			const queues = wireWasmIncomingStreams(
+				{
+					_idle: { handOut() {} },
+					_onIncomingStreamWrapped(cb: typeof push) {
+						push = cb;
+					},
+				} as never,
+				closed.promise,
+				{ close() {}, fail() {} },
+				false,
+				() => {
+					throw Error("unexpected");
+				},
+				live,
+				false,
+			);
+			const target = bidi
+				? queues.incomingBidirectionalStreams
+				: queues.incomingUnidirectionalStreams;
+			const reader = target.getReader();
+			const events: string[] = [];
+			let release = 0;
+			let late!: () => void;
+			const good = {
+				bidi,
+				onData(cb: (data: Uint8Array, fin: boolean) => void) {
+					cb(Uint8Array.of(73), true);
+				},
+				pause() {},
+				onReset() {},
+				onSessionEnded() {},
+				onStopSending() {},
+				_activity: { engage() {}, disengage() {}, touch() {} },
+				resume() {
+					events.push("resume good");
+				},
+				stop() {
+					events.push("stop good");
+				},
+				reset() {
+					events.push("reset good");
+				},
+			};
+			const bad = {
+				...good,
+				onData(cb: (data: Uint8Array, fin: boolean, r: unknown) => void) {
+					late = () =>
+						cb(Uint8Array.of(42), false, {
+							release() {
+								release++;
+							},
+						});
+					late();
+				},
+				onReset() {
+					if (mode === "cancel") void reader.cancel();
+					throw Error("subscription");
+				},
+				stop(code: number) {
+					events.push(`stop ${code}`);
+				},
+				reset(code: number) {
+					events.push(`reset ${code}`);
+				},
+				resume() {
+					events.push("resume bad");
+				},
+			};
+			if (mode === "queued") {
+				await (bidi
+					? queues.incomingUnidirectionalStreams
+					: queues.incomingBidirectionalStreams
+				).cancel();
+				push(bad as never);
+				push(good as never);
+			}
+			const pending = readWithTimeout<unknown>(
+				reader as ReadableStreamDefaultReader<unknown>,
+				1000,
+				"conversion recovery",
+			);
+			try {
+				await Bun.sleep(0);
+				if (mode !== "queued") {
+					push(bad as never);
+					if (mode === "enqueue") {
+						const enqueue = spyOn(
+							ReadableStreamDefaultController.prototype,
+							"enqueue",
+						).mockImplementationOnce(() => {
+							throw Error("refusal");
+						});
+						try {
+							push(good as never);
+							expect(enqueue).toHaveBeenCalledTimes(1);
+						} finally {
+							enqueue.mockRestore();
+						}
+						for (const end of [...live]) end();
+						await reader.cancel();
+					} else push(good as never);
+				}
+				late();
+				expect(release).toBe(2);
+				const result = await pending;
+				const rejected = bidi ? ["stop 0", "reset 0"] : ["stop 0"];
+				if (mode === "cancel" || mode === "enqueue") {
+					expect(result.done).toBe(true);
+					expect(events).toEqual([
+						...rejected,
+						"stop good",
+						...(bidi ? ["reset good"] : []),
+					]);
+					expect(live.size).toBe(0);
+				} else {
+					expect(result.done).toBe(false);
+					expect(events).toEqual([...rejected, "resume good"]);
+					const value = result.value as
+						| ReadableStream<Uint8Array>
+						| { readable: ReadableStream<Uint8Array> };
+					const stream = "readable" in value ? value.readable : value;
+					expect(
+						(await readWithTimeout(stream.getReader(), 1000, "recovered bytes"))
+							.value,
+					).toEqual(Uint8Array.of(73));
+					expect(live.size).toBe(0);
+				}
+			} finally {
+				closed.resolve({ reason: "done" });
+			}
+		});
+	}

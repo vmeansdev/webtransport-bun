@@ -19,20 +19,40 @@ function createIncomingStreamQueue<T>(
 	let pullPending = false;
 	let ended = false;
 	const pending: WasmStream[] = [];
+	let delivering = false;
 	const deliver = () => {
-		if (!pullPending || pending.length === 0) return;
-		const stream = pending.shift();
-		if (!stream) return;
-		pullPending = false;
-		session._idle.handOut(stream);
+		if (delivering) return;
+		delivering = true;
 		try {
-			controller.enqueue(convert(stream));
-		} catch {
-			reject(stream);
-			return;
+			while (pullPending && !ended && pending.length) {
+				const stream = pending.shift();
+				if (!stream) break;
+				session._idle.handOut(stream);
+				let converted: T;
+				try {
+					converted = convert(stream);
+				} catch {
+					// No item answered the reader. A synchronous subscription may have
+					// queued another stream while this conversion was in progress.
+					reject(stream);
+					continue;
+				}
+				if (ended) {
+					reject(stream);
+					return;
+				}
+				pullPending = false;
+				try {
+					controller.enqueue(converted);
+				} catch {
+					reject(stream);
+					return;
+				}
+				stream.resume();
+			}
+		} finally {
+			delivering = false;
 		}
-		// Taken: a peer stream opens paused until now (manager-events.ts).
-		stream.resume();
 	};
 	const end = () => {
 		ended = true;

@@ -198,3 +198,10 @@ even if it throws. If an incoming uni cannot become a readable, stop it with
 code zero without resuming it or exposing it to the waiting reader.
 Idle close attempts to error each incoming direction independently, even if
 the first controller throws.
+
+A failed incoming conversion preserves outstanding demand for the next
+convertible stream, whether already queued or delivered later. Stop the
+failed stream once with zero and also reset a bidi sender with zero.
+Unregister partial live hooks and release retained and late reservations
+exactly once. Cancellation prevents further delivery. An enqueue refusal
+rejects the converted stream without resuming it.

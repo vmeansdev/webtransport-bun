@@ -1,4 +1,3 @@
-import type { WasmPayloadReservation, WasmStream } from "../api.js";
 import {
 	type ByteController,
 	closeByteStream,
@@ -9,18 +8,19 @@ import {
 	E_STREAM_RESET,
 	teardownStreamErrorCode,
 } from "../../shared/errors.js";
+import { createW3CMappedError } from "../../shared/options/w3c-client-options.js";
 import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
 import {
 	type StreamSinkHandle,
 	type StreamSinkOptions,
 	validateStreamSinkOptions,
 } from "../../sink/sink.js";
-import { createW3CMappedError } from "../../shared/options/w3c-client-options.js";
 import {
 	type CapturedWasmChunk,
 	openWasmReadSink,
 	validateWasmSinkFraming,
 } from "../../sink/wasm-sink.js";
+import type { WasmPayloadReservation, WasmStream } from "../api.js";
 import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamWritable } from "./wt-writable.js";
 
@@ -165,46 +165,49 @@ export function streamReadable(
 		}
 	};
 
-	// A readable byte stream, as W3C specifies receive streams, so a BYOB
-	// reader works. `highWaterMark: 0` keeps backpressure as it was: the
-	// stream is pulled only while a reader waits. `enqueue` transfers each
-	// chunk's buffer, which is the chunk's own copy out of the engine.
-	// Bun's `UnderlyingSource` type does not model `type: "bytes"` (see
-	// native-readable.ts), hence the cast.
+	// The byte stream transfers each chunk's engine copy on enqueue.
+	// Bun's source type omits byte readers, hence the cast.
 	const readable = new ReadableStream<Uint8Array>(
 		{
 			type: "bytes",
 			start(sourceController: ByteController) {
 				controller = sourceController;
-				stream.onData(
-					(data, fin, reservation) => {
-						if (cancelled || terminalError) {
-							reservation?.release();
-							return;
-						}
-						if (data.length > 0) {
-							pending.push({ data, fin, reservation });
-							stream.pause();
-						} else {
-							reservation?.release();
-							if (fin) finPending = true;
-						}
-						deliver();
-					},
-					{ retainReservation: true, wrapped: true },
-				);
-				if (!closedBeforePull) live?.add(endWithSession);
-				stream.onReset((code) => {
-					failReadable(
-						createW3CMappedError(
-							E_STREAM_RESET,
-							`${E_STREAM_RESET}: stream reset by peer (code ${code})`,
-							strictW3CErrors,
-							{ streamErrorCode: code },
-						),
+				try {
+					stream.onData(
+						(data, fin, reservation) => {
+							if (cancelled || terminalError) {
+								reservation?.release();
+								return;
+							}
+							if (data.length > 0) {
+								pending.push({ data, fin, reservation });
+								stream.pause();
+							} else {
+								reservation?.release();
+								if (fin) finPending = true;
+							}
+							deliver();
+						},
+						{ retainReservation: true, wrapped: true },
 					);
-				});
-				stream.onSessionEnded(endWithSession);
+					if (!closedBeforePull) live?.add(endWithSession);
+					stream.onReset((code) => {
+						failReadable(
+							createW3CMappedError(
+								E_STREAM_RESET,
+								`${E_STREAM_RESET}: stream reset by peer (code ${code})`,
+								strictW3CErrors,
+								{ streamErrorCode: code },
+							),
+						);
+					});
+					stream.onSessionEnded(endWithSession);
+				} catch (error) {
+					cancelled = true;
+					settle();
+					releasePending();
+					throw error;
+				}
 			},
 			pull() {
 				if (sinkTaken) {
