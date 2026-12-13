@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
-import { toPosix } from "./files.ts";
+import { listFiles, toPosix } from "./files.ts";
 
 export type TsImportEdge = {
 	specifier: string;
@@ -31,10 +31,7 @@ function resolveTsRelativeImport(
 // With verbatimModuleSyntax only statement-level `import type` and
 // `export type ... from` are erased; inline `type` specifiers still emit the
 // module request. Dynamic import() is deliberately not an edge.
-export function collectTsImports(
-	srcRoot: string,
-	filePath: string,
-): TsImportEdge[] {
+function collectTsImports(srcRoot: string, filePath: string): TsImportEdge[] {
 	const text = readFileSync(filePath, "utf8");
 	const sf = ts.createSourceFile(
 		filePath,
@@ -79,3 +76,13 @@ export function collectTsImports(
 	visit(sf);
 	return edges;
 }
+
+// Both checks must inspect the same source snapshot. Parse each file once.
+export function readTsImports(srcRoot: string) {
+	const imports = new Map<string, TsImportEdge[]>();
+	for (const file of listFiles(srcRoot, ".ts")) {
+		imports.set(file, collectTsImports(srcRoot, file));
+	}
+	return imports;
+}
+export type TsImports = ReturnType<typeof readTsImports>;

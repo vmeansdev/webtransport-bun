@@ -7,10 +7,10 @@ import {
 	WASM_TS_DIR,
 	WASM_TS_FILES,
 } from "./config.ts";
-import { listFiles, toPosix } from "./files.ts";
+import { toPosix } from "./files.ts";
 import { report } from "./report.ts";
 import { ROOT } from "./root.ts";
-import { collectTsImports } from "./ts-imports.ts";
+import type { TsImports } from "./ts-imports.ts";
 
 export function isWasmTsModule(relFromSrc: string): boolean {
 	return relFromSrc.startsWith(WASM_TS_DIR) || WASM_TS_FILES.has(relFromSrc);
@@ -22,16 +22,16 @@ export function isNativeTsModule(relFromSrc: string): boolean {
 	);
 }
 
-export function checkTsLayering(): void {
+export function checkTsLayering(imports: TsImports): void {
 	const srcRoot = resolve(ROOT, "packages/webtransport/src");
-	for (const fullPath of listFiles(srcRoot, ".ts")) {
+	for (const [fullPath, edges] of imports) {
 		const relPosix = toPosix(relative(ROOT, fullPath));
 		const relFromSrc = toPosix(relative(srcRoot, fullPath));
 		const fromWasm = isWasmTsModule(relFromSrc);
 		const fromNative = isNativeTsModule(relFromSrc);
 		const fromNeutral = relFromSrc.startsWith(NEUTRAL_TS_DIR);
 
-		for (const edge of collectTsImports(srcRoot, fullPath)) {
+		for (const edge of edges) {
 			const toWasm = isWasmTsModule(edge.targetRelFromSrc);
 			const toNative = isNativeTsModule(edge.targetRelFromSrc);
 
