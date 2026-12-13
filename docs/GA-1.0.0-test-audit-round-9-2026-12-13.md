@@ -1,6 +1,6 @@
 # 1.0.0 test audit, round 9 — 2026-12-13
 
-The baseline was PR #40 at `f7d3d430`. The [register](TEST_CONTRACTS.md) links 393 suites and helpers to 74 named obligations. It includes internal invariants, tooling and test helpers. These are suite-level links. The [site index command](TESTPLAN.md) locates static assertions but cannot determine the correct answer to each one. An independently reviewed expectation for every generated case and a repository-wide branch mutation score remain open.
+The baseline was PR #40 at `f7d3d430`. The [register](TEST_CONTRACTS.md) links 395 suites and helpers to 77 named obligations. It includes internal invariants, tooling and test helpers. These are suite-level links. The [site index command](TESTPLAN.md) locates static assertions but cannot determine the correct answer to each one. An independently reviewed expectation for every generated case and a repository-wide branch mutation score remain open.
 
 ## Confirmed defects
 
@@ -34,6 +34,21 @@ Each row counts individual production changes tested against selected suites. Th
 The surviving varint substitution reads zero when the first byte is absent. Only the empty slice changes that read. Zero specifies width one, so the next length check still returns None. Every nonempty slice reads its original byte. This change is equivalent for the decoder's return value.
 
 Removing the scheduler running guard initially appeared harmless. With two submissions around a queued microtask, a redundant drain can start the next low-priority job before a previously scheduled higher-priority submission. A deterministic test now distinguishes those start orders.
+
+## Supplemental coverage checks
+
+The largest uncovered line groups in the local package report were datagram
+diagnostics, stream crossings and the TypeScript sink writer. Some diagnostic
+paths already ran in subprocesses outside the parent coverage report.
+The new tests load isolated instances and verify partial consumption, EOF,
+reset windows and fallback reads. The sink tests decode the shared buffer
+using independent offsets from the [layout](RFC_STREAM_SINK.md).
+
+All three additional faults were detected. Incrementing the first lost
+offset and counting a terminal crossing as data failed immediately. Dividing
+by delivered items instead of attempted reads survived the first test
+because both counts were three at EOF. A new checkpoint before EOF requires
+a mean of 5/2 with three delivered items and two read attempts.
 
 ## Verification scope
 

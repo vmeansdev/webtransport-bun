@@ -974,6 +974,18 @@ One standard variable changes what the library enforces:
 |---|---|---|
 | `NODE_ENV=production` | unset | The root `createServer()` throws `E_TLS` for an empty `tls.certPem`/`tls.keyPem` instead of serving a generated self-signed development certificate; `tls.allowSelfSigned: true` overrides it. See `SECURITY.md`, "Safe defaults" |
 
+## Reading batch diagnostics
+
+In datagram batch mode, mean batch size divides materialized datagrams by
+attempted batch reads, including EOF and failed reads. A reader that stops
+mid-batch leaves the remaining materialized items counted as abandoned.
+Legacy reads have a separate count. Use a fresh process for each mode.
+
+For stream reads, mean bytes per crossing divides bytes by data crossings
+only. EOF and error results count as terminal crossings. The crossing rate
+includes both kinds. Reset the counters at the start of each measurement
+window. These diagnostics are internal.
+
 ## Unsupported tuning knobs
 
 The variables below exist for measurement campaigns. They are **not** part
