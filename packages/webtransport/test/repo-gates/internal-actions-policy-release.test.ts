@@ -394,6 +394,12 @@ describe("GitHub Actions release policy", () => {
 		expect(job?.strategy?.matrix?.bun).toEqual(
 			RELEASE_TOOLCHAIN.bun.slice(0, 1),
 		);
+		const truth = job?.steps?.find(
+			(step) => step.run === "bun scripts/check-doc-truth.ts",
+		);
+		expect(truth).toBeDefined();
+		expect(truth).not.toHaveProperty("if");
+		expect(truth).not.toHaveProperty("continue-on-error");
 		for (const command of [
 			"test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn",
 			"test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml",

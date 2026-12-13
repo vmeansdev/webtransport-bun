@@ -18,7 +18,9 @@ mod routes;
 const API: &str = include_str!("session_napi.rs");
 const OPS: &str = include_str!("session_napi/ops.rs");
 const CLIENT: &str = include_str!("client/session_handle.rs");
-const CLIENT_OPS: &str = include_str!("client/session_ops.rs");
+fn client_ops() -> &'static str {
+    include_str!("client/session_ops.rs")
+}
 
 // (Rust method, synchronous Rust output or exported Promise, returned
 // receiver.method, ordered operations). Braces indicate async move bodies.
@@ -78,13 +80,17 @@ const HELPERS: &[Contract] = &[
 ];
 
 #[rustfmt::skip]
-const CLIENT_READS: &[Contract] = &[
+const CLIENT_DATAGRAMS: &[Contract] = &[
+    ("send_datagram", "Promise<string | null>", "self.send_datagram_inner", ""),
+    ("send_datagram_batch", "Promise<DatagramBatchResult>", "self.send_datagram_batch_inner", ""),
     ("read_datagram", "Promise<Uint8Array | null>", "self.read_datagram_inner", ""),
     ("read_datagram_batch", "Promise<Uint8Array[] | null>", "self.read_datagram_batch_inner", ""),
 ];
 
 #[rustfmt::skip]
 const CLIENT_HELPERS: &[Contract] = &[
+    ("send_datagram_inner", OBJECT, "env.spawn_future", "self.datagram_send_state Err E_SESSION_CLOSED state.try_send_one join Err { return now ?.err await state.send_one }"),
+    ("send_datagram_batch_inner", OBJECT, "env.spawn_future", "prepare_batch self.datagram_send_state join { return new E_SESSION_CLOSED now ?.saturating_sub await send_prepared { await state.send_one } }"),
     ("read_datagram_inner", OBJECT, "env.spawn_future", "self.datagram_read_state { await state.read_one }"),
     ("read_datagram_batch_inner", OBJECT, "env.spawn_future", "self.datagram_read_state { await state.read_batch }"),
 ];
@@ -96,10 +102,13 @@ fn session_promise_routes_follow_counted_helpers() {
 }
 
 #[test]
-fn client_datagram_reads_stay_on_the_napi_runtime() {
-    assert_eq!(routes::inspect(CLIENT, CLIENT_READS, true, true), Ok(()));
+fn client_datagrams_stay_on_the_napi_runtime() {
     assert_eq!(
-        routes::inspect(CLIENT_OPS, CLIENT_HELPERS, false, true),
+        routes::inspect(CLIENT, CLIENT_DATAGRAMS, true, true),
+        Ok(())
+    );
+    assert_eq!(
+        routes::inspect(client_ops(), CLIENT_HELPERS, false, true),
         Ok(())
     );
 }
@@ -270,11 +279,13 @@ fn client_single_and_batch_reject_nested_dispatch_independently() {
         "self.read_datagram_batch_inner(env, 1)",
     );
     assert_eq!(
-        routes::inspect(&clamped, CLIENT_READS, true, true),
+        routes::inspect(&clamped, CLIENT_DATAGRAMS, true, true),
         Err("read_datagram_batch: batch limit forwarding".into())
     );
     #[rustfmt::skip]
     let cases = [
+        ("let (state, place, bytes) = match parked", "CLIENT_RUNTIME.spawn(async {}).await.unwrap(); let (state, place, bytes) = match parked", "send_datagram_inner: body"),
+        ("let Some(state) = state else", "tokio::spawn(async {}).await.unwrap(); let Some(state) = state else", "send_datagram_batch_inner: body"),
         (".read_one()", ".read_one().map(|v| CLIENT_RUNTIME.spawn(v))", "read_datagram_inner: body"),
         ("state.read_batch(max)", "CLIENT_RUNTIME.spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),
         ("state.read_batch(max)", "tokio::spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),
@@ -282,7 +293,7 @@ fn client_single_and_batch_reject_nested_dispatch_independently() {
         ("state.read_batch(max)", "state.read_batch(1)", "read_datagram_batch_inner: body"),
     ];
     for (before, after, diagnostic) in cases {
-        let input = changed(CLIENT_OPS, before, after);
+        let input = changed(client_ops(), before, after);
         let reason = routes::inspect(&input, CLIENT_HELPERS, false, true).unwrap_err();
         assert!(reason.starts_with(diagnostic), "{before}: {reason}");
     }

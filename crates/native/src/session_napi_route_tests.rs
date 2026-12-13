@@ -188,6 +188,13 @@ fn check(method: &ImplItemFn, contract: Contract, exported: bool) -> Result<(), 
         if receiver_name(call) != route {
             return Err("returned route".into());
         }
+        if (route == "self.send_datagram_inner"
+            && call != &parse_quote!(self.send_datagram_inner(env, data)))
+            || (route == "self.send_datagram_batch_inner"
+                && call != &parse_quote!(self.send_datagram_batch_inner(env, data, elapsed_ms)))
+        {
+            return Err("send argument forwarding".into());
+        }
         if route == "self.read_datagram_batch_inner"
             && call != &parse_quote!(self.read_datagram_batch_inner(env, max))
         {
@@ -270,7 +277,7 @@ pub(super) fn inspect(
                 return Err("unclassified impl item".into());
             };
             let name = method.sig.ident.to_string();
-            if client && !name.starts_with("read_datagram") {
+            if client && !name.starts_with("read_datagram") && !name.starts_with("send_datagram") {
                 continue;
             }
             let Some(contract) = contracts.iter().find(|c| c.0 == name) else {

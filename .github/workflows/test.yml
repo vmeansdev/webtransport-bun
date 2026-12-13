@@ -582,6 +582,8 @@ jobs:
         run: cargo build -p adversary
       - name: Install deps
         run: bun install --frozen-lockfile
+      - name: Verify documentation against production sources
+        run: bun scripts/check-doc-truth.ts
       - name: Bounded-wait policy (AGENTS.md rule 8)
         run: bun scripts/check-bounded-waits.ts
       - name: Public API declarations match docs/api-surface
