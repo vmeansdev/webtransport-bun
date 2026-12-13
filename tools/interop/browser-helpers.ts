@@ -221,7 +221,38 @@ export const BROWSER_PROMISE_WITH_TIMEOUT_SOURCE = `(() => {
 	const scheduleDeadline = ${scheduleDeadline.toString()};
 	return ${promiseWithTimeout.toString()};
 })()`;
+/** Tiny echo fixtures must compare every byte through FIN, independent of QUIC chunk boundaries. */
+export async function readEchoBytes(
+	reader: ReadableStreamDefaultReader<Uint8Array>,
+	maxBytes: number,
+): Promise<number[]> {
+	const bytes: number[] = [];
+	const deadline = performance.now() + 5000;
+	for (let n = 0; n <= maxBytes; n++) {
+		const remaining = deadline - performance.now();
+		if (remaining <= 0) throw new Error("echo read deadline exceeded");
+		const { done, value } = await readWithTimeout(
+			reader,
+			remaining,
+			"echo payload or FIN",
+		);
+		if (done) return bytes;
+		if (value.length === 0 || bytes.length + value.length > maxBytes)
+			throw new Error("empty or oversized echo chunk");
+		bytes.push(...value);
+	}
+	throw new Error("missing echo FIN");
+}
+
+declare global {
+	var __wtReadEchoBytes: typeof readEchoBytes;
+}
+
 export const BROWSER_READ_WITH_TIMEOUT_INIT_SCRIPT = `
 	globalThis.__wtReadWithTimeout = ${BROWSER_READ_WITH_TIMEOUT_SOURCE};
 	globalThis.__wtWithTimeout = ${BROWSER_PROMISE_WITH_TIMEOUT_SOURCE};
+	globalThis.__wtReadEchoBytes = (() => {
+		const readWithTimeout = globalThis.__wtReadWithTimeout;
+		return ${readEchoBytes.toString()};
+	})();
 `;

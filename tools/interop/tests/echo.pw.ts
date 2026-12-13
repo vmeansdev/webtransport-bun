@@ -45,22 +45,28 @@ test("bidi stream echo via WebTransport", async ({ page }) => {
 				const wt = new WebTransport(url, opts);
 				await withTimeout(wt.ready, 5_000, "echo bidi ready");
 
-				const stream = await wt.createBidirectionalStream();
+				const stream = await withTimeout(
+					wt.createBidirectionalStream(),
+					5000,
+					"bidi open",
+				);
 				const writer = stream.writable.getWriter();
 				const reader = stream.readable.getReader();
 
 				const text = "Hello WebTransport from Bun!";
-				await writer.write(new TextEncoder().encode(text));
-				await writer.close();
-
-				const { value } = await readWithTimeout(
-					reader,
+				await withTimeout(
+					writer.write(new TextEncoder().encode(text)),
 					5000,
-					"bidi stream echo read",
+					"echo write",
 				);
-				await wt.close();
+				await withTimeout(writer.close(), 5000, "echo writer close");
 
-				return new TextDecoder().decode(value);
+				const bytes = await globalThis.__wtReadEchoBytes(
+					reader,
+					new TextEncoder().encode(text).length,
+				);
+				wt.close();
+				return bytes;
 			} catch (e: unknown) {
 				return (e as Error).message;
 			}
@@ -71,7 +77,9 @@ test("bidi stream echo via WebTransport", async ({ page }) => {
 		},
 	);
 
-	expect(result).toBe("Hello WebTransport from Bun!");
+	expect(result).toEqual(
+		Array.from(new TextEncoder().encode("Hello WebTransport from Bun!")),
+	);
 });
 
 test("datagram echo via WebTransport", async ({ page }) => {
@@ -111,7 +119,7 @@ test("datagram echo via WebTransport", async ({ page }) => {
 				const payload = new TextEncoder().encode(text);
 
 				const writer = wt.datagrams.writable.getWriter();
-				await writer.write(payload);
+				await withTimeout(writer.write(payload), 5000, "echo datagram write");
 				writer.releaseLock();
 
 				const reader = wt.datagrams.readable.getReader();
@@ -122,7 +130,7 @@ test("datagram echo via WebTransport", async ({ page }) => {
 				);
 				await wt.close();
 
-				return value ? new TextDecoder().decode(value) : null;
+				return value ? Array.from(value) : null;
 			} catch (e: unknown) {
 				return (e as Error).message;
 			}
@@ -133,7 +141,9 @@ test("datagram echo via WebTransport", async ({ page }) => {
 		},
 	);
 
-	expect(result).toBe("Datagram echo test!");
+	expect(result).toEqual(
+		Array.from(new TextEncoder().encode("Datagram echo test!")),
+	);
 });
 
 test("unidirectional stream echo via WebTransport", async ({ page }) => {
@@ -172,10 +182,18 @@ test("unidirectional stream echo via WebTransport", async ({ page }) => {
 				const text = "Uni stream echo test!";
 
 				// Create outgoing uni stream and write
-				const writable = await wt.createUnidirectionalStream();
+				const writable = await withTimeout(
+					wt.createUnidirectionalStream(),
+					5000,
+					"uni open",
+				);
 				const writer = writable.getWriter();
-				await writer.write(new TextEncoder().encode(text));
-				await writer.close();
+				await withTimeout(
+					writer.write(new TextEncoder().encode(text)),
+					5000,
+					"echo write",
+				);
+				await withTimeout(writer.close(), 5000, "echo writer close");
 
 				// Server echoes back on a new uni stream; read from incoming
 				const reader = wt.incomingUnidirectionalStreams.getReader();
@@ -187,14 +205,12 @@ test("unidirectional stream echo via WebTransport", async ({ page }) => {
 				if (!stream) throw new Error("No incoming uni stream");
 
 				const streamReader = stream.getReader();
-				const { value } = await readWithTimeout<Uint8Array>(
+				const bytes = await globalThis.__wtReadEchoBytes(
 					streamReader,
-					5000,
-					"incoming uni payload read",
+					new TextEncoder().encode(text).length,
 				);
-				await wt.close();
-
-				return value ? new TextDecoder().decode(value) : null;
+				wt.close();
+				return bytes;
 			} catch (e: unknown) {
 				return (e as Error).message;
 			}
@@ -205,5 +221,7 @@ test("unidirectional stream echo via WebTransport", async ({ page }) => {
 		},
 	);
 
-	expect(result).toBe("Uni stream echo test!");
+	expect(result).toEqual(
+		Array.from(new TextEncoder().encode("Uni stream echo test!")),
+	);
 });
