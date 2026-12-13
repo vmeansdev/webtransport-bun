@@ -12,6 +12,7 @@ import {
 	resolveInteropOrigin,
 } from "../browser-helpers.js";
 import { getCertHashBase64 } from "../cert-hash.js";
+import { isDatagramStats } from "../datagram-stats.js";
 
 test.describe("P3.3 interop expansion", () => {
 	test.beforeEach(async ({ page }) => {
@@ -327,27 +328,29 @@ test.describe("P3.3 interop expansion", () => {
 						}
 					: {};
 				const wt = new WebTransport(url, opts);
-				await withTimeout(wt.ready, 5_000, "stats interop ready");
-				if (typeof wt.getStats !== "function") {
-					await wt.close();
-					return { supported: false };
+				try {
+					await withTimeout(wt.ready, 5_000, "stats interop ready");
+					if (typeof wt.getStats !== "function") {
+						return { supported: false } as const;
+					}
+					const stats = await withTimeout<{ datagrams?: unknown }>(
+						wt.getStats(),
+						5_000,
+						"stats interop getStats",
+					);
+					return { supported: true, datagrams: stats?.datagrams } as const;
+				} finally {
+					wt.close();
 				}
-				const stats = await wt.getStats();
-				await wt.close();
-				return {
-					supported: true,
-					hasDatagrams: stats != null && "datagrams" in stats,
-					datagramKeys:
-						stats?.datagrams != null ? Object.keys(stats.datagrams) : [],
-				};
 			},
 			{ hash: h, url: interopOrigin },
 		);
 
-		if (result.supported) {
-			expect(result.hasDatagrams).toBe(true);
-			expect(Array.isArray(result.datagramKeys)).toBe(true);
-		}
+		test.skip(
+			!result.supported,
+			"Browser does not implement WebTransport.getStats",
+		);
+		expect(isDatagramStats(result.datagrams)).toBe(true);
 	});
 
 	test("stream reset: writable.abort does not crash session", async ({
