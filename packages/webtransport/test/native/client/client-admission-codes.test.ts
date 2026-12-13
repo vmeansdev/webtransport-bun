@@ -69,7 +69,7 @@ describe("admission refusals reach the client as E_LIMIT_EXCEEDED", () => {
 		}
 	}, 30_000);
 
-	it("maxSessions closes", async () => {
+	it("maxSessions refuses CONNECT before establishment", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 		const server = createServer({
 			port: 0,
@@ -95,21 +95,10 @@ describe("admission refusals reach the client as E_LIMIT_EXCEEDED", () => {
 			} catch (e) {
 				err = e;
 			}
-			// The server completes the handshake and then closes with 3992, so
-			// the third session either fails to connect or closes straight away.
-			if (err === undefined) {
-				const third = sessions[2] as ClientSession;
-				const info = await withTimeout(
-					third.closed,
-					5000,
-					"over-limit session closes",
-				);
-				expect(info).toMatchObject({ code: 3992, reason: E_LIMIT_EXCEEDED });
-			} else {
-				expect(codeOf(err)).toBe(E_LIMIT_EXCEEDED);
-				// The addon's N-API status is not part of the message.
-				expect((err as Error).message).not.toContain("GenericFailure");
-			}
+			// A 3992 close must arrive before CONNECT succeeds.
+			expect(sessions).toHaveLength(2);
+			expect(codeOf(err)).toBe(E_LIMIT_EXCEEDED);
+			expect((err as Error).message).not.toContain("GenericFailure");
 		} finally {
 			for (const s of sessions) s.close();
 			await server.close();

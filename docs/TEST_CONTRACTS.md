@@ -211,3 +211,13 @@ These checks exercise implementation details outside the public API.
   once with `G6RD1 END token sequence ns` at the next sequence. Timestamps
   must never decrease. Limit PHASE and END to 512 bytes each and total
   output to 10 frames and 32,768 bytes. A failed exchange ends the run.
+- Enable diagnostics only with both the inherited descriptor (decimal,
+  at least 3) and token supplied once each. Without them, call the
+  application directly without phase checks or clock reads.
+
+### Linux UDP batching
+
+Preserve source address, ECN, GSO segment length and the final short
+datagram. Submit each datagram once and in order. Back off at least 1 ms
+after a false writable notification. The one-second shutdown watchdog in
+the tests is a harness deadline.
