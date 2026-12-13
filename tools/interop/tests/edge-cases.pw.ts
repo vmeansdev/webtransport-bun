@@ -163,7 +163,7 @@ test.describe("Chromium interop edge cases", () => {
 				await writer.close();
 
 				const reader = stream.readable.getReader();
-				const first = await readWithTimeout(
+				const first = await readWithTimeout<Uint8Array>(
 					reader,
 					5000,
 					"edge-case pre-close bidi echo read",

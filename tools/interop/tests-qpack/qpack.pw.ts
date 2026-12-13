@@ -123,7 +123,11 @@ test("session + datagram + bidi + uni echo under advertised QPACK capacity, no Q
 				let uniEcho: string | null = null;
 				if (incomingHandle.value) {
 					const r = incomingHandle.value.getReader();
-					const uni = await readWithTimeout(r, 5000, "qpack uni read");
+					const uni = await readWithTimeout<Uint8Array>(
+						r,
+						5000,
+						"qpack uni read",
+					);
 					uniEcho = uni.value ? new TextDecoder().decode(uni.value) : null;
 				}
 

@@ -169,7 +169,7 @@ test.describe("P3.3 interop expansion", () => {
 							"interop expanded incoming uni handle read",
 						);
 						if (!stream) return null;
-						const { value } = await readWithTimeout(
+						const { value } = await readWithTimeout<Uint8Array>(
 							stream.getReader(),
 							5000,
 							"interop expanded incoming uni payload read",
@@ -330,7 +330,7 @@ test.describe("P3.3 interop expansion", () => {
 				const wt = new WebTransport(url, opts);
 				try {
 					await withTimeout(wt.ready, 5_000, "stats interop ready");
-					if (typeof wt.getStats !== "function") {
+					if (!("getStats" in wt) || typeof wt.getStats !== "function") {
 						return { supported: false } as const;
 					}
 					const stats = await withTimeout<{ datagrams?: unknown }>(

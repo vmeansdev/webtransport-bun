@@ -217,6 +217,7 @@ jobs:
         run: |
           cd tools/interop
           bun install --frozen-lockfile
+          bun run typecheck
           bun run install:browsers
           INTEROP_EVIDENCE=1 bun run playwright test -c playwright.wasm.config.ts
           bun run verify-evidence.ts --interop interop-evidence-wasm.json
@@ -523,36 +524,6 @@ jobs:
         # Must follow `bun install`: build-native.ts resolves the pinned
         # @napi-rs/cli from node_modules, which does not exist before install.
         run: bun run build:native
-      - name: Temporary Windows mutation controls
-        if: runner.os == 'Windows'
-        shell: python
-        run: |
-          import os, pathlib, re, subprocess
-          cases = [
-              ("native/server/native-reuse-port.test.ts", "refuses reusePort where", "E_UNSUPPORTED_ARGUMENT: reusePort requires SO_REUSEPORT", "ROUND7_IMPOSSIBLE_REUSEPORT", "toThrow"),
-              ("repo-gates/internal-package-artifact.test.ts", "win32 taskkill removes", "toBeLessThan(7_000)", "toBeLessThan(-1)", "toBeLessThan"),
-          ]
-          for file, title, old, new, matcher in cases:
-              path = pathlib.Path("packages/webtransport/test", file)
-              original = path.read_bytes()
-              if original.count(old.encode()) != 1:
-                  raise RuntimeError("expected one target")
-              try:
-                  for mutant in (False, True):
-                      if mutant:
-                          path.write_bytes(original.replace(old.encode(), new.encode()))
-                      run = subprocess.run(["bun", "test", "./"+path.as_posix(), "-t", title], capture_output=True, timeout=60, env={**os.environ, "NO_COLOR":"1"})
-                      log = re.sub(r"\x1b\[[0-9;]*m", "", (run.stdout + run.stderr).decode(errors="replace"))
-                      print(file, "mutant" if mutant else "control", run.returncode, log, flush=True)
-                      if mutant:
-                          ok = run.returncode != 0 and "1 fail" in log and "(fail)" in log and new in log and matcher in log and "expect(" in log
-                      else:
-                          ok = run.returncode == 0 and "1 pass" in log and "(pass)" in log and "0 fail" in log
-                      if not ok or title not in log:
-                          raise RuntimeError("inconclusive mutation trial")
-              finally:
-                  path.write_bytes(original)
-          subprocess.run(["git","diff","--exit-code","--","packages/webtransport/test"], check=True, timeout=30)
       - name: Typecheck
         run: bun run typecheck
       - name: Unit tests

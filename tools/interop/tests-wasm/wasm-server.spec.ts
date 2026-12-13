@@ -248,7 +248,7 @@ test("unidirectional stream echo via native WebTransport -> wasm server", async 
 				if (!stream) throw new Error("No incoming uni stream");
 
 				const streamReader = stream.getReader();
-				const { value } = await readWithTimeout(
+				const { value } = await readWithTimeout<Uint8Array>(
 					streamReader,
 					5000,
 					"wasm interop incoming uni payload read",

@@ -3,6 +3,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
+		"typecheck": "tsc -p tsconfig.json --noEmit",
 		"test": "bun run test:once",
 		"test:once": "WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN=1 bunx playwright test",
 		"test:wasm-server": "bunx playwright test -c playwright.wasm.config.ts",

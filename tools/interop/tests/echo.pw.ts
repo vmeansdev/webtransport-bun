@@ -187,7 +187,7 @@ test("unidirectional stream echo via WebTransport", async ({ page }) => {
 				if (!stream) throw new Error("No incoming uni stream");
 
 				const streamReader = stream.getReader();
-				const { value } = await readWithTimeout(
+				const { value } = await readWithTimeout<Uint8Array>(
 					streamReader,
 					5000,
 					"incoming uni payload read",

@@ -73,7 +73,8 @@ Test log hygiene:
    record each (`release-evidence-wasm-gates`).
 3. Hole tests: deletes `crates/wasm/pkg`, then `wasm-dist`, and requires the
    suites that need them to fail, so a missing build cannot skip-green.
-4. Rebuilds both and runs the Chromium-native-client → wasm-server Playwright
+4. Rebuilds both, runs the standalone interop typecheck (`cd tools/interop && bun run typecheck`),
+   then runs the Chromium-native-client → wasm-server Playwright
    suite (`playwright.wasm.config.ts`) with `INTEROP_EVIDENCE=1`
    (`release-evidence-wasm-interop`).
 
