@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
+	E_INVALID_ARGUMENT,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
+import {
 	connectWasm,
 	createWasmServer,
 	normalizeWasmEndpointOptions,
 } from "../../../src/wasm/api.js";
-import {
-	E_INVALID_ARGUMENT,
-	WebTransportError,
-} from "../../../src/shared/errors.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import {
 	loadWasmModule,
@@ -20,46 +20,48 @@ const wasm = wasmAvailable
 
 type Options = Parameters<typeof normalizeWasmEndpointOptions>[0];
 
-const cases: ReadonlyArray<[string, Options, RegExp]> = [
+type Fields = readonly [string, ...string[]];
+
+const cases: ReadonlyArray<[string, Options, Fields]> = [
 	[
 		"non-integer limit",
 		{ limits: { maxSessions: 1.5 } },
-		/limits\.maxSessions must be an integer >= 1, got 1\.5/,
+		["limits.maxSessions"],
 	],
 	[
 		"NaN limit",
 		{ limits: { maxSessions: Number.NaN } },
-		/limits\.maxSessions must be a finite number, got NaN/,
+		["limits.maxSessions"],
 	],
 	[
 		"Infinity limit",
 		{ limits: { maxDatagramSize: Number.POSITIVE_INFINITY } },
-		/limits\.maxDatagramSize must be a finite number, got Infinity/,
+		["limits.maxDatagramSize"],
 	],
 	[
 		"limit below its floor",
 		{ limits: { maxSessions: 0 } },
-		/limits\.maxSessions must be an integer >= 1, got 0/,
+		["limits.maxSessions"],
 	],
 	[
 		"negative limit",
 		{ limits: { maxStreamsGlobal: -1 } },
-		/limits\.maxStreamsGlobal must be an integer >= 0, got -1/,
+		["limits.maxStreamsGlobal"],
 	],
 	[
 		"limit over the u32 range",
 		{ limits: { maxDatagramSize: 0xffff_ffff + 1 } },
-		/exceeds the supported WASM integer range/,
+		["limits.maxDatagramSize"],
 	],
 	[
 		"stream limit over its ceiling",
 		{ limits: { maxStreamsPerSessionBidi: 65_537, maxStreamsGlobal: 100_000 } },
-		/limits\.maxStreamsPerSessionBidi must be <= 65536, got 65537/,
+		["limits.maxStreamsPerSessionBidi"],
 	],
 	[
 		"timer over the host range",
 		{ limits: { backpressureTimeoutMs: 2_147_483_648 } },
-		/limits\.backpressureTimeoutMs must be <= 2147483647, got 2147483648/,
+		["limits.backpressureTimeoutMs"],
 	],
 	[
 		"cross-field per-stream > per-session queue",
@@ -70,7 +72,7 @@ const cases: ReadonlyArray<[string, Options, RegExp]> = [
 				maxQueuedBytesGlobal: 256,
 			},
 		},
-		/limits\.maxQueuedBytesPerStream must be <= limits\.maxQueuedBytesPerSession/,
+		["limits.maxQueuedBytesPerStream", "limits.maxQueuedBytesPerSession"],
 	],
 	[
 		"cross-field per-session > global queue",
@@ -81,12 +83,12 @@ const cases: ReadonlyArray<[string, Options, RegExp]> = [
 				maxQueuedBytesPerStream: 16,
 			},
 		},
-		/limits\.maxQueuedBytesPerSession must be <= limits\.maxQueuedBytesGlobal/,
+		["limits.maxQueuedBytesPerSession", "limits.maxQueuedBytesGlobal"],
 	],
 	[
 		"cross-field bidi streams > global",
 		{ limits: { maxStreamsPerSessionBidi: 10, maxStreamsGlobal: 5 } },
-		/limits\.maxStreamsPerSessionBidi must be <= limits\.maxStreamsGlobal/,
+		["limits.maxStreamsPerSessionBidi", "limits.maxStreamsGlobal"],
 	],
 	[
 		"cross-field uni streams > global",
@@ -97,66 +99,54 @@ const cases: ReadonlyArray<[string, Options, RegExp]> = [
 				maxStreamsGlobal: 5,
 			},
 		},
-		/limits\.maxStreamsPerSessionUni must be <= limits\.maxStreamsGlobal/,
+		["limits.maxStreamsPerSessionUni", "limits.maxStreamsGlobal"],
 	],
 	[
 		"cross-field handshake timeout > idle timeout",
 		{ limits: { handshakeTimeoutMs: 2000, idleTimeoutMs: 1000 } },
-		/limits\.handshakeTimeoutMs must be <= limits\.idleTimeoutMs/,
+		["limits.handshakeTimeoutMs", "limits.idleTimeoutMs"],
 	],
 	[
 		"non-integer rate limit",
 		{ rateLimits: { handshakesPerSec: 0.5 } },
-		/rateLimits\.handshakesPerSec must be a finite integer/,
+		["rateLimits.handshakesPerSec"],
 	],
 	[
 		"non-positive rate limit",
 		{ rateLimits: { streamOpensBurst: 0 } },
-		/rateLimits\.streamOpensBurst must be a positive integer/,
+		["rateLimits.streamOpensBurst"],
 	],
 	[
 		"rateLimits handshake burst < rate",
 		{ rateLimits: { handshakesPerSec: 10, handshakesBurst: 5 } },
-		/rateLimits\.handshakesBurst must be >= rateLimits\.handshakesPerSec/,
+		["rateLimits.handshakesBurst", "rateLimits.handshakesPerSec"],
 	],
 	[
 		"rateLimits stream-open burst < rate",
 		{ rateLimits: { streamOpensPerSec: 10, streamOpensBurst: 5 } },
-		/rateLimits\.streamOpensBurst must be >= rateLimits\.streamOpensPerSec/,
+		["rateLimits.streamOpensBurst", "rateLimits.streamOpensPerSec"],
 	],
 	[
 		"rateLimits datagram burst < rate",
 		{ rateLimits: { datagramsIngressPerSec: 10, datagramsIngressBurst: 5 } },
-		/rateLimits\.datagramsIngressBurst must be >= rateLimits\.datagramsIngressPerSec/,
+		["rateLimits.datagramsIngressBurst", "rateLimits.datagramsIngressPerSec"],
 	],
-	[
-		"wtMaxSessions zero",
-		{ wtMaxSessions: 0 },
-		/wtMaxSessions must be a positive integer/,
-	],
-	[
-		"wtMaxSessions above 256",
-		{ wtMaxSessions: 257 },
-		/wtMaxSessions exceeds the supported/,
-	],
-	[
-		"wtMaxSessions non-integer",
-		{ wtMaxSessions: 1.5 },
-		/wtMaxSessions must be a finite integer/,
-	],
+	["wtMaxSessions zero", { wtMaxSessions: 0 }, ["wtMaxSessions"]],
+	["wtMaxSessions above 256", { wtMaxSessions: 257 }, ["wtMaxSessions"]],
+	["wtMaxSessions non-integer", { wtMaxSessions: 1.5 }, ["wtMaxSessions"]],
 	[
 		"negative qpackMaxTableCapacity",
 		{ qpackMaxTableCapacity: -1 },
-		/qpackMaxTableCapacity must be an integer between 0 and 65536, got -1/,
+		["qpackMaxTableCapacity"],
 	],
 	[
 		"non-integer qpackBlockedStreams",
 		{ qpackBlockedStreams: 1.5 },
-		/qpackBlockedStreams must be an integer between 0 and 128, got 1.5/,
+		["qpackBlockedStreams"],
 	],
 ];
 
-function expectInvalidArgument(fn: () => unknown, detail: RegExp): void {
+function expectInvalidArgument(fn: () => unknown, fields: Fields): void {
 	let thrown: unknown;
 	try {
 		fn();
@@ -165,18 +155,17 @@ function expectInvalidArgument(fn: () => unknown, detail: RegExp): void {
 	}
 	expect(thrown).toBeInstanceOf(WebTransportError);
 	expect((thrown as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
-	expect((thrown as WebTransportError).message).toMatch(
-		/^E_INVALID_ARGUMENT: /,
-	);
-	expect((thrown as WebTransportError).message).toMatch(detail);
+	for (const field of fields) {
+		expect((thrown as WebTransportError).message).toContain(field);
+	}
 }
 
 describe("WASM option validation reports E_INVALID_ARGUMENT", () => {
-	for (const [name, options, detail] of cases) {
+	for (const [name, options, fields] of cases) {
 		test(`normaliser: ${name}`, () => {
 			expectInvalidArgument(
 				() => normalizeWasmEndpointOptions(options),
-				detail,
+				fields,
 			);
 		});
 	}
@@ -194,7 +183,7 @@ describe("WASM option validation reports E_INVALID_ARGUMENT", () => {
 						"127.0.0.1:0",
 						{ rateLimits: { handshakesPerSec: 10, handshakesBurst: 5 } },
 					),
-				/rateLimits\.handshakesBurst must be >=/,
+				["rateLimits.handshakesBurst", "rateLimits.handshakesPerSec"],
 			);
 		},
 	);

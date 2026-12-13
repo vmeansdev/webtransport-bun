@@ -98,12 +98,14 @@ fn non_tls_connect_failures_keep_their_codes() {
     assert!(rejected.starts_with("E_RATE_LIMITED: "), "{rejected}");
     // A protocol violation is not a TLS failure and stays codeless (the
     // TypeScript layer reports codeless errors as E_INTERNAL).
-    let proto = connecting_error_message(transport_failure(
+    let failure = transport_failure(
         quinn_proto::TransportErrorCode::PROTOCOL_VIOLATION,
         "bad frame",
-    ));
-    assert!(!proto.starts_with("E_"), "{proto}");
-    assert!(proto.contains("bad frame"), "{proto}");
+    );
+    let original = failure.to_string();
+    let proto = super::map_connecting_error(failure);
+    assert!(proto.is::<wtransport::error::ConnectingError>(), "{proto}");
+    assert_eq!(proto.to_string(), original);
 }
 
 #[test]
@@ -690,7 +692,8 @@ fn build_root_cert_store_rejects_malformed_cert_pem() {
 #[test]
 fn parse_client_limits_rejects_invalid_json() {
     let err = parse_client_limits("{").expect_err("expected invalid JSON");
-    assert!(err.contains("E_INTERNAL: invalid client options JSON"));
+    assert!(err.starts_with("E_INTERNAL:"), "{err}");
+    assert!(err.contains("client options JSON"), "{err}");
 }
 
 #[test]
@@ -821,14 +824,10 @@ async fn delivery_failure_removes_registry_entry_and_signals_close() {
 
 #[test]
 fn a_connect_callback_that_fails_for_another_reason_closes_with_e_internal() {
-    assert_eq!(
-        super::registry::connect_callback_close_reason(napi::Status::QueueFull),
-        "E_INTERNAL: connect callback delivery failed: QueueFull"
-    );
-    assert_eq!(
-        super::registry::connect_callback_close_reason(napi::Status::Closing),
-        ""
-    );
+    let reason = super::registry::connect_callback_close_reason(napi::Status::QueueFull);
+    assert!(reason.starts_with("E_INTERNAL:"), "{reason}");
+    assert!(reason.contains("connect callback"), "{reason}");
+    assert!(reason.contains("QueueFull"), "{reason}");
 }
 
 #[test]

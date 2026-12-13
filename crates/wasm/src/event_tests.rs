@@ -168,7 +168,7 @@ fn closed_wire_appends_detail_after_code() {
             detail: detail.to_string(),
         }
         .encode();
-        assert_eq!(wire[0], tag::CLOSED);
+        assert_eq!(wire[0], 4);
         let mut off = 1;
         let (conn, n) = varint::decode(&wire[off..]).unwrap();
         off += n;
