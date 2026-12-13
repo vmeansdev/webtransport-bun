@@ -109,6 +109,17 @@ impl Half {
         }
     }
 
+    async fn next_chunk(&mut self) -> SendChunk {
+        match tokio::time::timeout(BOUND, self.rx.recv())
+            .await
+            .expect("chunk enqueue deadline")
+        {
+            Some(StreamCmd::Data(chunk)) => chunk,
+            Some(_) => panic!("a control command where data was expected"),
+            None => panic!("writer closed before enqueue"),
+        }
+    }
+
     pub(super) fn chunk_sizes(&mut self) -> Vec<u64> {
         let mut sizes = Vec::new();
         while let Ok(cmd) = self.rx.try_recv() {
@@ -193,13 +204,17 @@ async fn a_parked_lone_writers_piece_is_its_ask_one_step_then_the_room_there_is_
     let mut held = half.chunk();
     let write = s.park(&half, 256 * KIB).await;
     held.release_part(STEP as usize);
-    s.wait_until("a step went in", |s| s.queued() == 256 * KIB)
-        .await;
+    // Reservation updates the counters before enqueue. Wait for the data
+    // itself and retain both chunks so neither grants unintended extra room.
+    let first = half.next_chunk().await;
+    assert_eq!(first.as_bytes().len() as u64, STEP);
+    assert_eq!(s.queued(), 256 * KIB);
     s.wait_until("parked again", |s| s.line_len() == 1).await;
     held.release_part(40 * KIB as usize);
-    s.wait_until("the room went in", |s| s.queued() == 256 * KIB)
-        .await;
-    assert_eq!(half.chunk_sizes(), vec![STEP, 40 * KIB]);
+    let second = half.next_chunk().await;
+    assert_eq!(second.as_bytes().len() as u64, 40 * KIB);
+    assert_eq!(s.queued(), 256 * KIB);
+    drop((first, second));
     drop(held);
     settled(write).await.expect("admitted in full");
     assert_eq!(
@@ -337,9 +352,8 @@ async fn a_first_write_on_an_accepted_bidi_stream_joins_the_sessions_line() {
         .await;
     let mut held = holder.chunk();
     held.release_part(STEP as usize);
-    s.wait_until("the first place took the step", |s| s.queued() == half_room)
-        .await;
-    let step = first.chunk();
+    let step = first.next_chunk().await;
+    assert_eq!(s.queued(), half_room);
     assert_eq!(step.as_bytes().len() as u64, STEP);
     assert!(pending(&bidi_write).await, "behind the first place");
     drop((held, step));
