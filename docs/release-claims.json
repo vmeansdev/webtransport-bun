@@ -411,7 +411,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/soak-long.yml",
-					"workflowSha256": "b8e366f6755463b2e12bce5fc40685157d428c281071055ba3c1aecc30e15a6a",
+					"workflowSha256": "edad3275f6cc4f1eaaa5df2f92d2c0209ce4858984ac1372fdf282b4b2b8c661",
 					"jobs": [
 						"soak"
 					],
@@ -436,7 +436,7 @@
 			"producers": [
 				{
 					"workflow": ".github/workflows/soak-long.yml",
-					"workflowSha256": "b8e366f6755463b2e12bce5fc40685157d428c281071055ba3c1aecc30e15a6a",
+					"workflowSha256": "edad3275f6cc4f1eaaa5df2f92d2c0209ce4858984ac1372fdf282b4b2b8c661",
 					"jobs": [
 						"soak"
 					],
