@@ -25,6 +25,15 @@ being rewritten.
 
 ## Channels
 
+Use three decimal base components without leading zeros. Prerelease text
+starts with a letter or digit and consists of nonempty dot-separated
+identifiers containing ASCII letters, digits or hyphens. Numeric identifiers
+cannot have leading zeros. The tag stamper does not accept build metadata.
+
+Canary counts must be positive safe integers. Nightly dates must be real UTC
+calendar dates with a year from 1000 through 9999. Both channel stamps end
+in a lowercase `g` followed by seven lowercase hexadecimal commit digits.
+
 | Channel | Version | npm dist-tag | GitHub pre-release |
 |---|---|---|---|
 | canary | `<base>-canary.<commit count>.g<sha7>` | `canary` | `channel-canary` (rolling) |
