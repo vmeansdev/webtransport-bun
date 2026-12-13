@@ -20,6 +20,7 @@ import {
 	nextWithTimeout,
 	readWithTimeout,
 	sleep,
+	waitFor,
 	withTimeout,
 } from "../helpers/harness.js";
 import { wasmAvailable } from "../helpers/wasm-availability.js";
@@ -695,7 +696,15 @@ function datagramBudgetCases(): ParityCase[] {
 								},
 							),
 						);
-						await sleep(100);
+						await waitFor(
+							() => refused.length,
+							(n) => n > 0,
+							WAIT_MS,
+							5,
+							"waiting-byte refusal",
+						);
+						expect(refused).toStrictEqual([{ tag: 5, code: "E_QUEUE_FULL" }]);
+						expect(sent).toStrictEqual([]);
 						const iterator = rig.session
 							.incomingDatagrams()
 							[Symbol.asyncIterator]();
@@ -715,7 +724,8 @@ function datagramBudgetCases(): ParityCase[] {
 							received.push(value[0] as number);
 						}
 						reader.releaseLock();
-						return { refused, sent, received };
+						// Native callbacks can run out of order after FIFO transmission.
+						return { refused, sent: sent.sort((a, b) => a - b), received };
 					},
 				);
 			},
