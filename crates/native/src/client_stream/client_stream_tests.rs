@@ -794,6 +794,7 @@ async fn wait_until(what: &str, mut check: impl FnMut() -> bool) {
 type ServerSlot = (
     Arc<crate::server_metrics::ServerMetrics>,
     Arc<crate::session_registry::SessionMetrics>,
+    std::sync::Mutex<Option<tokio::sync::futures::OwnedNotified>>,
 );
 
 fn server_slot(bidi: bool) -> (ServerSlot, StreamGuard) {
@@ -805,8 +806,16 @@ fn server_slot(bidi: bool) -> (ServerSlot, StreamGuard) {
         &session.streams_uni_active
     };
     assert!(metrics.try_admit_stream_with_session(counter, 8, 8));
-    let guard = StreamGuard::server(Arc::clone(&metrics), Arc::clone(&session), bidi, None);
-    ((metrics, session), guard)
+    // Subscribe before handing off the guard so even synchronous release is observed.
+    let notify = Arc::new(tokio::sync::Notify::new());
+    let released = std::sync::Mutex::new(Some(notify.clone().notified_owned()));
+    let guard = StreamGuard::server(
+        Arc::clone(&metrics),
+        Arc::clone(&session),
+        bidi,
+        Some(notify),
+    );
+    ((metrics, session, released), guard)
 }
 
 async fn deferred_server_bidi(lb: &Loopback) -> (ServerSlot, ClientBidiStreamHandle) {
@@ -827,10 +836,13 @@ fn abandoned(slot: &ServerSlot) -> u64 {
 }
 
 async fn slot_released(slot: &ServerSlot) {
-    wait_until("the stream slot is released", || {
-        slot.0.streams_active.load(Ordering::Relaxed) == 0
-    })
-    .await;
+    // SlotRelease updates server, session and abandonment counters separately
+    // before notifying waiters. The first decrement alone is not a barrier.
+    let released = slot.2.lock().unwrap().take().expect("one release per slot");
+    tokio::time::timeout(std::time::Duration::from_secs(3), released)
+        .await
+        .expect("the stream slot is released");
+    assert_eq!(slot.0.streams_active.load(Ordering::Relaxed), 0);
     assert_eq!(slot.1.streams_active(), 0);
 }
 
