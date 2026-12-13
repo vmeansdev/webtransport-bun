@@ -168,9 +168,9 @@ export class DirectSocketsUdpTransport implements UdpTransport {
 		// Connected sockets target the fixed server; bound sockets route to the
 		// destination the wasm endpoint chose for the packet.
 		const msg: UDPMessage = this.connected
-			? { data: data.slice() }
+			? { data: new Uint8Array(data) }
 			: {
-					data: data.slice(),
+					data: new Uint8Array(data),
 					remoteAddress: dest.address,
 					remotePort: dest.port,
 				};

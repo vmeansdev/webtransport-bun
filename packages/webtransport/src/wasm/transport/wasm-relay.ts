@@ -61,7 +61,7 @@ export class InMemoryRelay {
 			send: (data, dest) => {
 				const cb = this.endpoints.get(addrKey(dest));
 				if (cb) {
-					const copy = data.slice();
+					const copy = new Uint8Array(data);
 					deliverLater(() => cb(copy, { ...addr }));
 				}
 			},
@@ -87,7 +87,7 @@ export class InMemoryRelay {
 		this.a = {
 			send: (data) => {
 				if (bCb) {
-					const copy = data.slice();
+					const copy = new Uint8Array(data);
 					deliverLater(() => bCb?.(copy, { ...aSource }));
 				}
 			},
@@ -98,7 +98,7 @@ export class InMemoryRelay {
 		this.b = {
 			send: (data) => {
 				if (aCb) {
-					const copy = data.slice();
+					const copy = new Uint8Array(data);
 					deliverLater(() => aCb?.(copy, { ...bSource }));
 				}
 			},

@@ -1,5 +1,55 @@
 import { expect, test } from "bun:test";
-import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
+import {
+	InMemoryRelay,
+	type UdpAddr,
+} from "../../../src/wasm/transport/wasm-relay.js";
+
+import { withTimeout } from "../../helpers/harness.js";
+
+for (const route of ["a to b", "b to a", "addressed"] as const) {
+	for (const kind of ["Buffer", "Uint8Array"]) {
+		test(`${route}: relay owns the offset ${kind} packet before returning`, async () => {
+			const relay = new InMemoryRelay();
+			const source = {
+				address: "127.0.0.1",
+				port: route === "a to b" ? 4433 : route === "b to a" ? 5544 : 81,
+			};
+			const dest = { address: "127.0.0.1", port: 82 };
+			const [sender, receiver] =
+				route === "addressed"
+					? [relay.endpoint(source), relay.endpoint(dest)]
+					: route === "a to b"
+						? [relay.a, relay.b]
+						: [relay.b, relay.a];
+			let delivered = false;
+			const received = new Promise<{ data: Uint8Array; from: UdpAddr }>(
+				(resolve) => {
+					receiver.onPacket((data, from) => {
+						delivered = true;
+						resolve({ data, from });
+					});
+				},
+			);
+			const bytes = [99, 1, 2, 98];
+			const storage =
+				kind === "Buffer" ? Buffer.from(bytes) : Uint8Array.from(bytes);
+			const packet = storage.subarray(1, 3);
+			sender.send(packet, dest);
+			packet[0] = 42;
+			await Promise.resolve();
+			expect(delivered).toBe(false);
+			const { data, from } = await withTimeout(
+				received,
+				1000,
+				"packet delivery",
+			);
+			expect(Array.from(data)).toEqual([1, 2]);
+			expect(from).toEqual(source);
+			data[1] = 43;
+			expect(Array.from(storage)).toEqual([99, 42, 2, 98]);
+		});
+	}
+}
 
 /**
  * Two endpoints that answer every packet keep the relay busy forever, as a
@@ -9,7 +59,7 @@ import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
  * timeout) hangs instead of failing.
  */
 for (const shape of ["fixed pair", "addressed endpoints"] as const) {
-	test(`${shape}: a never-ending packet exchange does not starve timers`, async () => {
+	test(`${shape}: a sustained packet exchange does not starve timers`, async () => {
 		const relay = new InMemoryRelay();
 		const [a, b] =
 			shape === "fixed pair"
@@ -21,21 +71,21 @@ for (const shape of ["fixed pair", "addressed endpoints"] as const) {
 		const aAddr = { address: "127.0.0.1", port: 1 };
 		const bAddr = { address: "127.0.0.1", port: 2 };
 		let packets = 0;
+		// Even a microtask-only mutant must terminate without running a timer.
+		const maxPackets = 100_000;
 		let stop = false;
 		a.onPacket((data) => {
 			packets++;
-			if (!stop) a.send(data, bAddr);
+			if (!stop && packets < maxPackets) a.send(data, bAddr);
 		});
 		b.onPacket((data) => {
 			packets++;
-			if (!stop) b.send(data, aAddr);
+			if (!stop && packets < maxPackets) b.send(data, aAddr);
 		});
 		a.send(Uint8Array.of(1), bAddr);
-		const fired = await new Promise<boolean>((resolve) =>
-			setTimeout(() => resolve(true), 20),
-		);
+		await Bun.sleep(20);
 		stop = true;
-		expect(fired).toBe(true);
+		expect(packets).toBeLessThan(maxPackets);
 		expect(packets).toBeGreaterThan(1);
 	}, 2_000);
 }

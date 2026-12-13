@@ -221,3 +221,17 @@ Preserve source address, ECN, GSO segment length and the final short
 datagram. Submit each datagram once and in order. Back off at least 1 ms
 after a false writable notification. The one-second shutdown watchdog in
 the tests is a harness deadline.
+
+### WASM packet ownership and limits
+
+The in-memory relay snapshots packets before asynchronous delivery. Direct
+Sockets snapshots outgoing packets before queueing, including while a writer
+is blocked. Bun UDP transfers an owned snapshot to the receive callback.
+In connected and bound modes copy only the supplied view, including when
+the caller supplies a Buffer. Mutating either side must leave the other
+unchanged. Retain the selected peer and release queued bytes on settlement.
+
+The pending event queue allows 65,536 entries. Charge an empty datagram
+or empty non-FIN data event one byte and an empty FIN zero. Host token
+exhaustion closes only the affected connection and preserves outstanding
+tokens. The internal session limit clamps to 1–256.

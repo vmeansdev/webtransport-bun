@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import {
 	WasmTransportManager,
 	normalizeWasmEndpointOptions,
@@ -360,3 +361,102 @@ describe("Direct Sockets UDP backpressure", () => {
 		}
 	});
 });
+
+for (const mode of ["connect", "bind"] as const) {
+	for (const kind of ["Buffer", "Uint8Array"] as const) {
+		function sample() {
+			const bytes = [90, 1, 2, 91];
+			return (
+				kind === "Buffer" ? Buffer.from(bytes) : Uint8Array.from(bytes)
+			).subarray(1, 3);
+		}
+		test(`Direct Sockets ${mode} snapshots queued ${kind} views`, async () => {
+			const state: FakeSocketState = {
+				deferred: [],
+				writes: [],
+				closed: false,
+			};
+			const prior = installFakeSocket(state);
+			let transport: DirectSocketsUdpTransport | undefined;
+			try {
+				const t = (transport = await DirectSocketsUdpTransport[mode](
+					"127.0.0.1",
+					4433,
+				));
+				const dest = { address: "127.0.0.1", port: 4433 };
+				t.send(Uint8Array.of(0), dest);
+				await waitFor(() => state.deferred.length === 1, "blocked writer");
+				const input = sample();
+				t.send(input, dest);
+				input[0] = 99;
+				expect(t.pendingWriteCount).toBe(2);
+				expect(t.pendingWriteBytes).toBe(3);
+				state.deferred.shift()?.resolve();
+				await waitFor(() => state.writes.length === 2, "second packet");
+				const msg = state.writes[1]!;
+				expect(msg).toEqual({
+					data: Uint8Array.of(1, 2),
+					...(mode === "bind"
+						? { remoteAddress: dest.address, remotePort: dest.port }
+						: {}),
+				});
+				msg.data[1] = 88;
+				expect(input[1]).toBe(2);
+				state.deferred.shift()?.resolve();
+				await waitFor(() => t.pendingWriteCount === 0, "drained writer");
+				expect(t.pendingWriteBytes).toBe(0);
+				expect(t.droppedWriteCount).toBe(0);
+			} finally {
+				(globalThis as { UDPSocket?: unknown }).UDPSocket = prior;
+				await transport?.close();
+			}
+		});
+		test(`Bun UDP ${mode} owns received ${kind} views`, async () => {
+			const prior = Bun.udpSocket;
+			type Callback = (
+				socket: unknown,
+				data: Uint8Array,
+				port: number,
+				address: string,
+			) => void;
+			let deliver!: Callback;
+			const socket = {
+				close() {},
+				send() {
+					return true;
+				},
+			};
+			let transport: BunUdpTransport | undefined;
+			try {
+				Bun.udpSocket = (async ({
+					socket: callbacks,
+				}: {
+					socket: { data: Callback };
+				}) => {
+					deliver = callbacks.data;
+					return socket;
+				}) as unknown as typeof Bun.udpSocket;
+				transport = await BunUdpTransport[mode]("127.0.0.1", 4433);
+				const packets: { data: Uint8Array; source: unknown }[] = [];
+				transport.onPacket((data, source) => packets.push({ data, source }));
+				const input = sample();
+				deliver(socket, input, 1234, "127.0.0.2");
+				input[0] = 99;
+				expect(packets).toEqual([
+					{
+						data: Uint8Array.of(1, 2),
+						source:
+							mode === "connect"
+								? { address: "127.0.0.1", port: 4433 }
+								: { address: "127.0.0.2", port: 1234 },
+					},
+				]);
+				packets[0]!.data[1] = 88;
+				expect(input[1]).toBe(2);
+			} finally {
+				Bun.udpSocket = prior;
+				transport?.close();
+			}
+		});
+	}
+}
