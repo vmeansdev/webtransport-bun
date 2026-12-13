@@ -151,11 +151,11 @@ fn endpoint_surface_helpers_and_constructor_variants() {
     .expect("generated cert server");
     assert_eq!(server.peer_addr(), caddr);
     assert!(!server.enable_0rtt());
-    let snap = server.governor_snapshot_json();
-    assert!(snap.contains("sessionsActive"));
-    assert!(snap.contains("handshakeTimeoutMs"));
-    assert!(snap.contains("wtSessionsActive"));
-    assert!(snap.contains("sessionClosedCount"));
+    let snap: serde_json::Value = serde_json::from_str(&server.governor_snapshot_json()).unwrap();
+    assert_eq!(snap["sessionsActive"], 0);
+    assert_eq!(snap["handshakeTimeoutMs"], 10_000);
+    assert_eq!(snap["wtSessionsActive"], 0);
+    assert_eq!(snap["sessionClosedCount"], 0);
 
     let hashes = crate::verify::PinnedCertVerifier::parse_hashes(&hash).unwrap();
     let client =
@@ -211,7 +211,10 @@ fn new_generated_cert_0rtt_and_rate_limit_variants_construct() {
     )
     .expect("0rtt generated cert server");
     assert!(server.enable_0rtt());
-    assert!(!hash.is_empty());
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    assert_eq!(STANDARD.decode(&hash).unwrap().len(), 32);
+    let snapshot: serde_json::Value = serde_json::from_str(&server.tls_snapshot_json()).unwrap();
+    assert_eq!(snapshot["defaultCertHashBase64"], hash);
 
     let (server2, _) = WtEndpoint::new_with_generated_cert_with_limits_and_rate_limits(
         caddr,
@@ -262,7 +265,7 @@ fn endpoint_branch_helpers_cover_remaining_edges() {
     assert!(out.is_empty());
     push_transmit_if_ready(&mut out, b"pkt".to_vec(), Some(dest));
     assert_eq!(out.len(), 1);
-    assert_eq!(out[0].1, dest);
+    assert_eq!(out[0], (b"pkt".to_vec(), dest));
 
     assert!(should_backpressure_zero_progress_read(0, false, true));
     assert!(!should_backpressure_zero_progress_read(1, false, true));
@@ -318,16 +321,6 @@ fn endpoint_branch_helpers_cover_remaining_edges() {
     assert!(qpack_blocking_forbidden(0));
     assert!(!qpack_blocking_forbidden(1));
     assert!(!qpack_blocking_forbidden(16));
-
-    // Exhaustive edges for the multi-way admission guard classifier.
-    assert_eq!(endpoint_guard_decision(true, true, false, false), 1);
-    assert_eq!(endpoint_guard_decision(false, true, true, true), 1);
-    assert_eq!(endpoint_guard_decision(true, false, true, false), 2);
-    assert_eq!(endpoint_guard_decision(false, false, true, true), 2);
-    assert_eq!(endpoint_guard_decision(true, false, false, true), 3);
-    assert_eq!(endpoint_guard_decision(true, false, false, false), 4);
-    assert_eq!(endpoint_guard_decision(false, false, false, true), 5);
-    assert_eq!(endpoint_guard_decision(false, false, false, false), 6);
 
     assert!(!chunk_carries_payload(0));
     assert!(chunk_carries_payload(1));
@@ -395,7 +388,7 @@ fn next_timeout_tracks_pending_client_connect_deadline() {
 fn handle_timeout_fires_quic_timer_and_pending_with_conn() {
     let (mut server, mut client, cid) = establish_pair(2);
     let secondary = client.open_wt_session(cid);
-    assert!(secondary >= 0, "{:?}", client.take_last_error());
+    assert!(secondary > 0, "{:?}", client.take_last_error());
     let h = *client.id_to_handle.get(&cid).unwrap();
     let pending_sid = *client
         .sessions
@@ -425,13 +418,46 @@ fn handle_timeout_fires_quic_timer_and_pending_with_conn() {
 }
 
 #[test]
-fn endpoint_guard_decision_covers_all_arms() {
-    assert_eq!(endpoint_guard_decision(false, true, false, false), 1);
-    assert_eq!(endpoint_guard_decision(false, false, true, false), 2);
-    assert_eq!(endpoint_guard_decision(true, false, false, true), 3);
-    assert_eq!(endpoint_guard_decision(true, false, false, false), 4);
-    assert_eq!(endpoint_guard_decision(false, false, false, true), 5);
-    assert_eq!(endpoint_guard_decision(false, false, false, false), 6);
+fn datagram_admission_requires_establishment_before_checking_capacity_on_both_roles() {
+    let (mut server, mut client, cid) = endpoints();
+    assert!(relay_client_to_server(&mut client, &mut server));
+    let scid = *server
+        .id_to_handle
+        .keys()
+        .next()
+        .expect("server accepted initial");
+    for (peer, id) in [(&mut server, scid), (&mut client, cid)] {
+        let limit = peer.governor.limits().max_queued_bytes_per_session;
+        let held = peer
+            .governor
+            .reserve_event_bytes(id, 0, None, limit)
+            .unwrap();
+        for reservation in [Some(held), None] {
+            assert!(!peer.send_datagram(id, 0, b"x"));
+            assert_eq!(
+                peer.take_last_error().as_deref(),
+                Some("E_SESSION_CLOSED: session not established")
+            );
+            drop(reservation);
+        }
+    }
+
+    let (mut server, mut client, cid) = establish_pair(1);
+    let scid = *server.id_to_handle.keys().next().unwrap();
+    for (peer, id) in [(&mut server, scid), (&mut client, cid)] {
+        let limit = peer.governor.limits().max_queued_bytes_per_session;
+        let held = peer
+            .governor
+            .reserve_event_bytes(id, 0, None, limit)
+            .unwrap();
+        assert!(!peer.send_datagram(id, 0, b"x"));
+        assert_eq!(
+            peer.take_last_error().as_deref(),
+            Some("E_WOULD_BLOCK: datagram byte budget full")
+        );
+        drop(held);
+        assert!(peer.send_datagram(id, 0, b"x"));
+    }
 }
 
 /// `getStats()` must report live quinn counters for a connected peer and fail
@@ -496,7 +522,7 @@ fn connect_with_a_host_less_authority_fails_closed() {
         Some("E_INVALID_ARGUMENT: empty authority host")
     );
     assert!(
-        client.connect("localhost") >= 0,
+        client.connect("localhost") == 1,
         "a real authority still connects"
     );
 }

@@ -12,31 +12,6 @@ pub(super) fn clear_qpack_header_blocked(
     }
 }
 
-/// Pure decision helper for capacity / admission style guards (unit-tested).
-#[cfg(test)]
-pub(super) fn endpoint_guard_decision(
-    is_server: bool,
-    rate_limited: bool,
-    queue_full: bool,
-    established: bool,
-) -> u8 {
-    if rate_limited {
-        1
-    } else if queue_full {
-        2
-    } else if is_server {
-        if established {
-            3
-        } else {
-            4
-        }
-    } else if established {
-        5
-    } else {
-        6
-    }
-}
-
 /// Whether a quinn read chunk carried application bytes.
 pub(super) fn chunk_carries_payload(byte_len: usize) -> bool {
     byte_len != 0
