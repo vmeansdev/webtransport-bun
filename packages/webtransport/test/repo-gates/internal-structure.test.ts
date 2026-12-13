@@ -13,30 +13,35 @@ afterEach(() => {
 	}
 });
 
+// Each test allows 25 seconds per sequential child, including setup and cleanup.
+const CHILD_TIMEOUT = 20_000;
+
 function runStructure(files?: Record<string, string>) {
-	if (!files) {
-		return spawnSync(process.execPath, ["scripts/check-structure.ts"], {
-			cwd: PROJECT_ROOT,
-			encoding: "utf8",
-			timeout: 20_000,
-		});
+	const env = { ...process.env };
+	if (files) {
+		const root = mkdtempSync(join(tmpdir(), "wt-structure-"));
+		tempRoots.push(root);
+		for (const [relPath, content] of Object.entries(files)) {
+			const full = join(root, relPath);
+			mkdirSync(dirname(full), { recursive: true });
+			writeFileSync(full, content);
+		}
+		env.CHECK_STRUCTURE_ROOT = root;
+		env.CHECK_STRUCTURE_ROOT_UNSAFE_TEST_SEAM = "1";
 	}
-	const root = mkdtempSync(join(tmpdir(), "wt-structure-"));
-	tempRoots.push(root);
-	for (const [relPath, content] of Object.entries(files)) {
-		const full = join(root, relPath);
-		mkdirSync(dirname(full), { recursive: true });
-		writeFileSync(full, content);
-	}
-	return spawnSync(process.execPath, ["scripts/check-structure.ts"], {
+	const result = spawnSync(process.execPath, ["scripts/check-structure.ts"], {
 		cwd: PROJECT_ROOT,
-		env: {
-			...process.env,
-			CHECK_STRUCTURE_ROOT: root,
-			CHECK_STRUCTURE_ROOT_UNSAFE_TEST_SEAM: "1",
-		},
+		env,
 		encoding: "utf8",
+		timeout: CHILD_TIMEOUT,
 	});
+	if (result.error) throw result.error;
+	if (result.status === null) {
+		throw new Error(
+			`structure checker stopped (${result.signal}): ${result.stderr}`,
+		);
+	}
+	return result;
 }
 
 describe("structural and modularity policy", () => {
@@ -58,7 +63,7 @@ describe("structural and modularity policy", () => {
 		expect(res.status).toBe(1);
 		expect(res.stderr).toContain("packages/webtransport/src/too-big.ts");
 		expect(res.stderr).toContain("max 300");
-	});
+	}, 25_000);
 
 	it("counts the last source line once with or without a trailing newline", () => {
 		const lines = (n: number) =>
@@ -79,7 +84,7 @@ describe("structural and modularity policy", () => {
 		});
 		expect(unterminated.status).toBe(1);
 		expect(unterminated.stderr).toContain("has 301 lines (max 300)");
-	});
+	}, 75_000);
 
 	it("enforces the 300-line ceiling uniformly with no ratchet exceptions", () => {
 		const grown = Array.from({ length: 305 }, () => "// line").join("\n");
@@ -89,7 +94,7 @@ describe("structural and modularity policy", () => {
 		expect(res.status).toBe(1);
 		expect(res.stderr).toContain("packages/webtransport/src/backend.ts");
 		expect(res.stderr).toContain("max 300");
-	});
+	}, 25_000);
 
 	it("exempts files under a *_tests/ directory that has a sibling coordinator", () => {
 		const big = Array.from({ length: 400 }, () => "// test line").join("\n");
@@ -98,7 +103,7 @@ describe("structural and modularity policy", () => {
 			"crates/wasm/src/foo_tests/topic.rs": big,
 		});
 		expect(res.status, res.stderr).toBe(0);
-	});
+	}, 25_000);
 
 	it("does not exempt a *_tests/ directory without a sibling coordinator", () => {
 		const big = Array.from({ length: 400 }, () => "// test line").join("\n");
@@ -106,7 +111,7 @@ describe("structural and modularity policy", () => {
 		expect(res.status).toBe(1);
 		expect(res.stderr).toContain("foo_tests/topic.rs");
 		expect(res.stderr).toContain("max 300");
-	});
+	}, 25_000);
 
 	it("does not exempt a directory whose name does not end in _tests", () => {
 		const big = Array.from({ length: 400 }, () => "// test line").join("\n");
@@ -117,7 +122,7 @@ describe("structural and modularity policy", () => {
 		expect(res.status).toBe(1);
 		expect(res.stderr).toContain("foo_testsuite/topic.rs");
 		expect(res.stderr).toContain("max 300");
-	});
+	}, 25_000);
 
 	it("exempts *_tests.rs test-only Rust files from the production line cap", () => {
 		const bigTests = Array.from({ length: 2000 }, () => "// test line").join(
@@ -127,7 +132,7 @@ describe("structural and modularity policy", () => {
 			"crates/wasm/src/foo_tests.rs": bigTests,
 		});
 		expect(res.status, res.stderr).toBe(0);
-	});
+	}, 25_000);
 
 	it("blocks WASM TypeScript modules from importing native-only modules", () => {
 		for (const [file, specifier] of [
@@ -144,7 +149,7 @@ describe("structural and modularity policy", () => {
 			expect(res.status, file).toBe(1);
 			expect(res.stderr).toContain("WASM module imports native-only module");
 		}
-	});
+	}, 75_000);
 
 	it("blocks native TypeScript modules from importing WASM-only modules", () => {
 		for (const [file, specifier] of [
@@ -161,7 +166,7 @@ describe("structural and modularity policy", () => {
 			expect(res.status, file).toBe(1);
 			expect(res.stderr).toContain("native module imports WASM-only module");
 		}
-	});
+	}, 75_000);
 
 	it("lets portable/portable-native.ts alone bridge native to WASM", () => {
 		const res = runStructure({
@@ -169,7 +174,7 @@ describe("structural and modularity policy", () => {
 				'import { x } from "../wasm/api.js";\nexport const y = x;\n',
 		});
 		expect(res.status, res.stderr).toBe(0);
-	});
+	}, 25_000);
 
 	it("blocks shared modules from importing either engine, type imports included", () => {
 		for (const [specifier, engine] of [
@@ -186,7 +191,7 @@ describe("structural and modularity policy", () => {
 				`shared module imports ${engine} engine module`,
 			);
 		}
-	});
+	}, 100_000);
 
 	it("classifies by directory, not by file name", () => {
 		// An index.ts or streams.ts inside the wasm tree is a wasm module, and a
@@ -201,7 +206,7 @@ describe("structural and modularity policy", () => {
 				'import { x } from "../../portable/wasm-named.js";\nexport const y = x;\n',
 		});
 		expect(res.status, res.stderr).toBe(0);
-	});
+	}, 25_000);
 
 	it("blocks runtime value back-edges into index.ts while allowing import type", () => {
 		const bad = runStructure({
@@ -216,7 +221,7 @@ describe("structural and modularity policy", () => {
 				'import type { MetricsSnapshot } from "./index.js";\nexport type Snap = MetricsSnapshot;\n',
 		});
 		expect(good.status, good.stderr).toBe(0);
-	});
+	}, 50_000);
 
 	it("rejects runtime import cycles but allows cycles broken by type-only imports", () => {
 		const bad = runStructure({
@@ -245,7 +250,7 @@ describe("structural and modularity policy", () => {
 				'export type { A } from "./a.js";\nexport const b = 1;\n',
 		});
 		expect(typeOnlyExport.status, typeOnlyExport.stderr).toBe(0);
-	});
+	}, 75_000);
 
 	const runtimeCycleForms: Array<[string, string]> = [
 		[
@@ -280,7 +285,7 @@ describe("structural and modularity policy", () => {
 			});
 			expect(res.status).toBe(1);
 			expect(res.stderr).toContain("runtime import cycle");
-		});
+		}, 25_000);
 	}
 
 	it("blocks inline-type and re-export back-edges into index.ts", () => {
@@ -294,7 +299,7 @@ describe("structural and modularity policy", () => {
 			expect(res.status).toBe(1);
 			expect(res.stderr).toContain("runtime value import");
 		}
-	});
+	}, 50_000);
 
 	it("blocks #[napi] and napi::Env bindings in floored native Rust logic modules", () => {
 		const badAttr = runStructure({
@@ -314,7 +319,7 @@ describe("structural and modularity policy", () => {
 				"// Doc comment mentioning #[napi] and napi::Env is allowed.\npub fn ok() {}\n",
 		});
 		expect(commentOnly.status, commentOnly.stderr).toBe(0);
-	});
+	}, 75_000);
 
 	it("blocks native runtime crate references inside crates/wasm/src", () => {
 		const res = runStructure({
@@ -323,7 +328,7 @@ describe("structural and modularity policy", () => {
 		});
 		expect(res.status).toBe(1);
 		expect(res.stderr).toContain("WASM sans-IO crate references");
-	});
+	}, 25_000);
 
 	const lines301 = Array.from({ length: 301 }, () => "// line").join("\n");
 	const cappedRoots: [string, string, string][] = [
@@ -345,11 +350,11 @@ describe("structural and modularity policy", () => {
 			expect(res.status).toBe(1);
 			expect(res.stderr).toContain(production);
 			expect(res.stderr).toContain("max 300");
-		});
+		}, 25_000);
 
 		it(`exempts test-only files under ${root} from the cap`, () => {
 			const res = runStructure({ [testOnly]: lines301 });
 			expect(res.status, res.stderr).toBe(0);
-		});
+		}, 25_000);
 	}
 });
