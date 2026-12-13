@@ -24,7 +24,6 @@ function codeOf(err: unknown): string | undefined {
 describe("admission refusals reach the client as E_LIMIT_EXCEEDED", () => {
 	it("maxHandshakesInFlight refusals", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-		if (!cert) return;
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",
@@ -64,7 +63,6 @@ describe("admission refusals reach the client as E_LIMIT_EXCEEDED", () => {
 
 	it("maxSessions closes", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-		if (!cert) return;
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",

@@ -24,7 +24,6 @@ describe("a closed native client session gives its UDP socket back", () => {
 				: "without a garbage collection",
 			async () => {
 				const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-				if (!cert) return;
 				const server = createServer({
 					port: 0,
 					host: "127.0.0.1",

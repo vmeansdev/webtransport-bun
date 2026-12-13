@@ -16,7 +16,6 @@ const INDEX = resolve(import.meta.dir, "../../../src/index.ts");
 describe("native client datagram sends", () => {
 	it("leave in call order when they go through the parking path", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-		if (!cert) return;
 		const received: number[] = [];
 		const server = createServer({
 			port: 0,

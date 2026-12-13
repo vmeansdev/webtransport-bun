@@ -30,9 +30,8 @@ type Harness = {
 	stop: () => Promise<void>;
 };
 
-function startServer(): Harness | undefined {
+function startServer(): Harness {
 	const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-	if (!cert) return undefined;
 	let gotSession!: (s: ServerSession) => void;
 	const session = new Promise<ServerSession>((r) => {
 		gotSession = r;
@@ -77,7 +76,6 @@ async function outcome(box: { value: Settled }): Promise<Settled> {
 describe("client bidi stream read when the server closes the session", () => {
 	it("unaccepted stream: the pending read rejects E_SESSION_CLOSED", async () => {
 		const h = startServer();
-		if (!h) return;
 		try {
 			const wt = new WebTransport(`https://127.0.0.1:${h.port}/x`, {
 				tls: { insecureSkipVerify: true },
@@ -103,7 +101,6 @@ describe("client bidi stream read when the server closes the session", () => {
 
 	it("unaccepted stream: a read issued after the close rejects E_SESSION_CLOSED", async () => {
 		const h = startServer();
-		if (!h) return;
 		try {
 			const wt = new WebTransport(`https://127.0.0.1:${h.port}/x`, {
 				tls: { insecureSkipVerify: true },
@@ -129,7 +126,6 @@ describe("client bidi stream read when the server closes the session", () => {
 
 	it("accepted stream with bytes sent: the pending read rejects E_SESSION_CLOSED (control)", async () => {
 		const h = startServer();
-		if (!h) return;
 		try {
 			const wt = new WebTransport(`https://127.0.0.1:${h.port}/x`, {
 				tls: { insecureSkipVerify: true },
@@ -160,7 +156,6 @@ describe("client bidi stream read when the server closes the session", () => {
 
 	it("delivered stream left alone on a live session: the client read stays pending, then errors on close", async () => {
 		const h = startServer();
-		if (!h) return;
 		try {
 			const wt = new WebTransport(`https://127.0.0.1:${h.port}/x`, {
 				tls: { insecureSkipVerify: true },
@@ -190,7 +185,6 @@ describe("client bidi stream read when the server closes the session", () => {
 
 	it("control: a stream the server FINed then closed reads data and a clean EOF", async () => {
 		const h = startServer();
-		if (!h) return;
 		try {
 			const wt = new WebTransport(`https://127.0.0.1:${h.port}/x`, {
 				tls: { insecureSkipVerify: true },
@@ -225,7 +219,6 @@ describe("client bidi stream read when the server closes the session", () => {
 describe("Node-stream client bidi when the server closes the session", () => {
 	it("unaccepted stream: the Duplex errors E_SESSION_CLOSED and does not emit 'end'", async () => {
 		const h = startServer();
-		if (!h) return;
 		try {
 			const client = await connect(`https://127.0.0.1:${h.port}/x`, {
 				tls: { insecureSkipVerify: true },

@@ -42,7 +42,6 @@ describe("handshakeTimeoutMs bounds the whole server-side handshake", () => {
 	// idle timeout, so a few hundred such packets locked new clients out.
 	it("releases the slot of a handshake that never completes", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-		if (!cert) return;
 		const initial = await captureClientInitial();
 		const server = createServer({
 			port: 0,
@@ -109,7 +108,6 @@ describe("handshakeLatency", () => {
 	// client's own connect() span and includes at least a TLS handshake.
 	it("measures the handshake, not just the CONNECT response", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-		if (!cert) return;
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",

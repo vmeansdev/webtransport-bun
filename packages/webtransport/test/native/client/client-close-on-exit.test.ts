@@ -13,7 +13,6 @@ const INDEX = resolve(import.meta.dir, "../../../src/index.ts");
 describe("client close survives an immediate process.exit()", () => {
 	it("the server sees every session close", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-		if (!cert) return;
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",

@@ -38,7 +38,6 @@ describe("bidi streams with both directions busy do not stall", () => {
 	for (const streams of [1, 16]) {
 		it(`echoes 1 MiB in 16 KiB writes on ${streams} concurrent stream(s)`, async () => {
 			const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-			if (!cert) return;
 			const server = createServer({
 				port: 0,
 				host: "127.0.0.1",

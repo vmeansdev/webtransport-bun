@@ -185,7 +185,6 @@ describe("server close terminal contract", () => {
 	it("reports reaped sessions with a distinct close reason", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 		expect(cert).not.toBeNull();
-		if (!cert) return;
 		let accepted!: () => void;
 		const serverHasSession = new Promise<void>((resolve) => {
 			accepted = resolve;
@@ -233,7 +232,6 @@ describe("promise-free datagram send", () => {
 	it("echoes without taking the parking N-API path", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 		expect(cert).not.toBeNull();
-		if (!cert) return;
 		let echoed = 0;
 		const server = createServer({
 			port: 0,
@@ -282,7 +280,6 @@ describe("promise-free datagram send", () => {
 	it("counts batched sends on the exposure meter", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 		expect(cert).not.toBeNull();
-		if (!cert) return;
 		let sent = 0;
 		const BATCH = 300;
 		const server = createServer({

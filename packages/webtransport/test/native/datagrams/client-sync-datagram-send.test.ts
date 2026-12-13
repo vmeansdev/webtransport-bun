@@ -40,7 +40,6 @@ describe("client promise-free datagram send", () => {
 	it("carries real client datagrams without the parking path", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 		expect(cert).not.toBeNull();
-		if (!cert) return;
 
 		const COUNT = 64;
 		let received = 0;

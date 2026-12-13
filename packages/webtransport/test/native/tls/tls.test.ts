@@ -31,7 +31,6 @@ function connectWithin(
 
 describe("certificate verification failures reject with E_TLS", () => {
 	it("an issuer the client does not trust", async () => {
-		if (!generatedCert) return;
 		const server = createServer({
 			host: "127.0.0.1",
 			port: 0,
@@ -48,7 +47,6 @@ describe("certificate verification failures reject with E_TLS", () => {
 	}, 15000);
 
 	it("a certificate that is not valid for the requested name", async () => {
-		if (!generatedCert) return;
 		const server = createServer({
 			host: "127.0.0.1",
 			port: 0,
@@ -67,7 +65,6 @@ describe("certificate verification failures reject with E_TLS", () => {
 	}, 15000);
 
 	it("a server with no certificate for the requested server name", async () => {
-		if (!generatedCert) return;
 		const server = createServer({
 			host: "127.0.0.1",
 			port: 0,
@@ -97,7 +94,6 @@ describe("certificate verification failures reject with E_TLS", () => {
 	}, 15000);
 
 	it("keeps the browser name under strictW3CErrors", async () => {
-		if (!generatedCert) return;
 		const server = createServer({
 			host: "127.0.0.1",
 			port: 0,
@@ -183,8 +179,7 @@ describe("TLS contract (P0.3)", () => {
 		}
 	}, 15000);
 
-	it("connect with serverName and caPem passes strict SNI/cert verification (when certs available)", async () => {
-		if (!generatedCert) return;
+	it("connect with serverName and caPem passes strict SNI/cert verification", async () => {
 		const port = nextPort(24460, 2000);
 
 		const server = createServer({
@@ -205,9 +200,6 @@ describe("TLS contract (P0.3)", () => {
 	}, 20000);
 
 	it("connect with caPem accepts option and is used for verification", async () => {
-		if (!generatedCert) {
-			return;
-		}
 		const port = nextPort(24460, 2000);
 		const server = createServer({
 			port,
@@ -226,7 +218,6 @@ describe("TLS contract (P0.3)", () => {
 	}, 20000);
 
 	it("allowPooling does not reuse an endpoint across distinct CA bundles", async () => {
-		if (!generatedCert) return;
 		const foreign = generateLocalhostCert();
 		if (!foreign) throw new Error("failed to generate foreign certificate");
 		const port = nextPort(24460, 2000);
@@ -337,7 +328,6 @@ describe("TLS contract (P0.3)", () => {
 			10,
 			"ec",
 		);
-		if (!shortCert) return;
 		const { X509Certificate, createHash } = await import("node:crypto");
 		// Hash the leaf (first PEM block), the cert the server actually presents.
 		const leafPem = `${shortCert.certPem.split("-----END CERTIFICATE-----")[0]}-----END CERTIFICATE-----\n`;
@@ -372,7 +362,6 @@ describe("TLS contract (P0.3)", () => {
 			"ec",
 			"sec1",
 		);
-		if (!sec1Cert) return;
 		expect(sec1Cert.keyPem).toContain("BEGIN EC PRIVATE KEY");
 		const { X509Certificate, createHash } = await import("node:crypto");
 		const leafPem = `${sec1Cert.certPem.split("-----END CERTIFICATE-----")[0]}-----END CERTIFICATE-----\n`;

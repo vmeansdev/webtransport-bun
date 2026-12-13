@@ -14,7 +14,6 @@ import { readWithTimeout } from "../../helpers/harness.js";
 describe("client stream errors carry their stable code", () => {
 	it("a peer reset reaches the client reader as WebTransportError E_STREAM_RESET", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
-		if (!cert) return;
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",

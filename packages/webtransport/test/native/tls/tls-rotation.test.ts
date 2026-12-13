@@ -26,7 +26,6 @@ const REFUSED_CONNECT_RETRY_MS = 1500;
 
 describe("TLS contract (P0.3)", () => {
 	it("server.updateCert rotates identity and keeps server available", async () => {
-		if (!generatedCert) return;
 		const port = nextPort(24460, 2000);
 		const nextCert = generateLocalhostCert();
 		if (!nextCert) {
@@ -103,7 +102,6 @@ describe("TLS contract (P0.3)", () => {
 	}, 25000);
 
 	it("server.updateCert failure leaves current identity and live sessions intact", async () => {
-		if (!generatedCert) return;
 		const port = nextPort(24460, 2000);
 		let resolveReady!: () => void;
 		const ready = new Promise<void>((r) => {
@@ -198,7 +196,6 @@ describe("TLS contract (P0.3)", () => {
 			await server.close();
 		}
 
-		if (!generatedCert) return;
 		const withDefault = createServer({
 			port: nextPort(24460, 2000),
 			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
@@ -223,7 +220,6 @@ describe("TLS contract (P0.3)", () => {
 	}, 20000);
 
 	it("a rotation refused for a reason other than TLS material is E_INVALID_ARGUMENT", async () => {
-		if (!generatedCert) return;
 		const server = createServer({
 			port: nextPort(24460, 2000),
 			tls: { certPem: generatedCert.certPem, keyPem: generatedCert.keyPem },
@@ -393,7 +389,6 @@ describe("TLS contract (P0.3)", () => {
 	}, 25000);
 
 	it("rejects invalid wildcard server names in tls.sni", () => {
-		if (!generatedCert) return;
 		expect(() =>
 			createServer({
 				port: nextPort(24460, 2000),
@@ -414,7 +409,6 @@ describe("TLS contract (P0.3)", () => {
 	});
 
 	it("rejects duplicate SNI names after normalization with both original inputs in the error", () => {
-		if (!generatedCert) return;
 		expect(() =>
 			createServer({
 				port: nextPort(24460, 2000),
@@ -681,7 +675,6 @@ describe("TLS contract (P0.3)", () => {
 	}, 20000);
 
 	it("replaceSniCerts rejects duplicate normalized names with both original inputs in the error", async () => {
-		if (!generatedCert) return;
 		const port = nextPort(24460, 2000);
 		const server = createServer({
 			port,
@@ -716,7 +709,6 @@ describe("TLS contract (P0.3)", () => {
 	// The same cases run against the WASM server in wasm-create-server.test.ts;
 	// both engines follow crates/conformance/sni-server-names.json.
 	it("SNI names are stored normalized and every entry point refuses a twin after normalization", async () => {
-		if (!generatedCert) return;
 		const pems = {
 			certPem: generatedCert.certPem,
 			keyPem: generatedCert.keyPem,
