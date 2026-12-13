@@ -13,10 +13,6 @@ import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	DATAGRAM_BATCH_MAX,
-	sendDatagramBatchChunked,
-} from "../../../src/native/datagrams/datagram-batch.js";
 import type { ClientSession, ServerSession } from "../../../src/index.js";
 import {
 	createServer,
@@ -24,7 +20,11 @@ import {
 	E_SESSION_CLOSED,
 	WebTransportError,
 } from "../../../src/index.js";
-import { nextWithTimeout } from "../../helpers/harness.js";
+import {
+	DATAGRAM_BATCH_MAX,
+	sendDatagramBatchChunked,
+} from "../../../src/native/datagrams/datagram-batch.js";
+import { nextWithTimeout, withTimeout } from "../../helpers/harness.js";
 import { connectWithRetry, nextPort } from "../../helpers/network.js";
 
 const BASE_PORT = 24_900;
@@ -49,7 +49,7 @@ async function withPair(body: (pair: Pair) => Promise<void>): Promise<void> {
 	const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
 		tls: { insecureSkipVerify: true },
 	});
-	const serverSession = await seen.promise;
+	const serverSession = await withTimeout(seen.promise, 5000, "batch accept");
 	const toServer = serverSession.incomingDatagrams()[Symbol.asyncIterator]();
 	const toClient = client.incomingDatagrams()[Symbol.asyncIterator]();
 	try {
@@ -99,9 +99,8 @@ describe("batched datagram send", () => {
 			const midway = server.metricsSnapshot().datagramsOut;
 			const serverBatched = await server.sendDatagramBatch([one]);
 			expect(serverBatched).toEqual({ sent: 1 });
-			expect(server.metricsSnapshot().datagramsOut - midway).toBe(
-				midway - before,
-			);
+			expect(midway - before).toBe(1);
+			expect(server.metricsSnapshot().datagramsOut - midway).toBe(1);
 
 			const received = await receive(toClient, 2, "server batch-of-1");
 			expect(received[0]).toEqual(one);
@@ -191,7 +190,11 @@ describe("batched datagram send", () => {
 
 			// Datagrams are unreliable; what is pinned here is that the caller
 			// never met the cap, not that loopback dropped nothing.
-			const received = await receive(toServer, count, "over-cap batch");
+			const received = await receive(
+				toServer,
+				DATAGRAM_BATCH_MAX + 1,
+				"over-cap batch",
+			);
 			expect(received.length).toBeGreaterThan(DATAGRAM_BATCH_MAX);
 			expect(received[0]).toEqual(batch[0] as Uint8Array);
 		});
@@ -201,31 +204,41 @@ describe("batched datagram send", () => {
 describe("batched datagram send — chunking", () => {
 	const sender = (results: Array<{ sent: number; code?: string }>) => {
 		const chunks: number[] = [];
+		const submitted: Uint8Array[] = [];
 		let call = 0;
 		return {
+			submitted,
 			chunks,
 			send: async (chunk: Uint8Array[]) => {
 				chunks.push(chunk.length);
+				submitted.push(...chunk);
 				return results[call++] ?? { sent: chunk.length };
 			},
 		};
 	};
 
 	it("splits a long array into cap-sized native calls and reports the total", async () => {
-		const { chunks, send } = sender([]);
-		const datagrams = Array.from({ length: 1000 }, () => payload(1, 8));
+		const { chunks, send, submitted } = sender([]);
+		const datagrams = Array.from(
+			{ length: 1000 },
+			(_, i) => new Uint8Array([i >> 8, i & 255]),
+		);
 		expect(await sendDatagramBatchChunked(send, datagrams)).toEqual({
 			sent: 1000,
 		});
 		expect(chunks).toEqual([256, 256, 256, 232]);
+		expect(submitted).toEqual(datagrams);
 	});
 
 	it("stops at the first failing chunk and reports the absolute index", async () => {
-		const { chunks, send } = sender([
+		const { chunks, send, submitted } = sender([
 			{ sent: 256 },
 			{ sent: 40, code: E_QUEUE_FULL },
 		]);
-		const datagrams = Array.from({ length: 1000 }, () => payload(1, 8));
+		const datagrams = Array.from(
+			{ length: 1000 },
+			(_, i) => new Uint8Array([i >> 8, i & 255]),
+		);
 		expect(await sendDatagramBatchChunked(send, datagrams)).toEqual({
 			sent: 296,
 			code: E_QUEUE_FULL,
@@ -233,7 +246,8 @@ describe("batched datagram send — chunking", () => {
 		expect(chunks).toEqual([256, 256]);
 		// 296 is the absolute index of the failing element in the caller's
 		// array, not an offset into chunk 2.
-		expect(datagrams[296]).toBeDefined();
+		expect(submitted).toEqual(datagrams.slice(0, 512));
+		expect(submitted[296]).toEqual(Uint8Array.of(1, 40));
 	});
 
 	/**
@@ -295,18 +309,14 @@ describe("the datagram batch cap", () => {
 		const nativeSrc = fileURLToPath(
 			new URL("../../../../../crates/native/src/", import.meta.url),
 		);
-		const clientSubfiles = readdirSync(join(nativeSrc, "client"))
-			.filter((name) => name.endsWith(".rs") && !name.endsWith("_tests.rs"))
-			.map((name) => `client/${name}`);
-		for (const file of [
-			"session.rs",
-			"client.rs",
-			...clientSubfiles,
-			"session_napi.rs",
-			"session_registry.rs",
-		]) {
+		const definitions: string[] = [];
+		for (const file of readdirSync(nativeSrc, { recursive: true })) {
+			if (!file.endsWith(".rs") || file.endsWith("_tests.rs")) continue;
 			const source = readFileSync(join(nativeSrc, file), "utf8");
-			expect([...source.matchAll(/BATCH_MAX:\s*u32\s*=/g)].length).toBe(0);
+			for (const _match of source.matchAll(/\bconst\s+\w*BATCH_MAX\s*:/g)) {
+				definitions.push(file);
+			}
 		}
+		expect(definitions).toEqual(["datagram_batch.rs"]);
 	});
 });

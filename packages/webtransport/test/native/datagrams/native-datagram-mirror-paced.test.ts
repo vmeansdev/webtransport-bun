@@ -8,7 +8,7 @@
  * runs too.
  *
  * What is pinned here is everything the synchronous envelope pins, moved to
- * where a paced call can honestly answer it: admission is a set and not a
+ * where a paced call can honestly answer it: admission is an ordered
  * prefix, transport conditions are reports and never throws, owner scoping and
  * duplicate delivery survive the schedule, the governor's verdict reaches the
  * caller deferred rather than not at all, and the reports ring is bounded and
@@ -20,7 +20,6 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { DATAGRAM_MIRROR_MAX } from "../../../src/native/datagrams/datagram-mirror.js";
 import type {
 	ClientSession,
 	LimitsOptions,
@@ -36,7 +35,7 @@ import {
 	E_UNSUPPORTED_ARGUMENT,
 	WebTransportError,
 } from "../../../src/index.js";
-import { nextWithTimeout } from "../../helpers/harness.js";
+import { nextWithTimeout, withTimeout } from "../../helpers/harness.js";
 import { connectWithRetry, nextPort } from "../../helpers/network.js";
 
 const BASE_PORT = 26_100;
@@ -87,7 +86,11 @@ async function withSubscribers(
 			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
 				tls: { insecureSkipVerify: true },
 			});
-			const serverSession = await (waiters[i] as Promise<ServerSession>);
+			const serverSession = await withTimeout(
+				waiters[i] as Promise<ServerSession>,
+				5000,
+				"mirror subscriber accepted",
+			);
 			subscribers.push({
 				server: serverSession,
 				client,
@@ -168,21 +171,6 @@ async function awaitScheduleIdle(
 	}
 }
 
-/** Wait until the schedule has no outstanding work, or the budget runs out. */
-async function drainSchedule(
-	server: WebTransportServer,
-	budgetMs = 5000,
-): Promise<void> {
-	const deadline = Date.now() + budgetMs;
-	while (Date.now() < deadline) {
-		const pending = JSON.parse(
-			__TESTING__.serverInternals(server).__pacerStatsJson?.() ?? "{}",
-		).pendingTargets as number | undefined;
-		if (pending === undefined || pending === 0) return;
-		await Bun.sleep(10);
-	}
-}
-
 describe("paced mirror: without the pacer", () => {
 	it.if(!PACED)(
 		"P-T0: the paced send refuses with a typed error and the reader stays silent",
@@ -227,7 +215,7 @@ describe("paced mirror: without the pacer", () => {
 				).toThrow(TypeError);
 				expect(() =>
 					server.sendDatagramMirrorPaced(
-						new Array<string>(DATAGRAM_MIRROR_MAX + 1).fill(ids[0] as string),
+						new Array<string>(10_001).fill(ids[0] as string),
 						payload(0xa1),
 					),
 				).toThrow(RangeError);
@@ -326,7 +314,7 @@ describe("paced mirror: on the schedule", () => {
 				// The drain barrier is what makes this rate-independent: the
 				// counter is read once the schedule has nothing outstanding,
 				// not at whatever instant the call returned.
-				await drainSchedule(server);
+				await awaitScheduleIdle(server, "duplicate delivery");
 				expect(only.server.metricsSnapshot().datagramsOut - before).toBe(2);
 				expect(server.readMirrorReports()).toEqual([]);
 
@@ -401,7 +389,8 @@ describe("paced mirror: on the schedule", () => {
 				// below and not the pacer thread's progress.
 				await awaitScheduleIdle(server, "P-R1 schedule");
 
-				const first = await drainReports(server, 2, 5000, 2);
+				expect(server.readMirrorReports(0)).toEqual([]);
+				const first = server.readMirrorReports(2);
 				expect(first.map((r) => r.target)).toEqual(["gone-a", "gone-b"]);
 				const rest = await drainReports(server, 1, 5000, 8);
 				expect(rest.map((r) => r.target)).toEqual(["gone-c"]);
@@ -424,10 +413,7 @@ describe("paced mirror: on the schedule", () => {
 				// One call, every target dead: the queue bound decides how many
 				// are admitted and every admitted one becomes a report, which is
 				// the cheapest way to overrun a 4,096-entry ring.
-				const targets = Array.from(
-					{ length: DATAGRAM_MIRROR_MAX },
-					(_, i) => `absent-${i}`,
-				);
+				const targets = Array.from({ length: 10_000 }, (_, i) => `absent-${i}`);
 				const admission = server.sendDatagramMirrorPaced(
 					targets,
 					payload(0xb6),
@@ -437,12 +423,13 @@ describe("paced mirror: on the schedule", () => {
 				);
 				// Refusal at admission is its own signal, distinct from the
 				// E_QUEUE_FULL reports a starved target produces later.
-				for (const refusal of admission.refused) {
+				for (const [offset, refusal] of admission.refused.entries()) {
+					expect(refusal.index).toBe(admission.admitted + offset);
 					expect(refusal.error.code).toBe(E_QUEUE_FULL);
 					expect(targets[refusal.index]).toBe(refusal.target);
 				}
 
-				await drainSchedule(server, 30_000);
+				await awaitScheduleIdle(server, "overflow", 30_000);
 				const drained: MirrorReport[] = [];
 				const deadline = Date.now() + 10_000;
 				for (;;) {
@@ -475,7 +462,12 @@ describe("paced mirror: on the schedule", () => {
 				// handed over nor counted as lost means the path is lying.
 				expect(drained.length + dropped).toBe(failures);
 				// Bounded by construction, not by how promptly the caller polled.
-				expect(drained.length).toBeLessThanOrEqual(4096);
+				expect(drained.map((r) => r.target)).toEqual(
+					targets.slice(admission.admitted - 4096, admission.admitted),
+				);
+				expect(drained.every((r) => r.error.code === E_SESSION_CLOSED)).toBe(
+					true,
+				);
 			});
 		},
 		90_000,
@@ -489,7 +481,8 @@ describe("paced mirror: on the schedule", () => {
 				const before = server.metricsSnapshot();
 				expect(before.datagramMirrorPacedCalls).toBe(0);
 				expect(before.datagramMirrorPacedTargets).toBe(0);
-				const asyncBefore = before.datagramSendsAsync ?? 0;
+				const asyncBefore = before.datagramSendsAsync;
+				expect(asyncBefore).toBeNumber();
 
 				server.sendDatagramMirrorPaced([...ids, "absent"], payload(0xb7));
 
@@ -501,7 +494,7 @@ describe("paced mirror: on the schedule", () => {
 				expect(after.datagramMirrorCalls).toBe(0);
 				expect(after.datagramMirrorTargets).toBe(0);
 				// No promise was handed to JavaScript here either.
-				expect(after.datagramSendsAsync ?? 0).toBe(asyncBefore);
+				expect(after.datagramSendsAsync).toBe(asyncBefore);
 
 				await drainReports(server, 1);
 			});

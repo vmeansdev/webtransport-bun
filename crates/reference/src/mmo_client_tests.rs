@@ -1224,6 +1224,7 @@ fn per_shard_windows_mirror_the_process_windows_for_the_sessions_shard() {
         shared.shard(Some(2)),
     );
     let shard = &shared.shards[2];
+    assert_eq!(parse_report(&shard.steady_drain.rtt.to_json())["count"], 1);
     assert_eq!(
         shared.steady_drain.rtt.to_json(),
         shard.steady_drain.rtt.to_json()

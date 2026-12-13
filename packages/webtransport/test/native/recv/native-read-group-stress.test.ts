@@ -14,21 +14,21 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	const CHUNK = 1000;
 	const pattern = (s, i) => (s * 31 + i) % 251;
 
-	async function drain(readable) {
-		const r = readable.getReader();
-		let n = 0, sum = 0, chunks = 0;
-		for (;;) {
-			const { done, value } = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "drain read");
-			if (done) break;
-			chunks++;
-			n += value.byteLength;
-			for (let i = 0; i < value.length; i++) sum = (sum + value[i] * ((n - value.length + i) % 7 + 1)) % 65521;
-		}
-		return { n, sum, chunks };
-	}
+	async function drain(readable, expected, byob = false) {
+        const r = byob ? readable.getReader({mode:"byob"}) : readable.getReader();
+        let n = 0;
+        for (;;) {
+            const { done, value } = await guard(childWait.readWithTimeout(r, 30000, "child pull", byob ? new Uint8Array(777) : undefined), 10_000, "drain read");
+            if (done) break;
+            for (const byte of value) {
+                if (byte !== expected(n)) throw new Error("incorrect stream byte at offset " + n);
+                n++;
+            }
+        }
+        return n;
+    }
 
-	const serverSeen = [];
-	let resolveServer;
+    let resolveServer;
 	const serverDone = new Promise((r) => { resolveServer = r; });
 	const server = createServer({
 		port: 0,
@@ -41,7 +41,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			for (let s = 0; s < STREAMS; s++) {
 				const { value: stream } = await guard(childWait.readWithTimeout(bidi, 30000, "child pull"), 10_000, "server accept bidi " + s);
 				work.push((async () => {
-					const got = await drain(stream.readable);
+					const got = await drain(stream.readable, i => pattern(s, i));
 					const w = stream.writable.getWriter();
 					for (let sent = 0; sent < TOTAL; sent += CHUNK) {
 						await guard(w.write(new Uint8Array(CHUNK).fill(pattern(5, sent / CHUNK))), 10_000, "server echo write");
@@ -51,21 +51,10 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 				})());
 			}
 			const { value: recv } = await guard(childWait.readWithTimeout(uni, 30000, "child pull"), 10_000, "server accept uni");
-			const uniGot = await drain(recv);
+			const uniGot = await drain(recv, i => pattern(99, i));
 			resolveServer({ bidi: await guard(Promise.all(work), 30_000, "server bidi drains"), uni: uniGot });
 		},
 	});
-
-	function expected(seed) {
-		let n = 0, sum = 0;
-		for (let sent = 0; sent < TOTAL; sent += CHUNK) {
-			const v = new Uint8Array(CHUNK);
-			for (let i = 0; i < CHUNK; i++) v[i] = pattern(seed, sent + i);
-			n += v.length;
-			for (let i = 0; i < v.length; i++) sum = (sum + v[i] * ((n - v.length + i) % 7 + 1)) % 65521;
-		}
-		return { n, sum };
-	}
 
 	const wt = new WebTransport("https://127.0.0.1:" + server.address.port, {
 		tls: { insecureSkipVerify: true },
@@ -83,23 +72,10 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			}
 			await guard(w.close(), 10_000, "client close " + s);
 		})();
-		if (s === 0) {
-			// BYOB on the client's direct readable.
-			const r = readable.getReader({ mode: "byob" });
-			echoes.push((async () => {
-				let n = 0;
-				for (;;) {
-					const { done, value } = await guard(childWait.readWithTimeout(r, 30000, "child pull", new Uint8Array(777)), 10_000, "client byob read");
-					if (done) break;
-					n += value.byteLength;
-				}
-				return { n };
-			})());
-		} else {
-			echoes.push(drain(readable).then((x) => ({ n: x.n })));
-		}
-	}
-	const uw = (await guard(wt.createUnidirectionalStream(), 10_000, "client open uni")).getWriter();
+		// The first client stream uses BYOB with unaligned read boundaries.
+        echoes.push(drain(readable, i => pattern(5, Math.floor(i / CHUNK)), s === 0));
+    }
+    const uw = (await guard(wt.createUnidirectionalStream(), 10_000, "client open uni")).getWriter();
 	for (let sent = 0; sent < TOTAL; sent += CHUNK) {
 		const v = new Uint8Array(CHUNK);
 		for (let i = 0; i < CHUNK; i++) v[i] = pattern(99, sent + i);
@@ -112,9 +88,9 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		cfg: __TESTING__.readGroupConfigForTests(),
 		group: __TESTING__.readGroupDiagnosticsSnapshotForTests(),
 		state: __TESTING__.readGroupStateSnapshotForTests(),
-		bidiOk: got.bidi.map((g, s) => g.n === expected(s).n && g.sum === expected(s).sum),
-		uniOk: got.uni.n === expected(99).n && got.uni.sum === expected(99).sum,
-		echo: echo.map((e) => e.n),
+		bidiOk: got.bidi.map(n => n === TOTAL),
+		uniOk: got.uni === TOTAL,
+		echo,
 		handles: __TESTING__.nativeStreamHandlesSnapshotForTests(),
 	});
 	wt.close();
@@ -586,6 +562,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	const values = await guard(Promise.all(pending), 10_000, "payload reads");
 	report({
 		lengths: values.map((v) => v.value?.byteLength ?? -1),
+        intact: values.every((v, i) => !v.done && v.value.every(byte => byte === i)),
 		group: __TESTING__.readGroupDiagnosticsSnapshotForTests(),
 	});
 	wt.close();
@@ -602,9 +579,11 @@ describe("one crossing for many streams (r4 N-1)", () => {
 			}),
 		) as {
 			lengths: number[];
+			intact: boolean;
 			group: { crossings: number; maxEntriesPerCrossing: number };
 		};
 		expect(res.lengths).toEqual(new Array(6).fill(1000));
+		expect(res.intact).toBe(true);
 		expect(res.group.maxEntriesPerCrossing).toBe(6);
 	}, 60_000);
 });

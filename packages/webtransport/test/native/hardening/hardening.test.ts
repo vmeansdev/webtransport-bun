@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 import {
-	type connect,
+	connect,
 	createServer,
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
@@ -18,6 +18,7 @@ import {
 import {
 	createHarness,
 	forEachWithTimeout,
+	nextWithTimeout,
 	readWithTimeout,
 	waitFor,
 	withTimeout,
@@ -100,22 +101,30 @@ describe("error-code mapping", () => {
 	}, 10000);
 
 	it("connect to unreachable host returns WebTransportError", async () => {
+		const sink = await Bun.udpSocket({
+			hostname: "127.0.0.1",
+			port: 0,
+			socket: { data() {} },
+		});
 		try {
-			await trackedConnect("https://127.0.0.1:19999", {
-				limits: { handshakeTimeoutMs: 2000 },
+			const attempt = connect(`https://127.0.0.1:${sink.port}`, {
+				limits: { handshakeTimeoutMs: 300 },
 			});
-			expect(true).toBe(false);
-		} catch (e: any) {
-			expect(e).toBeInstanceOf(WebTransportError);
+			await expect(attempt).rejects.toBeInstanceOf(WebTransportError);
+			await expect(attempt).rejects.toMatchObject({
+				code: E_HANDSHAKE_TIMEOUT,
+			});
+		} finally {
+			sink.close();
 		}
 	}, 10000);
 
-	it("all E_* codes are exported strings", () => {
-		expect(typeof E_SESSION_CLOSED).toBe("string");
-		expect(typeof E_QUEUE_FULL).toBe("string");
-		expect(typeof E_BACKPRESSURE_TIMEOUT).toBe("string");
-		expect(typeof E_HANDSHAKE_TIMEOUT).toBe("string");
-		expect(typeof E_INTERNAL).toBe("string");
+	it("common E_* codes retain their exported values", () => {
+		expect(E_SESSION_CLOSED).toBe("E_SESSION_CLOSED");
+		expect(E_QUEUE_FULL).toBe("E_QUEUE_FULL");
+		expect(E_BACKPRESSURE_TIMEOUT).toBe("E_BACKPRESSURE_TIMEOUT");
+		expect(E_HANDSHAKE_TIMEOUT).toBe("E_HANDSHAKE_TIMEOUT");
+		expect(E_INTERNAL).toBe("E_INTERNAL");
 	});
 });
 
@@ -142,7 +151,16 @@ describe("close-path promise settlement", () => {
 		});
 
 		const closedPromise = client.closed;
+		await waitFor(
+			() => serverSession,
+			Boolean,
+			5000,
+			25,
+			"server session accepted",
+		);
+		const serverClosed = serverSession.closed;
 		await server.close();
+		await withTimeout(serverClosed, 5000, "server session settled");
 
 		const info = await Promise.race([
 			closedPromise,
@@ -294,12 +312,18 @@ describe("client metricsSnapshot", () => {
 
 		const reply = await replyPromise;
 		expect(reply).not.toBeNull();
-		expect(reply.length).toBe(3);
+		expect([...reply]).toEqual([10, 20, 30]);
 		stream.end();
 
-		await Bun.sleep(500);
-		const snapAfter = client.metricsSnapshot();
-		expect(typeof snapAfter.queuedBytes).toBe("number");
+		const snapAfter = await waitFor(
+			() => client.metricsSnapshot(),
+			(snap) => snap.queuedBytes === 0 && snap.streamsActive === 0,
+			3000,
+			25,
+			"client stream and queue drain",
+		);
+		expect(snapAfter.queuedBytes).toBe(0);
+		expect(snapAfter.streamsActive).toBe(0);
 
 		await server.close();
 	}, 10000);
@@ -402,6 +426,7 @@ describe("metrics consistency after stress burst", () => {
 
 		await server.close();
 		const postClose = server.metricsSnapshot();
+		expect(postClose.queuedBytesGlobal).toBe(0);
 		expect(postClose.sessionsActive).toBe(0);
 		expect(postClose.sessionTasksActive).toBe(0);
 		expect(postClose.streamTasksActive).toBe(0);
@@ -585,10 +610,37 @@ describe("native memory release", () => {
 	it("releaseNativeMemory during active sessions does not disturb delivery", async () => {
 		const port = nextPort(BASE_PORT, 1000);
 		let received = 0;
+		const delivered = Promise.withResolvers<number[]>();
 		const server = trackedCreateServer({
 			port,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
+				void (async () => {
+					const incoming =
+						s.incomingBidirectionalStreams[Symbol.asyncIterator]();
+					const first = await nextWithTimeout(
+						incoming,
+						10000,
+						"release memory stream",
+					);
+					if (first.done) throw new Error("session ended without stream");
+					const reader = first.value.readable.getReader();
+					const bytes: number[] = [];
+					try {
+						for (let i = 0; i < 3; i++) {
+							const part = await readWithTimeout(
+								reader,
+								5000,
+								"release memory bytes",
+							);
+							if (part.done) return bytes;
+							bytes.push(...part.value);
+						}
+						throw new Error("missing stream FIN");
+					} finally {
+						reader.releaseLock();
+					}
+				})().then(delivered.resolve, delivered.reject);
 				await forEachWithTimeout(
 					s.incomingDatagrams(),
 					10000,
@@ -625,6 +677,13 @@ describe("native memory release", () => {
 		stream.write(new Uint8Array([43]));
 		stream.end();
 
+		expect(
+			await withTimeout(
+				delivered.promise,
+				5000,
+				"delivery across memory release",
+			),
+		).toEqual([42, 43]);
 		expect(received).toBeGreaterThanOrEqual(20);
 		await client.close();
 		await server.close();
