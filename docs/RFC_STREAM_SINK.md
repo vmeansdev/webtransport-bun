@@ -175,7 +175,10 @@ contiguous space from the TAIL position to the region end, and every `recLen` a 
   property-tested across tail positions.
 - Open-time sizing rule: `32 + maxPayload ≤ dataCapacity/4` AND
   `32 + maxPayload ≤ dataCapacity − 128 − 32`, where `maxPayload` is the raw read cap
-  (`min(64 KiB, dataCapacity/4)`, producer-controlled) or `framing.maxFrameBytes`. Violation →
+  (`min(64 KiB, dataCapacity/4 − 32)` for the native producer) or
+  `framing.maxFrameBytes`. The WASM producer splits raw data at
+  `dataCapacity/4 − 32`. The low-level ring writer accepts test rings as
+  small as 1,024 bytes. Public sinks still require at least 64 KiB. Violation →
   synchronous `E_SINK_BAD_OPTIONS`.
 
 **Memory ordering.**
@@ -246,7 +249,7 @@ spawns the sink task on `RUNTIME`. **The sink task owns no napi values** — the
 rejected-async self-ref leak class (client_stream.rs:1435) is structurally impossible on the hot
 path.
 
-**Sink task.** Owns the RecvStream; loops `read_chunk(min(64 KiB, cap/4), true)` directly
+**Sink task.** Owns the RecvStream; loops `read_chunk(min(64 KiB, cap/4 − 32), true)` directly
 (zero-copy discard precedent, client_stream.rs:224–240), bypassing the mpsc bridge entirely.
 Framing mode runs an incremental deframer (shape of `@33b304df` frame_sink.rs `Deframer`, its
 unit tests carried over) with a staging buffer only for frames split across chunks; whole frames

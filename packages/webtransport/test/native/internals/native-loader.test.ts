@@ -82,12 +82,21 @@ describe("detectLibc", () => {
 		const report = {
 			getReport: () => ({ header: { glibcVersionRuntime: "2.36" } }),
 		};
-		expect(detectLibc("linux", report, none, "x64")).toBe("glibc");
+		// An available musl loader must not override explicit glibc identification.
+		expect(detectLibc("linux", report, () => true, "x64")).toBe("glibc");
 	});
 	it("is musl when no glibc version is reported and the musl loader exists", () => {
 		const report = { getReport: () => ({ header: {} }) };
 		const exists = (p: string) => p === "/lib/ld-musl-x86_64.so.1";
 		expect(detectLibc("linux", report, exists, "x64")).toBe("musl");
+		expect(
+			detectLibc(
+				"linux",
+				report,
+				(p) => p === "/lib/ld-musl-aarch64.so.1",
+				"arm64",
+			),
+		).toBe("musl");
 	});
 	it("never throws and defaults to glibc", () => {
 		const report = {

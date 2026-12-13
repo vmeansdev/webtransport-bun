@@ -274,3 +274,29 @@ valid or expire within one hour.
 
 The game smoke test runs 20 players for 2,500 ms. Require acknowledgements
 for at least 90% of actions and delivery of more than half the snapshots.
+
+### Internal resource and protocol invariants
+
+- Report outstanding native operations in lane order as space-separated
+  `name=count` entries, omitting empty lanes. Use `none` for no pending
+  work. Dropping a guard releases its count. Forgetting an idle owner
+  removes its entry.
+- Keep the first native stream abort code. Wake parked subscribers and
+  replay the code to later subscribers. If completion and abort are both
+  ready, abort wins. Coalesce concurrent receive-disposal watches and
+  start none after closure. A byte target for batching whole chunks may
+  be exceeded by the final chunk. It never relaxes the reservation limit.
+- Strip a leading N-API `GenericFailure, ` status before mapping errors.
+  Mapping an already classified message must preserve it byte for byte.
+  An unknown upstream failure gets one `E_INTERNAL` classification with a
+  single `codeless` marker.
+- Allocate WASM endpoint handles consecutively from one through the
+  maximum unsigned 32-bit value. Zero indicates permanent exhaustion.
+  Subsequent allocations fail with `E_LIMIT_EXCEEDED` without reuse.
+- Limit decoded HTTP/3 field sections to 64 KiB and 256 fields. Bound
+  outstanding QPACK sections to 128. For ordinary peers ignore per-stream
+  flow-control capsules. In negotiated multi-session mode such a capsule
+  ends only the offending session and identifies the per-stream violation.
+- For the reference MMO client, trim `MMO_CLIENT_QOS` and treat unset or
+  empty values as opt-out. Accept only the case-sensitive class names
+  `user-interactive` and `user-initiated`.
