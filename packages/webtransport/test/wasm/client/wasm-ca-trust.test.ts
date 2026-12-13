@@ -1,26 +1,26 @@
 import { describe, expect, test } from "bun:test";
+import { E_TLS } from "../../../src/shared/errors.js";
 import {
 	connectWasm,
 	createUnifiedClient,
 	normalizeWasmEndpointOptions,
 } from "../../../src/wasm/api.js";
 import {
-	WasmEndpoint,
-	type WasmSessionEvents,
-} from "../../../src/wasm/endpoint/endpoint.js";
-import { E_TLS } from "../../../src/shared/errors.js";
-import { createServer as createWasmServer } from "../../../src/wasm/server/wasm-create-server.js";
-import {
 	wasmCaFingerprint,
 	wasmPoolKey,
 } from "../../../src/wasm/client/wasm-endpoint-pool.js";
+import {
+	WasmEndpoint,
+	type WasmSessionEvents,
+} from "../../../src/wasm/endpoint/endpoint.js";
+import { createServer as createWasmServer } from "../../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
-import { generateTestCaChain } from "../../helpers/wasm-test-ca.js";
 import { withTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
 } from "../../helpers/wasm-availability.js";
+import { generateTestCaChain } from "../../helpers/wasm-test-ca.js";
 
 const wasm = wasmAvailable
 	? await loadWasmModule()
@@ -314,14 +314,18 @@ describe.skipIf(!wasmAvailable)("wasm client CA-root trust", () => {
 
 	test("an empty trust configuration is refused wasm-side", () => {
 		const relay = new InMemoryRelay();
-		expect(() =>
+		let failure: unknown;
+		try {
 			WasmEndpoint.createCaVerifiedClient(
 				wasm,
 				relay.a,
 				"127.0.0.1:5544",
 				"127.0.0.1:4433",
 				"",
-			),
-		).toThrow(/certHashesBase64 missing|E_TLS/);
+			);
+		} catch (error) {
+			failure = error;
+		}
+		expect(failure).toMatchObject({ code: E_TLS });
 	});
 });

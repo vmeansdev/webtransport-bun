@@ -275,7 +275,7 @@ fn client_trust_from_config_picks_pinning_or_ca_roots() {
 
     let err =
         ClientTrust::from_config(&serde_json::json!({})).expect_err("no trust model supplied");
-    assert!(err.contains("certHashesBase64 missing"));
+    assert_eq!(err, "E_TLS: certHashesBase64 missing");
 
     // A malformed pin still maps to the pin-specific E_TLS error.
     let err = ClientTrust::from_config(&serde_json::json!({ "certHashesBase64": "!!" }))
