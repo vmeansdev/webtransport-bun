@@ -59,7 +59,7 @@ export type Rig = {
 	 * `log`, `debug` and `limits` passed through; `untrusted` connects
 	 * without trusting the server's certificate.
 	 */
-	openRoot(options?: RootClientOptions): Promise<StreamOpener>;
+	openRoot(options?: RootClientOptions): Promise<RootSession>;
 	close(): Promise<void>;
 };
 
@@ -217,7 +217,7 @@ export async function startRig(
 					"native connect",
 				);
 				clients.push(session);
-				return session as unknown as StreamOpener;
+				return session as unknown as RootSession;
 			},
 			async close() {
 				for (const c of clients) c.close();
@@ -336,7 +336,7 @@ export async function startRig(
 					...(untrusted ? { certHashBase64: btoa("x".repeat(32)) } : {}),
 				} as WasmConnectOptions,
 			);
-			return client as unknown as StreamOpener;
+			return client as unknown as RootSession;
 		},
 		async close() {
 			for (const c of clients) c.close();
@@ -657,6 +657,10 @@ export async function withBudgetRig<T>(
 		await rig.close();
 	}
 }
+
+type RootSession = StreamOpener & {
+	readonly closed: Promise<{ code?: number; reason?: string }>;
+};
 
 export type StreamOpener = {
 	createBidirectionalStream(options?: {
