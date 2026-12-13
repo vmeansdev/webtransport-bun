@@ -107,7 +107,7 @@ type ParityHarness = {
 	/**
 	 * Drive this backend's client into a bounded handshake timeout and return
 	 * the rejection. Never awaits an unbounded network wait: native uses its
-	 * own 150ms deadline against TEST-NET, wasm dials an unbound relay address.
+	 * own 150ms deadline against a silent loopback socket, wasm dials an unbound relay address.
 	 */
 	handshakeTimeoutError: (opts: ParityOpenOptions) => Promise<unknown>;
 	/**
@@ -202,19 +202,27 @@ async function createNativeHarness(
 			await server.close();
 		},
 		async handshakeTimeoutError(clientOpts) {
-			// 192.0.2.1 (TEST-NET) is unroutable; our own 150ms deadline bounds
-			// the wait, and a refused connect can win with E_INTERNAL.
-			const wt = new WebTransport("https://192.0.2.1:443", {
-				tls: { insecureSkipVerify: true },
-				limits: { handshakeTimeoutMs: 150 },
-				...clientOpts,
+			// A bound socket consumes packets without replying. A port refusal cannot win the race.
+			const silent = await Bun.udpSocket({
+				hostname: "127.0.0.1",
+				port: 0,
+				socket: { data() {} },
 			});
-			return wt.ready.then(
-				() => {
-					throw new Error("expected ready to reject");
-				},
-				(error: unknown) => error,
-			);
+			try {
+				const wt = new WebTransport(`https://127.0.0.1:${silent.port}`, {
+					tls: { insecureSkipVerify: true },
+					limits: { handshakeTimeoutMs: 150 },
+					...clientOpts,
+				});
+				return await wt.ready.then(
+					() => {
+						throw new Error("expected ready to reject");
+					},
+					(error: unknown) => error,
+				);
+			} finally {
+				silent.close();
+			}
 		},
 		async queueFullDatagramError(clientOpts) {
 			// SCOPE: this exercises the JS error-remap layer only — the

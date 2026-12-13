@@ -4,7 +4,7 @@
  * Linked to docs/PARITY_MATRIX.md rows.
  *
  * Option-validation + lifecycle cases honor WEBTRANSPORT_PARITY_BACKEND=wasm.
- * Native-only cases (TEST-NET handshake timeout, synthetic native session) skip
+ * Native-only cases (loopback handshake timeout, synthetic native session) skip
  * under the wasm selector.
  */
 
@@ -17,7 +17,6 @@ import {
 	WebTransport,
 	WebTransportError,
 } from "../../src/index.js";
-import { __TESTING__ } from "../../src/internal.js";
 import {
 	createParityHarness,
 	isWasmParityBackend,
@@ -74,42 +73,47 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 		});
 
 		test("lifecycle ordering: ready resolves before closed (PARITY_MATRIX: Session lifecycle)", async () => {
-			const wt = await harness.open({});
-			expect(wt.closed).toBeDefined();
+			const wt = harness.construct({});
+			const order: string[] = [];
+			const closed = wt.closed.then(() => order.push("closed"));
+			await wt.ready.then(() => order.push("ready"));
+			expect(order).toEqual(["ready"]);
 			wt.close();
-			await wt.closed.catch(() => {});
+			await closed;
+			expect(order).toEqual(["ready", "closed"]);
 		});
-
 		test("strictW3CErrors: handshake timeout uses TimeoutError name when enabled", async () => {
 			const err = await harness.handshakeTimeoutError({
 				strictW3CErrors: true,
 			});
 			expect(err).toBeInstanceOf(WebTransportError);
-			// Native races a real unreachable address; a refused connect that
-			// wins reports E_INTERNAL and carries no timeout name to assert.
-			if ((err as WebTransportError).code === E_HANDSHAKE_TIMEOUT) {
-				expect((err as WebTransportError).name).toBe("TimeoutError");
-			}
+			expect(err).toMatchObject({
+				code: E_HANDSHAKE_TIMEOUT,
+				name: "TimeoutError",
+			});
 		});
 
 		test("strictW3CErrors: default preserves WebTransportError name", async () => {
 			const err = await harness.handshakeTimeoutError({});
 			expect(err).toBeInstanceOf(WebTransportError);
-			if ((err as WebTransportError).code === E_HANDSHAKE_TIMEOUT) {
-				expect((err as WebTransportError).name).toBe("WebTransportError");
-			}
+			expect(err).toMatchObject({
+				code: E_HANDSHAKE_TIMEOUT,
+				name: "WebTransportError",
+			});
 		});
 
-		test("wasm handshake timeout is deterministic, not network-dependent", async () => {
-			if (!isWasmParityBackend()) return;
-			const err = (await harness.handshakeTimeoutError({
-				strictW3CErrors: true,
-			})) as WebTransportError;
-			// The wasm relay drops packets for an unbound address, so the
-			// deadline is the only possible outcome here.
-			expect(err.code).toBe(E_HANDSHAKE_TIMEOUT);
-			expect(err.name).toBe("TimeoutError");
-		});
+		test.if(isWasmParityBackend())(
+			"wasm handshake timeout is deterministic",
+			async () => {
+				const err = (await harness.handshakeTimeoutError({
+					strictW3CErrors: true,
+				})) as WebTransportError;
+				// The wasm relay drops packets for an unbound address, so the
+				// deadline is the only possible outcome here.
+				expect(err.code).toBe(E_HANDSHAKE_TIMEOUT);
+				expect(err.name).toBe("TimeoutError");
+			},
+		);
 
 		test("strictW3CErrors: validation errors use browser-style names", () => {
 			try {
@@ -143,18 +147,16 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			});
 		});
 
-		test("S4 regression: close() before ready does not cause unhandled rejection (PARITY_MATRIX)", async () => {
+		test("close without observing ready settles closed (PARITY_MATRIX)", async () => {
 			if (isWasmParityBackend()) {
-				// The native trigger is a connect to a dead port, which the
-				// in-memory relay cannot address. Closing a real WasmWebTransport
-				// before it is ready still covers the regression: close() must
-				// absorb the settled state without surfacing an unhandled
-				// rejection. `closed` is awaited so any rejection is observed here
-				// rather than escaping to the process handler.
-				const wt = harness.construct({ allowPooling: true });
+				// The WASM facade wraps an established session. Use a fresh session
+				// because the ordering test already closed the construction fixture.
+				const wt = await harness.open({});
 				wt.close();
-				await wt.closed.catch(() => undefined);
-				await Bun.sleep(100);
+				await expect(wt.closed).resolves.toMatchObject({
+					closeCode: 0,
+					reason: "",
+				});
 				return;
 			}
 			// Simulates parity-baseline "allowPooling options accepted": new WebTransport + close() without awaiting ready.
@@ -165,7 +167,9 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 				limits: { handshakeTimeoutMs: 100 },
 			});
 			wt.close();
-			await Bun.sleep(200);
+			await expect(wt.closed).rejects.toMatchObject({
+				code: "E_SESSION_CLOSED",
+			});
 		});
 	},
 );

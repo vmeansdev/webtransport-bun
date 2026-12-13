@@ -7,7 +7,7 @@ import { generateDevTls } from "../../../../examples/scenarios/shared/dev-tls.js
 // the example works end to end at a small scale, not how fast it is: the
 // runbook's numbers come from dedicated hardware, not from this test.
 describe("scenario example: realtime game", () => {
-	it("joins a fleet, acks every action and delivers snapshots", async () => {
+	it("joins a fleet, acks at least 90% of actions and delivers snapshots", async () => {
 		const tls = generateDevTls();
 		const game = startGameServer({
 			port: 0,
@@ -25,8 +25,7 @@ describe("scenario example: realtime game", () => {
 			expect(report.connectFailures).toBe(0);
 			expect(report.players).toBe(20);
 			expect(report.actionsSent).toBeGreaterThan(0);
-			// Loopback, a handful of players: an action without an ack means the
-			// ack path is broken, not that a datagram was unlucky.
+			// Allow a small amount of datagram loss during this smoke run.
 			expect(report.acksReceived).toBeGreaterThanOrEqual(
 				report.actionsSent * 0.9,
 			);

@@ -37,6 +37,11 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity datagrams (P2)", () => {
 		const wt = await harness.open();
 		const writer = wt.datagrams.writable.getWriter();
 		await writer.write(new Uint8Array([1, 2, 3]));
+		const reader = wt.datagrams.readable.getReader();
+		const echo = await readWithTimeout(reader, 5000, "writer echo");
+		expect(echo.done).toBe(false);
+		expect(echo.value).toEqual(Uint8Array.of(1, 2, 3));
+		reader.releaseLock();
 		writer.releaseLock();
 		wt.close();
 	});

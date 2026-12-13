@@ -191,10 +191,10 @@ describe("W3C facade sendOrder", () => {
 		expect(() => webIdlLongLong(Symbol("s"))).toThrow(TypeError);
 	});
 
-	test("both facades open with any sendOrder a number converts from", async () => {
+	const values: unknown[] = ["x", 1.5, 2 ** 70, -1, Number.NaN];
+	test("native facade opens with any sendOrder a number converts from", async () => {
 		const native = await nativePair();
 		const wt = new WebTransport(native.client as never);
-		const values: unknown[] = ["x", 1.5, 2 ** 70, -1, Number.NaN];
 		try {
 			for (const sendOrder of values) {
 				expect(
@@ -211,25 +211,29 @@ describe("W3C facade sendOrder", () => {
 		} finally {
 			await native.close();
 		}
-		if (!wasm) return;
-		const pair = await wasmPair();
-		try {
-			for (const sendOrder of values) {
-				expect(
-					await outcome(() =>
-						pair.facade.createBidirectionalStream({ sendOrder } as never),
-					),
-				).toBe("opened");
-				expect(
-					await outcome(() =>
-						pair.facade.createUnidirectionalStream({ sendOrder } as never),
-					),
-				).toBe("opened");
-			}
-		} finally {
-			await pair.close();
-		}
 	});
+	test.skipIf(!wasm)(
+		"wasm facade opens with any sendOrder a number converts from",
+		async () => {
+			const pair = await wasmPair();
+			try {
+				for (const sendOrder of values) {
+					expect(
+						await outcome(() =>
+							pair.facade.createBidirectionalStream({ sendOrder } as never),
+						),
+					).toBe("opened");
+					expect(
+						await outcome(() =>
+							pair.facade.createUnidirectionalStream({ sendOrder } as never),
+						),
+					).toBe("opened");
+				}
+			} finally {
+				await pair.close();
+			}
+		},
+	);
 });
 
 test("sendOrder applies ToNumber once and propagates conversion errors", () => {

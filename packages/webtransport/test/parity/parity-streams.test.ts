@@ -115,22 +115,25 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity streams (P3)", () => {
 		wt.close();
 	});
 
-	test("writable.abort(reason) maps to reset (browser-style stream control)", async () => {
+	test("aborting the writer rejects closed and stream extensions are absent", async () => {
 		const wt = await harness.open();
 		const { readable, writable } = await wt.createBidirectionalStream();
 		const writer = writable.getWriter();
 		await writer.write(new Uint8Array([1]));
+		expect("sendOrder" in writable).toBe(false);
+		expect("getStats" in writable).toBe(false);
+		expect("getStats" in readable).toBe(false);
 		await writer.abort(42);
 		await expect(writer.closed).rejects.toBeDefined();
 		wt.close();
 	});
 
-	test("readable.cancel(reason) maps to stopSending (browser-style stream control)", async () => {
+	test("cancelling the reader closes it locally", async () => {
 		const wt = await harness.open();
 		const { readable } = await wt.createBidirectionalStream();
 		const reader = readable.getReader();
-		reader.cancel(99);
-		await reader.closed.catch(() => {});
+		await reader.cancel(99);
+		await expect(reader.closed).resolves.toBeUndefined();
 		wt.close();
 	});
 });

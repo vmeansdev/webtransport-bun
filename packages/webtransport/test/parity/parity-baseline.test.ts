@@ -92,7 +92,8 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			if (isWasmParityBackend()) {
 				expect(uncounted).toEqual([undefined, undefined, undefined]);
 			} else {
-				for (const value of uncounted) expect(typeof value).toBe("number");
+				expect(uncounted).toEqual([0, 0, 0]);
+				expect(stats).toHaveProperty("estimatedSendRate", null);
 			}
 			expect(typeof stats.bytesSent).toBe("number");
 			expect(typeof stats.bytesReceived).toBe("number");

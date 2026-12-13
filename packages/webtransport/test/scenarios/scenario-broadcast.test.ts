@@ -55,7 +55,7 @@ async function waitForLine(
 // example works end to end at a small scale, not how fast it is: the
 // runbook's numbers come from dedicated hardware, not from this test.
 describe("scenario example: broadcast", () => {
-	it("delivers every tick to a small fleet with the unpaced mirror", async () => {
+	it("delivers a majority of ticks to a small fleet with the unpaced mirror", async () => {
 		const tls = generateDevTls();
 		const ticker = startBroadcastServer({
 			port: 0,
@@ -89,7 +89,7 @@ describe("scenario example: broadcast", () => {
 	// The egress pacer is process-wide and its first configuration wins, so
 	// the paced server runs as the example's own CLI in a child process rather
 	// than claiming the pacer for every other test in this one.
-	it("delivers every tick to a small fleet through the egress pacer", async () => {
+	it("delivers a majority of ticks to a small fleet through the egress pacer", async () => {
 		const tls = generateDevTls();
 		const dir = mkdtempSync(join(tmpdir(), "wt-broadcast-test-"));
 		writeFileSync(join(dir, "cert.pem"), tls.certPem);

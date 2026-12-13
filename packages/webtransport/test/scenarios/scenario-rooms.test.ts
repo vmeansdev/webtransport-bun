@@ -1,15 +1,16 @@
 import { describe, expect, it } from "bun:test";
 import { runRoomsClients } from "../../../../examples/scenarios/rooms/client.js";
+import { writeMediaHeader } from "../../../../examples/scenarios/rooms/protocol.js";
 import { startRoomsServer } from "../../../../examples/scenarios/rooms/server.js";
 import { generateDevTls } from "../../../../examples/scenarios/shared/dev-tls.js";
 import { connect } from "../../src/index.js";
-import { forEachWithTimeout } from "../helpers/harness.js";
+import { forEachWithTimeout, nextWithTimeout } from "../helpers/harness.js";
 
 // Keeps docs/scenarios/live-media-rooms.md's example runnable. It checks that
 // the example works end to end at a small scale, not how fast it is: the
 // runbook's numbers come from dedicated hardware, not from this test.
 describe("scenario example: live media rooms", () => {
-	it("joins rooms and forwards every publisher's frames to its room only", async () => {
+	it("joins rooms and meets the room delivery smoke threshold", async () => {
 		const tls = generateDevTls();
 		const rooms = startRoomsServer({
 			port: 0,
@@ -40,9 +41,7 @@ describe("scenario example: live media rooms", () => {
 			expect(report.datagramsPerFrame).toBe(2);
 			expect(report.datagramsSent).toBeGreaterThan(0);
 			expect(report.sendErrors).toBe(0);
-			// Delivery is counted against each room's own publishers, so a
-			// forward that leaked into another room, or an echo back to the
-			// sender, would push it past 1.
+			// Aggregate smoke threshold. The separate tagged test checks routing.
 			expect(report.delivery).toBeGreaterThan(0.5);
 			expect(report.delivery).toBeLessThanOrEqual(1);
 			expect(rooms.joinFailures).toBe(0);
@@ -89,3 +88,47 @@ describe("scenario example: live media rooms", () => {
 		}
 	}, 30_000);
 });
+
+it("keeps per-room packet identities separate even when publisher IDs overlap", async () => {
+	const tls = generateDevTls();
+	const server = startRoomsServer({ port: 0, host: "127.0.0.1", tls });
+	const sessions: Awaited<ReturnType<typeof connect>>[] = [];
+	async function join(room: string, role: "pub" | "sub") {
+		const session = await connect(`https://127.0.0.1:${server.port}`, {
+			tls: { caPem: tls.caPem },
+		});
+		sessions.push(session);
+		const stream = await session.createBidirectionalStream();
+		stream.end(Buffer.from(JSON.stringify({ room, role })));
+		const chunks: Buffer[] = [];
+		await forEachWithTimeout(stream, 5000, "room join", (chunk) => {
+			chunks.push(Buffer.from(chunk));
+		});
+		const reply = JSON.parse(Buffer.concat(chunks).toString());
+		expect(reply).toHaveProperty("publisherId");
+		return session;
+	}
+	try {
+		const subs = [await join("a", "sub"), await join("b", "sub")];
+		const pubs = [await join("a", "pub"), await join("b", "pub")];
+		const readers = subs.map((sub) =>
+			sub.incomingDatagrams()[Symbol.asyncIterator](),
+		);
+		for (let seq = 0; seq < 4; seq++) {
+			for (const [index, pub] of pubs.entries()) {
+				const bytes = new Uint8Array(16);
+				writeMediaHeader(bytes, 0, seq, 0);
+				bytes[15] = index + 1;
+				await pub.sendDatagram(bytes);
+			}
+			for (const [index, reader] of readers.entries()) {
+				const packet = await nextWithTimeout(reader, 5000, "room packet");
+				expect(packet.done).toBe(false);
+				expect(packet.value?.[15]).toBe(index + 1);
+			}
+		}
+	} finally {
+		for (const session of sessions) session.close();
+		await server.close();
+	}
+}, 30000);
