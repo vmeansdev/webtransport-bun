@@ -61,6 +61,7 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 		}
 		const pending = new Promise<IDBDatabaseLike>((resolve, reject) => {
 			const req = factory.open(this.dbName, 1);
+			let abandoned = false;
 			req.onupgradeneeded = () => {
 				const db = req.result;
 				if (!db.objectStoreNames.contains(this.storeName)) {
@@ -69,6 +70,12 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 			};
 			req.onsuccess = () => {
 				const db = req.result;
+				// A blocked request keeps running after the caller has been
+				// rejected. Its eventual connection belongs to no caller.
+				if (abandoned) {
+					db.close();
+					return;
+				}
 				// Another tab upgrading or deleting the database waits on this
 				// connection; close it and reopen lazily on the next call.
 				db.onversionchange = () => {
@@ -79,7 +86,10 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 			};
 			req.onerror = () =>
 				reject(req.error ?? new Error("indexedDB open failed"));
-			req.onblocked = () => reject(new Error("indexedDB open blocked"));
+			req.onblocked = () => {
+				abandoned = true;
+				reject(new Error("indexedDB open blocked"));
+			};
 		});
 		this.dbPromise = pending;
 		// A failed open must not poison the host for the process lifetime.

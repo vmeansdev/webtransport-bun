@@ -81,6 +81,14 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   A name collision preserves both existing files. A write or rename failure
   closes the descriptor and attempts to remove only the temporary file
   created by that operation.
+
+  The IndexedDB host rejects a blocked open so a later call can retry.
+  The [IndexedDB open algorithm](https://www.w3.org/TR/IndexedDB-3/#open-a-database)
+  can still deliver a connection after the blocking handles close. The host
+  closes that abandoned connection immediately and retains the retry's cache.
+  A version change closes the active connection and invalidates its cache.
+  Failed transactions reject with their original error. A take deletes corrupt
+  rows and returns no ticket.
 - **`enableDynamicQpack`**: default off (SETTINGS capacity 0). Opt-in emits
   decoder-stream ICI/section-acks, applies peer ICI to encoder KRC, and may
   index outbound CONNECT/status; expect extra encoder/decoder-stream traffic.
