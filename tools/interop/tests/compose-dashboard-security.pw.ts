@@ -31,7 +31,7 @@ test("renders peer-controlled dashboard data as inert text", async ({
 			},
 		],
 	};
-	await page.evaluate(() => {
+	await page.addInitScript(() => {
 		(window as unknown as { xssExecuted?: boolean }).xssExecuted = false;
 	});
 	await page.route("http://dashboard.test/state", (route) =>
@@ -42,9 +42,10 @@ test("renders peer-controlled dashboard data as inert text", async ({
 		}),
 	);
 
-	await page.setContent(
-		dashboard.replace("<head>", '<head><base href="http://dashboard.test/">'),
+	await page.route("http://dashboard.test/", (route) =>
+		route.fulfill({ contentType: "text/html", body: dashboard }),
 	);
+	await page.goto("http://dashboard.test/");
 	const [session] = payload.sessions;
 	const [event] = payload.recentEvents;
 	await expect(page.locator("#sessions code")).toHaveText([
@@ -58,14 +59,11 @@ test("renders peer-controlled dashboard data as inert text", async ({
 	]);
 	// Absence of live nodes checks delayed handlers too. A flag that starts
 	// false can otherwise satisfy a negative poll before the handler fires.
-	await expect(
-		page.locator(
+	const safety = await page.evaluate(() => ({
+		forbidden: document.querySelectorAll(
 			":is(#sessions, #events) :is(img, svg, script, b, [onload], [onerror])",
-		),
-	).toHaveCount(0);
-	expect(
-		await page.evaluate(
-			() => (window as unknown as { xssExecuted: boolean }).xssExecuted,
-		),
-	).toBe(false);
+		).length,
+		executed: (window as unknown as { xssExecuted: boolean }).xssExecuted,
+	}));
+	expect(safety).toEqual({ forbidden: 0, executed: false });
 });
