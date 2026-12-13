@@ -119,7 +119,9 @@ if (existsSync("attempted")) {
 		expect(run.stdout).toContain("first attempt");
 		expect(run.stdout).toContain("passed alone, failed in the pool");
 		expect(run.stdout).toMatch(/coverage: merged 1 reports?\b/);
-		expect(run.stdout).toMatch(/test-parallel: 2 tests in 1 files?\b/);
+		expect(run.stdout).toMatch(
+			/test-parallel: 0 passed, 0 skipped, 0 todo, 1 failed cases, 1 failed jobs in 1 files?\b/,
+		);
 		const lcov = readFileSync(join(checkout, "coverage", "lcov.info"), "utf8");
 		expect(lcov).toContain("SF:tests/retry-only.ts");
 		expect(lcov).not.toContain("first-only.ts");

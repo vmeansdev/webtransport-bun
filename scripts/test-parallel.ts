@@ -25,12 +25,18 @@
  *        [--coverage-dir DIR] [--together DIR]... [--ignore GLOB]...
  *        [-- bun test arguments]
  */
-import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import {
+	mkdirSync,
+	mkdtempSync,
+	realpathSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Glob } from "bun";
-import { runAttempt } from "./test-attempt.js";
 import { mergeLcov } from "./lcov-merge.js";
+import { runAttempt } from "./test-attempt.js";
 
 const argv = process.argv.slice(2);
 const split = argv.indexOf("--");
@@ -43,13 +49,6 @@ const flag = (name: string): string | undefined => {
 const values = (name: string) => args.filter((_, i) => args[i - 1] === name);
 const together = values("--together");
 const ignored = values("--ignore").map((pattern) => new Glob(pattern));
-const flagValues = new Set([
-	...["--workers", "--coverage-dir", "--timeout-ms"]
-		.map(flag)
-		.filter((v) => v !== undefined),
-	...together,
-	...values("--ignore"),
-]);
 const workers = Number(
 	flag("--workers") ?? Math.max(2, availableParallelism() * 2),
 );
@@ -65,7 +64,8 @@ if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 180_000) {
 const pool = new AbortController();
 const coverageDir = flag("--coverage-dir");
 const dir =
-	args.find((a) => !a.startsWith("--") && !flagValues.has(a)) ?? "packages";
+	args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--")) ??
+	"packages";
 if (!Number.isInteger(workers) || workers < 1) {
 	console.error("test-parallel: --workers needs a positive integer");
 	process.exit(2);
@@ -83,7 +83,44 @@ if (files.length === 0) {
 	process.exit(2);
 }
 
-type Run = { code: number; output: string; seconds: number; tests: number };
+// Bun 1.3.14 and 1.4.5 emit one JUnit suite per nonempty file. A
+// nested test command can print its own summary, even before an early exit.
+const reportsRoot = mkdtempSync(join(tmpdir(), "bun-pool-"));
+process.once("exit", () =>
+	rmSync(reportsRoot, { recursive: true, force: true }),
+);
+function counts(xml: string, paths: string[]) {
+	const pending = new Set(paths.map((p) => resolve(p)));
+	let tests = 0,
+		skipped = 0,
+		failed = 0;
+	if (!xml.trimEnd().endsWith("</testsuites>")) return;
+	for (const [tag] of xml.matchAll(/^ {2}<testsuite [^>]+>/gm)) {
+		const file = / file="([^"]+)"/.exec(tag)?.[1];
+		const n = Number(/ tests="(\d+)"/.exec(tag)?.[1]);
+		const skip = Number(/ skipped="(\d+)"/.exec(tag)?.[1]);
+		const fail = Number(/ failures="(\d+)"/.exec(tag)?.[1]);
+		if (
+			!file ||
+			!pending.delete(
+				resolve(file.replaceAll("&amp;", "&").replaceAll("\\", "/")),
+			) ||
+			!(n > 0 && skip + fail <= n)
+		)
+			return;
+		tests += n;
+		skipped += skip;
+		failed += fail;
+	}
+	const todo = [...xml.matchAll(/<skipped message="TODO"/g)].length;
+	if (pending.size || todo > skipped) return;
+	return {
+		tests: tests - skipped - failed,
+		skipped: skipped - todo,
+		todo,
+		failed,
+	};
+}
 
 if (coverageDir) {
 	rmSync(join(coverageDir, "lcov.info"), { force: true });
@@ -92,35 +129,54 @@ if (coverageDir) {
 }
 let part = 0;
 
-async function run(paths: string[]): Promise<Run> {
+async function run(paths: string[]) {
+	const report = join(reportsRoot, String(part++));
 	const started = performance.now();
 	const attemptDir = coverageDir
-		? join(coverageDir, "parts", String(part++))
+		? join(coverageDir, "parts", String(part))
 		: undefined;
 	const coverage = attemptDir
 		? ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${attemptDir}`]
 		: [];
 	const exact = paths.map((p) => (p.startsWith("/") ? p : `./${p}`));
-	const { code, output } = await runAttempt(
-		[process.execPath, "test", ...coverage, ...passthrough, ...exact],
+	let { code, output } = await runAttempt(
+		[
+			process.execPath,
+			"test",
+			"--reporter=junit",
+			`--reporter-outfile=${report}`,
+			...coverage,
+			...passthrough,
+			...exact,
+		],
 		paths.join(", "),
 		timeoutMs,
 		pool,
 	);
+	const summary = counts(
+		await Bun.file(report)
+			.text()
+			.catch(() => ""),
+		paths,
+	);
+	if (code === 0 && (!summary || summary.failed)) {
+		code = 1;
+		output += `\nMissing or invalid per-file Bun test results: ${paths.join(", ")}`;
+	}
 	if (attemptDir && code !== 0) {
 		rmSync(attemptDir, { recursive: true, force: true });
 	}
 
-	const summary = [...output.matchAll(/^Ran (\d+) tests?\b/gm)].at(-1);
 	return {
 		code,
 		output,
-		tests: Number(summary?.[1] ?? 0),
+		summary,
 		seconds: (performance.now() - started) / 1000,
 	};
 }
 
 const inGroup = (file: string) =>
+	together.includes(".") ||
 	together.some((d) => file.startsWith(d.endsWith("/") ? d : `${d}/`));
 const group = files.filter(inGroup);
 // Keep the smoke test's wall-clock process cleanup checks away from
@@ -136,13 +192,21 @@ const queue: string[][] = [
 const started = performance.now();
 const failed: string[][] = [];
 const slowest: { file: string; seconds: number }[] = [];
-let tests = 0;
+let tests = 0,
+	skipped = 0,
+	todo = 0,
+	failures = 0;
 async function runAndRecord(job: string[]) {
 	const result = await run(job);
 	const file = job.length === 1 ? (job[0] ?? "") : together.join(" + ");
 	slowest.push({ file, seconds: result.seconds });
-	if (result.code === 0) tests += result.tests;
-	else {
+	if (result.summary) {
+		tests += result.summary.tests;
+		skipped += result.summary.skipped;
+		todo += result.summary.todo;
+		failures += result.summary.failed;
+	}
+	if (result.code !== 0) {
 		console.log(
 			`FAILED ${job === beforePool ? "before" : "in"} pool: ${file}\n${result.output}`,
 		);
@@ -163,12 +227,13 @@ await Promise.all(
 );
 const poolSeconds = (performance.now() - started) / 1000;
 
-const exitCode = failed.length ? 1 : 0;
+if (!failed.length && !tests) console.error("test-parallel: no tests executed");
+const exitCode = failed.length || !tests ? 1 : 0;
 for (const job of failed) {
 	if (pool.signal.aborted) break;
 	const name = job.length === 1 ? job[0] : together.join(" + ");
 	const again = await run(job);
-	tests += again.tests;
+
 	if (again.code === 0) {
 		console.log(
 			job === beforePool
@@ -199,6 +264,6 @@ slowest.sort((a, b) => b.seconds - a.seconds);
 for (const { file, seconds } of slowest.slice(0, 5))
 	console.log(`slow: ${seconds.toFixed(0)}s ${file}`);
 console.log(
-	`test-parallel: ${tests} tests in ${files.length} files, ${workers} workers, ${poolSeconds.toFixed(0)}s, ${exitCode === 0 ? "passed" : "failed"}`,
+	`test-parallel: ${tests} passed, ${skipped} skipped, ${todo} todo, ${failures} failed cases, ${failed.length} failed jobs in ${files.length} files, ${workers} workers, ${poolSeconds.toFixed(0)}s, ${exitCode === 0 ? "passed" : "failed"}`,
 );
 process.exit(exitCode);

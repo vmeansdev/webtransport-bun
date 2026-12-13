@@ -3,11 +3,11 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { runAttempt } from "../../../../scripts/test-attempt.ts";
 import {
 	liveness,
 	terminateCommandProcessTree,
 } from "../../../../scripts/process-tree.ts";
+import { runAttempt } from "../../../../scripts/test-attempt.ts";
 
 const runner = resolve(import.meta.dir, "../../../../scripts/test-parallel.ts");
 function pool(body: string) {
@@ -31,7 +31,9 @@ function pool(body: string) {
 test("a successful child closes both streams and preserves its test count", () => {
 	const result = pool("expect(42).toBe(42);");
 	expect(result.status, result.stderr).toBe(0);
-	expect(result.stdout).toContain("test-parallel: 1 tests in 1 files");
+	expect(result.stdout).toContain(
+		"test-parallel: 1 passed, 0 skipped, 0 todo, 0 failed cases, 0 failed jobs in 1 files",
+	);
 	expect(result.stderr).not.toContain("test-parallel: timeout");
 }, 16000);
 
@@ -51,7 +53,7 @@ test("timeout exposes a running process and remains fatal after a passing retry"
 	expect(result.stdout).toContain("entered blocking fixture");
 	expect(result.stdout).toContain("test-parallel: timeout");
 	expect(result.stdout).toContain("passed alone, failed in the pool");
-	expect(result.stdout).toContain("failed");
+	expect(result.stdout.trimEnd().endsWith(", failed")).toBe(true);
 }, 16000);
 
 if (process.platform !== "win32")
@@ -131,3 +133,58 @@ test("failure diagnostics retain the most recent output within a fixed budget", 
 	expect(result.output).not.toContain("discard-me");
 	expect(result.output).toContain("tail-marker");
 }, 10000);
+
+test("every grouped file needs a result even when a nested summary looks successful", () => {
+	const dir = mkdtempSync(join(tmpdir(), "pool-completion-"));
+	try {
+		const run = () =>
+			spawnSync(
+				process.execPath,
+				[
+					runner,
+					".",
+					"--together",
+					".",
+					"--workers",
+					"1",
+					"--timeout-ms",
+					"3000",
+				],
+				{ cwd: dir, encoding: "utf8", timeout: 10000 },
+			);
+		writeFileSync(
+			join(dir, "a.test.ts"),
+			'import {describe,test} from "bun:test";describe("nested",()=>test("ok",()=>{}));',
+		);
+		const second = join(dir, "b.test.ts");
+		for (const body of [
+			"export {};",
+			'console.error(" 1 pass\\n 0 fail\\nRan 1 test across 1 file.");process.exit(0)',
+		]) {
+			writeFileSync(second, body);
+			const bad = run();
+			expect(bad.status, bad.stderr).toBe(1);
+			expect(bad.stdout).toContain(
+				"Missing or invalid per-file Bun test results",
+			);
+		}
+		writeFileSync(
+			second,
+			'import {test} from "bun:test";test.skip("conditional",()=>{});test.todo("pending");',
+		);
+		const mixed = run();
+		expect(mixed.status, mixed.stderr).toBe(0);
+		expect(mixed.stdout).toContain(
+			"1 passed, 1 skipped, 1 todo, 0 failed cases",
+		);
+		writeFileSync(
+			join(dir, "a.test.ts"),
+			'import {test} from "bun:test";test.skip("skipped",()=>{});',
+		);
+		const unexecuted = run();
+		expect(unexecuted.status, unexecuted.stderr).toBe(1);
+		expect(unexecuted.stderr).toContain("no tests executed");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}, 35000);
