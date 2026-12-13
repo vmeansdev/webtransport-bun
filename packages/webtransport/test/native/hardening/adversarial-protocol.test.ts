@@ -52,6 +52,7 @@ const ADVERSARY_BIN = join(
 // CI runner doing debug-build QUIC handshakes needs headroom over the ~3.6s
 // this takes locally, so the deadline scales up under CI.
 const OP_DEADLINE_MS = process.env.CI ? 20000 : 5000;
+const COLD_BUILD_TIMEOUT_MS = 10 * 60_000;
 
 async function waitUntil(
 	predicate: () => boolean,
@@ -113,13 +114,25 @@ describe("adversarial protocol harness (raw QUIC/H3)", () => {
 			const build = spawnSync("cargo", ["build", "-p", "adversary"], {
 				cwd: REPO_ROOT,
 				stdio: "inherit",
+				timeout: COLD_BUILD_TIMEOUT_MS,
+				killSignal: "SIGKILL",
 			});
-			if (build.status !== 0) {
-				throw new Error("failed to build adversary binary");
+			if (build.error || build.status !== 0 || !existsSync(ADVERSARY_BIN)) {
+				const cause =
+					(build.error as NodeJS.ErrnoException | undefined)?.code ===
+					"ETIMEDOUT"
+						? `timed out after ${COLD_BUILD_TIMEOUT_MS} ms`
+						: (build.error?.message ??
+							(build.signal
+								? `signal ${build.signal}`
+								: `exit ${build.status}`));
+				throw new Error(
+					`cargo build -p adversary in ${REPO_ROOT}: ${cause}. Expected fixture at ${ADVERSARY_BIN}. Check Cargo output and CARGO_TARGET_DIR.`,
+				);
 			}
 		}
 		expect(existsSync(ADVERSARY_BIN)).toBe(true);
-	});
+	}, COLD_BUILD_TIMEOUT_MS + 5_000);
 
 	for (const capped of [true, false]) {
 		const mode = capped ? "two handshake slots" : "default handshake headroom";
