@@ -3,7 +3,7 @@
 TARGETS = {
     275: ("packages/webtransport/src/native/recv/read-group-diag.ts", None,
           "!sinks.has(key) && !feeding.has(key)"),
-    722: ("packages/webtransport/src/shared/send-scheduler.ts",
+    722: ("packages/webtransport/src/shared/send-rotation.ts",
           "if (idx >= 0) order.splice(idx, 1);", "idx >= 0"),
 }
 

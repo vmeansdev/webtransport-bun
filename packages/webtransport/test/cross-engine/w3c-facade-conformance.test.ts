@@ -16,8 +16,8 @@ import {
 	E_INVALID_ARGUMENT,
 	E_UNSUPPORTED_ARGUMENT,
 } from "../../src/shared/errors.js";
+import { removeGroupFromRotation } from "../../src/shared/send-rotation.js";
 import {
-	removeGroupFromRotation,
 	type SendPolicy,
 	SendScheduler,
 } from "../../src/shared/send-scheduler.js";
