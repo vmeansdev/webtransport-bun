@@ -1,5 +1,16 @@
 use super::*;
 
+fn sni_names(ep: &WtEndpoint) -> Vec<String> {
+    let snap: serde_json::Value =
+        serde_json::from_str(&ep.tls_snapshot_json()).expect("snapshot json");
+    snap["sniServerNames"]
+        .as_array()
+        .expect("sniServerNames array")
+        .iter()
+        .map(|v| v.as_str().expect("name").to_string())
+        .collect()
+}
+
 #[test]
 fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
@@ -33,6 +44,9 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
         .as_str()
         .expect("error string")
         .starts_with("E_INVALID_ARGUMENT:"));
+
+    let after_bad: serde_json::Value = serde_json::from_str(&server.tls_snapshot_json()).unwrap();
+    assert_eq!(after_bad, snapshot);
 
     // Rotating the default cert returns the new pin hash, and it must differ
     // from the original so pin clients can detect the change.
@@ -81,14 +95,11 @@ fn tls_snapshot_and_update_tls_rotate_default_cert_and_sni_map() {
     assert!(invalid_result["error"]
         .as_str()
         .expect("error string")
-        .contains("E_TLS"));
+        .starts_with("E_TLS:"));
     // Resolver state from the successful rotation above must be unaffected.
     let snapshot_unchanged: serde_json::Value =
         serde_json::from_str(&server.tls_snapshot_json()).expect("unchanged snapshot json");
-    assert_eq!(
-        snapshot_unchanged["defaultCertHashBase64"].as_str(),
-        Some(rotated_hash.as_str())
-    );
+    assert_eq!(snapshot_unchanged, snapshot_after);
 }
 
 #[test]
@@ -107,17 +118,6 @@ fn update_tls_upserts_and_removes_sni_entries_without_replacing_the_map() {
     let a = crate::cert::generate("a.example", 14, now_unix).expect("a cert");
     let b = crate::cert::generate("b.example", 14, now_unix).expect("b cert");
     let a2 = crate::cert::generate("a.example", 14, now_unix - 1).expect("a2 cert");
-
-    let sni_names = |ep: &WtEndpoint| -> Vec<String> {
-        let snap: serde_json::Value =
-            serde_json::from_str(&ep.tls_snapshot_json()).expect("snapshot json");
-        snap["sniServerNames"]
-            .as_array()
-            .expect("sniServerNames array")
-            .iter()
-            .map(|v| v.as_str().expect("name").to_string())
-            .collect()
-    };
 
     // Two independent upserts accumulate; neither wipes the other.
     for (name, gen) in [("a.example", &a), ("b.example", &b)] {
@@ -178,7 +178,7 @@ fn update_tls_upserts_and_removes_sni_entries_without_replacing_the_map() {
     .to_string();
     let res: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&payload)).expect("invalid batch result");
-    assert!(res["error"].as_str().expect("error").contains("E_TLS"));
+    assert!(res["error"].as_str().expect("error").starts_with("E_TLS:"));
     assert_eq!(sni_names(&server), vec!["b.example"]);
 
     // Malformed removal payloads are rejected rather than silently ignored.
@@ -218,7 +218,7 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
 
     let gen = crate::cert::generate("cap.example", 14, now_unix).expect("cap cert");
     // Seed the map to exactly the cap via whole-map replacement.
-    let full: Vec<serde_json::Value> = (0..crate::server_tls::MAX_SNI_ENTRIES)
+    let full: Vec<serde_json::Value> = (0..1024)
         .map(|i| {
             serde_json::json!({
                 "serverName": format!("host{i}.example"),
@@ -232,6 +232,12 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     )
     .expect("seed result");
     assert_eq!(res["ok"], true);
+
+    let mut expected = (0..1024)
+        .map(|i| format!("host{i}.example"))
+        .collect::<Vec<_>>();
+    expected.sort();
+    assert_eq!(sni_names(&server), expected);
 
     // One more distinct name would overflow the cap.
     let payload = serde_json::json!({
@@ -249,6 +255,8 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         .expect("error")
         .starts_with("E_LIMIT_EXCEEDED:"));
 
+    assert_eq!(sni_names(&server), expected);
+
     // Replacing an existing name stays at the cap and is allowed.
     let payload = serde_json::json!({
         "sniUpsert": [{
@@ -261,6 +269,8 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
     let res: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&payload)).expect("in-place result");
     assert_eq!(res["ok"], true);
+
+    assert_eq!(sni_names(&server), expected);
 
     // Removing one first makes room for a new name in the same batch.
     let payload = serde_json::json!({
@@ -276,8 +286,12 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         serde_json::from_str(&server.update_tls_json(&payload)).expect("swap result");
     assert_eq!(res["ok"], true);
 
+    expected.retain(|name| name != "host1.example");
+    expected.push("overflow.example".to_string());
+    assert_eq!(sni_names(&server), expected);
+
     // A whole-map replacement over the cap is rejected too.
-    let over: Vec<serde_json::Value> = (0..crate::server_tls::MAX_SNI_ENTRIES + 1)
+    let over: Vec<serde_json::Value> = (0..1025)
         .map(|i| {
             serde_json::json!({
                 "serverName": format!("big{i}.example"),
@@ -294,6 +308,7 @@ fn update_tls_rejects_sni_batches_that_would_exceed_the_entry_cap() {
         .as_str()
         .expect("error")
         .starts_with("E_LIMIT_EXCEEDED:"));
+    assert_eq!(sni_names(&server), expected);
 }
 
 #[test]
@@ -588,14 +603,21 @@ fn pem_cert_server_pins_supplied_leaf_and_round_trips_qpack_settings() {
         .expect("pem server");
     assert_eq!(
         hash,
-        crate::cert::sha256_base64(&gen.cert_der),
+        {
+            use base64::Engine as _;
+            use sha2::Digest as _;
+            base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(&gen.cert_der))
+        },
         "the returned pin must hash the caller's leaf"
     );
     assert_eq!(server.peer_addr(), caddr);
 
     assert_eq!(
         server.qpack_settings(),
-        h3::QpackLocalSettings::disabled(),
+        h3::QpackLocalSettings {
+            max_table_capacity: 0,
+            max_blocked_streams: 0
+        },
         "dynamic QPACK stays off until the caller opts in"
     );
     let tuned = h3::QpackLocalSettings {
@@ -662,9 +684,10 @@ fn shared_ticket_store_does_not_replace_pinned_client_crypto() {
         while server.poll_event().is_some() {}
         while let Some(ev) = client.poll_event() {
             match ev {
-                WtEvent::Connected { .. } => connected = true,
-                WtEvent::ConnectionClosed { conn, .. } => {
+                WtEvent::Connected { .. } | WtEvent::SessionEstablished { .. } => connected = true,
+                WtEvent::ConnectionClosed { conn, detail, .. } => {
                     assert_eq!(conn, cid);
+                    assert!(detail.starts_with("E_TLS"), "{detail}");
                     closed = true;
                 }
                 _ => {}
