@@ -1,7 +1,7 @@
 /**
  * A native root `connect()` session counts the inbound datagrams it drops
  * before the application reads them in `metricsSnapshot()
- * .datagramsDroppedIncoming`, so every datagram the server sent is either
+ * .datagramsDroppedIncoming`, so every datagram delivered to this client is either
  * read or counted, as the facade's `getStats()` already reports; the count is
  * kept after close. Until 1.0.0 the root session had no such counter.
  */
@@ -12,7 +12,12 @@ import {
 	type ServerSession,
 } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
-import { nextWithTimeout, sleep, withTimeout } from "../../helpers/harness.js";
+import {
+	nextWithTimeout,
+	sleep,
+	waitFor,
+	withTimeout,
+} from "../../helpers/harness.js";
 
 describe("native client inbound datagram drops", () => {
 	test("metricsSnapshot counts every datagram the session dropped unread", async () => {
@@ -41,11 +46,11 @@ describe("native client inbound datagram drops", () => {
 				"connect",
 			);
 			try {
-				await withTimeout(
-					(async () => {
-						while (sessions.length === 0) await sleep(5);
-					})(),
+				await waitFor(
+					() => sessions.length,
+					(count) => count === 1,
 					5000,
+					5,
 					"server session",
 				);
 				const session = sessions[0] as ServerSession;
@@ -56,14 +61,27 @@ describe("native client inbound datagram drops", () => {
 				}
 				await sleep(300);
 				const iterator = client.incomingDatagrams()[Symbol.asyncIterator]();
-				let delivered = 0;
-				for (;;) {
-					const next = await nextWithTimeout(iterator, 300, "datagram").catch(
-						() => null,
-					);
-					if (!next || next.done) break;
-					delivered++;
+				const seen = new Set<number>();
+				while (seen.size < SENT) {
+					let expired = false;
+					const next = await nextWithTimeout(iterator, 300, "datagram", () => {
+						expired = true;
+					}).catch((error: unknown) => {
+						if (!expired) throw error;
+						return null;
+					});
+					if (next === null) break;
+					if (next.done) throw new Error("unexpected EOF on a live session");
+					const id = next.value[0]!;
+					expect(id).toBeLessThan(SENT);
+					expect(seen.has(id)).toBe(false);
+					expect(next.value).toEqual(new Uint8Array(1000).fill(id));
+					seen.add(id);
 				}
+				const delivered = seen.size;
+				// The metric counts local drops. Equality to SENT also tests the
+				// loopback fixture's no-network-loss assumption under paced sends.
+				expect(client.metricsSnapshot().datagramsIn).toBe(delivered);
 				const dropped = client.metricsSnapshot().datagramsDroppedIncoming ?? -1;
 				expect({
 					accounted: delivered + dropped,

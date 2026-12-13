@@ -227,7 +227,11 @@ describe.skipIf(!wasmAvailable)(
 						await withTimeout(srv.close(), WAIT_MS, "server close");
 						const m = srv.metricsSnapshot();
 						// One datagram may still land on native between the two reads.
+						expect(m.datagramsIn - before.datagramsIn).toBeGreaterThanOrEqual(
+							0,
+						);
 						expect(m.datagramsIn - before.datagramsIn).toBeLessThanOrEqual(1);
+						expect(m.datagramsDroppedTransportBuffer).toBe(0);
 						expect(m.datagramsDropped).toBe(0);
 					});
 				});

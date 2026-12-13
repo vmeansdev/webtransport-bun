@@ -74,13 +74,19 @@ describe.skipIf(!wasmAvailable)(
 				await sleep(800);
 				const incoming = session.incomingDatagrams()[Symbol.asyncIterator]();
 				let delivered = 0;
-				for (;;) {
-					const next = await nextWithTimeout(incoming, 600, "datagram").catch(
-						() => null,
-					);
-					if (!next || next.done) break;
+				while (delivered <= SENDS) {
+					let expired = false;
+					const next = await nextWithTimeout(incoming, 600, "datagram", () => {
+						expired = true;
+					}).catch((error: unknown) => {
+						if (!expired) throw error;
+						return null;
+					});
+					if (next === null) break;
+					expect(next.done).not.toBe(true);
 					delivered++;
 				}
+				expect(delivered).toBeLessThanOrEqual(SENDS);
 				const serverDropped = server.metricsSnapshot().datagramsDropped;
 				const outgoing = client.metricsSnapshot().datagramsDroppedOutgoing ?? 0;
 				expect(outgoing).toBeGreaterThan(0);

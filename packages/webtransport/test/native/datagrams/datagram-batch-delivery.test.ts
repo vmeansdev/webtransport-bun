@@ -16,9 +16,7 @@ import { fileURLToPath } from "node:url";
 import { E_INTERNAL, WebTransportError } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
 import { forEachWithTimeout, nextWithTimeout } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.js";
 
-const BASE_PORT = 19600;
 const CHILD_TIMEOUT_MS = 60_000;
 
 const INTERNAL_MODULE = fileURLToPath(
@@ -56,6 +54,11 @@ async function runChild(
 	const childEnv: Record<string, string> = {};
 	for (const [k, v] of Object.entries(process.env))
 		if (v !== undefined) childEnv[k] = v;
+	// A child with no override tests defaults, even when the parent was
+	// launched with the legacy path or instrumentation enabled.
+	delete childEnv.WEBTRANSPORT_DATAGRAM_BATCH;
+	delete childEnv.WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS;
+	delete childEnv.WEBTRANSPORT_PAYLOAD_DELIVERY;
 	for (const [k, v] of Object.entries(env)) {
 		if (v === undefined) delete childEnv[k];
 		else childEnv[k] = v;
@@ -212,7 +215,7 @@ describe("native payload delivery mode seam", () => {
 		`;
 		const dflt = childResult(await runChild(body));
 		expect(dflt.mode).toBe("arraybuffer");
-		expect(dflt.engineOwnedMax).toBeGreaterThan(0);
+		expect(dflt.engineOwnedMax).toBe(256 * 1024);
 
 		const copy = childResult(
 			await runChild(body, { WEBTRANSPORT_PAYLOAD_DELIVERY: "buffer-copy" }),
@@ -469,13 +472,18 @@ describe("shared incoming-datagram generator", () => {
 	});
 	it("treats a null batch as EOF and an empty array as EOF", async () => {
 		for (const terminal of [null, [] as Uint8Array[]]) {
-			const { handle } = scriptedHandle([[new Uint8Array([9])], terminal]);
+			const { handle, calls } = scriptedHandle([
+				[Uint8Array.of(9)],
+				terminal,
+				[Uint8Array.of(10)], // a pull past EOF must not reach this
+			]);
 			const gen = iterate(handle, never, 64, passthrough);
 			const seen: number[] = [];
 			await forEachWithTimeout(gen, 2000, "pull to EOF", (d) => {
 				seen.push(d[0]!);
 			});
 			expect(seen).toEqual([9]);
+			expect(calls).toEqual([64, 64]);
 		}
 	});
 
@@ -629,9 +637,8 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		const { __TESTING__ } = await import(INTERNAL_MODULE);
 		const { createServer, connect } = await import(PUBLIC_MODULE);
 		const cfg = __TESTING__.datagramBatchConfigForTests();
-		const port = Number(process.env.WT_TEST_PORT);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await childWait.forEachWithTimeout(s.incomingDatagrams(),30000,"echo",d=>s.sendDatagram(d));
@@ -641,7 +648,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		const connectDeadline = Date.now() + 8000;
 		for (;;) {
 			try {
-				client = await connect("https://127.0.0.1:" + port, {
+				client = await connect("https://127.0.0.1:" + server.address.port, {
 					tls: { insecureSkipVerify: true },
 				});
 				break;
@@ -665,12 +672,15 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		const echoed = [];
 		const readDeadline = Date.now() + 8000;
 		while (echoed.length < count && Date.now() < readDeadline) {
-			const n = await Promise.race([
-				childWait.nextWithTimeout(iter, 30000, "child pull"),
-				Bun.sleep(1500).then(() => "observation-ended"),
-			]);
-			if (n === "observation-ended") break;
-            if (n.done || !n.value) throw Error("unexpected echo EOF");
+			let elapsed = false;
+			const n = await childWait.nextWithTimeout(iter, 1500, "child pull", () => {
+				elapsed = true;
+			}).catch((error) => {
+				if (!elapsed) throw error;
+				return null;
+			});
+			if (n === null) break;
+			if (n.done || !n.value) throw Error("unexpected echo EOF");
 			echoed.push({
 				bytes: Array.from(n.value),
 				isBuffer: Buffer.isBuffer(n.value),
@@ -680,7 +690,6 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		client.close();
 		await server.close();
 		report({ batchSize: cfg.batchSize, sent, echoed });
-		process.exit(0);
 	`;
 
 	for (const batchSize of [1, 2, 64]) {
@@ -688,11 +697,12 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			const res = childResult(
 				await runChild(liveEchoBody, {
 					WEBTRANSPORT_DATAGRAM_BATCH: String(batchSize),
-					WT_TEST_PORT: String(nextPort(BASE_PORT, 150)),
 				}),
 			);
 			expect(res.batchSize).toBe(batchSize);
-			expect(res.echoed.length).toBeGreaterThan(0);
+			// Tolerate loopback loss, but a single echo cannot establish order.
+			expect(res.sent).toHaveLength(40);
+			expect(res.echoed.length).toBeGreaterThan(res.sent.length / 2);
 			// Every datagram that arrived must be an exact, in-order prefix-subset
 			// of what was sent: identity plus ordering, tolerant of UDP loss.
 			let cursor = 0;
