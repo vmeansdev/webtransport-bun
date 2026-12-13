@@ -100,7 +100,10 @@ class CodeQLTests(unittest.TestCase):
         self.run["results"].append(copy.deepcopy(self.result))
         with self.assertRaisesRegex(ValueError, "unreviewed or expired"):
             self.verify()
-        self.run["results"][1]["locations"][0]["physicalLocation"]["region"]["startLine"] = 2
+        # Keep one result and the reviewed data flow, changing only its primary region.
+        self.run["results"].pop()
+        self.result["locations"] = copy.deepcopy(self.result["locations"])
+        self.result["locations"][0]["physicalLocation"]["region"]["startColumn"] = 6
         with self.assertRaisesRegex(ValueError, "unreviewed or expired"):
             self.verify()
 

@@ -14,8 +14,14 @@ const compose = readFileSync(
 
 describe("compose dashboard exposure", () => {
 	it("binds direct-run HTTP to loopback and publishes Docker HTTP on loopback", () => {
-		expect(server).toContain('process.env.HTTP_HOST ?? "127.0.0.1"');
-		expect(compose).toContain('"127.0.0.1:8080:8080/tcp"');
-		expect(compose).not.toContain('"8080:8080/tcp"');
+		expect(server).toMatch(
+			/^const HTTP_HOST = process\.env\.HTTP_HOST \?\? "127\.0\.0\.1";$/m,
+		);
+		expect(server).toMatch(/Bun\.serve\(\{\s*hostname: HTTP_HOST,/);
+		const config = Bun.YAML.parse(compose) as {
+			services: Record<string, { ports?: unknown[] }>;
+		};
+		const ports = config.services["wt-server"]?.ports;
+		expect(ports).toEqual(["127.0.0.1:8080:8080/tcp", "4433:4433/udp"]);
 	});
 });

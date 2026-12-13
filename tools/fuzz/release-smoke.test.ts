@@ -1,64 +1,179 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 
 import { contentProblems } from "../../scripts/release-evidence-content.ts";
 import { fuzzCompletionOutput, publicFuzzReport } from "./release-report.ts";
 import { printableOutput, runCommand } from "./release-smoke.ts";
 
+const expectedTargets = {
+	h3_frames: "h3",
+	qpack_huffman: "qpack",
+	der_metadata: "der",
+	cert_pin_policy: "pin",
+	handle_allocator: "handle",
+	endpoint_event_dispatch: "event",
+	event_encode: "bridge",
+	limit_arithmetic: "limits",
+};
+
+type Workflow = {
+	on: Record<string, unknown>;
+	jobs: Record<
+		string,
+		{
+			needs?: string[];
+			"continue-on-error"?: boolean;
+			steps: Array<{
+				run?: string;
+				uses?: string;
+				with?: Record<string, unknown>;
+				"continue-on-error"?: boolean;
+			}>;
+		}
+	>;
+};
+
 describe("Task 14 fuzz release smoke", () => {
-	test("defines a cargo-fuzz target for every required attack surface", () => {
-		const manifest = readFileSync(
-			resolve(import.meta.dir, "Cargo.toml"),
-			"utf8",
-		);
-		for (const target of [
-			"h3_frames",
-			"qpack_huffman",
-			"der_metadata",
-			"cert_pin_policy",
-			"handle_allocator",
-			"endpoint_event_dispatch",
-			"event_encode",
-			"limit_arithmetic",
-		]) {
-			expect(manifest).toContain(`name = "${target}"`);
+	test("declares all required targets and their source paths", () => {
+		const manifest = Bun.TOML.parse(
+			readFileSync(resolve(import.meta.dir, "Cargo.toml"), "utf8"),
+		) as { bin: Array<{ name: string; path: string }> };
+		expect(manifest.bin).toHaveLength(Object.keys(expectedTargets).length);
+		for (const name of Object.keys(expectedTargets)) {
+			expect(manifest.bin).toContainEqual(
+				expect.objectContaining({ name, path: `fuzz_targets/${name}.rs` }),
+			);
 		}
 	});
 
-	test("runs every target for the fixed duration with retained artifacts and corpora", () => {
-		const source = readFileSync(
-			resolve(import.meta.dir, "release-smoke.ts"),
-			"utf8",
-		);
-		expect(source).toContain("cargoFuzzTargets");
-		expect(source).toContain("-max_total_time=");
-		expect(source).toContain("-artifact_prefix=");
-		expect(source).toContain("--fuzz-dir");
-		expect(source).toContain("--sanitizer");
-		expect(source).toContain("none");
-		expect(source).toContain(".release-evidence");
-		expect(source).toContain("corpora");
-		expect(source).toContain("rustup run");
-		expect(source).toContain(".github/release-toolchain.json");
-		expect(source).toContain("ASAN_SYMBOLIZER_PATH");
-	});
+	test("records the configured command plan and fails on a tool failure", () => {
+		// Fail every command deliberately. Only the private failure artifact may be written.
+		const bin = mkdtempSync(resolve(tmpdir(), "wt-report-"));
+		const out = resolve(bin, "fixture.json");
+		try {
+			for (const name of ["rustup", "bun", "llvm-symbolizer"]) {
+				writeFileSync(
+					resolve(bin, name),
+					'#!/bin/sh\necho "$ASAN_SYMBOLIZER_PATH"\nexit 23\n',
+					{ mode: 0o755 },
+				);
+			}
+			const result = spawnSync(
+				process.execPath,
+				[resolve(import.meta.dir, "release-smoke.ts")],
+				{
+					env: {
+						...process.env,
+						PATH: bin + ":/bin:/usr/bin",
+						FUZZ_SMOKE_ARTIFACT_OUT: out,
+						FUZZ_SMOKE_DURATION_SECS: "7",
+					},
+					timeout: 10000,
+					encoding: "utf8",
+				},
+			);
+			expect(result.status, result.stderr).toBe(1);
+			const report = JSON.parse(readFileSync(out, "utf8"));
+			const pin = JSON.parse(
+				readFileSync(
+					resolve(import.meta.dir, "../../.github/release-toolchain.json"),
+					"utf8",
+				),
+			).rust[0];
+			expect(report.commandResults).toHaveLength(10);
+			expect(report.fixedDurationSecs).toBe(7);
+			for (const [target, corpus] of Object.entries(expectedTargets)) {
+				const run = report.commandResults.find(
+					(r: { command: string[] }) => r.command[6] === target,
+				);
+				expect(run).toMatchObject({
+					timeoutMs: 37000,
+					exitCode: 23,
+					timedOut: false,
+				});
+				expect(run.command).toEqual([
+					"rustup",
+					"run",
+					pin,
+					"cargo",
+					"fuzz",
+					"run",
+					target,
+					"--fuzz-dir",
+					".",
+					"--sanitizer",
+					"none",
+					resolve(import.meta.dir, "corpora", corpus),
+					"--",
+					"-max_total_time=7",
+					"-artifact_prefix=" +
+						resolve(
+							import.meta.dir,
+							"../../.release-evidence/fuzz/crashes",
+							target,
+						) +
+						"/",
+					"-timeout=10",
+					"-rss_limit_mb=4096",
+					"-print_final_stats=1",
+				]);
+				expect(run.stdout.trim()).toBe(resolve(bin, "llvm-symbolizer"));
+				expect(
+					report.failures.some((reason: string) =>
+						reason.startsWith(target + ": cargo-fuzz exited 23"),
+					),
+				).toBe(true);
+			}
+			expect(report.commandResults[8]).toMatchObject({
+				command: [
+					"rustup",
+					"run",
+					pin,
+					"cargo",
+					"test",
+					"--manifest-path",
+					"crates/wasm/Cargo.toml",
+					"parsers_never_panic",
+					"--",
+					"--nocapture",
+				],
+				timeoutMs: 60000,
+				exitCode: 23,
+			});
+			expect(report.commandResults[9]).toMatchObject({
+				command: [
+					"bun",
+					"test",
+					"packages/webtransport/test/wasm/limits/wasm-limits.test.ts",
+					"--test-name-pattern",
+					"WASM event decoder property harness",
+				],
+				timeoutMs: 30000,
+				exitCode: 23,
+			});
+		} finally {
+			rmSync(bin, { recursive: true, force: true });
+		}
+	}, 15000);
 
-	test("enforces an outer watchdog per command and artifacts timeout state", () => {
-		const source = readFileSync(
-			resolve(import.meta.dir, "release-smoke.ts"),
-			"utf8",
+	test("a command ignoring TERM is stopped with KILL", async () => {
+		const result = await runCommand(
+			["/bin/sh", "-c", "trap '' TERM; echo ready; exec sleep 4"],
+			{ timeoutMs: 250 },
 		);
-		expect(source).toContain("timeoutMs");
-		expect(source).toContain("timedOut");
-		expect(source).toContain('proc.kill("SIGTERM")');
-		expect(source).toContain('proc.kill("SIGKILL")');
-		expect(source).toContain("timeoutSignal");
-		expect(source).toContain("drainDurationMs");
-		expect(source).toContain("drainTimedOut");
-		expect(source).toContain("stdoutBytes");
-		expect(source).toContain("stderrBytes");
-	});
+		expect(result).toMatchObject({
+			timedOut: true,
+			timeoutMs: 250,
+			timeoutSignal: "SIGKILL",
+			stdout: "ready\n",
+			stdoutBytes: 6,
+			stderrBytes: 0,
+		});
+		expect(result.exitCode).not.toBe(0);
+	}, 6000);
 
 	test("records command output without colour or control characters", async () => {
 		// The v1.0.0-rc.5 evidence upload refused cargo's coloured stderr.
@@ -140,8 +255,8 @@ describe("Task 14 fuzz release smoke", () => {
 		expect(result.drainDurationMs).toBeGreaterThanOrEqual(100);
 		expect(result.stdout).toContain("stdout-ready");
 		expect(result.stderr).toContain("stderr-ready");
-		expect(result.stdoutBytes).toBeGreaterThan(0);
-		expect(result.stderrBytes).toBeGreaterThan(0);
+		expect(result.stdoutBytes).toBe(13);
+		expect(result.stderrBytes).toBe(13);
 		expect(settledInMs).toBeLessThan(2_000);
 	});
 
@@ -214,18 +329,6 @@ describe("Task 14 fuzz release smoke", () => {
 		expect(readme).not.toContain("does not directly fuzz");
 	});
 
-	test("runs the production TS wasm event decoder property harness during release smoke", () => {
-		const source = readFileSync(
-			resolve(import.meta.dir, "release-smoke.ts"),
-			"utf8",
-		);
-		expect(source).toContain(
-			"packages/webtransport/test/wasm/limits/wasm-limits.test.ts",
-		);
-		expect(source).toContain("WASM event decoder property harness");
-		expect(source).toContain("--test-name-pattern");
-	});
-
 	test("the release and scheduled workflows make fuzz smoke blocking and artifacted", () => {
 		const releaseWorkflow = readFileSync(
 			resolve(import.meta.dir, "../../.github/workflows/release.yml"),
@@ -240,29 +343,46 @@ describe("Task 14 fuzz release smoke", () => {
 			"utf8",
 		);
 
-		expect(releaseWorkflow).toContain("fuzz:");
-		expect(releaseWorkflow).toContain("needs: [security, codeql, fuzz]");
-		expect(releaseWorkflow).toContain("bun run fuzz:release-smoke");
-		expect(releaseWorkflow).toContain("fuzz-evidence");
-		expect(fuzzWorkflow).toContain("schedule:");
-		expect(fuzzWorkflow).toContain("workflow_dispatch:");
-		expect(fuzzWorkflow).toContain("bun run fuzz:release-smoke");
-		expect(fuzzWorkflow).toContain("retention-days: 90");
-		for (const workflow of [releaseWorkflow, fuzzWorkflow]) {
-			const smoke = workflow.indexOf("run: bun run fuzz:release-smoke");
-			const scan = workflow.indexOf(
-				"scan --schema fuzz-release-smoke --input .release-evidence/fuzz/release-smoke.json",
-				smoke,
+		const release = Bun.YAML.parse(releaseWorkflow) as Workflow;
+		const scheduled = Bun.YAML.parse(fuzzWorkflow) as Workflow;
+		expect(release.jobs.build?.needs).toContain("fuzz");
+		expect(scheduled.on).toHaveProperty("workflow_dispatch");
+		expect(scheduled.on.schedule).toBeArrayOfSize(1);
+		for (const workflow of [release, scheduled]) {
+			const job = workflow.jobs.fuzz;
+			if (!job) throw new Error("Missing blocking job");
+			expect(job["continue-on-error"] ?? false).toBe(false);
+			const steps = job.steps;
+			const smoke = steps.findIndex(
+				(s) => s.run?.trim() === "bun run fuzz:release-smoke",
 			);
+			const scan = steps.findIndex(
+				(s) =>
+					s.run?.trim() ===
+					"bun scripts/release-evidence.ts scan --schema fuzz-release-smoke --input .release-evidence/fuzz/release-smoke.json",
+			);
+			const upload = steps.findIndex(
+				(s) =>
+					s.uses?.startsWith("actions/upload-artifact@") &&
+					s.with?.name === "fuzz-evidence",
+			);
+			expect(smoke).toBeGreaterThanOrEqual(0);
 			expect(scan).toBeGreaterThan(smoke);
-			expect(
-				workflow.indexOf("- name: Upload fuzz evidence", smoke),
-			).toBeGreaterThan(scan);
-			expect(workflow.slice(scan)).toContain(
-				".release-evidence/fuzz/release-smoke.json\n            tools/fuzz/corpora/",
-			);
+			expect(upload).toBeGreaterThan(scan);
+			for (const index of [smoke, scan, upload])
+				expect(steps[index]?.["continue-on-error"] ?? false).toBe(false);
+			expect(steps[upload]?.with).toMatchObject({
+				"retention-days": 90,
+				"if-no-files-found": "error",
+			});
+			expect(String(steps[upload]?.with?.path).trim().split("\n")).toEqual([
+				".release-evidence/fuzz/release-smoke.json",
+				"tools/fuzz/corpora/",
+			]);
 		}
-		expect(packageJson).toContain('"fuzz:release-smoke"');
+		expect(JSON.parse(packageJson).scripts["fuzz:release-smoke"]).toBe(
+			"bun tools/fuzz/release-smoke.ts",
+		);
 	});
 
 	test("docs and coverage workflow point at canonical evidence paths and preserve Rust JSON coverage", () => {
@@ -279,11 +399,21 @@ describe("Task 14 fuzz release smoke", () => {
 			"utf8",
 		);
 
-		expect(coverageWorkflow).toContain("--coverage-dir coverage/bun");
-		expect(coverageWorkflow).toContain("coverage/native-coverage.json");
-		expect(coverageWorkflow).toContain("coverage/wasm-coverage.json");
-		expect(coverageWorkflow).toContain("coverage/bun/lcov.info");
-		expect(coverageWorkflow).toContain("coverage/lcov.info");
+		const coverage = Bun.YAML.parse(coverageWorkflow) as Workflow;
+		const commands = coverage.jobs.coverage?.steps.flatMap(
+			(step) => step.run?.split("\n").map((line) => line.trim()) ?? [],
+		);
+		expect(commands).toContain(
+			"bun scripts/test-parallel.ts packages --coverage-dir coverage/bun --together packages/webtransport/test/wasm",
+		);
+		expect(commands).toContain(
+			"cargo llvm-cov --workspace --branch --json --output-path coverage/native-coverage.json",
+		);
+		expect(commands).toContain(
+			"cargo llvm-cov --manifest-path crates/wasm/Cargo.toml --branch --json --output-path coverage/wasm-coverage.json",
+		);
+		expect(commands).toContain("BUN_LCOV_SOURCE=coverage/bun/lcov.info");
+		expect(commands).toContain("cp coverage/lcov.info coverage/bun/lcov.info");
 		expect(ciDoc).toContain(".release-evidence/fuzz/release-smoke.json");
 		expect(testPlan).toContain(".release-evidence/fuzz/release-smoke.json");
 		expect(testPlan).not.toContain("tools/fuzz/release-smoke-artifact.json");
