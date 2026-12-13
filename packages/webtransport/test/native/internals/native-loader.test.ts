@@ -33,7 +33,7 @@ const shipped = [
 	"darwin-x64",
 	"linux-x64-gnu",
 	"win32-x64-msvc",
-];
+] as const;
 
 describe("resolveNativeTarget", () => {
 	it("names the four shipped prebuilds", () => {
@@ -43,7 +43,7 @@ describe("resolveNativeTarget", () => {
 			resolveNativeTarget("linux", "x64", "glibc"),
 			resolveNativeTarget("win32", "x64", null),
 		].map((r) => (r.supported ? r.target : r.reason));
-		expect(resolved).toEqual(shipped);
+		expect(resolved).toEqual([...shipped]);
 		expect([...SUPPORTED_NATIVE_TARGETS].sort()).toEqual([...shipped].sort());
 	});
 

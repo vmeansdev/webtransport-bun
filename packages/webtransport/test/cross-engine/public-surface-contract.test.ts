@@ -679,16 +679,16 @@ describe("experimental sink error codes", () => {
 
 describe("server metrics snapshot", () => {
 	test("every key the native snapshot emits after stripping is typed", async () => {
-		const port = nativePort();
 		const seen = Promise.withResolvers<rootSurface.ServerSession>();
 		const server = rootSurface.createServer({
 			host: "127.0.0.1",
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (session) => seen.resolve(session),
 		});
 		try {
 			// A live session, so per-connection and latency fields are emitted.
+			const { port } = server.address;
 			const client = await rootSurface.connect(`https://127.0.0.1:${port}`, {
 				tls: { insecureSkipVerify: true },
 			});
@@ -725,7 +725,7 @@ describe("explicit QUIC windows (native-only)", () => {
 		expect(applied).toMatchObject(windows);
 		const server = rootSurface.createServer({
 			host: "127.0.0.1",
-			port: nativePort(),
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: windows,
 			onSession: () => {},

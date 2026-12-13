@@ -236,9 +236,11 @@ fn drain_trims_early_takes_with_the_tickets() {
 // -----------------------------------------------------------------------
 
 fn start_0rtt_server() -> (crate::server_spawn::ShutdownOnDrop, u16) {
+    // Concurrent loopback endpoints must own separate task and admission state.
+    static NEXT_OWNER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 60);
     let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
     let (shutdown_tx, port) = crate::server_spawn::spawn_server_instance(
-        u64::MAX - 50,
+        NEXT_OWNER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         metrics,
         &crate::limits::Limits::default(),
         &crate::rate_limit::RateLimits::default(),
@@ -286,7 +288,7 @@ async fn shared_config_resumes_with_early_data() {
     let server = name("127.0.0.1");
 
     let key = TlsIdentityKey::new(true, None, &[]);
-    let (tls, store) = shared_tls_for_identity(&key, None, &[]).expect("shared tls");
+    let (tls, store) = shared_tls_in(&small_cache(1), &key, None, &[]).expect("shared tls");
 
     // First connect: full handshake, mints resumption tickets.
     let endpoint1 = wtransport::Endpoint::client(client_config_with_tls(tls.clone())).expect("ep1");
@@ -373,8 +375,8 @@ async fn connect_and_hold(tls: &rustls::ClientConfig, url: &str) -> bool {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_replaced_server_resumes_on_the_second_connect() {
     let server = name("127.0.0.1");
-    let key = TlsIdentityKey::new(true, None, &[[0x5a; 32]]);
-    let (tls, store) = shared_tls_for_identity(&key, None, &[]).expect("shared tls");
+    let key = TlsIdentityKey::new(true, None, &[]);
+    let (tls, store) = shared_tls_in(&small_cache(1), &key, None, &[]).expect("shared tls");
 
     let (old_shutdown, old_port) = start_0rtt_server();
     let old_url = format!("https://127.0.0.1:{}/", old_port);
