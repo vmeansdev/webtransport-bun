@@ -206,7 +206,8 @@ export function applyDatagramReflectorRule(
 			if (datagram[m.offset + i] !== m.bytes[i]) return null;
 		}
 	}
-	const reply = datagram.slice(0, rule.replyLength);
+	// Buffer.slice aliases the input. Copy the prefix before rewriting it.
+	const reply = new Uint8Array(datagram.subarray(0, rule.replyLength));
 	const view = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
 	for (const op of rule.rewrite) {
 		switch (op.op) {
