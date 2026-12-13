@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { RELEASE_FAULT_PROFILES } from "../../../tools/interop/udp-fault-proxy.ts";
 import {
 	isObject,
 	parsedJson,
@@ -155,7 +157,9 @@ export function faultMatrix(
 		problems.push("fault matrix status is not passed");
 	if (record.sourceCommit !== ctx.commit)
 		problems.push("fault matrix sourceCommit is not the candidate");
-	const scenarios = (record.scenarios as unknown[]).filter(isObject);
+	const scenarios = record.scenarios as unknown[];
+	if (!scenarios.every(isObject))
+		return [...problems, "fault matrix contains a malformed scenario"];
 	const names = scenarios.map((s) =>
 		isObject(s.profile) ? s.profile.name : undefined,
 	);
@@ -164,13 +168,22 @@ export function faultMatrix(
 			`fault matrix scenarios are not exactly ${spec.profiles.join(", ")}`,
 		);
 	for (const scenario of scenarios) {
-		const profile = isObject(scenario.profile) ? scenario.profile : {};
+		// Evidence must never select the counters used to validate itself.
+		const submitted = scenario.profile;
+		const name =
+			isObject(submitted) && typeof submitted.name === "string"
+				? submitted.name
+				: "unknown";
+		const profile = RELEASE_FAULT_PROFILES.find((p) => p.name === name);
+		if (!profile || !isDeepStrictEqual(submitted, profile))
+			problems.push(
+				`${name}: fault profile does not match the registered configuration`,
+			);
+		if (!profile) continue;
 		const stats = isObject(scenario.stats) ? scenario.stats : {};
-		const name = String(profile.name);
 		if (scenario.payload !== `fault-matrix-${name}`)
 			problems.push(`${name}: payload did not round-trip`);
-		const injected = (key: string) =>
-			typeof stats[key] === "number" && (stats[key] as number) > 0;
+		const injected = (key: string) => positiveInt(stats[key]);
 		if (profile.lossRate && !injected("dropped"))
 			problems.push(`${name}: no loss injected`);
 		if (profile.duplicateRate && !injected("duplicated"))

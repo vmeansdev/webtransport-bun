@@ -6,6 +6,7 @@ import {
 	type RegisteredClaim,
 	validateClaimProof,
 } from "../../../../scripts/release-claims.ts";
+import { faultMatrix } from "../../../../scripts/release-evidence/claims/command-proofs.ts";
 import {
 	contentProblems,
 	opaqueRunReason,
@@ -53,7 +54,7 @@ function faultMatrixEvidence(commit: string) {
 		startedAt: "2026-10-30T10:00:00.000Z",
 		finishedAt: "2026-10-30T10:01:00.000Z",
 		scenarios: RELEASE_FAULT_PROFILES.map((profile) => ({
-			profile,
+			profile: structuredClone(profile),
 			stats: {
 				seen: 120,
 				forwarded: 110,
@@ -90,6 +91,28 @@ describe("fault-matrix proof", () => {
 			members: members(evidence, report),
 			root: PROJECT_ROOT,
 		}).join("\n");
+
+	const direct = (matrix: unknown) => {
+		if (claim.proof.kind !== "fault-matrix")
+			throw new Error("expected matrix proof");
+		return faultMatrix(
+			{
+				commit,
+				producerKind: "github-actions",
+				members: members(matrix),
+				root: PROJECT_ROOT,
+			},
+			claim.proof,
+		);
+	};
+	const scenarioAt = (
+		matrix: ReturnType<typeof faultMatrixEvidence>,
+		index: number,
+	) => {
+		const scenario = matrix.scenarios[index];
+		if (!scenario) throw new Error(`missing fixture scenario ${index}`);
+		return scenario;
+	};
 
 	it("registers exactly the profiles the matrix runs", () => {
 		expect(claim.proof.kind).toBe("fault-matrix");
@@ -129,22 +152,111 @@ describe("fault-matrix proof", () => {
 	});
 
 	it("refuses a profile whose fault was not injected or payload not echoed", () => {
-		const noLoss = faultMatrixEvidence(commit);
-		(noLoss.scenarios[0] as { stats: { dropped: number } }).stats.dropped = 0;
-		expect(check(noLoss)).toContain("seeded-loss: no loss injected");
-		const noHole = faultMatrixEvidence(commit);
-		(
-			noHole.scenarios[6] as { stats: { blackHoled: number } }
-		).stats.blackHoled = 0;
-		expect(check(noHole)).toContain(
-			"black-hole-recovery: no black hole injected",
-		);
+		for (const [index, counter, fault] of [
+			[0, "dropped", "loss"],
+			[1, "duplicated", "duplication"],
+			[2, "reordered", "reordering"],
+			[3, "delayed", "delay"],
+			[4, "delayed", "delay"],
+			[5, "burstDropped", "burst loss"],
+			[6, "blackHoled", "black hole"],
+		] as const) {
+			const matrix = faultMatrixEvidence(commit);
+			const scenario = scenarioAt(matrix, index);
+			scenario.stats[counter] = 0;
+			expect(check(matrix)).toContain(
+				`${scenario.profile.name}: no ${fault} injected`,
+			);
+		}
+		const stopped = faultMatrixEvidence(commit);
+		scenarioAt(stopped, 0).stats.forwarded = 0;
+		expect(check(stopped)).toContain("seeded-loss: nothing was forwarded");
 		const wrongPayload = faultMatrixEvidence(commit);
 		(wrongPayload.scenarios[3] as { payload: string }).payload = "other";
 		expect(check(wrongPayload)).toContain(
 			"fixed-delay: payload did not round-trip",
 		);
 	});
+
+	it("accepts reordered profile keys including nested fields", () => {
+		const matrix = faultMatrixEvidence(commit);
+		const burst = scenarioAt(matrix, 5);
+		const { name, seed, burstLoss } = burst.profile;
+		if (!burstLoss) throw new Error("missing burst fixture");
+		burst.profile = {
+			burstLoss: {
+				packetCount: burstLoss.packetCount,
+				startPacket: burstLoss.startPacket,
+			},
+			seed,
+			name,
+		};
+		expect(direct(matrix)).toEqual([]);
+		expect(check(matrix)).toBe("");
+	});
+
+	for (const [label, index, change] of [
+		["disabled loss", 0, { lossRate: 0 }],
+		["changed seed", 0, { seed: 1 }],
+		["changed positive rate", 1, { duplicateRate: 0.1 }],
+		["extra delay", 0, { delayMs: 1 }],
+		["reordering window", 2, { reorderExtraMs: 19 }],
+		["jitter window", 4, { jitterMs: 7 }],
+		["burst length", 5, { burstLoss: { startPacket: 12, packetCount: 1 } }],
+		["black-hole start", 6, { blackHole: { startMs: 749, durationMs: 500 } }],
+	] as const) {
+		it(`rejects ${label} even with a matching scenario name and positive counters`, () => {
+			const matrix = faultMatrixEvidence(commit);
+			const scenario = scenarioAt(matrix, index);
+			Object.assign(scenario.profile, change);
+			expect(contentProblems(members(matrix), claim.proof.files)).toEqual([]);
+			expect(direct(matrix).join("\n")).toContain(
+				"fault profile does not match",
+			);
+			expect(check(matrix)).toContain("fault profile does not match");
+		});
+	}
+
+	for (const [label, replacement] of [
+		["missing", undefined],
+		["malformed", null],
+		["scalar", "seeded-loss"],
+		["missing injection parameters", { name: "seeded-loss", seed: 0x1a2b3c4d }],
+	] as const) {
+		it(`rejects ${label} profile`, () => {
+			const matrix = faultMatrixEvidence(commit);
+			Object.assign(scenarioAt(matrix, 0), { profile: replacement });
+			expect(direct(matrix).join("\n")).toContain(
+				"fault profile does not match",
+			);
+			expect(check(matrix)).not.toBe("");
+		});
+	}
+
+	it("requires real loss even when the reported profile disables it", () => {
+		const matrix = faultMatrixEvidence(commit);
+		const loss = scenarioAt(matrix, 0);
+		loss.profile = { ...loss.profile, lossRate: 0 };
+		loss.stats.dropped = 0;
+		expect(contentProblems(members(matrix), claim.proof.files)).toEqual([]);
+		expect(direct(matrix)).toContain("seeded-loss: no loss injected");
+		expect(check(matrix)).toContain("seeded-loss: no loss injected");
+	});
+
+	for (const count of [0, -1, 0.5, "1"]) {
+		it(`rejects invalid injected and forwarded counts ${JSON.stringify(count)}`, () => {
+			for (const field of ["dropped", "forwarded"]) {
+				const matrix = faultMatrixEvidence(commit);
+				Object.assign(scenarioAt(matrix, 0).stats, { [field]: count });
+				expect(direct(matrix)).toContain(
+					field === "dropped"
+						? "seeded-loss: no loss injected"
+						: "seeded-loss: nothing was forwarded",
+				);
+				expect(check(matrix)).not.toBe("");
+			}
+		});
+	}
 
 	it("refuses a failing report and unknown fields", () => {
 		const report = {
@@ -155,7 +267,7 @@ describe("fault-matrix proof", () => {
 			check(faultMatrixEvidence(commit), "github-actions", report),
 		).toContain("report:");
 		const extra = { ...faultMatrixEvidence(commit), env: { HOME: "/x" } };
-		expect(check(extra)).not.toBe("");
+		expect(check(extra)).toContain("unknown field");
 	});
 });
 
