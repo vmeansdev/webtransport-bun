@@ -131,10 +131,7 @@ fn spawn_server_instance_reports_addr_in_use() {
         1,
     )
     .expect_err("port held by UDP socket should fail QUIC bind");
-    assert!(
-        is_addr_in_use_error(&err) || err.contains("failed to create endpoint"),
-        "unexpected bind error: {err}"
-    );
+    assert!(is_addr_in_use_error(&err), "unexpected bind error: {err}");
 }
 
 #[test]
@@ -142,6 +139,7 @@ fn spawn_server_instance_retries_then_fails_on_addr_in_use() {
     let held = std::net::UdpSocket::bind("127.0.0.1:0").expect("hold port");
     let port = held.local_addr().expect("addr").port();
     let server_id = u64::MAX - 22;
+    let started = std::time::Instant::now();
     let err = spawn_server_instance(
         server_id,
         Arc::new(ServerMetrics::default()),
@@ -162,9 +160,10 @@ fn spawn_server_instance_retries_then_fails_on_addr_in_use() {
     )
     .expect_err("held port must fail after retry");
     assert!(
-        is_addr_in_use_error(&err) || err.contains("failed to create endpoint"),
-        "unexpected bind error: {err}"
+        started.elapsed() >= std::time::Duration::from_millis(100),
+        "missing retry backoff"
     );
+    assert!(is_addr_in_use_error(&err), "unexpected bind error: {err}");
 }
 
 #[test]
@@ -175,7 +174,7 @@ fn spawn_server_instance_zero_retries_fails_immediately() {
         &Limits::default(),
         &RateLimits::default(),
         "127.0.0.1",
-        1,
+        0,
         &None,
         &None,
         build_default_dev_resolver().expect("dev resolver"),
@@ -188,7 +187,7 @@ fn spawn_server_instance_zero_retries_fails_immediately() {
         0,
     )
     .expect_err("zero retries must fail without attempting bind");
-    assert!(err.contains("server startup failed"));
+    assert_eq!(err, "server startup failed");
 }
 
 /// SO_REUSEPORT lets a second socket join the port. What the kernel then
@@ -542,8 +541,5 @@ fn second_instance_without_reuse_port_still_reports_addr_in_use() {
         1,
     )
     .expect_err("a plain bind must not join the reusePort group");
-    assert!(
-        is_addr_in_use_error(&err) || err.contains("failed to create endpoint"),
-        "unexpected bind error: {err}"
-    );
+    assert!(is_addr_in_use_error(&err), "unexpected bind error: {err}");
 }

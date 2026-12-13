@@ -26,6 +26,22 @@ fn prepared(key: u32, credit: i64) -> Arc<GroupShared> {
     shared
 }
 
+async fn bounded<T>(f: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(std::time::Duration::from_secs(3), f)
+        .await
+        .expect("read group did not reach expected state")
+}
+
+async fn wait_for_queue(group: &GroupShared, expected: usize) {
+    bounded(async {
+        while group.queued() < expected {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert_eq!(group.queued(), expected);
+}
+
 #[tokio::test]
 async fn feeder_delivers_batches_then_eof_in_order() {
     let shared = prepared(3, 1 << 20);
@@ -73,18 +89,18 @@ async fn one_byte_of_credit_admits_exactly_one_read() {
         r.fetch_add(1, Ordering::SeqCst);
         async { data(1400) }
     }));
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    wait_for_queue(&shared, 1).await;
     assert_eq!(reads.load(Ordering::SeqCst), 1);
     // The pump tops the allowance back up to one byte: 1 - 1400 + 1400.
     let credit = shared.credit(9).unwrap();
     credit.available.fetch_add(1400, Ordering::AcqRel);
     credit.notify.notify_one();
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    wait_for_queue(&shared, 2).await;
     assert_eq!(reads.load(Ordering::SeqCst), 2);
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    tokio::task::yield_now().await;
     assert_eq!(reads.load(Ordering::SeqCst), 2, "no read without demand");
     shared.cancel(9);
-    assert!(task.await.unwrap().is_none());
+    assert!(bounded(task).await.unwrap().is_none());
     assert!(shared.credit(9).is_none());
 }
 
@@ -99,19 +115,19 @@ async fn an_empty_read_does_not_spend_the_demand() {
         let next = script.next().unwrap_or_else(|| data(1));
         async move { next }
     }));
-    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    wait_for_queue(&shared, 2).await;
     assert_eq!(reads.load(Ordering::SeqCst), 2);
     shared.cancel(4);
-    assert!(task.await.unwrap().is_none());
+    assert!(bounded(task).await.unwrap().is_none());
 }
 
 #[tokio::test]
 async fn closing_the_group_stops_feeders_and_drops_entries() {
     let shared = prepared(2, 10);
     let task = tokio::spawn(run_feeder(shared.clone(), 2, || async { data(10) }));
-    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    wait_for_queue(&shared, 1).await;
     shared.close();
-    assert!(task.await.unwrap().is_none());
+    assert!(bounded(task).await.unwrap().is_none());
     shared.push(2, GroupPayload::End);
     assert!(drain(&shared).is_empty(), "a closed group queues nothing");
 }
@@ -174,10 +190,15 @@ async fn cancels_are_never_lost_however_many_feeders_are_pending() {
     assert_eq!(shared.live_keys(), 0);
 }
 
-#[test]
-fn late_cancels_of_finished_feeders_leave_nothing_behind() {
-    let shared = GroupShared::new();
+#[tokio::test]
+async fn late_cancels_of_finished_feeders_leave_nothing_behind() {
+    let shared = Arc::new(GroupShared::new());
     for key in 0..5000 {
+        shared.prepare(key, 1).unwrap();
+        assert!(run_feeder(shared.clone(), key, || async { Ok(None) })
+            .await
+            .is_none());
+        assert_eq!(shared.live_keys(), 0);
         shared.cancel(key);
     }
     assert_eq!(shared.live_keys(), 0);
@@ -242,6 +263,7 @@ async fn a_cancel_purges_queued_entries_and_returns_their_budget() {
     shared.push_fed(1, &c1, GroupPayload::Data(reserved_batch(&b, 200)));
     assert_eq!(reserved(&b), (550, 550, 550));
     shared.cancel(1);
+    assert_eq!(reserved(&b), (50, 50, 50));
     // Key 1's entries are gone and their reservations returned; key 2's
     // entry is untouched.
     assert_eq!(drain(&shared), vec![(2, "data", 50)]);
@@ -256,18 +278,22 @@ async fn a_read_that_completes_after_the_cancel_is_dropped_with_its_budget() {
     let b = budget();
     let shared = prepared(7, 1);
     let gate = Arc::new(Notify::new());
+    let started = Arc::new(Notify::new());
+    let signal = started.clone();
     let (g, bb) = (gate.clone(), b.clone());
     let task = tokio::spawn(run_feeder(shared.clone(), 7, move || {
-        let (g, bb) = (g.clone(), bb.clone());
+        let (g, bb, signal) = (g.clone(), bb.clone(), signal.clone());
         async move {
+            signal.notify_one();
             g.notified().await;
             Ok(Some(reserved_batch(&bb, 1400)))
         }
     }));
-    tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    bounded(started.notified()).await;
     shared.cancel(7);
     gate.notify_one();
-    assert!(task.await.unwrap().is_none());
+    assert!(bounded(task).await.unwrap().is_none());
+    assert_eq!(shared.data_entries.load(Ordering::Relaxed), 1);
     assert_eq!(shared.queued(), 0);
     assert_eq!(shared.queued_bytes(), 0);
     assert_eq!(reserved(&b), (0, 0, 0));

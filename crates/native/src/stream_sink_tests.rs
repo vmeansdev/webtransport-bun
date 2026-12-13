@@ -176,6 +176,7 @@ fn fuzz_wraparound_fifo_integrity() {
     let mut ring = unsafe { SinkRing::init(base, len, cap, 0, OverflowMode::Block).unwrap() };
     let mut consumer = RefConsumer::new(base, cap);
     let mut rng = Rng(0x5744_2026);
+    let mut expected = std::collections::VecDeque::new();
     let mut next_seq: u64 = 0;
     let mut expect_seq: u64 = 0;
     let mut offset: u64 = 0;
@@ -188,27 +189,35 @@ fn fuzz_wraparound_fifo_integrity() {
                 .unwrap()
             {
                 PushOutcome::Written => {
+                    expected.push_back(RefRecord {
+                        kind: RecordType::Data as u8,
+                        timestamp_ns: next_seq,
+                        stream_offset: offset,
+                        payload,
+                        aux: 0,
+                    });
                     next_seq += 1;
                     offset += plen as u64;
                 }
                 PushOutcome::WouldBlock => {
                     let record = consumer.next().expect("full ring must have records");
                     assert_eq!(record.timestamp_ns, expect_seq);
-                    assert_eq!(record.payload, patterned(expect_seq, record.payload.len()));
+                    assert_eq!(record, expected.pop_front().unwrap());
                     expect_seq += 1;
                 }
                 PushOutcome::Dropped => unreachable!("block mode never drops"),
             }
         } else if let Some(record) = consumer.next() {
             assert_eq!(record.timestamp_ns, expect_seq, "FIFO order violated");
-            assert_eq!(record.payload, patterned(expect_seq, record.payload.len()));
+            assert_eq!(record, expected.pop_front().unwrap());
             expect_seq += 1;
         }
     }
     while let Some(record) = consumer.next() {
-        assert_eq!(record.timestamp_ns, expect_seq);
+        assert_eq!(record, expected.pop_front().unwrap());
         expect_seq += 1;
     }
+    assert!(expected.is_empty());
     assert_eq!(expect_seq, next_seq);
     assert!(ring.high_water_bytes() > 0);
     assert!(ring.consumer_heartbeat() > 0);
@@ -236,6 +245,7 @@ fn cursor_wraparound_across_u32_boundary() {
                 PushOutcome::WouldBlock => {
                     let record = consumer.next().unwrap();
                     assert_eq!(record.timestamp_ns, expect);
+                    assert_eq!(record.payload, patterned(expect, 100));
                     expect += 1;
                 }
                 PushOutcome::Dropped => unreachable!(),
@@ -244,11 +254,16 @@ fn cursor_wraparound_across_u32_boundary() {
     }
     while let Some(record) = consumer.next() {
         assert_eq!(record.timestamp_ns, expect);
+        assert_eq!(record.payload, patterned(expect, 100));
         expect += 1;
     }
     assert_eq!(expect, 2_000);
     // Both cursors crossed the 2^32 boundary during the run.
     assert!(ring.tail() < start);
+    assert_eq!(
+        consumer.atomic_u32(OFF_HEAD).load(Ordering::Acquire),
+        ring.tail()
+    );
 }
 
 #[test]
