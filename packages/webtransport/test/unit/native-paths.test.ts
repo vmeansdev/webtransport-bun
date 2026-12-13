@@ -115,18 +115,44 @@ test("stream terminal state takes precedence over a stale handle", async () => {
 	const prior = new Error("prior");
 	for (const sessionEnded of [true, false]) {
 		const events: unknown[] = [];
-		const state = { sessionEnded, sendError: prior, handle: null };
-		const cb = (err?: Error | null) => events.push(err);
-		const unexpected = () => {
-			throw Error("terminal state attempted a native write");
+		const nativeCalls: string[] = [];
+		const state = {
+			sessionEnded,
+			sendError: prior,
+			handle: sessionEnded
+				? {
+						id: 1,
+						async write() {
+							nativeCalls.push("write");
+							return null;
+						},
+						async finish() {
+							nativeCalls.push("finish");
+							return null;
+						},
+					}
+				: null,
 		};
-		writeNodeChunk(state, Buffer.of(1), cb, unexpected);
-		finishNodeWriter(state, cb, unexpected);
-		expect(events).toHaveLength(2);
-		if (sessionEnded)
-			for (const e of events)
-				expect(e).toMatchObject({ code: "E_SESSION_CLOSED" });
-		else {
+		const order: string[] = [];
+		const hook = (err: Error) => {
+			order.push("hook");
+			events.push(err);
+		};
+		const cb = (err?: Error | null) => {
+			order.push("callback");
+			events.push(err);
+		};
+		writeNodeChunk(state, Buffer.of(1), cb, hook);
+		finishNodeWriter(state, cb, hook);
+		expect(nativeCalls).toEqual([]);
+		if (sessionEnded) {
+			expect(order).toEqual(["hook", "callback", "hook", "callback"]);
+			expect(events[0]).toMatchObject({ code: "E_SESSION_CLOSED" });
+			expect(events[1]).toBe(events[0]);
+			expect(events[2]).toMatchObject({ code: "E_SESSION_CLOSED" });
+			expect(events[3]).toBe(events[2]);
+		} else {
+			expect(order).toEqual(["callback", "callback"]);
 			expect(events[0]).toBe(prior);
 			expect(events[1]).toBeUndefined();
 		}
