@@ -1,0 +1,202 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import ts from "typescript";
+
+const root = resolve(import.meta.dir, "..");
+const read = (path: string) => readFileSync(resolve(root, path), "utf8");
+const rustTest = /^\s*#\[(?:tokio::)?test(?:\([^\]]*\))?\]/m;
+export function suiteAlias(path: string) {
+	if (path.startsWith("crates/") && path.endsWith(".rs")) {
+		return rustTest.test(read(path))
+			? path.replace(/^crates\/(\w+)\/src\//, "rs/$1/").slice(0, -3)
+			: undefined;
+	}
+	if (
+		/\.(test|spec|pw)\.ts$|\.test\.py$/.test(path) ||
+		(path.startsWith("packages/webtransport/test/helpers/") &&
+			path.endsWith(".ts") &&
+			/\bexpect\s*\(/.test(read(path)))
+	) {
+		return path
+			.replace(/^packages\/webtransport\/test\//, "")
+			.replace(/\.test\.ts$/, "");
+	}
+}
+
+export function checkRegister(
+	markdown: string,
+	suites: Map<string, string>,
+	paths: Set<string>,
+) {
+	const requirements = new Map<
+		string,
+		{ source: string; rule: string; suites: string[] }
+	>();
+	const bySuite = new Map<string, string[]>();
+	for (const line of markdown.split("\n")) {
+		if (
+			!line.startsWith("|") ||
+			line.startsWith("| ID ") ||
+			line.startsWith("|---")
+		)
+			continue;
+		const fields = line.split("|").map((s) => s.trim());
+		const [, id, source, rule, names] = fields;
+		if (
+			fields.length !== 6 ||
+			!id ||
+			!/^[A-Z][A-Z0-9-]+$/.test(id) ||
+			!source ||
+			!rule ||
+			!names
+		)
+			throw Error(`Malformed contract ${line}`);
+		if (requirements.has(id)) throw Error(`Duplicate ID ${id}`);
+		if (!paths.has(`docs/${source}`)) throw Error(`Missing source ${source}`);
+		const aliases = names.split(/\s+/);
+		requirements.set(id, { source, rule, suites: aliases });
+		for (const alias of aliases) {
+			if (!suites.has(alias)) throw Error(`Unknown suite ${alias}`);
+			const ids = bySuite.get(alias) ?? [];
+			if (ids.includes(id)) throw Error(`Duplicate membership ${alias}`);
+			ids.push(id);
+			bySuite.set(alias, ids);
+		}
+	}
+	for (const alias of suites.keys())
+		if (!bySuite.has(alias)) throw Error(`Unmapped suite ${alias}`);
+	checkReverse(requirements, bySuite);
+	return { requirements, bySuite };
+}
+export function checkReverse(
+	requirements: Map<string, { suites: string[] }>,
+	bySuite: Map<string, string[]>,
+) {
+	for (const [alias, ids] of bySuite)
+		for (const id of ids) {
+			if (!requirements.get(id)?.suites.includes(alias))
+				throw Error(`Unknown requirement or membership ${id}`);
+		}
+}
+
+function registration(expression: ts.Expression): string | undefined {
+	if (ts.isIdentifier(expression)) {
+		if (expression.text === "describeCloseWaitsForFinAck") return "generator";
+		if (expression.text === "expect") return "assertion";
+		if (expression.text === "test" || expression.text === "it") return "case";
+	}
+	if (
+		ts.isCallExpression(expression) &&
+		ts.isPropertyAccessExpression(expression.expression)
+	) {
+		const config = expression.expression;
+		if (["skipIf", "if", "each"].includes(config.name.text))
+			return registration(config.expression);
+	}
+	if (ts.isPropertyAccessExpression(expression)) {
+		const kind = registration(expression.expression);
+		if (
+			kind === "case" &&
+			["only", "skip", "todo", "concurrent", "serial"].includes(
+				expression.name.text,
+			)
+		)
+			return kind;
+		if (kind === "assertion" && ["soft", "poll"].includes(expression.name.text))
+			return kind;
+	}
+	return undefined;
+}
+
+export function sites(path: string, src = read(path)) {
+	const result: { line: number; kind: string; label: string }[] = [];
+	if (path.endsWith(".ts")) {
+		const file = ts.createSourceFile(path, src, ts.ScriptTarget.Latest, true);
+		function walk(node: ts.Node) {
+			if (ts.isCallExpression(node)) {
+				const kind = registration(node.expression);
+				if (kind)
+					result.push({
+						line:
+							file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
+						kind,
+						label:
+							node.arguments[0]?.getText(file).slice(0, 200) ??
+							node.expression.getText(file),
+					});
+			}
+			ts.forEachChild(node, walk);
+		}
+		walk(file);
+	} else {
+		let pending = false;
+		for (const [n, line] of src.split("\n").entries()) {
+			if (/^\s*(?:\/\/|#(?!\[))/.test(line)) continue;
+			if (rustTest.test(line)) pending = true;
+			const name = path.endsWith(".rs")
+				? pending
+					? line.match(/\bfn\s+(\w+)/)
+					: null
+				: line.match(/\bdef\s+(test_\w+)/);
+			if (name?.[1]) {
+				result.push({ line: n + 1, kind: "case", label: name[1] });
+				pending = false;
+			}
+			for (const match of line.matchAll(
+				path.endsWith(".rs")
+					? /\bassert(?:_eq|_ne|_matches)?!/g
+					: /\b(?:self\.assert\w+|assert\b)/g,
+			))
+				result.push({
+					line: n + 1,
+					kind: "assertion",
+					label: line.slice(match.index).trim().slice(0, 200),
+				});
+		}
+	}
+	return result;
+}
+export function inventory() {
+	const paths = new Set(
+		execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" })
+			.split("\0")
+			.filter(Boolean),
+	);
+	const suites = new Map<string, string>();
+	for (const path of paths) {
+		const alias = suiteAlias(path);
+		if (!alias) continue;
+		if (suites.has(alias)) throw Error(`Ambiguous suite ${alias}`);
+		suites.set(alias, path);
+	}
+	return { paths, suites };
+}
+export function verify() {
+	const { paths, suites } = inventory();
+	return {
+		...checkRegister(read("docs/TEST_CONTRACTS.md"), suites, paths),
+		suites,
+	};
+}
+if (import.meta.main) {
+	const { requirements, bySuite, suites } = verify();
+	if (process.argv.includes("--json")) {
+		console.log(
+			JSON.stringify(
+				{
+					requirements: Object.fromEntries(requirements),
+					suites: Array.from(suites, ([alias, path]) => ({
+						alias,
+						path,
+						requirements: bySuite.get(alias),
+						sites: sites(path),
+					})),
+				},
+				null,
+				2,
+			),
+		);
+	} else
+		console.log(`${requirements.size} requirements, ${suites.size} suites`);
+}

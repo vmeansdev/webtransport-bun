@@ -9,6 +9,13 @@ Canonical release truth: `docs/release-status.json`. The suites below are the ev
 - `cargo clippy --workspace -- -D clippy::all`
 - `cargo test --workspace`
 
+### Test requirements
+
+Run `bun scripts/check-test-contracts.ts` to validate the [test register](TEST_CONTRACTS.md).
+The tooling suite runs this check on Linux. For review, use `--json` to locate
+static test and assertion sites. Check expectations against the listed source
+and review generated inputs separately.
+
 ### Unit tests
 - `bun test packages/` — must pass
 - Packages: webtransport (server, client, lifecycle, session-accept, backpressure, hardening, robustness, abuse, acceptance)
