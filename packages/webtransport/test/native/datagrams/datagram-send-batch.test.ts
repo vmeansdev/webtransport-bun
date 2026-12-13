@@ -310,7 +310,10 @@ describe("the datagram batch cap", () => {
 			new URL("../../../../../crates/native/src/", import.meta.url),
 		);
 		const definitions: string[] = [];
-		for (const file of readdirSync(nativeSrc, { recursive: true })) {
+		for (const file of readdirSync(nativeSrc, {
+			recursive: true,
+			encoding: "utf8",
+		})) {
 			if (!file.endsWith(".rs") || file.endsWith("_tests.rs")) continue;
 			const source = readFileSync(join(nativeSrc, file), "utf8");
 			for (const _match of source.matchAll(/\bconst\s+\w*BATCH_MAX\s*:/g)) {

@@ -86,7 +86,7 @@ describe("N6a accept/open error mapping", () => {
 			expect(u.done).toBe(true);
 			const info = await withTimeout(client.closed, WAIT_MS, "client closed");
 			expect(info.code).toBe(3990);
-			expect(String(info.reason)).toContain(E_SESSION_IDLE_TIMEOUT);
+			expect(info.reason).toBe(E_SESSION_IDLE_TIMEOUT);
 		});
 	});
 
@@ -117,7 +117,7 @@ describe("N6a accept/open error mapping", () => {
 			);
 			const info = await withTimeout(wt.closed, WAIT_MS, "wt closed");
 			expect(info.closeCode).toBe(3990);
-			expect(String(info.reason)).toContain(E_SESSION_IDLE_TIMEOUT);
+			expect(info.reason).toBe(E_SESSION_IDLE_TIMEOUT);
 		});
 	});
 
@@ -252,7 +252,7 @@ describe("N6a accept/open error mapping", () => {
 				}),
 			);
 			const info = await withTimeout(client.closed, WAIT_MS, "client closed");
-			expect(String(info.reason)).toContain(E_SESSION_IDLE_TIMEOUT);
+			expect(info.reason).toBe(E_SESSION_IDLE_TIMEOUT);
 			// Once `closed` has settled the JS session short-circuits to
 			// E_SESSION_CLOSED; the cause stays readable on `closed`.
 			await expectCleanCode(
@@ -288,7 +288,7 @@ describe("N6a accept/open error mapping", () => {
 				WAIT_MS,
 				"server closed",
 			);
-			expect(String(info.reason)).toContain(E_SESSION_IDLE_TIMEOUT);
+			expect(info.reason).toBe(E_SESSION_IDLE_TIMEOUT);
 			client.close();
 		});
 	});

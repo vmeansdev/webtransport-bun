@@ -10,8 +10,8 @@ import { nextPort } from "../../helpers/network.ts";
 
 // The QUIC windows used to be a pure function of the application byte
 // governors (transport_memory.rs): widening a window meant widening
-// maxQueuedBytesPerSession, which also loosened backpressure and grew the
-// datagram channel. The explicit window fields decouple the two. They are
+// maxQueuedBytesPerSession, which also loosened backpressure and raised the
+// datagram capacity diagnostic. The explicit window fields decouple the two. They are
 // opt-in: absent, every derivation is exactly what shipped.
 
 async function drainOneUniStream(
@@ -50,7 +50,12 @@ async function drainOneUniStream(
 							"uni stream body chunk",
 						);
 						if (chunk.done) break;
-						received += chunk.value.byteLength;
+						const end = received + chunk.value.byteLength;
+						if (
+							!Buffer.from(chunk.value).equals(payload.subarray(received, end))
+						)
+							throw new Error(`payload mismatch at chunk offset ${received}`);
+						received = end;
 					}
 					resolveTotal(received);
 				} catch (err) {
@@ -66,9 +71,7 @@ async function drainOneUniStream(
 	});
 	try {
 		const stream = await client.createUnidirectionalStream();
-		// Written in chunks below maxQueuedBytesPerStream: the send-side byte
-		// governor is deliberately NOT decoupled, so a single write larger than
-		// it still blocks. The windows are what these tests move.
+		// Keep application write sizes fixed while the transport windows change.
 		const CHUNK = 64 * 1024;
 		for (let off = 0; off < payload.byteLength; off += CHUNK) {
 			const slice = payload.subarray(
@@ -120,7 +123,7 @@ describe("explicit flow-control windows", () => {
 		expect(explicit?.receiveWindow).toBe(32 * 1024 * 1024);
 		expect(explicit?.sendWindow).toBe(4 * 1024 * 1024);
 		// The decoupling claim: 32× the connection window, same governors, so
-		// the datagram channel does not move with it.
+		// the datagram capacity diagnostic does not move with it.
 		expect(explicit?.datagramChannelCapacity).toBe(1748);
 
 		// And the governor route still works on its own — raising
@@ -136,7 +139,7 @@ describe("explicit flow-control windows", () => {
 
 	test("a window widened past the governors carries a full payload", async () => {
 		const payload = new Uint8Array(1024 * 1024);
-		payload.fill(0x5a);
+		for (let i = 0; i < payload.length; i++) payload[i] = i % 251;
 		const received = await drainOneUniStream(
 			{
 				// 8 MiB of stream window on top of the shipped 256 KiB governor:
@@ -152,7 +155,7 @@ describe("explicit flow-control windows", () => {
 
 	test("a window narrowed below the governors paces rather than stalls", async () => {
 		const payload = new Uint8Array(256 * 1024);
-		payload.fill(0x3c);
+		for (let i = 0; i < payload.length; i++) payload[i] = i % 253;
 		const received = await drainOneUniStream(
 			{
 				// Deliberately smaller than maxQueuedBytesPerStream: the peer now
