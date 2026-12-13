@@ -21,7 +21,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
             const { done, value } = await guard(childWait.readWithTimeout(r, 30000, "child pull", byob ? new Uint8Array(777) : undefined), 10_000, "drain read");
             if (done) break;
             for (const byte of value) {
-                if (byte !== expected(n)) throw new Error("incorrect stream byte at offset " + n);
+                if (byte !== expected(n, byte)) throw new Error("incorrect stream byte at offset " + n);
                 n++;
             }
         }
@@ -37,14 +37,25 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		onSession: async (session) => {
 			const bidi = session.incomingBidirectionalStreams.getReader();
 			const uni = session.incomingUnidirectionalStreams.getReader();
+			// Incoming streams can finish their protocol upgrades out of order.
+			// Each writer starts with a distinct byte. Claim that identity once.
+			const identities = new Map(Array.from({ length: STREAMS }, (_, id) => [pattern(id, 0), id]));
 			const work = [];
 			for (let s = 0; s < STREAMS; s++) {
 				const { value: stream } = await guard(childWait.readWithTimeout(bidi, 30000, "child pull"), 10_000, "server accept bidi " + s);
 				work.push((async () => {
-					const got = await drain(stream.readable, i => pattern(s, i));
+					let id;
+					const got = await drain(stream.readable, (i, byte) => {
+						if (i === 0) {
+							id = identities.get(byte);
+							if (id === undefined) throw new Error("duplicate or unknown stream identity " + byte);
+							identities.delete(byte);
+						}
+						return pattern(id, i);
+					});
 					const w = stream.writable.getWriter();
 					for (let sent = 0; sent < TOTAL; sent += CHUNK) {
-						await guard(w.write(new Uint8Array(CHUNK).fill(pattern(5, sent / CHUNK))), 10_000, "server echo write");
+						await guard(w.write(new Uint8Array(CHUNK).fill(pattern(id, sent / CHUNK))), 10_000, "server echo write");
 					}
 					await guard(w.close(), 10_000, "server echo close");
 					return got;
@@ -73,7 +84,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			await guard(w.close(), 10_000, "client close " + s);
 		})();
 		// The first client stream uses BYOB with unaligned read boundaries.
-        echoes.push(drain(readable, i => pattern(5, Math.floor(i / CHUNK)), s === 0));
+        echoes.push(drain(readable, i => pattern(s, Math.floor(i / CHUNK)), s === 0));
     }
     const uw = (await guard(wt.createUnidirectionalStream(), 10_000, "client open uni")).getWriter();
 	for (let sent = 0; sent < TOTAL; sent += CHUNK) {
@@ -553,23 +564,31 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		tls: { insecureSkipVerify: true },
 	});
 	await guard(wt.ready, 10_000, "client ready");
+	// Reverse the header IDs so the test cannot rely on accept position.
+	const ids = Array.from({ length: STREAMS }, (_, i) => STREAMS - 1 - i);
 	const writers = [];
 	for (let i = 0; i < STREAMS; i++) {
 		const w = (await guard(wt.createUnidirectionalStream(), 10_000, "client open " + i)).getWriter();
 		// A one-byte header so the server can accept the stream.
-		await guard(w.write(new Uint8Array([i])), 10_000, "client header " + i);
+		await guard(w.write(new Uint8Array([ids[i]])), 10_000, "client header " + i);
 		writers.push(w);
 	}
 	await guard(accepted.promise, 10_000, "server accepted all");
 	// Drain each header so every feeder is started and parked.
-	for (const [i, r] of readers.entries()) await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "header read " + i);
+	// Match payloads to their own reader's header, never to accept order.
+	const headers = [];
+	for (const [i, r] of readers.entries()) {
+		const header = await guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "header read " + i);
+		if (header.done || header.value.byteLength !== 1) throw new Error("invalid header on reader " + i);
+		headers.push(header.value[0]);
+	}
 	// Every stream now has a read waiting on an empty queue.
 	const pending = readers.map((r, i) => guard(childWait.readWithTimeout(r, 30000, "child pull"), 10_000, "payload read " + i));
 	await Bun.sleep(20);
 	__TESTING__.resetReadGroupDiagnosticsForTests();
 	// Issue every payload write at once and let the microtasks hand them to
 	// the addon — no macrotask (and so no pump resolution) runs in between.
-	const writes = writers.map((w, i) => guard(w.write(new Uint8Array(1000).fill(i)), 10_000, "client payload " + i));
+	const writes = writers.map((w, i) => guard(w.write(new Uint8Array(1000).fill(ids[i])), 10_000, "client payload " + i));
 	for (let k = 0; k < 50; k++) await null;
 	// Block the JS thread: the native side sends and receives, every feeder
 	// reads and queues, and the pump's next() resolution waits for the thread.
@@ -586,7 +605,8 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	const values = await guard(Promise.all(pending), 10_000, "payload reads");
 	report({
 		lengths: values.map((v) => v.value?.byteLength ?? -1),
-        intact: values.every((v, i) => !v.done && v.value.every(byte => byte === i)),
+		headers,
+		intact: values.every((v, i) => !v.done && v.value.every(byte => byte === headers[i])),
 		group: __TESTING__.readGroupDiagnosticsSnapshotForTests(),
 	});
 	wt.close();
@@ -603,11 +623,14 @@ describe("one crossing for many streams (r4 N-1)", () => {
 			}),
 		) as {
 			lengths: number[];
+			headers: number[];
 			intact: boolean;
 			group: { crossings: number; maxEntriesPerCrossing: number };
 		};
 		expect(res.lengths).toEqual(new Array(6).fill(1000));
+		expect([...res.headers].sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5]);
 		expect(res.intact).toBe(true);
+		expect(res.group.crossings).toBe(1);
 		expect(res.group.maxEntriesPerCrossing).toBe(6);
 	}, 60_000);
 });
