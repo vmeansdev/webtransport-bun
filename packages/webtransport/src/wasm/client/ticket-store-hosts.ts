@@ -120,18 +120,18 @@ export class FileTicketStoreHost implements TicketStoreHost {
 		const tmp = `${path}.${process.pid}.${Date.now()}.${Math.random()
 			.toString(36)
 			.slice(2)}.tmp`;
-		let fd: number | undefined;
+		// A failed exclusive create grants no ownership of the existing path.
+		// String flags, not numeric constants: Bun 1.3.9 on Windows fails an
+		// openSync with numeric O_CREAT|O_EXCL|O_WRONLY flags with a spurious
+		// ENOENT (1.3.14 is fine); "wx" is the same create-exclusive-write
+		// contract on every platform. Mode is meaningless on Windows (the
+		// POSIX tightening below is already skipped there).
+		let fd: number | undefined =
+			process.platform === "win32"
+				? openSync(tmp, "wx")
+				: openSync(tmp, "wx", POSIX_TICKET_FILE_MODE);
 		let renamed = false;
 		try {
-			// String flags, not numeric constants: Bun 1.3.9 on Windows fails an
-			// openSync with numeric O_CREAT|O_EXCL|O_WRONLY flags with a spurious
-			// ENOENT (1.3.14 is fine); "wx" is the same create-exclusive-write
-			// contract on every platform. Mode is meaningless on Windows (the
-			// POSIX tightening below is already skipped there).
-			fd =
-				process.platform === "win32"
-					? openSync(tmp, "wx")
-					: openSync(tmp, "wx", POSIX_TICKET_FILE_MODE);
 			writeFileSync(fd, ticket);
 			if (process.platform !== "win32") {
 				fchmodSync(fd, POSIX_TICKET_FILE_MODE);

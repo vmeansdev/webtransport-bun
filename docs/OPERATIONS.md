@@ -76,6 +76,11 @@ Canonical release truth: `docs/release-status.json`. This page describes operati
   a store is configured; `dumpTicketsToHost(authority)` remains available for
   explicit dump after NST. Hosts: `MemoryTicketStoreHost`, `FileTicketStoreHost`
   (Bun/Node), `IndexedDBTicketStoreHost` (IWA/browser).
+  The file host uses a private directory (0700) and tickets (0600) on POSIX.
+  Writes create a temporary file exclusively and rename it into place.
+  A name collision preserves both existing files. A write or rename failure
+  closes the descriptor and attempts to remove only the temporary file
+  created by that operation.
 - **`enableDynamicQpack`**: default off (SETTINGS capacity 0). Opt-in emits
   decoder-stream ICI/section-acks, applies peer ICI to encoder KRC, and may
   index outbound CONNECT/status; expect extra encoder/decoder-stream traffic.
