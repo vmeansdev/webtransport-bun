@@ -53,3 +53,5 @@ a mean of 5/2 with three delivered items and two read attempts.
 ## Verification scope
 
 Run the package suite, tooling tests and Rust gates in [TESTPLAN](TESTPLAN.md), plus the separate WASM manifest and explicit sweep. Run `bun scripts/check-test-contracts.ts --json` to inspect memberships and locations. Hosted gates apply to their own revision. This round does not bind a frozen release candidate or change the 13.1 MiB Linux cold-start limit.
+
+[Round 10](GA-1.0.0-test-audit-round-10-2026-12-13.md) records the follow-up assertion, mutation and uncovered-line review.
