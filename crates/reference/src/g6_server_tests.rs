@@ -38,6 +38,15 @@ fn scheduler_due_counts_and_tick_classes_match_the_registered_client() {
 fn observe_tick_never_reports_negative_lag_or_future_intended_time() {
     let scheduled = tokio::time::Instant::now();
     let observed = scheduled + Duration::from_millis(503);
+    // An early observation cannot produce a negative lag or a future timestamp.
+    assert_eq!(
+        observe_tick(observed, scheduled, 123, Duration::from_millis(250)),
+        TickObservation {
+            intended_ns: 123,
+            lag_ns: 0,
+            skipped_ticks: 0,
+        }
+    );
     let tick = observe_tick(
         scheduled,
         observed,

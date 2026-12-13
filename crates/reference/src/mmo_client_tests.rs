@@ -1,3 +1,89 @@
+fn parse_report(raw: &str) -> serde_json::Value {
+    serde_json::from_str(raw).expect("well-formed JSON report")
+}
+
+#[derive(Debug, Eq, PartialEq)]
+struct ScheduleAccounting {
+    due: u64,
+    fired: u64,
+    skipped: u64,
+    unpresented: u64,
+}
+
+fn reported_schedule(raw: &str) -> (ScheduleAccounting, bool) {
+    let report = parse_report(raw);
+    (
+        ScheduleAccounting {
+            due: report["scheduleTicksDue"].as_u64().unwrap(),
+            fired: report["scheduleTicksFired"].as_u64().unwrap(),
+            skipped: report["scheduleTicksSkipped"].as_u64().unwrap(),
+            unpresented: report["scheduleTicksUnpresented"].as_u64().unwrap(),
+        },
+        report["scheduleTicksReconciled"].as_bool().unwrap(),
+    )
+}
+
+fn schedule_accounting(
+    elapsed: Duration,
+    interval: Duration,
+    phase_offset: f64,
+    fired: u64,
+    skipped: u64,
+    processed: u64,
+    capacity: Option<u64>,
+) -> (ScheduleAccounting, bool) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .start_paused(true)
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let options = Options {
+            send_interval: interval,
+            ..Options::defaults()
+        };
+        let shared = Shared::new(1);
+        let mut active = None;
+        sync_send_window(
+            &shared,
+            None,
+            true,
+            &mut active,
+            Some(SendWindowKind::Steady),
+            &options,
+            phase_offset,
+            false,
+            tokio::time::Instant::now(),
+        );
+        let window = active.as_mut().unwrap();
+        window.processed = processed;
+        window.capacity = capacity;
+        shared
+            .steady
+            .counters
+            .ticks_fired
+            .store(fired, Ordering::Relaxed);
+        shared
+            .steady
+            .counters
+            .ticks_skipped
+            .store(skipped, Ordering::Relaxed);
+        tokio::time::advance(elapsed).await;
+        sync_send_window(
+            &shared,
+            None,
+            true,
+            &mut active,
+            None,
+            &options,
+            phase_offset,
+            false,
+            tokio::time::Instant::now(),
+        );
+        reported_schedule(&shared.steady.to_json())
+    })
+}
+
 use crate::g6_protocol::{
     class_for_tick, first_tick_offset, observe_tick, ticks_due_after, TickObservation,
 };
@@ -174,7 +260,8 @@ fn observe_tick_reports_nonnegative_lag_without_future_deadlines() {
 #[test]
 fn schedule_accounting_respects_phase_offset_and_reconciles() {
     let interval = Duration::from_millis(250);
-    let aligned = schedule_accounting(Duration::from_millis(600), interval, 0.0, 2, 0, 2, None);
+    let (aligned, reconciled) =
+        schedule_accounting(Duration::from_millis(600), interval, 0.0, 2, 0, 2, None);
     assert_eq!(
         aligned,
         ScheduleAccounting {
@@ -184,9 +271,10 @@ fn schedule_accounting_respects_phase_offset_and_reconciles() {
             unpresented: 0,
         }
     );
-    assert!(aligned.reconciled());
+    assert!(reconciled);
 
-    let offset = schedule_accounting(Duration::from_millis(600), interval, 1.0, 1, 0, 1, None);
+    let (offset, reconciled) =
+        schedule_accounting(Duration::from_millis(600), interval, 1.0, 1, 0, 1, None);
     assert_eq!(
         offset,
         ScheduleAccounting {
@@ -196,9 +284,10 @@ fn schedule_accounting_respects_phase_offset_and_reconciles() {
             unpresented: 0,
         }
     );
-    assert!(offset.reconciled());
+    assert!(reconciled);
 
-    let skipped = schedule_accounting(Duration::from_millis(875), interval, 1.0, 2, 1, 3, None);
+    let (skipped, reconciled) =
+        schedule_accounting(Duration::from_millis(875), interval, 1.0, 2, 1, 3, None);
     assert_eq!(
         skipped,
         ScheduleAccounting {
@@ -208,7 +297,7 @@ fn schedule_accounting_respects_phase_offset_and_reconciles() {
             unpresented: 0,
         }
     );
-    assert!(skipped.reconciled());
+    assert!(reconciled);
 }
 
 #[test]
@@ -217,7 +306,8 @@ fn schedule_accounting_measures_the_window_close_boundary_as_unpresented() {
     // The wall clock made three ticks due but the session's loop only
     // processed two before the window closed: the remainder is measured
     // as unpresented and the ledger still reconciles exactly.
-    let boundary = schedule_accounting(Duration::from_millis(800), interval, 0.0, 2, 0, 2, None);
+    let (boundary, reconciled) =
+        schedule_accounting(Duration::from_millis(800), interval, 0.0, 2, 0, 2, None);
     assert_eq!(
         boundary,
         ScheduleAccounting {
@@ -227,7 +317,7 @@ fn schedule_accounting_measures_the_window_close_boundary_as_unpresented() {
             unpresented: 1,
         }
     );
-    assert!(boundary.reconciled());
+    assert!(reconciled);
 }
 
 #[test]
@@ -236,7 +326,7 @@ fn schedule_accounting_caps_due_at_the_registered_capacity() {
     // The drain flip was observed late — the wall clock says 4 ticks —
     // but the registered window only demanded 3; the offer is the
     // registered demand, not the stretched wall clock.
-    let capped = schedule_accounting(
+    let (capped, reconciled) = schedule_accounting(
         Duration::from_millis(1_100),
         interval,
         0.0,
@@ -254,14 +344,15 @@ fn schedule_accounting_caps_due_at_the_registered_capacity() {
             unpresented: 0,
         }
     );
-    assert!(capped.reconciled());
+    assert!(reconciled);
 
     // A session that died early is charged only for what its schedule
     // reached, still under the cap.
-    let early = schedule_accounting(Duration::from_millis(600), interval, 0.0, 1, 0, 1, Some(3));
+    let (early, reconciled) =
+        schedule_accounting(Duration::from_millis(600), interval, 0.0, 1, 0, 1, Some(3));
     assert_eq!(early.due, 2);
     assert_eq!(early.unpresented, 1);
-    assert!(early.reconciled());
+    assert!(reconciled);
 }
 
 #[test]
@@ -271,7 +362,7 @@ fn schedule_accounting_refuses_to_reconcile_an_overfired_ledger() {
     // unpresented remainder saturates at zero rather than going negative,
     // and the ledger must NOT reconcile — that imbalance is a real
     // accounting defect, not a boundary artifact.
-    let overfired = schedule_accounting(
+    let (overfired, reconciled) = schedule_accounting(
         Duration::from_millis(1_100),
         interval,
         0.0,
@@ -282,7 +373,7 @@ fn schedule_accounting_refuses_to_reconcile_an_overfired_ledger() {
     );
     assert_eq!(overfired.due, 3);
     assert_eq!(overfired.unpresented, 0);
-    assert!(!overfired.reconciled());
+    assert!(!reconciled);
 }
 
 #[test]
@@ -355,14 +446,20 @@ fn reconnect_failure_books_schedule_before_returning() {
                 unpresented: 0,
             }
         );
-        assert!(accounting.reconciled());
+        assert!(reported_schedule(&shared.lifetime.to_json()).1);
     });
 }
 
 #[test]
 fn active_workload_sessions_must_fit_inside_requested_realm() {
-    assert!(validate_active_workload_sessions(20_000, Some(10_000)).is_ok());
-    assert!(validate_active_workload_sessions(20_000, None).is_ok());
+    assert_eq!(
+        validate_active_workload_sessions(20_000, Some(10_000)).unwrap(),
+        10_000
+    );
+    assert_eq!(
+        validate_active_workload_sessions(20_000, None).unwrap(),
+        20_000
+    );
     assert!(validate_active_workload_sessions(20_000, Some(0)).is_err());
     assert!(validate_active_workload_sessions(20_000, Some(20_001)).is_err());
 }
@@ -469,7 +566,7 @@ fn an_unreflected_ack_is_counted_and_not_measured() {
             .load(Ordering::Relaxed),
         1
     );
-    assert!(shared.steady_drain.rtt.to_json().contains("\"count\":0"));
+    assert_eq!(parse_report(&shared.steady_drain.rtt.to_json())["count"], 0);
 }
 
 #[test]
@@ -490,13 +587,12 @@ fn a_reflected_ack_produces_exactly_one_round_trip_sample() {
         None,
     );
     let json = shared.steady_drain.rtt.to_json();
-    assert!(json.contains("\"count\":1"), "{json}");
-    assert!(json.contains("\"negative\":0"), "{json}");
-    assert!(shared
-        .steady_drain
-        .server_hold
-        .to_json()
-        .contains("\"count\":1"));
+    assert_eq!(parse_report(&json)["count"], 1);
+    assert_eq!(parse_report(&json)["negative"], 0);
+    assert_eq!(
+        parse_report(&shared.steady_drain.server_hold.to_json())["count"],
+        1
+    );
     assert_eq!(
         shared
             .lifetime
@@ -519,7 +615,10 @@ fn survivor_accounting_excludes_the_severed_cohort() {
     buf[28..36].copy_from_slice(&sent_ns.to_le_bytes());
 
     record_arrival(&buf, sent_ns + 1_000_000, true, PHASE_STORM, &shared, None);
-    assert!(shared.storm_survivors.rtt.to_json().contains("\"count\":0"));
+    assert_eq!(
+        parse_report(&shared.storm_survivors.rtt.to_json())["count"],
+        0
+    );
     assert_eq!(
         shared
             .storm_survivors
@@ -530,7 +629,10 @@ fn survivor_accounting_excludes_the_severed_cohort() {
     );
 
     record_arrival(&buf, sent_ns + 1_000_000, false, PHASE_STORM, &shared, None);
-    assert!(shared.storm_survivors.rtt.to_json().contains("\"count\":1"));
+    assert_eq!(
+        parse_report(&shared.storm_survivors.rtt.to_json())["count"],
+        1
+    );
     assert_eq!(
         shared
             .storm_survivors
@@ -550,8 +652,11 @@ fn survivor_accounting_excludes_the_severed_cohort() {
         &shared,
         None,
     );
-    assert!(shared.storm_survivors.rtt.to_json().contains("\"count\":1"));
-    assert!(shared.steady_drain.rtt.to_json().contains("\"count\":1"));
+    assert_eq!(
+        parse_report(&shared.storm_survivors.rtt.to_json())["count"],
+        1
+    );
+    assert_eq!(parse_report(&shared.steady_drain.rtt.to_json())["count"], 1);
 }
 
 #[test]
@@ -579,10 +684,10 @@ fn survivor_loss_accounting_excludes_expected_severed_disconnects() {
             .load(Ordering::Relaxed),
         1
     );
-    assert!(shared
-        .storm_survivors
-        .to_json()
-        .contains("\"sessionsLost\":1"));
+    assert_eq!(
+        parse_report(&shared.storm_survivors.to_json())["sessionsLost"],
+        1
+    );
 }
 
 #[test]
@@ -597,7 +702,7 @@ fn a_snapshot_is_counted_but_never_timed() {
         shared.lifetime.counters.rx_snapshot.load(Ordering::Relaxed),
         1
     );
-    assert!(shared.steady_drain.rtt.to_json().contains("\"count\":0"));
+    assert_eq!(parse_report(&shared.steady_drain.rtt.to_json())["count"], 0);
 }
 
 #[test]
@@ -623,8 +728,8 @@ fn drain_phase_keeps_receive_accounting_in_steady_drain_window() {
             .load(Ordering::Relaxed),
         0
     );
-    assert!(shared.steady_drain.rtt.to_json().contains("\"count\":1"));
-    assert!(shared.steady.rtt.to_json().contains("\"count\":0"));
+    assert_eq!(parse_report(&shared.steady_drain.rtt.to_json())["count"], 1);
+    assert_eq!(parse_report(&shared.steady.rtt.to_json())["count"], 0);
     assert_eq!(
         shared
             .storm_survivors
@@ -635,14 +740,59 @@ fn drain_phase_keeps_receive_accounting_in_steady_drain_window() {
     );
 }
 
-#[test]
-fn schedule_windows_reanchor_after_drain() {
-    let interval = Duration::from_millis(250);
-    let steady =
-        window_schedule_accounting(Duration::from_millis(600), interval, 0.0, 2, 0, 2, None);
-    let storm =
-        window_schedule_accounting(Duration::from_millis(375), interval, 0.0, 1, 1, 2, None);
-
+#[tokio::test(start_paused = true)]
+async fn schedule_windows_reanchor_after_drain() {
+    let shared = Shared::new(1);
+    let options = Options {
+        send_interval: Duration::from_millis(250),
+        steady: Duration::from_secs(10),
+        storm_window: Duration::from_secs(10),
+        ..Options::defaults()
+    };
+    let mut active = None;
+    let transition = |active: &mut Option<ActiveSendWindow>, desired| {
+        sync_send_window(
+            &shared,
+            None,
+            true,
+            active,
+            desired,
+            &options,
+            0.0,
+            false,
+            tokio::time::Instant::now(),
+        );
+    };
+    transition(&mut active, Some(SendWindowKind::Steady));
+    active.as_mut().unwrap().processed = 2;
+    shared
+        .steady
+        .counters
+        .ticks_fired
+        .store(2, Ordering::Relaxed);
+    tokio::time::advance(Duration::from_millis(600)).await;
+    transition(&mut active, None);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    let anchor = tokio::time::Instant::now();
+    transition(&mut active, Some(SendWindowKind::Storm));
+    let storm_window = active.as_mut().unwrap();
+    assert_eq!(storm_window.started_at, anchor);
+    assert_eq!(storm_window.processed, 0);
+    storm_window.processed = 2;
+    shared
+        .storm_survivors
+        .counters
+        .ticks_fired
+        .store(1, Ordering::Relaxed);
+    shared
+        .storm_survivors
+        .counters
+        .ticks_skipped
+        .store(1, Ordering::Relaxed);
+    tokio::time::advance(Duration::from_millis(375)).await;
+    transition(&mut active, None);
+    let (steady, steady_reconciled) = reported_schedule(&shared.steady.to_json());
+    let (storm, storm_reconciled) = reported_schedule(&shared.storm_survivors.to_json());
     assert_eq!(
         steady,
         ScheduleAccounting {
@@ -661,8 +811,8 @@ fn schedule_windows_reanchor_after_drain() {
             unpresented: 0,
         }
     );
-    assert!(steady.reconciled());
-    assert!(storm.reconciled());
+    assert!(steady_reconciled);
+    assert!(storm_reconciled);
 }
 
 #[test]
@@ -902,9 +1052,9 @@ fn phase_barrier_json_includes_monotonic_fields() {
         steady_enter_monotonic_ns: 600,
     }
     .to_json();
-    assert!(json.contains("\"readyMonotonicNs\":200"), "{json}");
-    assert!(json.contains("\"releaseMonotonicNs\":400"), "{json}");
-    assert!(json.contains("\"steadyEnterMonotonicNs\":600"), "{json}");
+    assert_eq!(parse_report(&json)["readyMonotonicNs"], 200);
+    assert_eq!(parse_report(&json)["releaseMonotonicNs"], 400);
+    assert_eq!(parse_report(&json)["steadyEnterMonotonicNs"], 600);
 }
 
 #[test]
@@ -1082,13 +1232,15 @@ fn per_shard_windows_mirror_the_process_windows_for_the_sessions_shard() {
         shared.storm_survivors.rtt.to_json(),
         shard.storm_survivors.rtt.to_json()
     );
-    assert!(shard.storm_survivors.rtt.to_json().contains("\"count\":1"));
+    assert_eq!(
+        parse_report(&shard.storm_survivors.rtt.to_json())["count"],
+        1
+    );
     for other in [0usize, 1, 3] {
-        assert!(shared.shards[other]
-            .steady_drain
-            .rtt
-            .to_json()
-            .contains("\"count\":0"));
+        assert_eq!(
+            parse_report(&shared.shards[other].steady_drain.rtt.to_json())["count"],
+            0
+        );
     }
     // Losses: a steady loss lands in steady + steadyDrain of the shard; a
     // severed session closing at the sever flip is never a loss.
@@ -1225,26 +1377,28 @@ fn arms_report_is_valid_json_shaped_and_keyed_by_server_id() {
         },
         &anchored,
     );
-    for needle in [
-        "\"shardCount\":3",
-        "\"targetSlot\":1",
-        "\"targetServerId\":2",
-        "\"dcidLen\":20",
-        "\"serverCidLen\":11",
-        "\"dcidHashPlaced\":true",
-        "\"raidMembership\":\"explicit\"",
-        "\"steadyEntry\":{\"1\":1,\"2\":2,\"3\":3}",
-        "\"stormEnd\":null",
-        "\"shards\":{\"1\":{\"steady\":{",
-        "\"3\":{\"steady\":{",
-        "\"timeline\":\"anchored\"",
-        "\"severUnixMs\":10",
-        "\"reconnectInitials\":1",
-        "\"severBarrier\":null",
-    ] {
-        assert!(json.contains(needle), "{needle} in {json}");
+    let report = parse_report(&json);
+    assert_eq!(report["shardCount"], 3);
+    assert_eq!(report["targetSlot"], 1);
+    assert_eq!(report["targetServerId"], 2);
+    assert_eq!(report["dcidLen"], 20);
+    assert_eq!(report["serverCidLen"], 11);
+    assert_eq!(report["dcidHashPlaced"], true);
+    assert_eq!(report["raidMembership"], "explicit");
+    assert_eq!(
+        report["sessionsByShard"],
+        serde_json::json!({"steadyEntry":{"1":1,"2":2,"3":3},"stormEnd":null,"idle":{"1":0,"2":0,"3":0}})
+    );
+    let shards = report["shards"].as_object().unwrap();
+    assert_eq!(shards.len(), 3);
+    for id in ["1", "2", "3"] {
+        assert!(shards[id]["steady"].is_object());
     }
-    assert_eq!(json.matches('{').count(), json.matches('}').count());
+    let storm = &report["storm"];
+    assert_eq!(storm["timeline"], "anchored");
+    assert_eq!(storm["severUnixMs"], 10);
+    assert_eq!(storm["reconnectInitials"], 1);
+    assert_eq!(storm.get("severBarrier"), Some(&serde_json::Value::Null));
 }
 
 #[test]
