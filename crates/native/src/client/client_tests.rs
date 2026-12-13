@@ -130,7 +130,9 @@ fn wait_until_drained_gives_up_at_the_timeout_and_reports_what_is_left() {
     let started = std::time::Instant::now();
     let left = super::wait_until_drained(|| 3, std::time::Duration::from_millis(30));
     assert_eq!(left, 3);
-    assert!(started.elapsed() >= std::time::Duration::from_millis(30));
+    let elapsed = started.elapsed();
+    assert!(elapsed >= std::time::Duration::from_millis(30));
+    assert!(elapsed < std::time::Duration::from_secs(2));
 }
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, watch, Mutex as TokioMutex, Notify};

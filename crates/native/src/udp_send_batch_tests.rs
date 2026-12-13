@@ -1434,8 +1434,8 @@ fn batched_sends_arrive_in_order() {
         assert_eq!(after.messages - before.messages, count as u64);
         assert_eq!(after.fallback, before.fallback);
         assert!(
-            (2..=16).contains(&after.max_batch),
-            "batch must form within the configured bound"
+            (1..=16).contains(&after.max_batch),
+            "loopback scheduling may flush a single packet but cannot exceed the batch cap"
         );
     } else {
         assert_eq!(after.fallback - before.fallback, count as u64);
@@ -1574,4 +1574,40 @@ fn flusher_honors_sticky_failure_before_dequeue_and_nonzero_batch_wait() {
             );
         }
     }
+}
+
+#[test]
+fn prefilled_flusher_emits_full_batches_then_the_ordered_tail() {
+    // All five items are ready before the flusher runs. Loopback delivery
+    // alone cannot force a producer and worker to overlap.
+    let (tx, rx) = sync_channel(5);
+    for id in 0u8..5 {
+        let packet = Transmit {
+            destination: "127.0.0.1:1234".parse().unwrap(),
+            ecn: None,
+            contents: &[id],
+            segment_size: None,
+            src_ip: None,
+        };
+        tx.try_send(QueuedTransmit::new(&packet, None)).unwrap();
+    }
+    drop(tx);
+    let mut groups = Vec::new();
+    run_flusher(rx, 2, Duration::ZERO, &Backpressure::default(), |batch| {
+        groups.push(
+            batch
+                .iter()
+                .map(|item| item.transmit.contents.to_vec())
+                .collect::<Vec<_>>(),
+        );
+        Ok(())
+    });
+    assert_eq!(
+        groups,
+        vec![
+            vec![vec![0], vec![1]],
+            vec![vec![2], vec![3]],
+            vec![vec![4]]
+        ]
+    );
 }

@@ -154,6 +154,12 @@ fn an_over_cap_peer_stream_is_refused_with_application_code_0() {
         )),
         "client: {cev:?}"
     );
+    assert!(
+        cev.iter().any(|ev| matches!(
+            ev, WtEvent::StreamReset { stream, code: 0, .. } if *stream == s as u32
+        )),
+        "client: {cev:?}"
+    );
     assert!(cev.iter().all(|ev| !matches!(
         ev,
         WtEvent::StreamReset { code, .. } | WtEvent::StreamStopped { code, .. } if *code != 0
@@ -185,9 +191,10 @@ fn a_session_gone_stop_fails_writes_with_session_closed_until_the_session_ends()
         let cev = drain(&mut client);
         assert!(stream_faults(&cev).is_empty(), "bidi={bidi}: {cev:?}");
         assert_eq!(client.stream_write(s, b"more"), -1, "bidi={bidi}");
+        let error = client.take_last_error().expect("orphaned stream error");
         assert_eq!(
-            client.take_last_error().as_deref(),
-            Some("E_SESSION_CLOSED: the stream's session has ended"),
+            error.split(':').next(),
+            Some("E_SESSION_CLOSED"),
             "bidi={bidi}"
         );
         assert!(client.stream_index.contains_key(&s), "bidi={bidi}");

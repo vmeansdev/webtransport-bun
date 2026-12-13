@@ -2423,7 +2423,13 @@ async fn live_deferred_uni_installs_one_receiver_even_when_ensured_twice() {
             &installed,
             handle.read_rx.lock().unwrap().as_ref().unwrap()
         ));
-        assert!(installed.lock().await.recv().await.is_some());
+        let chunk = installed
+            .lock()
+            .await
+            .recv()
+            .await
+            .expect("first peer chunk");
+        assert_eq!(chunk.take(), vec![0x42]);
     })
     .await
     .expect("deferred uni bridge must deliver the first peer chunk");

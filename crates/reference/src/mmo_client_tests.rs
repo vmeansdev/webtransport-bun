@@ -842,6 +842,9 @@ fn roles_parse_and_round_trip() {
     assert_eq!(Role::parse("realm"), Some(Role::Realm));
     assert_eq!(Role::parse("publisher"), Some(Role::Publisher));
     assert_eq!(Role::parse("raid-subscriber"), Some(Role::RaidSubscriber));
+    assert_eq!(Role::parse("raid"), Some(Role::RaidSubscriber));
+    assert_eq!(Role::Publisher.as_str(), "publisher");
+    assert_eq!(Role::RaidSubscriber.as_str(), "raid-subscriber");
     assert_eq!(Role::parse("nope"), None);
     assert_eq!(Role::Realm.as_str(), "realm");
 }
@@ -901,19 +904,32 @@ fn host_udp_json_is_opt_in_and_phase_complete() {
     };
     let samples = HostUdpSamples {
         connect: Some(sample),
-        steady: Some(sample),
-        drain: Some(sample),
-        idle: Some(sample),
+        steady: Some(HostUdpCounters {
+            in_datagrams: 21,
+            ..sample
+        }),
+        drain: Some(HostUdpCounters {
+            in_datagrams: 31,
+            ..sample
+        }),
+        idle: Some(HostUdpCounters {
+            in_datagrams: 41,
+            ..sample
+        }),
     };
 
     assert_eq!(host_udp_json(false, &samples), None);
     assert_eq!(
+        parse_report(&host_udp_json(true, &HostUdpSamples::default()).unwrap()),
+        serde_json::json!({"connect":null,"steady":null,"drain":null,"idle":null})
+    );
+    assert_eq!(
         host_udp_json(true, &samples),
         Some(concat!(
             "{\"connect\":{\"InDatagrams\":11,\"NoPorts\":12,\"InErrors\":13,\"OutDatagrams\":14,\"RcvbufErrors\":15,\"SndbufErrors\":16},",
-            "\"steady\":{\"InDatagrams\":11,\"NoPorts\":12,\"InErrors\":13,\"OutDatagrams\":14,\"RcvbufErrors\":15,\"SndbufErrors\":16},",
-            "\"drain\":{\"InDatagrams\":11,\"NoPorts\":12,\"InErrors\":13,\"OutDatagrams\":14,\"RcvbufErrors\":15,\"SndbufErrors\":16},",
-            "\"idle\":{\"InDatagrams\":11,\"NoPorts\":12,\"InErrors\":13,\"OutDatagrams\":14,\"RcvbufErrors\":15,\"SndbufErrors\":16}}"
+            "\"steady\":{\"InDatagrams\":21,\"NoPorts\":12,\"InErrors\":13,\"OutDatagrams\":14,\"RcvbufErrors\":15,\"SndbufErrors\":16},",
+            "\"drain\":{\"InDatagrams\":31,\"NoPorts\":12,\"InErrors\":13,\"OutDatagrams\":14,\"RcvbufErrors\":15,\"SndbufErrors\":16},",
+            "\"idle\":{\"InDatagrams\":41,\"NoPorts\":12,\"InErrors\":13,\"OutDatagrams\":14,\"RcvbufErrors\":15,\"SndbufErrors\":16}}"
         ).to_string())
     );
 }

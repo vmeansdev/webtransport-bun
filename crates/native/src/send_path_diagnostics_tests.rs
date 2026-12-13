@@ -219,7 +219,18 @@ fn concurrent_updates_and_phase_cuts_preserve_count_and_high_water() {
     let gauge = Arc::new(PhaseGauge::default());
     gauge.advance(1).unwrap();
     let mut threads = Vec::new();
-    for _ in 0..4 {
+    let (held_tx, held_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let held = Arc::clone(&gauge);
+    let deadline = std::time::Duration::from_secs(5);
+    threads.push(std::thread::spawn(move || {
+        held.change(1).unwrap();
+        held_tx.send(()).unwrap();
+        release_rx.recv_timeout(deadline).unwrap();
+        held.change(-1).unwrap();
+    }));
+    held_rx.recv_timeout(deadline).unwrap();
+    for _ in 0..3 {
         let gauge = Arc::clone(&gauge);
         threads.push(std::thread::spawn(move || {
             for _ in 0..10_000 {
@@ -231,13 +242,16 @@ fn concurrent_updates_and_phase_cuts_preserve_count_and_high_water() {
     gauge.advance(2).unwrap();
     gauge.advance(3).unwrap();
     gauge.advance(4).unwrap();
+    release_tx.send(()).unwrap();
     for thread in threads {
         thread.join().unwrap();
     }
     let snapshot = gauge.snapshot();
     assert_eq!(snapshot.current, 0);
     assert!(snapshot.phase_high_water.iter().all(|&value| value <= 4));
-    assert!(snapshot.phase_high_water.iter().any(|&value| value > 0));
+    assert!(snapshot.phase_high_water[1..]
+        .iter()
+        .all(|&value| value > 0));
 }
 
 #[test]

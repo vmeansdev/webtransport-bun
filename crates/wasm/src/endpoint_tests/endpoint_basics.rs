@@ -41,7 +41,7 @@ fn configured_handshake_and_idle_deadlines_drive_the_endpoint() {
         .expect("connect deadline");
     assert!(deadline >= before + std::time::Duration::from_millis(17));
     assert!(deadline <= after + std::time::Duration::from_millis(17));
-    assert!(client.next_timeout_ms() <= 17.0);
+    assert!((0.0..=17.0).contains(&client.next_timeout_ms()));
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn endpoint_surface_helpers_and_constructor_variants() {
     server_mut.set_wt_max_sessions(0);
     assert_eq!(server_mut.wt_max_sessions(), 1);
     server_mut.set_wt_max_sessions(10_000);
-    assert_eq!(server_mut.wt_max_sessions(), WT_MAX_SESSIONS_HARD_CAP);
+    assert_eq!(server_mut.wt_max_sessions(), 256);
 }
 
 #[test]

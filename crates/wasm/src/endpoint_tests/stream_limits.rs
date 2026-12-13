@@ -428,7 +428,7 @@ fn in_stream_read_limit_covers_classification_branches() {
         .get_mut(&sid)
         .unwrap()
         .kind = Some(h3::stream_type::CONTROL);
-    assert_eq!(endpoint.in_stream_read_limit(h, sid), PROTOCOL_READ_CHUNK);
+    assert_eq!(endpoint.in_stream_read_limit(h, sid), 64 * 1024);
 
     {
         let st = endpoint

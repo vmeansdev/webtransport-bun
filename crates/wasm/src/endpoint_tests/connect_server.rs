@@ -281,9 +281,9 @@ fn parse_server_connect_invalid_qpack_closes_and_already_latched_is_noop() {
         .get_mut(&sid2)
         .unwrap()
         .buf = h3::encode_connect_request("localhost", "/");
-    let before = server2.events.len();
+    let before = format!("{:?}", server2.events);
     server2.parse_server_connect(h2, sid2);
-    assert_eq!(server2.events.len(), before);
+    assert_eq!(format!("{:?}", server2.events), before);
 }
 
 #[test]
@@ -521,7 +521,8 @@ fn exhausted_connection_ids_refuse_new_initials_before_quic_accept() {
     }
     assert!(server.id_to_handle.contains_key(&(u32::MAX - 1)));
     assert_eq!(server.inner.open_connections(), 1);
-    assert!(client.connect("localhost") > i64::from(cid));
+    let rejected = client.connect("localhost");
+    assert!(rejected > i64::from(cid));
     assert!(relay_client_to_server(&mut client, &mut server));
     assert_eq!(
         server.take_last_error().as_deref(),
@@ -531,8 +532,11 @@ fn exhausted_connection_ids_refuse_new_initials_before_quic_accept() {
     assert_eq!(server.conns.len(), 1);
     assert!(server.handshake_reservations.is_empty());
     assert_eq!(server.session_reservations.len(), 1);
+    assert!(relay_server_to_client(&mut server, &mut client));
     assert!(
-        !server.endpoint_tx.is_empty(),
-        "the refused client gets a QUIC response"
+        client.events.iter().any(|event| matches!(event,
+            WtEvent::ConnectionClosed { conn, .. } if i64::from(*conn) == rejected)),
+        "{:?}",
+        client.events
     );
 }

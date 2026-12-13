@@ -236,7 +236,7 @@ fn datagram_wire_includes_session_id_before_payload() {
 }
 
 #[test]
-fn payload_event_frames_are_pre_sized_without_reallocation() {
+fn payload_event_frames_match_the_predicted_size_and_final_capacity() {
     let assert_frame = |event: WtEvent, host_token: Option<u32>| {
         let expected = encoded_capacity_hint(&event, host_token);
         let wire = event.encode_with_host_token(host_token);

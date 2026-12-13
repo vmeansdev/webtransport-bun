@@ -24,10 +24,11 @@ fn idle_exit_and_guard_drop_leave_the_correct_worker_running() {
         });
         done.send(()).unwrap();
     });
+    assert_eq!(IDLE_EXIT, Duration::from_secs(5));
     receiver
-        .recv_timeout(IDLE_EXIT + Duration::from_secs(3))
+        .recv_timeout(Duration::from_secs(8))
         .expect("pacer failed to exit on idle");
-    assert!(start.elapsed() >= IDLE_EXIT);
+    assert!(start.elapsed() >= Duration::from_secs(5));
     assert!(!pacer().queue.lock().unwrap().thread_running);
 }
 

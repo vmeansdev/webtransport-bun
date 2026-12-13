@@ -299,7 +299,18 @@ fn parser_never_panics_on_arbitrary_bytes() {
         asm.push(&buf[..mid]);
         let _ = asm.next();
         asm.push(&buf[mid..]);
-        while let Ok(Some(_)) = asm.next() {}
+        loop {
+            match asm.next() {
+                Ok(Some(_)) => continue,
+                Ok(None) => {
+                    // Two QUIC varints of at most eight bytes and a 1028-byte
+                    // value, missing at least one byte if still incomplete.
+                    assert!(asm.buffered() < 8 + 8 + 1028);
+                    break;
+                }
+                Err(_) => break,
+            }
+        }
         assert!(asm.buffered() <= buf.len());
     }
 }
