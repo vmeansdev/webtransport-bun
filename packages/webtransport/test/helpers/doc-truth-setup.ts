@@ -228,6 +228,7 @@ export function createDocTruthRunner() {
 				"WEBTRANSPORT_NATIVE_SERVER_WORKERS overrides the server count with 1..=8 for campaign A/B only.",
 				"The client runtime uses `Builder::new_multi_thread().worker_threads(1)`.",
 				"readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `RUNTIME.spawn`.",
+				"Client single and batch reads stay on the N-API executor without `CLIENT_RUNTIME.spawn`.",
 			].join("\n"),
 		);
 		writeFileSync(
@@ -251,6 +252,48 @@ export function createDocTruthRunner() {
 	        env.spawn_future(async move { discard_datagram_for_session(&id, timeout).await })
 	    }
 	}`,
+		);
+		const client = join(root, "crates", "native", "src", "client");
+		mkdirSync(client, { recursive: true });
+		writeFileSync(
+			join(client, "session_handle.rs"),
+			`impl ClientSessionHandle {
+    pub fn read_datagram(&self, env: Env) -> Result<JsObject> {
+        self.read_datagram_inner(env)
+    }
+    pub fn read_datagram_batch(&self, env: Env, max: u32) -> Result<JsObject> {
+        self.read_datagram_batch_inner(env, max)
+    }
+    pub fn send_datagram(&self, env: Env, data: Buffer) -> Result<JsObject> {
+        self.send_datagram_inner(env, data)
+    }
+    pub fn send_datagram_batch(&self, env: Env, data: Vec<Uint8Array>, elapsed_ms: Option<u32>) -> Result<JsObject> {
+        self.send_datagram_batch_inner(env, data, elapsed_ms)
+    }
+}`,
+		);
+		writeFileSync(
+			join(client, "session_ops.rs"),
+			`impl ClientSessionHandle {
+    pub(super) fn read_datagram_inner(&self, env: Env) -> Result<JsObject> {
+        let state = self.datagram_read_state();
+        // CLIENT_RUNTIME.spawn would add an unnecessary hop.
+        env.spawn_future(async move { Ok(state.read_one().await) })
+    }
+    pub(super) fn read_datagram_batch_inner(&self, env: Env, max: u32) -> Result<JsObject> {
+        let state = self.datagram_read_state();
+        env.spawn_future(async move { Ok(state.read_batch(max).await) })
+    }
+    pub(super) fn wait_draining_inner(&self, env: Env) -> Result<JsObject> {
+        env.spawn_future(async move { CLIENT_RUNTIME.spawn(drain()).await })
+    }
+    pub(super) fn send_datagram_inner(&self, env: Env, data: Buffer) -> Result<JsObject> {
+        env.spawn_future(async move { send_one(data).await })
+    }
+    pub(super) fn send_datagram_batch_inner(&self, env: Env, data: Vec<Uint8Array>, elapsed_ms: Option<u32>) -> Result<JsObject> {
+        env.spawn_future(async move { send_batch(data, elapsed_ms).await })
+    }
+}`,
 		);
 		writeFileSync(
 			join(root, "docs", "FAQ.md"),

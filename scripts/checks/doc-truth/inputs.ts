@@ -57,3 +57,12 @@ export const SESSION_NAPI_SOURCE_PATH = resolve(
 	"src",
 	"session_napi.rs",
 );
+const CLIENT_SOURCE_DIR = resolve(ROOT, "crates", "native", "src", "client");
+export const CLIENT_SESSION_HANDLE_PATH = resolve(
+	CLIENT_SOURCE_DIR,
+	"session_handle.rs",
+);
+export const CLIENT_SESSION_OPS_PATH = resolve(
+	CLIENT_SOURCE_DIR,
+	"session_ops.rs",
+);

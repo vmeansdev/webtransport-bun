@@ -1,6 +1,8 @@
 import { relative } from "node:path";
 import {
 	ARCHITECTURE_PATH,
+	CLIENT_SESSION_HANDLE_PATH,
+	CLIENT_SESSION_OPS_PATH,
 	ROOT,
 	RUNTIME_SOURCE_PATH,
 	SESSION_NAPI_SOURCE_PATH,
@@ -184,82 +186,113 @@ export function checkRuntimeContract(): void {
 	}
 }
 
-// Wrapping a per-datagram N-API call in `RUNTIME.spawn` puts it on the server
-// runtime's injection queue, which a busy worker services one task per tick —
-// the ~5,000/s collapse. The documented contract is that read, send, and
-// per-datagram discard stay on the N-API runtime, so policy it at the source
-// rather than trusting prose. Bulk `discard_datagrams` is a different site.
-export const DATAGRAM_NO_HOP_METHODS = [
-	{
-		fn: "send_datagram",
-		signature: "pub fn send_datagram(&self, env: Env",
-		label: "sendDatagram",
-	},
-	{
-		fn: "read_datagram",
-		signature: "pub fn read_datagram(&self, env: Env)",
-		label: "readDatagram",
-	},
-	{
-		fn: "read_datagram_batch",
-		signature: "pub fn read_datagram_batch(&self, env: Env",
-		label: "readDatagramBatch",
-	},
-	{
-		fn: "discard_datagram",
-		signature: "pub fn discard_datagram(&self, env: Env",
-		label: "discardDatagram",
-	},
-] as const;
-
-export function methodBody(
-	source: string,
-	signature: string,
-): string | undefined {
-	const start = source.indexOf(signature);
-	if (start < 0) return undefined;
-	const rest = source.slice(start);
-	const next = rest.search(/\n {4}pub fn /);
-	return next < 0 ? rest : rest.slice(0, next);
+// Match the actual method, not everything through the next "pub fn". Client
+// delegates use pub(super), and unrelated lifecycle work may legitimately hop.
+// Ignore comments and string literals before counting braces or matching calls.
+function datagramSource(path: string): string {
+	return (readText(path) ?? "")
+		.replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"/g, " ")
+		.replace(/\s+/g, "");
 }
 
-export function checkDatagramDeliveryPath(): void {
-	const architecture = readText(ARCHITECTURE_PATH);
-	const source = readText(SESSION_NAPI_SOURCE_PATH);
-	if (architecture === undefined || source === undefined) return;
+function directBody(
+	source: string,
+	path: string,
+	visibility: string,
+	name: string,
+): string {
+	const signature = `${visibility}fn${name}`;
+	const body = fnBody(source, signature);
+	const file = relative(ROOT, path);
+	if (!body || !source.includes(`${signature}(&self,env:Env`)) {
+		report(file, `missing ${name} entry point with N-API Env`);
+		return "";
+	}
+	if (/RUNTIME\.spawn|\.spawn\(|::spawn\(|\.spawn_on_runtime\(/.test(body)) {
+		report(
+			file,
+			`${name} must not hop onto the ${path === SESSION_NAPI_SOURCE_PATH ? "server" : "client"} runtime: keep datagram work on the N-API executor`,
+		);
+	}
+	return body;
+}
 
+const CLIENT_DATAGRAMS = [
+	["read_datagram", "env", "state.read_one().await"],
+	["read_datagram_batch", "env,max", "state.read_batch(max).await"],
+	["send_datagram", "env,data", ""],
+	["send_datagram_batch", "env,data,elapsed_ms", ""],
+] as const;
+
+export function checkDatagramDeliveryPath(): void {
+	const architecture = readText(ARCHITECTURE_PATH) ?? "";
+	const source = datagramSource(SESSION_NAPI_SOURCE_PATH);
+	const handle = datagramSource(CLIENT_SESSION_HANDLE_PATH);
+	const ops = datagramSource(CLIENT_SESSION_OPS_PATH);
 	if (!/must\s+not be wrapped in `RUNTIME\.spawn`/.test(architecture)) {
 		report(
 			relative(ROOT, ARCHITECTURE_PATH),
 			"must document that readDatagram, readDatagramBatch, sendDatagram, and discardDatagram run on the N-API runtime and must not be wrapped in `RUNTIME.spawn`",
 		);
 	}
-	for (const method of DATAGRAM_NO_HOP_METHODS) {
-		if (!architecture.includes(method.label)) {
+	if (!/without\s+`CLIENT_RUNTIME\.spawn`/.test(architecture)) {
+		report(
+			relative(ROOT, ARCHITECTURE_PATH),
+			"must document client datagram delivery without `CLIENT_RUNTIME.spawn`",
+		);
+	}
+	for (const [name, label] of [
+		["send_datagram", "sendDatagram"],
+		["read_datagram", "readDatagram"],
+		["read_datagram_batch", "readDatagramBatch"],
+		["discard_datagram", "discardDatagram"],
+	] as const) {
+		if (!architecture.includes(label)) {
 			report(
 				relative(ROOT, ARCHITECTURE_PATH),
-				`must name ${method.label} in the no-hop delivery contract`,
+				`must name ${label} in the no-hop delivery contract`,
 			);
 		}
-		const body = methodBody(source, method.signature);
-		if (body === undefined) {
-			report(
-				relative(ROOT, SESSION_NAPI_SOURCE_PATH),
-				`missing ${method.fn} entry point`,
-			);
-			continue;
-		}
+		const body = directBody(source, SESSION_NAPI_SOURCE_PATH, "pub", name);
 		if (
-			/RUNTIME\s*\.\s*spawn/.test(
-				body
-					.split("\n")
-					.filter((line) => !/^\s*\/\//.test(line))
-					.join("\n"),
+			body &&
+			!/env\.spawn_future\(|self\.spawn_counted\(env,AsyncOpKind::Datagram,/.test(
+				body,
 			)
 		) {
 			report(
 				relative(ROOT, SESSION_NAPI_SOURCE_PATH),
-				`${method.fn} must not hop onto the server runtime: RUNTIME.spawn puts the call on the injection queue and caps it near 5,000/s`,
+				`${name} must dispatch on the N-API executor`,
+			);
+		}
+	}
+	for (const [name, args, read] of CLIENT_DATAGRAMS) {
+		const delegate = `${name}_inner`;
+		const wrapper = directBody(handle, CLIENT_SESSION_HANDLE_PATH, "pub", name);
+		if (wrapper && wrapper !== `{self.${delegate}(${args})}`) {
+			report(
+				relative(ROOT, CLIENT_SESSION_HANDLE_PATH),
+				`${name} must delegate directly to ${delegate}`,
+			);
+		}
+		const body = directBody(
+			ops,
+			CLIENT_SESSION_OPS_PATH,
+			"pub(super)",
+			delegate,
+		);
+		if (!body) continue;
+		const dispatch = "env.spawn_future(asyncmove{";
+		if (!body.includes(dispatch) || !body.endsWith("})}")) {
+			report(
+				relative(ROOT, CLIENT_SESSION_OPS_PATH),
+				`${delegate} must return env.spawn_future directly`,
+			);
+		}
+		if (read && !body.includes(`${dispatch}Ok(${read}`)) {
+			report(
+				relative(ROOT, CLIENT_SESSION_OPS_PATH),
+				`${delegate} must await ${read} directly on the N-API executor`,
 			);
 		}
 	}
