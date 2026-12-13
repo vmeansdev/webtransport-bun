@@ -11,9 +11,6 @@ import {
 	nextWithTimeout,
 	waitFor,
 } from "../../helpers/harness.js";
-import { nextPort as allocatePort } from "../../helpers/network.js";
-
-const BASE_PORT = 14600;
 
 async function connectWithRetry(
 	url: string,
@@ -35,12 +32,11 @@ async function connectWithRetry(
 
 describe("acceptance (Task gates)", () => {
 	it("P0-2: sustained multi-stream and datagram traffic", async () => {
-		const port = allocatePort(BASE_PORT, 500);
 		const streamPayloads: string[] = [];
 		let datagramsEchoed = 0;
 
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				void (async () => {
@@ -71,9 +67,12 @@ describe("acceptance (Task gates)", () => {
 				})().catch(() => {});
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			// Open multiple bidi streams (write-only; server accepts but doesn't echo)
 			const streamPromises = Array.from({ length: 5 }, async () => {
@@ -125,9 +124,8 @@ describe("acceptance (Task gates)", () => {
 	}, 15000);
 
 	it("P1-4: metricsSnapshot reflects activity", async () => {
-		const port = allocatePort(BASE_PORT, 500);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				void (async () => {
@@ -144,9 +142,12 @@ describe("acceptance (Task gates)", () => {
 		});
 		let client: Awaited<ReturnType<typeof connect>> | undefined;
 		try {
-			client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			await client.sendDatagram(new Uint8Array([1, 2, 3]));
 
 			const echoed = await nextWithTimeout(
@@ -168,17 +169,19 @@ describe("acceptance (Task gates)", () => {
 
 	it("P1-6: repeated open/close cycles do not hang", async () => {
 		for (let i = 0; i < 3; i++) {
-			const port = allocatePort(BASE_PORT, 500);
 			const server = createServer({
-				port,
+				port: 0,
 				tls: { certPem: "", keyPem: "" },
 				onSession: () => {},
 			});
 			let client: Awaited<ReturnType<typeof connect>> | undefined;
 			try {
-				client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-					tls: { insecureSkipVerify: true },
-				});
+				client = await connectWithRetry(
+					`https://127.0.0.1:${server.address.port}`,
+					{
+						tls: { insecureSkipVerify: true },
+					},
+				);
 			} finally {
 				client?.close();
 				await server.close();
@@ -187,10 +190,9 @@ describe("acceptance (Task gates)", () => {
 	}, 25000);
 
 	it("P3-10: moderate load completes without panic", async () => {
-		const port = allocatePort(BASE_PORT, 500);
 		const echoes: Promise<void>[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (session) => {
 				const echo = async () => {
@@ -213,7 +215,7 @@ describe("acceptance (Task gates)", () => {
 			for (let i = 0; i < 4; i++) {
 				clients.push(
 					await connectWithRetry(
-						`https://127.0.0.1:${port}`,
+						`https://127.0.0.1:${server.address.port}`,
 						{ tls: { insecureSkipVerify: true } },
 						10_000,
 					),
@@ -257,10 +259,9 @@ describe("acceptance (Task gates)", () => {
 	}, 40000);
 
 	it("P3-1: latency histograms populated and metricsToPrometheus emits them", async () => {
-		const port = allocatePort(BASE_PORT, 500);
 		let reply: Promise<Uint8Array[]> | undefined;
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				void (async () => {
@@ -285,9 +286,12 @@ describe("acceptance (Task gates)", () => {
 		});
 		let client: Awaited<ReturnType<typeof connect>> | undefined;
 		try {
-			client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			await client.sendDatagram(new Uint8Array([1, 2, 3]));
 			const dgIter = client.incomingDatagrams()[Symbol.asyncIterator]();
 			const dgNext = await nextWithTimeout(
