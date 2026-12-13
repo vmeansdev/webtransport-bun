@@ -89,8 +89,19 @@ const reportsRoot = mkdtempSync(join(tmpdir(), "bun-pool-"));
 process.once("exit", () =>
 	rmSync(reportsRoot, { recursive: true, force: true }),
 );
+// Windows Bun may report a junction target relative to a short-name cwd.
+// Compare actual files so a valid alias works without accepting a basename.
+function fileIdentity(path: string) {
+	try {
+		const canonical = realpathSync.native(resolve(path));
+		return process.platform === "win32" ? canonical.toLowerCase() : canonical;
+	} catch {
+		return undefined;
+	}
+}
 function counts(xml: string, paths: string[]) {
-	const pending = new Set(paths.map((p) => resolve(p)));
+	const pending = new Set(paths.map(fileIdentity));
+	if (pending.has(undefined) || pending.size !== paths.length) return;
 	let tests = 0,
 		skipped = 0,
 		failed = 0;
@@ -103,7 +114,7 @@ function counts(xml: string, paths: string[]) {
 		if (
 			!file ||
 			!pending.delete(
-				resolve(file.replaceAll("&amp;", "&").replaceAll("\\", "/")),
+				fileIdentity(file.replaceAll("&amp;", "&").replaceAll("\\", "/")),
 			) ||
 			!(n > 0 && skip + fail <= n)
 		)
