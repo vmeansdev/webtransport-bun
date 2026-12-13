@@ -229,7 +229,7 @@ async fn a_contended_place_takes_one_step_and_rejoins_the_back_r4() {
         .await;
     s.session.lifecycle.close();
     for write in writes {
-        assert!(settled(write).await.is_err());
+        assert_eq!(settled(write).await.unwrap_err(), "E_SESSION_CLOSED");
     }
     assert_eq!(halves[0].chunk_sizes()[0], STEP, "b and c stood ready");
     assert_eq!(halves[1].chunk_sizes()[0], STEP, "c stood ready");
@@ -657,12 +657,14 @@ async fn two_concurrent_writes_on_one_stream_are_admitted_whole_in_order_g3() {
     }
     settled(first).await.expect("first");
     settled(second).await.expect("second");
+    assert_eq!(got.len(), 8 * STEP as usize);
     let switch = got.iter().position(|&b| b == 2).expect("second bytes");
     assert_eq!(
         switch,
         4 * STEP as usize,
         "the first write went in whole first"
     );
+    assert!(got[..switch].iter().all(|&b| b == 1));
     assert!(got[switch..].iter().all(|&b| b == 2), "no interleaving");
 }
 
@@ -844,12 +846,18 @@ async fn writes_racing_for_one_gate_never_interleave_or_stall() {
                 .expect("bridge");
             bytes.extend(chunk);
         }
-        let runs = bytes.windows(2).filter(|pair| pair[0] != pair[1]).count();
-        assert_eq!(
-            runs,
-            WRITERS as usize - 1,
-            "round {round}: writes interleaved"
-        );
+        let size = (STEP + 100) as usize;
+        assert_eq!(bytes.len(), WRITERS as usize * size);
+        let mut ids = Vec::new();
+        for chunk in bytes.chunks_exact(size) {
+            assert!(
+                chunk.iter().all(|&byte| byte == chunk[0]),
+                "round {round}: writes interleaved"
+            );
+            ids.push(chunk[0]);
+        }
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=WRITERS).collect::<Vec<_>>(), "round {round}");
         assert!(started.elapsed() < Duration::from_secs(120), "time limit");
     }
     drop(handle);
@@ -1040,7 +1048,7 @@ async fn finish_during_a_write_with_a_prefix_resets_and_never_fins() {
     })
     .await;
     g.handle.finish().expect("finish");
-    assert!(settled(write).await.is_err());
+    assert_eq!(settled(write).await.unwrap_err(), "E_STREAM_RESET");
     assert_eq!(
         g.seen(),
         vec![Seen::Data(1, STEP as usize)],
@@ -1135,9 +1143,9 @@ async fn finish_wait_behind_a_truncated_write_reports_the_reset() {
     let handle = Arc::clone(&g.handle);
     let finishing =
         tokio::spawn(async move { handle.finish_wait_inner().await.map_err(|e| e.reason) });
-    assert!(settled(write).await.is_err());
+    assert_eq!(settled(write).await.unwrap_err(), "E_STREAM_RESET");
     let outcome = settled(finishing).await;
-    assert!(outcome.is_err(), "{outcome:?}");
+    assert_eq!(outcome.unwrap_err(), "E_STREAM_RESET");
     assert_eq!(
         g.seen(),
         vec![Seen::Data(1, STEP as usize)],
@@ -1236,7 +1244,7 @@ async fn a1_finish_while_the_next_writer_is_mid_write_resets_instead_of_fin() {
     );
     g.handle.finish().expect("finish");
     let outcome = drive(&mut waiter, || false).await.expect("settles");
-    assert!(outcome.is_err());
+    assert_eq!(outcome.unwrap_err().reason, "E_STREAM_RESET");
     assert_eq!(
         g.seen(),
         vec![Seen::Data(1, 10), Seen::Data(2, STEP as usize)],

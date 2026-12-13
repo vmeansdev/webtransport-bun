@@ -27,10 +27,17 @@ fn unknown_sni_policy_parses_and_rejects_unknown_values() {
 #[test]
 fn resolver_serves_default_when_no_sni_configured() {
     let default = generated_certified_key("default.test");
-    let resolver = LiveServerCertResolver::new(Some(default), UnknownSniPolicy::Reject);
+    let (tls, resolver) = server_config_with_live_resolver_key(Arc::clone(&default)).unwrap();
     let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
     assert_eq!(snapshot["defaultCertPresent"], true);
-    assert!(snapshot["defaultCertHashBase64"].is_string());
+    assert_eq!(
+        snapshot["defaultCertHashBase64"],
+        crate::cert::sha256_base64(default.cert[0].as_ref())
+    );
+    assert_eq!(
+        served_leaf(&tls, "unmapped.test"),
+        Some(default.cert[0].as_ref().to_vec())
+    );
     assert_eq!(snapshot["sniServerNames"], serde_json::json!([]));
     assert_eq!(snapshot["unknownSniPolicy"], "reject");
 }
@@ -39,10 +46,14 @@ fn resolver_serves_default_when_no_sni_configured() {
 fn resolver_selects_sni_entry_by_exact_name_case_insensitively() {
     let default = generated_certified_key("default.test");
     let sni_key = generated_certified_key("sni.test");
-    let resolver = LiveServerCertResolver::new(Some(default), UnknownSniPolicy::Reject);
+    let (tls, resolver) = server_config_with_live_resolver_key(Arc::clone(&default)).unwrap();
     resolver.set_sni(vec![("sni.test".to_string(), Arc::clone(&sni_key))]);
     let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
     assert_eq!(snapshot["sniServerNames"], serde_json::json!(["sni.test"]));
+    assert_eq!(
+        served_leaf(&tls, "SnI.TeSt"),
+        Some(sni_key.cert[0].as_ref().to_vec())
+    );
 }
 
 #[test]
@@ -50,22 +61,24 @@ fn unknown_sni_reject_policy_rejects_and_default_policy_falls_back() {
     let default = generated_certified_key("default.test");
     let default_hash = default_cert_hash(Some(&default));
     let sni_key = generated_certified_key("known.test");
-    let resolver =
-        LiveServerCertResolver::new(Some(Arc::clone(&default)), UnknownSniPolicy::Reject);
+    let (tls, resolver) = server_config_with_live_resolver_key(Arc::clone(&default)).unwrap();
     resolver.set_sni(vec![("known.test".to_string(), sni_key)]);
     assert_eq!(resolver.default_cert_hash_base64(), default_hash);
 
+    assert_eq!(served_leaf(&tls, "other.test"), None);
     resolver.set_unknown_policy(UnknownSniPolicy::Default);
+    assert_eq!(
+        served_leaf(&tls, "other.test"),
+        Some(default.cert[0].as_ref().to_vec())
+    );
     let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
     assert_eq!(snapshot["unknownSniPolicy"], "default");
 }
 
 #[test]
 fn upsert_and_remove_edit_the_sni_map_in_place() {
-    let resolver = LiveServerCertResolver::new(
-        Some(generated_certified_key("default.test")),
-        UnknownSniPolicy::Reject,
-    );
+    let (tls, resolver) =
+        server_config_with_live_resolver_key(generated_certified_key("default.test")).unwrap();
     let first = generated_certified_key("one.test");
     let second = generated_certified_key("two.test");
     assert_eq!(
@@ -75,6 +88,10 @@ fn upsert_and_remove_edit_the_sni_map_in_place() {
     resolver.upsert_sni("two.test", second).unwrap();
     assert_eq!(resolver.sni_names(), vec!["one.test", "two.test"]);
 
+    assert_eq!(
+        served_leaf(&tls, "one.test"),
+        Some(first.cert[0].as_ref().to_vec())
+    );
     // Replacing an existing name does not duplicate it.
     let replacement = generated_certified_key("one.test");
     assert_eq!(
@@ -85,7 +102,12 @@ fn upsert_and_remove_edit_the_sni_map_in_place() {
     );
     assert_eq!(resolver.sni_names(), vec!["one.test", "two.test"]);
 
+    assert_eq!(
+        served_leaf(&tls, "one.test"),
+        Some(replacement.cert[0].as_ref().to_vec())
+    );
     assert_eq!(resolver.remove_sni("One.Test"), Ok(true));
+    assert_eq!(served_leaf(&tls, "one.test"), None);
     assert_eq!(resolver.remove_sni("One.Test"), Ok(false));
     assert_eq!(resolver.sni_names(), vec!["two.test"]);
 
@@ -97,12 +119,12 @@ fn upsert_and_remove_edit_the_sni_map_in_place() {
 #[test]
 fn replace_default_rotates_and_changes_the_exported_hash() {
     let first = generated_certified_key("first.test");
-    let first_hash = default_cert_hash(Some(&first));
+    let first_hash = Some(crate::cert::sha256_base64(first.cert[0].as_ref()));
     let resolver = LiveServerCertResolver::new(Some(first), UnknownSniPolicy::Reject);
     assert_eq!(resolver.default_cert_hash_base64(), first_hash);
 
     let second = generated_certified_key("second.test");
-    let second_hash = default_cert_hash(Some(&second));
+    let second_hash = Some(crate::cert::sha256_base64(second.cert[0].as_ref()));
     assert_ne!(first_hash, second_hash);
     resolver.replace_default(second);
     assert_eq!(resolver.default_cert_hash_base64(), second_hash);
@@ -115,20 +137,24 @@ fn default_cert_hash_is_none_without_a_default_cert() {
     assert_eq!(resolver.default_cert_hash_base64(), None);
     let snapshot: serde_json::Value = serde_json::from_str(&resolver.snapshot_json()).unwrap();
     assert_eq!(snapshot["defaultCertPresent"], false);
-    assert!(snapshot["defaultCertHashBase64"].is_null());
+    assert_eq!(
+        snapshot.get("defaultCertHashBase64"),
+        Some(&serde_json::Value::Null)
+    );
 }
 
 #[test]
 fn certified_key_from_pem_rejects_missing_cert_and_key() {
     let err = certified_key_from_pem("", "").unwrap_err();
-    assert!(err.contains("E_TLS"));
+    assert_eq!(err, "E_TLS: no certificates in certPem");
 
     let gen = crate::cert::generate("pem.test", 14, 1_700_000_000).expect("cert");
     let err = certified_key_from_pem(&gen.cert_pem, "").unwrap_err();
-    assert!(err.contains("E_TLS"));
+    assert_eq!(err, "E_TLS: no private key in keyPem");
 
     let key = certified_key_from_pem(&gen.cert_pem, &gen.key_pem).expect("parsed pem key");
     assert_eq!(key.cert.len(), 1);
+    assert_eq!(key.cert[0].as_ref(), gen.cert_der);
 }
 
 #[test]

@@ -110,15 +110,16 @@ fn dynamic_peers_with_different_capacities_use_the_smaller_and_reuse_entries() {
     );
 
     // The second session is the first the client may index; the third reuses it.
-    assert!(client.open_wt_session(cid) >= 0);
+    assert_eq!(client.open_wt_session(cid), 4);
     let (cev, sev) = run(&mut client, &mut server);
     assert!(established(&cev) && established(&sev), "{cev:?} {sev:?}");
     assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
     let inserts = enc(&client).table().insert_count();
     assert!(inserts > 0, "the client must use the dynamic table");
-    assert!(enc(&client).known_received_count() > 0);
+    assert_eq!(enc(&client).known_received_count(), inserts);
 
-    assert!(client.open_wt_session(cid) >= 0);
+    assert_eq!(client.open_wt_session(cid), 8);
+    assert_eq!(enc(&client).outstanding_sections(), 1);
     let (cev, sev) = run(&mut client, &mut server);
     assert!(established(&cev) && established(&sev), "{cev:?} {sev:?}");
     assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
@@ -139,7 +140,8 @@ fn a_peer_allowing_no_blocked_streams_never_sees_an_unacknowledged_reference() {
     assert_eq!(enc(&client).table().insert_count(), 0);
     assert_eq!(s.qpack_encoder.outstanding_sections(), 0);
 
-    assert!(client.open_wt_session(cid) >= 0);
+    assert_eq!(client.open_wt_session(cid), 4);
+    assert_eq!(enc(&client).outstanding_sections(), 0);
     let (cev, sev) = run(&mut client, &mut server);
     assert!(established(&cev) && established(&sev));
     assert!(closed_codes(&cev).is_empty() && closed_codes(&sev).is_empty());
@@ -157,7 +159,7 @@ fn an_oversized_field_section_closes_only_its_connection() {
             e,
             WtEvent::ConnectionClosed {
                 conn: 1,
-                code: H3_EXCESSIVE_LOAD,
+                code: 0x107,
                 ..
             }
         )),
@@ -229,10 +231,19 @@ fn a_request_fin_waits_for_delayed_qpack_inserts() {
     let encoder = client.sessions[&ch].qpack_encoder_send.unwrap();
     client.write_protocol(ch, encoder, &inserts, false);
     let (_ce, se) = run(&mut client, &mut server);
-    assert!(se.iter().any(|e| matches!(e, WtEvent::SessionEstablished { session_id, .. } if *session_id == u64::from(sid))));
-    assert!(se.iter().any(
-        |e| matches!(e, WtEvent::SessionClosed { session_id, .. } if *session_id == u64::from(sid))
-    ));
+    let lifecycle: Vec<_> = se
+        .iter()
+        .filter_map(|e| match e {
+            WtEvent::SessionEstablished { session_id, .. } if *session_id == u64::from(sid) => {
+                Some("established")
+            }
+            WtEvent::SessionClosed { session_id, .. } if *session_id == u64::from(sid) => {
+                Some("closed")
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(lifecycle, ["established", "closed"]);
     let sh = *server.sessions.keys().next().unwrap();
     assert!(server.sessions[&sh].qpack_blocked_streams.is_empty());
     assert!(!server.sessions[&sh].in_streams.contains_key(&sid));

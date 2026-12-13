@@ -86,7 +86,8 @@ fn datagram_size_respects_negotiated_transport_capacity_stably() {
         .expect("established connection supports datagrams");
     assert!(effective > 0);
     assert!(effective < 64 * 1024);
-    assert!(!client.send_datagram(conn, 0, &vec![0; 64 * 1024]));
+    assert!(client.send_datagram(conn, 0, &vec![0; effective]));
+    assert!(!client.send_datagram(conn, 0, &vec![0; effective + 1]));
     assert_eq!(
         client.take_last_error().as_deref(),
         Some("E_LIMIT_EXCEEDED: maxDatagramSize exceeded")
@@ -357,6 +358,7 @@ fn drain_datagrams_skips_unknown_session_and_respects_capacity() {
     let h = ConnectionHandle(0);
     // No handle mapping → early return.
     endpoint.drain_datagrams(h, Instant::now());
+    assert_eq!(endpoint.capacity_waiters.len(), 0);
 
     endpoint.handle_to_id.insert(h, 1);
     endpoint.id_to_handle.insert(1, h);
@@ -371,6 +373,7 @@ fn drain_datagrams_skips_unknown_session_and_respects_capacity() {
     );
     // No live quinn conn → returns after lookup.
     endpoint.drain_datagrams(h, Instant::now());
+    assert_eq!(endpoint.capacity_waiters.len(), 0);
 
     // Fill event queue so capacity gate trips.
     endpoint.events =
@@ -380,6 +383,7 @@ fn drain_datagrams_skips_unknown_session_and_respects_capacity() {
         .collect();
     endpoint.drain_datagrams(h, Instant::now());
     assert_eq!(endpoint.capacity_waiters.len(), 1);
+    assert_eq!(endpoint.capacity_waiters.pop_front(), Some(1));
 }
 
 #[test]
@@ -464,7 +468,7 @@ fn send_datagram_toolarge_arm() {
 }
 
 #[test]
-fn server_datagram_ingress_rate_limit_and_event_budget_drop_keeps_the_connection() {
+fn server_datagram_ingress_checks_rate_before_event_budget() {
     let caddr: SocketAddr = CADDR.parse().unwrap();
     let saddr: SocketAddr = SADDR.parse().unwrap();
     let limits = WasmLimits {
@@ -480,9 +484,8 @@ fn server_datagram_ingress_rate_limit_and_event_budget_drop_keeps_the_connection
         ..WasmRateLimits::default()
     };
     let mut server =
-        WtEndpoint::new_with_limits_and_rate_limits(true, saddr, caddr, limits.clone(), rate)
-            .unwrap();
-    let mut client = WtEndpoint::new_with_limits(false, caddr, saddr, limits).unwrap();
+        WtEndpoint::new_with_limits_and_rate_limits(true, saddr, caddr, limits, rate).unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
     let cid = client.connect("localhost") as u32;
     let mut established = false;
     for _ in 0..600 {
@@ -506,11 +509,11 @@ fn server_datagram_ingress_rate_limit_and_event_budget_drop_keeps_the_connection
     assert!(established);
     let now = Instant::now();
     let server_conn = *server.id_to_handle.keys().next().expect("server conn");
-    let _ =
-        server
-            .rate_limiter
-            .check_connection(now, server_conn, RateLimitDimension::DatagramIngress);
-    assert!(client.send_datagram(cid, 0, b"rate-me"));
+    server
+        .rate_limiter
+        .check_connection(now, server_conn, RateLimitDimension::DatagramIngress)
+        .expect("consume the single token");
+    assert!(client.send_datagram(cid, 0, b"rate-me-too"));
     let mut closed = false;
     for _ in 0..80 {
         let _ = relay_client_to_server(&mut client, &mut server);
@@ -523,9 +526,13 @@ fn server_datagram_ingress_rate_limit_and_event_budget_drop_keeps_the_connection
         }
     }
     let err = server.take_last_error().unwrap_or_default();
-    assert!(
-        err.contains("E_RATE_LIMITED") || err.contains("budget") || err.contains("E_QUEUE_FULL"),
-        "ingress datagram must hit rate-limit or budget arm, got {err}"
+    assert_eq!(err, "E_RATE_LIMITED: datagramsIngress rate limit reached");
+    assert_eq!(
+        server
+            .rate_limiter
+            .snapshot()
+            .rate_limited_datagram_ingress_count,
+        1
     );
     let stats: serde_json::Value =
         serde_json::from_str(&server.connection_stats_json(server_conn, 0)).expect("stats json");
@@ -620,7 +627,7 @@ fn server_datagram_ingress_rate_limit_drops_and_keeps_the_connection() {
     );
     assert!(server
         .take_last_error()
-        .is_some_and(|err| err.contains("E_RATE_LIMITED")));
+        .is_some_and(|err| err == "E_RATE_LIMITED: datagramsIngress rate limit reached"));
 
     // Once the bucket refills the same connection delivers again.
     std::thread::sleep(std::time::Duration::from_millis(1_100));
@@ -649,7 +656,7 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
     server.set_wt_max_sessions(2);
     client.set_wt_max_sessions(2);
     let cid = client.connect("localhost") as u32;
-    let mut client_est = 0;
+    let mut client_est = Vec::new();
     let mut secondary: Option<i64> = None;
     let mut client_closed = false;
     let mut server_events: Vec<WtEvent> = Vec::new();
@@ -658,7 +665,10 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
             | relay_server_to_client(&mut server, &mut client);
         while let Some(ev) = client.poll_event() {
             match ev {
-                WtEvent::SessionEstablished { .. } => client_est += 1,
+                WtEvent::SessionEstablished { conn, session_id } => {
+                    assert_eq!(conn, cid);
+                    client_est.push(session_id);
+                }
                 WtEvent::ConnectionClosed { .. } => client_closed = true,
                 _ => {}
             }
@@ -666,16 +676,12 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
         while let Some(ev) = server.poll_event() {
             server_events.push(ev);
         }
-        if client_est == 1 && secondary.is_none() {
+        if client_est == [0] && secondary.is_none() {
             let sid = client.open_wt_session(cid);
-            assert!(
-                sid >= 0,
-                "secondary session: {:?}",
-                client.take_last_error()
-            );
+            assert!(sid > 0, "secondary session: {:?}", client.take_last_error());
             secondary = Some(sid);
         }
-        if client_est >= 2 {
+        if client_est.len() >= 2 {
             break;
         }
         if !moved {
@@ -684,8 +690,8 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
             client.handle_timeout(now);
         }
     }
-    assert!(client_est >= 2, "both sessions must establish");
     let secondary = secondary.expect("secondary session") as u64;
+    assert_eq!(client_est, [0, secondary]);
     server_events.clear();
 
     let one = vec![1u8; 1000];
@@ -719,9 +725,11 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
     );
     assert!(!client_closed, "peer must not see a connection close");
     assert_eq!(server.conns.len(), 1);
-    assert!(server
-        .governor_snapshot_json()
-        .contains("\"datagramsDroppedCount\":1"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&server.governor_snapshot_json()).unwrap()
+            ["datagramsDroppedCount"],
+        1
+    );
     // getStats() reports the drop on the session it was for, and only there.
     let server_conn = *server.handle_to_id.values().next().expect("server conn");
     let dropped = |server: &WtEndpoint, session_id: u64| {
@@ -748,7 +756,9 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
         .iter()
         .filter(|e| matches!(e, WtEvent::Datagram { .. }))
         .collect();
-    assert_eq!(first.len(), 1);
+    assert!(
+        matches!(first.as_slice(), [WtEvent::Datagram { session_id: 0, data, .. }] if data == &one)
+    );
     server_events.clear();
     assert!(client.send_datagram(cid, 0, b"later-primary"));
     assert!(client.send_datagram(cid, secondary, b"later-sibling"));
@@ -781,9 +791,11 @@ fn inbound_datagram_over_byte_budget_is_dropped_and_the_connection_survives() {
     );
     assert!(!client_closed);
     assert_eq!(server.conns.len(), 1);
-    assert!(server
-        .governor_snapshot_json()
-        .contains("\"datagramsDroppedCount\":1"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&server.governor_snapshot_json()).unwrap()
+            ["datagramsDroppedCount"],
+        1
+    );
 }
 
 #[test]
@@ -825,6 +837,7 @@ fn unattributed_datagram_does_not_drive_any_connection() {
         .collect();
     assert_eq!(changed.len(), 1, "exactly the owning connection is driven");
 
+    assert_eq!(server.conns[changed[0].0].remote_address(), addr);
     // A new legitimate handshake still completes after junk.
     let late: SocketAddr = "10.1.9.9:5000".parse().unwrap();
     let _late = establish_client_at(&mut server, late, saddr);
@@ -868,7 +881,11 @@ fn unsupported_version_gets_a_version_negotiation_reply_and_no_connection() {
     assert_eq!(reply[6..14], scid);
     assert_eq!(reply[14] as usize, dcid.len());
     assert_eq!(reply[15..23], dcid);
+    let versions = &reply[23..];
+    assert_eq!(versions.len() % 4, 0);
+    assert!(versions.chunks_exact(4).any(|v| v == 1u32.to_be_bytes()));
     assert!(server.conns.is_empty());
+    assert!(server.id_to_handle.is_empty());
     assert!(server.handle_to_id.is_empty());
     assert!(server.poll_event().is_none());
     assert!(server.take_last_error().is_none());
@@ -946,7 +963,7 @@ fn datagrams_left_in_the_transport_at_session_end_are_not_counted() {
         .iter()
         .filter(|ev| matches!(ev, WtEvent::Datagram { .. }))
         .count();
-    assert!(queued < 10, "the full session holds the rest back");
+    assert_eq!(queued, 4, "four 900-byte events fit before parking");
     let sconn = *server.handle_to_id.values().next().expect("server conn");
     assert!(server.close_wt_session(sconn, sid, 0, b"bye"));
     for _ in 0..40 {
