@@ -62,6 +62,9 @@ describe("server ack cadence", () => {
 		expect(code).toBe(0);
 		expect(stderr).not.toContain("FATAL");
 		expect(stderr).not.toContain("panicked");
+		expect(stderr).not.toContain(
+			"connect registry insert client handle registry mutex was poisoned",
+		);
 		expect(stdout.split(/\r?\n/)).toContain("ackCadence=relaxed");
 		expect(stdout.split(/\r?\n/)).toContain("datagram=9,9,9");
 	}, 60_000);

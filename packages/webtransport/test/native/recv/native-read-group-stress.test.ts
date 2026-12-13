@@ -289,6 +289,20 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		writers.push(w);
 	}
 	await guard(ready, 20_000, "server read each stream once");
+	// With every reader stalled, each further enqueue is a held chunk.
+	// Observe controllers separately so spare capacity on one stream cannot
+	// hide a second chunk on another. This child runs only this workload.
+	const heldByController = new Map();
+	const prototype = ReadableByteStreamController.prototype;
+	const enqueue = prototype.enqueue;
+	prototype.enqueue = function (chunk) {
+		const bytes = chunk.byteLength;
+		const result = enqueue.call(this, chunk);
+		const held = heldByController.get(this) ?? [];
+		held.push(bytes);
+		heldByController.set(this, held);
+		return result;
+	};
 	writers.forEach((w, i) => {
 		// These park on flow control once the windows fill: never awaited,
 		// and their failure at close is expected.
@@ -301,7 +315,9 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 	// Give the transport every chance to push more than the caps.
 	await Bun.sleep(750);
 	const diag = __TESTING__.readGroupDiagnosticsSnapshotForTests();
+	prototype.enqueue = enqueue;
 	const stalled = {
+		chunks: Array.from(heldByController.values()),
 		state: __TESTING__.readGroupStateSnapshotForTests(),
 		groupBytes: diag.bytes,
 		consumedBytes: consumed.reduce((a, b) => a + b, 0),
@@ -336,6 +352,7 @@ describe("read group under stalled consumers (A-B1, C-B1)", () => {
 			}),
 		) as {
 			stalled: {
+				chunks: number[][];
 				state: { attached: number; feeding: number; heldBytes: number };
 				groupBytes: number;
 				consumedBytes: number;
@@ -355,6 +372,13 @@ describe("read group under stalled consumers (A-B1, C-B1)", () => {
 		expect(stalled.groupBytes).toBe(
 			stalled.consumedBytes + stalled.state.heldBytes,
 		);
+		expect(stalled.chunks.flat().reduce((a, b) => a + b, 0)).toBe(
+			stalled.state.heldBytes,
+		);
+		for (const held of stalled.chunks) {
+			expect(held).toHaveLength(1);
+			expect(held[0]).toBeLessThanOrEqual(4096);
+		}
 		expect(stalled.state.heldBytes).toBeGreaterThan(0);
 		expect(stalled.state.heldBytes).toBeLessThanOrEqual(16 * 4096);
 		// Those queued chunks are still charged to the session and global

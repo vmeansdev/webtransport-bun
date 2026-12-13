@@ -96,7 +96,7 @@ describe("payload type on a live server and session", () => {
 					server.sendDatagramMirrorPaced([session.id], value as Uint8Array),
 				).toThrow(TypeError);
 			}
-			expect(server.metricsSnapshot().datagramMirrorCalls ?? 0).toBe(0);
+			expect(server.metricsSnapshot().datagramMirrorCalls).toBe(0);
 			expect(session.metricsSnapshot().datagramsOut).toBe(0);
 		} finally {
 			client.close();

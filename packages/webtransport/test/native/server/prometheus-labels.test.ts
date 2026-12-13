@@ -119,3 +119,27 @@ it("retains cumulative Rust histogram counts and applies labels to every sample"
 		'webtransport_handshake_latency_seconds_sum{node_id="a\\"b"} 0.021',
 	]);
 });
+
+it("preserves cumulative buckets and appends the single total with optional labels", () => {
+	for (const labels of [undefined, { lane: "test" }]) {
+		const text = metricsToPrometheus(
+			{
+				...snapshot,
+				handshakeLatency: {
+					le: [0.5, 1],
+					cumulativeCount: [2, 3],
+					count: 4,
+					sumSecs: 2.5,
+				},
+			} as MetricsSnapshot,
+			labels,
+		);
+		const prefix = "webtransport_handshake_latency_seconds_bucket";
+		const tag = labels ? ',lane="test"' : "";
+		expect(text.split("\n").filter((line) => line.startsWith(prefix))).toEqual([
+			`${prefix}{le="0.5"${tag}} 2`,
+			`${prefix}{le="1"${tag}} 3`,
+			`${prefix}{le="+Inf"${tag}} 4`,
+		]);
+	}
+});

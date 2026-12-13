@@ -336,9 +336,9 @@ describe("release evidence bundles", () => {
 		expect(Buffer.from(first).equals(Buffer.from(second))).toBe(true);
 		const read = readTarGz(first);
 		expect(read.map((m) => m.name)).toEqual(["a/first.json", "b/second.txt"]);
-		expect(read.map((m) => new TextDecoder().decode(m.data))).toEqual([
-			"{}\n",
-			"two\n",
+		expect(read.map((m) => Array.from(m.data))).toEqual([
+			[123, 125, 10],
+			[116, 119, 111, 10],
 		]);
 		expect(() =>
 			createTarGz([{ name: "../escape", data: new Uint8Array() }]),

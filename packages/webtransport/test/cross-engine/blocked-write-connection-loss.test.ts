@@ -86,7 +86,8 @@ function expectSessionClosed(what: string, err: Loose) {
 		source: "session",
 		sec: null,
 	});
-	expect(String(err?.message)).not.toContain(SESSION_GONE);
+	expect(err?.message).toEqual(expect.stringMatching(/\S/));
+	expect(err?.message).not.toContain(SESSION_GONE);
 }
 
 async function expectWritersFailClosed(writers: Writer[], kill: () => void) {

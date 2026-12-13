@@ -433,3 +433,78 @@ describe("wasm backend modular edge cases", () => {
 		}
 	});
 });
+
+test("endpoint callback failures reach the owner and facade sends preserve raw error detail", async () => {
+	const manager = WasmTransportManager.create(
+		makeStubWasm(),
+		makeStubUdp(),
+		false,
+		"127.0.0.1:0",
+		"127.0.0.1:4433",
+		null,
+		normalizeWasmEndpointOptions(),
+	);
+	try {
+		const errors: unknown[] = [];
+		manager.onCallbackError = (error) => errors.push(error);
+		const failure = new Error("event listener failed");
+		manager.endpoint.onError?.(failure);
+		expect(errors).toEqual([failure]);
+		for (const cause of [new Error("socket ended"), "socket ended"]) {
+			const session = new WasmSession(manager, 1, 0n, 1200);
+			session._markEstablished();
+			const wt = new WasmWebTransport(session);
+			session.sendDatagram = async () => {
+				throw cause;
+			};
+			await expect(
+				wt.datagrams.writable.getWriter().write(Uint8Array.of(1)),
+			).rejects.toMatchObject({
+				code: E_SESSION_CLOSED,
+				message: "socket ended",
+			});
+			session._markClosed({ code: 0, reason: "done" });
+			await wt.closed;
+		}
+	} finally {
+		await manager.close();
+	}
+});
+
+test("the facade returns the oldest reservation on overflow and the last on byte-reader cancel", async () => {
+	const { createDatagramReadable } = await import(
+		"../../../src/wasm/facade/wt-datagrams.js"
+	);
+	type Reservation =
+		import("../../../src/wasm/manager/reservations.js").WasmPayloadReservation;
+	let push!: (data: Uint8Array, reservation: Reservation) => void;
+	const released: number[] = [];
+	const session = {
+		maxQueuedBytesPerSession: 2,
+		onDatagram(cb: typeof push) {
+			push = cb;
+		},
+	} as unknown as WasmSession;
+	const { readable } = createDatagramReadable(session, "bytes");
+	const send = (n: number) =>
+		push(Uint8Array.of(n), {
+			bytes: 1,
+			get released() {
+				return released.includes(n);
+			},
+			release() {
+				released.push(n);
+				return true;
+			},
+		});
+	send(1);
+	send(2);
+	send(3);
+	expect(released).toEqual([1]);
+	const reader = readable.getReader();
+	const result = await readWithTimeout(reader, 1000, "first retained datagram");
+	expect(result.value).toEqual(Uint8Array.of(2));
+	expect(released).toEqual([1, 2]);
+	await reader.cancel();
+	expect(released).toEqual([1, 2, 3]);
+});

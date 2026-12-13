@@ -48,6 +48,16 @@ afterEach(() => {
 });
 
 describe("WasmCertRotator scheduling", () => {
+	test("stop cancels the outstanding timer and remains idempotent", () => {
+		jest.useFakeTimers();
+		const before = jest.getTimerCount();
+		const r = make(fakeWasm(), 7, () => {});
+		expect(jest.getTimerCount()).toBe(before + 1);
+		r.stop();
+		expect(jest.getTimerCount()).toBe(before);
+		r.stop();
+		expect(jest.getTimerCount()).toBe(before);
+	});
 	test("fractional validity clamps to one day", () => {
 		jest.useFakeTimers();
 		const wasm = fakeWasm();

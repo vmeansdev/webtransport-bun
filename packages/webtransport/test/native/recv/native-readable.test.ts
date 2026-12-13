@@ -113,13 +113,13 @@ describe("direct native readable (fix B)", () => {
 							return () => readWithTimeout(r, READ_MS, `${mode} read`);
 						})();
 			const reads = Array.from({ length: 5 }, () => read());
-			const got: number[] = [];
+			const got: number[][] = [];
 			for (let i = 0; i < reads.length; i++) {
 				await tick();
 				h.settle(Uint8Array.of(i + 1));
-				got.push((await reads[i])?.value?.[0] ?? -1);
+				got.push(Array.from((await reads[i])?.value ?? []));
 			}
-			expect(got).toEqual([1, 2, 3, 4, 5]);
+			expect(got).toEqual([[1], [2], [3], [4], [5]]);
 		}
 	});
 
@@ -161,6 +161,7 @@ describe("direct native readable (fix B)", () => {
 		await tick();
 		h.settle(new Error("boom"));
 		await expect(pending).rejects.toThrow("mapped:boom");
+		expect(o.events).toEqual(["error:boom"]);
 	});
 
 	it("settles a waiting read with a close when the owner releases mid-read", async () => {
@@ -307,4 +308,19 @@ describe("direct pull lifecycle on owner failure", () => {
 			expect(h.reads).toBe(phase === "pull" ? 0 : 1);
 		});
 	}
+});
+
+it("settles an in-flight read when the handle disappears without an eager release notification", async () => {
+	const h = scriptedHandle();
+	const o = ownerFor(h.handle);
+	const reader = __TESTING__
+		.createNativeByteReadableForTests(o.owner)
+		.getReader();
+	const pending = readWithTimeout(reader, READ_MS, "missing owner");
+	await tick();
+	expect(h.inFlight).toBe(1);
+	o.owner.current = () => null;
+	h.settle(Uint8Array.of(7));
+	expect(await pending).toMatchObject({ done: true });
+	expect(o.events).toEqual([]);
 });

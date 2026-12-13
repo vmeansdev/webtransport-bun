@@ -68,7 +68,7 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | RECLAIM | ARCHITECTURE.md | Release unread datagrams, background tasks and registry entries on shutdown even when handles outlive the session. | native/datagrams/datagram-unread-session-release rs/native/session/registry_lifecycle_tests rs/native/spawn_tracked_tests rs/native/native_memory rs/native/transport_memory_tests rs/wasm/endpoint_tests/reclaim rs/wasm/endpoint_tests/stream_release |
 | READ | ARCHITECTURE.md | Preserve exclusive read ownership, chunk order and terminal signals across group and batch reads. | native/recv/native-read-group-stress native/recv/native-read-group native/recv/native-readable native/recv/stream-chunk-batch-reset native/recv/stream-chunk-batch rs/native/read_group_tests rs/native/read_ownership rs/native/payload_buffer/napi_transfer_tests rs/native/payload_buffer_tests |
 | SERVER | ARCHITECTURE.md | Bind the selected host, report the actual address and isolate server workers and shutdown from process lifetime. | native/server/server-bind-host native/server/server-unreferenced-lifetime native/server/server-worker-threads native/server/server rs/native/server_napi_tests rs/native/server_spawn_tests rs/native/server_tests rs/native/lib_tests rs/native/quic_runtime rs/native/client/client_tests |
-| UDP | ARCHITECTURE.md | Respect receive runtime, driver, ACK cadence, socket buffer and batch settings without changing packet boundaries. | native/server/server-ack-cadence native/server/server-datagram-driver native/server/server-recv-runtime native/server/server-udp-send-batch native/server/server-udp-send-buffer rs/native/ack_cadence rs/native/datagram_driver rs/native/udp_send_batch/linux_tests rs/native/udp_send_batch_tests |
+| UDP | ARCHITECTURE.md | Respect receive runtime, driver, ACK cadence, socket buffer and batch settings without changing packet boundaries. | native/server/server-ack-cadence native/server/server-datagram-driver native/server/server-recv-runtime native/server/server-udp-send-batch native/server/server-udp-send-buffer rs/native/ack_cadence rs/native/datagram_driver rs/native/udp_send_batch/linux_tests rs/native/udp_send_batch_tests rs/native/udp_send_batch/socket |
 | ROUTING | ARCHITECTURE.md | Preserve connection routing across workers, validate reuse-port steering and decode configured server identifiers. | native/server/native-quic-lb native/server/native-reuse-port-steering native/server/native-reuse-port rs/native/quic_lb_tests rs/native/reuseport_steering_tests |
 | STATS | ARCHITECTURE.md | Report transport counters with stable labels and session scope. Keep diagnostic events bounded. | native/server/prometheus-labels native/internals/internal-quic-stats rs/native/event_batcher_tests rs/native/metrics_tests rs/native/server_metrics_tests rs/native/send_path_diagnostics_tests |
 | DEFENSE | ARCHITECTURE.md | Refuse malformed and excessive work without losing service for admitted peers or bypassing configured budgets. | native/hardening/abuse native/hardening/acceptance native/hardening/adversarial-protocol native/hardening/adversarial native/hardening/hardening-regressions native/hardening/hardening native/hardening/robustness wasm/limits/wasm-abuse rs/wasm/governor_tests |
@@ -122,6 +122,14 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | UDP-HOST | WASM_PROTOCOL_SCOPE.md | Direct Sockets uses a fixed peer in connected mode and each packet's address in bound mode. Wait for writer capacity and release the reader on EOF or error. | unit/bridge-contracts |
 | ENDPOINT-SETTINGS | SPEC.md | Preserve explicit endpoint settings including false and zero. Resolve native rate names to WASM fields. Explicit QPACK fields override preset defaults. | unit/endpoint-settings |
 | HOST-SETTINGS | SPEC.md | Forward only supplied pacer fields to native. Treat absent tickets as misses, reject non-regular files and refuse POSIX symlinks without modifying their targets. | unit/host-settings |
+| PACER-WORKER | TEST_CONTRACTS.md | Idle exit and guard drop must preserve a replacement worker. Count lateness only beyond the departure slack. | rs/native/egress_pacer/worker_tests |
+| PANIC-DETAIL | OPERATIONS.md | Contain synchronous and task panics. Include diagnostic detail only on opt-in. | rs/native/panic_guard |
+| STEERING-OPTIONS | OPERATIONS.md | Steering requires both port reuse and QUIC-LB configuration. | rs/native/server_napi/init/opts |
+| SINK-FRAME | RFC_STREAM_SINK.md | Enforce framing capacity, wire flags and a single record loan. Preserve the number of skipped records. | rs/native/stream_sink/options sink/sink-reader-branches |
+| HOST-DIAGNOSTICS | TEST_CONTRACTS.md | Preserve known platform details and error causes, bound loader diagnostics, isolate user logger failures and cancel settled deadlines. | native/internals/native-fallback-contracts unit/runtime-boundaries unit/user-log-failure |
+| DIRECT-STREAM | SPEC.md | Keep direct reads active while waiting. A direct send failure must preserve receive delivery unless the session ends. | unit/bidi-send-failure unit/stream-activity-contract |
+| DISPATCH | TEST_CONTRACTS.md | Wait for complete headers, isolate queue admission, preserve error codes, count terminal crossings and release operation deadlines on settlement. | unit/dispatch-contracts rs/native/client/datagram_line |
+| WASM-FAILURES | SPEC.md | Distinguish peer close from local termination, preserve directional warnings and map sink failures. Validate trust and retain unwritten bytes across waits. | unit/wasm-session-close-log unit/wasm-sink-clock wasm/client/wasm-option-and-write-contracts |
 
 ## Internal verification rules
 
@@ -410,3 +418,67 @@ initial limits fill only previously unspecified dimensions.
   phase records separate gauges and histograms. Bucket indices 0 through
   30 have inclusive upper bounds of 1,000 × 2ⁱ nanoseconds. Larger values
   go to overflow.
+
+- A successful Linux priority query records the actual real-time priority.
+  On query failure report zero and ignore any stale output.
+- Normal client handle insertion and removal are silent. Recovery from a
+  poisoned registry lock reports the operation and handle identity.
+- Public options reject null QPACK table capacity. Internal Rust JSON
+  decoding treats null like an absent field. Explicit zero disables the
+  dynamic table even when the preset is enabled.
+
+### Native stream ownership and transport bounds
+
+- Releasing stream send bytes decrements the stream, session and global
+  counters before waking the session admission line and then the server
+  line. It does not notify the stream's receive-capacity waiter.
+- Ending the server session defers disposal of orphaned server-opened
+  stream handles until the session's wire-close promise settles. This
+  includes a collected stream pair whose read sink is still retained.
+- Read-group crossings preserve FIFO order and count every entry toward
+  the entry limit. To guarantee progress, take the first entry even if
+  its payload exceeds the internal byte limit. Thereafter a nonempty
+  payload must fit in the remaining bytes. A terminal costs zero bytes and
+  may still cross if there is an entry slot.
+- Native transport policy clamps QUIC windows to 1 through 2⁶² − 1 bytes.
+  The stream receive window uses its explicit value or the stream budget,
+  raised to at least one maximum datagram. Each unspecified connection
+  window uses the larger of that stream window and the session budget.
+  Explicit connection windows override this derivation independently.
+  These calculations leave application byte budgets unchanged.
+- For raw internal inputs, use at least one byte as the maximum datagram
+  size. Round the session budget divided by that size up to a whole number
+  of channel slots and clamp to 1–2,048. The initial policy leaves both
+  datagram buffers unset. Native endpoints then request 256 KiB for
+  receive and 64 KiB for send. Raise each requested buffer independently
+  to hold at least one maximum datagram.
+
+### Egress pacer internals
+
+- Trim whitespace around numeric rate, clump and queue environment values.
+  Empty values count as unset. The scheduler accepts the `rr:` prefix
+  without regard to ASCII case.
+- Public options must pass range validation before construction. The
+  internal constructor also clamps clump size to 1–64 and enforces a
+  minimum queue window of one millisecond. Each departure interval is at
+  least one nanosecond. The pending target limit is at least one clump.
+- Charge the shared payload once, plus each target identifier's byte
+  length and 24 bytes of metadata per target. When a later relaxed counter
+  sample reads below an earlier one, report a zero delta for that counter.
+
+- A native client send may resolve before the native worker reaches QUIC.
+  Once both queues drain, accepted sends equal transmitted DATAGRAM frames
+  plus outgoing evictions. UDP can lose transmitted frames before receipt.
+  Server delivery and server drops together cannot exceed transmitted frames.
+- Native datagram waiters must recheck their FIFO position after a wake.
+  A stale notification alone never grants admission. On Linux, poll after
+  EAGAIN and retry an interrupted poll within the same congestion interval.
+- Sink readers park on the tail at byte offset 16. With producer notification
+  (flag 8) cap waits at 1,000 ms. Otherwise poll at 0.5 ms. An exhausted
+  deadline never parks.
+- A WASM handshake has a host fallback at the configured timeout plus 500 ms.
+  Force-close only if readiness is still pending. Missing native maximum
+  datagram size maps to null.
+- The process-local WASM client vault holds 64 exported tokens. Restoring
+  an existing token keeps one position. Restoring a taken token to a full
+  vault evicts the oldest live entry.

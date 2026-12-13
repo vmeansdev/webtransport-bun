@@ -58,7 +58,15 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity pooling", () => {
 						},
 					],
 				}),
-			).toThrow(/cannot be used with allowPooling=true/);
+			).toThrow(
+				expect.objectContaining({
+					name: "NotSupportedError",
+					code: "E_UNSUPPORTED_ARGUMENT",
+					message: expect.stringMatching(
+						/cannot be used with allowPooling=true/,
+					),
+				}),
+			);
 		});
 	});
 

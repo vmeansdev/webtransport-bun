@@ -64,6 +64,18 @@ async function tryConnectOnce(
 	}
 }
 
+async function assertUsable(c: Awaited<ReturnType<typeof connect>>) {
+	const payload = Uint8Array.of(1, 2, 3);
+	await c.sendDatagram(payload);
+	const echoed = await nextWithTimeout(
+		c.incomingDatagrams()[Symbol.asyncIterator](),
+		2000,
+		"fairness datagram echo",
+	);
+	expect(echoed.done).toBe(false);
+	expect(Array.from(echoed.value ?? [])).toEqual([1, 2, 3]);
+}
+
 describe("fairness and abuse resistance (P2.3)", () => {
 	it("compliant client recovers after rate limit: tokens refill, new connections succeed", async () => {
 		const { port, server } = trackedCreateServerWithPortRetry(
@@ -83,7 +95,9 @@ describe("fairness and abuse resistance (P2.3)", () => {
 							s.incomingDatagrams(),
 							5000,
 							"fairness refill incoming datagram",
-							async () => undefined,
+							async (d) => {
+								await s.sendDatagram(d);
+							},
 						);
 					})().catch(() => {});
 				},
@@ -111,8 +125,7 @@ describe("fairness and abuse resistance (P2.3)", () => {
 		expect(failedCount).toBeGreaterThanOrEqual(1);
 		expect(rateLimitedCount).toBeGreaterThanOrEqual(1);
 
-		const mBefore = server.metricsSnapshot();
-		expect(mBefore.rateLimitedCount).toBeGreaterThanOrEqual(1);
+		for (const client of burstSucceeded) client.close();
 
 		c1.close();
 		c2.close();
@@ -121,8 +134,7 @@ describe("fairness and abuse resistance (P2.3)", () => {
 		const c3 = await trackedConnect(`https://127.0.0.1:${port}`, {
 			tls: { insecureSkipVerify: true },
 		});
-		const mAfter = server.metricsSnapshot();
-		expect(mAfter.sessionsActive).toBeGreaterThanOrEqual(1);
+		await assertUsable(c3);
 		c3.close();
 
 		await server.close();
@@ -237,7 +249,16 @@ describe("fairness and abuse resistance (P2.3)", () => {
 						handshakesBurst: burst,
 						handshakesBurstPerPrefix: burst + 5,
 					},
-					onSession: () => {},
+					onSession: (s) => {
+						void forEachWithTimeout(
+							s.incomingDatagrams(),
+							5000,
+							"refill datagrams",
+							async (d) => {
+								await s.sendDatagram(d);
+							},
+						).catch(() => {});
+					},
 				}),
 			);
 
@@ -267,7 +288,7 @@ describe("fairness and abuse resistance (P2.3)", () => {
 			const compliant = await trackedConnect(`https://127.0.0.1:${port}`, {
 				tls: { insecureSkipVerify: true },
 			});
-			expect(compliant).toBeDefined();
+			await assertUsable(compliant);
 			compliant.close();
 
 			await server.close();
@@ -300,59 +321,51 @@ describe("fairness and abuse resistance (P2.3)", () => {
 				}),
 			);
 
-			let compliantConnected = false;
-			const compliantPromise = (async () => {
-				const deadline = Date.now() + 8000;
-				while (Date.now() < deadline) {
-					try {
-						const c = await trackedConnect(`https://127.0.0.1:${port}`, {
-							tls: { insecureSkipVerify: true },
-						});
-						await c.sendDatagram(new Uint8Array([1, 2, 3]));
-						const iter = c.incomingDatagrams()[Symbol.asyncIterator]();
-						const r = await nextWithTimeout(
-							iter,
-							1200,
-							"fairness compliant datagram echo",
-						);
-						if (r.value) compliantConnected = true;
-						c.close();
-						return;
-					} catch {
-						await Bun.sleep(400);
-					}
-				}
-			})();
-
-			const abusivePromise = (async () => {
-				// Deterministic trip: fire a concurrent burst that exceeds both the
-				// per-IP burst (2) and per-prefix burst (6) in a single refill window,
-				// so the token bucket rejects some handshakes for certain.
-				const burst = await Promise.all(
-					Array.from({ length: 12 }, () =>
-						tryConnectOnce(`https://127.0.0.1:${port}`, {
-							tls: { insecureSkipVerify: true },
-							limits: { handshakeTimeoutMs: 500 },
-						}),
-					),
-				);
-				for (const c of burst) c?.close();
-				// Keep hammering to sustain contention while the compliant client retries.
-				for (let i = 0; i < 15; i++) {
+			// Deterministic trip: fire a concurrent burst that exceeds both the
+			// per-IP burst (2) and per-prefix burst (6) in a single refill window,
+			// so the token bucket rejects some handshakes for certain.
+			const burst = await Promise.all(
+				Array.from({ length: 12 }, () =>
 					tryConnectOnce(`https://127.0.0.1:${port}`, {
 						tls: { insecureSkipVerify: true },
 						limits: { handshakeTimeoutMs: 500 },
-					})
-						.then((c) => c?.close())
-						.catch(() => {});
+					}),
+				),
+			);
+			for (const c of burst) c?.close();
+			expect(burst.filter((c) => c === null).length).toBeGreaterThan(0);
+			// Begin the compliant trial only after witnessing an abusive rejection.
+			// Keep issuing bounded attempts while the compliant caller retries.
+			const pressure = (async () => {
+				for (let i = 0; i < 15; i++) {
+					const client = await tryConnectOnce(`https://127.0.0.1:${port}`, {
+						tls: { insecureSkipVerify: true },
+						limits: { handshakeTimeoutMs: 500 },
+					});
+					client?.close();
 					await Bun.sleep(200);
 				}
 			})();
-
-			await Promise.all([compliantPromise, abusivePromise]);
-
-			// Non-starvation: the compliant client makes forward progress despite the burst.
-			expect(compliantConnected).toBe(true);
+			const progress = (async () => {
+				const deadline = Date.now() + 8000;
+				while (Date.now() < deadline) {
+					const c = await tryConnectOnce(`https://127.0.0.1:${port}`, {
+						tls: { insecureSkipVerify: true },
+						limits: { handshakeTimeoutMs: 1000 },
+					});
+					if (c) {
+						try {
+							await assertUsable(c);
+						} finally {
+							c.close();
+						}
+						return;
+					}
+					await Bun.sleep(400);
+				}
+				throw Error("compliant client starved after burst");
+			})();
+			await Promise.all([pressure, progress]);
 
 			// The abusive burst deterministically exceeded the rate limit.
 			const m = server.metricsSnapshot();

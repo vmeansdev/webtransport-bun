@@ -166,10 +166,40 @@ describe("native facade lifecycle against a real server", () => {
 			await withTimeout(wt.ready, WAIT_MS, "ready");
 		} finally {
 			wt.close();
+			expect(wt._getState()).toBe("draining");
 			await withTimeout(wt.closed, WAIT_MS, "closed");
+			expect(wt._getState()).toBe("closed");
 		}
 	});
 
+	it("a late successful native connection receives the early close pair", async () => {
+		const accepted = Promise.withResolvers<ServerSession>();
+		const peer = createServer({
+			host: "127.0.0.1",
+			port: 0,
+			tls: EMPTY_TLS,
+			onSession: (session) => accepted.resolve(session),
+		});
+		try {
+			const wt = new WebTransport(
+				`https://127.0.0.1:${peer.address.port}/`,
+				INSECURE,
+			);
+			const outcomes = Promise.allSettled([wt.ready, wt.closed]);
+			wt.close({ closeCode: 7, reason: "early" });
+			await withTimeout(outcomes, WAIT_MS, "local close");
+			const session = await withTimeout(
+				accepted.promise,
+				WAIT_MS,
+				"late native accept",
+			);
+			expect(
+				await withTimeout(session.closed, WAIT_MS, "late connection close"),
+			).toMatchObject({ code: 7, reason: "early" });
+		} finally {
+			await peer.close();
+		}
+	});
 	it("close() while connecting rejects ready and closed without unhandled rejections", async () => {
 		unhandled.length = 0;
 		const wt = new WebTransport(`https://127.0.0.1:${port}/`, INSECURE);

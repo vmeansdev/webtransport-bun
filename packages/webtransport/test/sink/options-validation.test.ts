@@ -395,3 +395,31 @@ describe("arrays and other non-plain objects are never option containers", () =>
 		expect(() => validateStreamSinkOptions(opts)).not.toThrow();
 	});
 });
+
+it("descriptor clock follows the native wall bit independently of other flags", async () => {
+	for (const [flags, clock] of [
+		[1, "monotonic"],
+		[5, "wall"],
+	] as const) {
+		const handle = openReadSinkOnNativeHandle(
+			{
+				openReadSink: () => ({
+					flags,
+					dataCapacity: 65536,
+					wallAnchorUs: 0,
+					monotonicAnchorUs: 0,
+				}),
+				sinkCloseBegin: () => true,
+				sinkWaitExit: async () => true,
+				sinkReleaseBuffer: () => true,
+				sinkStats: () => null,
+			},
+			{ ringBytes: 65536, clock },
+		);
+		try {
+			expect(handle.descriptor.clock).toBe(clock);
+		} finally {
+			await handle.close();
+		}
+	}
+});

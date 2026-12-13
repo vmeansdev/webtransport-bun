@@ -203,3 +203,43 @@ test("peer and stats bridge forwards endpoint, connection and session identifier
 	expect(readConnPeer({} as never, 2, 7)).toBeNull();
 	expect(readConnStats({} as never, 2, 7, 9n)).toBeNull();
 });
+
+test("endpoint handshake and pause stop at closure and only failed writes retain errors", () => {
+	const calls: unknown[] = [];
+	const pump = {
+		closed: false,
+		pump: (progress: boolean) => calls.push(progress),
+	};
+	const outcomes = [0, 1, -1];
+	const ops = new EndpointOps(
+		{
+			wt_conn_accepted_0rtt: (...args: number[]) => {
+				calls.push(args);
+				return true;
+			},
+			wt_conn_handshake_confirmed: (...args: number[]) => {
+				calls.push(args);
+				return false;
+			},
+			wt_stream_pause: (...args: number[]) => calls.push(args),
+			wt_stream_write: () => outcomes.shift(),
+			wt_take_last_error: () =>
+				outcomes.length ? "blocked" : "E_STREAM_RESET",
+		} as never,
+		2,
+		pump as never,
+	);
+	expect(ops.accepted0Rtt(3)).toBe(true);
+	expect(ops.handshakeConfirmed(4)).toBe(false);
+	ops.streamPause(5);
+	for (const n of [0, 1, -1]) {
+		expect(ops.streamWrite(7, Uint8Array.of(1))).toBe(n);
+		expect(ops.takeStreamWriteError()).toBe(n < 0 ? "E_STREAM_RESET" : "");
+		expect(ops.takeStreamWriteError()).toBe("");
+	}
+	pump.closed = true;
+	expect(ops.accepted0Rtt(3)).toBe(false);
+	expect(ops.handshakeConfirmed(4)).toBe(true);
+	ops.streamPause(5);
+	expect(calls).toEqual([[2, 3], [2, 4], [2, 5], false, true, true]);
+});

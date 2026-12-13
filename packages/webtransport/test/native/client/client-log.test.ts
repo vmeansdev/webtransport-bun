@@ -362,3 +362,7 @@ it("refuses a negative QPACK table size before dialing", async () => {
 		connect(url(server), { qpackMaxTableCapacity: -1 }),
 	).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
 });
+
+it("a caller omitting options reaches TLS verification", async () => {
+	await expect(connect(url(server))).rejects.toMatchObject({ code: "E_TLS" });
+});

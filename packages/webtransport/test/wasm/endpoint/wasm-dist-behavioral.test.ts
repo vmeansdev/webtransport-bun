@@ -66,23 +66,25 @@ describe("wasm-dist behavioral (B3)", () => {
 				{ certHashBase64: created.hashBase64 },
 			);
 
-			let dgram: Uint8Array | null = null;
-			client.onDatagram((d) => {
-				dgram = d.slice();
-			});
-			client.sendDatagram(new TextEncoder().encode("dist-ok"));
+			try {
+				let dgram: Uint8Array | null = null;
+				client.onDatagram((d) => {
+					dgram = d.slice();
+				});
+				await client.sendDatagram(new TextEncoder().encode("dist-ok"));
 
-			const deadline = Date.now() + 3000;
-			while (dgram === null && Date.now() < deadline) {
-				await Bun.sleep(5);
+				const deadline = Date.now() + 3000;
+				while (dgram === null && Date.now() < deadline) {
+					await Bun.sleep(5);
+				}
+				expect(dgram).not.toBeNull();
+				expect(dgram as Uint8Array | null).toEqual(
+					new TextEncoder().encode("dist-ok"),
+				);
+			} finally {
+				clientMgr.close();
+				server.close();
 			}
-			expect(dgram).not.toBeNull();
-			expect(new TextDecoder().decode(dgram as unknown as Uint8Array)).toBe(
-				"dist-ok",
-			);
-
-			clientMgr.close();
-			server.close();
 		},
 	);
 

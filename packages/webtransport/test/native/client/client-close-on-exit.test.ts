@@ -23,12 +23,14 @@ describe("client close survives an immediate process.exit()", () => {
 		try {
 			const { exitCode, stdout, stderr } = await runChild(
 				`const { connect } = await import(PUBLIC_MODULE);
+const before = process.listenerCount("exit");
 const url = "https://127.0.0.1:${server.address.port}/";
 const sessions = await Promise.all(
 	Array.from({ length: 20 }, () => connect(url, { tls: { insecureSkipVerify: true } })),
 );
 console.log("connected", sessions.length);
 for (const s of sessions) s.close();
+console.log("exit hooks", process.listenerCount("exit") - before);
 process.exit(0);
 `,
 				{ WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1" },
@@ -36,6 +38,7 @@ process.exit(0);
 			);
 			expect(exitCode, stderr).toBe(0);
 			expect(stdout.split(/\r?\n/)).toContain("connected 20");
+			expect(stdout.split(/\r?\n/)).toContain("exit hooks 1");
 
 			const deadline = Date.now() + 5000;
 			while (

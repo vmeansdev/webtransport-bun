@@ -133,6 +133,7 @@ describe("server udp send batch", () => {
 		const { code, stdout, stderr } = await child("64");
 		expect(code).toBe(0);
 		expect(stderr).not.toContain("FATAL");
+		expect(stderr).not.toContain("session accepted event dropped");
 		expect(stderr).not.toContain("panicked");
 		expect(stdout.split(/\r?\n/)).toContain("udpSendBatch=64");
 		expect(stdout.split(/\r?\n/)).toContain("udpSendEagainMode=wait");

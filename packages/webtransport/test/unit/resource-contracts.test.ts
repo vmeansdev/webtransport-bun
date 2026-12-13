@@ -111,13 +111,16 @@ for (const end of ["dispose", "reset", "stopSending"] as const)
 		);
 		if (end === "dispose") resource.dispose();
 		else {
-			expect(() => resource[end](-1)).toThrow();
+			expect(() => resource[end](-1)).toThrow(
+				expect.objectContaining({ code: "E_INVALID_ARGUMENT" }),
+			);
 			resource[end](37);
 		}
 		resource.dispose();
 		const stops = end === "stopSending" ? [37, 0] : [end === "reset" ? 37 : 0];
 		expect(events).toEqual([...stops, "dispose", "released"]);
 		expect(resource.handle).toBeNull();
+		expect(resource.readOwner.releasedError).toBeFunction();
 		expect(resource.readOwner.releasedError?.()).toBeUndefined();
 	});
 

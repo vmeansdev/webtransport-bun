@@ -1,10 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, jest, test } from "bun:test";
+import { WebTransportError } from "../../../src/shared/errors.js";
 import {
 	normalizeWasmEndpointOptions,
 	type TicketStoreHost,
 	WasmTransportManager,
 } from "../../../src/wasm/api.js";
 import type { WasmModule } from "../../../src/wasm/endpoint/endpoint.js";
+import {
+	mapDatagramSendError,
+	openAdditionalWasmSession,
+} from "../../../src/wasm/manager/manager-ops.js";
 import {
 	InMemoryRelay,
 	type UdpTransport,
@@ -245,4 +250,68 @@ describe("WASM endpoint close completion", () => {
 		expect(manager.close()).toBe(closing);
 		rejectLate(new Error("late socket rejection"));
 	}, 7_000);
+});
+
+test("datagram fallback checks the exact live session and logs only throttling", async () => {
+	const manager = managerFor(
+		fakeModuleWithHostTokens(new Set(), [Uint8Array.of(2, 1, 0)]),
+		new InMemoryRelay().a,
+	);
+	const logs: unknown[] = [];
+	try {
+		const primary = manager.connectClient("localhost");
+		await withTimeout(primary.ready, 500, "primary ready");
+		const host = {
+			endpoint: manager.endpoint,
+			sessionBook: manager.sessionBook,
+			emitLog: (...args: unknown[]) => {
+				logs.push(args);
+			},
+		};
+		expect(mapDatagramSendError(host, 1, 0n, "").code).toBe("E_QUEUE_FULL");
+		expect(mapDatagramSendError(host, 1, 4n, "").code).toBe("E_SESSION_CLOSED");
+		expect(mapDatagramSendError(host, 2, 0n, "").code).toBe("E_SESSION_CLOSED");
+		expect(logs).toEqual([]);
+		const detail = "E_LIMIT_EXCEEDED: send refused";
+		expect(mapDatagramSendError(host, 1, 0n, detail).code).toBe(
+			"E_LIMIT_EXCEEDED",
+		);
+		expect(logs).toEqual([
+			["limit_exceeded", { context: "sendDatagram", detail }],
+		]);
+	} finally {
+		await manager.close();
+	}
+});
+
+test("secondary refusal reports its limit once and clears the deadline", async () => {
+	jest.useFakeTimers();
+	try {
+		const baseline = jest.getTimerCount();
+		const logs: unknown[] = [];
+		const failure = new WebTransportError(
+			"E_LIMIT_EXCEEDED",
+			"E_LIMIT_EXCEEDED: refused",
+		);
+		type Params = Parameters<typeof openAdditionalWasmSession>[0];
+		const params = {
+			endpoint: { _allocateSession: () => 4n, pump: () => {} },
+			options: normalizeWasmEndpointOptions({}),
+			sessions: new Map(),
+			ensureSession: () => ({ ready: Promise.reject(failure) }),
+			logger: {
+				emitLog: (...args: unknown[]) => {
+					logs.push(args);
+				},
+			},
+			conn: 1,
+		} as unknown as Params;
+		await expect(openAdditionalWasmSession(params)).rejects.toBe(failure);
+		expect(logs).toEqual([
+			["limit_exceeded", { context: "open_session", detail: failure.message }],
+		]);
+		expect(jest.getTimerCount()).toBe(baseline);
+	} finally {
+		jest.useRealTimers();
+	}
 });

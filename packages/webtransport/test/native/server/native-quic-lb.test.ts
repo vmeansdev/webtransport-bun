@@ -19,6 +19,7 @@ import {
 	decodeQuicLbServerId,
 	quicLbCidLength,
 } from "../../../src/index.js";
+import { withTimeout } from "../../helpers/harness.js";
 import { nextPort } from "../../helpers/network.js";
 
 const TLS = { certPem: "", keyPem: "" };
@@ -53,9 +54,9 @@ describe("native quicLb option", () => {
 			const client = await connect(`https://127.0.0.1:${port}`, {
 				tls: { insecureSkipVerify: true, serverName: "quiclb.test" },
 			});
-			await seen.promise;
+			await withTimeout(seen.promise, 3000, "QUIC-LB accept");
 			client.close();
-			await client.closed;
+			await withTimeout(client.closed, 3000, "QUIC-LB close");
 		} finally {
 			await server.close();
 		}
@@ -202,12 +203,10 @@ describe("QUIC-LB connection-ID decoders", () => {
 	it("ignores the five random low bits of the first octet", () => {
 		const a = Uint8Array.from([0b011_00000, 7, 0, 0, 0, 0]);
 		const b = Uint8Array.from([0b011_11111, 7, 0, 0, 0, 0]);
-		expect(decodeQuicLbConfigRotation(a)).toBe(
-			decodeQuicLbConfigRotation(b) as number,
-		);
-		expect(decodeQuicLbServerId(a, 1)).toEqual(
-			decodeQuicLbServerId(b, 1) as Uint8Array,
-		);
+		for (const cid of [a, b]) {
+			expect(decodeQuicLbConfigRotation(cid)).toBe(3);
+			expect(decodeQuicLbServerId(cid, 1)).toEqual(Uint8Array.of(7));
+		}
 	});
 
 	it("refuses input too short to hold the server ID", () => {

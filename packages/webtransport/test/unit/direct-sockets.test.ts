@@ -127,6 +127,11 @@ describe("Direct Sockets UDP backpressure", () => {
 			expect(transport.pendingWriteBytes).toBe(0);
 			expect(state.writes).toHaveLength(DIRECT_SOCKETS_MAX_PENDING_WRITES);
 			expect(writableNotifications).toBeGreaterThan(0);
+			// At most one wake per settled write plus one at drain completion.
+			// Restarting an empty drain recursively emits spurious callbacks.
+			expect(writableNotifications).toBeLessThanOrEqual(
+				DIRECT_SOCKETS_MAX_PENDING_WRITES + 1,
+			);
 
 			await transport.close();
 			expect(state.closed).toBe(true);

@@ -4,6 +4,11 @@ import type { NativeSessionHandle } from "../../../src/native/addon-types.js";
 import { NativeClientSession } from "../../../src/native/session/client-session.js";
 import { NativeServerSession } from "../../../src/native/session/server-session.js";
 import {
+	WT_DIRECT_READ_OWNER,
+	WT_SESSION_END,
+} from "../../../src/native/streams/stream-common.js";
+import { RecvStream } from "../../../src/native/streams/stream-recv.js";
+import {
 	nextWithTimeout,
 	readWithTimeout,
 	waitFor,
@@ -196,3 +201,96 @@ for (const kind of ["bidi", "uni"] as const) {
 		});
 	});
 }
+
+test("late subscribers see immediate end and closed sessions stop forwarding drain", async () => {
+	const f = pendingAccept();
+	let drains = 0;
+	const session = new NativeServerSession(
+		Object.assign(f.handle, {
+			drain: () => {
+				drains++;
+			},
+		}),
+		f.closed.promise,
+		WAIT,
+	);
+	session.drain();
+	expect(drains).toBe(1);
+	session.close();
+	session.drain();
+	expect(drains).toBe(1);
+	try {
+		for (const kind of ["bidi", "uni"] as const) {
+			const reader = serverReader(session, kind);
+			expect(
+				await withTimeout(reader.closed, WAIT, "late subscriber closed"),
+			).toBeUndefined();
+		}
+	} finally {
+		f.closed.resolve({ code: 0, reason: "" });
+		f.connectionClosed.resolve();
+	}
+});
+for (const how of ["end", "cancel"] as const) {
+	test(`direct uni ${how} destroys the stream and releases its handle`, () => {
+		let disposed = 0;
+		const stream = new RecvStream({
+			handleId: 2,
+			nativeHandle: {
+				dispose: () => {
+					disposed++;
+				},
+				stopSending() {},
+			},
+		});
+		const owner = stream[WT_DIRECT_READ_OWNER]({
+			toError: (e) => e,
+			destroyOnCancel: true,
+		});
+		if (!owner) throw new Error("Missing direct receive owner");
+		if (how === "end") owner.onEnd();
+		else owner.onCancel(undefined);
+		expect(stream.destroyed).toBe(true);
+		expect(disposed).toBe(1);
+	});
+}
+test("direct uni release with a waiting reader drains through EOF", async () => {
+	const native = { read: async () => null };
+	const stream = new RecvStream({ handleId: 3, nativeHandle: native });
+	const owner = stream[WT_DIRECT_READ_OWNER]({
+		toError: (e) => e,
+		destroyOnCancel: true,
+	});
+	if (!owner) throw new Error("Missing drain owner");
+	owner.released = () => true;
+	const drain = stream[WT_SESSION_END]();
+	expect(drain).toBeInstanceOf(Promise);
+	expect(owner.current()).toBe(native);
+	owner.onEnd();
+	if (!drain) throw new Error("Missing drain");
+	await withTimeout(drain, WAIT, "direct read release");
+	expect(owner.current()).toBeNull();
+});
+
+test("late subscribers cannot keep a delivered receive half live after local close", async () => {
+	const f = pendingAccept();
+	const session = new NativeServerSession(f.handle, f.closed.promise, WAIT);
+	const incoming = session.incomingUnidirectionalStreams.getReader();
+	try {
+		f.accepted.resolve(f.stream);
+		const result = await readWithTimeout(
+			incoming,
+			WAIT,
+			"incoming uni before session end",
+		);
+		if (result.done) throw new Error("expected uni stream");
+		session.close();
+		const reader = result.value.getReader();
+		await expect(
+			readWithTimeout(reader, WAIT, "closed uni"),
+		).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
+	} finally {
+		f.closed.resolve({ code: 0, reason: "" });
+		f.connectionClosed.resolve();
+	}
+});

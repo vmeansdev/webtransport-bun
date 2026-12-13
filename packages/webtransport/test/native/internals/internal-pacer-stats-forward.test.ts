@@ -46,7 +46,7 @@ describe("pacer stats forwards", () => {
 		const forwards = pacerStatsForwards({});
 
 		expect(forwards.__pacerStatsSnapshot).toBeUndefined();
-		expect(forwards.__pacerStatsJson).toBeUndefined();
+		expect(Object.hasOwn(forwards, "__pacerStatsJson")).toBe(false);
 		expect(Object.hasOwn(forwards, "__pacerStatsJson")).toBe(false);
 		expect(Object.hasOwn(forwards, "__pacerStatsSnapshot")).toBe(false);
 	});
@@ -56,8 +56,11 @@ describe("pacer stats forwards", () => {
 		// stale addon and an unpaced run produce the same reading.
 		const forwards = pacerStatsForwards({ __pacerStatsSnapshot: () => 0 });
 
-		expect(forwards.__pacerStatsJson).toBeUndefined();
-		expect(typeof forwards.__pacerStatsSnapshot).toBe("function");
+		expect(Object.hasOwn(forwards, "__pacerStatsJson")).toBe(false);
+		expect(forwards.__pacerStatsSnapshot?.()).toBe(0);
+		const jsonOnly = pacerStatsForwards({ __pacerStatsJson: () => "{1}" });
+		expect(Object.hasOwn(jsonOnly, "__pacerStatsSnapshot")).toBe(false);
+		expect(jsonOnly.__pacerStatsJson?.()).toBe("{1}");
 	});
 
 	it("keeps the accessors bound to their handle", () => {

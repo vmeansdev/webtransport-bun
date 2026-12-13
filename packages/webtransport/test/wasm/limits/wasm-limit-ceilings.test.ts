@@ -5,6 +5,7 @@ import {
 	normalizeWasmEndpointOptions,
 	type WasmSession,
 } from "../../../src/wasm/api.js";
+import { withTimeout } from "../../helpers/harness.js";
 import { E_INVALID_ARGUMENT } from "../../../src/shared/errors.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import {
@@ -65,7 +66,12 @@ describe("wasm limit ceilings", () => {
 					thrownBy(() =>
 						normalizeWasmEndpointOptions({ limits: limitsFor(field, bad) }),
 					),
-				).toMatchObject(invalidArgument);
+				).toMatchObject({
+					...invalidArgument,
+					message: expect.stringContaining(
+						`limits.${field} must be <= ${ceiling}`,
+					),
+				});
 			}
 		});
 
@@ -140,8 +146,16 @@ describe("wasm limit ceilings", () => {
 			]);
 			expect(accepted.length).toBe(1);
 			session.close();
-			manager.close();
-			server.close();
+			await withTimeout(
+				Promise.all([
+					session.closed,
+					accepted[0]!.closed,
+					manager.close(),
+					server.close(),
+				]),
+				5000,
+				"maximum stream limit shutdown",
+			);
 			expect(performance.now() - started).toBeLessThan(5000);
 		},
 	);

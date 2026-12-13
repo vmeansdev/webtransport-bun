@@ -40,3 +40,20 @@ test("loadWasmModule reports why a present wasm-dist artifact failed to load", a
 	expect(message).toMatch(/['"]env['"]/);
 	expect(message).not.toContain("not found:");
 });
+
+test("loadWasmModule retains the cause's message when its string conversion differs", async () => {
+	const isolated = join(root, "message");
+	cpSync(
+		fileURLToPath(new URL("../../src", import.meta.url)),
+		join(isolated, "src"),
+		{ recursive: true },
+	);
+	const glue = join(isolated, "wasm-dist", "node");
+	mkdirSync(glue, { recursive: true });
+	writeFileSync(
+		join(glue, "webtransport_wasm.js"),
+		'throw { message: "injected loader failure", toString(){return "opaque"} };',
+	);
+	const { loadWasmModule } = await import(join(isolated, "src", "wasm.ts"));
+	await expect(loadWasmModule()).rejects.toThrow("injected loader failure");
+});

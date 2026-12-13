@@ -33,17 +33,19 @@ describe("WT stream symbols", () => {
 	});
 
 	it("WT_STOP_SENDING on BidiStream calls native stopSending", () => {
-		const calls: number[] = [];
+		const stops: number[] = [];
+		const resets: number[] = [];
 		const native = {
-			reset: (code: number) => calls.push(code),
-			stopSending: (code: number) => calls.push(code),
+			reset: (code: number) => resets.push(code),
+			stopSending: (code: number) => stops.push(code),
 			read: async () => null,
 			write: async (_chunk: Buffer) => {},
 			finish: () => {},
 		};
 		const stream = new BidiStream({ handleId: 2, nativeHandle: native });
 		stream[WT_STOP_SENDING](9);
-		expect(calls).toEqual([9]);
+		expect(stops).toEqual([9]);
+		expect(resets).toEqual([]);
 		expect(stream.destroyed).toBe(false);
 		stream.destroy();
 	});
