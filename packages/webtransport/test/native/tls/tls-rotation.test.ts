@@ -143,7 +143,10 @@ describe("TLS contract (P0.3)", () => {
 					keyPem:
 						"-----BEGIN PRIVATE KEY-----\n!!not-base64!!\n-----END PRIVATE KEY-----",
 				}),
-			).rejects.toThrow(/E_TLS: certificate rotation failed/);
+			).rejects.toMatchObject({
+				code: "E_TLS",
+				message: expect.stringContaining("E_TLS: certificate rotation failed"),
+			});
 
 			await client.sendDatagram(new Uint8Array([7, 8, 9]));
 			const iter = client.incomingDatagrams()[Symbol.asyncIterator]();
@@ -171,13 +174,15 @@ describe("TLS contract (P0.3)", () => {
 			"-----BEGIN CERTIFICATE-----\n!!not-base64!!\n-----END CERTIFICATE-----";
 		const badKey =
 			"-----BEGIN PRIVATE KEY-----\n!!not-base64!!\n-----END PRIVATE KEY-----";
-		expect(() =>
-			createServer({
-				port: nextPort(24460, 2000),
-				tls: { certPem: badCert, keyPem: badKey },
-				onSession: () => {},
-			}),
-		).toThrow(/E_TLS/);
+		await expect(
+			Promise.resolve().then(() =>
+				createServer({
+					port: nextPort(24460, 2000),
+					tls: { certPem: badCert, keyPem: badKey },
+					onSession: () => {},
+				}),
+			),
+		).rejects.toMatchObject({ code: "E_TLS" });
 
 		const port = nextPort(24460, 2000);
 		const server = createServer({

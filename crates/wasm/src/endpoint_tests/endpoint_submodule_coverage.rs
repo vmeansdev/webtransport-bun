@@ -103,7 +103,7 @@ fn conn_accepted_0rtt_reports_false_without_0rtt_and_update_tls_combines_sni_and
 
 #[test]
 fn protocol_write_backlog_overflow_and_queued_finish_are_enforced() {
-    let (mut client, _server, cid, _sid) = establish_loopback_pair();
+    let (mut client, mut server, cid, server_id) = establish_loopback_pair();
     let h = *client.id_to_handle.get(&cid).expect("handle");
     let sid = client
         .sessions
@@ -111,22 +111,24 @@ fn protocol_write_backlog_overflow_and_queued_finish_are_enforced() {
         .and_then(|s| s.connect_stream)
         .expect("connect sid");
 
-    // Pre-seed pending_out so write_protocol takes the queued path and finish_protocol
-    // hits the queued branch.
+    // Split a close capsule across both queued paths. The peer must receive
+    // both the original prefix and the appended bytes before FIN.
+    let frame = crate::capsule::close_data_frame(77, b"ordered");
+    let last = frame.len() - 1;
     client.sessions.get_mut(&h).unwrap().pending_out.insert(
         sid,
         PendingOut {
-            buf: vec![1, 2, 3],
+            buf: frame[..3].to_vec(),
             fin: false,
         },
     );
-    client.write_protocol(h, sid, &[4, 5], false);
+    client.write_protocol(h, sid, &frame[3..last], false);
     // The loopback sender has credit, so write_protocol flushes immediately.
     assert!(!client.sessions[&h].pending_out.contains_key(&sid));
     client.sessions.get_mut(&h).unwrap().pending_out.insert(
         sid,
         PendingOut {
-            buf: vec![6],
+            buf: frame[last..].to_vec(),
             fin: false,
         },
     );
@@ -142,6 +144,25 @@ fn protocol_write_backlog_overflow_and_queued_finish_are_enforced() {
         Err(quinn_proto::WriteError::ClosedStream)
     ));
 
+    let mut closes = Vec::new();
+    for _ in 0..32 {
+        relay_client_to_server(&mut client, &mut server);
+        relay_server_to_client(&mut server, &mut client);
+        while let Some(event) = server.poll_event() {
+            if let WtEvent::SessionClosed {
+                conn, code, reason, ..
+            } = event
+            {
+                closes.push((conn, code, reason));
+            }
+        }
+        if !closes.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(closes, [(server_id, 77, "ordered".to_string())]);
+
+    assert_eq!(MAX_PENDING_PROTOCOL_BYTES, 65_536);
     // Now force pending_out past MAX_PENDING_PROTOCOL_BYTES so overflow closes locally.
     client.sessions.get_mut(&h).unwrap().pending_out.insert(
         sid,

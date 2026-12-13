@@ -46,8 +46,8 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			// Datagrams (WebTransportDatagramDuplexStream)
 			expect("datagrams" in wt).toBe(true);
 			expect(wt.datagrams).toBeDefined();
-			expect("readable" in wt.datagrams).toBe(true);
-			expect("writable" in wt.datagrams).toBe(true);
+			expect(wt.datagrams.readable).toBeInstanceOf(ReadableStream);
+			expect(wt.datagrams.writable).toBeInstanceOf(WritableStream);
 			expect(typeof wt.datagrams.createWritable).toBe("function");
 			expect(wt.datagrams.maxDatagramSize).toBeGreaterThan(0);
 			expect(wt.datagrams.maxDatagramSize).toBeLessThanOrEqual(1200);
@@ -84,6 +84,13 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			expect(typeof wt.getStats).toBe("function");
 			const stats = await wt.getStats();
 			expect(stats).toBeDefined();
+			for (const value of [
+				stats.bytesSent,
+				stats.bytesReceived,
+				stats.packetsSent,
+				stats.packetsReceived,
+			])
+				expect(Number.isSafeInteger(value)).toBe(true);
 			expect(stats.datagrams).toBeDefined();
 			expect(stats.datagrams.droppedIncoming).toBe(0);
 			// W3C: `datagrams` is required, its members are optional and an

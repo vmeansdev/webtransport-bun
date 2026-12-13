@@ -907,6 +907,12 @@ describe("soak campaign integrity", () => {
 		await expect(
 			readProcessTextBounded("stubborn-probe", proc, 25),
 		).rejects.toThrow(/timed out/i);
+		expect(
+			await Promise.race([
+				proc.exited.then(() => "exited"),
+				Bun.sleep(1000).then(() => "live"),
+			]),
+		).toBe("exited");
 	}, 5_000);
 });
 
@@ -1744,7 +1750,7 @@ describe("h7 hosted evidence contract", () => {
 			const run = writeH7Pair("knobs", h7Segment({ debugKnobs: knobs }));
 			expect(() =>
 				verifyH7Hosted(run.aggregatePath, run.segmentPath, H7_EXPECTATIONS),
-			).toThrow();
+			).toThrow(knobs.heapDebug ? /heapDebug/ : /committedAbortMb/);
 		}
 	});
 

@@ -389,6 +389,8 @@ describe("native stream teardown", () => {
 	test("streams churned through every half state and a session closed under some return slots, handles and tasks to baseline", async () => {
 		const rig = await startRig();
 		const base = rig.server.metricsSnapshot();
+		expect(base.nativeBidiHandlesLive).toBeNumber();
+		expect(base.nativeTrackedTasks).toBeNumber();
 		const ops: Op[][] = [
 			[],
 			[SEND_ENDS["local FIN"] as Op],
@@ -442,6 +444,8 @@ describe("native stream teardown", () => {
 			await sleep(25);
 		}
 		const m = rig.server.metricsSnapshot();
+		expect(m.nativeBidiHandlesLive).toBeNumber();
+		expect(m.nativeTrackedTasks).toBeNumber();
 		expect({
 			streamsActive: m.streamsActive,
 			bidiHandlesAboveBase: Math.max(

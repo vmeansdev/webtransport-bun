@@ -482,3 +482,39 @@ initial limits fill only previously unspecified dimensions.
 - The process-local WASM client vault holds 64 exported tokens. Restoring
   an existing token keeps one position. Restoring a taken token to a full
   vault evicts the oldest live entry.
+
+### Protocol limits and native client defaults
+
+- One WASM capsule assembler push accepts up to 1,024 complete capsules,
+  including skipped unknown types. The next complete capsule in that push
+  produces `TooMany`. A new push starts a fresh count. A close capsule
+  carries a four-byte code and at most 1,024 bytes of UTF-8 reason. HTTP/3
+  DATA uses frame type zero. When compacting a partially consumed buffer,
+  move only the unconsumed suffix once per feed.
+- Each native QUIC stream direction receives its configured session cap,
+  clamped to 65,536, plus 16 slots of HTTP/3 and QPACK headroom. The
+  application admission limits stay unchanged. With no known destination IP
+  or with IPv6, the client uses a dual-stack bind. An IPv4 literal uses IPv4.
+  The datagram size helper takes the smaller of the application and available
+  negotiated limits and saturates its result at the unsigned 32-bit maximum.
+- With a positive idle timeout the native client clamps its keep-alive
+  interval to half the idle timeout, rounded down in milliseconds. Zero
+  disables pings. The following raw builder cases are outside the public
+  range. Zero idle leaves the transport default of 30 seconds in place and
+  disables pings. An idle value outside the QUIC integer range disables
+  the transport idle timeout.
+- Cache the native platform certificate list once per process. Import the
+  roots accepted by rustls, skipping unusable entries. A valid custom CA
+  adds to those roots. An empty internal vault hostname filter means no
+  filter. Native vault tokens are opaque to callers. The internal format
+  is `wt0rtt-vault-` followed by 16 lowercase hexadecimal digits.
+- The server worker override accepts only ASCII decimal digits with a
+  value from one through eight. Reject signs, surrounding whitespace and
+  empty text. An unset override gives two workers. For the native UDP
+  send buffer, empty text and `0` both mean unset. The native stderr warning
+  switch accepts `1` after trimming whitespace.
+- On a dedicated, lossless in-memory WASM client with a 64 KiB session
+  budget, account for all 100 one-thousand-byte datagrams before reading.
+  Expect 65 admitted, 35 dropped and 65,000 retained bytes. Verify all 65
+  distinct payloads, then zero retained bytes. Reading while packets are
+  still arriving measures cumulative delivery instead of queue capacity.

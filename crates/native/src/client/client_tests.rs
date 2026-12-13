@@ -369,6 +369,10 @@ async fn a_client_endpoint_for_an_unnamed_destination_keeps_the_dual_stack_bind(
     .expect("client config");
     let endpoint = wtransport::Endpoint::client(config).expect("endpoint");
     assert!(endpoint.local_addr().expect("local addr").is_ipv6());
+    assert!(matches!(
+        client_bind_config(None),
+        wtransport::config::IpBindConfig::InAddrAnyDual
+    ));
 }
 
 #[test]
@@ -639,9 +643,11 @@ fn platform_root_certs_are_read_once_per_process_and_kept_beside_a_custom_ca() {
     let first = platform_root_certs();
     let second = platform_root_certs();
     assert!(std::ptr::eq(first.as_ptr(), second.as_ptr()));
+    let mut accepted = rustls::RootCertStore::empty();
+    accepted.add_parsable_certificates(first.iter().cloned());
     assert_eq!(
-        build_root_cert_store(None).expect("platform store").len(),
-        first.len()
+        build_root_cert_store(None).expect("platform store").roots,
+        accepted.roots
     );
     // A custom CA is added beside the platform roots, not instead of them.
     let identity = wtransport::Identity::self_signed(["localhost"]).expect("identity");
@@ -653,7 +659,8 @@ fn platform_root_certs_are_read_once_per_process_and_kept_beside_a_custom_ca() {
         .collect::<Vec<_>>()
         .join("");
     let with_ca = build_root_cert_store(Some(&ca_pem)).expect("store with a custom CA");
-    assert_eq!(with_ca.len(), first.len() + 1);
+    assert_eq!(with_ca.len(), accepted.len() + 1);
+    assert!(with_ca.roots.starts_with(&accepted.roots));
 }
 
 #[test]

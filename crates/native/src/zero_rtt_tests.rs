@@ -83,11 +83,11 @@ fn export_returns_none_for_unknown_identity_or_empty_store() {
     // build anything for a cache miss — it returns None first.
     assert_eq!(export_vault_inner(opts, None).expect("export"), None);
 
-    // Known identity, empty store.
-    let key = TlsIdentityKey::new(true, None, &[]);
-    let _ = shared_tls_for_identity(&key, None, &[]).expect("build");
-    let opts = r#"{"tls":{"insecureSkipVerify":true}}"#;
-    assert_eq!(export_vault_inner(opts, None).expect("export"), None);
+    // Do not drain a parallel test's shared insecure TLS identity.
+    let opts = serde_json::json!({"serverCertificateHashes":[{"algorithm":"sha-256","value":vec![91u8;32]}]}).to_string();
+    let (key, _, pins) = identity_from_opts_json(&opts).expect("unique pin");
+    let _ = shared_tls_for_identity(&key, None, &pins).expect("build");
+    assert_eq!(export_vault_inner(&opts, None).expect("export"), None);
 }
 
 #[test]

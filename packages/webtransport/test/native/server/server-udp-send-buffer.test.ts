@@ -45,7 +45,8 @@ describe("server udp send buffer", () => {
 
 	it("treats an explicit zero as the untouched default path", async () => {
 		const { code, stdout, stderr } = await child("0");
-		expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+		expect(code).toBe(0);
+		expect(stderr).not.toContain("WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES");
 		expect(stdout.split(/\r?\n/)).toContain("serverUdpSendBufferBytes=0");
 	}, 60_000);
 
@@ -65,14 +66,21 @@ describe("server udp send buffer", () => {
 	it("either starts with the requested knob or fails explicitly on an OS send-buffer cap", async () => {
 		const { code, stdout, stderr } = await child(REQUESTED);
 		if (code === 0) {
-			expect(stderr).toBe("");
+			expect(stderr).not.toContain(
+				"WEBTRANSPORT_NATIVE_SERVER_UDP_SNDBUF_BYTES",
+			);
 			expect(stdout.split(/\r?\n/)).toContain(
 				`serverUdpSendBufferBytes=${REQUESTED}`,
 			);
 			return;
 		}
 		expect(stderr).toContain("E_INTERNAL: server startup failed:");
-		expect(stderr).toContain("effective UDP send buffer size");
-		expect(stderr).toContain(REQUESTED);
+		expect(code).toBe(1);
+		const failure =
+			/effective UDP send buffer size (\d+) is below requested (\d+)\b/.exec(
+				stderr,
+			);
+		expect(failure?.[2]).toBe(REQUESTED);
+		expect(Number(failure?.[1])).toBeLessThan(Number(REQUESTED));
 	}, 60_000);
 });

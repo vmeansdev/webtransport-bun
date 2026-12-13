@@ -115,6 +115,13 @@ describe("a native session whose worker is torn down", () => {
 			exited: 0,
 			stdout: `${JSON.stringify({ code: 0, reason: "" })}\n`.repeat(2),
 		});
-		expect(stderr).not.toContain("webtransport-native");
+		// Certificate generation precedes worker setup and may emit OpenSSL
+		// progress. During each teardown only the dev TLS warning is expected.
+		const lines = stderr.split(/\r?\n/);
+		const warning =
+			"[webtransport] warn: tls.insecureSkipVerify is enabled — dev only, never use in production";
+		const start = lines.indexOf(warning);
+		expect(start).toBeGreaterThanOrEqual(0);
+		expect(lines.slice(start).filter(Boolean)).toEqual([warning, warning]);
 	}, 40_000);
 });
