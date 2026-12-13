@@ -237,31 +237,54 @@ fn connect_parsers_events_and_capsules_enforce_idempotency_and_edge_guards() {
         .and_then(|s| s.connect_stream)
         .expect("s connect");
 
-    // connect_client: duplicate 200 and late 400 after already established are ignored,
-    // and DATA frame on a closed CONNECT stream is dropped cleanly.
-    {
-        let s = client.sessions.get_mut(&ch).unwrap();
-        s.connect_rx
-            .extend_from_slice(&h3::encode_connect_response_ok());
-        s.connect_rx
-            .extend_from_slice(&h3::encode_status_response("400"));
+    while client.poll_event().is_some() {}
+    while server.poll_event().is_some() {}
+    for status in ["200", "400"] {
+        client
+            .sessions
+            .get_mut(&ch)
+            .unwrap()
+            .connect_rx
+            .extend_from_slice(&h3::encode_status_response(status));
+        client.parse_client_connect(ch);
+        let s = &client.sessions[&ch];
+        assert!(s.established && !s.connect_closed, "late {status}");
+        assert_eq!(s.connect_stream, Some(c_connect));
+        assert!(s.connect_rx.is_empty());
+        assert!(
+            client.poll_event().is_none(),
+            "unexpected event after {status}"
+        );
     }
-    client.parse_client_connect(ch);
     {
         let s = client.sessions.get_mut(&ch).unwrap();
         s.connect_closed = true;
+        s.capsules.remove(&c_connect);
         s.connect_rx.extend_from_slice(&[0x00, 0x01, 0x00]);
     }
     client.parse_client_connect(ch);
 
+    assert!(client.sessions[&ch].connect_closed);
+    assert!(client.sessions[&ch].connect_rx.is_empty());
+    assert!(!client.sessions[&ch].capsules.contains_key(&c_connect));
+    assert!(client.poll_event().is_none());
+
     // connect_server: non-DATA frame on established CONNECT stream is ignored without capsule feed.
     {
         let s = server.sessions.get_mut(&sh).unwrap();
-        if let Some(st) = s.in_streams.get_mut(&s_connect) {
+        s.capsules.remove(&s_connect);
+        {
+            let st = s.in_streams.get_mut(&s_connect).expect("live CONNECT");
             st.buf.extend_from_slice(&[0x21, 0x01, 0x00]); // reserved/GREASE frame
         }
     }
     server.parse_server_connect(sh, s_connect);
+
+    let session = &server.sessions[&sh];
+    assert!(session.in_streams[&s_connect].buf.is_empty());
+    assert!(!session.capsules.contains_key(&s_connect));
+    assert!(session.established && !session.connect_closed);
+    assert!(server.poll_event().is_none());
 
     // events: poll_transmits drops stale nst_flush_remaining entry for missing connection,
     // and next_timeout_ms handles pending_client_connects with deadline = None.
@@ -283,7 +306,21 @@ fn connect_parsers_events_and_capsules_enforce_idempotency_and_edge_guards() {
                 deadline: None,
             },
         );
-    let _ = client.next_timeout_ms();
+    // Remove unrelated transport timers from the comparison.
+    let conns = std::mem::take(&mut client.conns);
+    assert_eq!(client.next_timeout_ms(), -1.0);
+    client
+        .sessions
+        .get_mut(&ch)
+        .unwrap()
+        .pending_client_connects
+        .values_mut()
+        .next()
+        .unwrap()
+        .deadline = Some(Instant::now());
+    assert_eq!(client.next_timeout_ms(), 0.0);
+    client.conns = conns;
+    assert!(client.poll_event().is_none());
 
     // connect_client + connect_pending + connect_server: unknown ConnectionHandle is a safe no-op.
     client.parse_client_connect(fake_h);
@@ -292,27 +329,33 @@ fn connect_parsers_events_and_capsules_enforce_idempotency_and_edge_guards() {
     server.feed_session_capsules(fake_h, s_connect, &[]);
     server.end_wt_session(fake_h, s_connect, 0, String::new(), String::new());
 
+    for endpoint in [&mut client, &mut server] {
+        assert!(!endpoint.sessions.contains_key(&fake_h));
+        assert!(!endpoint.locally_closed.contains(&fake_h));
+        assert!(endpoint.poll_event().is_none());
+    }
+    assert_eq!(client.sessions[&ch].pending_client_connects.len(), 1);
+
     // session_capsules: PerStreamFlow ignored when wt_max_sessions == 1,
-    // end_wt_session on unestablished session is a no-op, and
+    // ending a pending session latches closure without publishing a close event, and
     // fail_session_before_establish is idempotent if locally_closed already contains h.
     server.wt_max_sessions = 1;
-    let per_stream_capsule = crate::capsule::varint_capsule_data_frame(0x190b4d3f, 1);
+    let per_stream_capsule =
+        crate::capsule::varint_capsule_data_frame(crate::capsule::CAPSULE_WT_MAX_STREAM_DATA, 1);
     // Strip DATA frame header (type + len varints) to pass capsule payload directly.
     server.feed_session_capsules(sh, s_connect, &per_stream_capsule[2..]);
-    assert!(server.sessions.get(&sh).unwrap().established);
+    assert!(server.sessions[&sh].established && !server.sessions[&sh].connect_closed);
+    assert!(server.poll_event().is_none());
 
     client.sessions.get_mut(&ch).unwrap().established = false;
     client.sessions.get_mut(&ch).unwrap().connect_closed = false;
     client.end_wt_session(ch, c_connect, 0, String::new(), String::new());
 
+    assert!(client.sessions[&ch].connect_closed);
+    assert!(client.poll_event().is_none());
     client.locally_closed.insert(ch);
     client.sessions.get_mut(&ch).unwrap().connect_closed = false;
     client.fail_session_before_establish(ch, "duplicate".into());
     assert!(client.sessions[&ch].connect_closed);
-    assert!(
-        !std::iter::from_fn(|| client.poll_event()).any(|ev| matches!(
-            ev,
-            WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
-        ))
-    );
+    assert!(client.poll_event().is_none());
 }
