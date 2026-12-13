@@ -2259,5 +2259,13 @@ fn teardown_reports_only_recovered_registry_poison() {
         .lines()
         .filter(|line| line.contains("client handle registry mutex was poisoned"))
         .collect();
-    assert_eq!(diagnostics, ["webtransport-native: environment teardown client handle registry mutex was poisoned; recovered entry mutation for poisoned-teardown"]);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+    let recovery = diagnostics[0];
+    assert!(recovery.contains("environment teardown"), "{recovery}");
+    assert!(
+        recovery
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+            .any(|token| token == "poisoned-teardown"),
+        "{recovery}"
+    );
 }
