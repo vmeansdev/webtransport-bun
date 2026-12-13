@@ -216,17 +216,35 @@ describe("lifecycle", () => {
 		await expect(closePromise).resolves.toBeUndefined();
 	});
 
-	it("metricsSnapshot after close returns consistent shape", () => {
+	it("metricsSnapshot after close reports released resources", async () => {
 		const server = createServer({
 			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
-		const m = server.metricsSnapshot();
-		expect(typeof m.sessionsActive).toBe("number");
-		expect(typeof m.streamsActive).toBe("number");
-		expect(typeof m.queuedBytesGlobal).toBe("number");
-		expect(typeof m.limitExceededCount).toBe("number");
-		server.close();
-	});
+		try {
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{ tls: { insecureSkipVerify: true } },
+			);
+			try {
+				expect(
+					await waitUntil(
+						() => server.metricsSnapshot().sessionsActive === 1,
+						5000,
+					),
+				).toBe(true);
+				await server.close();
+				const m = server.metricsSnapshot();
+				expect(m.sessionsActive).toBe(0);
+				expect(m.streamsActive).toBe(0);
+				expect(m.queuedBytesGlobal).toBe(0);
+				expect(m.limitExceededCount).toBe(0);
+			} finally {
+				client.close();
+			}
+		} finally {
+			await server.close();
+		}
+	}, 15000);
 });
