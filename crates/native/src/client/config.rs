@@ -153,7 +153,7 @@ pub(super) fn build_quic_transport_config(
 
     // Liveness: bound how long a silent (possibly dead) connection lingers, and
     // send keep-alive pings so a live-but-quiet connection is not idle-killed.
-    // `idle_timeout_ms == 0` opts out (unbounded), matching quinn's raw default.
+    // `idle_timeout_ms == 0` is below the public floor and leaves quinn's 30s default intact.
     if idle_timeout_ms > 0 {
         match wtransport::quinn::IdleTimeout::try_from(std::time::Duration::from_millis(
             idle_timeout_ms,

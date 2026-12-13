@@ -267,24 +267,66 @@ fn pinned_hash_tls_config_builds_without_default_provider() {
     assert!(!cfg.alpn_protocols.is_empty());
 }
 
-// Liveness config must be panic-safe across the full input range, including
-// the out-of-range fallback (an idle timeout larger than the varint bound).
+// The public idle floor is 1000 ms. Exercise defensive internal inputs
+// separately and observe the actual values passed to the pinned transport.
 #[test]
-fn build_quic_transport_config_is_panic_safe() {
+fn client_transport_keeps_the_configured_idle_timeout_and_clamps_pings() {
     let limits = crate::limits::Limits::default();
-    // Normal: 30s idle, 10s keep-alive.
-    let _ = build_quic_transport_config(CongestionControlMode::Default, 30_000, 10_000, &limits);
-    // Opt-out: unbounded idle, no keep-alive.
-    let _ = build_quic_transport_config(CongestionControlMode::Throughput, 0, 0, &limits);
-    // Out-of-range idle must fall back to no timeout, not panic.
-    let _ = build_quic_transport_config(
+    for (idle, keep, timeout, ping) in [
+        (30_000, 10_000, "Some(30000)", "Some(10s)"),
+        (24_000, 9_000, "Some(24000)", "Some(9s)"),
+        (12_000, 10_000, "Some(12000)", "Some(6s)"),
+        (12_000, 0, "Some(12000)", "None"),
+        (0, 5_000, "Some(30000)", "None"),
+        (u64::MAX, 0, "None", "None"),
+    ] {
+        let config =
+            build_quic_transport_config(CongestionControlMode::Default, idle, keep, &limits);
+        let wire = format!("{config:?}");
+        assert!(
+            wire.contains(&format!("max_idle_timeout: {timeout},")),
+            "{wire}"
+        );
+        assert!(
+            wire.contains(&format!("keep_alive_interval: {ping},")),
+            "{wire}"
+        );
+    }
+    let zero = build_quic_transport_config(CongestionControlMode::Throughput, 0, 0, &limits);
+    assert!(format!("{zero:?}").contains("max_idle_timeout: Some(30000),"));
+    // Preserve the extreme-value construction check across congestion modes.
+    for mode in [
+        CongestionControlMode::Throughput,
         CongestionControlMode::LowLatency,
-        u64::MAX,
-        u64::MAX,
-        &limits,
+    ] {
+        let config = build_quic_transport_config(mode, u64::MAX, u64::MAX, &limits);
+        assert!(format!("{config:?}").contains("max_idle_timeout: None,"));
+    }
+}
+
+#[test]
+fn abandoned_client_streams_warn_on_the_first_release_and_count_every_release() {
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    let channel = crate::client_log::ClientLogChannel::for_tests(tx, false);
+    let metrics = ClientMetrics {
+        log: Some(channel.for_session("s", "127.0.0.1", 443)),
+        ..Default::default()
+    };
+    metrics.record_stream_abandoned();
+    let warning = rx.try_recv().expect("first release");
+    assert_eq!(warning.level, "warn");
+    assert!(warning.msg.contains("garbage collection"));
+    assert!(warning.msg.contains("streamsAbandoned"));
+    assert!(
+        warning.session_id.is_none() && warning.peer_ip.is_none() && warning.peer_port.is_none()
     );
-    // Keep-alive with no idle bound is ignored (guarded).
-    let _ = build_quic_transport_config(CongestionControlMode::Default, 0, 5_000, &limits);
+    assert_eq!(metrics.streams_abandoned.load(Ordering::Relaxed), 1);
+    metrics.record_stream_abandoned();
+    assert!(matches!(
+        rx.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Empty)
+    ));
+    assert_eq!(metrics.streams_abandoned.load(Ordering::Relaxed), 2);
 }
 
 #[tokio::test]
@@ -381,16 +423,23 @@ fn stream_caps_admit_up_to_the_cap_per_direction_and_release_on_drop() {
     assert!(m.try_admit_stream(true, 2));
     let held = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
     assert!(m.try_admit_stream(true, 2));
-    let _second = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
+    let second = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
     assert!(!m.try_admit_stream(true, 2), "third bidi must be refused");
     assert!(m.try_admit_stream(false, 1), "uni has its own cap");
-    let _uni = crate::client_stream::StreamGuard::client(Arc::clone(&m), false);
+    let uni = crate::client_stream::StreamGuard::client(Arc::clone(&m), false);
     assert!(!m.try_admit_stream(false, 1));
     assert_eq!(m.streams_active.load(Ordering::Relaxed), 3);
     drop(held);
     assert_eq!(m.streams_bidi_active.load(Ordering::Relaxed), 1);
     assert!(m.try_admit_stream(true, 2), "a released slot is reusable");
+    let replacement = crate::client_stream::StreamGuard::client(Arc::clone(&m), true);
     assert!(!m.try_admit_stream(true, 0), "a zero cap admits nothing");
+    assert_eq!(m.streams_bidi_active.load(Ordering::Relaxed), 2);
+    assert_eq!(m.streams_uni_active.load(Ordering::Relaxed), 1);
+    drop((second, uni, replacement));
+    assert_eq!(m.streams_bidi_active.load(Ordering::Relaxed), 0);
+    assert_eq!(m.streams_uni_active.load(Ordering::Relaxed), 0);
+    assert_eq!(m.streams_active.load(Ordering::Relaxed), 0);
 }
 
 #[test]
