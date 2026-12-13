@@ -300,3 +300,25 @@ for at least 90% of actions and delivery of more than half the snapshots.
 - For the reference MMO client, trim `MMO_CLIENT_QOS` and treat unset or
   empty values as opt-out. Accept only the case-sensitive class names
   `user-interactive` and `user-initiated`.
+
+### Native shutdown and internal probes
+
+Allow five seconds for graceful drain, then five seconds for abort. Poll
+every 50 ms. On exhaustion report `E_BACKPRESSURE_TIMEOUT` with
+`sessionsActive`, `sessionTasksActive`, `streamTasksActive`,
+`acceptTasksActive`, `trackedTasksActive`, `abortedTasks`,
+`asyncOpsPending` and the pending lane breakdown.
+
+A single datagram discard returns true on consumption, false on bounded
+timeout and null at EOF. Bulk discard counts consumed datagrams and returns
+null at EOF without data. Distinguish a terminal session close from a
+recoverable stream reset. The uni probe returns zero for no stream, one
+for a plain or empty stream and two for an echoed stream. The bidi probe
+reports whether it handled a stream. Unknown connections have null stats.
+
+### WASM cumulative grants
+
+Grant when twice the remaining credit is at most the window. For stream
+counts take the smaller of 2⁶⁰ and released plus window, and send only
+an increase. A zero window never grants credit. Counters saturate. Late
+initial limits fill only previously unspecified dimensions.

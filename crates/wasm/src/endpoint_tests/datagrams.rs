@@ -883,7 +883,7 @@ fn unsupported_version_gets_a_version_negotiation_reply_and_no_connection() {
     assert_eq!(reply[15..23], dcid);
     let versions = &reply[23..];
     assert_eq!(versions.len() % 4, 0);
-    assert!(versions.chunks_exact(4).any(|v| v == 1u32.to_be_bytes()));
+    assert!(versions.as_chunks::<4>().0.contains(&1u32.to_be_bytes()));
     assert!(server.conns.is_empty());
     assert!(server.id_to_handle.is_empty());
     assert!(server.handle_to_id.is_empty());

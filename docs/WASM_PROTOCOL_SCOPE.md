@@ -130,6 +130,12 @@ shaped by what browsers do rather than by one draft:
   `IndexedDBTicketStoreHost`; Bun/Node file durability via `FileTicketStoreHost`.
   Tickets auto-dump on manager close when a store is configured.
 
+## Session limits and identifiers
+
+The internal `wtMaxSessions` setting clamps to 1–256 per connection.
+A session exposes its own decimal identifier. Client debug logs qualify
+that identifier as `connection:session` to disambiguate pooled connections.
+
 ## Datagram accounting
 
 Both the configured maximum and the QUIC path limit constrain outgoing

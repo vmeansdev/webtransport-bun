@@ -133,11 +133,14 @@ fn protocol_error_close_reclaims_connection_and_reports_once() {
 
 #[test]
 fn protocol_error_close_reaches_the_peer() {
-    let (_server, mut client, _, _) = protocol_error_close();
-    assert!(
-        count_closed(&mut client) >= 1,
-        "the client must observe the server's CONNECTION_CLOSE"
-    );
+    let (_server, mut client, _, cid) = protocol_error_close();
+    let closes: Vec<_> = std::iter::from_fn(|| client.poll_event())
+        .filter_map(|ev| match ev {
+            WtEvent::ConnectionClosed { conn, code, .. } => Some((conn, code)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(closes, vec![(cid, H3_EXCESSIVE_LOAD)]);
 }
 
 #[test]
