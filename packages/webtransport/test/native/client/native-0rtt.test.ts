@@ -284,6 +284,7 @@ describe("native 0-RTT", () => {
 					},
 				});
 				let peer = 0;
+				let closing = false;
 				let hold = false;
 				const replies: Buffer[] = [];
 				// Hold only the return leg during resumption. The server sees the early request,
@@ -294,7 +295,7 @@ describe("native 0-RTT", () => {
 					socket: {
 						data(socket, data, sourcePort) {
 							if (sourcePort === port) {
-								if (!peer) return;
+								if (closing || !peer) return;
 								if (hold) {
 									if (replies.length < 128) replies.push(Buffer.from(data));
 									return;
@@ -308,7 +309,8 @@ describe("native 0-RTT", () => {
 					},
 				});
 				try {
-					await primeTicket(relay.port, name);
+					// Prime directly so late replies cannot target a closed UDP peer.
+					await primeTicket(port, name);
 					hold = true;
 					const pending = connect(
 						`https://127.0.0.1:${relay.port}`,
@@ -331,6 +333,7 @@ describe("native 0-RTT", () => {
 						).toBe(true);
 						expect(confirmations).toEqual([true, !allowEarlySession]);
 					} finally {
+						closing = true;
 						second.close();
 						await second.closed;
 					}
