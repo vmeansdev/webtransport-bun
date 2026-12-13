@@ -223,12 +223,21 @@ describe("QUIC-LB connection-ID decoders", () => {
 		expect(decodeQuicLbServerId(cid, 1.5)).toBeNull();
 	});
 
-	it("copies rather than viewing the source connection ID", () => {
-		const cid = buildCid(0, [1, 2], [0, 0, 0, 0]);
-		const id = decodeQuicLbServerId(cid, 2) as Uint8Array;
-		id[0] = 0xff;
-		expect(cid[1]).toBe(1);
-	});
+	for (const kind of ["Buffer", "Uint8Array"]) {
+		it(`copies the server ID from an offset ${kind} view`, () => {
+			const bytes = [99, 0x40, 1, 2, 3, 4, 5, 6, 98];
+			const storage =
+				kind === "Buffer" ? Buffer.from(bytes) : Uint8Array.from(bytes);
+			const cid = storage.subarray(1, 8);
+			const id = decodeQuicLbServerId(cid, 2) as Uint8Array;
+			expect(Array.from(id)).toEqual([1, 2]);
+			id[0] = 0xff;
+			expect(cid[1]).toBe(1);
+			cid[2] = 0xfe;
+			expect(id[1]).toBe(2);
+			expect(Object.getPrototypeOf(id)).toBe(Uint8Array.prototype);
+		});
+	}
 
 	it("agrees with the length of a connection ID built from the same layout", () => {
 		expect(quicLbCidLength(2, 8)).toBe(
