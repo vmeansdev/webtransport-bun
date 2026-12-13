@@ -124,7 +124,7 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity streams (P3)", () => {
 		expect("getStats" in writable).toBe(false);
 		expect("getStats" in readable).toBe(false);
 		await writer.abort(42);
-		await expect(writer.closed).rejects.toBeDefined();
+		await expect(writer.closed).rejects.toBe(42);
 		wt.close();
 	});
 

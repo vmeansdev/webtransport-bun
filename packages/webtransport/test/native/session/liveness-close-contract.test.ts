@@ -22,6 +22,7 @@ import {
 } from "../../../src/native/server/server-close.js";
 import type { CloseInfo } from "../../../src/shared/types.js";
 import { generateCertForNames } from "../../helpers/certs.js";
+import { runChild, childResult } from "../../helpers/child.js";
 import { forEachWithTimeout } from "../../helpers/harness.js";
 
 function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
@@ -33,7 +34,6 @@ function within<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 	]);
 }
 
-const ROOT = fileURLToPath(new URL("../../../../..", import.meta.url));
 const PUBLIC_MODULE = fileURLToPath(
 	new URL("../../../src/index.ts", import.meta.url),
 );
@@ -117,42 +117,17 @@ console.log("__RESULT__" + JSON.stringify({
 describe("server close terminal contract", () => {
 	it("lets the process exit after a peer vanishes mid-backlog", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "wt-liveness-"));
-		const script = join(dir, "server.ts");
 		const clientScript = join(dir, "client.ts");
-		await Bun.write(clientScript, childClientScript());
-		await Bun.write(script, childServerScript(clientScript));
-		const proc = Bun.spawn([process.execPath, script], {
-			cwd: ROOT,
-			stdout: "pipe",
-			stderr: "pipe",
-			env: {
-				...process.env,
-				WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1",
-			},
-		});
-		let timer: ReturnType<typeof setTimeout> | undefined;
 		try {
-			const exited = await Promise.race([
-				proc.exited,
-				new Promise<"timeout">((resolve) => {
-					timer = setTimeout(() => resolve("timeout"), CHILD_EXIT_BUDGET_MS);
-				}),
-			]);
-			const stdout = await new Response(proc.stdout).text();
-			const stderr = await new Response(proc.stderr).text();
-			if (exited === "timeout") {
-				proc.kill(9);
-				throw new Error(
-					`server process did not exit within ${CHILD_EXIT_BUDGET_MS}ms after close()\nstdout:\n${stdout}\nstderr:\n${stderr}`,
-				);
-			}
-			expect(exited).toBe(0);
-			const line = stdout
-				.split("\n")
-				.find((l) => l.startsWith("__RESULT__"))
-				?.slice("__RESULT__".length);
-			expect(line).toBeDefined();
-			const result = JSON.parse(line as string) as {
+			await Bun.write(clientScript, childClientScript());
+			const child = await runChild(
+				childServerScript(clientScript),
+				{
+					WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1",
+				},
+				CHILD_EXIT_BUDGET_MS,
+			);
+			const result = childResult(child) as {
 				received: number;
 				nativeAsyncOpsPending: number | null;
 				nativeSessionRegistryEntries: number | null;
@@ -165,7 +140,6 @@ describe("server close terminal contract", () => {
 			expect(result.nativeAsyncOpsPending).toBe(0);
 			expect(result.nativeSessionRegistryEntries).toBe(0);
 		} finally {
-			if (timer !== undefined) clearTimeout(timer);
 			rmSync(dir, { recursive: true, force: true });
 		}
 	}, 60_000);
@@ -207,13 +181,13 @@ describe("server close terminal contract", () => {
 			// still reads 3993.
 			await within(serverHasSession, 5000, "server session");
 			await server.close();
-			const info = await closed;
+			const info = await within(closed, 5000, "peer observes shutdown");
 			expect(info.code).toBe(SERVER_CLOSING_CLOSE_CODE);
 			expect(info.reason).toBe(SERVER_CLOSING_CLOSE_REASON);
 			const snap = server.metricsSnapshot();
-			expect(snap.sessionsClosedByReap ?? 0).toBeGreaterThan(0);
-			expect(snap.sessionsClosedByIdle ?? 0).toBe(0);
-			expect(snap.nativeAsyncOpsPending ?? 0).toBe(0);
+			expect(snap.sessionsClosedByReap).toBe(1);
+			expect(snap.sessionsClosedByIdle).toBe(0);
+			expect(snap.nativeAsyncOpsPending).toBe(0);
 		} finally {
 			await server.close();
 			cert.cleanup();
@@ -261,7 +235,7 @@ describe("promise-free datagram send", () => {
 			for (let i = 0; i < 200; i++) await session.sendDatagram(payload);
 			const deadline = Date.now() + 10_000;
 			while (echoed < 50 && Date.now() < deadline) await Bun.sleep(20);
-			expect(echoed).toBeGreaterThan(0);
+			expect(echoed).toBeGreaterThanOrEqual(50);
 			const snap = server.metricsSnapshot();
 			expect(snap.datagramSendsAsync ?? -1).toBe(0);
 			session.close();
@@ -302,11 +276,11 @@ describe("promise-free datagram send", () => {
 			);
 			const deadline = Date.now() + 10_000;
 			while (sent === 0 && Date.now() < deadline) await Bun.sleep(20);
-			expect(sent).toBeGreaterThan(0);
+			expect(sent).toBe(BATCH);
 			const snap = server.metricsSnapshot();
 			// One per element, matching how the single-send path counts, and
 			// the array was long enough to be split across crossings.
-			expect(snap.datagramSendsAsync ?? 0).toBeGreaterThanOrEqual(sent);
+			expect(snap.datagramSendsAsync).toBe(BATCH);
 			session.close();
 		} finally {
 			await server.close();
@@ -339,8 +313,12 @@ describe("createServerCloseContract", () => {
 				}),
 			drainTimeoutMs: 5000,
 		});
-		const closing = close();
+		let settled = false;
+		const closing = close().then(() => {
+			settled = true;
+		});
 		await Bun.sleep(40);
+		expect(settled).toBe(false);
 		releaseDrain();
 		await closing;
 		expect(order).toEqual([
@@ -378,9 +356,9 @@ describe("createServerCloseContract", () => {
 			awaitOnSessionDrain: () => new Promise<void>(() => {}),
 			drainTimeoutMs: 50,
 		});
-		const started = Date.now();
-		await close();
-		expect(Date.now() - started).toBeLessThan(2000);
+		const started = performance.now();
+		await within(close(), 2000, "callback drain deadline");
+		expect(performance.now() - started).toBeGreaterThanOrEqual(40);
 	});
 
 	it("runs once however often it is called", async () => {
@@ -394,8 +372,10 @@ describe("createServerCloseContract", () => {
 			pendingOnSessionCallbacks: () => 0,
 			awaitOnSessionDrain: () => Promise.resolve(),
 		});
-		await Promise.all([close(), close()]);
-		await close();
+		const attempt = close();
+		expect(close()).toBe(attempt);
+		await within(attempt, 2000, "concurrent close");
+		expect(close()).toBe(attempt);
 		expect(nativeCloses).toBe(1);
 	});
 
@@ -436,7 +416,10 @@ describe("createServerCloseContract", () => {
 		// And the caller can try again — the rejection was not memoized.
 		await close();
 		expect(attempts).toBe(2);
-		expect(resolved).toHaveLength(2);
+		expect(resolved).toEqual([
+			{ code: 3993, reason: "E_SERVER_CLOSING" },
+			{ code: 3993, reason: "E_SERVER_CLOSING" },
+		]);
 
 		// A success is still memoized: retryable must not mean "re-runs forever".
 		await close();

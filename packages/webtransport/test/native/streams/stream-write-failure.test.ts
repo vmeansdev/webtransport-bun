@@ -5,6 +5,7 @@ import {
 	createServer,
 	E_BACKPRESSURE_TIMEOUT,
 	E_STOP_SENDING,
+	E_STREAM_RESET,
 	type WebTransportError,
 } from "../../../src/index.js";
 import { BidiStream, SendStream } from "../../../src/native/streams/streams.js";
@@ -164,7 +165,10 @@ describe("a failed write terminates the stream", () => {
 					stream.write(new Uint8Array([1]));
 					await within(stopped.promise, "server stopped sending");
 					const failure = await writeUntilError(stream, new Uint8Array(1024));
-					expect((failure as WebTransportError).code).toBe(E_STOP_SENDING);
+					expect(failure).toMatchObject({
+						code: E_STOP_SENDING,
+						streamErrorCode: 7,
+					});
 					const next = await within(
 						writeOnce(stream, new Uint8Array([2])),
 						"next write callback",
@@ -207,7 +211,10 @@ describe("a failed write terminates the stream", () => {
 					stream.write(new Uint8Array([1]));
 					await within(stopped.promise, "server stopped sending");
 					const failure = await writeUntilError(stream, new Uint8Array(1024));
-					expect((failure as WebTransportError).code).toBe(E_STOP_SENDING);
+					expect(failure).toMatchObject({
+						code: E_STOP_SENDING,
+						streamErrorCode: 7,
+					});
 					const next = await within(
 						writeOnce(stream, new Uint8Array([2])),
 						"next write callback",
@@ -272,7 +279,10 @@ describe("a failed write terminates the stream", () => {
 					expect(result.code).toBe(E_BACKPRESSURE_TIMEOUT);
 					expect(result.next).toBeInstanceOf(Error);
 					expect(result.destroyed).toBe(true);
-					expect(await readUntilError(clientReader)).toBeInstanceOf(Error);
+					expect(await readUntilError(clientReader)).toMatchObject({
+						code: E_STREAM_RESET,
+						streamErrorCode: 0,
+					});
 					expect(await streamsActiveSettles(server)).toBe(0);
 				} finally {
 					wt.close();
@@ -339,9 +349,10 @@ describe("a failed write terminates the stream", () => {
 					const serverStream = await within(accepted.promise, "accepted");
 					clientFailed.resolve();
 					// the server's pending read must see a reset, not hang
-					expect(await within(peerError.promise, "peer read")).toBeInstanceOf(
-						Error,
-					);
+					expect(await within(peerError.promise, "peer read")).toMatchObject({
+						code: E_STREAM_RESET,
+						streamErrorCode: 0,
+					});
 					void serverStream;
 					expect(await streamsActiveSettles(server)).toBe(0);
 				} finally {

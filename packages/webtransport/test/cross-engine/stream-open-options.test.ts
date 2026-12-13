@@ -7,12 +7,6 @@
  * `sendOrder` as WebIDL `long long` does, without `[EnforceRange]`.
  */
 
-import {
-	createPollingCapacityWaiter,
-	boundNativeCapacityWait,
-	openStreamWithWait,
-	adoptOpenedStream,
-} from "../../src/native/streams/stream-open.js";
 import { afterAll, describe, expect, test } from "bun:test";
 import {
 	connect,
@@ -20,6 +14,12 @@ import {
 	WebTransport,
 	WebTransportError,
 } from "../../src/index.js";
+import {
+	adoptOpenedStream,
+	boundNativeCapacityWait,
+	createPollingCapacityWaiter,
+	openStreamWithWait,
+} from "../../src/native/streams/stream-open.js";
 import {
 	SendScheduler,
 	webIdlLongLong,
@@ -47,7 +47,8 @@ type Opener = {
 async function outcome(call: () => unknown) {
 	try {
 		const value = await withTimeout(Promise.resolve(call()), WAIT_MS, "open");
-		(value as { destroy?: () => void })?.destroy?.();
+		if (!value || typeof value !== "object") return "missing stream";
+		(value as { destroy?: () => void }).destroy?.();
 		return "opened";
 	} catch (error) {
 		return error instanceof WebTransportError
@@ -89,6 +90,11 @@ async function refusals(session: Opener, keys: string[]) {
 		expect(
 			await outcome(() =>
 				session.createBidirectionalStream({ waitUntilAvailable: true }),
+			),
+		).toBe("opened");
+		expect(
+			await outcome(() =>
+				session.createUnidirectionalStream({ waitUntilAvailable: true }),
 			),
 		).toBe("opened");
 	}
@@ -319,13 +325,17 @@ test("sendOrder applies ToNumber once and propagates conversion errors", () => {
 	).toBe(-3);
 	expect(calls).toBe(1);
 	const sentinel = new Error("conversion");
-	expect(() =>
+	let thrown: unknown;
+	try {
 		webIdlLongLong({
 			valueOf() {
 				throw sentinel;
 			},
-		}),
-	).toThrow(sentinel);
+		});
+	} catch (error) {
+		thrown = error;
+	}
+	expect(thrown).toBe(sentinel);
 });
 
 test("SendScheduler preserves the next group and individual rejection on removal", async () => {

@@ -5,11 +5,6 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import type { WasmSession } from "../../src/wasm/api.js";
-import {
-	E_INVALID_ARGUMENT,
-	E_UNSUPPORTED_ARGUMENT,
-} from "../../src/shared/errors.js";
 import {
 	createServer,
 	E_SESSION_CLOSED,
@@ -18,12 +13,17 @@ import {
 	WebTransportError,
 } from "../../src/index.js";
 import {
+	E_INVALID_ARGUMENT,
+	E_UNSUPPORTED_ARGUMENT,
+} from "../../src/shared/errors.js";
+import {
 	type SendPolicy,
 	SendScheduler,
 } from "../../src/shared/send-scheduler.js";
+import type { WasmSession } from "../../src/wasm/api.js";
 import { WasmWebTransport } from "../../src/wasm/facade/wasm-webtransport.js";
 import { withTimeout } from "../helpers/harness.js";
-import { nextPort, openWTWithRetry } from "../helpers/network.js";
+import { openWTWithRetry } from "../helpers/network.js";
 
 const WAIT_MS = 8000;
 const INSECURE = { tls: { insecureSkipVerify: true } } as const;
@@ -136,6 +136,7 @@ describe("native facade constructor URL validation", () => {
 		const strict = thrown(
 			() => new WebTransport("not a url", { strictW3CErrors: true }),
 		);
+		expect(strict.code).toBe(E_INVALID_ARGUMENT);
 		expect(strict.name).toBe("SyntaxError");
 	});
 });
@@ -146,14 +147,14 @@ describe("native facade lifecycle against a real server", () => {
 	const sessions: ServerSession[] = [];
 
 	beforeAll(() => {
-		port = nextPort(25410, 400);
 		server = createServer({
-			port,
+			port: 0,
 			tls: EMPTY_TLS,
 			onSession: (s) => {
 				sessions.push(s);
 			},
 		});
+		port = server.address.port;
 	});
 	afterAll(async () => {
 		await server.close();
@@ -204,7 +205,7 @@ describe("native facade lifecycle against a real server", () => {
 				"incomingHighWaterMark",
 				"outgoingHighWaterMark",
 			]) {
-				expect(d[k]).toBeUndefined();
+				expect(k in d).toBe(false);
 			}
 		} finally {
 			wt.close();
@@ -274,7 +275,7 @@ describe("wasm facade datagram attributes", () => {
 			"incomingHighWaterMark",
 			"outgoingHighWaterMark",
 		]) {
-			expect(d[k]).toBeUndefined();
+			expect(k in d).toBe(false);
 		}
 	});
 });
