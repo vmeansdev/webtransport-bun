@@ -149,3 +149,13 @@ App; see `README.md` and `docs/COMPATIBILITY.md`. On that path,
 `certHashBase64`). It is not the root native sync `createServer`. `/wasm`
 remains a **candidate** surface until coupled promote succeeds — tracked in
 `docs/WASM_1.0_PLAN.md` and `docs/release-status.json`.
+
+## Application error mapping checks
+
+The [HTTP/3 WebTransport draft](https://datatracker.ietf.org/doc/html/draft-ietf-webtrans-http3-17#section-4.4)
+assigns the inclusive range `0x52e4a40fa8db` through `0x52e5ac983162`.
+Map each unsigned 32-bit input in increasing order and skip reserved HTTP/3
+codes. The first gap follows input 29. Decoding must reject gaps and recover
+every original input. The normal suite checks fixed vectors and sampled inputs.
+Run the full sweep explicitly with
+`cargo test --release --manifest-path crates/wasm/Cargo.toml wt_error::tests::exhaustive_property_holds -- --ignored`.
