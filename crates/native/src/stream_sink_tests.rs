@@ -1063,3 +1063,39 @@ fn golden_vector_layout_v1() {
     let expected = "4b535457010000000004000005000000c00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000900000000100000000000000000000000000000000000000900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000028000000010000000807060504030201000000000000000005000000000000000708090a0b000000480000000200000018171615141312110500000000000000280000000000000008090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f200000000500000028272625242322212d00000000000000000000004d00000000000000000000000000000000000000";
     assert_eq!(hex, expected, "layout v1 golden vector drifted");
 }
+
+#[test]
+fn sink_slots_refuse_overflow_and_return_every_permit() {
+    // A separate test process owns the process-wide counter exclusively.
+    const CHILD: &str = "WT_TEST_SLOT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, "1")
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                break;
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("sink slot test child timed out");
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        return;
+    }
+    let mut held: Vec<_> = (0..1024)
+        .map(|_| try_acquire_sink_slot().expect("within cap"))
+        .collect();
+    assert!(try_acquire_sink_slot().is_none());
+    drop(held.pop());
+    held.push(try_acquire_sink_slot().expect("returned permit"));
+    assert!(try_acquire_sink_slot().is_none());
+    drop(held);
+    assert_eq!(SINKS_ACTIVE.load(std::sync::atomic::Ordering::Acquire), 0);
+}

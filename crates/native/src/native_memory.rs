@@ -96,7 +96,9 @@ mod tests {
 
     #[test]
     fn relief_is_idempotent() {
-        release_drained_residency(true);
-        release_drained_residency(true);
+        let first = release_drained_residency(true);
+        let second = release_drained_residency(true);
+        assert!(first.applied && second.applied);
+        assert_eq!(first.platform, second.platform);
     }
 }

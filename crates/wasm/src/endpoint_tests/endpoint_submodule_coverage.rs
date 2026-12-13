@@ -95,6 +95,10 @@ fn conn_accepted_0rtt_reports_false_without_0rtt_and_update_tls_combines_sni_and
     let res: serde_json::Value =
         serde_json::from_str(&server.update_tls_json(&payload)).expect("json");
     assert_eq!(res["ok"], true);
+    let remove = serde_json::json!({"sniRemove":["base.example","extra.example"]});
+    let removed: serde_json::Value =
+        serde_json::from_str(&server.update_tls_json(&remove.to_string())).unwrap();
+    assert_eq!(removed["sniRemoved"], 2);
 }
 
 #[test]
@@ -117,7 +121,24 @@ fn protocol_write_backlog_overflow_and_queued_finish_are_enforced() {
         },
     );
     client.write_protocol(h, sid, &[4, 5], false);
+    // The loopback sender has credit, so write_protocol flushes immediately.
+    assert!(!client.sessions[&h].pending_out.contains_key(&sid));
+    client.sessions.get_mut(&h).unwrap().pending_out.insert(
+        sid,
+        PendingOut {
+            buf: vec![6],
+            fin: false,
+        },
+    );
     client.finish_protocol(h, sid);
+    assert!(!client.sessions[&h].pending_out.contains_key(&sid));
+    assert!(client
+        .conns
+        .get_mut(&h)
+        .unwrap()
+        .send_stream(sid)
+        .write(&[6])
+        .is_err());
 
     // Now force pending_out past MAX_PENDING_PROTOCOL_BYTES so overflow closes locally.
     client.sessions.get_mut(&h).unwrap().pending_out.insert(
@@ -151,7 +172,9 @@ fn primary_connect_ended_before_establish_fails_connection_and_stale_waiter_is_s
     );
     // Exercise stale waiter skipped during resume_waiting_after_capacity_change.
     client.capacity_waiters.enqueue(999_999);
+    assert_eq!(client.capacity_waiters.len(), 1);
     client.resume_waiting_after_capacity_change();
+    assert_eq!(client.capacity_waiters.len(), 0);
 
     // Simulate primary CONNECT ending before session establishment.
     client.sessions.get_mut(&h).unwrap().established = false;
@@ -285,4 +308,11 @@ fn connect_parsers_events_and_capsules_enforce_idempotency_and_edge_guards() {
     client.locally_closed.insert(ch);
     client.sessions.get_mut(&ch).unwrap().connect_closed = false;
     client.fail_session_before_establish(ch, "duplicate".into());
+    assert!(client.sessions[&ch].connect_closed);
+    assert!(
+        !std::iter::from_fn(|| client.poll_event()).any(|ev| matches!(
+            ev,
+            WtEvent::SessionClosed { .. } | WtEvent::ConnectionClosed { .. }
+        ))
+    );
 }

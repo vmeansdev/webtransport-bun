@@ -9,6 +9,10 @@ fn every_async_session_method_goes_through_spawn_counted() {
         include_str!("session_napi.rs"),
         include_str!("session_napi/ops.rs")
     );
+    let compact: String = source.split_whitespace().collect();
+    assert_eq!(compact.matches(".spawn(").count(), 2);
+    assert!(compact.contains("self.spawn_counted(env,kind,asyncmove{RUNTIME.spawn(fut)"));
+    assert!(!compact.contains("tokio::spawn("));
     assert_eq!(
         source.matches("env.spawn_future(").count(),
         1,

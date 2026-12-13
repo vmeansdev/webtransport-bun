@@ -393,10 +393,21 @@ fn rotation_material_errors_match_create_server_classification() {
     // createServer builds its resolver with the same parser and reports
     // any failure as E_TLS; rotation must agree for the same input.
     let create = crate::server_tls::build_live_resolver_from_pem("nope", "nope");
-    assert!(create.is_err());
+    let parse_error = create.err().expect("bad PEM");
+    let refusal =
+        crate::server_tls::build_live_resolver_from_config(&crate::server_tls::ResolverConfig {
+            default_cert_pem: "nope".into(),
+            default_key_pem: "nope".into(),
+            sni_certs: vec![],
+            unknown_sni_policy: UnknownSniPolicy::Default,
+        })
+        .err()
+        .expect("create must reject bad PEM");
+    assert_eq!(refusal.code, "E_TLS");
+    assert_eq!(refusal.detail, parse_error);
     let mut state = open_state(true);
     let rotate = rotate_default_cert(&mut state, "nope", "nope").unwrap_err();
-    assert!(rotate.reason.starts_with("E_TLS:"));
+    assert_eq!(rotate.reason.split_once(':').unwrap().0, refusal.code);
 }
 
 #[test]

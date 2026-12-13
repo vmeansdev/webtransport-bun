@@ -453,7 +453,17 @@ fn client_quic_concurrency_follows_the_stream_caps() {
         max_streams_per_session_uni: u64::MAX,
         ..Default::default()
     };
-    let _ = super::build_quic_transport_config(CongestionControlMode::Default, 60_000, 0, &limits);
+    let config =
+        super::build_quic_transport_config(CongestionControlMode::Default, 60_000, 0, &limits);
+    let actual = format!("{config:?}");
+    assert!(
+        actual.contains("max_concurrent_bidi_streams: 17,"),
+        "{actual}"
+    );
+    assert!(
+        actual.contains("max_concurrent_uni_streams: 65552,"),
+        "{actual}"
+    );
 }
 
 #[test]

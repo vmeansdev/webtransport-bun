@@ -34,10 +34,13 @@ fn identity_cache_returns_same_store_for_equal_keys() {
     let (cfg1, store1) = shared_tls_for_identity(&key, None, &[]).expect("build shared tls");
     let (cfg2, store2) = shared_tls_for_identity(&key, None, &[]).expect("cached shared tls");
     assert!(Arc::ptr_eq(&store1, &store2));
-    // The cloned configs must share the SAME verifier Arc — that pointer
-    // identity is what rustls' compatible_config checks.
-    assert!(!cfg1.alpn_protocols.is_empty());
-    assert!(!cfg2.alpn_protocols.is_empty());
+    // rustls keeps verifier identity private. Resumption is exercised by native-0rtt.
+    for cfg in [cfg1, cfg2] {
+        assert_eq!(
+            cfg.alpn_protocols,
+            [wtransport::proto::WEBTRANSPORT_ALPN.to_vec()]
+        );
+    }
 }
 
 #[test]

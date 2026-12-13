@@ -67,8 +67,9 @@ fn stream_chunk_take_then_drop_releases_once() {
 // No budget configured → no reservation, no release, no panic.
 #[test]
 fn stream_chunk_without_budget_is_noop() {
-    let chunk = StreamChunk::new(vec![1u8; 10], None, 0);
-    drop(chunk);
+    let mut chunk = StreamChunk::new(vec![1u8; 10], None, 0);
+    assert!(chunk.detach_reservation().is_none());
+    assert_eq!(chunk.take(), vec![1u8; 10]);
 }
 
 // The crossing budget is reconciled against the per-stream receive window:
