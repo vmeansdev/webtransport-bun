@@ -9,15 +9,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-	connectWasm,
-	createUnifiedClient,
-	createWasmServer,
-	normalizeWasmEndpointOptions,
-	serveOverUdp,
-	WasmWebTransport,
-} from "../../src/wasm/api.js";
-import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
-import {
 	connect,
 	createServer,
 	E_INVALID_ARGUMENT,
@@ -30,9 +21,18 @@ import {
 } from "../../src/index.js";
 import { createServer as createPortableServer } from "../../src/portable.js";
 import { validateStreamSinkOptions } from "../../src/sink/sink.js";
+import {
+	connectWasm,
+	createUnifiedClient,
+	createWasmServer,
+	normalizeWasmEndpointOptions,
+	serveOverUdp,
+	WasmWebTransport,
+} from "../../src/wasm/api.js";
+import type { WasmModule } from "../../src/wasm/endpoint/endpoint.js";
+import { validateWasmWebTransportOptions } from "../../src/wasm/facade/wasm-webtransport.js";
 import { createServer as createWasmPlugServer } from "../../src/wasm/server/wasm-create-server.js";
 import { InMemoryRelay } from "../../src/wasm/transport/wasm-relay.js";
-import { validateWasmWebTransportOptions } from "../../src/wasm/facade/wasm-webtransport.js";
 import { generateLocalhostCert } from "../helpers/certs.js";
 import { withTimeout } from "../helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
@@ -309,24 +309,24 @@ describe("wasm endpoint options", () => {
 				path,
 			);
 		});
-		// A client takes no rateLimits at all (tested below).
-		test.skipIf(path.startsWith("rateLimits."))(
-			`connectWasm refuses ${path}`,
-			async () => {
-				await expectUnknownKey(
-					() =>
-						connectWasm(
-							noWasm,
-							relay.a,
-							"localhost",
-							undefined,
-							undefined,
-							loose(opts),
-						),
-					path,
-				);
-			},
-		);
+		// Client validation stops at the unsupported parent before inspecting keys.
+		const clientPath = path.startsWith("rateLimits.") ? "rateLimits" : path;
+		const label =
+			clientPath === path ? path : `rateLimits before validating ${path}`;
+		test(`connectWasm refuses ${label}`, async () => {
+			await expectUnknownKey(
+				() =>
+					connectWasm(
+						noWasm,
+						relay.a,
+						"localhost",
+						undefined,
+						undefined,
+						loose(opts),
+					),
+				clientPath,
+			);
+		});
 		test(`serveOverUdp refuses ${path}`, async () => {
 			await expectUnknownKey(
 				() =>
