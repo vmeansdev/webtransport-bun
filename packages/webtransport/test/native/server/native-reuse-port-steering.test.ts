@@ -58,7 +58,9 @@ describe("native reusePortSteering option", () => {
 				quicLb: QUIC_LB,
 				reusePortSteering: { ...STEERING, sockArrayPinPath: "rel/socks" },
 			}),
-		).toThrow(/sockArrayPinPath must be an absolute bpffs path/);
+		).toThrow(
+			/E_INVALID_ARGUMENT: reusePortSteering\.sockArrayPinPath must be an absolute bpffs path/,
+		);
 	});
 
 	it("rejects a non-integer or out-of-range key", () => {
@@ -69,7 +71,9 @@ describe("native reusePortSteering option", () => {
 					quicLb: QUIC_LB,
 					reusePortSteering: { ...STEERING, key },
 				}),
-			).toThrow(/key must be a non-negative 32-bit integer/);
+			).toThrow(
+				/E_INVALID_ARGUMENT: reusePortSteering\.key must be a non-negative 32-bit integer/,
+			);
 		}
 	});
 
@@ -80,7 +84,9 @@ describe("native reusePortSteering option", () => {
 				quicLb: QUIC_LB,
 				reusePortSteering: { ...STEERING, attachProgPinPath: "rel/prog" },
 			}),
-		).toThrow(/attachProgPinPath must be an absolute bpffs path/);
+		).toThrow(
+			/E_INVALID_ARGUMENT: reusePortSteering\.attachProgPinPath must be an absolute bpffs path/,
+		);
 	});
 
 	it.skipIf(isLinux)(
@@ -114,7 +120,9 @@ describe("native reusePortSteering option", () => {
 					quicLb: QUIC_LB,
 					reusePortSteering: STEERING,
 				}),
-			).toThrow(/pin not found|requires CAP_BPF|server startup failed/);
+			).toThrow(
+				/steering sockarray pin(?: not found at)? '\/sys\/fs\/bpf\/wtb-test\/socks'/,
+			);
 		},
 	);
 });

@@ -84,6 +84,7 @@ describe("internal QUIC transport counters", () => {
 				);
 				reader.releaseLock();
 				expect(reply.done).toBe(false);
+				expect(reply.value).toEqual(new Uint8Array([1, 2, 3, 4]));
 				await withTimeout(
 					echo ?? Promise.reject(new Error("echo task was not started")),
 					5_000,
