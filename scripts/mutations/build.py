@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tarfile
 
-from targets import TARGETS
+from targets import CONTAINED, RUST, TARGETS, ring_cases, ts_cases
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -23,6 +23,11 @@ fn mutation_probe(id: u32, value: bool) -> bool {
          std::env::var("WT_PROBE_INVERT").as_deref() == Ok("1"))
     });
     if id != CASE.0 { return value; }
+    // A contained inversion can execute only on its named unit test thread.
+    match id {
+        // CONTAINED_CASES
+        _ => {}
+    }
     static TRACE: [std::sync::Once; 2] = [const { std::sync::Once::new() }; 2];
     TRACE[value as usize].call_once(|| {
         let path = std::env::var_os("WT_PROBE_TRACE").expect("missing probe trace");
@@ -37,12 +42,17 @@ fn mutation_probe(id: u32, value: bool) -> bool {
 def run(command, cwd, env, log, timeout):
     with log.open("wb") as stream:
         process = subprocess.Popen(command, cwd=cwd, env=env, stdout=stream,
-                                   stderr=subprocess.STDOUT, start_new_session=True)
+                                   stderr=subprocess.STDOUT, start_new_session=sys.platform != "win32")
         try:
             return process.wait(timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                if sys.platform == "win32":
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                                   timeout=15, check=False)
+                    process.kill()
+                else:
+                    os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             process.wait()
@@ -51,17 +61,27 @@ def run(command, cwd, env, log, timeout):
             return None
 
 
-def snapshot(work, revision):
+def snapshot(work, revision, javascript=False):
     archive = work.parent / "source.tar"
     with archive.open("wb") as out:
         subprocess.run(["git", "archive", revision], cwd=ROOT, stdout=out,
                        check=True, timeout=90)
     with tarfile.open(archive) as source:
         source.extractall(work, filter="data")
-    (work / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
+    if javascript:
+        (work / "node_modules").symlink_to(ROOT / "node_modules", target_is_directory=True)
 
 
 def instrument(work, ids):
+    if set(ids) & ts_cases.TARGETS.keys():
+        ts_cases.instrument(work, [n for n in ids if n in ts_cases.TARGETS])
+    ids = [n for n in ids if n not in ts_cases.TARGETS]
+    if set(ids) & ring_cases.TARGETS.keys():
+        ring_cases.prepare(work, ids)
+    guards = "\n".join(
+        f'{n} if !cfg!(test) || std::thread::current().name() != Some("{RUST[n][0]}") => return value,'
+        for n in ids if n in CONTAINED
+    )
     crates = set()
     for number in ids:
         path, context, expression = TARGETS[number]
@@ -80,7 +100,7 @@ def instrument(work, ids):
         file.write_text(text.replace(anchor, replacement))
     for crate in crates:
         with (crate / "src/lib.rs").open("a") as out:
-            out.write(HELPER)
+            out.write(HELPER.replace("// CONTAINED_CASES", guards))
 
 
 def compile_target(work, kind, output, env):
@@ -107,13 +127,14 @@ def compile_target(work, kind, output, env):
                 if name.endswith((".so", ".dylib")):
                     return shutil.copy2(name, work / "probe.node")
         elif row.get("executable"):
-            return shutil.copy2(row["executable"], work / f"{crate}-test")
+            suffix = ".exe" if sys.platform == "win32" else ""
+            return shutil.copy2(row["executable"], work / f"{crate}-test{suffix}")
     raise RuntimeError(f"missing {kind} binary, see {log}")
 
 
 def environment():
-    if sys.platform not in ("darwin", "linux"):
-        raise RuntimeError("The mutation runner requires Linux or macOS")
+    if sys.platform not in ("darwin", "linux", "win32"):
+        raise RuntimeError("The mutation runner requires Linux, macOS or Windows")
     env = os.environ.copy()
     for key in list(env):
         if key.startswith(("WEBTRANSPORT_", "WT_PROBE_")):

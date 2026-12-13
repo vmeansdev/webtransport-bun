@@ -63,3 +63,21 @@ ADDON = {
     368: RESUMPTION,
     369: (*DELIVERY, ["webtransport-native: session accepted event dropped for id="]),
 }
+
+# Each ID has exactly one source anchor and one independently named oracle.
+import bidi_cases
+import owner_cases
+import platform_cases
+import ring_cases
+import ts_cases
+
+for cases in (bidi_cases, owner_cases, platform_cases, ring_cases, ts_cases):
+    if TARGETS.keys() & cases.TARGETS.keys():
+        raise ValueError(f"duplicate target in {cases.__name__}")
+    TARGETS.update(cases.TARGETS)
+    if cases is ts_cases:
+        ADDON.update(cases.ADDON)
+    else:
+        RUST.update(cases.RUST)
+
+CONTAINED = owner_cases.TARGETS.keys() | ring_cases.TARGETS.keys()

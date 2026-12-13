@@ -299,10 +299,10 @@ trace and compare with isolated runs before assigning a cause.
   handshake-timeout window; misses the window under CPU contention. No GOAWAY or
   capsule path is involved. Observed intermittently 2026-07-30.
 
-## Focused Rust mutation suite
+## Focused mutation suite
 
 Run `bun run test:mutations` from a clean checkout after installing repository
-dependencies. It requires Linux or macOS, Python 3.12+, Bun, OpenSSL and the
+dependencies. The portable tests require Linux or macOS, Python 3.12+, Bun, OpenSSL and the
 repository Rust toolchain. Pass space-separated IDs for a subset, for example
 `bun run test:mutations 150 295 794`. The command runs classification controls,
 archives HEAD into temporary storage, verifies source matches, and builds
@@ -311,7 +311,7 @@ the installed addon. Allow up to 20 minutes per build and 45 seconds per
 test process. Each run prints a new evidence directory under
 `.release-evidence/`. Use `--output PATH` to choose a new directory.
 
-The manifest in `scripts/mutations/targets.py` selects 17 conditions from the
+The manifest in `scripts/mutations/targets.py` selects 49 conditions from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Each phase runs one selected test in a
@@ -323,6 +323,17 @@ failure fails the suite.
 
 | IDs | Required observation |
 | --- | --- |
+| 40 | Register one cleanup hook per environment. Roll back failed registration so another attempt can succeed. |
+| 82, 91 | A successful sink handoff arms the idle-send watch. Reset signals a parked writer even with a full queue. |
+| 161 | Retain the sink pin until producer exit, even after stop. |
+| 231 | An idle worker retires only on timeout with the queue empty. |
+| 252, 393 | On Windows report the correct allocator platform and refuse unsupported port sharing only on opt-in. |
+| 260–262 | A null finalizer hint releases nothing. External creation transfers ownership on success, copies only on explicit refusal and otherwise rejects. |
+| 275, 722 | Key reuse requires both owners to release. Removing a drained queue preserves its successor in the rotation. |
+| 389, 390 | Linux steering requires both port sharing and QUIC-LB configuration. |
+| 482–488 | Validate backing alignment, capacity and extent. Distinguish exact fit, short tail padding and wrap in both cost and placement. |
+| 489–498 | Check payload copy, high water, oversize refusal, gap admission, reserve, terminal uniqueness and first-loss accounting. |
+| 535 | After the scripted interruption, writable readiness must end the poll loop within the allowed call count. |
 | 12, 65 | A trusted CA or matching certificate pin permits the real handshake. |
 | 142, 150 | Removing an ineligible front wakes its successor. A stale ticket cannot affect the current waiter. |
 | 166, 356, 369 | Teardown releases receive handles. Delivered close and acceptance events produce no drop warnings. |
@@ -339,5 +350,29 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The expected result is 16 detected inversions and this one equivalent case.
+The combined expected result is 48 detected inversions and this one equivalent case.
 This focused suite supplements the broader audit inventory.
+
+### Platform reconciliation
+
+The default run executes all supported IDs and lists the others. Explicit
+requests for an unsupported ID fail. Linux covers 47 IDs, including 389,
+390 and 535. macOS covers 44. Windows runs the two Windows-specific Rust
+tests with `python -B scripts/mutations/run.py` and needs no JavaScript
+installation. The same-repository PR workflow builds from the head SHA
+with read-only access. It retains separate Linux and Windows artifacts.
+
+Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux evidence/probes-Windows` on downloaded artifacts.
+Each directory must contain a nonempty, single-host results.jsonl. Exactly
+one result per required integer ID must match the full revision, supported
+host, source, test, containment flag, three phase outcomes and verdict.
+Reject duplicate fields, duplicate or missing IDs, mixed hosts, changed
+test identities and inconsistent outcomes. The combined ledger is sorted
+by ID. Only 678 may pass in the inverted phase.
+
+IDs 40, 161, 260–262 and 482–498 are contained decision probes. They
+run only on the named Rust unit-test thread. They use local registries,
+recorded effects, pure decisions or checked backing storage. The runner
+builds the addon from a separate snapshot without these substitutions.
+The evidence covers the decision and its tested observable effects.
+It does not require allowing an invalid memory access or double release.

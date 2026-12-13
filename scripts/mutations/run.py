@@ -1,4 +1,4 @@
-"""Run activated Rust branch inversions against exact Rust and Bun tests."""
+"""Run activated branch inversions against exact Rust and Bun tests."""
 import argparse
 import json
 from pathlib import Path
@@ -9,7 +9,8 @@ import sys
 import tempfile
 
 from build import ROOT, compile_target, environment, instrument, run, snapshot
-from targets import ADDON, RUST, TARGETS
+from targets import ADDON, RUST, TARGETS, CONTAINED
+from aggregate import supported_ids
 
 PHASES = ("original", "inverted", "restored")
 
@@ -79,7 +80,7 @@ def probe(number, binary, work, output, revision):
         results.append(evaluate(code, log.read_text(errors="replace"),
                                 trace.read_text() if trace.exists() else "",
                                 number, name, inverted, fragments))
-    return dict(revision=revision, id=number, test=name, target=TARGETS[number][0],
+    return dict(revision=revision, host=sys.platform, id=number, contained=number in CONTAINED, test=name, target=TARGETS[number][0],
                 phases=dict(zip(PHASES, results)), disposition=disposition(number, results))
 
 
@@ -88,13 +89,23 @@ def main():
     parser.add_argument("--output", type=Path, help="new directory for logs and results")
     parser.add_argument("ids", type=int, nargs="*")
     args = parser.parse_args()
-    ids = args.ids or sorted(TARGETS)
+    supported = supported_ids(sys.platform)
+    ids = args.ids or sorted(supported)
+    unavailable = set(TARGETS) - supported
+    if unavailable:
+        print(f"Requires another host: {sorted(unavailable)}", flush=True)
+    if unavailable.intersection(ids):
+        parser.error("requested mutation is unavailable on this host")
+    if len(TARGETS) != 49:
+        parser.error("expected 49 targets")
     if set(TARGETS) != RUST.keys() | ADDON.keys() or RUST.keys() & ADDON.keys():
         parser.error("manifest mismatch")
     if len(set(ids)) != len(ids) or set(ids) - TARGETS.keys():
         parser.error("duplicate or unknown mutation ID")
     from checks import RunnerChecks
-    tests = unittest.defaultTestLoader.loadTestsFromTestCase(RunnerChecks)
+    from aggregate_checks import AggregateChecks
+    tests = unittest.TestSuite(unittest.defaultTestLoader.loadTestsFromTestCase(case)
+                               for case in (RunnerChecks, AggregateChecks))
     if not unittest.TextTestRunner().run(tests).wasSuccessful():
         return 1
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -111,14 +122,15 @@ def main():
     print(f"Testing {revision} with evidence in {output}", flush=True)
     failed = False
     with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
-        work = Path(tmp).resolve() / "source"
-        snapshot(work, revision)
-        instrument(work, ids)
         with (output / "results.jsonl").open("x") as ledger:
             for group in ("native", "wasm", "addon"):
                 selected = [i for i in ids if kind(i) == group]
                 if not selected:
                     continue
+                # Never compile ownership or ring substitutions into the live addon.
+                work = Path(tmp).resolve() / group
+                snapshot(work, revision, javascript=group == "addon")
+                instrument(work, selected)
                 binary = compile_target(work, group, output, env)
                 for number in selected:
                     result = probe(number, binary, work, output, revision)
