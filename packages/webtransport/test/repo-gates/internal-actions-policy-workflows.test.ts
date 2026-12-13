@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
 	createPolicyRunner,
 	gh,
@@ -468,7 +472,7 @@ jobs:
 
 	it("rejects noncanonical workflow environment keys", () => {
 		const environmentKeys = ['"env"', '!!str "env"', "&environment env"];
-		const accepted: string[] = [];
+
 		for (const environmentKey of environmentKeys) {
 			const result = runPolicy(
 				mutatePublishWorkflow(
@@ -477,9 +481,8 @@ jobs:
 				),
 				"publish.yml",
 			);
-			if (result.status === 0) accepted.push(environmentKey);
+			expect(result.status, environmentKey).toBe(1);
 		}
-		expect(accepted).toEqual([]);
 	});
 
 	it("rejects workflow and publish-job run defaults", () => {
@@ -505,15 +508,14 @@ jobs:
 				'    runs-on: ubuntu-24.04\n    "defaults":\n      "run":\n        "shell": bash --noprofile --norc --init-file /tmp/attacker {0}\n    timeout-minutes: 25',
 			],
 		] as const;
-		const accepted: string[] = [];
+
 		for (const [name, search, replacement] of mutations) {
 			const result = runPolicy(
 				mutatePublishWorkflow(search, replacement),
 				"publish.yml",
 			);
-			if (result.status === 0) accepted.push(name);
+			expect(result.status, name).toBe(1);
 		}
-		expect(accepted).toEqual([]);
 	});
 
 	it("fails closed for quoted publish workflow structural keys", () => {
@@ -528,15 +530,14 @@ jobs:
 				'        "shell": bash --noprofile --norc --init-file /tmp/attacker {0}\n        run: |\n          set -euo pipefail',
 			],
 		] as const;
-		const accepted: string[] = [];
+
 		for (const [name, search, replacement] of mutations) {
 			const result = runPolicy(
 				mutatePublishWorkflow(search, replacement),
 				"publish.yml",
 			);
-			if (result.status === 0) accepted.push(name);
+			expect(result.status, name).toBe(1);
 		}
-		expect(accepted).toEqual([]);
 	});
 
 	it("requires an environment variable for dispatch input in shell source", () => {
@@ -594,6 +595,7 @@ jobs:
       - run: echo "${gh("github.ref_name")} ${gh("inputs.campaign_seed")}"
 `);
 		expect(second.status).toBe(1);
+		expect(second.stderr).toContain("must pass through step env");
 	});
 
 	it("validates soak inputs against shell metacharacters and bounded lengths", () => {
@@ -606,13 +608,33 @@ jobs:
 			const result = runSoakInputValidation({ [key]: value });
 			expect(result.status, key).toBe(1);
 		}
-		expect(SOAK_WORKFLOW).toContain("validate-soak-inputs.sh");
-		expect(SOAK_WORKFLOW).toContain(
-			"INPUT_CANDIDATE_COMMIT: " +
-				"${{ github.event.inputs.candidate_commit }}",
-		);
+		for (const [key, maximum] of [
+			["CANDIDATE_REF", 200],
+			["CAMPAIGN_SEED", 128],
+			["CONTINUITY_TOKEN", 256],
+		] as const) {
+			expect(
+				runSoakInputValidation({ [key]: "x".repeat(maximum) }).status,
+				key,
+			).toBe(0);
+			expect(
+				runSoakInputValidation({ [key]: "x".repeat(maximum + 1) }).status,
+				key,
+			).toBe(1);
+		}
 	});
 
+	for (const key of ["DATAGRAM_BATCH", "SEGMENT_INDEX"] as const) {
+		it(`rejects ${key} outside shell integer range`, () => {
+			expect(runSoakInputValidation({ [key]: "9".repeat(32) }).status).toBe(1);
+		});
+	}
+	it("refuses heap debugging in a fixed H7 run", () => {
+		expect(runH7SoakInputValidation({ HEAP_DEBUG: "1" }).status).toBe(1);
+	});
+	it("refuses H7 workflow tags without a matching candidate ref", () => {
+		expect(runH7SoakInputValidation({ CANDIDATE_REF: "" }).status).toBe(1);
+	});
 	it("bounds the datagram batch and RSS ceiling soak inputs", () => {
 		for (const [key, value] of [
 			["DATAGRAM_BATCH", ""],
@@ -677,6 +699,13 @@ jobs:
 		expect(validateEnv.COMMITTED_ABORT_MB).toBe(
 			gh("github.event.inputs.committed_abort_mb"),
 		);
+		expect(validateEnv.CANDIDATE_COMMIT).toBe(
+			gh("github.event.inputs.candidate_commit"),
+		);
+		expect(validateEnv.HEAP_DEBUG).toBe(gh("github.event.inputs.heap_debug"));
+		expect(String(steps[validateIndex]?.run)).toMatch(
+			/^\s*env -u ACTUAL_HEAD bash scripts\/validate-soak-inputs\.sh\s*$/m,
+		);
 		expect(validateEnv.WORKFLOW_REF).toBe(gh("github.ref"));
 		expect(validateEnv.WORKFLOW_SHA).toBe(gh("github.sha"));
 		expect(validateEnv).not.toHaveProperty("ACTUAL_HEAD");
@@ -689,17 +718,43 @@ jobs:
 			gh("github.event.inputs.candidate_ref"),
 		);
 
-		expect(SOAK_WORKFLOW).toContain(
-			`run-name: soak-long-${gh("inputs.campaign_seed")}`,
+		expect((workflow as Record<string, unknown>)["run-name"]).toBe(
+			`soak-long-${gh("inputs.campaign_seed")}`,
 		);
-		expect(SOAK_WORKFLOW).toContain(
-			`WEBTRANSPORT_DATAGRAM_BATCH: ${gh("github.event.inputs.datagram_batch")}`,
+		const segment = steps.find((step) => step.id === "soak");
+		const segmentEnv = segment?.env as Record<string, string>;
+		expect(segmentEnv.INPUT_CANDIDATE_COMMIT).toBe(
+			gh("github.event.inputs.candidate_commit"),
 		);
-		expect(SOAK_WORKFLOW).toContain(
-			`SOAK_RSS_CEIL_MB: ${gh("github.event.inputs.rss_ceiling_mb")}`,
+		expect(segmentEnv.INPUT_DATAGRAM_BATCH).toBe(
+			gh("github.event.inputs.datagram_batch"),
 		);
-		expect(SOAK_WORKFLOW).toContain(
-			"env -u WEBTRANSPORT_PAYLOAD_DELIVERY -u WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS \\",
+		expect(segmentEnv.INPUT_RSS_CEILING_MB).toBe(
+			gh("github.event.inputs.rss_ceiling_mb"),
+		);
+		expect(segmentEnv.INPUT_HEAP_DEBUG).toBe(
+			gh("github.event.inputs.heap_debug"),
+		);
+		const command = String(segment?.run)
+			.replace(/\\\r?\n\s*/g, " ")
+			.split("\n")
+			.find((line) => line.includes("bun tools/load/soak-addon.ts"))
+			?.replace(/[ \t]+/g, " ");
+		expect(command).toContain(
+			"WEBTRANSPORT_DATAGRAM_BATCH=$INPUT_DATAGRAM_BATCH ",
+		);
+		expect(command).toContain("SOAK_RSS_CEIL_MB=$INPUT_RSS_CEILING_MB ");
+		expect(command).toContain(
+			"env -u WEBTRANSPORT_PAYLOAD_DELIVERY -u WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS bun tools/load/soak-addon.ts",
+		);
+		const aggregateEnv = steps.find(
+			(step) => step.name === "Aggregate the complete campaign",
+		)?.env as Record<string, string>;
+		expect(aggregateEnv.WEBTRANSPORT_DATAGRAM_BATCH).toBe(
+			gh("github.event.inputs.datagram_batch"),
+		);
+		expect(aggregateEnv.SOAK_RSS_CEIL_MB).toBe(
+			gh("github.event.inputs.rss_ceiling_mb"),
 		);
 	});
 
@@ -726,12 +781,6 @@ jobs:
 		] as const) {
 			expect(runH7SoakInputValidation({ [key]: value }).status, key).toBe(1);
 		}
-		// The validator must always compute HEAD itself: a dispatch cannot set
-		// ACTUAL_HEAD, but a self-hosted runner's exported environment could, so
-		// the step strips it the same way it strips the delivery knobs.
-		expect(SOAK_WORKFLOW).toContain(
-			"env -u ACTUAL_HEAD bash scripts/validate-soak-inputs.sh",
-		);
 		// Non-H7 lanes keep the previous candidate-ref policy.
 		expect(
 			runSoakInputValidation({ CANDIDATE_REF: "refs/tags/v1.0.0" }).status,
@@ -745,10 +794,135 @@ jobs:
 				(step) => step.name === "Profile runner capacity",
 			)?.run ?? "",
 		);
-		expect(capacityRun).toContain('PROFILE="h7-fixed-large"');
-		expect(capacityRun).toContain("SOAK_SESSIONS=500");
+		const fixed =
+			capacityRun
+				.split('if [ "$H7_FIXED" = "1" ]; then')[1]
+				?.split("elif")[0] ?? "";
+		expect(fixed).toMatch(/^\s*PROFILE="h7-fixed-large"$/m);
+		expect(fixed).toMatch(/^\s*SOAK_SESSIONS=500$/m);
+		expect(fixed).toMatch(/^\s*SOAK_DATAGRAMS_PER_SEC=500$/m);
+		expect(fixed).toMatch(/^\s*SOAK_STREAMS_PER_SEC=5$/m);
+		expect(fixed).toContain('[ "$CPUS" -lt 5 ]');
+		expect(fixed).toContain('[ "$MEM_KB" -lt 8388608 ]');
+		expect(fixed).toMatch(/^\s*exit 1$/m);
 		expect(capacityRun).toContain("H7 hosted lane requires >= 5 CPUs");
 		expect(capacityRun).toContain("H7_FIXED=1");
 		expect(capacityRun).toMatch(/if \[ "\$H7_FIXED" != "1" \]/);
+	});
+	it("checks canonical campaign numbers before starting work", () => {
+		for (const [key, value] of [
+			["SEGMENT_INDEX", "01"],
+			["SEGMENT_COUNT", "01"],
+			["DATAGRAM_BATCH", "064"],
+			["RSS_CEILING_MB", "01"],
+			["COMMITTED_ABORT_MB", "00"],
+			["RSS_CEILING_MB", "9007199254740992"],
+			["COMMITTED_ABORT_MB", "9007199254740992"],
+			["HEAP_DEBUG", "2"],
+			["HEAP_DEBUG", "01"],
+		] as const)
+			expect(
+				runSoakInputValidation({ [key]: value }).status,
+				`${key}=${value}`,
+			).toBe(1);
+		for (const key of ["RSS_CEILING_MB", "COMMITTED_ABORT_MB"]) {
+			expect(
+				runSoakInputValidation({ [key]: "9007199254740991" }).status,
+				key,
+			).toBe(0);
+		}
+		expect(runSoakInputValidation({ COMMITTED_ABORT_MB: "0" }).status).toBe(0);
+		expect(runSoakInputValidation({ HEAP_DEBUG: "1" }).status).toBe(0);
+		expect(runSoakInputValidation({ HEAP_DEBUG: "0" }).status).toBe(0);
+		expect(runH7SoakInputValidation({ HEAP_DEBUG: "0" }).status).toBe(0);
+	});
+
+	it("executes the H7 capacity decision at the physical runner boundaries", () => {
+		const script = parseWorkflow(SOAK_WORKFLOW).jobs?.soak?.steps?.find(
+			(step) => step.name === "Profile runner capacity",
+		)?.run;
+		if (typeof script !== "string") throw new Error("Missing capacity script");
+		const run = (cpu: string, mem: string, h7 = true) => {
+			const dir = mkdtempSync(join(tmpdir(), "wt-capacity-"));
+			const output = join(dir, "github-env");
+			const ref = h7
+				? `refs/tags/h7-batch-delivery-${"a".repeat(40)}`
+				: "refs/heads/main";
+			try {
+				writeFileSync(output, "");
+				const result = spawnSync(
+					"bash",
+					[
+						"-ec",
+						`
+            nproc() { printf '%s\\n' "$CPU_FIXTURE"; }
+            df() { printf 'header\\nroot 64G 32G 32G 50%% /\\n'; }
+            awk() {
+                if [[ "$*" == *"/proc/meminfo"* ]]; then printf '%s\\n' "$MEM_FIXTURE"; else command awk "$@"; fi
+            }
+            ${script}
+        `,
+					],
+					{
+						env: {
+							PATH: process.env.PATH,
+							GITHUB_ENV: output,
+							GITHUB_WORKSPACE: dir,
+							WORKFLOW_REF: ref,
+							CANDIDATE_REF: ref,
+							RUNNER_MODE_INPUT: h7 ? "dedicated" : "shared",
+							CPU_FIXTURE: cpu,
+							MEM_FIXTURE: mem,
+						},
+						cwd: dir,
+						encoding: "utf8",
+						timeout: 5000,
+					},
+				);
+				return {
+					status: result.status,
+					stderr: result.stderr,
+					values: Object.fromEntries(
+						readFileSync(output, "utf8")
+							.trim()
+							.split(/\r?\n/)
+							.filter(Boolean)
+							.map((line) => line.split("=")),
+					),
+				};
+			} finally {
+				rmSync(dir, { recursive: true, force: true });
+			}
+		};
+		const ok = run("5", "8388608");
+		expect(ok.status, ok.stderr).toBe(0);
+		expect(ok.values).toMatchObject({
+			SOAK_PROFILE: "h7-fixed-large",
+			SOAK_SESSIONS: "500",
+			SOAK_DATAGRAMS_PER_SEC: "500",
+			SOAK_STREAMS_PER_SEC: "5",
+			RUNNER_CPUS: "5",
+			RUNNER_MEM_MB: "8192",
+		});
+		for (const [cpu, mem] of [
+			["4", "8388608"],
+			["5", "8388607"],
+			["", "8388608"],
+			["5", ""],
+			["bogus", "8388608"],
+			["5", "malformed"],
+		] as const) {
+			const denied = run(cpu, mem);
+			expect(denied.status, `cpu=${cpu},mem=${mem}`).toBe(1);
+			expect(denied.values).toEqual({});
+		}
+		const shared = run("4", "8388608", false);
+		expect(shared.status, shared.stderr).toBe(0);
+		expect(shared.values).toMatchObject({
+			SOAK_PROFILE: "medium",
+			SOAK_SESSIONS: "150",
+			SOAK_DATAGRAMS_PER_SEC: "150",
+			SOAK_STREAMS_PER_SEC: "2",
+		});
 	});
 });

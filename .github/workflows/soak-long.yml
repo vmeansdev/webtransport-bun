@@ -107,6 +107,7 @@ jobs:
           RUNNER_MODE: ${{ github.event.inputs.runner_mode }}
           SEGMENT_INDEX: ${{ github.event.inputs.segment_index }}
           SEGMENT_COUNT: ${{ github.event.inputs.segment_count }}
+          HEAP_DEBUG: ${{ github.event.inputs.heap_debug }}
           DATAGRAM_BATCH: ${{ github.event.inputs.datagram_batch }}
           RSS_CEILING_MB: ${{ github.event.inputs.rss_ceiling_mb }}
           COMMITTED_ABORT_MB: ${{ github.event.inputs.committed_abort_mb }}
@@ -166,6 +167,10 @@ jobs:
           RUNNER_MODE="$RUNNER_MODE_INPUT"
           CPUS="$(nproc 2>/dev/null || echo 1)"
           MEM_KB="$(awk '/MemTotal/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+          if [[ ! "$CPUS" =~ ^[1-9][0-9]{0,8}$ || ! "$MEM_KB" =~ ^[1-9][0-9]{0,15}$ ]]; then
+            echo "::error::Invalid runner CPU or memory reading"
+            exit 1
+          fi
           MEM_MB="$((MEM_KB / 1024))"
           MEM_GB_CEIL="$(((MEM_KB + 1024 * 1024 - 1) / 1024 / 1024))"
           DISK_GB="$(df -BG "$GITHUB_WORKSPACE" | awk 'NR==2 {gsub("G","",$4); print $4}' || echo 0)"
@@ -187,8 +192,8 @@ jobs:
           fi
 
           if [ "$H7_FIXED" = "1" ]; then
-            if [ "$CPUS" -lt 5 ] || [ "$MEM_GB_CEIL" -lt 8 ]; then
-              echo "::error::H7 hosted lane requires >= 5 CPUs and >= 8GB memory; this runner has ${CPUS} CPUs and ~${MEM_GB_CEIL}GB and must not be downscaled"
+            if [ "$CPUS" -lt 5 ] || [ "$MEM_KB" -lt 8388608 ]; then
+              echo "::error::H7 hosted lane requires >= 5 CPUs and >= 8 GiB memory; this runner has ${CPUS} CPUs and ${MEM_KB} KiB and must not be downscaled"
               exit 1
             fi
             PROFILE="h7-fixed-large"
