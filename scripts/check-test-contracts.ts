@@ -90,7 +90,8 @@ export function checkReverse(
 function registration(expression: ts.Expression): string | undefined {
 	if (ts.isIdentifier(expression)) {
 		if (expression.text === "describeCloseWaitsForFinAck") return "generator";
-		if (expression.text === "expect") return "assertion";
+		if (expression.text === "expect" || expression.text === "expectTypeOf")
+			return "assertion";
 		if (expression.text === "test" || expression.text === "it") return "case";
 	}
 	if (

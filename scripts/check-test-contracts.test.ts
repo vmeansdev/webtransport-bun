@@ -39,6 +39,7 @@ test("count registrations once at the outer call", () => {
 		"test.beforeEach(fn)",
 		"test.setTimeout(500)",
 		'describeCloseWaitsForFinAck("native")',
+		"expectTypeOf(value).toEqualTypeOf<number>()",
 	].join("\n");
 	expect(
 		sites("sample.ts", source).map(({ line, kind }) => [line, kind]),
@@ -48,6 +49,7 @@ test("count registrations once at the outer call", () => {
 		[2, "case"],
 		[3, "case"],
 		[6, "generator"],
+		[7, "assertion"],
 	]);
 	expect(
 		sites(
