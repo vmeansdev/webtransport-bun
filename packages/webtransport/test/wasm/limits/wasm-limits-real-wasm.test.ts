@@ -36,6 +36,10 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			const decoder = new TextDecoder();
 			let firstToken: number | undefined;
 			const received: string[] = [];
+			// The endpoint catches callback errors. Check each result in the test body.
+			const serverReleases: boolean[] = [];
+			const serverSends: boolean[] = [];
+			const clientReleases: boolean[] = [];
 			let sessionId = 0n;
 
 			const server = WasmEndpoint.create(
@@ -53,9 +57,9 @@ describe("wasm resource governor (Task 6 RED)", () => {
 						// Release first: a send the byte budget cannot fit is
 						// refused, and this one 4-byte datagram fills it.
 						if (token) {
-							expect(server.releaseHostReservation(token)).toBe(true);
+							serverReleases.push(server.releaseHostReservation(token));
 						}
-						expect(server.sendDatagram(conn, sid, data)).toBe(true);
+						serverSends.push(server.sendDatagram(conn, sid, data));
 					},
 				},
 			);
@@ -80,65 +84,81 @@ describe("wasm resource governor (Task 6 RED)", () => {
 							return;
 						}
 						if (token) {
-							expect(client.releaseHostReservation(token)).toBe(true);
+							clientReleases.push(client.releaseHostReservation(token));
 						}
 					},
 				},
 			);
 
-			const conn = client.connect("localhost");
-			const readyDeadline = Date.now() + 3_000;
-			while (!established && Date.now() < readyDeadline) {
-				await Bun.sleep(5);
+			try {
+				const conn = client.connect("localhost");
+				const readyDeadline = Date.now() + 3_000;
+				while (!established && Date.now() < readyDeadline) {
+					await Bun.sleep(5);
+				}
+				expect(established).toBe(true);
+
+				expect(
+					client.sendDatagram(conn, sessionId, encoder.encode("ping")),
+				).toBe(true);
+				const firstDeadline = Date.now() + 3_000;
+				while (received.length < 1 && Date.now() < firstDeadline) {
+					await Bun.sleep(5);
+				}
+				expect(received).toEqual(["ping"]);
+				expect(serverReleases).toEqual([true]);
+				expect(serverSends).toEqual([true]);
+				expect(clientReleases).toEqual([]);
+				expect(firstToken).toBeDefined();
+				expect(JSON.parse(client.governorSnapshot())).toMatchObject({
+					queuedBytesGlobal: 4,
+					hostTokensActive: 1,
+				});
+
+				// The retained token fills the budget, so the endpoint refuses the
+				// send itself (the host then waits or fails, as on native).
+				expect(
+					client.sendDatagram(conn, sessionId, encoder.encode("pong")),
+				).toBe(false);
+				expect(client.takeDatagramSendError()).toStartWith("E_WOULD_BLOCK");
+				await Bun.sleep(100);
+				expect(received).toEqual(["ping"]);
+				expect(JSON.parse(client.governorSnapshot())).toMatchObject({
+					queuedBytesGlobal: 4,
+					hostTokensActive: 1,
+				});
+
+				const retainedToken = requireValue(firstToken, "first host token");
+				expect(client.releaseHostReservation(retainedToken)).toBe(true);
+				expect(client.releaseHostReservation(retainedToken)).toBe(false);
+				expect(JSON.parse(client.governorSnapshot())).toMatchObject({
+					queuedBytesGlobal: 0,
+					hostTokensActive: 0,
+				});
+
+				expect(
+					client.sendDatagram(conn, sessionId, encoder.encode("pong")),
+				).toBe(true);
+				const secondDeadline = Date.now() + 3_000;
+				while (received.length < 2 && Date.now() < secondDeadline) {
+					await Bun.sleep(5);
+				}
+				expect(received).toEqual(["ping", "pong"]);
+				expect(serverReleases).toEqual([true, true]);
+				expect(serverSends).toEqual([true, true]);
+				expect(clientReleases).toEqual([true]);
+				expect(JSON.parse(server.governorSnapshot())).toMatchObject({
+					queuedBytesGlobal: 0,
+					hostTokensActive: 0,
+				});
+				expect(JSON.parse(client.governorSnapshot())).toMatchObject({
+					queuedBytesGlobal: 0,
+					hostTokensActive: 0,
+				});
+			} finally {
+				client.close();
+				server.close();
 			}
-			expect(established).toBe(true);
-
-			client.sendDatagram(conn, sessionId, encoder.encode("ping"));
-			const firstDeadline = Date.now() + 3_000;
-			while (received.length < 1 && Date.now() < firstDeadline) {
-				await Bun.sleep(5);
-			}
-			expect(received).toEqual(["ping"]);
-			expect(firstToken).toBeDefined();
-			expect(JSON.parse(client.governorSnapshot())).toMatchObject({
-				queuedBytesGlobal: 4,
-				hostTokensActive: 1,
-			});
-
-			// The retained token fills the budget, so the endpoint refuses the
-			// send itself (the host then waits or fails, as on native).
-			expect(client.sendDatagram(conn, sessionId, encoder.encode("pong"))).toBe(
-				false,
-			);
-			expect(client.takeDatagramSendError()).toStartWith("E_WOULD_BLOCK");
-			await Bun.sleep(100);
-			expect(received).toEqual(["ping"]);
-			expect(JSON.parse(client.governorSnapshot())).toMatchObject({
-				queuedBytesGlobal: 4,
-				hostTokensActive: 1,
-			});
-
-			const retainedToken = requireValue(firstToken, "first host token");
-			expect(client.releaseHostReservation(retainedToken)).toBe(true);
-			expect(client.releaseHostReservation(retainedToken)).toBe(false);
-			expect(JSON.parse(client.governorSnapshot())).toMatchObject({
-				queuedBytesGlobal: 0,
-				hostTokensActive: 0,
-			});
-
-			client.sendDatagram(conn, sessionId, encoder.encode("pong"));
-			const secondDeadline = Date.now() + 3_000;
-			while (received.length < 2 && Date.now() < secondDeadline) {
-				await Bun.sleep(5);
-			}
-			expect(received).toEqual(["ping", "pong"]);
-			expect(JSON.parse(client.governorSnapshot())).toMatchObject({
-				queuedBytesGlobal: 0,
-				hostTokensActive: 0,
-			});
-
-			client.close();
-			server.close();
 		},
 	);
 
