@@ -9,10 +9,8 @@
  * double, which is all the scheduler compares.
  */
 export function webIdlLongLong(value: unknown): number {
-	if (typeof value === "bigint") {
-		throw new TypeError("Cannot convert a BigInt value to a number");
-	}
-	const x = Number(value);
+	// Number() permits BigInt, including after object coercion. ToNumber rejects it.
+	const x = +(value as number);
 	if (!Number.isFinite(x)) return 0;
 	return Number(BigInt.asIntN(64, BigInt(Math.trunc(x))));
 }
