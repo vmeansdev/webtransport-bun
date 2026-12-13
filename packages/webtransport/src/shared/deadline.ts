@@ -93,6 +93,8 @@ export function withDeadline<T>(
 	const clampedTimeoutMs = Math.max(1, Math.floor(timeoutMs));
 	return new Promise<T>((resolve, reject) => {
 		if (options?.signal?.aborted) {
+			// The operation already started. Observe its rejection even if abort won.
+			void Promise.resolve(value).catch(() => undefined);
 			reject(normalizeAbortReason(options.signal));
 			return;
 		}

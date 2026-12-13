@@ -141,4 +141,48 @@ describe("runtime-portable deadline helpers", () => {
 
 		expect(offenders).toEqual([]);
 	});
+
+	for (const pre of [true, false]) {
+		it(`observes late rejection when abort is ${pre ? "already set" : "delivered during wait"}`, async () => {
+			installTimerSpies();
+			const controller = new AbortController();
+			const reason = new Error("stop");
+			if (pre) controller.abort(reason);
+			let fail!: (e: Error) => void;
+			const input = new Promise<never>((_, reject) => {
+				fail = reject;
+			});
+			const result = withDeadline(input, 1000, { signal: controller.signal });
+			if (!pre) controller.abort(reason);
+			await expect(result).rejects.toBe(reason);
+			expect(pendingTimers.size).toBe(0);
+			expect(clearedTimers.size).toBe(pre ? 0 : 1);
+			fail(new Error("late input"));
+			await Bun.sleep(1);
+		});
+	}
+
+	it("pre-aborted sleep preserves the reason without scheduling", async () => {
+		installTimerSpies();
+		const controller = new AbortController();
+		const reason = new Error("stop");
+		controller.abort(reason);
+		await expect(sleep(500, controller.signal)).rejects.toBe(reason);
+		expect(pendingTimers.size).toBe(0);
+		expect(clearedTimers.size).toBe(0);
+	});
+	it("timeouts preserve an explicit reason and otherwise describe the clamped delay", async () => {
+		installTimerSpies();
+		const reason = new Error("expired");
+		const pending = new Promise<never>(() => {});
+		await expect(
+			withDeadline(pending, 0, { timeoutReason: reason }),
+		).rejects.toBe(reason);
+		await expect(withDeadline(pending, -10)).rejects.toMatchObject({
+			code: "E_BACKPRESSURE_TIMEOUT",
+			message: "E_BACKPRESSURE_TIMEOUT: operation timed out after 1ms",
+		});
+		expect(pendingTimers.size).toBe(0);
+		expect(clearedTimers.size).toBe(2);
+	});
 });
