@@ -114,7 +114,7 @@ always present; the others exist only when their feature is in use:
 - `readDatagram`, `readDatagramBatch`, `sendDatagram`, and per-datagram
   `discardDatagram` run **directly on the N-API runtime** that
   `Env::spawn_future` provides. They must not be wrapped in `RUNTIME.spawn`,
-  and `scripts/check-doc-truth.ts` pins that. Client single and batch reads also stay on the N-API executor. They await the shared receive state directly without `CLIENT_RUNTIME.spawn`. Waiting for connection drain remains a separate lifecycle operation.
+  and `scripts/check-doc-truth.ts` pins that. Client single and batch reads and sends stay on the N-API executor without `CLIENT_RUNTIME.spawn`. Reads await shared receive state directly. Sends reserve their place synchronously before awaiting backpressure. Waiting for connection drain remains a separate lifecycle operation.
 - Dispatching it as `env.spawn_future(async { RUNTIME.spawn(...).await })` was a
   **root-cause availability defect**, not a performance nicety. `RUNTIME.spawn`
   called from the N-API runtime is a spawn from *outside* the server runtime, so

@@ -27,6 +27,8 @@ Every Linux job in every workflow runs on `ubuntu-24.04`, never `ubuntu-latest`.
 
 **test** job — matrix: `{ubuntu-24.04, macos-latest, windows-latest}` × `{1.4.5}`
 
+The test matrix runs `bun scripts/check-doc-truth.ts` against the checkout on every OS. This checks the production client datagram routes independently of the checker’s fixture tests.
+
 Both vendored Rust suites run on every OS. Windows runs them in parallel with the native matrix in `windows-forks`. The required evidence collector fails if this job fails or skips.
 
 Deterministic suites only; the heavy load/stress campaigns live in the

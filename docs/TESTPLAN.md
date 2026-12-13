@@ -311,12 +311,12 @@ the installed addon. Allow up to 20 minutes per build and 45 seconds per
 test process. Each run prints a new evidence directory under
 `.release-evidence/`. Use `--output PATH` to choose a new directory.
 
-The manifest in `scripts/mutations/targets.py` selects 49 conditions from the
+The manifest in `scripts/mutations/targets.py` selects 55 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Each phase runs one selected test in a
-fresh process. The original and restored phases evaluate the production
-condition unchanged. Only the inverted phase flips that condition. A kill
+fresh process. The original and restored phases use unchanged behavior or source.
+The inverted phase flips a condition or selects a changed source snapshot. A kill
 requires the intended assertion diagnostic, a recorded activation and both
 passing controls. A crash, timeout, missing test, missing trace or different
 failure fails the suite.
@@ -343,6 +343,17 @@ failure fails the suite.
 | 520 | A terminal socket failure prevents even a queued batch from being flushed. |
 | 678 | An incomplete session ID preserves the prefix and allocates no stream, handle or credit, with or without FIN. A later byte can complete the unfinished case. |
 | 792, 794 | Token wrap avoids live reservations. Partial release retains the balance and final release removes only its owner. |
+| 1501, 1502 | Geometry accepts only a numeric address, length and capacity. Reject inserted memory access in validation and any operation before validation in ring initialization. |
+| 1503, 1506 | Reject added destructor effects on an empty guard. An armed guard releases one slot. A transferred callback releases its slot only when invoked. |
+| 1504, 1505 | Reject nested client runtime dispatch independently in the single-send and batch-send helpers. |
+
+IDs 1501–1505 have `structural: true`. The runner changes the production
+source text presented to the Rust syntax inspector in the inverted phase.
+It never executes the injected memory operations. The byte comparisons
+on allocated fixtures check for persistent writes only. The numeric
+validator forbids unsafe code, and the inspector restricts its predicates
+and failure paths and checks that validation comes first in `init`.
+Probe 1506 exercises the compiled destructor with callback invocation suppressed.
 
 **Equivalence of 678.** The branch in `stream_dispatch_wt.rs` is reached
 only when `sid_read` is false and decoding the session ID failed. Its body
@@ -350,14 +361,14 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 48 detected inversions and this one equivalent case.
+The combined expected result is 54 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 47 IDs, including 389,
-390 and 535. macOS covers 44. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 53 IDs, including 389,
+390 and 535. macOS covers 50. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.
@@ -365,7 +376,7 @@ with read-only access. It retains separate Linux and Windows artifacts.
 Run `python3 -B scripts/mutations/aggregate.py --revision "$(git rev-parse HEAD)" evidence/probes-Linux evidence/probes-Windows` on downloaded artifacts.
 Each directory must contain a nonempty, single-host results.jsonl. Exactly
 one result per required integer ID must match the full revision, supported
-host, source, test, containment flag, three phase outcomes and verdict.
+host, source, test, containment and structural flags, three phase outcomes and verdict.
 Reject duplicate fields, duplicate or missing IDs, mixed hosts, changed
 test identities and inconsistent outcomes. The combined ledger is sorted
 by ID. Only 678 may pass in the inverted phase.
