@@ -31,6 +31,21 @@ enum Idle {
     ),
 }
 
+async fn wait_for_command(
+    abort: &super::state::SendAbort,
+    next: impl std::future::Future<Output = Idle>,
+) -> std::result::Result<Idle, u32> {
+    let idle = abortable(abort, next).await?;
+    // Reset can fire after select polls the latch but before recv observes
+    // disposal of the last sender. Never turn that reset into an implicit FIN.
+    if matches!(idle, Idle::Command(None)) {
+        if let Some(code) = abort.code() {
+            return Err(code);
+        }
+    }
+    Ok(idle)
+}
+
 /// Drive one stream's write half until it finishes, fails or is reset.
 ///
 /// A half whose command queue closes with no finish in it was let go of
@@ -65,7 +80,7 @@ pub(super) async fn run_write_bridge(
     let mut connection_lost = false;
     let outcome: std::result::Result<(), u32> = async {
         loop {
-            let idle = abortable(&state.abort, async {
+            let idle = wait_for_command(&state.abort, async {
                 if !watch_stop {
                     return Idle::Command(write_rx.recv().await);
                 }
@@ -229,4 +244,31 @@ pub(crate) fn spawn_uni_send_bridge_on(
     });
 
     (write_tx, Some(state))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reset_during_queue_close_wins_over_implicit_finish() {
+        let abort = SendAbort::new();
+        let (tx, mut rx) = mpsc::channel(1);
+        let result = wait_for_command(&abort, async {
+            // The abort branch has already polled pending in this select.
+            abort.fire(42);
+            abort.fire(7);
+            drop(tx);
+            Idle::Command(rx.recv().await)
+        })
+        .await;
+        assert!(matches!(result, Err(42)));
+    }
+
+    #[tokio::test]
+    async fn unreset_queue_close_still_requests_implicit_finish() {
+        let abort = SendAbort::new();
+        let result = wait_for_command(&abort, async { Idle::Command(None) }).await;
+        assert!(matches!(result, Ok(Idle::Command(None))));
+    }
 }
