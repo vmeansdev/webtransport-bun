@@ -79,23 +79,29 @@ describe("webtransport package exports", () => {
 		expect(DEFAULT_RATE_LIMITS.datagramsPerSec).toBe(2000);
 	});
 
-	it("createServer returns a server instance", () => {
+	it("createServer returns a server instance", async () => {
 		const server = createServer({
-			port: 4433,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
-		expect(server).toBeDefined();
-		expect(server.address).toBeDefined();
-		expect(server.address.port).toBe(4433);
-		expect(typeof server.updateCert).toBe("function");
-		expect(typeof server.updateTls).toBe("function");
-		expect(typeof server.replaceSniCerts).toBe("function");
-		expect(typeof server.upsertSniCert).toBe("function");
-		expect(typeof server.removeSniCert).toBe("function");
-		expect(typeof server.setUnknownSniPolicy).toBe("function");
-		expect(typeof server.tlsSnapshot).toBe("function");
-		expect(typeof server.close).toBe("function");
+		try {
+			expect(server).toBeDefined();
+			expect(server.address).toBeDefined();
+			expect(Number.isInteger(server.address.port)).toBe(true);
+			expect(server.address.port).toBeGreaterThan(0);
+			expect(server.address.port).toBeLessThanOrEqual(65535);
+			expect(typeof server.updateCert).toBe("function");
+			expect(typeof server.updateTls).toBe("function");
+			expect(typeof server.replaceSniCerts).toBe("function");
+			expect(typeof server.upsertSniCert).toBe("function");
+			expect(typeof server.removeSniCert).toBe("function");
+			expect(typeof server.setUnknownSniPolicy).toBe("function");
+			expect(typeof server.tlsSnapshot).toBe("function");
+			expect(typeof server.close).toBe("function");
+		} finally {
+			await server.close();
+		}
 	});
 
 	it("createServer rejects unsupported tls.caPem with E_UNSUPPORTED_ARGUMENT", () => {
@@ -121,6 +127,7 @@ describe("webtransport package exports", () => {
 			onSession: () => {},
 		});
 		try {
+			expect(server.address.port).toBe(port);
 			expect(() =>
 				createServer({
 					port,
