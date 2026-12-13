@@ -124,7 +124,7 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | HOST-SETTINGS | SPEC.md | Forward only supplied pacer fields to native. Treat absent tickets as misses, reject non-regular files and refuse POSIX symlinks without modifying their targets. | unit/host-settings |
 | PACER-WORKER | TEST_CONTRACTS.md | Idle exit and guard drop must preserve a replacement worker. Count lateness only beyond the departure slack. | rs/native/egress_pacer/worker_tests |
 | PANIC-DETAIL | OPERATIONS.md | Contain synchronous and task panics. Include diagnostic detail only on opt-in. | rs/native/panic_guard |
-| STEERING-OPTIONS | OPERATIONS.md | Steering requires both port reuse and QUIC-LB configuration. | rs/native/server_napi/init/opts |
+| STEERING-OPTIONS | OPERATIONS.md | Steering requires both port reuse and QUIC-LB configuration. | rs/native/server_napi/init/opts rs/native/reuseport_steering/imp/tests |
 | SINK-FRAME | RFC_STREAM_SINK.md | Enforce framing capacity, wire flags and a single record loan. Preserve the number of skipped records. | rs/native/stream_sink/options sink/sink-reader-branches |
 | HOST-DIAGNOSTICS | TEST_CONTRACTS.md | Preserve known platform details and error causes, bound loader diagnostics, isolate user logger failures and cancel settled deadlines. | native/internals/native-fallback-contracts unit/runtime-boundaries unit/user-log-failure |
 | DIRECT-STREAM | SPEC.md | Keep direct reads active while waiting. A direct send failure must preserve receive delivery unless the session ends. | unit/bidi-send-failure unit/stream-activity-contract |

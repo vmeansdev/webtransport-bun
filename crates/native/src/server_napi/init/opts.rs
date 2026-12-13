@@ -161,9 +161,9 @@ fn steering_requires_both_reuse_port_and_quic_lb_during_native_parsing() {
         "reusePortSteering": {"sockArrayPinPath": "/fixture/socks", "key": 1},
         "quicLb": {"serverId": [0,1], "nonceLen":8}
     });
-    let missing_reuse = parse_bind_topology(&options)
-        .err()
-        .expect("steering without a socket group");
+    let Err(missing_reuse) = parse_bind_topology(&options) else {
+        panic!("steering without a socket group")
+    };
     if !crate::reuseport_steering::steering_supported() {
         assert!(missing_reuse
             .reason
@@ -181,9 +181,9 @@ fn steering_requires_both_reuse_port_and_quic_lb_during_native_parsing() {
     assert!(lb.is_some());
     assert_eq!(steering.unwrap().key, 1);
     options.as_object_mut().unwrap().remove("quicLb");
-    let missing_lb = parse_bind_topology(&options)
-        .err()
-        .expect("steering without a connection ID");
+    let Err(missing_lb) = parse_bind_topology(&options) else {
+        panic!("steering without a connection ID")
+    };
     assert!(missing_lb
         .reason
         .starts_with("E_INVALID_ARGUMENT: reusePortSteering requires quicLb"));
