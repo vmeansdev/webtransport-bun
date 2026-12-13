@@ -3,6 +3,52 @@
 Checkpoint on PR #40 through `ee813c72`, 2026-12-13. The broader review remains open.
 This records branch testing only. It grants no frozen-candidate evidence or memory exception.
 
+## Individual review restarted on 2026-12-13
+
+The earlier counts below describe historical comparisons. Some relied on
+one rationale for several assertions. Those comparisons do not establish
+individual correctness. All 11,836 sites at `5e3e2004` were reopened and
+split by file among six reviewers. Each judgment requires its own reference,
+rationale and verdict. New and rewritten assertions need separate review.
+
+At the checkpoint through `285da8ad`, 7,346 baseline judgments were recorded
+and 4,490 remained pending. A recorded finding does not count as a fix.
+Coverage and mutation results below are also historical. Neither a line hit
+nor a failing mutant alone proves that an assertion checks the right thing.
+
+### Confirmed regressions and verification
+
+- Native finish acknowledgement loss could erase the original peer stop
+  code. The rebuilt addon preserved it in 8,000 repeated stop operations.
+  Concurrent rate bucket creation could overrun the table or admit a key
+  twice. The revised path passed 100 repeats of each concurrency regression.
+- The pacer evicted recent marks at counter wrap. The test now compares
+  the surviving 64 entries. The WASM HTTP/3 tests now distinguish duplicate
+  SETTINGS, malformed settings and incomplete input.
+- Buffer views shared writable bytes across QUIC-LB decoding, reflection,
+  relays and UDP adapters. Offset-view regressions caught those aliases.
+  Memory tickets also shared storage. Chromium, Firefox and WebKit all
+  persisted modified ticket bytes when IndexedDB opened asynchronously.
+  All three stored the original bytes after the correction.
+- A prefix-rate test assumed a burst never refilled. A 200 ms delay
+  reproduced nine admissions instead of eight. At a fixed instant the
+  corrected test requires eight admissions and sixteen refusals.
+- The release proof checker accepted disabled packet loss under the
+  registered name. It now verifies the complete profile and requires
+  integer counters for the registered impairment and forwarded packets.
+  All 63 proof tests passed. Interop certificate checks now reject prefix
+  impostors, future certificates and mismatched private keys.
+- Corrected fixtures that allowed a connection to establish before testing
+  an early FIN, treated a timeout as a reset, or returned success without
+  loading the required native backend. A short game scenario also leaked a
+  delayed interval. Controlled short and normal runs now leave zero timers
+  and zero sends after return.
+
+The [hosted test workflow](https://github.com/vmeansdev/webtransport-bun/actions/runs/49143242012)
+passed at `7ab04ad4`. Later changes need their own hosted checks. The local
+coverage checkpoint hit 481 of 636 historical lines, leaving 155 open.
+This audit does not bind a frozen candidate or change the 13.1 MiB cap.
+
 ## Round-two findings
 
 - Isolated parallel 0-RTT fixtures by server owner and TLS cache. Three failures in 100 shared runs became zero in 100 isolated runs. Owner isolation alone also passed 100 runs, so the specific contributor remains uncertain.
