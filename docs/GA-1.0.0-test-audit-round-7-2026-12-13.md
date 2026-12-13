@@ -42,3 +42,9 @@ The root project excludes tools/interop. Its separate project had 89 diagnostics
 ## Evidence boundary
 
 The local ignored archive under `.release-evidence/branch-audit-4112babd/round7/` holds gate logs, the Windows excerpt and trial records. Key files are `live.log`, `deep.report`, `deep67.log`, `wide.report`, `seq.report`, `retry.report`, `check.report`, `rust.report`, `remap.log`, `browser.report`, `echo.report`, `gen.report`, `cases.log` and `replay.report` under `trials/`. The campaign samples production faults and schedules. It cannot certify universal test correctness or satisfy frozen-candidate release claims.
+
+## Follow-up from the first gate run
+
+**P2 — Reverse-direction teardown setup.** The parallel package suite passed, then the standard-order run at `672f22a5` saw the buffered bidi write resolve during native portable server session close with a native client writer. The 2 MiB stress input now covers both directions for every native/native pairing. Mixed pairs and the independent 256 KiB regression retain their original sizes. All 19 cases passed together. The reverse-direction case also rejected a substituted success and a substituted E_STOP_SENDING. This addresses the test precondition. The precise interleaving in that failure was not traced.
+
+**P2 — Package cleanup timing.** The [macOS job](https://github.com/vmeansdev/webtransport-bun/actions/runs/49103851761/job/151047852117) took 9.2 seconds in a hanging-runtime test with a five-second outer guard. It passed alone. The failed matrix member also blocked evidence collection. To reduce contention the runner now executes the standalone artifact test before the pool. Explicit groups keep their membership. The 1.5-second smoke timeout, outer guard, descendant checks and first-failure exit status remain intact. A one-file injected failure exited 1 and the passing control exited 0. The cause of the original scheduling delay remains unconfirmed.
