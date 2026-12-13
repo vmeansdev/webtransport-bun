@@ -17,7 +17,13 @@ describe("wasm resource governor (Task 6 RED)", () => {
 	test("manager close releases every retained host lease and repeated churn returns to zero", () => {
 		for (let iteration = 0; iteration < 20; iteration += 1) {
 			const tokens = new Set([1, 2]);
-			const module = fakeModuleWithHostTokens(tokens);
+			const events: Uint8Array[] = [];
+			const module = fakeModuleWithHostTokens(tokens, events);
+			const releases: number[] = [];
+			module.wt_release_host_reservation = (_eid: number, token: number) => {
+				releases.push(token);
+				return tokens.delete(token);
+			};
 			const relay = new InMemoryRelay();
 			const options = normalizeWasmEndpointOptions({
 				limits: {
@@ -36,16 +42,26 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				options,
 			);
 			const session = manager.connectClient("localhost");
-			const first = manager._adoptHostReservation(1, undefined, 1, 4);
-			const second = manager._adoptHostReservation(1, undefined, 2, 4);
-			session._pushDatagram(new Uint8Array(4), first);
-			session._pushDatagram(new Uint8Array(4), second);
+			// Establish session 0 before delivering real token-bearing events.
+			events.push(
+				Uint8Array.of(2, 1, 0),
+				Uint8Array.of(3, 1, 0, 4, 9, 8, 7, 6, 1),
+				Uint8Array.of(3, 1, 0, 4, 5, 4, 3, 2, 2),
+			);
+			manager.endpoint.pump();
 			session._pushIncomingStream(
 				new WasmStream(manager, 1, 100 + iteration, true, true),
 			);
 			expect(incomingQueueLength(session)).toBe(1);
+			expect(manager.resourceSnapshot()).toMatchObject({
+				hostReservationsActive: 2,
+				rustHostTokensActive: 2,
+				hostQueuedBytesGlobal: 8,
+			});
 
+			expect(releases).toEqual([]);
 			manager.close();
+			expect(releases.sort()).toEqual([1, 2]);
 			expect(tokens.size).toBe(0);
 			expect(incomingQueueLength(session)).toBe(0);
 			expect(manager.resourceSnapshot()).toMatchObject({
@@ -300,7 +316,10 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			null,
 			options,
 		);
-		datagramManager.onCallbackError = () => {};
+		const datagramErrors: unknown[] = [];
+		datagramManager.onCallbackError = (err) => {
+			datagramErrors.push(err);
+		};
 		const datagramSession = datagramManager.connectClient("localhost");
 		datagramSession.onDatagram(
 			() => {
@@ -313,6 +332,8 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			new Uint8Array([3, 1, 0, 1, 7, 1]),
 		);
 		datagramManager.endpoint.pump();
+		expect(datagramErrors).toHaveLength(1);
+		expect(String(datagramErrors[0])).toContain("consumer failed");
 		expect(datagramTokens.size).toBe(0);
 		expect(datagramManager.resourceSnapshot()).toMatchObject({
 			hostReservationsActive: 0,
@@ -332,7 +353,10 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			null,
 			options,
 		);
-		streamManager.onCallbackError = () => {};
+		const streamErrors: unknown[] = [];
+		streamManager.onCallbackError = (err) => {
+			streamErrors.push(err);
+		};
 		const streamSession = streamManager.connectClient("localhost");
 		streamSession.onIncomingStream((stream) => {
 			stream.onData(
@@ -348,6 +372,8 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			new Uint8Array([6, 1, 9, 0, 1, 8, 1]),
 		);
 		streamManager.endpoint.pump();
+		expect(streamErrors).toHaveLength(1);
+		expect(String(streamErrors[0])).toContain("consumer failed");
 		expect(streamTokens.size).toBe(0);
 		expect(streamManager.resourceSnapshot()).toMatchObject({
 			hostReservationsActive: 0,

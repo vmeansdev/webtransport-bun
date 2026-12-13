@@ -207,6 +207,7 @@ describe("wasm sink chunking (G1)", () => {
 				const { records, ended } = await collect(readerFor(handle), 0);
 				await pending;
 				expect(ended).toBe(true);
+				expect(records.at(-1)?.type).toBe("eof");
 				expect(concatData(records)).toEqual(payload);
 			});
 			expect(unhandled).toEqual([]);
@@ -257,12 +258,13 @@ describe("wasm sink framing against the ring cap (G1)", () => {
 			framing: framing(16_352),
 		});
 		const frame = new Uint8Array(16_352);
+		for (let i = 4; i < frame.length; i++) frame[i] = i % 251;
 		new DataView(frame.buffer).setUint32(0, frame.length, true);
 		deliver(frame, true);
 		const { records, ended } = await collect(readerFor(handle), 0, 3000);
 		expect(ended).toBe(true);
 		expect(records.map((r) => r.type)).toEqual(["message", "eof"]);
-		expect((records[0]?.payload as Uint8Array).length).toBe(16_352);
+		expect(records[0]?.payload).toEqual(frame);
 	});
 
 	test.skipIf(!wasmAvailable)(
@@ -270,6 +272,7 @@ describe("wasm sink framing against the ring cap (G1)", () => {
 		async () => {
 			await withPair(async ({ sendUni, nextIncoming }) => {
 				const frame = new Uint8Array(1000);
+				for (let i = 4; i < frame.length; i++) frame[i] = i % 251;
 				new DataView(frame.buffer).setUint32(0, frame.length, true);
 				const pending = sendUni(frame);
 				const readable = await nextIncoming();
@@ -288,6 +291,7 @@ describe("wasm sink framing against the ring cap (G1)", () => {
 				await pending;
 				expect(ended).toBe(true);
 				expect(records.map((r) => r.type)).toEqual(["message", "eof"]);
+				expect(records[0]?.payload).toEqual(frame);
 			});
 		},
 		15_000,
