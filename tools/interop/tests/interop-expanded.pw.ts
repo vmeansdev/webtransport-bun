@@ -143,6 +143,21 @@ test.describe("P3.3 interop expansion", () => {
 				const wt = new WebTransport(url, opts);
 				await withTimeout(wt.ready, 5_000, "mixed interop ready");
 
+				const readEcho = async (
+					reader: ReadableStreamDefaultReader<Uint8Array>,
+				) => {
+					let text = "";
+					const decoder = new TextDecoder();
+					for (;;) {
+						const chunk = await readWithTimeout<Uint8Array>(
+							reader,
+							5000,
+							"interop echo through FIN",
+						);
+						if (chunk.done) return text + decoder.decode();
+						text += decoder.decode(chunk.value, { stream: true });
+					}
+				};
 				const [bidiRes, uniRes, dgramRes] = await Promise.all([
 					(async () => {
 						const s = await wt.createBidirectionalStream();
@@ -150,12 +165,7 @@ test.describe("P3.3 interop expansion", () => {
 						const r = s.readable.getReader();
 						await w.write(new TextEncoder().encode("bidi"));
 						await w.close();
-						const { value } = await readWithTimeout(
-							r,
-							5000,
-							"interop expanded bidi echo read",
-						);
-						return value ? new TextDecoder().decode(value as Uint8Array) : null;
+						return readEcho(r);
 					})(),
 					(async () => {
 						const out = await wt.createUnidirectionalStream();
@@ -169,12 +179,7 @@ test.describe("P3.3 interop expansion", () => {
 							"interop expanded incoming uni handle read",
 						);
 						if (!stream) return null;
-						const { value } = await readWithTimeout<Uint8Array>(
-							stream.getReader(),
-							5000,
-							"interop expanded incoming uni payload read",
-						);
-						return value ? new TextDecoder().decode(value) : null;
+						return readEcho(stream.getReader());
 					})(),
 					(async () => {
 						const w = wt.datagrams.writable.getWriter();
@@ -390,16 +395,31 @@ test.describe("P3.3 interop expansion", () => {
 				await writer.write(new TextEncoder().encode("x"));
 				await writer.abort("reset-test");
 				try {
-					await wt.close();
-				} catch {
-					/* close may reject if stream aborted */
+					const live = await withTimeout(
+						wt.createBidirectionalStream(),
+						5000,
+						"new stream after abort",
+					);
+					const send = live.writable.getWriter();
+					await withTimeout(
+						send.write(new TextEncoder().encode("still open")),
+						5000,
+						"post-abort write",
+					);
+					await withTimeout(send.close(), 5000, "post-abort FIN");
+					return await withTimeout(
+						new Response(live.readable).text(),
+						5000,
+						"post-abort echo",
+					);
+				} finally {
+					wt.close();
 				}
-				return { ok: true };
 			},
 			{ hash: h, url: interopOrigin },
 		);
 
-		expect(result.ok).toBe(true);
+		expect(result).toBe("still open");
 	});
 
 	test("stream reset code round-trips through the WT_APPLICATION_ERROR remap", async ({

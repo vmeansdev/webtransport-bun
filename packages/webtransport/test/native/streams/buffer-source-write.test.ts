@@ -8,12 +8,12 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { Writable } from "node:stream";
-import { toUint8Array } from "../../../src/shared/buffer-source.js";
 import {
 	createServer,
 	type ServerSession,
 	WebTransport,
 } from "../../../src/index.js";
+import { toUint8Array } from "../../../src/shared/buffer-source.js";
 import { generateCertForNames } from "../../helpers/certs.js";
 import {
 	nextWithTimeout,
@@ -59,7 +59,8 @@ describe("toUint8Array", () => {
 			const src = make();
 			expect([...toUint8Array(src)]).toEqual(expectedBytes(src));
 		}
-		expect([...toUint8Array(new Uint16Array([0x0102]))]).toEqual([2, 1]);
+		const words = new Uint16Array(Uint8Array.of(2, 1).buffer);
+		expect([...toUint8Array(words)]).toEqual([2, 1]);
 	});
 
 	it("is a zero-copy view", () => {
@@ -76,7 +77,6 @@ describe("toUint8Array", () => {
 	});
 
 	it("accepts SharedArrayBuffer", () => {
-		if (typeof SharedArrayBuffer === "undefined") return;
 		const sab = new SharedArrayBuffer(3);
 		new Uint8Array(sab).set([4, 5, 6]);
 		expect([...toUint8Array(sab)]).toEqual([4, 5, 6]);
@@ -99,14 +99,15 @@ describe("toUint8Array", () => {
 
 describe("Node Writable keeps its own chunk semantics", () => {
 	it("rejects a non-byte chunk and accepts a string", async () => {
-		const seen: string[] = [];
+		const seen: number[][] = [];
 		const w = new Writable({
 			write(chunk, _enc, cb) {
-				seen.push(Buffer.from(chunk).toString());
+				seen.push([...chunk]);
 				cb();
 			},
 		});
-		expect(() => w.write(new Uint16Array([1]) as never)).not.toThrow();
+		const words = new Uint16Array(Uint8Array.of(2, 1).buffer);
+		expect(() => w.write(words as never)).not.toThrow();
 		expect(() => w.write(42 as never)).toThrow(TypeError);
 		w.write("str");
 		w.end();
@@ -115,7 +116,7 @@ describe("Node Writable keeps its own chunk semantics", () => {
 			WAIT_MS,
 			"node writable finish",
 		);
-		expect(seen).toContain("str");
+		expect(seen).toEqual([[2, 1], [...Buffer.from("str")]]);
 	});
 });
 

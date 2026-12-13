@@ -202,7 +202,7 @@ describe("read group pump (fix A)", () => {
 				g.grants.reduce((sum, [, c]) => sum + c, 0) -
 				delivered;
 			for (let i = 0; i < reads.length; i++) {
-				expect(credit(i)).toBeGreaterThan(0);
+				expect(credit(i)).toBe(1);
 				g.push(key, Uint8Array.of(i + 1));
 				got.push((await reads[i])?.value?.[0] ?? -1);
 				await tick();
@@ -562,6 +562,7 @@ describe("read group knob", () => {
 		expect(parseReadGroupEnabled(undefined)).toBe(true);
 		expect(parseReadGroupEnabled("")).toBe(true);
 		expect(parseReadGroupEnabled("1")).toBe(true);
+		expect(parseReadGroupEnabled("invalid")).toBe(true);
 		expect(parseReadGroupEnabled("0")).toBe(false);
 		expect(parseReadGroupEnabled(" 0 ")).toBe(false);
 	});

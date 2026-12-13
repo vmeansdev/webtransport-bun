@@ -69,6 +69,9 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 		test("datagramsReadableType 'default' uses normal ReadableStream", async () => {
 			const wt = await harness.open({});
 			expect(wt.datagrams.readable).toBeInstanceOf(ReadableStream);
+			expect(() => wt.datagrams.readable.getReader({ mode: "byob" })).toThrow(
+				TypeError,
+			);
 			wt.close();
 		});
 
@@ -194,19 +197,26 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 		});
 
 		test("allowPooling + serverCertificateHashes throws NotSupportedError", () => {
-			expect(() =>
+			try {
 				harness.construct({
 					allowPooling: true,
 					serverCertificateHashes: [
 						{ algorithm: "sha-256", value: new Uint8Array(32) },
 					],
-				}),
-			).toThrow(/cannot be used with allowPooling=true/);
+				});
+			} catch (error) {
+				expect(error).toMatchObject({
+					name: "NotSupportedError",
+					code: "E_UNSUPPORTED_ARGUMENT",
+				});
+				return;
+			}
+			throw new Error("accepted pooled pins");
 		});
 
 		test("waitUntilAvailable option waits for stream capacity on createBidirectionalStream", async () => {
-			// Both backends enforce maxStreamsPerSessionBidi, so this runs
-			// behaviorally on either one through a limit-configured harness.
+			// Constrain the opening client too. The native peer's admission
+			// limit alone does not prevent allocating a second local handle.
 			// The server takes the first stream and reads it to its end: a
 			// stream it never took would keep its slot on both engines however
 			// the client ended it (test/cross-engine/never-accepted-stream-slot).
@@ -237,19 +247,23 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 				},
 			});
 			const wt: ParityTransport = await limitedServer.open({
-				limits: { backpressureTimeoutMs: 1500 },
+				limits: { maxStreamsPerSessionBidi: 1, backpressureTimeoutMs: 1500 },
 			});
 			try {
 				const first = await wt.createBidirectionalStream();
 				const secondPromise = wt.createBidirectionalStream({
 					waitUntilAvailable: true,
 				});
-				await Bun.sleep(100);
+				const beforeRelease = await Promise.race([
+					secondPromise.then(() => "opened"),
+					Bun.sleep(100).then(() => "waiting"),
+				]);
+				expect(beforeRelease).toBe("waiting");
 				const writer = first.writable.getWriter();
-				await writer.close().catch(() => undefined);
+				await writer.close();
 				writer.releaseLock();
 				const reader = first.readable.getReader();
-				await reader.cancel().catch(() => undefined);
+				await reader.cancel();
 				reader.releaseLock();
 				const second = await Promise.race([
 					secondPromise,
