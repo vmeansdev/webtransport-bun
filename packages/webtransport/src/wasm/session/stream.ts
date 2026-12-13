@@ -249,13 +249,14 @@ export class WasmStream {
 		}
 	}
 
-	/**
-	 * @internal Whether the stream's session ended. A stream whose halves both ended
-	 * left the manager's map, so the session-end sweep never reaches it; its
-	 * session still says so.
-	 */
-	_isSessionEnded(): boolean {
+	// Completed halves can leave the manager before the session-end sweep.
+	private _isSessionEnded(): boolean {
 		return this.sessionEnded || this.session?._ended === true;
+	}
+
+	/** @internal Check for shutdown even after a pre-pull FIN released the handle. */
+	get _sessionEndedBeforeTakeover(): boolean {
+		return this._isSessionEnded();
 	}
 
 	/** @internal Release from the manager's map once both halves are done. */

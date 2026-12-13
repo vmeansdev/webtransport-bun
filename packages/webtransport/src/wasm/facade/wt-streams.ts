@@ -259,7 +259,7 @@ export function streamReadable(
 		}
 		// An empty FIN unregisters the web controller. Consult the session
 		// directly so idle completed streams need no strong live-set entry.
-		if (!terminalError && stream._isSessionEnded()) endWithSession();
+		if (!terminalError && stream._sessionEndedBeforeTakeover) endWithSession();
 		if (terminalError) throw terminalError;
 		sinkTaken = true;
 		settle();
