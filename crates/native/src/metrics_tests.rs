@@ -59,3 +59,25 @@ fn quic_aggregate_sums_every_stage_over_two_sessions() {
     assert_eq!(agg.packets_sent, 66);
     assert_eq!(agg.packets_lost, 12);
 }
+
+#[test]
+fn latency_histogram_includes_each_bound_and_keeps_overflow_in_total() {
+    use crate::histogram::LatencyHistogram;
+    use std::time::Duration;
+    // docs/METRICS.md in milliseconds. One sample exactly at each le, then
+    // one nanosecond above. Only the total includes the final overflow.
+    let ms = [1u64, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000];
+    let h = LatencyHistogram::default();
+    for bound in ms {
+        h.observe(Duration::from_millis(bound));
+        h.observe(Duration::from_nanos(bound * 1_000_000 + 1));
+    }
+    assert_eq!(
+        h.cumulative_counts(),
+        [1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23]
+    );
+    assert_eq!(h.count(), 24);
+    let sum = ms.iter().sum::<u64>() * 2_000_000 + 12;
+    assert_eq!(h.sum_nanos(), sum);
+    assert_eq!(h.sum_secs(), sum as f64 / 1e9);
+}

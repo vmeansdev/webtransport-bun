@@ -159,3 +159,30 @@ codes. The first gap follows input 29. Decoding must reject gaps and recover
 every original input. The normal suite checks fixed vectors and sampled inputs.
 Run the full sweep explicitly with
 `cargo test --release --manifest-path crates/wasm/Cargo.toml wt_error::tests::exhaustive_property_holds -- --ignored`.
+
+### Internal v4 event fixtures
+
+Each record starts with a one-byte tag and a QUIC variable-length connection
+identifier. The following fields are in wire order. Integers use QUIC varints,
+flags use one byte (0 or 1), and byte strings carry a varint byte length.
+Reason and detail strings use UTF-8. These records cross the engine/host
+boundary inside the package.
+
+| Tag | Event | Fields after connection |
+| --- | --- | --- |
+| 1 | connected | none |
+| 2 | session established | session ID |
+| 3 | datagram | session ID, payload bytes, host token |
+| 4 | closed | code, detail |
+| 5 | stream opened | session ID, stream ID, bidirectional flag |
+| 6 | stream data | stream ID, FIN flag, payload bytes, host token |
+| 7 | stream reset | stream ID, code |
+| 8 | stream stopped | stream ID, code |
+| 9 | session closed | session ID, code, reason, detail |
+| 10 | session draining | session ID |
+| 11 | stream finished | stream ID |
+
+For compatibility the decoder treats an absent or truncated trailing detail as empty and
+a missing or zero host token as no reservation. Reject a record truncated
+inside its mandatory prefix. Encoder and decoder tests use fixed byte
+examples so a coordinated change to both ends still requires review.

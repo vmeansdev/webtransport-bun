@@ -1876,3 +1876,31 @@ in the document named:
   The public `WebTransportServer` does not carry them and the public
   `metricsSnapshot()` strips those counters at runtime. Like the rest of
   `__TESTING__`, it is unstable.
+
+### WebTransportLike adapter lifecycle
+
+The native and WASM adapters forward the underlying ready promise, including
+connection failures. They translate closeCode to code on completion and
+code to closeCode on local close. Validate local codes before invoking the
+transport. A rejected underlying closed promise produces a terminal snapshot
+with code zero and an empty reason. Connection failure remains visible on ready.
+
+Forward created streams by identity and preserve datagram contents. Acquire
+incoming reader locks on demand and release them at EOF, reader failure or
+early iterator return. Native statistics default missing sent and received
+byte and packet counters to zero.
+
+### Endpoint normalization and ticket storage
+
+At the WASM endpoint boundary preserve explicit false and zero values. Omit
+unspecified optional settings unless a preset supplies them. A positive QPACK
+capacity defaults blocked streams to 16. An explicit capacity of zero disables
+the dynamic table even when the preset is enabled. A supplied blocked-stream
+limit takes precedence. See [the parity matrix](PARITY_MATRIX.md) for native
+behavior. At the native server boundary pass the supplied pacer fields through
+to the addon, leaving omitted fields for the addon to default.
+
+The file ticket host returns null on a missing key. It refuses non-regular
+ticket files. On POSIX, refuse symbolic links at the ticket directory and
+ticket file, including during a single-use claim. Leave the target untouched
+and remove any claimed link after a failed read.
