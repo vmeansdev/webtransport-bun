@@ -980,6 +980,48 @@ fn exhausted_host_token_namespace_fails_stably_and_releases_failed_transfer() {
 }
 
 #[test]
+fn host_timer_limits_accept_equality_and_reject_overflow() {
+    let max = i32::MAX as u64;
+    let limits = WasmLimits {
+        backpressure_timeout_ms: max,
+        handshake_timeout_ms: max,
+        idle_timeout_ms: max,
+        ..WasmLimits::default()
+    };
+    assert_eq!(limits.validate(), Ok(()));
+    for (field, invalid) in [
+        (
+            "backpressureTimeoutMs",
+            WasmLimits {
+                backpressure_timeout_ms: max + 1,
+                ..limits.clone()
+            },
+        ),
+        (
+            "handshakeTimeoutMs",
+            WasmLimits {
+                handshake_timeout_ms: max + 1,
+                ..limits.clone()
+            },
+        ),
+        (
+            "idleTimeoutMs",
+            WasmLimits {
+                idle_timeout_ms: max + 1,
+                ..limits
+            },
+        ),
+    ] {
+        assert_eq!(
+            invalid.validate(),
+            Err(format!(
+                "E_INTERNAL: {field} exceeds the supported host timer range"
+            ))
+        );
+    }
+}
+
+#[test]
 fn limits_validation_rejects_zeros_and_inconsistent_relationships() {
     assert!(WasmLimits {
         max_sessions: 0,

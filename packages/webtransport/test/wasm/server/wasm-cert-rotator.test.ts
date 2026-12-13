@@ -48,6 +48,24 @@ afterEach(() => {
 });
 
 describe("WasmCertRotator scheduling", () => {
+	test("fractional validity clamps to one day", () => {
+		jest.useFakeTimers();
+		const wasm = fakeWasm();
+		make(wasm, 0.5, () => {});
+		expect(wasm.calls).toEqual([1]);
+	});
+	test("stopping inside onRotate leaves no replacement timer", () => {
+		jest.useFakeTimers();
+		const baseline = jest.getTimerCount();
+		let rotations = 0;
+		const rotator = make(fakeWasm(), 14, () => {
+			rotations++;
+			rotator.stop();
+		});
+		jest.advanceTimersByTime(12 * DAY_MS);
+		expect(rotations).toBe(1);
+		expect(jest.getTimerCount()).toBe(baseline);
+	});
 	for (const days of [7, 14, 20, 27, 30]) {
 		test(`validityDays ${days} schedules exactly one rotation before the effective expiry`, () => {
 			jest.useFakeTimers();

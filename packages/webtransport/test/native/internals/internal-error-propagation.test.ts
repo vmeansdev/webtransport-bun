@@ -29,6 +29,26 @@ import {
 } from "../../helpers/harness.js";
 
 describe("internal TS error propagation", () => {
+	it("async datagram sends decode native error strings and null success", async () => {
+		let result: string | null = "E_BACKPRESSURE_TIMEOUT: queue stalled";
+		const session = __TESTING__.createNativeClientSessionForTests({
+			sendDatagram: async () => result,
+			close: () => {},
+		});
+		try {
+			const failed = session.sendDatagram(Uint8Array.of(1));
+			await expect(failed).rejects.toBeInstanceOf(WebTransportError);
+			await expect(failed).rejects.toMatchObject({
+				code: E_BACKPRESSURE_TIMEOUT,
+			});
+			result = null;
+			await expect(
+				session.sendDatagram(Uint8Array.of(2)),
+			).resolves.toBeUndefined();
+		} finally {
+			session.close();
+		}
+	});
 	it("native error parser only recognizes enumerated stable codes", async () => {
 		expect(__TESTING__.nativeErrorCodes).toEqual([
 			E_TLS,
