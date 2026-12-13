@@ -448,6 +448,35 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+  windows-forks:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable action resolved 2026-07-21
+        with:
+          toolchain: 1.95.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            vendor/wtransport-fork/target
+            vendor/quinn-proto-fork/target
+          key: cargo-windows-forks-v1-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
+      - name: cargo test (vendored wtransport fork)
+        # The fork is a separate workspace and its socket driver is OS-specific.
+        run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
+      - name: cargo test (vendored quinn-proto fork)
+        # Run the fork's flow-control and stream scheduling tests on each OS.
+        run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
+
   test:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -488,8 +517,8 @@ jobs:
             ~/.cargo/.crates2.json
             target
             crates/wasm/target
-            vendor/wtransport-fork/target
-            vendor/quinn-proto-fork/target
+            ${{ runner.os != 'Windows' && 'vendor/wtransport-fork/target' || '' }}
+            ${{ runner.os != 'Windows' && 'vendor/quinn-proto-fork/target' || '' }}
             tools/fuzz/target
           key: cargo-test-v2-${{ runner.os }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml', '.github/release-toolchain.json') }}
           restore-keys: |
@@ -527,9 +556,11 @@ jobs:
         run: cargo test --manifest-path crates/wasm/Cargo.toml
       - name: cargo test (vendored wtransport fork)
         # The fork is a separate workspace and its socket driver is OS-specific.
+        if: runner.os != 'Windows'
         run: cargo test --manifest-path vendor/wtransport-fork/Cargo.toml -p wtransport --features dangerous-configuration,self-signed,quinn
       - name: cargo test (vendored quinn-proto fork)
         # Run the fork's flow-control and stream scheduling tests on each OS.
+        if: runner.os != 'Windows'
         run: cargo test --locked --manifest-path vendor/quinn-proto-fork/Cargo.toml
       - name: cargo check (fuzz targets)
         # tools/fuzz is its own workspace and fuzz.yml runs only on a schedule,
@@ -856,7 +887,7 @@ jobs:
     # Joins the per-lane command records into the two artifacts the
     # cross-platform-matrix and runtime-consumers claims are fetched from
     # (`bun scripts/release-evidence.ts fetch --run <this run> --artifact ...`).
-    needs: [test, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
+    needs: [test, windows-forks, wasm, wasm-i686, linux-old-distro-smoke, package-consumers]
     # A skipped required check counts as passing on a pull request.
     if: always()
     runs-on: ubuntu-24.04

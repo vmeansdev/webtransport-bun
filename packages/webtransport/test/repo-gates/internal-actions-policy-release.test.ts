@@ -400,7 +400,13 @@ describe("GitHub Actions release policy", () => {
 		]) {
 			const step = job?.steps?.find((step) => step.run === `cargo ${command}`);
 			expect(step).toBeDefined();
-			expect(step).not.toHaveProperty("if");
+			expect(step?.if).toBe("runner.os != 'Windows'");
+			const windows = parseWorkflow(TEST_WORKFLOW).jobs?.["windows-forks"];
+			expect(windows).toMatchObject({ "runs-on": "windows-latest" });
+			expect(windows).not.toHaveProperty("if");
+			const fork = windows?.steps?.find((s) => s.run === `cargo ${command}`);
+			expect(fork).toBeDefined();
+			expect(fork).not.toHaveProperty("if");
 			expect(commands(LOCAL_CI_SCRIPT)).toContain(
 				`cargo +"$RUST_TOOLCHAIN" ${command}`,
 			);
@@ -467,6 +473,7 @@ describe("GitHub Actions release policy", () => {
 		const expr = (inner: string) => `$${"{{"} ${inner} }}`;
 		expect(collector?.needs).toEqual([
 			"test",
+			"windows-forks",
 			"wasm",
 			"wasm-i686",
 			"linux-old-distro-smoke",

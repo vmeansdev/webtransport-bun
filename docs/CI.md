@@ -27,6 +27,8 @@ Every Linux job in every workflow runs on `ubuntu-24.04`, never `ubuntu-latest`.
 
 **test** job — matrix: `{ubuntu-24.04, macos-latest, windows-latest}` × `{1.4.5}`
 
+Both vendored Rust suites run on every OS. Windows runs them in parallel with the native matrix in `windows-forks`. The required evidence collector fails if this job fails or skips.
+
 Deterministic suites only; the heavy load/stress campaigns live in the
 dedicated `load` job below so shared-runner UDP contention cannot fail the
 three OS jobs. The Linux WASM job also runs the full package suite on the declared Bun 1.3.14 minimum.
@@ -176,6 +178,8 @@ job is skipped and the `npm-disabled` job warns that the version was built but
 not published (the channel branch and pre-release still move).
 
 ### codeql.yml (push and pull requests to main/development, weekly schedule)
+
+Rust reuses Cargo downloads and Cargo build output outside the checkout. Each scan creates a fresh CodeQL database and SARIF report.
 
 Both language jobs run full analysis with build mode `none`. PR and release jobs use the same source coverage, query configuration and severity gate. The pinned analysis action writes one SARIF file per matrix job. The gate reads its `sarif-output` directory directly, resolves the security severity from the CodeQL rule metadata, and fails on an unreviewed result scoring 7.0 or above. Only an unexpired match against the committed, source-specific dispositions can pass. CodeQL continues to upload all findings to GitHub. [Pinned action outputs](https://github.com/github/codeql-action/blob/e4c79b4e9ebfe577d446333c2e31ed81079e7b03/analyze/action.yml) · [Triage rules and reviewed findings](../SECURITY.md#ci-scan-triage-and-suppressions)
 
