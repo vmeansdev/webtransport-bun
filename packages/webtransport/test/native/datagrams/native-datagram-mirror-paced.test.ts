@@ -36,10 +36,7 @@ import {
 	WebTransportError,
 } from "../../../src/index.js";
 import { nextWithTimeout, withTimeout } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
-
-const BASE_PORT = 26_100;
-const PORT_SPREAD = 400;
+import { connectWithRetry } from "../../helpers/network.js";
 
 const PACED = (process.env.WEBTRANSPORT_PACER_PPS ?? "") !== "";
 
@@ -61,7 +58,6 @@ async function withSubscribers(
 	body: (fixture: Fixture) => Promise<void>,
 	limits?: Partial<LimitsOptions>,
 ): Promise<void> {
-	const port = nextPort(BASE_PORT, PORT_SPREAD);
 	const accepted: ServerSession[] = [];
 	const pending: (((s: ServerSession) => void) | undefined)[] = [];
 	const waiters: Promise<ServerSession>[] = [];
@@ -71,7 +67,7 @@ async function withSubscribers(
 		waiters.push(d.promise);
 	}
 	const server = createServer({
-		port,
+		port: 0,
 		tls: { certPem: "", keyPem: "" },
 		...(limits ? { limits } : {}),
 		onSession: (s) => {
@@ -83,9 +79,12 @@ async function withSubscribers(
 	const subscribers: Subscriber[] = [];
 	try {
 		for (let i = 0; i < count; i += 1) {
-			const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			const client = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			const serverSession = await withTimeout(
 				waiters[i] as Promise<ServerSession>,
 				5000,
