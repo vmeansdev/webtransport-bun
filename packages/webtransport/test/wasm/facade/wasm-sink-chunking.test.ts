@@ -575,7 +575,14 @@ test("one incoming controller refusing idle timeout cannot suppress the other di
 });
 
 for (const bidi of [false, true])
-	for (const mode of ["queued", "later", "cancel", "enqueue"] as const) {
+	for (const mode of [
+		"queued",
+		"later",
+		"cancel",
+		"convertedCancel",
+		"enqueue",
+		...(bidi ? ["writable"] : []),
+	] as const) {
 		test(`incoming ${bidi ? "bidi" : "uni"} recovers after conversion failure (${mode})`, async () => {
 			const closed = Promise.withResolvers<{ reason: string }>();
 			let push!: (stream: WasmStream) => void;
@@ -601,38 +608,49 @@ for (const bidi of [false, true])
 				: queues.incomingUnidirectionalStreams;
 			const reader = target.getReader();
 			const events: string[] = [];
-			let release = 0;
+			const releases: [number, number, number] = [0, 0, 0];
+			const unrelated = () => {
+				throw Error("unrelated");
+			};
+			live.add(unrelated);
 			let late!: () => void;
 			const good = {
 				bidi,
-				onData(cb: (data: Uint8Array, fin: boolean) => void) {
-					cb(Uint8Array.of(73), true);
+				onData(cb: (data: Uint8Array, fin: boolean, r: unknown) => void) {
+					cb(Uint8Array.of(73), true, {
+						release() {
+							releases[2]++;
+						},
+					});
 				},
 				pause() {},
-				onReset() {},
+				onReset() {
+					if (mode === "convertedCancel") void reader.cancel();
+				},
 				onSessionEnded() {},
 				onStopSending() {},
 				_activity: { engage() {}, disengage() {}, touch() {} },
 				resume() {
 					events.push("resume good");
 				},
-				stop() {
-					events.push("stop good");
+				stop(code: number) {
+					events.push(`stop good ${code}`);
 				},
-				reset() {
-					events.push("reset good");
+				reset(code: number) {
+					events.push(`reset good ${code}`);
 				},
 			};
 			const bad = {
 				...good,
 				onData(cb: (data: Uint8Array, fin: boolean, r: unknown) => void) {
-					late = () =>
+					const send = (index: 0 | 1) =>
 						cb(Uint8Array.of(42), false, {
 							release() {
-								release++;
+								releases[index]++;
 							},
 						});
-					late();
+					late = () => send(1);
+					send(0);
 				},
 				onReset() {
 					if (mode === "cancel") void reader.cancel();
@@ -678,24 +696,40 @@ for (const bidi of [false, true])
 						} finally {
 							enqueue.mockRestore();
 						}
-						for (const end of [...live]) end();
+						expect(releases[2]).toBe(1);
+						await reader.cancel();
+					} else if (mode === "writable") {
+						const original = globalThis.WritableStream;
+						try {
+							globalThis.WritableStream = class extends original {
+								constructor() {
+									super();
+									throw Error("writable construction");
+								}
+							} as typeof WritableStream;
+							push(good as never);
+						} finally {
+							globalThis.WritableStream = original;
+						}
 						await reader.cancel();
 					} else push(good as never);
 				}
 				late();
-				expect(release).toBe(2);
+				expect(releases.slice(0, 2)).toEqual([1, 1]);
 				const result = await pending;
 				const rejected = bidi ? ["stop 0", "reset 0"] : ["stop 0"];
-				if (mode === "cancel" || mode === "enqueue") {
+				if (mode !== "queued" && mode !== "later") {
 					expect(result.done).toBe(true);
 					expect(events).toEqual([
 						...rejected,
-						"stop good",
-						...(bidi ? ["reset good"] : []),
+						"stop good 0",
+						...(bidi ? ["reset good 0"] : []),
 					]);
-					expect(live.size).toBe(0);
+					expect(live).toEqual(new Set([unrelated]));
+					expect(releases[2]).toBe(mode === "cancel" ? 0 : 1);
 				} else {
 					expect(result.done).toBe(false);
+					expect(releases[2]).toBe(0);
 					expect(events).toEqual([...rejected, "resume good"]);
 					const value = result.value as
 						| ReadableStream<Uint8Array>
@@ -705,7 +739,8 @@ for (const bidi of [false, true])
 						(await readWithTimeout(stream.getReader(), 1000, "recovered bytes"))
 							.value,
 					).toEqual(Uint8Array.of(73));
-					expect(live.size).toBe(0);
+					expect(live).toEqual(new Set([unrelated]));
+					expect(releases[2]).toBe(1);
 				}
 			} finally {
 				closed.resolve({ reason: "done" });

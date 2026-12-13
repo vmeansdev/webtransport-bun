@@ -21,6 +21,7 @@ import {
 	validateWasmSinkFraming,
 } from "../../sink/wasm-sink.js";
 import type { WasmPayloadReservation, WasmStream } from "../api.js";
+import { onAbandon } from "./incoming-transfer.js";
 import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamWritable } from "./wt-writable.js";
 
@@ -54,10 +55,7 @@ export function streamReadable(
 	}> = [];
 	const queued: WasmPayloadReservation[] = [];
 	let controller!: ByteController;
-	// Settles the pending pull once a chunk, the end or an error answers the
-	// read it was made for; until then a read is outstanding and the stream
-	// is not idle. A pending pull also makes Bun pull again for a read that
-	// arrives meanwhile, as on native (native-readable.ts).
+	// Resolve the outstanding pull once data, EOF or failure answers it.
 	let answer: (() => void) | null = null;
 	const answerPull = () => {
 		const resolve = answer;
@@ -165,6 +163,13 @@ export function streamReadable(
 		}
 	};
 
+	const abandon = () => {
+		if (cancelled) return;
+		cancelled = true;
+		settle();
+		releasePending();
+		answerPull();
+	};
 	// The byte stream transfers each chunk's engine copy on enqueue.
 	// Bun's source type omits byte readers, hence the cast.
 	const readable = new ReadableStream<Uint8Array>(
@@ -172,6 +177,7 @@ export function streamReadable(
 			type: "bytes",
 			start(sourceController: ByteController) {
 				controller = sourceController;
+				onAbandon(stream, abandon);
 				try {
 					stream.onData(
 						(data, fin, reservation) => {
@@ -203,9 +209,7 @@ export function streamReadable(
 					});
 					stream.onSessionEnded(endWithSession);
 				} catch (error) {
-					cancelled = true;
-					settle();
-					releasePending();
+					abandon();
 					throw error;
 				}
 			},
@@ -230,10 +234,7 @@ export function streamReadable(
 				return answered;
 			},
 			cancel(reason: unknown) {
-				cancelled = true;
-				releasePending();
-				settle();
-				answerPull();
+				abandon();
 				// STOP_SENDING carries the cancel reason's application code, the same
 				// mapping the native facade applies to `readable.cancel()`.
 				const { code, error } = teardownStreamErrorCode(reason);

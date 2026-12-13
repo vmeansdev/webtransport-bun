@@ -205,3 +205,19 @@ failed stream once with zero and also reset a bidi sender with zero.
 Unregister partial live hooks and release retained and late reservations
 exactly once. Cancellation prevents further delivery. An enqueue refusal
 rejects the converted stream without resuming it.
+Abandon a converted adapter if enqueue fails, cancellation intervenes or
+bidi construction fails. Release its retained bytes immediately and remove
+only its own session hook. A successful transfer leaves the reader in charge.
+
+The local pacer smoke test schedules 2,000 clumps of 32 at 75,000 packets/s.
+Mean scheduling cost must be below one tenth of the nominal interval, and
+mean interdeparture spacing at least three quarters of that interval.
+Scheduler delays can increase spacing. These are local smoke thresholds.
+
+The WASM CONNECT fixture encoder emits exactly five pseudo-fields, namely
+`:method`, `:protocol`, `:scheme`, `:authority` and `:path`. The Rust QPACK
+decoder requires UTF-8 strings, including inserted values with a dynamic
+name reference. Invalid UTF-8 or malformed Huffman EOS yields `Invalid`.
+UTF-8 validation is a local policy. Treat 103 as interim. Final CONNECT
+HEADERS without `:status` emit `SessionClosed` for the request with
+`no valid status` in the detail.

@@ -6,6 +6,7 @@ import {
 import { createW3CMappedError } from "../../shared/options/w3c-client-options.js";
 import type { WebTransportCloseInfo } from "../../shared/types.js";
 import type { WasmSession, WasmStream } from "../api.js";
+import { beginTransfer, finishTransfer } from "./incoming-transfer.js";
 import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamReadable, toBidi } from "./wt-streams.js";
 
@@ -28,25 +29,22 @@ function createIncomingStreamQueue<T>(
 				const stream = pending.shift();
 				if (!stream) break;
 				session._idle.handOut(stream);
-				let converted: T;
+				let delivered = false;
+				beginTransfer(stream);
 				try {
-					converted = convert(stream);
-				} catch {
-					// No item answered the reader. A synchronous subscription may have
-					// queued another stream while this conversion was in progress.
-					reject(stream);
-					continue;
-				}
-				if (ended) {
-					reject(stream);
-					return;
-				}
-				pullPending = false;
-				try {
+					const converted = convert(stream);
+					if (ended) return;
+					// A conversion failure leaves the read unanswered. Only an enqueue
+					// attempt consumes demand, including a refusal by a closed controller.
+					pullPending = false;
 					controller.enqueue(converted);
+					delivered = true;
 				} catch {
-					reject(stream);
-					return;
+					if (!pullPending) return;
+					continue;
+				} finally {
+					finishTransfer(stream, delivered);
+					if (!delivered) reject(stream);
 				}
 				stream.resume();
 			}
