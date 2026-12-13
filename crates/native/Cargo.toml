@@ -54,4 +54,4 @@ napi-build = "2"
 # lock: test-util only enables tokio::time::pause.
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
-syn = { version = "2", features = ["full"] }
+syn = { version = "2", features = ["full", "visit", "extra-traits"] }

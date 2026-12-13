@@ -1092,3 +1092,9 @@ listeners, including once wrappers. Emit neither data nor end while discarding.
 Native pacer priority diagnostics set `knobMalformed` for an invalid
 `WEBTRANSPORT_PACER_NICE` such as `typo` and clear it for a valid zero.
 Repeated reads preserve the result without issuing another warning.
+
+Inventory all methods of the server SessionHandle, including synchronous
+methods and helpers. An added method requires independent classification
+even when it uses a return type alias. The promise route must match its
+receiver, annotation and return type. Client and server datagram reads
+must not add a nested runtime dispatch.

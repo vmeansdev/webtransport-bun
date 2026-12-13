@@ -1,110 +1,275 @@
-/// `spawn_counted`'s own doc states the invariant this pins: "Every async
-/// method on this handle goes through here: an operation invisible to the
-/// counters is an operation that can pin the event loop past
-/// `server.close()` with no evidence."
+// Supplemental source-shape smoke check. The separate AST contract
+// classifies the receiver, output, annotation and dispatch of each method.
 #[test]
-fn every_async_session_method_goes_through_spawn_counted() {
-    let source = format!(
-        "{}\n{}",
-        include_str!("session_napi.rs"),
-        include_str!("session_napi/ops.rs")
-    );
+fn server_spawn_sites_match_the_lexical_smoke_fixture() {
+    let source = format!("{API}\n{OPS}");
     let compact: String = source.split_whitespace().collect();
     assert_eq!(compact.matches(".spawn(").count(), 2);
     assert!(compact.contains("self.spawn_counted(env,kind,asyncmove{RUNTIME.spawn(fut)"));
     assert!(!compact.contains("tokio::spawn("));
-    assert_eq!(
-        source.matches("env.spawn_future(").count(),
-        1,
-        "the only raw env.spawn_future may be the one inside spawn_counted; \
-         every async method must go through spawn_counted so an unsettled \
-         operation stays visible to the close contract"
-    );
-    assert!(
-        source.contains("Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)"),
-        "the batched datagram send must be spawned counted, like its peers"
-    );
+    assert_eq!(source.matches("env.spawn_future(").count(), 1);
+    let send = "Ok(send_datagram_batch_for_session(&id, prepared, elapsed, place).await)";
+    assert!(source.contains(send));
 }
 
-// A global spawn count cannot detect a method that silently returns an
-// untracked promise. Check the returned expression of each method instead.
-fn routes(api: &str, helpers: &str) -> std::collections::BTreeMap<String, String> {
-    let mut found = std::collections::BTreeMap::new();
-    for (source, public) in [(api, true), (helpers, false)] {
-        for item in syn::parse_file(source).unwrap().items {
-            let syn::Item::Impl(block) = item else {
-                continue;
-            };
-            for item in block.items {
-                let syn::ImplItem::Fn(method) = item else {
-                    continue;
-                };
-                let declared = method.attrs.iter().any(|attr| {
-                    matches!(&attr.meta, syn::Meta::List(list)
-                        if list.tokens.to_string().contains("Promise<"))
-                });
-                let object = match &method.sig.output {
-                    syn::ReturnType::Type(_, ty) => matches!(ty.as_ref(), syn::Type::Path(p)
-                        if p.path.segments.last().is_some_and(|s| s.ident == "Result")),
-                    _ => false,
-                };
-                if !declared && !object && method.sig.asyncness.is_none() {
-                    continue;
-                }
-                let name = method.sig.ident.to_string();
-                if public {
-                    assert!(declared, "unclassified method {name}");
-                }
-                let receiver = if name == "spawn_counted" {
-                    "env"
-                } else {
-                    "self"
-                };
-                let route = match method.block.stmts.last() {
-                    Some(syn::Stmt::Expr(syn::Expr::MethodCall(call), None)) if matches!(call.receiver.as_ref(),syn::Expr::Path(p) if p.path.is_ident(receiver)) => {
-                        call.method.to_string()
-                    }
-                    _ => "untracked".into(),
-                };
-                assert!(found.insert(name, route).is_none());
-            }
-        }
-    }
-    found
-}
+#[path = "session_napi_route_tests.rs"]
+mod routes;
+
+const API: &str = include_str!("session_napi.rs");
+const OPS: &str = include_str!("session_napi/ops.rs");
+const CLIENT: &str = include_str!("client/session_handle.rs");
+const CLIENT_OPS: &str = include_str!("client/session_ops.rs");
+
+// (Rust method, synchronous Rust output or exported Promise, returned
+// receiver.method, ordered operations). Braces indicate async move bodies.
+// A public Promise and an internal JsObject helper both return Result<JsObject>.
+// Keep even synchronous aliases explicit: a new method must receive a verdict.
+type Contract = (&'static str, &'static str, &'static str, &'static str);
+const STATS: &str = "WtResult<Option<crate::metrics::QuicConnectionStats>>";
+const METRICS: &str = "WtResult<crate::metrics::SessionMetricsSnapshot>";
+const OBJECT: &str = "Result<JsObject>";
+
+#[rustfmt::skip]
+const SERVER: &[Contract] = &[
+    ("new", "Self", "", "owner_of owner_ops orphan_ops get_session_metrics zero_rtt_state"),
+    ("id", "String", "", "id"),
+    ("peer_ip", "String", "", "peer_ip"),
+    ("peer_port", "u32", "", "peer_port"),
+    ("has_0rtt", "bool", "", "zero_rtt"),
+    ("accepted_0rtt", "bool", "self.has_0rtt", ""),
+    ("handshake_confirmed", "bool", "", "zero_rtt"),
+    ("connection_stats", STATS, "self.connection_stats_impl", ""),
+    ("close", "WtResult<()>", "self.close_impl", ""),
+    ("drain", "WtResult<()>", "", "drain_session"),
+    ("go_away", "WtResult<()>", "", "send_goaway"),
+    ("try_send_datagram", "Option<String>", "", "try_send_datagram_for_session"),
+    ("enable_bidi_discard", "", "", "enable_bidi_discard"),
+    ("enable_uni_discard", "", "", "enable_uni_discard"),
+    ("metrics_snapshot", METRICS, "self.metrics_snapshot_impl", ""),
+    ("wait_draining", "Promise<void>", "self.wait_draining_impl", ""),
+    ("send_datagram", "Promise<void>", "self.spawn_counted", "begin_datagram_send Datagram { await send.finish }"),
+    ("send_datagram_batch", "Promise<DatagramBatchResult>", "self.send_datagram_batch_impl", ""),
+    ("read_datagram", "Promise<Buffer | null>", "self.spawn_counted", "Datagram { await read_datagram_for_session }"),
+    ("read_datagram_batch", "Promise<Uint8Array[] | null>", "self.spawn_counted", "Datagram { await read_datagram_batch_for_session }"),
+    ("discard_datagram", "Promise<boolean | null>", "self.spawn_counted", "Datagram { await discard_datagram_for_session }"),
+    ("discard_datagrams", "Promise<number | null>", "self.discard_count_impl", "Datagram { await discard_datagrams_for_session }"),
+    ("discard_bidi_streams", "Promise<number | null>", "self.discard_count_impl", "Stream { await discard_bidi_streams_for_session }"),
+    ("discard_uni_streams", "Promise<number | null>", "self.discard_count_impl", "Stream { await discard_uni_streams_for_session }"),
+    ("create_bidi_stream", "Promise<ClientBidiStreamHandle>", "self.spawn_on_runtime", "Stream { await create_bidi_stream_for_session }"),
+    ("wait_bidi_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity bidi }"),
+    ("accept_bidi_stream", "Promise<ClientBidiStreamHandle | null>", "self.spawn_on_runtime", "Stream { await accept_bidi_stream_for_session }"),
+    ("handle_bidi_probe", "Promise<boolean>", "self.spawn_on_runtime", "Stream { await handle_bidi_probe_for_session }"),
+    ("create_uni_stream", "Promise<ClientUniSendHandle>", "self.spawn_on_runtime", "Stream { await create_uni_stream_for_session }"),
+    ("wait_uni_capacity", "Promise<void>", "self.spawn_on_runtime", "Stream { await wait_session_stream_capacity uni }"),
+    ("accept_uni_stream", "Promise<ClientUniRecvHandle | null>", "self.spawn_on_runtime", "Stream { await accept_uni_stream_for_session }"),
+    ("handle_uni_probe", "Promise<number>", "self.spawn_on_runtime", "Stream { await handle_uni_probe_for_session }"),
+];
+
+#[rustfmt::skip]
+const HELPERS: &[Contract] = &[
+    ("spawn_counted", OBJECT, "env.spawn_future", "guard kind { await }"),
+    ("spawn_on_runtime", OBJECT, "self.spawn_counted", "kind { await RUNTIME.spawn }"),
+    ("wait_draining_impl", OBJECT, "self.spawn_counted", "Lifecycle { return await RUNTIME.spawn { draining_or_closed } }"),
+    ("send_datagram_batch_impl", OBJECT, "self.spawn_counted", "prepare_batch begin_datagram_batch Datagram { await send_datagram_batch_for_session }"),
+    ("discard_count_impl", OBJECT, "self.spawn_on_runtime", "kind { await op }"),
+    ("connection_stats_impl", STATS, "", "return quic_stats_from_conn"),
+    ("close_impl", "WtResult<()>", "", "close_session"),
+    ("metrics_snapshot_impl", METRICS, "", "catch_panic session_metrics_for_handle"),
+];
+
+#[rustfmt::skip]
+const CLIENT_READS: &[Contract] = &[
+    ("read_datagram", "Promise<Uint8Array | null>", "self.read_datagram_inner", ""),
+    ("read_datagram_batch", "Promise<Uint8Array[] | null>", "self.read_datagram_batch_inner", ""),
+];
+
+#[rustfmt::skip]
+const CLIENT_HELPERS: &[Contract] = &[
+    ("read_datagram_inner", OBJECT, "env.spawn_future", "self.datagram_read_state { await state.read_one }"),
+    ("read_datagram_batch_inner", OBJECT, "env.spawn_future", "self.datagram_read_state { await state.read_batch }"),
+];
 
 #[test]
 fn session_promise_routes_follow_counted_helpers() {
-    let api = include_str!("session_napi.rs");
-    let ops = include_str!("session_napi/ops.rs");
-    let expected = [
-        ("spawn_counted", "spawn_future"),
-        ("spawn_on_runtime", "spawn_counted"),
-        ("wait_draining_impl", "spawn_counted"),
-        ("send_datagram_batch_impl", "spawn_counted"),
-        ("send_datagram", "spawn_counted"),
-        ("read_datagram", "spawn_counted"),
-        ("read_datagram_batch", "spawn_counted"),
-        ("discard_datagram", "spawn_counted"),
-        ("wait_draining", "wait_draining_impl"),
-        ("send_datagram_batch", "send_datagram_batch_impl"),
-        ("discard_datagrams", "discard_count_impl"),
-        ("discard_bidi_streams", "discard_count_impl"),
-        ("discard_uni_streams", "discard_count_impl"),
-        ("discard_count_impl", "spawn_on_runtime"),
-        ("create_bidi_stream", "spawn_on_runtime"),
-        ("wait_bidi_capacity", "spawn_on_runtime"),
-        ("accept_bidi_stream", "spawn_on_runtime"),
-        ("handle_bidi_probe", "spawn_on_runtime"),
-        ("create_uni_stream", "spawn_on_runtime"),
-        ("wait_uni_capacity", "spawn_on_runtime"),
-        ("accept_uni_stream", "spawn_on_runtime"),
-        ("handle_uni_probe", "spawn_on_runtime"),
-    ]
-    .into_iter()
-    .map(|(name, route)| (name.to_owned(), route.to_owned()))
-    .collect();
-    assert_eq!(routes(api, ops), expected);
-    let bypass = api.replacen("self.spawn_counted(", "self.untracked(", 1);
-    assert_eq!(routes(&bypass, ops)["send_datagram"], "untracked");
+    assert_eq!(routes::inspect(API, SERVER, true, false), Ok(()));
+    assert_eq!(routes::inspect(OPS, HELPERS, false, false), Ok(()));
+}
+
+#[test]
+fn client_datagram_reads_stay_on_the_napi_runtime() {
+    assert_eq!(routes::inspect(CLIENT, CLIENT_READS, true, true), Ok(()));
+    assert_eq!(
+        routes::inspect(CLIENT_OPS, CLIENT_HELPERS, false, true),
+        Ok(())
+    );
+}
+
+fn changed(source: &str, from: &str, to: &str) -> String {
+    let candidate = source.replacen(from, to, 1);
+    assert_ne!(candidate, source, "missing mutation anchor {from}");
+    syn::parse_file(&candidate).expect("negative fixture must still be valid Rust syntax");
+    candidate
+}
+
+#[test]
+fn rejects_new_alias_methods_and_changed_sync_signatures() {
+    let added = format!("{API}\n#[napi] impl SessionHandle {{ #[napi] pub fn hidden(&self) -> WtResult<JsObject> {{ unreachable!() }} }}");
+    assert_eq!(
+        routes::inspect(&added, SERVER, true, false),
+        Err("unclassified method hidden".into())
+    );
+    for (before, after, diagnostic) in [
+        (
+            "impl SessionHandle {",
+            "impl AnotherHandle {",
+            "missing method or changed impl receiver",
+        ),
+        (
+            "fn id(&self)",
+            "fn id(&mut self)",
+            "id: receiver or async signature",
+        ),
+        (
+            "fn close(&self",
+            "fn close(self",
+            "close: receiver or async signature",
+        ),
+        (
+            "fn drain(&self) -> WtResult<()>",
+            "fn drain(&self) -> WtResult<JsObject>",
+            "drain: Rust output",
+        ),
+        (
+            "fn peer_port(&self)",
+            "async fn peer_port(&self)",
+            "peer_port: receiver or async signature",
+        ),
+        (
+            "fn id(&self) -> String",
+            "fn id(&self) -> OtherAlias",
+            "id: Rust output",
+        ),
+        ("self.peer_ip.clone()", "self.id.clone()", "peer_ip: body"),
+    ] {
+        let input = changed(API, before, after);
+        let reason = routes::inspect(&input, SERVER, true, false).unwrap_err();
+        assert!(reason.starts_with(diagnostic), "{before}: {reason}");
+    }
+}
+
+#[test]
+fn rejects_wrong_promise_annotation_receiver_kind_or_operation() {
+    for (before, after, diagnostic) in [
+        (
+            r#"ts_return_type = "Promise<Buffer | null>""#,
+            r#"ts_return_type = "Promise<void>""#,
+            "read_datagram: Promise annotation",
+        ),
+        (
+            r#"#[napi(ts_return_type = "Promise<Buffer | null>")]"#,
+            "#[napi]",
+            "read_datagram: Promise annotation",
+        ),
+        (
+            "fn read_datagram(&self, env: Env) -> Result",
+            "fn read_datagram(&self, env: Env) -> WtResult",
+            "read_datagram: Rust output",
+        ),
+        (
+            "self.spawn_counted(",
+            "self.untracked(",
+            "send_datagram: returned route",
+        ),
+        (
+            "self.spawn_counted(",
+            "other.spawn_counted(",
+            "send_datagram: returned route",
+        ),
+        (
+            "self.spawn_counted(env,",
+            "self.spawn_counted(other,",
+            "send_datagram: environment forwarding",
+        ),
+        (
+            "AsyncOpKind::Datagram",
+            "AsyncOpKind::Stream",
+            "send_datagram: body",
+        ),
+        (
+            "send.finish(&bytes).await",
+            "other.finish(&bytes).await",
+            "send_datagram: body",
+        ),
+        (
+            "read_datagram_for_session(&id)",
+            "untracked(&id)",
+            "read_datagram: body",
+        ),
+        (
+            "let bytes = data.as_ref()",
+            "if bypass { return Ok(other); } let bytes = data.as_ref()",
+            "send_datagram: body",
+        ),
+        (
+            "send.finish(&bytes).await",
+            "let _ = || tokio::spawn(fut); send.finish(&bytes).await",
+            "send_datagram: body",
+        ),
+        (
+            "send.finish(&bytes).await",
+            "let _ = || RUNTIME.spawn(fut); send.finish(&bytes).await",
+            "send_datagram: body",
+        ),
+    ] {
+        let reason =
+            routes::inspect(&changed(API, before, after), SERVER, true, false).unwrap_err();
+        assert!(reason.starts_with(diagnostic), "{before}: {reason}");
+    }
+}
+
+#[test]
+fn detects_nested_runtime_and_counting_bypasses_inside_helpers() {
+    for (before, after, diagnostic) in [
+        (
+            "let _guard = guard;",
+            "drop(guard);",
+            "spawn_counted: counter guard lifetime",
+        ),
+        (
+            "RUNTIME.spawn(fut)",
+            "CLIENT_RUNTIME.spawn(fut)",
+            "spawn_on_runtime: body",
+        ),
+        (
+            "conn.draining()",
+            "tokio::spawn(fut)",
+            "wait_draining_impl: body",
+        ),
+        (
+            "Ok(send_datagram_batch_for_session",
+            "let _ = RUNTIME.spawn(fut); Ok(send_datagram_batch_for_session",
+            "send_datagram_batch_impl: body",
+        ),
+    ] {
+        let reason =
+            routes::inspect(&changed(OPS, before, after), HELPERS, false, false).unwrap_err();
+        assert!(reason.starts_with(diagnostic), "{before}: {reason}");
+    }
+}
+
+#[test]
+fn client_single_and_batch_reject_nested_dispatch_independently() {
+    #[rustfmt::skip]
+    let cases = [
+        (".read_one()", ".read_one().map(|v| CLIENT_RUNTIME.spawn(v))", "read_datagram_inner: body"),
+        ("state.read_batch(max)", "CLIENT_RUNTIME.spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),
+        ("state.read_batch(max)", "tokio::spawn(state.read_batch(max))", "read_datagram_batch_inner: body"),
+        ("state.read_batch(max)", "other.read_batch(max)", "read_datagram_batch_inner: body"),
+        ("state.read_batch(max)", "state.read_batch(1)", "read_datagram_batch_inner: body"),
+    ];
+    for (before, after, diagnostic) in cases {
+        let input = changed(CLIENT_OPS, before, after);
+        let reason = routes::inspect(&input, CLIENT_HELPERS, false, true).unwrap_err();
+        assert!(reason.starts_with(diagnostic), "{before}: {reason}");
+    }
 }
