@@ -132,13 +132,15 @@ fn protocol_write_backlog_overflow_and_queued_finish_are_enforced() {
     );
     client.finish_protocol(h, sid);
     assert!(!client.sessions[&h].pending_out.contains_key(&sid));
-    assert!(client
-        .conns
-        .get_mut(&h)
-        .unwrap()
-        .send_stream(sid)
-        .write(&[6])
-        .is_err());
+    assert!(matches!(
+        client
+            .conns
+            .get_mut(&h)
+            .unwrap()
+            .send_stream(sid)
+            .write(&[6]),
+        Err(quinn_proto::WriteError::ClosedStream)
+    ));
 
     // Now force pending_out past MAX_PENDING_PROTOCOL_BYTES so overflow closes locally.
     client.sessions.get_mut(&h).unwrap().pending_out.insert(
@@ -148,11 +150,12 @@ fn protocol_write_backlog_overflow_and_queued_finish_are_enforced() {
             fin: false,
         },
     );
-    client.write_protocol(h, sid, &[0u8; 64], false);
+    client.write_protocol(h, sid, &[0], false);
     assert_eq!(
         client.take_last_error().as_deref(),
         Some("E_LIMIT_EXCEEDED: protocol write backlog")
     );
+    assert!(client.locally_closed.contains(&h));
 }
 
 #[test]
@@ -201,8 +204,6 @@ fn pending_client_connect_skips_non_headers_handles_interim_and_rejects_bad_stat
     rx.extend_from_slice(&[0x00, 0x02, b'h', b'i']);
     // 103 interim HEADERS frame
     rx.extend_from_slice(&h3::encode_status_response("103"));
-    // HEADERS frame with empty field section (no :status -> None status -> Failure)
-    rx.extend_from_slice(&[h3::frame::HEADERS as u8, 0x02, 0x00, 0x00]);
 
     client
         .sessions
@@ -211,11 +212,29 @@ fn pending_client_connect_skips_non_headers_handles_interim_and_rejects_bad_stat
         .pending_client_connects
         .insert(stream_id, PendingClientConnect { rx, deadline: None });
     client.parse_pending_client_connect(h, stream_id);
+    assert!(client.sessions[&h].pending_client_connects[&stream_id]
+        .rx
+        .is_empty());
+    assert!(client.poll_event().is_none());
+    // Only the final field section is missing :status.
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .get_mut(&stream_id)
+        .unwrap()
+        .rx
+        .extend_from_slice(&[h3::frame::HEADERS as u8, 0x02, 0x00, 0x00]);
+    client.parse_pending_client_connect(h, stream_id);
+    assert!(!client.sessions[&h]
+        .pending_client_connects
+        .contains_key(&stream_id));
     let closed = std::iter::from_fn(|| client.poll_event()).any(|e| {
         matches!(
             e,
-            WtEvent::SessionClosed { detail, .. }
-                if detail.contains("no valid status")
+            WtEvent::SessionClosed { conn, session_id, detail, .. }
+                if conn == cid && session_id == u64::from(stream_id) && detail.contains("no valid status")
         )
     });
     assert!(closed);

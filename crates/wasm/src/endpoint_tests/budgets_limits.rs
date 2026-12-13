@@ -643,7 +643,7 @@ fn server_closes_a_new_peer_when_the_rate_limit_table_is_pinned_full() {
         !attached
     });
     assert!(full, "the bucket table must be bounded");
-    assert!(pinned > 0);
+    assert_eq!(pinned, 4_000, "twice the default session cap");
     while server.poll_event().is_some() {}
 
     client.connect("localhost");

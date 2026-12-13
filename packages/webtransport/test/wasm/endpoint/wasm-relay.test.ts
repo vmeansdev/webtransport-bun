@@ -71,11 +71,13 @@ for (const shape of ["fixed pair", "addressed endpoints"] as const) {
 		const aAddr = { address: "127.0.0.1", port: 1 };
 		const bAddr = { address: "127.0.0.1", port: 2 };
 		let packets = 0;
+		const roundTrip = Promise.withResolvers<void>();
 		// Even a microtask-only mutant must terminate without running a timer.
 		const maxPackets = 100_000;
 		let stop = false;
 		a.onPacket((data) => {
 			packets++;
+			if (packets === 2) roundTrip.resolve();
 			if (!stop && packets < maxPackets) a.send(data, bAddr);
 		});
 		b.onPacket((data) => {
@@ -83,8 +85,12 @@ for (const shape of ["fixed pair", "addressed endpoints"] as const) {
 			if (!stop && packets < maxPackets) b.send(data, aAddr);
 		});
 		a.send(Uint8Array.of(1), bAddr);
-		await Bun.sleep(20);
-		stop = true;
+		try {
+			await withTimeout(roundTrip.promise, 1000, "first packet exchange");
+			await Bun.sleep(10);
+		} finally {
+			stop = true;
+		}
 		expect(packets).toBeLessThan(maxPackets);
 		expect(packets).toBeGreaterThan(1);
 	}, 2_000);
