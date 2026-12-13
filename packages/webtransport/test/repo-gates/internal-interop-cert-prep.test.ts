@@ -23,6 +23,17 @@ import {
 	resolvePublishedMaterialPaths,
 } from "../../../../tools/interop/prepare-certs.ts";
 
+import { resolveBunExecutable } from "../../../../tools/interop/web-server-env.ts";
+
+it("recognizes the running Windows Bun across case and spaces", () => {
+	const running = String.raw`C:\Program Files\Bun\BuN.ExE`;
+	expect(resolveBunExecutable(running, "win32")).toBe(running);
+});
+
+it("uses the active Bun path for interop certificate preparation on this runner", () => {
+	expect(resolveBunExecutable()).toBe(process.execPath);
+});
+
 const originalCertDir = process.env.WEBTRANSPORT_INTEROP_CERT_DIR;
 const tempRoots: string[] = [];
 const trackedPids: number[] = [];
