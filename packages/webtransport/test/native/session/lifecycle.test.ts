@@ -7,7 +7,6 @@
 
 import { describe, expect, it } from "bun:test";
 import { connect, createServer } from "../../../src/index.js";
-import { nextPort } from "../../helpers/network.js";
 
 async function connectWithRetry(
 	url: string,
@@ -42,10 +41,9 @@ async function waitUntil(
 
 describe("lifecycle", () => {
 	it("onSession sync throw is handled and surfaced via log callback", async () => {
-		const port = nextPort(21430, 2000);
 		const logs: string[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {
 				throw new Error("sync boom");
@@ -54,9 +52,12 @@ describe("lifecycle", () => {
 				logs.push(`${e.level}:${e.msg}`);
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const saw = await waitUntil(
 				() =>
@@ -83,10 +84,9 @@ describe("lifecycle", () => {
 	}, 15000);
 
 	it("onSession async rejection is handled and surfaced via log callback", async () => {
-		const port = nextPort(21430, 2000);
 		const logs: string[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async () => {
 				throw new Error("async boom");
@@ -95,9 +95,12 @@ describe("lifecycle", () => {
 				logs.push(`${e.level}:${e.msg}`);
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const saw = await waitUntil(
 				() =>
@@ -124,11 +127,10 @@ describe("lifecycle", () => {
 	}, 15000);
 
 	it("log callback throw does not break event handling", async () => {
-		const port = nextPort(21430, 2000);
 		let sessions = 0;
 		let logged = false;
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {
 				sessions++;
@@ -139,14 +141,20 @@ describe("lifecycle", () => {
 				throw new Error("logger failed");
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			expect(await waitUntil(() => logged, 5000)).toBe(true);
-			const second = await connectWithRetry(`https://127.0.0.1:${port}`, {
-				tls: { insecureSkipVerify: true },
-			});
+			const second = await connectWithRetry(
+				`https://127.0.0.1:${server.address.port}`,
+				{
+					tls: { insecureSkipVerify: true },
+				},
+			);
 			try {
 				expect(await waitUntil(() => sessions === 2, 5000)).toBe(true);
 			} finally {
@@ -159,18 +167,20 @@ describe("lifecycle", () => {
 	}, 15000);
 
 	it("server close => session closed promises settle", async () => {
-		const port = nextPort(21430, 2000);
 		const sessions: any[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (s) => {
 				sessions.push(s);
 			},
 		});
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			const accepted = await waitUntil(() => sessions.length >= 1, 8000);
 			expect(accepted).toBe(true);
@@ -197,9 +207,8 @@ describe("lifecycle", () => {
 	}, 15000);
 
 	it("server close resolves without hanging", async () => {
-		const port = nextPort(21430, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
@@ -208,9 +217,8 @@ describe("lifecycle", () => {
 	});
 
 	it("metricsSnapshot after close returns consistent shape", () => {
-		const port = nextPort(21430, 2000);
 		const server = createServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {},
 		});
