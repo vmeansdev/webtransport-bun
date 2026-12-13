@@ -7,6 +7,34 @@ The addon is implemented in Rust using napi-rs. QUIC/HTTP3/WebTransport is imple
 - error normalization
 - tests
 
+## Native resumption storage
+
+Each client TLS identity remembers key exchange hints for up to 256 server
+names. At capacity, existing hints can change and new names are ignored.
+The ticket map separately retains up to 256 server names with at most eight
+tickets each. Importing a vault skips new names when the map is full.
+A newly issued ticket for a new name can evict an existing server and its
+early-take counter. Both paths discard the oldest ticket on overflow.
+Taking a ticket removes the newest one. Exporting a server queue clears its
+early-take counter, and exporting all queues clears all counters.
+
+The WASM client also retains at most eight TLS 1.3 tickets per server name
+and takes the newest first. The WASM store has its own server-name capacity.
+With 0-RTT disabled the endpoint allocates no resumption store. Enabled
+endpoints own separate stores unless process sharing is explicitly enabled.
+On connection, an enabled endpoint schedules 64 extra drive opportunities
+during transmit polls to flush session tickets and retires the entry on the
+last poll or when the connection disappears.
+
+## UDP send-ring diagnostics
+
+With diagnostics armed, only a successful transition to full begins an episode.
+Repeated marks and marks for a stale generation count as rejected attempts.
+Draining completes one open episode. Repolling replaces a registration without
+incrementing the waiter count. Removal decrements the count exactly once.
+A disconnected flusher reports a broken pipe and clears a restored priority
+mark without waiting for capacity.
+
 ## Threading model
 - Two dedicated Tokio runtimes, each with an exact constructor contract:
   - **RUNTIME** (`wt-server`), `Builder::new_multi_thread().worker_threads(2)`:

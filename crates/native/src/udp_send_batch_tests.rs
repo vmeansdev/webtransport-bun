@@ -1413,3 +1413,74 @@ fn configured_batch_refuses_drop_before_startup() {
         }
     }
 }
+
+#[test]
+fn ring_diagnostics_distinguish_full_episodes_from_repeated_marks_and_waiter_removal() {
+    let diag = Component::test_armed("udp-socket");
+    let counts = || {
+        let snap = diag.test_snapshot();
+        let full = &snap["phases"][0]["intervals"][2];
+        let waiters = &snap["gauges"][3];
+        assert_eq!(full["name"], "ringFull");
+        assert_eq!(waiters["name"], "waiterRegistrations");
+        (
+            full["histogram"]["count"].as_u64().unwrap(),
+            full["histogram"]["rejected"].as_u64().unwrap(),
+            waiters["gauge"]["current"].as_u64().unwrap(),
+            snap["errors"].as_u64().unwrap(),
+        )
+    };
+    let bp = Backpressure {
+        diagnostics: Some(Arc::clone(&diag)),
+        ..Default::default()
+    };
+    let generation = bp.generation();
+    bp.block(generation);
+    assert!(bp.blocked_interval.lock().unwrap().is_some());
+    assert_eq!(counts(), (0, 0, 0, 0));
+    bp.block(generation);
+    let mut cx = Context::from_waker(Waker::noop());
+    assert!(bp.poll_writable(7, &mut cx).is_pending());
+    assert!(bp.poll_writable(7, &mut cx).is_pending());
+    assert_eq!(counts(), (0, 1, 1, 0));
+    bp.unregister(7);
+    assert_eq!(counts(), (0, 1, 0, 0));
+    bp.unregister(7);
+    assert_eq!(counts(), (0, 1, 0, 0));
+    bp.drained();
+    assert_eq!(counts(), (1, 1, 0, 0));
+    bp.block(generation);
+    assert!(!bp.is_full());
+    assert_eq!(counts(), (1, 2, 0, 0));
+}
+
+#[test]
+fn disconnected_ring_clears_only_a_restored_priority_mark() {
+    for priority in [false, true] {
+        let events = std::cell::RefCell::new(Vec::new());
+        let error = dispatch_priority_or_ring(
+            priority,
+            || {
+                events.borrow_mut().push("direct");
+                PrioritySend::WouldBlock
+            },
+            || {
+                events.borrow_mut().push("enqueue");
+                RingEnqueue::Disconnected
+            },
+            || events.borrow_mut().push("restore"),
+            || events.borrow_mut().push("clear"),
+            || panic!("disconnected ring cannot wait for capacity"),
+        )
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        if priority {
+            assert_eq!(
+                events.into_inner(),
+                ["direct", "restore", "enqueue", "clear"]
+            );
+        } else {
+            assert_eq!(events.into_inner(), ["enqueue"]);
+        }
+    }
+}
