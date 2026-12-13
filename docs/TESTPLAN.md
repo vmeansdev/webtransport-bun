@@ -298,3 +298,46 @@ trace and compare with isolated runs before assigning a cause.
   sessions)"** — opens >512 sessions and asserts closed-event delivery within a
   handshake-timeout window; misses the window under CPU contention. No GOAWAY or
   capsule path is involved. Observed intermittently 2026-07-30.
+
+## Focused Rust mutation suite
+
+Run `bun run test:mutations` from a clean checkout after installing repository
+dependencies. It requires Linux or macOS, Python 3.12+, Bun, OpenSSL and the
+repository Rust toolchain. Pass space-separated IDs for a subset, for example
+`bun run test:mutations 150 295 794`. The command runs classification controls,
+archives HEAD into temporary storage, verifies source matches, and builds
+instrumented Rust unit binaries and a native addon there. It never replaces
+the installed addon. Allow up to 20 minutes per build and 45 seconds per
+test process. Each run prints a new evidence directory under
+`.release-evidence/`. Use `--output PATH` to choose a new directory.
+
+The manifest in `scripts/mutations/targets.py` selects 17 conditions from the
+release audit. The JSON Lines ledger records the commit, ID, test, source
+file, three phase results and disposition. The adjacent logs and activation
+traces include subprocess results. Each phase runs one selected test in a
+fresh process. The original and restored phases evaluate the production
+condition unchanged. Only the inverted phase flips that condition. A kill
+requires the intended assertion diagnostic, a recorded activation and both
+passing controls. A crash, timeout, missing test, missing trace or different
+failure fails the suite.
+
+| IDs | Required observation |
+| --- | --- |
+| 12, 65 | A trusted CA or matching certificate pin permits the real handshake. |
+| 142, 150 | Removing an ineligible front wakes its successor. A stale ticket cannot affect the current waiter. |
+| 166, 356, 369 | Teardown releases receive handles. Delivered close and acceptance events produce no drop warnings. |
+| 286, 295 | Accepted entries wake a parked consumer. The feeder reads only with credit and wakes on restoration or cancellation. |
+| 357, 360 | A matched packet takes the native reflector path. A full session parks before ingesting another datagram. |
+| 367, 368 | With handshake replies withheld, default resumed dispatch waits for confirmation. |
+| 520 | A terminal socket failure prevents even a queued batch from being flushed. |
+| 678 | An incomplete session ID preserves the prefix and allocates no stream, handle or credit, with or without FIN. A later byte can complete the unfinished case. |
+| 792, 794 | Token wrap avoids live reservations. Partial release retains the balance and final release removes only its owner. |
+
+**Equivalence of 678.** The branch in `stream_dispatch_wt.rs` is reached
+only when `sid_read` is false and decoding the session ID failed. Its body
+returns `None`. Falling through reaches the next `!st.sid_read` check with
+no intervening write and returns the same value. Inverting `!finished`
+therefore changes neither state nor result. The runner requires both inputs
+in each phase and invalidates this proof when the source file changes.
+The expected result is 16 detected inversions and this one equivalent case.
+This focused suite supplements the broader audit inventory.

@@ -7,6 +7,7 @@
 		"packages/*"
 	],
 	"scripts": {
+		"test:mutations": "python3 -B scripts/mutations/run.py",
 		"setup:hooks": "bash scripts/install-git-hooks.sh",
 		"build:native": "bun scripts/build-native.ts",
 		"build:wasm": "crates/wasm/build-wasm.sh",

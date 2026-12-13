@@ -1,0 +1,132 @@
+"""Run activated Rust branch inversions against exact Rust and Bun tests."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import unittest
+import sys
+import tempfile
+
+from build import ROOT, compile_target, environment, instrument, run, snapshot
+from targets import ADDON, RUST, TARGETS
+
+PHASES = ("original", "inverted", "restored")
+
+
+def evaluate(code, text, trace, number, name, inverted, fragments):
+    if code is None or re.search(r"this test timed out after|test timed out after", text):
+        return "timeout"
+    if code < 0 or "panic in a destructor during cleanup" in text:
+        return "abort"
+    expected = {f"{number} {str(inverted).lower()} {v}" for v in ("false", "true")}
+    observed = set(trace.splitlines())
+    if not observed or observed - expected or (number == 678 and observed != expected):
+        return "activation-missing"
+    addon = number in ADDON
+    if addon:
+        passed = re.search(r"^ 1 pass$", text, re.M) and re.search(r"^ 0 fail$", text, re.M)
+        failed = re.search(r"^ 1 fail$", text, re.M) and re.search(r"^ 0 pass$", text, re.M)
+        found = any(line.startswith(("(pass)", "(fail)")) and name in line
+                    for line in text.splitlines())
+    else:
+        passed = "test result: ok. 1 passed; 0 failed;" in text
+        failed = "test result: FAILED. 0 passed; 1 failed;" in text
+        found = f"test {name} ... " in text
+    if not found:
+        return "test-missing"
+    if code == 0 and passed:
+        return "pass"
+    if not inverted or not failed or code != (1 if addon else 101):
+        return "unexpected-exit"
+    if not fragments or not all(fragment in text for fragment in fragments):
+        return "wrong-failure"
+    return "detected"
+
+
+def disposition(number, results):
+    if results[0] != "pass" or results[2] != "pass":
+        return "invalid-control"
+    if number == 678:
+        return "equivalent" if results[1] == "pass" else "unexpected-change"
+    return {"detected": "killed", "pass": "survived"}.get(results[1], results[1])
+
+
+def kind(number):
+    if number in ADDON:
+        return "addon"
+    return "wasm" if TARGETS[number][0].startswith("crates/wasm/") else "native"
+
+
+def probe(number, binary, work, output, revision):
+    env = environment()
+    if number in ADDON:
+        file, name, fragments = ADDON[number]
+        selector = re.escape(name).replace(r"\ ", " ") + "$"
+        command = ["bun", "test", "./packages/webtransport/test/" + file, "-t", selector]
+        env["WEBTRANSPORT_NATIVE_ADDON_PATH"] = str(binary)
+    else:
+        name, fragments = RUST[number]
+        command = [binary, name, "--exact", "--nocapture"]
+    results = []
+    for phase in PHASES:
+        inverted = phase == "inverted"
+        log = output / f"{number}-{phase}.log"
+        trace = log.with_suffix(".trace")
+        env.update(WT_PROBE_ID=str(number), WT_PROBE_INVERT=str(int(inverted)),
+                   WT_PROBE_TRACE=str(trace))
+        code = run(command, work, env, log, 45)
+        results.append(evaluate(code, log.read_text(errors="replace"),
+                                trace.read_text() if trace.exists() else "",
+                                number, name, inverted, fragments))
+    return dict(revision=revision, id=number, test=name, target=TARGETS[number][0],
+                phases=dict(zip(PHASES, results)), disposition=disposition(number, results))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, help="new directory for logs and results")
+    parser.add_argument("ids", type=int, nargs="*")
+    args = parser.parse_args()
+    ids = args.ids or sorted(TARGETS)
+    if set(TARGETS) != RUST.keys() | ADDON.keys() or RUST.keys() & ADDON.keys():
+        parser.error("manifest mismatch")
+    if len(set(ids)) != len(ids) or set(ids) - TARGETS.keys():
+        parser.error("duplicate or unknown mutation ID")
+    from checks import RunnerChecks
+    tests = unittest.defaultTestLoader.loadTestsFromTestCase(RunnerChecks)
+    if not unittest.TextTestRunner().run(tests).wasSuccessful():
+        return 1
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    if subprocess.run(["git", "diff", "--quiet", "HEAD", "--"], cwd=ROOT).returncode:
+        parser.error("commit tracked changes first. The runner tests HEAD")
+    env = environment()
+    if args.output:
+        output = args.output.resolve()
+        output.mkdir(parents=True, exist_ok=False)
+    else:
+        directory = ROOT / ".release-evidence"
+        directory.mkdir(exist_ok=True)
+        output = Path(tempfile.mkdtemp(prefix=f"mutations-{revision[:12]}-", dir=directory))
+    print(f"Testing {revision} with evidence in {output}", flush=True)
+    failed = False
+    with tempfile.TemporaryDirectory(prefix="wt-probes-") as tmp:
+        work = Path(tmp).resolve() / "source"
+        snapshot(work, revision)
+        instrument(work, ids)
+        with (output / "results.jsonl").open("x") as ledger:
+            for group in ("native", "wasm", "addon"):
+                selected = [i for i in ids if kind(i) == group]
+                if not selected:
+                    continue
+                binary = compile_target(work, group, output, env)
+                for number in selected:
+                    result = probe(number, binary, work, output, revision)
+                    print(json.dumps(result), file=ledger, flush=True)
+                    print(number, result["disposition"], result["phases"], flush=True)
+                    failed |= result["disposition"] not in ("killed", "equivalent")
+    return int(failed)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
