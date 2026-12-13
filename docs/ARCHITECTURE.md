@@ -98,6 +98,11 @@ always present; the others exist only when their feature is in use:
 - **`wt-reflect-sender`**: one OS thread per process that sends the internal
   datagram reflector's replies, started on the reflector's first use. The
   reflector is reachable only through `__TESTING__.serverInternals`.
+  Its queue drains in submission order. Optional ring bypass hints are
+  single-use and keyed by peer address. A repeat mark refreshes the hint.
+  At 50,000 peers, admission first removes hints older than one second.
+  A hint exactly one second old remains valid. If no slot opens, admission
+  refuses the new peer. Cancellation removes the address's shared hint.
 
 ### Datagram delivery must not hop between runtimes
 - `readDatagram`, `readDatagramBatch`, `sendDatagram`, and per-datagram

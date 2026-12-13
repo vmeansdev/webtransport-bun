@@ -458,7 +458,17 @@ fn queued_jobs_reach_the_drain_in_order() {
             .expect("queue has room");
     }
     drop(done_tx);
-    let seen: Vec<u8> = done_rx.iter().collect();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut seen = Vec::new();
+    loop {
+        match done_rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(value) => seen.push(value),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("drain stalled after {seen:?}")
+            }
+        }
+    }
     assert_eq!(seen, vec![0, 1, 2, 3]);
 }
 
@@ -474,4 +484,25 @@ fn store_is_per_owner_and_clearable() {
     set_rule(7003, Some(rule)).unwrap();
     clear_owner(7003);
     assert!(rule_for(7003).is_none());
+}
+
+#[test]
+fn full_registry_reclaims_only_expired_hints_when_admitting_a_new_peer() {
+    let now = Instant::now();
+    let ttl = Duration::from_millis(10);
+    let later = now + Duration::from_millis(1);
+    let a = SocketAddr::from(([127, 0, 0, 1], 4001));
+    let b = SocketAddr::from(([127, 0, 0, 1], 4002));
+    let c = SocketAddr::from(([127, 0, 0, 1], 4003));
+    let mut registry = PriorityRegistry::new(2, ttl);
+    assert_eq!(registry.mark_at(a, now), PriorityMark::Inserted);
+    assert_eq!(registry.mark_at(b, later), PriorityMark::Inserted);
+    assert_eq!(registry.mark_at(c, now + ttl), PriorityMark::Refused);
+    assert_eq!(registry.expired, 0);
+    assert_eq!(registry.mark_at(c, later + ttl), PriorityMark::Inserted);
+    assert_eq!(registry.expired, 1);
+    assert!(!registry.take_at(a, later + ttl));
+    assert!(registry.take_at(b, later + ttl));
+    assert!(registry.take_at(c, later + ttl));
+    assert_eq!(registry.expired, 1);
 }
