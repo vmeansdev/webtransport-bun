@@ -221,3 +221,8 @@ name reference. Invalid UTF-8 or malformed Huffman EOS yields `Invalid`.
 UTF-8 validation is a local policy. Treat 103 as interim. Final CONNECT
 HEADERS without `:status` emit `SessionClosed` for the request with
 `no valid status` in the detail.
+
+The room loopback uses three rooms of two publishers and four subscribers
+at 500 kbps per publisher for two seconds. Each submission has five other
+recipients. Require aggregate delivery above one half and at most one as
+a smoke check. Verify routing independently.
