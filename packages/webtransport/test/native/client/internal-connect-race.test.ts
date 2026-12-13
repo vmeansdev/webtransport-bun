@@ -218,3 +218,35 @@ describe("internal connect race handling", () => {
 		expect(err.code).toBe(E_INTERNAL);
 	});
 });
+
+it("the first connect error settles once even if the native callback repeats", async () => {
+	const cleared: number[] = [];
+	const native = {
+		connect: (
+			_url: string,
+			_opts: string,
+			_closed: unknown,
+			cb: (err: Error) => void,
+		) => {
+			cb(new Error("E_INTERNAL: original"));
+			cb(new Error("E_TLS: late"));
+		},
+		takeClientSession: () => {
+			throw new Error("failed connect must not take a session");
+		},
+	};
+	const pending = INTERNAL_TESTING.connectWithNativeForTests(
+		native,
+		"https://127.0.0.1:1",
+		"{}",
+		40,
+		false,
+		5000,
+		() => 17,
+		(id: number) => cleared.push(id),
+	);
+	await expect(
+		withTimeout(pending, 500, "first failure"),
+	).rejects.toMatchObject({ code: E_INTERNAL });
+	expect(cleared).toEqual([17]);
+});

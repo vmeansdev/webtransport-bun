@@ -15,12 +15,12 @@ import {
 	SINK_DATA_OFFSET,
 	type StreamSinkDescriptor,
 } from "../../src/sink/sink-layout.js";
-import { SinkReader, type SinkRecord } from "../../src/sink-reader.js";
 import { FrameCutter, RingWriter } from "../../src/sink/sink-ring-writer.js";
 import {
 	openWasmReadSink,
 	type WasmSinkStream,
 } from "../../src/sink/wasm-sink.js";
+import { SinkReader, type SinkRecord } from "../../src/sink-reader.js";
 import { nextWithTimeout } from "../helpers/harness.js";
 
 /** Byte-exact dump pinned by stream_sink.rs golden_vector_layout_v1. */
@@ -227,7 +227,11 @@ describe("wasm sink producer (RFC_STREAM_SINK §7)", () => {
 		stream.deliver(new Uint8Array(0), true);
 		const reader = readerFor(handle);
 		const records = await drainUntilEnded(reader);
-		expect(records.at(-1)?.type).toBe("eof");
+		expect(records.map((record) => record.type)).toEqual([
+			"data",
+			"data",
+			"eof",
+		]);
 		const data = records.filter((r) => r.type === "data");
 		expect(data.length).toBe(2);
 		expect(Buffer.from(data[0]!.payload)).toEqual(Buffer.from(payloads[0]!));

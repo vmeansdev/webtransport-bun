@@ -1,9 +1,6 @@
+import { runChild, childResult } from "../../helpers/child.js";
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Duplex } from "node:stream";
-import { fileURLToPath } from "node:url";
 import {
 	E_BACKPRESSURE_TIMEOUT,
 	E_HANDSHAKE_TIMEOUT,
@@ -223,16 +220,10 @@ describe("internal TS error propagation", () => {
 	it("legacy knob keeps the readDatagram rejection assertions intact", async () => {
 		// WEBTRANSPORT_DATAGRAM_BATCH is resolved once at module initialization,
 		// so the legacy path can only be asserted in a fresh process.
-		const dir = mkdtempSync(join(tmpdir(), "wt-h7-legacy-"));
-		const script = join(dir, "child.ts");
-		const internalModule = fileURLToPath(
-			new URL("../../../src/internal.ts", import.meta.url),
-		);
-		await Bun.write(
-			script,
+		const run = await runChild(
 			`
 const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.ts", import.meta.url).href)});
-			const { __TESTING__ } = await import(${JSON.stringify(internalModule)});
+			const { __TESTING__ } = await import(INTERNAL_MODULE);
 			const cfg = __TESTING__.datagramBatchConfigForTests();
 			if (cfg.batchSize !== 0) throw new Error("child did not resolve the legacy knob");
 
@@ -260,39 +251,15 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			const end = await childWait.nextWithTimeout(closing.incomingDatagrams()[Symbol.asyncIterator](), 30000, "child pull");
 			results.closeIsEof = end.done;
 			results.batchCalls = batchCalls;
-			console.log("__RESULT__" + JSON.stringify(results));
+			report(results);
 			`,
+			{ WEBTRANSPORT_DATAGRAM_BATCH: "0" },
 		);
-		try {
-			const proc = Bun.spawn([process.execPath, script], {
-				env: { ...process.env, WEBTRANSPORT_DATAGRAM_BATCH: "0" },
-				stdout: "pipe",
-				stderr: "pipe",
-			});
-			const exited = await Promise.race([
-				proc.exited,
-				Bun.sleep(60_000).then(() => "timeout" as const),
-			]);
-			const stdout = await new Response(proc.stdout).text();
-			const stderr = await new Response(proc.stderr).text();
-			if (exited === "timeout") {
-				proc.kill();
-				throw new Error(`legacy-knob child did not exit\n${stdout}\n${stderr}`);
-			}
-			expect(exited).toBe(0);
-			const line = stdout
-				.split("\n")
-				.find((l) => l.startsWith("__RESULT__"))
-				?.slice("__RESULT__".length);
-			if (!line) throw new Error(`no result line\n${stdout}\n${stderr}`);
-			expect(JSON.parse(line)).toEqual({
-				propagated: E_INTERNAL,
-				closeIsEof: true,
-				batchCalls: 0,
-			});
-		} finally {
-			rmSync(dir, { recursive: true, force: true });
-		}
+		expect(childResult(run)).toEqual({
+			propagated: E_INTERNAL,
+			closeIsEof: true,
+			batchCalls: 0,
+		});
 	}, 90_000);
 
 	it("NativeClientSession.incomingBidirectionalStreams propagates non-close errors", async () => {
@@ -376,6 +343,7 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 			},
 		};
 		let accepted = true;
+		let disposals = 0;
 		const readable = __TESTING__.createServerIncomingBidiStreamsForTests(
 			{
 				acceptBidiStream: async () => {
@@ -383,6 +351,9 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 					accepted = false;
 					return {
 						id: 1,
+						dispose: () => {
+							disposals++;
+						},
 						read: async () => null,
 						write: async () => {},
 						finish: () => {},
@@ -402,9 +373,10 @@ const childWait = await import(${JSON.stringify(new URL("../../helpers/harness.t
 		if (result.done || !result.value) throw new Error("missing bidi stream");
 		const writer = result.value.writable.getWriter();
 		endSession();
-		await expect(writer.write(new Uint8Array([1]))).rejects.toBeInstanceOf(
-			WebTransportError,
-		);
+		await expect(writer.write(new Uint8Array([1]))).rejects.toMatchObject({
+			code: E_SESSION_CLOSED,
+		});
+		expect(disposals).toBe(1);
 		writer.releaseLock();
 		await reader.cancel();
 	});

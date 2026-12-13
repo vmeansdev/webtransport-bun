@@ -21,6 +21,7 @@ describe("operational alert examples", () => {
 		const runbook = readFileSync(runbookPath, "utf8");
 		const rules = parsed.groups?.flatMap((group) => group.rules ?? []) ?? [];
 		expect(rules.length).toBeGreaterThanOrEqual(9);
+		expect(new Set(rules.map((rule) => rule.alert)).size).toBe(rules.length);
 		for (const rule of rules) {
 			expect(rule.alert).toBeTruthy();
 			const url = rule.annotations?.runbook_url;
@@ -41,7 +42,7 @@ describe("operational alert examples", () => {
 					alert?: string;
 					expr?: string;
 					for?: string;
-					labels?: { severity?: string };
+					labels?: { severity?: string; metric_owner?: string };
 				}>;
 			}>;
 		};
@@ -56,6 +57,7 @@ describe("operational alert examples", () => {
 						expr: squash(rule.expr),
 						for: rule.for ?? "",
 						severity: rule.labels?.severity ?? "",
+						owner: rule.labels?.metric_owner ?? "",
 					},
 				]),
 		);
@@ -70,7 +72,7 @@ describe("operational alert examples", () => {
 		expect(section).toBeTruthy();
 		const doc = new Map<
 			string,
-			{ expr: string; for: string; severity: string }
+			{ expr: string; for: string; severity: string; owner: string }
 		>();
 		for (const line of (section ?? "").split("\n")) {
 			const cells = line
@@ -78,10 +80,12 @@ describe("operational alert examples", () => {
 				.map((c) => c.replace(/^\||\|$/g, "").trim());
 			const name = /^`(WebTransport\w+)`$/.exec(cells[0] ?? "")?.[1];
 			if (!name) continue;
+			expect(doc.has(name), name).toBe(false);
 			doc.set(name, {
 				expr: squash((cells[1] ?? "").replace(/^`|`$/g, "")),
 				for: cells[2] ?? "",
 				severity: cells[3] ?? "",
+				owner: cells[4] ?? "",
 			});
 		}
 
@@ -93,7 +97,9 @@ describe("operational alert examples", () => {
 		const queue = yml.get("WebTransportQueuePressureHigh");
 		const forty = Math.ceil(0.4 * 512 * 1024 * 1024);
 		expect(forty).toBe(214748365);
-		expect(queue?.expr).toContain(`> ${forty}`);
+		expect(queue?.expr).toBe(
+			`max by (server_id) (webtransport_queued_bytes_global) > ${forty}`,
+		);
 	});
 
 	it("use the server_id label that the metrics documentation shows", () => {

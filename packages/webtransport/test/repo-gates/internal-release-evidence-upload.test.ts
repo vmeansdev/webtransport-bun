@@ -140,6 +140,7 @@ describe("release evidence lifecycle", () => {
 				"refusing to publish evidence that fails verification",
 			);
 			expect(upload.stderr).not.toContain(FAKE_TOKEN);
+			expect(upload.stdout).not.toContain(FAKE_TOKEN);
 			expect(upload.stderr, what).toContain(reasons[what] as string);
 			const calls = readState(fixture).calls.map((c) => `${c[0]} ${c[1]}`);
 			expect(calls, what).not.toContain("release upload");
@@ -372,8 +373,13 @@ describe("release evidence lifecycle", () => {
 		for (const name of stranded.names)
 			expect(stranded.upload.stderr).toContain(name);
 		// Each delete was retried.
-		expect(stranded.deletes.length).toBeGreaterThan(stranded.names.length);
-		expect(stranded.state.releases[TAG]?.assets).toHaveLength(2);
+		for (const name of stranded.names)
+			expect(
+				stranded.deletes.filter((target) => target === name).length,
+			).toBeGreaterThan(1);
+		expect(
+			stranded.state.releases[TAG]?.assets.map((a) => a.name).sort(),
+		).toEqual([...stranded.names].sort());
 	});
 
 	it("upload deletes an attached asset whose read-back digest differs and fails", () => {
@@ -554,9 +560,11 @@ describe("release evidence lifecycle", () => {
 		expect(manifest(fixture).entries.map((e) => e.id)).toEqual([
 			"chromium-native-interop-release-77-1",
 		]);
-		expect(cli(fixture, "import", "--from-release").stdout).toContain(
-			"imported 0 new entries",
-		);
+		const before = manifest(fixture);
+		const repeated = cli(fixture, "import", "--from-release");
+		expect(repeated.status, repeated.stderr).toBe(0);
+		expect(manifest(fixture)).toEqual(before);
+		expect(repeated.stdout).toContain("imported 0 new entries");
 	});
 
 	it("promote accepts an evidence-record-only descendant and refuses other drift", () => {

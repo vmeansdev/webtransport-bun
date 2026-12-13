@@ -462,3 +462,30 @@ it("the facade half-close policy leaves the native send half usable", async () =
 		stream.destroy();
 	}
 });
+
+it("direct read failures distinguish peer reset, session end and local failure", () => {
+	for (const [text, expected] of [
+		["E_STREAM_RESET: stream reset by peer (code 7)", ["read end"]],
+		["E_SESSION_CLOSED: peer closed", ["failed", "session end"]],
+		["E_INTERNAL: receive failed", ["failed", "destroy"]],
+	] as const) {
+		const events: string[] = [];
+		const owner = bidiDirectReadOwner(
+			{
+				handle: () => null,
+				sessionEnded: () => false,
+				readStarted: () => {},
+				readableEnded: () => events.push("read end"),
+				readFailed: () => events.push("failed"),
+				endWithSession: () => events.push("session end"),
+				stopSending: () => {},
+				destroyed: () => false,
+				destroy: () => events.push("destroy"),
+			},
+			{ toError: (err) => err, destroyOnCancel: false },
+		);
+		const error = new Error(text);
+		expect(owner.onError(error)).toBe(error);
+		expect(events).toEqual([...expected]);
+	}
+});

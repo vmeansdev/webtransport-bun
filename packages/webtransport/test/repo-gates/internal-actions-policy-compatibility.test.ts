@@ -53,8 +53,8 @@ describe("CI compatibility and release gates", () => {
 		expect(setup).toBeGreaterThan(0);
 		const before = steps
 			.slice(0, setup)
-			.map((step) => step.run)
-			.join("\n");
+			.flatMap((step) => String(step.run ?? "").split(/\n|&&/))
+			.map((command) => command.trim());
 		for (const build of [
 			"bun run build:native",
 			"bun run build:wasm",
@@ -108,9 +108,13 @@ describe("CI compatibility and release gates", () => {
 					String(step.uses).startsWith("github/codeql-action/analyze@"),
 			);
 			const gate = ordered.findIndex((step) =>
-				String(step.run).includes(
-					'python3 scripts/check-codeql-results.py "$SARIF_DIRECTORY" "$CODEQL_LANGUAGE"',
-				),
+				String(step.run)
+					.trim()
+					.split("\n")
+					.map((command) => command.trim())
+					.includes(
+						'python3 scripts/check-codeql-results.py "$SARIF_DIRECTORY" "$CODEQL_LANGUAGE"',
+					),
 			);
 			expect(analyze).toBeGreaterThanOrEqual(0);
 			expect(gate).toBeGreaterThan(analyze);

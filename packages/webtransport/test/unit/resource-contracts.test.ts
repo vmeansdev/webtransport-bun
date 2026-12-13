@@ -44,8 +44,14 @@ test("session routes each probe to the right handle and stops forwarding after c
 		discardDatagrams: discard("many"),
 		discardBidiStreams: discard("bidi"),
 		discardUniStreams: discard("uni"),
-		handleBidiProbe: async () => true,
-		handleUniProbe: async () => 7,
+		handleBidiProbe: async () => {
+			calls.push("probe bidi");
+			return true;
+		},
+		handleUniProbe: async () => {
+			calls.push("probe uni");
+			return 7;
+		},
 		enableBidiDiscard() {
 			calls.push("enable bidi");
 		},
@@ -71,6 +77,8 @@ test("session routes each probe to the right handle and stops forwarding after c
 		"many",
 		"bidi",
 		"uni",
+		"probe bidi",
+		"probe uni",
 		"enable bidi",
 		"enable uni",
 	]);
@@ -82,7 +90,7 @@ test("session routes each probe to the right handle and stops forwarding after c
 	expect(await s.discardIncomingDatagram(33)).toBeNull();
 	expect(await s.__handleIncomingBidiProbe()).toBe(false);
 	expect(await s.__handleIncomingUniProbe()).toBe(0);
-	expect(calls).toHaveLength(6);
+	expect(calls).toHaveLength(8);
 });
 
 for (const end of ["dispose", "reset", "stopSending"] as const)
@@ -145,6 +153,7 @@ test("finish and abort preserve failure identity and release after a failed stop
 		null,
 	);
 	expect(events).toEqual(["finished", failure, 0, "dispose"]);
+	expect(events[1]).toBe(failure);
 });
 
 test("queued delivery hands off ownership up to the throwing callback and releases the rest", () => {

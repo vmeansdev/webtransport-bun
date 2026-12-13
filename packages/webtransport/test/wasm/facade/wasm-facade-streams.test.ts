@@ -593,10 +593,15 @@ describe("wasm facade send groups", () => {
 
 		expect(() =>
 			facade.datagrams.createWritable({ sendGroup: foreign.createSendGroup() }),
-		).toThrow(DOMException);
+		).toThrow(expect.objectContaining({ name: "InvalidStateError" }));
 		expect(() =>
 			facade.datagrams.createWritable({ sendGroup: {} as never }),
-		).toThrow(/another transport/);
+		).toThrow(
+			expect.objectContaining({
+				name: "InvalidStateError",
+				message: expect.stringMatching(/another transport/),
+			}),
+		);
 		// No [EnforceRange] on sendOrder: a fraction truncates, it never throws.
 		expect(() =>
 			facade.datagrams.createWritable({ sendOrder: 1.5 }),
@@ -653,17 +658,21 @@ describe("wasm facade waitUntilAvailable", () => {
 	});
 
 	test("a non-retryable open error propagates unchanged", async () => {
+		let attempts = 0;
+		const error = new WebTransportError(E_SESSION_CLOSED, "session gone");
 		const scripted = scriptedSession({
 			backpressureTimeoutMs: 1_000,
 			openBidi: () => {
-				throw new WebTransportError(E_SESSION_CLOSED, "session gone");
+				attempts += 1;
+				throw error;
 			},
 		});
 		const facade = new WasmWebTransport(scripted.session);
 
 		await expect(
 			facade.createBidirectionalStream({ waitUntilAvailable: true }),
-		).rejects.toMatchObject({ code: E_SESSION_CLOSED });
+		).rejects.toBe(error);
+		expect(attempts).toBe(1);
 	});
 
 	test("gives up with E_BACKPRESSURE_TIMEOUT once the configured budget elapses", async () => {

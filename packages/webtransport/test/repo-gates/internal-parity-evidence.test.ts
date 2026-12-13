@@ -13,11 +13,11 @@ import {
 	parseJunit,
 	runBackend,
 } from "../../../../scripts/parity-evidence.ts";
-import { wasmAvailable } from "../helpers/wasm-availability.js";
 import {
 	JSON_SCHEMAS,
 	schemaProblems,
 } from "../../../../scripts/release-evidence-content.ts";
+import { wasmAvailable } from "../helpers/wasm-availability.js";
 
 const ROOT = join(import.meta.dir, "..", "..", "..", "..");
 const SUITES = Array.from(
@@ -127,7 +127,8 @@ describe("parity evidence", () => {
 	});
 
 	it("passes when every backend ran every suite green, and the record satisfies its content schema", () => {
-		const ev = evidence([run("native", allPass()), run("wasm", allPass())]);
+		const native = run("native", allPass());
+		const ev = evidence([native, run("wasm", allPass())]);
 		expect(ev.passed).toBe(true);
 		expect(ev.backends.map((b) => [b.backend, b.passed, b.problems])).toEqual([
 			["native", true, []],
@@ -139,7 +140,13 @@ describe("parity evidence", () => {
 			failed: 0,
 			skipped: 0,
 		});
-		expect(ev.backends[0]?.reporter.sha256).toMatch(/^[0-9a-f]{64}$/);
+		expect(ev.backends[0]?.reporter).toEqual({
+			format: "junit",
+			bytes: Buffer.byteLength(native.report),
+			sha256: new Bun.CryptoHasher("sha256")
+				.update(native.report)
+				.digest("hex"),
+		});
 		expect(ev.backends[0]?.durationMs).toBe(7500);
 		expect(
 			schemaProblems(ev, JSON_SCHEMAS["parity-evidence"] as never),
@@ -206,6 +213,7 @@ describe("parity evidence", () => {
 
 	it("finds at least the minimum number of parity suites in the checkout", () => {
 		const files = parityTestFiles(ROOT);
+		expect(MIN_PARITY_SUITES).toBe(9);
 		expect(files.length).toBeGreaterThanOrEqual(MIN_PARITY_SUITES);
 		for (const file of files)
 			expect(file).toMatch(

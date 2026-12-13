@@ -336,3 +336,29 @@ report({ ...outcome, events: events.filter((m) => !m.includes("insecureSkipVerif
 		});
 	}, 30_000);
 });
+
+it("routes the insecure warning once to the configured callback", async () => {
+	const events: LogEvent[] = [];
+	const client = await connect(url(server), {
+		...INSECURE,
+		log: (event) => events.push(event),
+	});
+	try {
+		expect(
+			events.filter((event) => event.msg.includes("tls.insecureSkipVerify")),
+		).toEqual([
+			{
+				level: "warn",
+				msg: "tls.insecureSkipVerify is enabled — dev only, never use in production",
+			},
+		]);
+	} finally {
+		client.close();
+	}
+});
+
+it("refuses a negative QPACK table size before dialing", async () => {
+	await expect(
+		connect(url(server), { qpackMaxTableCapacity: -1 }),
+	).rejects.toMatchObject({ code: "E_INVALID_ARGUMENT" });
+});

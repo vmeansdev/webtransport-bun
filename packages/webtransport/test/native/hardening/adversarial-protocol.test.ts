@@ -89,6 +89,7 @@ async function legitimateEcho(port: number): Promise<void> {
 			"adversarial protocol legitimate echo datagram read",
 		);
 		expect(got.done).toBe(false);
+		expect(Array.from(got.value ?? [])).toEqual([9, 8, 7]);
 	} finally {
 		client.close();
 	}

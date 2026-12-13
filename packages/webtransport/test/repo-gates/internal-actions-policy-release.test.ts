@@ -24,7 +24,7 @@ const { runPolicy, cleanup } = createPolicyRunner();
 afterEach(cleanup);
 
 describe("GitHub Actions release policy", () => {
-	it("makes coverage, benchmark regression, and >=10k distributed scale release-blocking with downloaded evidence", () => {
+	it("requires coverage and both advisory measurement reports before release", () => {
 		const workflow = parseWorkflow(RELEASE_WORKFLOW);
 		const releaseJob = workflow.jobs?.release;
 		expect(releaseJob).toBeDefined();
@@ -48,21 +48,42 @@ describe("GitHub Actions release policy", () => {
 			]),
 		);
 
-		expect(RELEASE_WORKFLOW).toContain("name: coverage-artifacts");
-		expect(RELEASE_WORKFLOW).toContain("path: coverage-artifacts");
-		expect(RELEASE_WORKFLOW).toContain("name: bench-regress-evidence");
-		expect(RELEASE_WORKFLOW).toContain("path: bench-regress-evidence");
-		expect(RELEASE_WORKFLOW).toContain("name: distributed-scale-evidence");
-		expect(RELEASE_WORKFLOW).toContain("path: distributed-scale-evidence");
-		expect(RELEASE_WORKFLOW).toContain(
-			'find coverage-artifacts -name "native-coverage.json" -type f | grep -q .',
-		);
-		expect(RELEASE_WORKFLOW).toContain(
-			'find bench-regress-evidence -name "bench-regress-artifact.json" -type f | grep -q .',
-		);
-		expect(RELEASE_WORKFLOW).toContain(
-			'find distributed-scale-evidence -name "distributed-scale-artifact.json" -type f | grep -q .',
-		);
+		const steps = releaseJob?.steps ?? [];
+		for (const [name, report] of [
+			["coverage-artifacts", "native-coverage.json"],
+			["bench-regress-evidence", "bench-regress-artifact.json"],
+			["distributed-scale-evidence", "distributed-scale-artifact.json"],
+		] as const) {
+			const download = steps.findIndex(
+				(step) =>
+					String(step.uses).startsWith("actions/download-artifact@") &&
+					(step.with as { name?: string } | undefined)?.name === name &&
+					(step.with as { path?: string } | undefined)?.path === name,
+			);
+			const check = steps.findIndex((step) =>
+				String(step.run)
+					.split("\n")
+					.some(
+						(line) =>
+							line.trim() ===
+							`find ${name} -name "${report}" -type f | grep -q . || (echo "::error::Missing ${report}"; exit 1)`,
+					),
+			);
+			expect(download).toBeGreaterThanOrEqual(0);
+			expect(check).toBeGreaterThan(download);
+			for (const index of [download, check]) {
+				expect(steps[index]).not.toHaveProperty("if");
+				expect(steps[index]).not.toHaveProperty("continue-on-error");
+			}
+		}
+		for (const [job, command] of [
+			["bench-regress", "bun run bench:regress"],
+			["distributed-scale", "bun tools/load/distributed-scale.ts"],
+		] as const) {
+			expect(
+				workflow.jobs?.[job]?.steps?.find((step) => step.run === command),
+			).toMatchObject({ "continue-on-error": true });
+		}
 	});
 
 	it("validates the generated interop and parity evidence before their release job uploads", () => {
@@ -83,6 +104,7 @@ describe("GitHub Actions release policy", () => {
 			expect(scan).toBeGreaterThanOrEqual(0);
 			expect(upload).toBeGreaterThan(scan);
 			expect(steps[scan]).not.toHaveProperty("if");
+			expect(steps[scan]).not.toHaveProperty("continue-on-error");
 		}
 	});
 
