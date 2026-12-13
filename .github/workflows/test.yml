@@ -535,6 +535,13 @@ jobs:
           --name "bun-test-${{ runner.os }}" --
           bun scripts/test-parallel.ts packages
           --ignore '**/test/wasm/**'
+      - name: Scheduled datagram mirror tests
+        if: runner.os == 'Linux'
+        env:
+          WEBTRANSPORT_PACER_PPS: '30000'
+          WEBTRANSPORT_PACER_CLUMP: '32'
+        run: bun test ./packages/webtransport/test/native/datagrams/native-datagram-mirror-paced.test.ts -t 'on the schedule'
+        timeout-minutes: 4
       - name: Tooling and release gate unit tests
         if: runner.os == 'Linux'
         run: bun test scripts/ tools/load/ tools/bench/ tools/fuzz/ tools/interop/tests/*.test.ts
