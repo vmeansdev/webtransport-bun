@@ -68,3 +68,30 @@ describe("metricsToPrometheus stream write counters", () => {
 		expect(lines).toContain("webtransport_stream_write_timeout_total 2");
 	});
 });
+
+it("omits unavailable transport drop and abandonment counters and preserves explicit zero", () => {
+	const absent = metricsToPrometheus(snapshot);
+	expect(absent).not.toContain(
+		"webtransport_datagrams_dropped_transport_buffer",
+	);
+	expect(absent).not.toContain("webtransport_streams_abandoned_total");
+	for (const [drops, abandoned] of [
+		[0, 13],
+		[17, 0],
+	] as const) {
+		const lines = metricsToPrometheus(
+			{
+				...snapshot,
+				datagramsDroppedTransportBuffer: drops,
+				streamsAbandoned: abandoned,
+			},
+			{ site: "local" },
+		).split("\n");
+		expect(lines).toContain(
+			`webtransport_datagrams_dropped_transport_buffer{site="local"} ${drops}`,
+		);
+		expect(lines).toContain(
+			`webtransport_streams_abandoned_total{site="local"} ${abandoned}`,
+		);
+	}
+});

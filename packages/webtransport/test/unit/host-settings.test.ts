@@ -136,3 +136,28 @@ test.skipIf(process.platform === "win32")(
 		}
 	},
 );
+
+test("server forwards explicit QPACK settings, including zero and false", () => {
+	for (const options of [
+		{},
+		{ qpackMaxTableCapacity: 0 },
+		{ qpackMaxTableCapacity: 4096 },
+		{ enableDynamicQpack: false },
+		{ enableDynamicQpack: true },
+	]) {
+		const config = buildServerConfig({
+			port: 0,
+			onSession() {},
+			tls: { certPem: "fixture", keyPem: "fixture" },
+			...options,
+		});
+		const wire = JSON.parse(config.serverOptsJson);
+		for (const key of [
+			"qpackMaxTableCapacity",
+			"enableDynamicQpack",
+		] as const) {
+			expect(Object.hasOwn(wire, key)).toBe(Object.hasOwn(options, key));
+			if (Object.hasOwn(options, key)) expect(wire[key]).toBe(options[key]);
+		}
+	}
+});
