@@ -1051,3 +1051,34 @@ See [test harness and fixture contracts](TEST_CONTRACTS_HARNESS.md) for the wait
   more than half of expected deliveries, and agreement between reported delivery
   and received divided by expected to five places. The unpaced mirror makes
   one ordinary mirror call per tick and no paced calls.
+
+When no live connection can emit the host-token exhaustion event, encode
+Closed tag 4, connection ID, H3_INTERNAL_ERROR (0x102), then length-prefixed
+UTF-8 `E_LIMIT_EXCEEDED: host reservation token space exhausted` using QUIC
+varints for integers. Local transport completion must not duplicate a close.
+The WASM sink pauses at every delivered chunk, including empty FIN. Resume
+once pending data has drained and the stream remains open.
+
+Before JS normalization, an unclassified connection failure, including QUIC
+PROTOCOL_VIOLATION, preserves the wtransport ConnectingError type and its
+full display diagnostic. Malformed internal client options JSON yields
+`E_INTERNAL` and identifies the client options JSON. Native connect delivery
+failures other than Closing close with `E_INTERNAL`, naming the connect
+callback and N-API status. At the native JSON boundary, omitted or null
+`quicLb` selects default opaque IDs. Reject other nonobjects. Public null
+validation remains unchanged. WASM option diagnostics identify the offending
+key and both keys for relational failures. No universal wording or code
+prefix is required.
+
+A failed `onSession` leaves no exception secret on the peer ready or closed
+outcome, including nonenumerable own fields, error stacks and nested causes.
+After an application close, native shutdown must finish when the WASM peer
+receives the capsule but can send no ACK. The loopback regression budget is
+500 ms. Native callback drain arms no timeout with zero callbacks at either
+check. For a pending callback arm one timeout and cancel it when drain wins.
+
+Native `handshakeLatency.count` counts successful CONNECT admissions.
+Raw pre-CONNECT traffic and refused attempts contribute zero. A session
+task may run before CONNECT completes. Use the cumulative histogram to
+detect transient admissions, and report sampled active task gauges only
+as observations. Isolate rate and capacity refusals in separate workloads.

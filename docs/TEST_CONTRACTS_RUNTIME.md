@@ -392,3 +392,30 @@ clear all queued bytes and packets without counting a successful delivery
 as dropped. Ignore a duplicate reader unlock at EOF. Rejection of the
 socket's closed promise does not confirm release. If close also fails,
 report E_INTERNAL with the operation, detail and original cause.
+
+### Endpoint option inventory
+
+`normalizeWasmEndpointOptions` accepts exactly `limits`, `rateLimits`,
+`wtMaxSessions`, `enable0Rtt`, `shareProcess0RttTicketStore`,
+`qpackMaxTableCapacity`, `qpackBlockedStreams`, `enableDynamicQpack`,
+`ticketStore`, `congestionControl`, `log` and `debug`.
+
+- `limits` accepts `maxSessions`, `maxHandshakesInFlight`,
+  `maxStreamsPerSessionBidi`, `maxStreamsPerSessionUni`, `maxStreamsGlobal`,
+  `maxDatagramSize`, `maxQueuedBytesGlobal`, `maxQueuedBytesPerSession`,
+  `maxQueuedBytesPerStream`, `backpressureTimeoutMs`, `handshakeTimeoutMs`,
+  `idleTimeoutMs` and `streamIdleWarningMs`.
+- `rateLimits` accepts `handshakesPerSec`, `handshakesBurst`, `streamsPerSec`,
+  `streamsBurst`, `datagramsPerSec`, `datagramsBurst`, `streamOpensPerSec`,
+  `streamOpensBurst`, `datagramsIngressPerSec` and `datagramsIngressBurst`.
+  Normalize native aliases to the corresponding WASM names. Reject
+  simultaneous duplicate rate fields.
+
+Host objects and logging controls stay out of normalized wire options.
+
+### Pacer and receiver diagnostics
+
+For 32 packets per clump at 75,000 packets/s, use a 426,666 ns interval.
+Preserve the cursor through two clump intervals inclusive and restart above
+that threshold. Attempt one nonblocking diagnostic send per frame, even on
+EAGAIN. After a failure, issue no more sends.

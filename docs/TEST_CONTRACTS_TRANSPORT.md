@@ -212,7 +212,7 @@ only its own session hook. A successful transfer leaves the reader in charge.
 The local pacer smoke test schedules 2,000 clumps of 32 at 75,000 packets/s.
 Mean scheduling cost must be below one tenth of the nominal interval, and
 mean interdeparture spacing at least three quarters of that interval.
-Scheduler delays can increase spacing. These are local smoke thresholds.
+Round both thresholds down to whole nanoseconds. Scheduler delays can increase spacing. These are local smoke thresholds.
 
 The WASM CONNECT fixture encoder emits exactly five pseudo-fields, namely
 `:method`, `:protocol`, `:scheme`, `:authority` and `:path`. The Rust QPACK
