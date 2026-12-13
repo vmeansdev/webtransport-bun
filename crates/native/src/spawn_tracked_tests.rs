@@ -312,9 +312,50 @@ fn abort_unknown_server_returns_zero() {
 }
 
 #[test]
-fn drop_guard_none_is_noop() {
-    let guard = DropGuard { f: None };
-    drop(guard);
+fn drop_guard_releases_exactly_one_slot_unless_the_callback_was_taken() {
+    use std::sync::atomic::AtomicUsize;
+    let slots = Arc::new(AtomicUsize::new(2));
+    let make = || {
+        let slots = Arc::clone(&slots);
+        DropGuard::new(move || {
+            slots.fetch_sub(1, Ordering::SeqCst);
+        })
+    };
+    let armed = make();
+    let mut transferred = make();
+    assert_eq!(slots.load(Ordering::SeqCst), 2);
+    drop(armed);
+    assert_eq!(
+        slots.load(Ordering::SeqCst),
+        1,
+        "armed guard must release once"
+    );
+    let release = transferred.f.take().expect("installed callback");
+    drop(transferred);
+    assert_eq!(
+        slots.load(Ordering::SeqCst),
+        1,
+        "empty guard cannot release the transferred slot"
+    );
+    release();
+    assert_eq!(slots.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn drop_guard_only_calls_the_installed_callback() {
+    let source = include_str!("spawn_tracked.rs");
+    let file = syn::parse_file(source).unwrap();
+    let expected: syn::ItemImpl = syn::parse_quote! {
+        impl Drop for DropGuard {
+            fn drop(&mut self) {
+                if let Some(f) = self.f.take() { f(); }
+            }
+        }
+    };
+    assert!(
+        file.items.contains(&syn::Item::Impl(expected)),
+        "DropGuard must have no other drop effects"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
