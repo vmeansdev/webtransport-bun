@@ -29,7 +29,10 @@ export function checkDocCrossLinks(): void {
 	if (existsSync(AGENTS_PATH)) {
 		files.push(AGENTS_PATH);
 		const agentsText = readFileSync(AGENTS_PATH, "utf8");
-		const lineCount = agentsText.split("\n").length;
+		const separators = agentsText.split("\n").length - 1;
+		const lineCount =
+			separators +
+			(agentsText.length > 0 && !agentsText.endsWith("\n") ? 1 : 0);
 		if (lineCount > AGENTS_MAX_LINES) {
 			report(
 				relative(ROOT, AGENTS_PATH),

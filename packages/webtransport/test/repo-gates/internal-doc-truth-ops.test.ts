@@ -193,14 +193,39 @@ describe("operational alert examples", () => {
 		expect(ok.status, ok.stderr).toBe(0);
 	});
 
-	it("rejects an oversized AGENTS.md file", () => {
-		const bloated = runPolicy((_fixture, root) => {
-			const lines = Array.from({ length: 105 }, (_, i) => `- line ${i + 1}`);
-			writeFileSync(join(root, "AGENTS.md"), lines.join("\n"));
+	for (const ending of ["", "\n", "\r\n"]) {
+		it(`accepts 100 AGENTS.md lines with ending ${JSON.stringify(ending)}`, () => {
+			const exact = runPolicy((_fixture, root) => {
+				const lines = Array.from({ length: 100 }, (_, i) => `- line ${i + 1}`);
+				writeFileSync(
+					join(root, "AGENTS.md"),
+					lines.join(ending || "\n") + ending,
+				);
+			});
+			expect(exact.status, exact.stderr).toBe(0);
 		});
-		expect(bloated.status).toBe(1);
-		expect(bloated.stderr).toContain("AGENTS.md");
-		expect(bloated.stderr).toContain("max 100");
+	}
+
+	for (const ending of ["", "\n", "\r\n"]) {
+		it(`rejects 101 AGENTS.md lines with ending ${JSON.stringify(ending)}`, () => {
+			const bloated = runPolicy((_fixture, root) => {
+				const lines = Array.from({ length: 101 }, (_, i) => `- line ${i + 1}`);
+				writeFileSync(
+					join(root, "AGENTS.md"),
+					lines.join(ending || "\n") + ending,
+				);
+			});
+			expect(bloated.status).toBe(1);
+			expect(bloated.stderr).toContain("AGENTS.md");
+			expect(bloated.stderr).toContain("101 lines (max 100)");
+		});
+	}
+	it("counts a final blank line in AGENTS.md", () => {
+		const blank = runPolicy((_fixture, root) =>
+			writeFileSync(join(root, "AGENTS.md"), "item\n".repeat(100) + "\n"),
+		);
+		expect(blank.status).toBe(1);
+		expect(blank.stderr).toContain("101 lines (max 100)");
 	});
 
 	it("rejects a contradictory no-environment-override claim in ARCHITECTURE.md", () => {
