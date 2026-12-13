@@ -119,11 +119,7 @@ function settle<T>(promise: Promise<T>, label: string) {
 	return withTimeout(
 		promise.then(
 			(value) => ({ ok: true as const, value }),
-			(err: { code?: string; message?: string }) => ({
-				ok: false as const,
-				code: err?.code,
-				message: String(err?.message ?? err),
-			}),
+			(error: unknown) => ({ ok: false as const, error }),
 		),
 		WAIT_MS,
 		label,
@@ -131,6 +127,39 @@ function settle<T>(promise: Promise<T>, label: string) {
 }
 
 const SECRET = "boom-secret-7f3a";
+// Keep the original rejection: Error.message, stack and cause need not be
+// enumerable. The two peer promises can also resolve with ordinary records.
+function exposesSecret(value: unknown, seen = new Set<object>()): boolean {
+	if (typeof value !== "object" || value === null)
+		return String(value).includes(SECRET);
+	if (seen.has(value)) return false;
+	seen.add(value);
+	return Reflect.ownKeys(value).some(
+		(key) =>
+			String(key).includes(SECRET) ||
+			exposesSecret(Reflect.get(value, key), seen),
+	);
+}
+
+test("peer disclosure probe inspects hidden error fields and nested causes", async () => {
+	const error = new Error("public", { cause: new Error("safe") });
+	Object.defineProperty(error, "cycle", { value: error });
+	expect(exposesSecret(error)).toBe(false);
+	error.stack = SECRET;
+	expect(exposesSecret(error)).toBe(true);
+	error.stack = "safe stack";
+	error.cause = new Error(SECRET);
+	expect(exposesSecret(await settle(Promise.reject(error), "peer error"))).toBe(
+		true,
+	);
+	const result = Object.defineProperty({ closeCode: 0 }, Symbol("detail"), {
+		value: SECRET,
+	});
+	expect(
+		exposesSecret(await settle(Promise.resolve(result), "peer close")),
+	).toBe(true);
+});
+
 const ENGINES: Engine[] = ["native", "wasm"];
 const SURFACES: Surface[] = ["root", "portable"];
 const FAILURES: Failure[] = ["throw", "reject"];
@@ -168,7 +197,7 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 							);
 							const ready = await settle(first.ready, "peer ready");
 							const closed = await settle(first.closed, "peer closed");
-							expect(JSON.stringify({ ready, closed })).not.toContain(SECRET);
+							expect(exposesSecret({ ready, closed })).toBe(false);
 							expect(ready.ok).toBe(true);
 							expect(closed).toEqual({
 								ok: true,

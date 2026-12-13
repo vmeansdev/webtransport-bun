@@ -8,8 +8,9 @@ import {
 	WasmWebTransport,
 } from "../../../src/wasm/api.js";
 import { WasmEndpoint } from "../../../src/wasm/endpoint/endpoint.js";
+import { generateCert } from "../../../src/wasm/server/wasm-cert.js";
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
-import { readWithTimeout } from "../../helpers/harness.js";
+import { readWithTimeout, withTimeout } from "../../helpers/harness.js";
 import { wasmAvailable } from "../../helpers/wasm-availability.js";
 import {
 	droppableTransportPair,
@@ -20,6 +21,104 @@ import {
 } from "../../helpers/wasm-limits-setup.js";
 
 describe("wasm resource governor (Task 6 RED)", () => {
+	test.skipIf(!wasmAvailable)(
+		"real SNI rejection and certificate selection reach both the engine and manager metrics",
+		async () => {
+			const relay = new InMemoryRelay();
+			const options = normalizeWasmEndpointOptions({});
+			const address = "127.0.0.1";
+			const serverAddr = `${address}:4433`;
+			const fallback = generateCert(wasm, "unknown.example", 14);
+			const known = generateCert(wasm, "known.example", 14);
+			let accepted = 0;
+			const server = WasmTransportManager.create(
+				wasm,
+				relay.endpoint({ address, port: 4433 }),
+				true,
+				serverAddr,
+				"127.0.0.1:5544",
+				() => {
+					accepted++;
+				},
+				options,
+			);
+			const checkCounts = (
+				unknownSniRejectedCount: number,
+				sniCertSelections: number,
+				defaultCertSelections: number,
+			) => {
+				const expected = {
+					unknownSniRejectedCount,
+					sniCertSelections,
+					defaultCertSelections,
+				};
+				expect(JSON.parse(server.endpoint.tlsSnapshot())).toMatchObject(
+					expected,
+				);
+				expect(server.metricsSnapshot()).toMatchObject(expected);
+			};
+			const handshake = async (
+				serverName: string,
+				port: number,
+				pin: string,
+			) => {
+				const client = WasmTransportManager.create(
+					wasm,
+					relay.endpoint({ address, port }),
+					false,
+					`${address}:${port}`,
+					serverAddr,
+					null,
+					options,
+					pin,
+				);
+				try {
+					await withTimeout(
+						client.connectClient(serverName).ready,
+						3000,
+						serverName,
+					);
+				} finally {
+					await client.close();
+				}
+			};
+			try {
+				await server.updateTls({
+					certPem: fallback.certPem,
+					keyPem: fallback.keyPem,
+					sni: [
+						{
+							serverName: "known.example",
+							certPem: known.certPem,
+							keyPem: known.keyPem,
+						},
+					],
+					unknownSniPolicy: "reject",
+				});
+				checkCounts(0, 0, 0);
+				// Pin the actual fallback leaf on both unknown-name attempts. Only
+				// the server's policy changes whether that leaf may be served.
+				await expect(
+					handshake("unknown.example", 5544, fallback.hashBase64),
+				).rejects.toMatchObject({ code: "E_TLS" });
+				expect(accepted).toBe(0);
+				checkCounts(1, 0, 0);
+
+				await handshake("known.example", 5545, known.hashBase64);
+				expect(accepted).toBe(1);
+				checkCounts(1, 1, 0);
+
+				await server.updateTls({ unknownSniPolicy: "default" });
+				await handshake("unknown.example", 5546, fallback.hashBase64);
+				expect(accepted).toBe(2);
+				checkCounts(1, 1, 1);
+			} finally {
+				await server.close();
+			}
+		},
+		15_000,
+	);
+
 	test.skipIf(!wasmAvailable)(
 		"real wasm host tokens keep bytes reserved until the host releases them",
 		async () => {
