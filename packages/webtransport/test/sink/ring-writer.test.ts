@@ -66,7 +66,9 @@ test("backpressure preserves the terminal reserve and commits once", () => {
 		word(pos + 28),
 	]).toEqual([64, 5, 32, 91]);
 	expect([wide(pos + 8), wide(pos + 16)]).toEqual([timestamp, offset]);
-	expect(new Uint8Array(view.buffer, pos + 32, 32)).toEqual(resetPayload);
+	expect([...new Uint8Array(view.buffer, pos + 32, 32)]).toEqual([
+		...resetPayload,
+	]);
 	writer.setExited();
 	expect(writer.state()).toBe(2);
 });
@@ -106,8 +108,8 @@ test("pad a short remainder or emit WRAP before a larger record", () => {
 		expect(word(64)).toBe(size === 80 ? 1024 : 1184);
 		const pos = size === 80 ? 192 + 896 : 192;
 		expect(word(pos + 24)).toBe(size);
-		expect(new Uint8Array(view.buffer, pos + 32, size)).toEqual(
-			new Uint8Array(size).fill(42),
+		expect([...new Uint8Array(view.buffer, pos + 32, size)]).toEqual(
+			Array(size).fill(42),
 		);
 	}
 });
