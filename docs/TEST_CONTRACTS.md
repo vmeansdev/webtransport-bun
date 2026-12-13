@@ -162,3 +162,11 @@ These checks exercise implementation details outside the public API.
   is no longer an untaken handle.
 - A blocked-writer fixture needs at least one writer. Setup failures must
   reach the caller unchanged before the fixture can claim backpressure.
+- Read-group preparation requires positive credit and an unused key. Only
+  one feeder can claim a key. The data and batch counters include successful
+  reads of zero bytes and reads discarded after a cancellation race.
+- Retry native server startup only for address-in-use errors while attempts
+  remain, waiting 100 ms before the next attempt. An explicit host preserves
+  the operating system's IPv6 default. With a requested UDP send-buffer size,
+  require the effective size to reach the requested floor. Distinguish a
+  startup timeout from a disconnected startup channel.

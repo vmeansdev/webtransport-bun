@@ -1896,6 +1896,13 @@ byte and packet counters to zero.
 
 ### Endpoint normalization and ticket storage
 
+The WASM HTTP/3 control stream buffers a partial frame. A second complete
+SETTINGS frame closes that connection with `H3_FRAME_UNEXPECTED` (0x105).
+A complete first SETTINGS frame ending inside an identifier or value closes
+it with `H3_FRAME_ERROR` (0x106) before any fields take effect. Repeated
+identifiers within a single frame retain the last value. See
+[RFC 9114 sections 7.1 and 7.2.4](https://www.rfc-editor.org/rfc/rfc9114.html#section-7.1).
+
 At the WASM endpoint boundary preserve explicit false and zero values. Omit
 unspecified optional settings unless a preset supplies them. A positive QPACK
 capacity defaults blocked streams to 16. An explicit capacity of zero disables

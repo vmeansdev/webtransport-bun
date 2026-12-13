@@ -134,6 +134,21 @@ fn invalid_first_settings_never_commits_partial_state_or_accepts_a_later_frame()
 }
 
 #[test]
+fn closing_connection_ignores_its_first_settings_frame() {
+    let (mut server, h, sid) = server_with_flow_session(2);
+    server.close_conn_protocol_error(h, 0x107, b"earlier frame too large");
+    let s = server.sessions.get_mut(&h).unwrap();
+    s.control_rx = settings_with_credit();
+    server.parse_control(h);
+    let s = &server.sessions[&h];
+    assert!(!s.settings_received);
+    assert!(s.peer_settings.is_none());
+    assert_eq!(limits(&s.flow[&sid]), (None, None, None));
+    assert!(s.control_rx.is_empty());
+    assert_control_close(&mut server, 0x107);
+}
+
+#[test]
 fn duplicate_settings_reaches_only_the_offending_peer() {
     let (mut server, mut client, cid) = establish_pair(2);
     let offending = only_conn(&server);

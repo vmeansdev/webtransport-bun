@@ -76,6 +76,7 @@ describe("server datagram driver", () => {
 		expect(value(stdout, "down")).toBe("50");
 		// Server and client drivers share this process: at least one pump each.
 		expect(Number(value(stdout, "pumpsSpawned"))).toBeGreaterThanOrEqual(2);
+		expect(Number(value(stdout, "pumpsLive"))).toBeGreaterThanOrEqual(2);
 	}, 20_000);
 
 	it("WTRANSPORT_DATAGRAM_PUMP=0 selects the inline path and spawns no pump", async () => {

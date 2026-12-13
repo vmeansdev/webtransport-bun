@@ -277,7 +277,10 @@ consumer is backpressure by construction.
 - **Server stream reads:** one process-level read group serves every
   server-accepted stream. JS grants each stream read credit, and one
   `next(maxEntries)` crossing returns the queued chunks of every stream that
-  has credit (at most 4096 entries and 1 MiB). Client streams, and every
+  has credit. A crossing takes at most 4096 entries. Its byte target is
+  1 MiB, but the first entry can exceed it to ensure progress. Terminal
+  entries cost no bytes. The feeder counts each data read in `data_entries`
+  and its batched subset in `batched_entries`. Client streams, and every
   stream with `WEBTRANSPORT_STREAM_READ_GROUP=0`, pull per stream instead. See
   `docs/SPEC.md`, "Incoming stream chunk delivery".
 - Nothing is read from QUIC for a queue that is full: the byte budgets below
