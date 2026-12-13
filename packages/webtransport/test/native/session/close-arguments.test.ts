@@ -38,6 +38,10 @@ const BAD: { label: string; info: (key: string) => Record<string, unknown> }[] =
 		{ label: "code 1.5", info: (k) => ({ [k]: 1.5 }) },
 		{ label: "code NaN", info: (k) => ({ [k]: Number.NaN }) },
 		{ label: "code 2**32", info: (k) => ({ [k]: 2 ** 32 }) },
+		{
+			label: "342 three-byte characters",
+			info: () => ({ reason: "€".repeat(342) }),
+		},
 		{ label: "1025-byte reason", info: () => ({ reason: "a".repeat(1025) }) },
 		{
 			label: "1025-byte multi-byte reason",
@@ -203,6 +207,7 @@ describe("close() argument validation", () => {
 					[0, ""],
 					[MAX_CODE, multibyte],
 					[0, "😀".repeat(256)],
+					[1, `${"€".repeat(341)}a`],
 				];
 				for (const [code, reason] of cases) {
 					const p = await make();
