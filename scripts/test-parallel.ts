@@ -19,7 +19,7 @@
  *
  * So for a coverage run, name with --together the directories whose tests
  * carry the function coverage that is floored: their files run in one
- * process (one job of the pool, started first) and its counts are whole.
+ * process (first job within the pool) and its counts are whole.
  *
  * Usage: bun scripts/test-parallel.ts [dir=packages] [--workers N]
  *        [--coverage-dir DIR] [--together DIR]... [--ignore GLOB]...
@@ -117,25 +117,37 @@ async function run(paths: string[]): Promise<Run> {
 const inGroup = (file: string) =>
 	together.some((d) => file.startsWith(d.endsWith("/") ? d : `${d}/`));
 const group = files.filter(inGroup);
+// Keep the smoke test's wall-clock process cleanup checks away from
+// competing child processes. Explicit coverage groups stay intact.
+const standalone = files.filter((file) => !inGroup(file));
+const smoke =
+	"packages/webtransport/test/repo-gates/internal-package-artifact.test.ts";
+const beforePool = standalone.includes(smoke) ? [smoke] : undefined;
 const queue: string[][] = [
 	...(group.length > 0 ? [group] : []),
-	...files.filter((f) => !inGroup(f)).map((f) => [f]),
+	...standalone.filter((f) => f !== smoke).map((f) => [f]),
 ];
 const started = performance.now();
 const failed: string[][] = [];
 const slowest: { file: string; seconds: number }[] = [];
 let tests = 0;
+async function runAndRecord(job: string[]) {
+	const result = await run(job);
+	const file = job.length === 1 ? (job[0] ?? "") : together.join(" + ");
+	slowest.push({ file, seconds: result.seconds });
+	if (result.code === 0) tests += result.tests;
+	else {
+		console.log(
+			`FAILED ${job === beforePool ? "before" : "in"} pool: ${file}\n${result.output}`,
+		);
+		failed.push(job);
+	}
+}
+if (beforePool) await runAndRecord(beforePool);
 await Promise.all(
 	Array.from({ length: Math.min(workers, queue.length) }, async () => {
 		for (let job = queue.shift(); job; job = queue.shift()) {
-			const result = await run(job);
-			const file = job.length === 1 ? (job[0] ?? "") : together.join(" + ");
-			slowest.push({ file, seconds: result.seconds });
-			if (result.code === 0) tests += result.tests;
-			else {
-				console.log(`FAILED in pool: ${file}\n${result.output}`);
-				failed.push(job);
-			}
+			await runAndRecord(job);
 		}
 	}),
 );
@@ -147,7 +159,11 @@ for (const job of failed) {
 	const again = await run(job);
 	tests += again.tests;
 	if (again.code === 0) {
-		console.log(`passed alone, failed in the pool: ${name}`);
+		console.log(
+			job === beforePool
+				? `passed on retry, failed before the pool: ${name}`
+				: `passed alone, failed in the pool: ${name}`,
+		);
 		continue;
 	}
 	console.log(`FAILED again: ${name}\n${again.output}`);
