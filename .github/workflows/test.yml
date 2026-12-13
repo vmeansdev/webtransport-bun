@@ -378,7 +378,12 @@ jobs:
           toolchain: 1.95.0
           targets: i686-unknown-linux-gnu
       - name: Install 32-bit C toolchain
-        run: sudo apt-get update && sudo apt-get install -y gcc-multilib
+        # gcc-multilib comes from Ubuntu. Keep unrelated third-party feeds
+        # on the runner out of this install while retaining signature checks.
+        run: |
+          ubuntu=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+          sudo apt-get "${ubuntu[@]}" update
+          sudo apt-get "${ubuntu[@]}" install -y gcc-multilib
       - name: Test WASM crate on i686
         run: cargo test --manifest-path crates/wasm/Cargo.toml --target i686-unknown-linux-gnu
   fault-matrix:
