@@ -382,7 +382,7 @@ describe("TLS contract (P0.3)", () => {
 					},
 					REFUSED_CONNECT_RETRY_MS,
 				),
-			).rejects.toThrow(/E_TLS|certificate|peer/i);
+			).rejects.toMatchObject({ code: "E_TLS" });
 		} finally {
 			await server.close();
 		}
@@ -467,7 +467,7 @@ describe("TLS contract (P0.3)", () => {
 					},
 					REFUSED_CONNECT_RETRY_MS,
 				),
-			).rejects.toThrow(/E_TLS|certificate|peer/i);
+			).rejects.toMatchObject({ code: "E_TLS" });
 			const metrics = server.metricsSnapshot();
 			expect(metrics.unknownSniRejectedCount).toBeGreaterThanOrEqual(1);
 		} finally {
@@ -566,7 +566,7 @@ describe("TLS contract (P0.3)", () => {
 					},
 					REFUSED_CONNECT_RETRY_MS,
 				),
-			).rejects.toThrow(/E_TLS|certificate|peer/i);
+			).rejects.toMatchObject({ code: "E_TLS" });
 
 			const updated = await connectWithRetry(`https://127.0.0.1:${port}`, {
 				tls: { caPem: apiOneNext.certPem, serverName: "api.one.test" },
@@ -604,7 +604,7 @@ describe("TLS contract (P0.3)", () => {
 					},
 					REFUSED_CONNECT_RETRY_MS,
 				),
-			).rejects.toThrow(/E_TLS|certificate|peer/i);
+			).rejects.toMatchObject({ code: "E_TLS" });
 
 			const second = await connectWithRetry(`https://127.0.0.1:${port}`, {
 				tls: { caPem: apiTwo.certPem, serverName: "api.two.test" },
@@ -763,12 +763,20 @@ describe("TLS contract (P0.3)", () => {
 			await server.updateTls({ sniRemove: ["*.WILD.example"] });
 			expect(server.tlsSnapshot().sniServerNames).toEqual(["seed.example"]);
 
-			await expect(server.removeSniCert(" Missing.EXAMPLE. ")).rejects.toThrow(
+			const missingName = server.removeSniCert(" Missing.EXAMPLE. ");
+			await expect(missingName).rejects.toMatchObject({
+				code: "E_INVALID_ARGUMENT",
+			});
+			await expect(missingName).rejects.toThrow(
 				/unknown serverName entry: missing\.example$/,
 			);
-			await expect(
-				server.updateTls({ sniRemove: ["BÜCHER.missing"] }),
-			).rejects.toThrow(/unknown serverName entry: xn--bcher-kva\.missing$/);
+			const missingIdn = server.updateTls({ sniRemove: ["BÜCHER.missing"] });
+			await expect(missingIdn).rejects.toMatchObject({
+				code: "E_INVALID_ARGUMENT",
+			});
+			await expect(missingIdn).rejects.toThrow(
+				/unknown serverName entry: xn--bcher-kva\.missing$/,
+			);
 			await expect(server.removeSniCert("bad name")).rejects.toThrow(
 				/E_INVALID_ARGUMENT: .*invalid serverName: bad name/,
 			);
@@ -857,7 +865,7 @@ describe("TLS contract (P0.3)", () => {
 					},
 					REFUSED_CONNECT_RETRY_MS,
 				),
-			).rejects.toThrow(/E_TLS|certificate|peer/i);
+			).rejects.toMatchObject({ code: "E_TLS" });
 		} finally {
 			await server.close();
 			initialDefault.cleanup();

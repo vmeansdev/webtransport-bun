@@ -1,15 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import {
-	connectWasm,
-	connectWasmUnified,
-	createWasmServer,
-} from "../../../src/wasm/api.js";
-import type { WasmModule } from "../../../src/wasm/endpoint/endpoint.js";
-import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
-import type { WebTransportLike } from "../../../src/shared/shared.js";
 import type { nativeToWebTransportLike } from "../../../src/native/facade/webtransport-like-native.js";
+import type { WebTransportLike } from "../../../src/shared/shared.js";
+import { connectWasmUnified, createWasmServer } from "../../../src/wasm/api.js";
 import type { wasmToWebTransportLike } from "../../../src/wasm/facade/webtransport-like-wasm.js";
-import { nextWithTimeout, readWithTimeout } from "../../helpers/harness.js";
+import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
+import {
+	nextWithTimeout,
+	readWithTimeout,
+	withTimeout,
+} from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
@@ -24,30 +23,6 @@ const wasm = wasmAvailable
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-/** Drain the first chunk emitted by a WtBidiStream's readable. */
-async function readFirst(
-	readable: ReadableStream<Uint8Array>,
-	timeoutMs = 5000,
-): Promise<Uint8Array | null> {
-	const reader = readable.getReader();
-	try {
-		const deadline = Date.now() + timeoutMs;
-		while (Date.now() < deadline) {
-			const remainingMs = Math.max(1, deadline - Date.now());
-			const { value, done } = await readWithTimeout(
-				reader,
-				remainingMs,
-				"first readable chunk",
-			);
-			if (done) return null;
-			if (value && value.length > 0) return value;
-		}
-		return null;
-	} finally {
-		reader.releaseLock();
-	}
-}
-
 describe("unified WebTransportLike contract (wasm backend)", () => {
 	test.skipIf(!wasmAvailable)(
 		"connect + datagram echo + bidi echo through WebTransportLike only",
@@ -60,8 +35,9 @@ describe("unified WebTransportLike contract (wasm backend)", () => {
 				(session) => {
 					session.onDatagram((d) => session.sendDatagram(d));
 					session.onIncomingStream((stream) => {
-						stream.onData((data) => {
+						stream.onData((data, fin) => {
 							if (data.length > 0) stream.write(data);
+							if (fin) void stream.finish();
 						});
 					});
 				},
@@ -97,9 +73,19 @@ describe("unified WebTransportLike contract (wasm backend)", () => {
 			const bidi = await client.createBidirectionalStream();
 			const writer = bidi.writable.getWriter();
 			await writer.write(enc.encode("udp-stream"));
-			const echoed = await readFirst(bidi.readable);
-			expect(echoed).not.toBeNull();
-			expect(dec.decode(echoed as Uint8Array)).toBe("udp-stream");
+			await writer.close();
+			const echoReader = bidi.readable.getReader();
+			const chunks: Uint8Array[] = [];
+			for (;;) {
+				const part = await readWithTimeout(
+					echoReader,
+					5000,
+					"bidi echo through FIN",
+				);
+				if (part.done) break;
+				chunks.push(part.value);
+			}
+			expect(Buffer.concat(chunks)).toEqual(Buffer.from("udp-stream"));
 
 			client.close();
 			manager.close();
@@ -276,21 +262,13 @@ describe("unified WebTransportLike contract (wasm backend)", () => {
 			const serverUdp = await BunUdpTransport.bind("127.0.0.1", 0);
 			const PORT = serverUdp.localPort as number;
 			let errorSeen = false;
+			const stopped = Promise.withResolvers<number>();
 			const server = createWasmServer(
 				wasm,
 				serverUdp,
 				(session) => {
 					session.onIncomingStream((stream) => {
-						// Keep sending after the client cancels.
-						let n = 0;
-						const iv = setInterval(() => {
-							if (n++ > 20) return clearInterval(iv);
-							try {
-								stream.writeAll(enc.encode(`chunk-${n}`)).catch(() => {});
-							} catch {
-								clearInterval(iv);
-							}
-						}, 5);
+						stream.onStopped(stopped.resolve);
 					});
 				},
 				`127.0.0.1:${PORT}`,
@@ -298,7 +276,7 @@ describe("unified WebTransportLike contract (wasm backend)", () => {
 			);
 
 			const clientUdp = await BunUdpTransport.connect("127.0.0.1", PORT);
-			const { session, manager } = await connectWasm(
+			const { transport, manager } = await connectWasmUnified(
 				wasm,
 				clientUdp,
 				"localhost",
@@ -308,53 +286,40 @@ describe("unified WebTransportLike contract (wasm backend)", () => {
 			manager.onCallbackError = () => {
 				errorSeen = true;
 			};
-			await session.ready;
-
-			const stream = session.createBidirectionalStream();
-			stream.write(enc.encode("hi"));
-			// Wire a readable and cancel it immediately.
-			const readable = new ReadableStream<Uint8Array>({
-				start(controller) {
-					stream.onData((d: Uint8Array) => {
-						try {
-							controller.enqueue(d);
-						} catch {}
-					});
-				},
-				cancel() {
-					stream.stop(0);
-				},
-			});
-			const reader = readable.getReader();
-			await reader.cancel();
-
-			// Let the server keep sending; a clean cancel must not spew errors.
-			await new Promise((r) => setTimeout(r, 300));
-			expect(errorSeen).toBe(false);
-
-			manager.close();
-			server.close();
-			clientUdp.close();
-			serverUdp.close();
+			try {
+				await transport.ready;
+				const stream = await transport.createBidirectionalStream();
+				const writer = stream.writable.getWriter();
+				await writer.write(enc.encode("hi"));
+				await stream.readable.cancel();
+				expect(
+					await withTimeout(stopped.promise, 5000, "peer STOP_SENDING"),
+				).toBe(0);
+				await writer.close();
+				expect(errorSeen).toBe(false);
+			} finally {
+				manager.close();
+				server.close();
+				clientUdp.close();
+				serverUdp.close();
+			}
 		},
 		20_000,
 	);
 
-	// Regression: a pending reader.read() on an open stream must settle (error
-	// or done), not hang forever, when the underlying connection goes away.
+	// A pending stream read rejects with the session error on connection loss.
 	test.skipIf(!wasmAvailable)(
 		"stream readers settle when the connection closes",
 		async () => {
 			const serverUdp = await BunUdpTransport.bind("127.0.0.1", 0);
 			const PORT = serverUdp.localPort as number;
-			let serverSession: { close: () => void } | null = null;
+			const accepted = Promise.withResolvers<void>();
 			const server = createWasmServer(
 				wasm,
 				serverUdp,
 				(session) => {
-					serverSession = session;
 					session.onIncomingStream(() => {
-						// Accept the stream but never reply — the client reader waits.
+						accepted.resolve();
 					});
 				},
 				`127.0.0.1:${PORT}`,
@@ -378,27 +343,15 @@ describe("unified WebTransportLike contract (wasm backend)", () => {
 			const reader = bidi.readable.getReader();
 			const pendingRead = readWithTimeout(
 				reader,
-				20_000,
-				"wasm stream reader settles on connection close",
-			).then(
-				(r) => ({ settled: true as const, done: r.done, errored: false }),
-				() => ({ settled: true as const, done: true, errored: true }),
+				10000,
+				"stream reader after connection close",
 			);
-
-			// Give the stream a moment to reach the server, then drop the server
-			// endpoint entirely — the client sees the connection die (idle/close).
-			await new Promise((r) => setTimeout(r, 300));
-			expect(serverSession).not.toBeNull();
+			await withTimeout(accepted.promise, 5000, "server accepted stream");
 			server.close();
 			serverUdp.close();
-
-			const outcome = await Promise.race([
-				pendingRead,
-				new Promise<{ settled: false }>((r) =>
-					setTimeout(() => r({ settled: false }), 20_000),
-				),
-			]);
-			expect(outcome.settled).toBe(true);
+			await expect(pendingRead).rejects.toMatchObject({
+				code: "E_SESSION_CLOSED",
+			});
 
 			transport.close();
 			manager.close();

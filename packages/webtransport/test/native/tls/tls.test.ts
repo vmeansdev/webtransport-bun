@@ -116,7 +116,10 @@ describe("TLS contract (P0.3)", () => {
 		// Empty array = silent pinning downgrade.
 		await expect(
 			connect("https://127.0.0.1:65530", { serverCertificateHashes: [] }),
-		).rejects.toThrow(/must be a non-empty array/);
+		).rejects.toMatchObject({
+			code: "E_INVALID_ARGUMENT",
+			message: expect.stringContaining("must be a non-empty array"),
+		});
 		// Wrong byte length (2 bytes, not 32).
 		await expect(
 			connect("https://127.0.0.1:65530", {
@@ -124,7 +127,10 @@ describe("TLS contract (P0.3)", () => {
 					{ algorithm: "sha-256", value: new Uint8Array(2) },
 				],
 			}),
-		).rejects.toThrow(/must be exactly 32 bytes/);
+		).rejects.toMatchObject({
+			code: "E_INVALID_ARGUMENT",
+			message: expect.stringContaining("must be exactly 32 bytes"),
+		});
 		// Unsupported algorithm.
 		await expect(
 			connect("https://127.0.0.1:65530", {
@@ -135,26 +141,38 @@ describe("TLS contract (P0.3)", () => {
 					},
 				],
 			}),
-		).rejects.toThrow(/only supports algorithm/);
+		).rejects.toMatchObject({
+			code: "E_UNSUPPORTED_ARGUMENT",
+			message: expect.stringContaining("only supports algorithm"),
+		});
 	});
 
 	it("connect with serverName override uses host for SNI (connect-path smoke)", async () => {
+		const identity = {
+			certPem: generatedCert.certPem,
+			keyPem: generatedCert.keyPem,
+		};
 		const server = createServer({
 			port: 0,
-			tls: { certPem: "", keyPem: "" },
+			tls: {
+				...identity,
+				sni: [{ serverName: "override.test", ...identity }],
+				unknownSniPolicy: "reject",
+			},
 			onSession: () => {},
 		});
-
-		const client = await connectWithRetry(
-			`https://127.0.0.1:${server.address.port}`,
-			{
-				tls: { insecureSkipVerify: true, serverName: "localhost" },
-			},
-		);
 		try {
-			expect(client.id).toBeDefined();
+			const client = await connectWithin(
+				`https://127.0.0.1:${server.address.port}`,
+				{ tls: { insecureSkipVerify: true, serverName: "override.test" } },
+			);
+			try {
+				expect(server.metricsSnapshot().sniCertSelections).toBe(1);
+				expect(server.metricsSnapshot().defaultCertSelections).toBe(0);
+			} finally {
+				client.close();
+			}
 		} finally {
-			client.close();
 			await server.close();
 		}
 	}, 15000);
@@ -263,12 +281,15 @@ describe("TLS contract (P0.3)", () => {
 
 		try {
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
+				connectWithin(`https://127.0.0.1:${server.address.port}`, {
 					tls: {
 						caPem: "-----BEGIN NOT-A-CERT-----\nxxx\n-----END NOT-A-CERT-----",
 					},
 				}),
-			).rejects.toThrow(/E_TLS/);
+			).rejects.toMatchObject({
+				code: "E_TLS",
+				message: expect.stringContaining("no valid CA certificate found"),
+			});
 		} finally {
 			await server.close();
 		}
@@ -283,13 +304,16 @@ describe("TLS contract (P0.3)", () => {
 
 		try {
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
+				connectWithin(`https://127.0.0.1:${server.address.port}`, {
 					tls: {
 						caPem:
 							"-----BEGIN CERTIFICATE-----\n!!not-base64!!\n-----END CERTIFICATE-----",
 					},
 				}),
-			).rejects.toThrow(/E_TLS: invalid CA PEM/);
+			).rejects.toMatchObject({
+				code: "E_TLS",
+				message: expect.stringContaining("invalid CA PEM"),
+			});
 		} finally {
 			await server.close();
 		}
@@ -305,15 +329,16 @@ describe("TLS contract (P0.3)", () => {
 		try {
 			// Valid PEM framing + base64 payload, but payload is not a valid X.509 cert.
 			await expect(
-				connectWithRetry(`https://127.0.0.1:${server.address.port}`, {
+				connectWithin(`https://127.0.0.1:${server.address.port}`, {
 					tls: {
 						caPem:
 							"-----BEGIN CERTIFICATE-----\nAQIDBAUGBwgJCgsMDQ4PEA==\n-----END CERTIFICATE-----",
 					},
 				}),
-			).rejects.toThrow(
-				/E_TLS: CA PEM parsed but no certificates were accepted/,
-			);
+			).rejects.toMatchObject({
+				code: "E_TLS",
+				message: expect.stringContaining("no certificates were accepted"),
+			});
 		} finally {
 			await server.close();
 		}

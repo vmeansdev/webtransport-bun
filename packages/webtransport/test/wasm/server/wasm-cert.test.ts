@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { X509Certificate } from "node:crypto";
+import {
+	createPrivateKey,
+	createPublicKey,
+	X509Certificate,
+} from "node:crypto";
 import {
 	generateCert,
 	serverCertificateHashes,
@@ -145,11 +149,18 @@ describe("wasm cert generation (P4)", () => {
 			);
 			expect(cert.certPem).toContain("BEGIN CERTIFICATE");
 			expect(cert.keyPem).toContain("BEGIN PRIVATE KEY");
-			expect(cert.hashBase64.length).toBeGreaterThan(0);
+			const publicKey = issued.publicKey.export({ format: "jwk" });
+			expect(publicKey).toMatchObject({ kty: "EC", crv: "P-256" });
+			expect(
+				createPublicKey(createPrivateKey(cert.keyPem)).export({
+					format: "jwk",
+				}),
+			).toEqual(publicKey);
 
 			// Recompute SHA-256 over the cert DER with the platform crypto and
 			// confirm it equals the hash the wasm backend advertised.
 			const der = b64ToBytes(cert.certDerBase64);
+			expect(Buffer.from(der)).toEqual(issued.raw);
 			const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", der));
 			expect(bytesToB64(digest)).toBe(cert.hashBase64);
 
@@ -157,7 +168,7 @@ describe("wasm cert generation (P4)", () => {
 			const hashes = serverCertificateHashes(cert);
 			expect(hashes).toHaveLength(1);
 			expect(hashes[0]?.algorithm).toBe("sha-256");
-			expect(hashes[0]?.value.length).toBe(32);
+			expect(hashes[0]?.value).toEqual(digest);
 		},
 	);
 
