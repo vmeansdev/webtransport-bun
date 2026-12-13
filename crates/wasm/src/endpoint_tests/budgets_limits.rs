@@ -31,7 +31,7 @@ fn rust_event_bytes_stay_reserved_through_bridge_transfer_and_teardown() {
     assert_eq!(endpoint.events.len(), 1, "limit+1 event is not retained");
 
     let encoded = endpoint.poll_event_encoded().expect("encoded event");
-    assert!(!encoded.is_empty());
+    assert_eq!(encoded, [3, 7, 0, 4, 1, 1, 1, 1, 1]);
     let transferred = endpoint.governor.snapshot(7, None);
     assert_eq!(transferred.queued_bytes_global, 4);
     assert_eq!(transferred.host_tokens_active, 1);
@@ -66,10 +66,7 @@ fn bridge_transfer_failure_fails_closed_instead_of_encoding_token_zero() {
         data: vec![2],
     });
 
-    assert!(
-        endpoint.poll_event_encoded().is_some(),
-        "first token transfers"
-    );
+    assert_eq!(endpoint.poll_event_encoded().unwrap(), [3, 1, 0, 1, 1, 1]);
     // The second transfer fails: the payload must never be delivered with
     // an unaccounted token-0, and the failure must be observable — the
     // affected connection fails closed with a Closed event instead of the
@@ -237,10 +234,7 @@ fn reliable_stream_data_larger_than_event_budget_is_backpressured_not_dropped() 
         received, payload,
         "reliable stream bytes must never be dropped"
     );
-    assert_ne!(
-        server.take_last_error().as_deref(),
-        Some("E_QUEUE_FULL: maxQueuedBytesPerStream reached"),
-    );
+    assert_eq!(server.take_last_error(), None);
 }
 
 #[test]
@@ -286,7 +280,7 @@ fn full_event_queue_backpressures_reliable_stream_reads_without_losing_bytes() {
         .take(MAX_PENDING_EVENTS)
         .collect();
 
-    client.stream_write(client_stream, b"queued-data");
+    assert_eq!(client.stream_write(client_stream, b"queued-data"), 11);
 
     for _ in 0..10 {
         let moved = relay_client_to_server(&mut client, &mut server)
@@ -303,7 +297,10 @@ fn full_event_queue_backpressures_reliable_stream_reads_without_losing_bytes() {
         Some("E_QUEUE_FULL: event queue item cap reached")
     );
 
-    assert!(server.poll_event().is_some(), "free one queue slot");
+    assert!(matches!(
+        server.poll_event(),
+        Some(WtEvent::Connected { conn: 9 })
+    ));
     assert!(matches!(
         server.events.back(),
         Some(WtEvent::StreamData { data, .. }) if data == b"queued-data"
@@ -412,45 +409,49 @@ fn releasing_one_host_token_resumes_other_connections_blocked_by_global_capacity
 
     let stream_a = stream_a.expect("client a stream");
     let stream_b = stream_b.expect("client b stream");
-    client_a.stream_write(stream_a, b"aaaa");
+    assert_eq!(client_a.stream_write(stream_a, b"aaaa"), 4);
 
-    let (first_conn, token_a) = 'token_a: loop {
-        let mut wire: Vec<(SocketAddr, SocketAddr, Vec<u8>)> = Vec::new();
-        for (dest, p) in drain2(&mut client_a) {
-            wire.push((a_addr, dest, p));
-        }
-        for (dest, p) in drain2(&mut client_b) {
-            wire.push((b_addr, dest, p));
-        }
-        for (dest, p) in drain2(&mut server) {
-            wire.push((saddr, dest, p));
-        }
-        let moved = !wire.is_empty();
-        for (src, dest, p) in wire {
-            let now = Instant::now();
-            if dest == saddr {
-                server.recv(now, src, &p);
-            } else if dest == a_addr {
-                client_a.recv(now, src, &p);
-            } else if dest == b_addr {
-                client_b.recv(now, src, &p);
+    let (first_conn, token_a) = 'token_a: {
+        for _ in 0..3000 {
+            let mut wire: Vec<(SocketAddr, SocketAddr, Vec<u8>)> = Vec::new();
+            for (dest, p) in drain2(&mut client_a) {
+                wire.push((a_addr, dest, p));
+            }
+            for (dest, p) in drain2(&mut client_b) {
+                wire.push((b_addr, dest, p));
+            }
+            for (dest, p) in drain2(&mut server) {
+                wire.push((saddr, dest, p));
+            }
+            let moved = !wire.is_empty();
+            for (src, dest, p) in wire {
+                let now = Instant::now();
+                if dest == saddr {
+                    server.recv(now, src, &p);
+                } else if dest == a_addr {
+                    client_a.recv(now, src, &p);
+                } else if dest == b_addr {
+                    client_b.recv(now, src, &p);
+                }
+            }
+            if let Some(encoded) = server.poll_event_encoded() {
+                if let Some((conn, _stream, _fin, data, token)) = decode_stream_data_event(&encoded)
+                {
+                    assert_eq!(data, b"aaaa");
+                    break 'token_a (conn, token);
+                }
+            }
+            if !moved {
+                let now = Instant::now();
+                server.handle_timeout(now);
+                client_a.handle_timeout(now);
             }
         }
-        if let Some(encoded) = server.poll_event_encoded() {
-            if let Some((conn, _stream, _fin, data, token)) = decode_stream_data_event(&encoded) {
-                assert_eq!(data, b"aaaa");
-                break 'token_a (conn, token);
-            }
-        }
-        if !moved {
-            let now = Instant::now();
-            server.handle_timeout(now);
-            client_a.handle_timeout(now);
-        }
+        panic!("first client payload was never delivered");
     };
     assert!(token_a > 0, "first payload must retain a host token");
 
-    client_b.stream_write(stream_b, b"bbbb");
+    assert_eq!(client_b.stream_write(stream_b, b"bbbb"), 4);
     for _ in 0..20 {
         let mut wire: Vec<(SocketAddr, SocketAddr, Vec<u8>)> = Vec::new();
         for (dest, p) in drain2(&mut client_a) {
@@ -491,6 +492,8 @@ fn releasing_one_host_token_resumes_other_connections_blocked_by_global_capacity
     assert_ne!(conn, first_conn);
     assert_eq!(data, b"bbbb");
     assert!(token_b > 0);
+    assert!(server.release_host_token(token_b));
+    assert_eq!(server.governor.snapshot(conn, None).queued_bytes_global, 0);
 }
 
 #[test]
@@ -507,6 +510,11 @@ fn capacity_wait_queue_deduplicates_and_round_robins_50k_waiters() {
     assert_eq!(queue.pop_front(), Some(2));
     assert_eq!(queue.pop_front(), Some(3));
     assert_eq!(queue.len(), 49_998);
+    for conn in 4..=50_000 {
+        assert_eq!(queue.pop_front(), Some(conn));
+    }
+    assert_eq!(queue.pop_front(), Some(1));
+    assert_eq!(queue.pop_front(), None);
 }
 
 #[test]
@@ -603,7 +611,10 @@ fn server_handshake_rate_limit_answers_the_connect_with_429() {
     }
     assert!(!established);
     let detail = closed_detail.expect("the client's connect must fail");
-    assert!(detail.starts_with("E_RATE_LIMITED"), "{detail}");
+    assert_eq!(
+        detail,
+        "E_RATE_LIMITED: server rejected WebTransport session request (status 429)"
+    );
     assert_eq!(
         server.rate_limiter.snapshot().rate_limited_handshake_count,
         1
@@ -861,11 +872,11 @@ fn poll_event_encoded_closes_registered_connection_on_token_exhaustion() {
         session_id: 0,
         data: vec![2],
     });
-    assert!(endpoint.poll_event_encoded().is_some());
+    assert_eq!(endpoint.poll_event_encoded().unwrap(), [3, 7, 0, 1, 1, 1]);
     let encoded = endpoint
         .poll_event_encoded()
         .expect("closed via close_conn");
-    assert_eq!(encoded[0], crate::event::tag::CLOSED);
+    assert_eq!(&encoded[..2], &[4, 7]);
     assert!(
         !endpoint.id_to_handle.contains_key(&7),
         "registered conn must be torn down via close_conn path"

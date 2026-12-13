@@ -46,14 +46,15 @@ fn drive_window_reports_the_longest_session_and_the_mean() {
     probe.record_drive(60_000_000_000);
     probe.record_drive(30_000_000_000);
     let json = probe.to_json(ArrivalProfile::Uniform, 100.0);
-    assert!(json.contains("\"driveWindowSec\":60.000000"), "{json}");
-    assert!(json.contains("\"driveWindowMeanSec\":45.000000"), "{json}");
-    assert!(json.contains("\"sessionsDriving\":2"), "{json}");
+    assert!(json.contains("\"driveWindowSec\":60.000000,"), "{json}");
+    assert!(json.contains("\"driveWindowMeanSec\":45.000000,"), "{json}");
+    assert!(json.contains("\"sessionsDriving\":2}"), "{json}");
 
     let idle = LatencyProbe::default();
     let json = idle.to_json(ArrivalProfile::Uniform, 100.0);
-    assert!(json.contains("\"driveWindowSec\":0.000000"), "{json}");
-    assert!(json.contains("\"sessionsDriving\":0"), "{json}");
+    assert!(json.contains("\"driveWindowSec\":0.000000,"), "{json}");
+    assert!(json.contains("\"driveWindowMeanSec\":0.000000,"), "{json}");
+    assert!(json.contains("\"sessionsDriving\":0}"), "{json}");
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn load_summary_json_reports_observed_reconnects() {
     let counters = Counters::default();
     counters.reconnects_ok.store(3, Ordering::Relaxed);
     let summary = load_summary_json(ClientMode::Reconnect, &counters);
-    assert!(summary.contains("\"observedReconnects\":3"));
+    assert!(summary.contains("\"observedReconnects\":3,"));
 }
 
 #[test]

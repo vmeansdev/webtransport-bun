@@ -59,14 +59,20 @@ fn saturates_windows_at_quic_varint_limit() {
 
     let policy = TransportMemoryPolicy::from_limits(&limits);
 
-    assert_eq!(policy.stream_receive_window, super::QUIC_VARINT_MAX);
-    assert_eq!(policy.receive_window, super::QUIC_VARINT_MAX);
-    assert_eq!(policy.send_window, super::QUIC_VARINT_MAX);
+    assert_eq!(policy.stream_receive_window, (1_u64 << 62) - 1);
+    assert_eq!(policy.receive_window, (1_u64 << 62) - 1);
+    assert_eq!(policy.send_window, (1_u64 << 62) - 1);
+    assert_eq!(policy.datagram_channel_capacity, 2048);
 }
 
 #[test]
 fn applies_snapshot_to_real_quic_transport_config() {
-    let policy = TransportMemoryPolicy::from_limits(&Limits::default());
+    let policy = TransportMemoryPolicy::from_limits(&Limits {
+        stream_receive_window: Some(111_111),
+        receive_window: Some(222_222),
+        send_window: Some(333_333),
+        ..Limits::default()
+    });
     let mut config = wtransport::config::QuicTransportConfig::default();
 
     policy.apply_flow_control(&mut config);
@@ -181,6 +187,6 @@ fn explicit_windows_keep_the_payload_floor_and_the_varint_ceiling() {
     let policy = TransportMemoryPolicy::from_limits(&limits);
 
     assert_eq!(policy.stream_receive_window, 1200);
-    assert_eq!(policy.receive_window, super::QUIC_VARINT_MAX);
-    assert_eq!(policy.send_window, super::QUIC_VARINT_MAX);
+    assert_eq!(policy.receive_window, (1_u64 << 62) - 1);
+    assert_eq!(policy.send_window, (1_u64 << 62) - 1);
 }

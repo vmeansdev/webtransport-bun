@@ -5,8 +5,13 @@ const BPF_SOURCE: &str = include_str!("../../../examples/quic-lb/steer_by_cid.bp
 #[test]
 fn hash_constants_and_cid_len_match_the_bpf_program_text() {
     assert!(BPF_SOURCE.contains("__u32 hash = 0x811c9dc5; // FNV-1a offset basis"));
-    assert!(BPF_SOURCE.contains("hash *= 0x01000193; // FNV-1a prime"));
-    assert!(BPF_SOURCE.contains("hash ^= dcid[i];"));
+    let normalized = BPF_SOURCE
+        .lines()
+        .map(|line| line.split("//").next().unwrap().trim())
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(normalized.contains("for (i = 0; i < 8; i++) { hash ^= dcid[i]; hash *= 0x01000193; } slot = hash % MAX_INSTANCES;"));
     assert!(BPF_SOURCE.contains("__u8 dcid[8];"));
     assert!(BPF_SOURCE.contains("for (i = 0; i < 8; i++) {"));
     assert!(BPF_SOURCE.contains("slot = hash % MAX_INSTANCES;"));
@@ -82,6 +87,7 @@ fn registered_dcid_length_is_hash_placed_and_the_server_cid_length_is_not() {
 #[test]
 fn targeted_draws_land_on_the_target_slot_with_the_registered_length() {
     let rng = DcidRng::seeded(42);
+    let replay = DcidRng::seeded(42);
     for shard_count in [1u32, 4, 24, 64] {
         for target in [0, shard_count / 2, shard_count - 1] {
             let plan = DcidPlan {
@@ -93,7 +99,16 @@ fn targeted_draws_land_on_the_target_slot_with_the_registered_length() {
             for _ in 0..50 {
                 let (dcid, attempts) = plan.draw(&rng);
                 assert_eq!(dcid.len(), 20);
-                assert!(attempts >= 1);
+                // Independently replay the same stream until the first matching draw.
+                let mut expected = [0; 20];
+                let draws = (1..=4096)
+                    .find(|_| {
+                        replay.fill(&mut expected);
+                        placement_slot(&expected, shard_count) == Some(target)
+                    })
+                    .expect("seeded stream reaches target");
+                assert_eq!(attempts, draws);
+                assert_eq!(dcid.as_slice(), expected.as_slice());
                 assert_eq!(placement_slot(&dcid, shard_count), Some(target));
             }
         }
@@ -135,6 +150,7 @@ fn plan_validation_refuses_bad_shapes() {
     .is_err());
     assert!(DcidPlan {
         shard_count: 0,
+        target_slot: None,
         ..ok
     }
     .validate()
@@ -145,6 +161,7 @@ fn plan_validation_refuses_bad_shapes() {
     }
     .validate()
     .is_err());
+    assert!(DcidPlan { len: 8, ..ok }.validate().is_ok());
     assert!(DcidPlan { len: 7, ..ok }.validate().is_err());
     assert!(DcidPlan { len: 21, ..ok }.validate().is_err());
     // The negative control's length is allowed, and is the one the
