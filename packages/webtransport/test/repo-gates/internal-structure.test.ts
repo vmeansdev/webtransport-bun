@@ -18,6 +18,7 @@ function runStructure(files?: Record<string, string>) {
 		return spawnSync(process.execPath, ["scripts/check-structure.ts"], {
 			cwd: PROJECT_ROOT,
 			encoding: "utf8",
+			timeout: 20_000,
 		});
 	}
 	const root = mkdtempSync(join(tmpdir(), "wt-structure-"));
@@ -41,9 +42,10 @@ function runStructure(files?: Record<string, string>) {
 describe("structural and modularity policy", () => {
 	it("passes on the real repository", () => {
 		const res = runStructure();
+		expect(res.error).toBeUndefined();
 		expect(res.status, res.stderr).toBe(0);
 		expect(res.stdout).toContain("structural check passed");
-	});
+	}, 25_000);
 
 	it("rejects new production files above the 300-line ceiling", () => {
 		const tooLong = Array.from(
