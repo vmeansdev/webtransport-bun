@@ -772,9 +772,8 @@ fn parse_qpack_capacity_rejects_a_value_that_is_not_a_count() {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn delivery_failure_removes_registry_entry_and_signals_close() {
-    let handle_id = "delivery-failure-client".to_string();
+async fn failed_callback_close(status: napi::Status) -> (u32, String) {
+    let handle_id = format!("delivery-failure-client-{status:?}");
     let (dgram_send_tx, _dgram_send_rx) = mpsc::channel::<Vec<u8>>(1);
     let (_dgram_recv_tx, dgram_recv_rx) = mpsc::channel::<bytes::Bytes>(1);
     let (open_bi_tx, _open_bi_rx) = mpsc::channel(1);
@@ -807,7 +806,7 @@ async fn delivery_failure_removes_registry_entry_and_signals_close() {
     let insertion = insert_registry_entry(&CLIENT_HANDLE_REGISTRY, handle);
     assert!(!insertion.poison_recovered);
 
-    handle_connect_callback_status(Some(&handle_id), napi::Status::Closing);
+    handle_connect_callback_status(Some(&handle_id), status);
 
     assert!(closed_flag.load(Ordering::Relaxed));
     assert!(CLIENT_HANDLE_REGISTRY
@@ -815,16 +814,26 @@ async fn delivery_failure_removes_registry_entry_and_signals_close() {
         .expect("registry lock")
         .get(&handle_id)
         .is_none());
-    close_rx.changed().await.expect("close signal");
-    let (code, reason) = close_rx.borrow().clone();
+    timeout(BOUND, close_rx.changed())
+        .await
+        .expect("close signal deadline")
+        .expect("close signal");
+    let pair = close_rx.borrow().clone();
+    pair
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn delivery_failure_removes_registry_entry_and_signals_close() {
+    let (code, reason) = failed_callback_close(napi::Status::Closing).await;
     // The environment is going away, as on the cleanup-hook path: a quiet
     // close, not an internal error sent to the peer.
     assert_eq!((code, reason.as_str()), (0, ""));
 }
 
-#[test]
-fn a_connect_callback_that_fails_for_another_reason_closes_with_e_internal() {
-    let reason = super::registry::connect_callback_close_reason(napi::Status::QueueFull);
+#[tokio::test(flavor = "current_thread")]
+async fn a_connect_callback_that_fails_for_another_reason_closes_with_e_internal() {
+    let (code, reason) = failed_callback_close(napi::Status::QueueFull).await;
+    assert_eq!(code, 0);
     assert!(reason.starts_with("E_INTERNAL:"), "{reason}");
     assert!(reason.contains("connect callback"), "{reason}");
     assert!(reason.contains("QueueFull"), "{reason}");

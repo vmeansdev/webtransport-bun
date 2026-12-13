@@ -99,17 +99,26 @@ async function serverSendsThenCloses(kind: Kind, mode: Mode) {
 		}
 		if (mode === "late") await withTimeout(session.closed, WAIT_MS, "closed");
 		let bytes = 0;
+		let end = "end";
 		try {
 			await forEachWithTimeout(stream, WAIT_MS, "read", (chunk) => {
 				if (bytes === 0 && kind === "uni" && mode !== "late") signal();
 				bytes += (chunk as Buffer).byteLength;
 			});
-			return { bytes, end: "end" };
 		} catch (err) {
-			return { bytes, end: (err as { code?: string }).code ?? String(err) };
+			end = (err as { code?: string }).code ?? String(err);
 		}
+		// A rejected onSession also ends a pending read with E_SESSION_CLOSED.
+		// Require the intentional close after all writes in every mode.
+		expect(
+			await withTimeout(session.closed, WAIT_MS, "server close pair"),
+		).toEqual({
+			code: 4000,
+			reason: "done",
+		});
+		return { bytes, end };
 	} finally {
-		await server.close();
+		await withTimeout(server.close(), WAIT_MS, "server shutdown");
 	}
 }
 
