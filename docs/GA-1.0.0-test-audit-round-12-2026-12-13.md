@@ -3,6 +3,45 @@
 PR #40, 2026-12-13. This records branch testing only. It grants no
 frozen-candidate evidence or memory exception. The 13.1 MiB cap is unchanged.
 
+## Round 3 report and follow-up checks
+
+The external report examined `80b3af72`. Both remaining concerns reproduced.
+
+- Client datagram reads entered a separate executor. Both read wrappers now
+  await the receive state directly on the N-API executor. Connection drain
+  retains its separate lifecycle dispatch. The source gate checks the client
+  entry points and delegates as well as the server. Restoring either hop
+  independently fails the gate. This establishes scheduling behavior without
+  making a throughput claim.
+- The server spawn-site count was a lexical check. It now has a narrower
+  name and an independent syntax-tree check inventories synchronous methods
+  too. An unexpected method returning a type alias fails classification.
+  Controls cover receiver, annotation, helper selection and nested dispatch.
+
+The late CONNECT, distinct datagram majority and RESET_STREAM checks remain
+in place. A live sink test verifies the 1,025th refusal and permit recovery.
+The previous specification lacked the sink prefix guarantee attributed to
+it. The revised contract and test allow diagnostic text after the complete
+token. A different code, a prefixed message and a longer code all failed.
+The cold Cargo bootstrap now has a 600-second limit and a separate
+605-second hook budget. A shared build lock alone is insufficient evidence
+of a product race.
+
+Additional probes found unread bytes available after Node stream destruction.
+With no read in flight, both native receive surfaces discard those bytes
+without emitting them. The buffered FIN and listener cases passed on Bun,
+Node and Deno. The pending-read path remains separate. Two Rust write tests
+also mistook byte reservation for completed channel delivery. They now wait
+for the actual chunks before verifying sizes.
+
+The 16 supplemental checks retain their original smoke-test limits. Added
+controls exercise deterministic pacing, compiled Linux socket dispatch,
+receiver send attempts, shutdown without peer acknowledgements, exposure
+of hidden peer error fields, option inventory completeness, cumulative
+admission counts, refusal deltas and actual SNI rejection. The dispatch
+fixture checks 605 packets for each of 4 and 24 sockets. The final gate
+results and mutation classifications belong to the exact revision run.
+
 ## Follow-up through `c8c33e8d`
 
 Six reviewers reopened the full 11,836-site baseline. The current inventory
