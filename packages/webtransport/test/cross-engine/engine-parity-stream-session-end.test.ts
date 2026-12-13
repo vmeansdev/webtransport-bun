@@ -443,7 +443,7 @@ async function writeRightAfterClose(engine: Engine, role: WriteRole) {
 /** A bidi stream `client` opened and wrote to, as the server accepted it. */
 async function acceptedBidi(client: ClientTransport, server: unknown) {
 	const stream = await client.createBidirectionalStream();
-	await writeOnce(stream);
+	await withTimeout(writeOnce(stream), WAIT_MS, "prime client bidi");
 	const next = await readWithTimeout(
 		(
 			server as { incomingBidirectionalStreams: ReadableStream<unknown> }
@@ -452,15 +452,18 @@ async function acceptedBidi(client: ClientTransport, server: unknown) {
 		"accept",
 	);
 	if (next.done) throw new Error("no incoming stream");
-	return next.value;
+	return { server: next.value, peer: stream };
 }
 
-async function writeCodesAfterClose(opener: StreamOpener, accepted?: unknown) {
+async function writeCodesAfterClose(
+	opener: StreamOpener,
+	accepted?: Awaited<ReturnType<typeof acceptedBidi>>,
+) {
 	const streams: Record<string, unknown> = {
 		bidi: await opener.createBidirectionalStream(),
 		uni: await opener.createUnidirectionalStream(),
 	};
-	if (accepted !== undefined) streams.accepted = accepted;
+	if (accepted !== undefined) streams.accepted = accepted.server;
 	const before: Record<string, Outcome> = {};
 	for (const [kind, stream] of Object.entries(streams)) {
 		before[kind] = await outcome(() => writeOnce(stream));
@@ -473,6 +476,8 @@ async function writeCodesAfterClose(opener: StreamOpener, accepted?: unknown) {
 		);
 		after[kind] = "error" in r ? r.error.code : "resolved";
 	}
+	// Keep the initiating client half live until both sets of writes settle.
+	if (accepted) expect(accepted.peer.readable).toBeDefined();
 	return { before, after };
 }
 
