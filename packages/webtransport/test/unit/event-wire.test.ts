@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { dispatchDecodedWasmEvent } from "../../src/wasm/endpoint/event-dispatch.js";
 import {
 	type DecodedWasmEvent,
 	decodeWasmEvent,
@@ -109,5 +110,27 @@ test("close detail respects UTF-8 byte lengths and tolerates a truncated optiona
 			code: 42,
 			detail,
 		});
+	}
+});
+
+test("stream data without a consumer returns its nonzero reservation synchronously", () => {
+	const returned: number[] = [];
+	for (const hostToken of [3, 0]) {
+		dispatchDecodedWasmEvent(
+			{
+				type: "stream-data",
+				conn: 6,
+				stream: 1,
+				fin: true,
+				payload: Uint8Array.of(120),
+				hostToken,
+			},
+			{},
+			(token) => {
+				returned.push(token);
+				return true;
+			},
+		);
+		expect(returned).toEqual([3]);
 	}
 });

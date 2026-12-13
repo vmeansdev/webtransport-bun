@@ -1717,3 +1717,16 @@ fn transport_buffer_drops_are_a_share_of_the_dropped_total() {
     assert_eq!(snapshot.datagrams_dropped_transport_buffer_count, 364);
     assert_eq!(snapshot.datagrams_dropped_count, 365);
 }
+
+#[test]
+fn queued_byte_release_preserves_partial_balance_and_removes_only_the_finished_owner() {
+    use super::GovernorInner;
+    use std::collections::HashMap;
+    let mut balances = HashMap::from([(1, 13usize), (2, 19)]);
+    GovernorInner::decrement_bytes_map(&mut balances, 1, 5);
+    assert_eq!(balances, HashMap::from([(1, 8), (2, 19)]));
+    GovernorInner::decrement_bytes_map(&mut balances, 1, 8);
+    assert_eq!(balances, HashMap::from([(2, 19)]));
+    GovernorInner::decrement_bytes_map(&mut balances, 1, 8);
+    assert_eq!(balances, HashMap::from([(2, 19)]));
+}
