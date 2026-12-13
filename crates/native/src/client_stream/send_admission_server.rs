@@ -240,3 +240,50 @@ impl StreamSendLine {
         Offer::Removed
     }
 }
+
+#[test]
+fn offer_front_wakes_only_the_current_ticket() {
+    let server = ServerSendLine::default();
+    let session = Arc::new(SessionMetrics::default());
+    let line = &session.stream_send_line;
+    let wait = || {
+        let room = StreamRoom {
+            queued: Arc::default(),
+            cap: 65536,
+            max_reservation: 65536,
+        };
+        let tier = GlobalTier {
+            session: &session,
+            server: &server,
+        };
+        let place = line.join_tiered(room, 65536, 65536, tier);
+        let turn = place.try_turn(|| 0, |_| Err::<(), _>(Tier::Global));
+        assert!(matches!(turn, Turn::Refused(Tier::Global)));
+        let ticket = line
+            .inner()
+            .server_entry
+            .expect("global refusal must queue");
+        (place, ticket)
+    };
+
+    // A front snapshot can become obsolete while wake_front takes the session lock.
+    let (old_place, obsolete) = wait();
+    drop(old_place);
+    let (place, current) = wait();
+    let woken = || super::poll_once(place.turn().notified()).is_some();
+    assert_ne!(current, obsolete);
+    assert!(!woken());
+    assert_eq!(
+        line.offer_front(current, &session, &server),
+        Offer::Woken,
+        "current ticket must wake the eligible front"
+    );
+    assert!(woken());
+    assert_eq!(line.offer_front(obsolete, &session, &server), Offer::Stale);
+    assert!(!woken(), "obsolete offer must not notify a replacement");
+    assert_eq!(line.inner().server_entry, Some(current));
+    assert_eq!(server.len(), 1);
+    assert_eq!(server.entries().front().map(|e| e.ticket), Some(current));
+    drop(place);
+    assert!(server.is_empty());
+}

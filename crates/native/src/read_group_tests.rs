@@ -387,3 +387,98 @@ async fn a_push_before_next_parks_is_not_lost() {
     .await
     .expect("next would have hung");
 }
+
+#[derive(Default)]
+struct ObservedWake(AtomicBool);
+
+impl std::task::Wake for ObservedWake {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+impl ObservedWake {
+    fn take(&self) -> bool {
+        self.0.swap(false, Ordering::AcqRel)
+    }
+}
+
+#[test]
+fn accepted_feeder_entry_wakes_a_waiting_consumer() {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+
+    let group = StreamReadGroup::new();
+    let shared = lookup_group(group.id()).unwrap();
+    let observed = Arc::new(ObservedWake::default());
+    let waker = Waker::from(observed.clone());
+    let mut cx = Context::from_waker(&waker);
+    let mut next = std::pin::pin!(group.next(1));
+    assert!(next.as_mut().poll(&mut cx).is_pending());
+
+    group.prepare(7, 1).unwrap();
+    let credit = shared.credit(7).unwrap();
+    shared.push_fed(7, &credit, GroupPayload::End);
+    assert!(observed.take(), "accepted entry must wake the parked next");
+    assert!(matches!(next.as_mut().poll(&mut cx), Poll::Ready(Some(_))));
+    assert_eq!(drain(&shared), vec![(7, "end", 0)]);
+
+    // A late completion after cancellation must neither queue nor wake.
+    group.cancel(7);
+    let mut waiting = std::pin::pin!(group.next(1));
+    assert!(waiting.as_mut().poll(&mut cx).is_pending());
+    shared.push_fed(7, &credit, GroupPayload::End);
+    assert!(!observed.take(), "rejected entry must not wake next");
+    assert!(drain(&shared).is_empty());
+}
+
+#[test]
+fn feeder_reads_only_with_positive_credit_and_wakes_on_grant_or_cancel() {
+    use std::cell::Cell;
+    use std::future::{ready, Future};
+    use std::task::{Context, Poll, Waker};
+
+    let group = StreamReadGroup::new();
+    group.prepare(9, 1).unwrap();
+    let shared = lookup_group(group.id()).unwrap();
+    let credit = shared.credit(9).unwrap();
+    let reads = Cell::new(0);
+    let mut feeder = std::pin::pin!(run_feeder(shared.clone(), 9, || {
+        reads.set(reads.get() + 1);
+        assert!(reads.get() <= 2, "read exceeded the two one-byte grants");
+        ready(data(1))
+    }));
+    let observed = Arc::new(ObservedWake::default());
+    let waker = Waker::from(observed.clone());
+    let mut cx = Context::from_waker(&waker);
+    assert!(feeder.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(
+        reads.get(),
+        1,
+        "initial positive credit must admit exactly one read"
+    );
+    assert_eq!(credit.available.load(Ordering::Acquire), 0);
+    assert_eq!(drain(&shared), vec![(9, "data", 1)]);
+    assert!(!observed.take(), "a parked feeder must not wake itself");
+    assert!(feeder.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(reads.get(), 1, "zero credit must prevent another read");
+
+    group.grant(9, 1);
+    assert!(observed.take(), "grant must wake the parked feeder");
+    assert_eq!(credit.available.load(Ordering::Acquire), 1);
+    assert!(feeder.as_mut().poll(&mut cx).is_pending());
+    assert_eq!(reads.get(), 2, "restored credit must resume reading");
+    assert_eq!(credit.available.load(Ordering::Acquire), 0);
+    assert_eq!(shared.queued_bytes(), 1);
+    assert!(!observed.take());
+
+    group.cancel(9);
+    assert!(observed.take(), "cancel must wake the parked feeder");
+    assert_eq!(feeder.as_mut().poll(&mut cx), Poll::Ready(None));
+    assert_eq!(reads.get(), 2, "cancellation must end the feeder unread");
+    assert_eq!(group.live_keys(), 0);
+    assert!(
+        drain(&shared).is_empty(),
+        "cancel must purge the queued byte"
+    );
+}

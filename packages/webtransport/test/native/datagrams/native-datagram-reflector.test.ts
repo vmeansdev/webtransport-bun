@@ -20,7 +20,11 @@ import {
 	INTERNAL_METRIC_KEYS,
 	type ServerInternals,
 } from "../../../src/native/server/server-internals.js";
-import { nextWithTimeout, withTimeout } from "../../helpers/harness.js";
+import {
+	nextWithTimeout,
+	waitFor,
+	withTimeout,
+} from "../../helpers/harness.js";
 import { connectWithRetry } from "../../helpers/network.js";
 
 const G6_RULE = {
@@ -132,9 +136,22 @@ async function withSession(body: (f: Fixture) => Promise<void>): Promise<void> {
 
 describe("native datagram reflector", () => {
 	it("answers a matched datagram in native and never delivers it to JS", async () => {
-		await withSession(async ({ server, client, fromClient, toClient }) => {
+		await withSession(async (fixture) => {
+			const { server, session, client, fromClient, toClient } = fixture;
 			server.setDatagramReflector(G6_RULE);
 			await client.sendDatagram(actionStamp(123_456n, 9n));
+			// Observe either routing decision before waiting for a reply. A bypass
+			// queues the matched payload on the server instead of reflecting it.
+			const hits = await waitFor(
+				() => server.metricsSnapshot().datagramReflectHits,
+				(count) => count === 1 || session.metricsSnapshot().queuedBytes > 0,
+				2_000,
+				5,
+				"matched datagram routing",
+			);
+			expect(hits, "matched datagram must take the native reflector path").toBe(
+				1,
+			);
 			const reply = await next(toClient, "reflected ack");
 			expect(reply.byteLength).toBe(48);
 			expect(readU16(reply, 0)).toBe(0x4c54);

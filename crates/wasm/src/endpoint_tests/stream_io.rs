@@ -869,3 +869,62 @@ fn a_peer_stream_delivers_nothing_until_the_host_resumes_it() {
     relay(&mut server, &mut client, &mut events);
     assert_eq!(data_of(&events), b"held");
 }
+
+#[test]
+fn incomplete_wt_session_id_never_routes_or_allocates_even_at_fin() {
+    use crate::endpoint::stream_dispatch_wt::InStreamRoute;
+    use quinn_proto::{Dir, Side};
+
+    let h = ConnectionHandle(0);
+    let id = StreamId::new(Side::Server, Dir::Uni, 0);
+    let known = HashSet::from([64]);
+    for finished in [false, true] {
+        let mut client =
+            WtEndpoint::new(false, CADDR.parse().unwrap(), SADDR.parse().unwrap()).unwrap();
+        client.handle_to_id.insert(h, 9);
+        client.id_to_handle.insert(9, h);
+        let mut session = Session::default();
+        session.in_streams.insert(
+            id,
+            InStream {
+                kind: Some(h3::stream_type::WT_UNI),
+                is_bidi: false,
+                sid_read: false,
+                wt_session_id: None,
+                handle: None,
+                connect_admitted: false,
+                // 0x40 starts a two-byte varint. The second byte is still missing.
+                buf: vec![0x40],
+            },
+        );
+        client.sessions.insert(h, session);
+        let next = client.next_stream;
+        // Failed decode leaves sid_read false. Taking the !finished return
+        // or falling through to the adjacent !sid_read return is equivalent.
+        let route = client.route_wt_in_stream(h, id, &known, false, finished, Instant::now());
+        assert!(matches!(route, InStreamRoute::None));
+        let stream = &client.sessions[&h].in_streams[&id];
+        assert_eq!(stream.buf, [0x40]);
+        assert!(!stream.sid_read);
+        assert_eq!(stream.wt_session_id, None);
+        assert_eq!(stream.handle, None);
+        assert_eq!(client.next_stream, next);
+        assert!(client.stream_reservations.is_empty());
+        if !finished {
+            // Complete the same ID and prove that the configured owner can open.
+            client
+                .sessions
+                .get_mut(&h)
+                .unwrap()
+                .in_streams
+                .get_mut(&id)
+                .unwrap()
+                .buf
+                .push(0x40);
+            let route = client.route_wt_in_stream(h, id, &known, false, false, Instant::now());
+            assert!(matches!(route, InStreamRoute::WtData {
+                handle, opened: Some((9, 64, opened, false)), payload
+            } if handle == next && opened == next && payload.is_empty()));
+        }
+    }
+}

@@ -103,6 +103,6 @@ test("dedicated receive runtime delivers stream responses and session events wit
 		"accepted both, refused both, session closed",
 	);
 	expect(run.stderr.toString()).not.toMatch(
-		/client (?:open|accept)_(?:uni|bidi) response channel delivery failed|session(?: closed)? event dropped/,
+		/client (?:open|accept)_(?:uni|bidi) response channel delivery failed|session(?: accepted| closed)? event dropped/,
 	);
 }, 15000);

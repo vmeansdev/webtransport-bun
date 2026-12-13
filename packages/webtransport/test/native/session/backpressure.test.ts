@@ -281,14 +281,21 @@ describe("backpressure (P0-C)", () => {
 			);
 
 			// Exact per-session capacity leaves no slack for another receive.
-			// Observe a park before freeing the reservation, not a packet drop.
-			await waitFor(
-				() => server.metricsSnapshot().datagramsSkippedQueueFull,
-				(parks) => parks !== undefined && parks >= 1,
+			// A second packet distinguishes parking from a receiver that pulls
+			// again and drops the packet when the reservation fails.
+			await client.sendDatagram(new Uint8Array([0x65]));
+			const full = await waitFor(
+				() => server.metricsSnapshot(),
+				(m) => (m.datagramsSkippedQueueFull ?? 0) >= 1 || m.datagramsIn > 1,
+				3_000,
+				5,
+				"full session receive decision",
 			);
 			expect(
-				server.metricsSnapshot().datagramsSkippedQueueFull,
+				full.datagramsSkippedQueueFull,
+				"full session must park before a second receive",
 			).toBeGreaterThanOrEqual(1);
+			expect(full.datagramsIn).toBe(1);
 			const serverSend = serverSession.sendDatagram(outbound);
 			expect(await expectPending(serverSend, 150)).toBe("pending");
 

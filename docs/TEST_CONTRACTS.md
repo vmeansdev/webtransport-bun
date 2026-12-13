@@ -51,6 +51,7 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | SYNC-SEND | TESTPLAN.md | Count distinct one-byte deliveries for a loopback majority. Check synchronous success and would-block fallback separately using a controlled handle. | native/datagrams/client-sync-datagram-send |
 | OPTIONAL-COUNTERS | METRICS.md | Export present transport drops and abandoned streams including zero. Omit missing series. | native/server/prometheus-labels |
 | SINK-LIMIT | RFC_STREAM_SINK.md | Hold 1024 live sinks, require E_SINK_LIMIT on the next open, release one permit, reopen and drain all permits. | sink/sink-capacity |
+| SEND-TICKET | ARCHITECTURE.md | An eligible current ticket wakes the front waiter without removing its membership. An obsolete ticket cannot wake or dequeue its replacement. | rs/native/client_stream/send_admission_server |
 | FEEDER | ARCHITECTURE.md | Cancel prepared keys only when startup throws before a feeder claims them. Retire completed feeders and discard late data after owner release. | unit/read-group-failures |
 | CHILD-DEADLINE | TESTPLAN.md | Drain both child pipes during execution and terminate a stalled child at the configured deadline even when its pipes stay open. | unit/child-deadline |
 | TICKET-OWNERSHIP | OPERATIONS.md | Preserve colliding temporary files, close owned descriptors, remove failed writes and retain the prior ticket on failure. | unit/ticket-file-ownership |
@@ -175,7 +176,10 @@ These checks exercise implementation details outside the public API.
 - A blocked-writer fixture needs at least one writer. Setup failures must
   reach the caller unchanged before the fixture can claim backpressure.
 - Read-group preparation requires positive credit and an unused key. Only
-  one feeder can claim a key. The data and batch counters include successful
+  one feeder can claim a key. Accepting an entry wakes a waiting consumer.
+  A feeder consumes its positive credit, parks at zero, and wakes on a grant
+  or cancellation. Cancellation retires the key without another read.
+  The data and batch counters include successful
   reads of zero bytes and reads discarded after a cancellation race.
 - Retry native server startup only for address-in-use errors while attempts
   remain, waiting 100 ms before the next attempt. An explicit host preserves
