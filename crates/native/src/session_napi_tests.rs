@@ -201,6 +201,11 @@ fn rejects_wrong_promise_annotation_receiver_kind_or_operation() {
             "send_datagram: body",
         ),
         (
+            "read_datagram_batch_for_session(&id, max)",
+            "read_datagram_batch_for_session(&id, 1)",
+            "read_datagram_batch: body",
+        ),
+        (
             "read_datagram_for_session(&id)",
             "untracked(&id)",
             "read_datagram: body",
@@ -259,6 +264,15 @@ fn detects_nested_runtime_and_counting_bypasses_inside_helpers() {
 
 #[test]
 fn client_single_and_batch_reject_nested_dispatch_independently() {
+    let clamped = changed(
+        CLIENT,
+        "self.read_datagram_batch_inner(env, max)",
+        "self.read_datagram_batch_inner(env, 1)",
+    );
+    assert_eq!(
+        routes::inspect(&clamped, CLIENT_READS, true, true),
+        Err("read_datagram_batch: batch limit forwarding".into())
+    );
     #[rustfmt::skip]
     let cases = [
         (".read_one()", ".read_one().map(|v| CLIENT_RUNTIME.spawn(v))", "read_datagram_inner: body"),

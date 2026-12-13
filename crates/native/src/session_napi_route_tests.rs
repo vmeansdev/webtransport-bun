@@ -100,6 +100,11 @@ impl<'ast> Visit<'ast> for Body<'ast> {
                     Expr::Path(p) => p.path.segments.last().unwrap().ident.to_string(),
                     _ => "indirect".into(),
                 };
+                if name == "read_datagram_batch_for_session"
+                    && expr != &parse_quote!(read_datagram_batch_for_session(&id, max))
+                {
+                    self.operations.push("incorrect_batch_call".into());
+                }
                 match name.as_str() {
                     "Ok" | "Some" | "from" | "from_millis" | "get" => {}
                     "new" if *call.func == parse_quote!(AsyncOpGuard::new) => {
@@ -182,6 +187,11 @@ fn check(method: &ImplItemFn, contract: Contract, exported: bool) -> Result<(), 
         };
         if receiver_name(call) != route {
             return Err("returned route".into());
+        }
+        if route == "self.read_datagram_batch_inner"
+            && call != &parse_quote!(self.read_datagram_batch_inner(env, max))
+        {
+            return Err("batch limit forwarding".into());
         }
         if rust == OBJECT
             && route != "env.spawn_future"
