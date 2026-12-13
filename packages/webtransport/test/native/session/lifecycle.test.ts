@@ -72,7 +72,10 @@ describe("lifecycle", () => {
 				client.closed.then((info) => ({ ok: true, info })),
 				Bun.sleep(5000).then(() => ({ ok: false })),
 			]);
-			expect(closedResult.ok).toBe(true);
+			expect(closedResult).toMatchObject({
+				ok: true,
+				info: { code: 0, reason: "E_INTERNAL" },
+			});
 		} finally {
 			client.close();
 			await server.close();
@@ -110,7 +113,10 @@ describe("lifecycle", () => {
 				client.closed.then((info) => ({ ok: true, info })),
 				Bun.sleep(5000).then(() => ({ ok: false })),
 			]);
-			expect(closedResult.ok).toBe(true);
+			expect(closedResult).toMatchObject({
+				ok: true,
+				info: { code: 0, reason: "E_INTERNAL" },
+			});
 		} finally {
 			client.close();
 			await server.close();
@@ -120,13 +126,16 @@ describe("lifecycle", () => {
 	it("log callback throw does not break event handling", async () => {
 		const port = nextPort(21430, 2000);
 		let sessions = 0;
+		let logged = false;
 		const server = createServer({
 			port,
 			tls: { certPem: "", keyPem: "" },
 			onSession: () => {
 				sessions++;
+				if (sessions === 1) throw new Error("invoke logger");
 			},
-			log: () => {
+			log: (event) => {
+				if (event.msg.includes("invoke logger")) logged = true;
 				throw new Error("logger failed");
 			},
 		});
@@ -134,8 +143,15 @@ describe("lifecycle", () => {
 			tls: { insecureSkipVerify: true },
 		});
 		try {
-			const accepted = await waitUntil(() => sessions === 1, 5000);
-			expect(accepted).toBe(true);
+			expect(await waitUntil(() => logged, 5000)).toBe(true);
+			const second = await connectWithRetry(`https://127.0.0.1:${port}`, {
+				tls: { insecureSkipVerify: true },
+			});
+			try {
+				expect(await waitUntil(() => sessions === 2, 5000)).toBe(true);
+			} finally {
+				second.close();
+			}
 		} finally {
 			client.close();
 			await server.close();
@@ -171,7 +187,9 @@ describe("lifecycle", () => {
 				Bun.sleep(5000).then(() => null),
 			]);
 			expect(results).not.toBeNull();
-			expect((results as any[]).every((r) => r?.ok)).toBe(true);
+			expect(results).toEqual([
+				{ ok: true, v: { code: 3993, reason: "E_SERVER_CLOSING" } },
+			]);
 		} finally {
 			client.close();
 			await server.close();

@@ -100,7 +100,7 @@ fn a_stopped_peer_uni_stream_is_released_once_and_never_read_again() {
         0
     );
 
-    assert!(client.stream_write(s as u32, b"more") >= 0);
+    assert_eq!(client.stream_write(s as u32, b"more"), 4);
     client.stream_finish(s as u32);
     settle(&mut client, &mut server);
     let sev = drain(&mut server);
@@ -209,6 +209,9 @@ fn a_stream_is_released_exactly_once_across_stop_finish_and_reset() {
     let (sconn, sid) = (conn(&server), session(&client));
     drain(&mut client);
     drain(&mut server);
+    // Keep an unrelated slot live so a duplicate release cannot saturate at zero.
+    let sentinel = server.open_stream(sconn, sid, true);
+    assert!(sentinel > 0);
     let before = server.governor.snapshot(sconn, None).streams_active_global;
     let mut handles = Vec::new();
     for _ in 0..3 {
@@ -251,6 +254,14 @@ fn a_stream_is_released_exactly_once_across_stop_finish_and_reset() {
         server.governor.snapshot(sconn, None).streams_active_global,
         before,
         "each reservation is returned once"
+    );
+    assert_eq!(server.stream_index.len(), 1);
+    assert!(server.stream_index.contains_key(&(sentinel as u32)));
+    server.stream_reset(sentinel as u32, 0);
+    server.stream_stop(sentinel as u32, 0);
+    assert_eq!(
+        server.governor.snapshot(sconn, None).streams_active_global,
+        0
     );
     assert!(server.stream_index.is_empty());
     assert!(server.stream_reservations.is_empty());

@@ -34,7 +34,9 @@ fn stamp_round_trips_past_u32() {
 
 #[test]
 fn stamp_rejects_foreign_payloads() {
-    assert_eq!(read_stamp(&[0u8; STAMP_BYTES_V1 - 1]), None);
+    let mut short = [0u8; 27];
+    short[..4].copy_from_slice(&[0x54, 0x4c, 1, 0]);
+    assert_eq!(read_stamp(&short), None);
     let mut buf = [0u8; STAMP_BYTES];
     write_stamp(&mut buf, 1, 2, 3);
     assert!(read_stamp(&buf).is_some());
@@ -163,18 +165,14 @@ fn json_is_sparse_and_stamps_its_bucketing() {
     h.record(1_000);
     h.record(1_000);
     h.record(2_000_000);
-    let json = h.to_json();
-    assert!(json.contains("\"version\":2"), "{json}");
-    assert!(json.contains("\"subBits\":8,\"maxOctave\":45"), "{json}");
-    // Two distinct buckets, one of them with two samples; nothing else.
-    let buckets = json
-        .split("\"buckets\":")
-        .nth(1)
-        .and_then(|s| s.split("],\"count\"").next())
-        .unwrap_or_default();
-    assert_eq!(buckets.matches('[').count(), 3, "{json}");
-    assert!(buckets.contains(",2]"), "{json}");
-    assert!(json.contains("\"count\":3,\"recordedTotal\":3"), "{json}");
+    let json: serde_json::Value = serde_json::from_str(&h.to_json()).unwrap();
+    assert_eq!(json["version"], 2);
+    assert_eq!(json["subBits"], 8);
+    assert_eq!(json["maxOctave"], 45);
+    // Octave 9 starts at 512 with 2 ns bins. Octave 20 starts at 3328 with 4096 ns bins.
+    assert_eq!(json["buckets"], serde_json::json!([[756, 2], [3560, 1]]));
+    assert_eq!(json["count"], 3);
+    assert_eq!(json["recordedTotal"], 3);
 }
 
 /// A snapshot taken mid-record must describe itself, not the counter: the
@@ -187,8 +185,10 @@ fn json_count_comes_from_the_buckets_it_emitted() {
     // Stand-in for the window inside `record` where `total` has been bumped
     // and the bucket has not.
     h.total.fetch_add(7, Ordering::Relaxed);
-    let json = h.to_json();
-    assert!(json.contains("\"count\":1,\"recordedTotal\":8"), "{json}");
+    let json: serde_json::Value = serde_json::from_str(&h.to_json()).unwrap();
+    assert_eq!(json["buckets"], serde_json::json!([[756, 1]]));
+    assert_eq!(json["count"], 1);
+    assert_eq!(json["recordedTotal"], 8);
 }
 
 #[test]
@@ -196,7 +196,8 @@ fn histogram_counts_negatives_apart() {
     let h = AtomicHistogram::new();
     h.record_signed(-1);
     h.record_signed(1_000);
-    let json = h.to_json();
-    assert!(json.contains("\"negative\":1"), "{json}");
-    assert!(json.contains("\"count\":1"), "{json}");
+    let json: serde_json::Value = serde_json::from_str(&h.to_json()).unwrap();
+    assert_eq!(json["negative"], 1);
+    assert_eq!(json["count"], 1);
+    assert_eq!(json["buckets"], serde_json::json!([[756, 1]]));
 }

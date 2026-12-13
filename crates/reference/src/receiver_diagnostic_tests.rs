@@ -55,7 +55,9 @@ fn ready_bytes_map_bounds_and_duplicate_rejection() {
     for addresses in [
         vec![],
         vec![addresses[0]; 2],
-        vec![addresses[0]; 129],
+        (30000..30129)
+            .map(|port| SocketAddr::from(([127, 0, 0, 1], port)))
+            .collect(),
         vec!["0.0.0.0:0".parse().unwrap()],
     ] {
         assert!(Protocol::new("a".repeat(64), false)
@@ -74,7 +76,7 @@ fn ready_bytes_map_bounds_and_duplicate_rejection() {
             .ready(&large, u32::MAX, u64::MAX)
             .unwrap()
             .len()
-            <= MAX_READY
+            <= 16_378
     );
 }
 
@@ -88,7 +90,19 @@ fn phase_order_clocks_end_and_output_budgets() {
         assert!(p.phase("steady", 11, 12).is_err());
         assert!(p.phase("connect", 9, 12).is_err());
         assert!(p.phase("connect", 11, 10).is_err());
-        let phases = p.phases();
+        let phases: &[&str] = if storm {
+            &[
+                "connect",
+                "steady",
+                "drain",
+                "storm",
+                "post-storm",
+                "idle",
+                "stop",
+            ]
+        } else {
+            &["connect", "steady", "drain", "idle", "stop"]
+        };
         for (i, name) in phases.iter().enumerate() {
             let ns = 20 + i as u64 * 2;
             let frame = p.phase(name, ns, ns + 1).unwrap();
@@ -103,17 +117,30 @@ fn phase_order_clocks_end_and_output_budgets() {
                 .as_bytes()
             );
         }
-        p.end(100).unwrap();
+        assert!(p.end(12).is_err());
+        assert_eq!(
+            p.end(100).unwrap(),
+            format!(
+                "G6RD1\tEND\t{}\t{}\t100\n",
+                "a".repeat(64),
+                phases.len() + 1
+            )
+            .as_bytes()
+        );
         assert!(p.end(101).is_err());
         assert!(p.phase("stop", 101, 102).is_err());
-        assert!(p.frames <= MAX_FRAMES && p.bytes <= MAX_BYTES);
+        assert_eq!(p.frames, phases.len() + 2);
+        assert!(p.bytes <= 32_768);
     }
     let mut p = Protocol::new("a".repeat(64), false);
     assert!(p.bounded("x".repeat(513), 512).is_err());
-    p.frames = MAX_FRAMES;
+    assert_eq!(MAX_READY, 16_378);
+    p.frames = 9;
+    p.bounded("x".into(), 512).unwrap();
     assert!(p.bounded("x".into(), 512).is_err());
     p.frames = 0;
-    p.bytes = MAX_BYTES;
+    p.bytes = 32_767;
+    p.bounded("x".into(), 512).unwrap();
     assert!(p.bounded("x".into(), 512).is_err());
 }
 

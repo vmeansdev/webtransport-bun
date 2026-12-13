@@ -100,16 +100,15 @@ fn linux_sendmmsg_and_segmented_fallback_reach_loopback_without_duplication() {
         segment_size: None,
         src_ip: Some("127.0.0.2".parse().unwrap()),
     };
-    let pending = vec![
-        QueuedTransmit::new(&transmit.as_transmit(), None),
-        QueuedTransmit::new(&transmit.as_transmit(), None),
-    ];
+    let first = QueuedTransmit::new(&transmit.as_transmit(), None);
+    transmit.contents = vec![7, 8];
+    let pending = vec![first, QueuedTransmit::new(&transmit.as_transmit(), None)];
     flush(&sender, &state, &pending, &control).unwrap();
     transmit.contents = vec![2, 3, 4, 5, 6];
     transmit.segment_size = Some(2);
     send_one_fallback(&sender, &state, &transmit, &control).unwrap();
     let mut buf = [0; 32];
-    for expected in [&[0, 1][..], &[0, 1], &[2, 3], &[4, 5], &[6]] {
+    for expected in [&[0, 1][..], &[7, 8], &[2, 3], &[4, 5], &[6]] {
         let (length, source) = receiver.recv_from(&mut buf).unwrap();
         assert_eq!(&buf[..length], expected);
         assert_eq!(source.ip(), transmit.src_ip.unwrap());
