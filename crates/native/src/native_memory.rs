@@ -81,24 +81,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn relief_refuses_when_not_drained() {
-        let r = release_drained_residency(false);
-        assert!(!r.applied);
-        assert_eq!(r.refused_reason, Some("not-drained"));
-    }
+    fn relief_respects_the_drain_and_disable_controls() {
+        const CHILD: &str = "WT_TEST_MEMORY_RELIEF_CHILD";
+        const DISABLE: &str = "WEBTRANSPORT_DISABLE_ALLOCATOR_RELIEF";
+        if let Ok(mode) = std::env::var(CHILD) {
+            for drained in [false, true, true] {
+                let report = release_drained_residency(drained);
+                let refusal = match (mode.as_str(), drained) {
+                    ("disabled", _) => Some("disabled"),
+                    ("enabled", false) => Some("not-drained"),
+                    ("enabled", true) => None,
+                    _ => panic!("unexpected child mode {mode}"),
+                };
+                assert_eq!(report.refused_reason, refusal);
+                assert_eq!(report.applied, refusal.is_none());
+                assert_eq!(report.reported_bytes_released, None);
+                let platform = match std::env::consts::OS {
+                    os @ ("macos" | "linux" | "windows") => os,
+                    _ => "other",
+                };
+                assert_eq!(report.platform, platform);
+            }
+            return;
+        }
 
-    #[test]
-    fn relief_reports_platform_and_never_panics_when_drained() {
-        let r = release_drained_residency(true);
-        assert!(!r.platform.is_empty());
-        assert!(r.applied);
-    }
-
-    #[test]
-    fn relief_is_idempotent() {
-        let first = release_drained_residency(true);
-        let second = release_drained_residency(true);
-        assert!(first.applied && second.applied);
-        assert_eq!(first.platform, second.platform);
+        // Other tests may be releasing memory concurrently. Never change
+        // their process-wide environment to select this test's policy.
+        for mode in ["enabled", "disabled"] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env(CHILD, mode)
+                .env_remove(DISABLE);
+            if mode == "disabled" {
+                command.env(DISABLE, "1");
+            }
+            let mut child = command.spawn().unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    assert!(status.success(), "allocator relief {mode}");
+                    break;
+                }
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("allocator relief {mode} child timed out");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
     }
 }

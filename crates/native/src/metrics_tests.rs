@@ -47,7 +47,18 @@ fn quic_aggregate_sums_every_stage_over_two_sessions() {
     b.path.lost_packets = 7;
 
     let mut agg = super::QuicAggregate::default();
-    assert_eq!(agg, super::QuicAggregate::default());
+    assert_eq!(
+        agg,
+        super::QuicAggregate {
+            sessions: 0,
+            udp_datagrams_received: 0,
+            udp_datagrams_sent: 0,
+            datagram_frames_received: 0,
+            datagram_frames_sent: 0,
+            packets_sent: 0,
+            packets_lost: 0,
+        }
+    );
     agg.accumulate(&a);
     agg.accumulate(&b);
 

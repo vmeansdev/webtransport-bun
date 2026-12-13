@@ -418,7 +418,7 @@ async fn freed_bytes_short_of_the_first_places_step_do_not_go_to_a_place_behind_
     let s = Session::new();
     let mut holder = s.half(LONG_MS);
     settled(holder.write(HALF)).await.expect("admitted");
-    let first = s.half(LONG_MS);
+    let mut first = s.half(LONG_MS);
     let first_write = park(&s, &first, HALF).await;
     let small = s.half(LONG_MS);
     let small_write = park(&s, &small, 1024).await;
@@ -427,13 +427,28 @@ async fn freed_bytes_short_of_the_first_places_step_do_not_go_to_a_place_behind_
     assert!(pending(&small_write).await, "half a step went to nobody");
     assert!(first.rx.is_empty());
     held.release_part((STEP / 2) as usize);
-    s.wait_len(2).await;
-    assert!(pending(&small_write).await);
-    assert!(!first.rx.is_empty(), "the first place took its step");
+    // Two writers were already waiting before this release. Observing
+    // length two again cannot tell whether the first writer got its step.
+    let admitted = match tokio::time::timeout(BOUND, first.rx.recv())
+        .await
+        .expect("first writer receives its step")
+    {
+        Some(StreamCmd::Data(chunk)) => chunk,
+        _ => panic!("expected data from the first writer"),
+    };
+    assert_eq!(admitted.as_bytes().len(), STEP as usize);
+    assert!(!small_write.is_finished());
+    assert!(small.rx.is_empty());
     drop(held);
     settled(small_write).await.expect("admitted");
-    drop(first);
-    assert!(settled(first_write).await.is_err());
+    // Retaining the admitted chunk until after close keeps the next
+    // 16 KiB step blocked even after the 1 KiB small write was admitted.
+    first.rx.close();
+    drop(admitted);
+    assert_eq!(
+        settled(first_write).await,
+        Err("E_STREAM_RESET".to_string())
+    );
 }
 
 /// A place that leaves without being admitted gives the turn on, so the next

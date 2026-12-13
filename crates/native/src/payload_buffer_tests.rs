@@ -36,14 +36,10 @@ fn payload_buffer_conversions_do_not_allocate() {
     );
 }
 
-/// `DatagramSlot::take`'s Transport arm returns `Datagram::payload()`,
-/// which is `Bytes::slice` of the retained buffer. `Datagram` itself is
-/// not constructible outside wtransport, so the arm's allocation-freedom
-/// is asserted via the identical operation: slicing a `Bytes` allocates
-/// nothing. (Before the refactor this arm paid a full `to_vec` per
-/// dequeued datagram.)
+/// Measure the Bytes slicing primitive in isolation. This does not cover
+/// allocation by DatagramSlot::take or the transport's payload accessor.
 #[test]
-fn bytes_slicing_the_transport_arm_operation_does_not_allocate() {
+fn shared_bytes_slicing_has_no_steady_state_allocation() {
     let backing = bytes::Bytes::from(vec![3u8; 1500]);
     let ((), first) = measure(|| {
         drop(backing.slice(350..));

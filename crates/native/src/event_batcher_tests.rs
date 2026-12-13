@@ -42,17 +42,30 @@ async fn the_task_flushes_what_is_queued_and_ends_when_every_sender_drops() {
     assert_eq!(batches.concat(), vec![1, 2, 3, 4, 5]);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_partial_batch_is_delivered_at_the_flush_interval() {
     let (delivered, _dropped, deliver) = recorder();
     let tx = spawn_event_batcher(&tokio::runtime::Handle::current(), 8, 32, 10, deliver);
     tx.try_send(7).unwrap();
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-    while delivered.lock().unwrap().is_empty() {
-        assert!(tokio::time::Instant::now() < deadline, "no flush");
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    // A vacant channel slot proves the worker consumed the first item.
+    for _ in 0..32 {
+        if tx.capacity() == 8 {
+            break;
+        }
+        tokio::task::yield_now().await;
     }
-    assert_eq!(delivered.lock().unwrap().concat(), vec![7]);
+    assert_eq!(tx.capacity(), 8);
+    tokio::time::advance(std::time::Duration::from_millis(9)).await;
+    tokio::task::yield_now().await;
+    assert!(delivered.lock().unwrap().is_empty());
+    tokio::time::advance(std::time::Duration::from_millis(1)).await;
+    for _ in 0..32 {
+        if !delivered.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(*delivered.lock().unwrap(), vec![vec![7]]);
     drop(tx);
 }
 
@@ -68,7 +81,10 @@ fn the_channel_holds_exactly_its_capacity() {
     for n in 0..3 {
         tx.try_send(n).unwrap();
     }
-    assert!(tx.try_send(3).is_err());
+    assert!(matches!(
+        tx.try_send(3),
+        Err(tokio::sync::mpsc::error::TrySendError::Full(3))
+    ));
     drop(tx);
     drop(rt);
 }

@@ -30,13 +30,48 @@ mod tests {
         assert_eq!(mode_name(false), "legacy");
     }
 
-    /// Run with `--test-threads=1` (the capacity proof argv): the live-pump gauge
-    /// is process-wide, so this asserts it returns to its baseline once both
-    /// connections it opened are closed — no pump outlives its driver.
+    // The mode is cached and the counters are shared by all connections.
+    // Give each configuration its own process with just this test running.
     #[tokio::test]
     async fn pump_tasks_end_with_their_connections() {
-        assert_eq!(effective_mode(), "pump", "default process mode is the pump");
+        const CHILD: &str = "WT_TEST_DATAGRAM_DRIVER_CHILD";
+        if let Ok(mode) = std::env::var(CHILD) {
+            assert_eq!(effective_mode(), mode);
+            check_driver(if mode == "pump" { 2 } else { 0 }).await;
+            return;
+        }
+
+        let name = std::thread::current().name().unwrap().to_owned();
+        assert!(name.ends_with("::pump_tasks_end_with_their_connections"));
+        for mode in ["pump", "legacy"] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command.args(["--exact", &name]).env(CHILD, mode);
+            if mode == "pump" {
+                command.env_remove("WTRANSPORT_DATAGRAM_PUMP");
+            } else {
+                command.env("WTRANSPORT_DATAGRAM_PUMP", "0");
+            }
+            let mut child = command.spawn().expect("start isolated driver test");
+            let deadline = std::time::Instant::now() + Duration::from_secs(40);
+            loop {
+                if let Some(status) = child.try_wait().expect("poll driver test") {
+                    assert!(status.success(), "datagram driver {mode} failed");
+                    break;
+                }
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    panic!("datagram driver {mode} child timed out");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    async fn check_driver(expected_pumps: u64) {
         let before = wtransport::datagram_driver_stats();
+        assert_eq!(before.pumps_live, 0);
+        assert_eq!(before.pumps_spawned, 0);
         let identity = Identity::self_signed(["localhost", "127.0.0.1"]).expect("identity");
         let server = Endpoint::server(
             ServerConfig::builder()
@@ -65,7 +100,10 @@ mod tests {
         .await
         .expect("connect within 10s")
         .expect("connect");
-        let (server, session) = accept.await.expect("accept task");
+        let (server, session) = tokio::time::timeout(Duration::from_secs(5), accept)
+            .await
+            .expect("accept within 5s")
+            .expect("accept task");
 
         connection.send_datagram(b"ping").expect("send");
         let got = tokio::time::timeout(Duration::from_secs(5), session.receive_datagram())
@@ -74,10 +112,8 @@ mod tests {
             .expect("datagram");
         assert_eq!(&got.payload()[..], b"ping");
         let during = wtransport::datagram_driver_stats();
-        assert!(
-            during.pumps_spawned >= before.pumps_spawned + 2,
-            "client and server drivers each spawn a pump: {before:?} -> {during:?}"
-        );
+        assert_eq!(during.pumps_spawned, expected_pumps);
+        assert_eq!(during.pumps_live, expected_pumps);
 
         connection.close(VarInt::from_u32(0), b"done");
         tokio::time::timeout(Duration::from_secs(5), session.closed())
@@ -88,7 +124,7 @@ mod tests {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
         loop {
             let live = wtransport::datagram_driver_stats().pumps_live;
-            if live <= before.pumps_live {
+            if live == 0 {
                 break;
             }
             assert!(

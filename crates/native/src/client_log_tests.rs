@@ -165,10 +165,17 @@ fn an_unreported_session_end_does_not_use_up_its_latch() {
     log.emit(ClientLogEvent::SessionEnded {
         reason: Some("done"),
     });
+    assert!(drain(&mut rx).is_empty());
     log.emit(ClientLogEvent::SessionEnded {
         reason: Some("E_SESSION_IDLE_TIMEOUT"),
     });
-    assert_eq!(drain(&mut rx).len(), 1);
+    let events = drain(&mut rx);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].level, "info");
+    assert_eq!(
+        events[0].msg,
+        "session closed: idle timeout (E_SESSION_IDLE_TIMEOUT)"
+    );
 }
 
 #[test]

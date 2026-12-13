@@ -134,7 +134,7 @@ fn a_disarmed_guard_issues_no_further_adjustment() {
 #[test]
 fn the_exported_mode_is_the_mode_the_classifier_uses() {
     let mode = payload_delivery_mode();
-    assert_eq!(payload_delivery_mode(), mode, "the decision is a OnceLock");
+    assert_eq!(payload_delivery_mode(), mode, "repeated reads must agree");
     assert_eq!(crate::native_payload_delivery_mode(), mode.as_str());
     assert!(matches!(mode.as_str(), "arraybuffer" | "buffer-copy"));
 
@@ -148,6 +148,7 @@ fn the_exported_mode_is_the_mode_the_classifier_uses() {
 #[test]
 fn the_exported_engine_owned_bound_is_the_bound_the_classifier_uses() {
     let bound = crate::native_payload_engine_owned_max_bytes() as usize;
+    assert_eq!(bound, 256 * 1024);
     assert_eq!(bound, ENGINE_OWNED_MAX_BYTES);
     assert!(!plan_delivery(bound, payload_delivery_mode()).charges_external_memory());
     assert!(plan_delivery(bound + 1, payload_delivery_mode()).charges_external_memory());

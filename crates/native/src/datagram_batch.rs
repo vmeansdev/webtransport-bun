@@ -128,15 +128,14 @@ mod tests {
     fn input_at_or_under_the_cap_is_carried_whole() {
         assert_eq!(split_at_cap(0), (0, None));
         assert_eq!(split_at_cap(1), (1, None));
-        let cap = DATAGRAM_BATCH_MAX as usize;
-        assert_eq!(split_at_cap(cap), (cap, None));
+        assert_eq!(split_at_cap(256), (256, None));
     }
 
     #[test]
     fn input_over_the_cap_is_truncated_and_says_so_rather_than_dropping_silently() {
-        let cap = DATAGRAM_BATCH_MAX as usize;
+        let cap = 256;
         assert_eq!(
-            split_at_cap(cap + 1),
+            split_at_cap(257),
             (cap, Some("E_BATCH_TOO_LARGE".to_string()))
         );
         assert_eq!(

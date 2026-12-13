@@ -92,10 +92,7 @@ fn the_over_cap_tail_is_reported_rather_than_dropped() {
     assert_eq!(attempted, cap, "only the in-cap prefix is attempted");
     assert_eq!(result.sent, cap);
     assert_eq!(result.failed, &[cap as u32, cap as u32 + 1, cap as u32 + 2]);
-    assert!(result
-        .codes
-        .iter()
-        .all(|code| *code == MirrorFailure::TooManyTargets as u8));
+    assert_eq!(result.codes, [MirrorFailure::TooManyTargets as u8; 3]);
 }
 
 #[test]
