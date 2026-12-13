@@ -4,6 +4,13 @@ Canonical release truth: `docs/release-status.json`. The suites below are the ev
 
 ## Required suites and pass criteria
 
+### Dashboard rendering
+
+Exercise the compose dashboard with peer-controlled strings in session and
+event fields. Await rendering of the actual strings, verify that they create
+no executable elements or handlers and confirm that no payload runs.
+Access-control probes alone cannot establish rendering safety.
+
 ### Rust quality gates
 - `cargo fmt --check`
 - `cargo clippy --workspace -- -D clippy::all`

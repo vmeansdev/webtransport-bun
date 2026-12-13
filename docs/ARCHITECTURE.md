@@ -103,6 +103,12 @@ always present; the others exist only when their feature is in use:
   At 50,000 peers, admission first removes hints older than one second.
   A hint exactly one second old remains valid. If no slot opens, admission
   refuses the new peer. Cancellation removes the address's shared hint.
+  Overlapping copies read the original bytes. A failed sender startup
+  publishes no rule and permits retry. A full or disconnected queue retains
+  no rejected charge. Peak occupancy includes pending reservations. Queue
+  residence is attributed to the admission phase, with crossings and
+  rejections recorded separately. Dequeue releases occupancy before the
+  job runs. A panic in a job must leave the drain available for later work.
 
 ### Datagram delivery must not hop between runtimes
 - `readDatagram`, `readDatagramBatch`, `sendDatagram`, and per-datagram

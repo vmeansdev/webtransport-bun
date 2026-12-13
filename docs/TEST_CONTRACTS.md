@@ -86,7 +86,7 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | MEASURE | TESTPLAN.md | Attribute receive counts and latency samples to the intended phase and participant. Keep incomplete evidence distinct from a passing measurement. | rs/reference/latency_probe_tests rs/reference/receiver_diagnostic/linux_tests rs/reference/receiver_diagnostic_tests tools/load/distributed-scale tools/load/egress-fanout tools/load/latency-instrumentation tools/load/soak-addon tools/bench/bench-lib tools/bench/datagram-batch-e2e-probe tools/bench/datagram-delivery-floor |
 | BROWSER | TESTPLAN.md | Establish authenticated browser transport and verify bidirectional echo, datagram boundaries, batching, negotiated QPACK and closure. | tools/interop/tests/cert-hash.pw.ts tools/interop/tests/chromium-client.pw.ts tools/interop/tests/datagram-stats tools/interop/tests/echo.pw.ts tools/interop/tests/edge-cases.pw.ts tools/interop/tests/h7-datagram-batch.pw.ts tools/interop/tests/interop-expanded.pw.ts tools/interop/tests-qpack/qpack.pw.ts tools/interop/tests-wasm/wasm-server.spec.ts |
 | FAULT | TESTPLAN.md | Apply only configured UDP impairments and check bounded failure or recovery for each scenario. | tools/interop/tests/fault-matrix.spec.ts tools/interop/tests/udp-fault-proxy |
-| DASHBOARD | TESTPLAN.md | Enforce the configured dashboard access restrictions and reject incomplete security evidence. | tools/interop/tests/compose-dashboard-security.pw.ts tools/interop/tests/compose-dashboard-security tools/interop/tests/security-evidence |
+| DASHBOARD | TESTPLAN.md | Enforce dashboard access restrictions, render peer data as inert text and reject incomplete security evidence. | tools/interop/tests/compose-dashboard-security.pw.ts tools/interop/tests/compose-dashboard-security tools/interop/tests/security-evidence |
 | INDEX | CI.md | Require each tracked suite to resolve to a named requirement and each listed suite to exist. Reject duplicate IDs, blank rules and dangling sources. | scripts/check-test-contracts |
 | SURFACE | CI.md | Reject unintended declaration changes and inconsistent experimental markers. Keep getting-started examples executable. | scripts/check-api-surface repo-gates/experimental-markers repo-gates/getting-started-samples |
 | POLICY | CI.md | Pin actions, restrict workflow permissions, validate referenced scripts and enforce release-channel constraints. | repo-gates/internal-actions-policy-compatibility repo-gates/internal-actions-policy-release repo-gates/internal-actions-policy-workflows repo-gates/internal-actions-policy repo-gates/internal-release-channel repo-gates/workflow-script-paths |
@@ -122,3 +122,43 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | UDP-HOST | WASM_PROTOCOL_SCOPE.md | Direct Sockets uses a fixed peer in connected mode and each packet's address in bound mode. Wait for writer capacity and release the reader on EOF or error. | unit/bridge-contracts |
 | ENDPOINT-SETTINGS | SPEC.md | Preserve explicit endpoint settings including false and zero. Resolve native rate names to WASM fields. Explicit QPACK fields override preset defaults. | unit/endpoint-settings |
 | HOST-SETTINGS | SPEC.md | Forward only supplied pacer fields to native. Treat absent tickets as misses, reject non-regular files and refuse POSIX symlinks without modifying their targets. | unit/host-settings |
+
+## Internal verification rules
+
+These checks exercise implementation details outside the public API.
+
+- The first reset code wins, including during queue closure. A lost finish
+  acknowledgement must retain a recorded fault. Explicit replies take
+  precedence over the shared fault slot.
+- Native error normalization strips a leading N-API `GenericFailure, `
+  status, avoids nested error codes and preserves already normalized text.
+  Unrecognized uncoded diagnostics receive a single `E_INTERNAL: codeless:`
+  prefix. An unsupported internal congestion setting begins with
+  `E_INTERNAL: congestionControl`. Public option validation is separate.
+- A receive forwarder that never signals exit must release shutdown after
+  its one-second fallback wait and issue a diagnostic. In the normal case
+  teardown proceeds as soon as the signal arrives.
+- Pending operation diagnostics list nonzero categories as space-separated
+  `name=count` entries in declaration order, or `none`. Preserve the shared
+  orphan counter block across cleanup. Forget a private block only when idle.
+- A queued payload conversion must reuse an owned vector or retain shared
+  bytes without allocating a second payload. The isolated slice benchmark
+  checks the primitive only. Datagram delivery diagnostics count terminal
+  reads in call totals and in the mean's denominator, with no payload for EOF.
+- WASM endpoint handles start at one and increase by one through the
+  inclusive unsigned 32-bit maximum. Zero signals exhaustion. Once exhausted,
+  all subsequent allocations fail rather than reusing a handle.
+- For the retention workload, require at least 380 of 400 streams handled
+  and at least 380 rejected closes. The minimum keeps the leaking rejection
+  path dominant despite a small number of racing finishes. For the reset
+  workload require at least 195 of 200 headers to reach acceptance. A reset
+  can overtake a header, but every accepted stream must yield a terminal
+  outcome. These are test workload floors, not network delivery guarantees.
+- For `MMO_CLIENT_QOS`, trim surrounding whitespace. An absent or empty
+  value makes no request. Accept exactly `user-interactive` and
+  `user-initiated`, both lowercase, and reject other nonempty values.
+- Worker environment cleanup closes untaken client handles normally with
+  code zero and an empty reason. A handle transferred to the application
+  is no longer an untaken handle.
+- A blocked-writer fixture needs at least one writer. Setup failures must
+  reach the caller unchanged before the fixture can claim backpressure.

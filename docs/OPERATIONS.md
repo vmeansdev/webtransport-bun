@@ -858,9 +858,11 @@ committed only once the server that asked for it has been created, so a
 option outside them fails `createServer` with `E_INVALID_ARGUMENT`. A
 malformed or out-of-range `WEBTRANSPORT_PACER_*` value logs one warning and
 falls back to its default: the rate falls back to off, the clump to 32 and the
-window to 250. The schedule holds at most `pps × queueMs / 1000` targets and
-at most **64 MiB** of queued bytes: each job's payload once, plus every
-target id. This is the pacer's own cap, separate from the `maxQueuedBytes*`
+window to 250. The schedule holds at most
+`max(clump, floor(pps × queueMs / 1000))` targets. Even at one packet per
+second with a 1 ms window, the default clump permits 32 targets. The
+**64 MiB** byte limit charges each job's payload once, plus each target id's
+UTF-8 length and 24 bytes per target. This is the pacer's own cap, separate from the `maxQueuedBytes*`
 governors, which see a datagram only when the pacer hands it to a session.
 Targets past either bound are refused in the admission envelope
 (`E_QUEUE_FULL`). The whole surface is

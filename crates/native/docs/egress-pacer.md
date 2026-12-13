@@ -220,17 +220,15 @@ Read once, at first use, and never re-read. Default off.
 | Env var | Default | Meaning |
 | --- | --- | --- |
 | `WEBTRANSPORT_PACER_PPS` | unset/`0` = **off** | Target packet rate for the schedule. |
-| `WEBTRANSPORT_PACER_CLUMP` | `32` | Datagrams per burst unit, clamped `1..=64`. |
+| `WEBTRANSPORT_PACER_CLUMP` | `32` | Datagrams per burst unit, valid range `1..=64` with fallback to 32. |
 | `WEBTRANSPORT_PACER_QUEUE_MS` | `250` | Admission bound, in milliseconds **at the configured rate**. |
 | `WEBTRANSPORT_PACER_NICE` | unset | Nice level for the pacer thread, clamped `-20..=19`. Linux only. |
 | `WEBTRANSPORT_PACER_SCHED` | unset | `rr:<prio>` for `SCHED_RR` at that priority, clamped `1..=99`. Linux only. |
 
-An unparseable or out-of-range value is clamped or treated as off — never an
-error. This matches every existing knob in the crate and matters more than usual
-here, because the knob is read on a path that must not throw. The two priority
-knobs are the exception to "clamped": a value neither form can be read from sets
-`priority.knobMalformed` rather than falling back to unset, because a sweep cell
-that silently ran unprioritised would still be labelled a priority cell.
+An unparseable or out-of-range rate, clump or queue window emits a warning
+and falls back to its default. Parsed priority requests are clamped to the
+ranges above. An unparseable priority request sets `priority.knobMalformed`
+so the sweep can distinguish it from a successful priority request.
 
 Both priority knobs are applied **at every pacer-thread spawn**, not once per
 process: the thread idle-exits after 5 s and respawns at the runtime's default

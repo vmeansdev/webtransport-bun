@@ -687,7 +687,7 @@ handshake timer, `waitUntilAvailable`) reject their promise and log nothing.
 Without `debug`, messages are static text plus a stable code: no server name,
 address, session id, certificate detail or error chain. With `debug`, a
 connect failure carries its full error message and the URL's `host:port` (never
-its path or query), and session events carry `sessionId`, `peerIp` and
+its path or query). An unparseable URL yields an empty target. Session events carry `sessionId`, `peerIp` and
 `peerPort`. No event carries keys, tickets, certificate hashes or PEM material
 with or without `debug`. The W3C `new WebTransport(url, options)` constructor
 takes neither `log` nor `debug`.
@@ -1127,7 +1127,7 @@ event, and `streamsIdle` is still reported.
 * writing beyond buffer returns `false`, then `'drain'` fires when writable resumes.
 - `close(info)` on a server session, a client session and the `WebTransport` facade, on both engines (`WasmSession`, `WasmServerSession` and `WasmWebTransport` included), validates its argument before changing any state: `code` (facade: `closeCode`) must be an integer in `0..4294967295` and `reason` a string of at most 1024 UTF-8 bytes. Anything else throws `E_INVALID_ARGUMENT` synchronously and leaves the session open. The session APIs (everything but the `WebTransport`/`WasmWebTransport` facades, `WebTransportLike` included) also refuse any key other than `code` and `reason` (`E_INVALID_ARGUMENT: unknown close info key "<key>"`), so the facade spelling `{ closeCode }` cannot pass as a close with no code; the facades ignore unknown keys as a W3C dictionary does, so `{ code }` there is code `0`. A missing, `undefined` or empty `info` means code `0` and an empty reason; a repeated valid `close()` stays a no-op. `closed` always resolves with a number `code` and a string `reason`, `""` when no reason was given or the peer sent none, on both engines. That holds for a session the peer closes as soon as it is established (a server calling `close()` inside `onSession`): `connect()` and `ready` resolve and `closed` carries the peer's pair, for all four client × server pairs (until 1.0.0 a native client of a wasm server rejected both with a bare `E_SESSION_CLOSED: session closed during connect` and lost the pair). The session is marked closed only once the native close has been issued, so a native failure cannot leave it closed in JS but alive on the wire.
 - Idle timeout: `limits.idleTimeoutMs` is QUIC's idle timeout, which ends a connection that receives no packet for that long; the connection's timeout is the smaller of the two ends' values. A client sends keep-alive pings (native: every `limits.keepAliveIntervalMs`, default `idleTimeoutMs / 3`; wasm: every `min(3 s, idleTimeoutMs / 3)`), so its own timeout never ends a healthy session; a server sends none (native: unless `limits.keepAliveIntervalMs` is set; wasm takes no keep-alive option), so a server's shorter `idleTimeoutMs` ends a healthy session that has gone quiet whenever the client pings less often than that (a native client with the default 60 s timeout pings every 20 s). Both engines behave alike as server and as client, over UDP or a relay. The session then closes with `E_SESSION_IDLE_TIMEOUT` / close info: on both engines `closed` resolves with code `3990` and the bare reason `E_SESSION_IDLE_TIMEOUT` (the facade: `closeCode: 3990`), on the server and the client side. Until 1.0.0 a wasm server pinged every session itself, so its `idleTimeoutMs` only ended a session whose path had failed.
-- Server shutdown: sessions the server ends during `server.close()` close with code `3993` / reason `E_SERVER_CLOSING`. See "Server shutdown close semantics" below.
+- During `server.close()`, native sessions close with code `3993` and reason `E_SERVER_CLOSING`. WASM sessions close with code `0` and reason `endpoint closed`. See "Server shutdown close semantics" below.
 - A failing `onSession`: when the callback throws or returns a rejected promise, the server closes that session with code `0` / reason `E_INTERNAL` and keeps serving. See "onSession failure" below.
 - Limits and rate limits must be enforced before allocating unbounded buffers.
 
@@ -1138,7 +1138,7 @@ Examples (expected to work):
 
 ## Server shutdown close semantics
 
-When `server.close()` ends sessions the server still owns, those sessions close
+When `server.close()` ends sessions the native server still owns, those sessions close
 with a dedicated, wire-visible code and reason:
 
 | Field | Value |
@@ -1469,8 +1469,9 @@ paced envelope is a different object with a different vocabulary.
   the identical one is accepted. The configuration is committed only after
   the server is created, so a failed `createServer` does not consume it.
   Bounds: `pps` 1–1,000,000, `queueMs` 1–5000. The queue is capped at
-  `pps × queueMs / 1000` targets and at 64 MiB of queued bytes (payload once
-  per job plus target ids). Admission refuses past either bound.
+  `max(clump, floor(pps × queueMs / 1000))` targets and at 64 MiB of queued
+  bytes (payload once per job plus the UTF-8 length of each target id and
+  24 bytes of overhead per target). Admission refuses past either bound.
 - **With the pacer off** it throws a `WebTransportError` with code
   `E_UNSUPPORTED_ARGUMENT` rather than quietly running the inline loop, with a
   distinct message from the one an addon built without the pacer produces.
@@ -1510,10 +1511,10 @@ Receive overflow policy (both engines):
    and dropped every datagram past the budget. What the transport buffer
    drops is counted in `datagramsDropped` and
    `datagramsDroppedTransportBuffer` as it happens, while the session is
-   open (docs/METRICS.md); until 1.0.0 native counted it nowhere. A datagram
-   still in the buffer when the session ends is delivered nowhere: native
-   does not count it, a WASM server counts it in `datagramsDropped` (not in
-   `datagramsDroppedTransportBuffer`).
+   open (docs/METRICS.md). When the last session ends, both engines
+   discard datagrams still in the transport buffer without counting them
+   as received or dropped. A WASM server counts a later datagram arriving
+   without a live session in `datagramsDropped`.
 2. A client never stops pulling: a datagram that does not fit the client
    session's budget is dropped, on both engines.
 3. A datagram that has been pulled but cannot be queued for the application
