@@ -631,12 +631,18 @@ export async function viaRace(reader: { next(ms: number): Promise<unknown> }) {
 export function viaThen(reader: { next(ms: number): Promise<unknown> }) {
 	return reader.next(50).then((value) => value);
 }
+export async function viaAssertion(reader: { next(ms: number): Promise<unknown> }) {
+ await expect(reader.next(50)).resolves.toBeDefined();
+}
+export async function viaRejection(reader: { next(ms: number): Promise<unknown> }) {
+ await expect(reader.next(50)).rejects.toThrow();
+}
 `,
 		);
 
 		const result = runScanner(root);
 		expect(result.status).toBe(1);
-		expect(result.stderr.match(/next\(\) outside canonical/g)?.length).toBe(3);
+		expect(result.stderr.match(/next\(\) outside canonical/g)?.length).toBe(5);
 	});
 
 	it("still rejects an awaited read()", () => {

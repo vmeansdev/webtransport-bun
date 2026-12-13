@@ -48,6 +48,10 @@ describe("scenario example: live media rooms", () => {
 			expect(rooms.queueFull).toBe(0);
 			// Subscribers plus the other publisher in each room.
 			const perPacketTargets = 4 + 1;
+			expect(report.delivery).toBeCloseTo(
+				report.receivedDatagrams / (report.datagramsSent * perPacketTargets),
+				3,
+			);
 			expect(rooms.forwarded).toBeGreaterThanOrEqual(report.receivedDatagrams);
 			expect(rooms.forwarded).toBeLessThanOrEqual(
 				report.datagramsSent * perPacketTargets,
@@ -59,7 +63,7 @@ describe("scenario example: live media rooms", () => {
 		}
 	}, 30_000);
 
-	it("refuses a session that never joins", async () => {
+	it("refuses a malformed join", async () => {
 		const tls = generateDevTls();
 		const rooms = startRoomsServer({ port: 0, host: "127.0.0.1", tls });
 		try {
@@ -105,7 +109,7 @@ it("keeps per-room packet identities separate even when publisher IDs overlap", 
 			chunks.push(Buffer.from(chunk));
 		});
 		const reply = JSON.parse(Buffer.concat(chunks).toString());
-		expect(reply).toHaveProperty("publisherId");
+		expect(reply).toEqual({ publisherId: role === "pub" ? 1 : 0 });
 		return session;
 	}
 	try {
@@ -124,7 +128,26 @@ it("keeps per-room packet identities separate even when publisher IDs overlap", 
 			for (const [index, reader] of readers.entries()) {
 				const packet = await nextWithTimeout(reader, 5000, "room packet");
 				expect(packet.done).toBe(false);
-				expect(packet.value?.[15]).toBe(index + 1);
+				// Publisher ID 1 is stamped by each room. The sequence and tag
+				// distinguish all eight packets even when publisher IDs coincide.
+				expect(Array.from(packet.value)).toEqual([
+					1,
+					1,
+					0,
+					seq,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					0,
+					index + 1,
+				]);
 			}
 		}
 	} finally {

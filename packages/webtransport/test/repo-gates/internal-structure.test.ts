@@ -60,7 +60,7 @@ describe("structural and modularity policy", () => {
 		expect(res.stderr).toContain("max 300");
 	});
 
-	it("counts lines as wc -l does, so a trailing newline is not a line", () => {
+	it("counts the last source line once with or without a trailing newline", () => {
 		const lines = (n: number) =>
 			Array.from({ length: n }, (_, i) => `export const v${i} = ${i};\n`).join(
 				"",
@@ -74,6 +74,11 @@ describe("structural and modularity policy", () => {
 		});
 		expect(overCap.status).toBe(1);
 		expect(overCap.stderr).toContain("has 301 lines (max 300)");
+		const unterminated = runStructure({
+			"packages/webtransport/src/unterminated.ts": lines(301).trimEnd(),
+		});
+		expect(unterminated.status).toBe(1);
+		expect(unterminated.stderr).toContain("has 301 lines (max 300)");
 	});
 
 	it("enforces the 300-line ceiling uniformly with no ratchet exceptions", () => {

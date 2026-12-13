@@ -48,8 +48,9 @@ fn increasing_a_limit_raises_it() {
     f.on_capsule(FlowCapsule::MaxStreamsBidi, Some(9)).unwrap();
     assert_eq!(f.streams_bidi_limit(), Some(9));
     f.on_capsule(FlowCapsule::MaxData, Some(5)).unwrap();
-    f.on_capsule(FlowCapsule::MaxData, Some(1 << 62)).unwrap();
-    assert_eq!(f.data_limit(), Some(1 << 62));
+    f.on_capsule(FlowCapsule::MaxData, Some((1 << 62) - 1))
+        .unwrap();
+    assert_eq!(f.data_limit(), Some((1 << 62) - 1));
 }
 
 #[test]
@@ -141,8 +142,14 @@ fn blocked_capsules_are_ignored_even_when_malformed() {
     assert_eq!(f.streams_bidi_limit(), Some(1));
     assert_eq!(f.streams_uni_limit(), Some(2));
     assert_eq!(f.data_limit(), Some(3));
-    let u = limited();
+    let mut u = limited();
+    u.on_capsule(FlowCapsule::DataBlocked, Some(99)).unwrap();
+    u.on_capsule(FlowCapsule::StreamsBlockedBidi, Some(8))
+        .unwrap();
+    u.on_capsule(FlowCapsule::StreamsBlockedUni, None).unwrap();
     assert_eq!(u.data_limit(), None);
+    assert_eq!(u.streams_bidi_limit(), None);
+    assert_eq!(u.streams_uni_limit(), None);
 }
 
 #[test]
@@ -239,12 +246,12 @@ fn counters_saturate_instead_of_overflowing() {
     f.written = u64::MAX - 1;
     f.note_written(usize::MAX);
     assert_eq!(f.written(), u64::MAX);
+    f.bidi_opened = u64::MAX;
+    f.uni_opened = u64::MAX;
     f.note_opened(true);
-    for _ in 0..2 {
-        f.bidi_opened = u64::MAX;
-        f.note_opened(true);
-    }
+    f.note_opened(false);
     assert_eq!(f.bidi_opened(), u64::MAX);
+    assert_eq!(f.uni_opened(), u64::MAX);
 }
 
 #[test]
@@ -283,6 +290,14 @@ fn violation_details_are_distinct_human_text() {
     assert_eq!(
         FlowViolation::LimitDecreased.detail(),
         "flow-control limit decreased"
+    );
+    assert_eq!(
+        FlowViolation::StreamLimitTooLarge.detail(),
+        "WT_MAX_STREAMS above 2^60"
+    );
+    assert_eq!(
+        FlowViolation::Malformed.detail(),
+        "malformed flow-control capsule"
     );
     for (i, a) in all.iter().enumerate() {
         assert!(!a.detail().is_empty());
@@ -440,4 +455,17 @@ fn recv_candidate_is_clamped_to_2_pow_60() {
     assert_eq!(f.take_due_grant(true), Some(MAX_STREAMS));
     assert_eq!(f.take_due_grant(true), None);
     assert_eq!(f.advertised(true), MAX_STREAMS);
+}
+
+#[test]
+fn odd_receive_window_waits_until_less_than_half_remains() {
+    let mut f = RecvFlow::new(1, 5);
+    for _ in 0..2 {
+        assert!(f.note_peer_opened(false));
+        f.note_released(false);
+    }
+    assert_eq!(f.take_due_grant(false), None, "three credits remain");
+    assert!(f.note_peer_opened(false));
+    f.note_released(false);
+    assert_eq!(f.take_due_grant(false), Some(8), "two credits remain");
 }

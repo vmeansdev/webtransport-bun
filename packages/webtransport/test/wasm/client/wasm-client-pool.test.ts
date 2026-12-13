@@ -187,7 +187,7 @@ describe("wasm client pool key", () => {
 	);
 
 	test.skipIf(!wasmAvailable)(
-		"every other endpoint-shaping option splits the pool",
+		"session and QPACK limits independently split the pool",
 		async () => {
 			const relay = new InMemoryRelay();
 			startServer(relay, 6112);
@@ -195,6 +195,7 @@ describe("wasm client pool key", () => {
 				{},
 				{ wtMaxSessions: 8 },
 				{ qpackMaxTableCapacity: 2048 },
+				{ qpackMaxTableCapacity: 2048, qpackBlockedStreams: 4 },
 			];
 			const managers = new Set<WasmTransportManager>();
 			let port = 7120;
@@ -396,6 +397,7 @@ describe("wasm connection release", () => {
 				"server connection gone",
 			);
 			await until(() => udp.closes >= 1, 3000, "client socket released");
+			expect(udp.closes).toBe(1);
 			expect(manager.isClosed).toBe(true);
 			expect(server.manager.metricsSnapshot().sessionsActive).toBe(0);
 		},
@@ -483,7 +485,11 @@ describe("wasm facade datagram bound follows the session budget", () => {
 			for (let i = 0; i < 100; i++) {
 				await serverSession.sendDatagram(new Uint8Array(1000));
 			}
-			await Bun.sleep(300);
+			await until(
+				() => session.metricsSnapshot().queuedBytes === 65_000,
+				3000,
+				"filled facade datagram queue",
+			);
 			const reader = facade.datagrams.readable.getReader();
 			let bytes = 0;
 			for (;;) {
@@ -491,11 +497,19 @@ describe("wasm facade datagram bound follows the session budget", () => {
 					reader,
 					150,
 					"facade datagram drain",
-				).catch(() => null);
-				if (next === null || next.done) break;
+				).catch((error: unknown) => {
+					if (
+						error instanceof Error &&
+						error.message === "timeout after 150ms: facade datagram drain"
+					)
+						return null;
+					throw error;
+				});
+				if (next === null) break;
+				if (next.done) throw new Error("facade datagrams ended during drain");
 				bytes += next.value.byteLength;
 			}
-			expect(bytes).toBeGreaterThan(0);
+			expect(bytes).toBe(65_000);
 			// The whole budget, as native queues unread datagrams up to it (until
 			// 1.0.0 the facade kept half, dropping datagrams native delivers).
 			expect(bytes).toBeLessThanOrEqual(64 * 1024);
@@ -580,7 +594,10 @@ describe("wasm ticket store failures", () => {
 				"connect",
 			);
 			await session.ready;
-			expect(manager.takeResourceError()).not.toBe("");
+			expect(session.has0Rtt).toBe(false);
+			expect(manager.takeResourceError()).toContain(
+				"ticketStore.take did not settle within 400ms",
+			);
 		},
 	);
 
@@ -631,8 +648,10 @@ describe("wasm ticket store failures", () => {
 				"manager.close()",
 			);
 			expect(store.puts).toBe(1);
-			expect(["resolved", "rejected"]).toContain(outcome);
-			expect(manager.takeResourceError()).not.toBe("");
+			expect(outcome).toBe("rejected");
+			expect(manager.takeResourceError()).toContain(
+				"ticketStore.put did not settle within 400ms",
+			);
 		},
 	);
 });

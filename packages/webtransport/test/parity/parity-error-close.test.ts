@@ -225,7 +225,7 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			).toThrow(/only supports algorithm "sha-256"/);
 			// A SHA-256 digest is exactly 32 bytes. Previously an empty value passed
 			// validation.
-			for (const size of [0, 16]) {
+			for (const size of [0, 16, 31, 33]) {
 				expect(() =>
 					harness.construct({
 						tls: {},
@@ -296,7 +296,7 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			},
 		);
 
-		test("createBidirectionalStream applies sendOrder and validates sendGroup ownership", async () => {
+		test("createBidirectionalStream accepts sendOrder and validates sendGroup ownership", async () => {
 			const wt = await harness.open();
 			// Both backends have a nominally-private send-group class, so the union
 			// needs a cast even though each half is self-consistent.
@@ -314,10 +314,20 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			await expect(
 				wt.createBidirectionalStream({ sendGroup: {} as unknown as never }),
 			).rejects.toThrow(/sendGroup belongs to another transport/);
+			const other = await harness.open();
+			try {
+				await expect(
+					wt.createBidirectionalStream({
+						sendGroup: other.createSendGroup() as never,
+					}),
+				).rejects.toThrow(/sendGroup belongs to another transport/);
+			} finally {
+				other.close();
+			}
 			wt.close();
 		});
 
-		test("createUnidirectionalStream applies sendOrder and validates sendGroup ownership", async () => {
+		test("createUnidirectionalStream accepts sendOrder and validates sendGroup ownership", async () => {
 			const wt = await harness.open();
 			const group = wt.createSendGroup() as never;
 			const withSendOrder = await wt.createUnidirectionalStream({
@@ -331,6 +341,16 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			await expect(
 				wt.createUnidirectionalStream({ sendGroup: {} as unknown as never }),
 			).rejects.toThrow(/sendGroup belongs to another transport/);
+			const other = await harness.open();
+			try {
+				await expect(
+					wt.createUnidirectionalStream({
+						sendGroup: other.createSendGroup() as never,
+					}),
+				).rejects.toThrow(/sendGroup belongs to another transport/);
+			} finally {
+				other.close();
+			}
 			wt.close();
 		});
 	},
