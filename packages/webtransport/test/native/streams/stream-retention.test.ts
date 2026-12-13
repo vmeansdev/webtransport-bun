@@ -5,8 +5,7 @@ import {
 	createServer,
 	WT_STOP_SENDING,
 } from "../../../src/index.js";
-import { readWithTimeout } from "../../helpers/harness.js";
-import { nextPort } from "../../helpers/network.ts";
+import { readWithTimeout, withTimeout } from "../../helpers/harness.js";
 
 // Regression falsifier for the 24h-soak OOM (run 31134714109): Bun <=1.3.13
 // retained one WritableStream + one rejection Error for every server bidi
@@ -18,13 +17,14 @@ import { nextPort } from "../../helpers/network.ts";
 describe("server stream retention", () => {
 	test("bidi streams torn down by peer STOP_SENDING do not accumulate WritableStreams", async () => {
 		const { heapStats } = await import("bun:jsc");
-		const port = nextPort(27950, 500);
 		const ROUNDS = 400;
+		const STOP_CODE = 41;
 
 		let handled = 0;
 		let closeRejected = 0;
+		const unexpected: unknown[] = [];
 		const server = createServer({
-			port,
+			port: 0,
 			host: "127.0.0.1",
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (session) => {
@@ -57,7 +57,18 @@ describe("server stream retention", () => {
 									const writer = duplex.writable.getWriter();
 									try {
 										await writer.close();
-									} catch {
+									} catch (error) {
+										const fault = error as {
+											code?: string;
+											streamErrorCode?: number;
+										};
+										if (
+											fault?.code !== "E_STOP_SENDING" ||
+											fault.streamErrorCode !== STOP_CODE
+										) {
+											unexpected.push(error);
+											return;
+										}
 										// Peer STOP_SENDING races this close — expected, and
 										// the rejection IS the leaking code path; counted so
 										// the test cannot pass without exercising it.
@@ -81,7 +92,7 @@ describe("server stream retention", () => {
 			},
 		});
 
-		const client = await connect(`https://127.0.0.1:${port}`, {
+		const client = await connect(`https://127.0.0.1:${server.address.port}`, {
 			tls: { insecureSkipVerify: true },
 		});
 		try {
@@ -97,7 +108,7 @@ describe("server stream retention", () => {
 					}
 				)[WT_STOP_SENDING];
 				expect(typeof stopSending).toBe("function");
-				stopSending?.call(stream, 0);
+				stopSending?.call(stream, STOP_CODE);
 				await new Promise<void>((res, rej) =>
 					stream.write(payload, (e: Error | null | undefined) =>
 						e ? rej(e) : res(),
@@ -113,6 +124,7 @@ describe("server stream retention", () => {
 			while (handled < ROUNDS && Date.now() < deadline) {
 				await Bun.sleep(50);
 			}
+			expect(unexpected).toEqual([]);
 			expect(handled).toBeGreaterThanOrEqual(ROUNDS * 0.95);
 			// The leak fires on REJECTED close; if closes start resolving the
 			// test would go vacuous without this.
@@ -121,14 +133,21 @@ describe("server stream retention", () => {
 			Bun.gc(true);
 			await Bun.sleep(100);
 			Bun.gc(true);
+			// A live writable keeps both heap keys visible even when the
+			// workload retained none. A renamed key must fail this test.
+			const probe = new WritableStream();
 			const counts = heapStats().objectTypeCounts as Record<string, number>;
-			// Guard against a renamed heap-stats key silently passing the check.
-			expect(Object.keys(counts).length).toBeGreaterThan(0);
-			expect("Function" in counts).toBe(true);
-			// Leaking runtimes retain ~1 per handled stream (400 here); a healthy
-			// one keeps a handful of transient instances (measured: 2).
-			expect(counts.WritableStream ?? 0).toBeLessThan(50);
-			expect(counts.WritableStreamDefaultController ?? 0).toBeLessThan(50);
+			for (const type of [
+				"WritableStream",
+				"WritableStreamDefaultController",
+			]) {
+				const count = counts[type];
+				expect(count).toBeGreaterThan(0);
+				// Leaky runtimes retain ~400 instances. Allow the same fewer
+				// than 50 transient objects after excluding our live probe.
+				expect(count! - 1).toBeLessThan(50);
+			}
+			await probe.close();
 		} finally {
 			client.close();
 			await server.close();
@@ -145,9 +164,8 @@ describe("server stream retention", () => {
 	// Hot methods now resolve never-reject sentinels; these tests pin all
 	// three observable recoveries.
 	test("churned streams free their native handles, keep opens un-wedged, and fire end callbacks", async () => {
-		const port = nextPort(28950, 500);
 		const server = createServer({
-			port,
+			port: 0,
 			host: "127.0.0.1",
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (session) => {
@@ -188,7 +206,7 @@ describe("server stream retention", () => {
 				})();
 			},
 		});
-		const client = await connect(`https://127.0.0.1:${port}`, {
+		const client = await connect(`https://127.0.0.1:${server.address.port}`, {
 			tls: { insecureSkipVerify: true },
 		});
 		try {
@@ -197,19 +215,13 @@ describe("server stream retention", () => {
 			// open so a regression fails fast instead of hanging the suite.
 			const CHURN = 300;
 			for (let i = 0; i < CHURN; i++) {
-				const stream = await Promise.race([
+				const stream = await withTimeout(
 					client.createBidirectionalStream(),
-					new Promise<never>((_, rej) =>
-						setTimeout(
-							() => rej(new Error(`open ${i} wedged: credit not returned`)),
-							5_000,
-						),
-					),
-				]);
-				(
-					stream as unknown as { on?: (e: string, cb: () => void) => void }
-				).on?.("error", () => {});
-				(stream as unknown as { destroy?: () => void }).destroy?.();
+					5000,
+					`open ${i} wedged: credit not returned`,
+				);
+				stream.on("error", () => {});
+				stream.destroy();
 			}
 
 			// D2 shape: end() callback must fire promptly on a clean FIN with
@@ -217,24 +229,29 @@ describe("server stream retention", () => {
 			// surfaced as 'error', starving 'finish').
 			let fired = 0;
 			for (let i = 0; i < 10; i++) {
-				const stream = await client.createBidirectionalStream();
-				(
-					stream as unknown as { on?: (e: string, cb: () => void) => void }
-				).on?.("error", () => {});
-				const result = await Promise.race([
-					new Promise<string>((res) => {
-						(
-							stream as unknown as {
-								end: (b: Buffer, cb: () => void) => void;
-							}
-						).end(Buffer.from("payload"), () => res("cb"));
-					}),
-					new Promise<string>((res) => setTimeout(() => res("timeout"), 2_000)),
-				]);
-				if (result === "cb") fired++;
-				// Release promptly so the post-GC live-handle check below is
-				// not muddied by these still-finalizing clean streams.
-				(stream as unknown as { destroy?: () => void }).destroy?.();
+				const stream = await withTimeout(
+					client.createBidirectionalStream(),
+					5000,
+					`clean open ${i}`,
+				);
+				try {
+					await withTimeout(
+						new Promise<void>((resolve, reject) => {
+							stream.once("error", reject);
+							stream.end(Buffer.from("payload"), (err?: Error | null) => {
+								if (err) reject(err);
+								else {
+									fired++;
+									resolve();
+								}
+							});
+						}),
+						2000,
+						`clean FIN ${i}`,
+					);
+				} finally {
+					stream.destroy();
+				}
 			}
 			expect(fired).toBe(10);
 		} finally {
@@ -250,8 +267,6 @@ describe("server stream retention", () => {
 		await Bun.sleep(150);
 		Bun.gc(true);
 		const snapshot = __TESTING__.nativeStreamHandlesSnapshotForTests();
-		if (snapshot) {
-			expect(snapshot.bidiHandlesLive).toBeLessThan(10);
-		}
+		expect(snapshot?.bidiHandlesLive).toBeLessThan(10);
 	}, 60_000);
 });

@@ -1,11 +1,7 @@
 import { describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { createServer } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
-
-const INDEX = resolve(import.meta.dir, "../../../src/index.ts");
+import { childResult, runChild } from "../../helpers/child.js";
 
 // Each native connect binds its own UDP socket. A closed session used to keep
 // it until JavaScript garbage-collected the session (its connection stayed in
@@ -35,28 +31,32 @@ describe("a closed native client session gives its UDP socket back", () => {
 					},
 					onSession: () => {},
 				});
-				const dir = mkdtempSync(join(tmpdir(), "wt-socket-release-"));
 				try {
-					const script = join(dir, "client.ts");
-					writeFileSync(
-						script,
+					const run = await runChild(
 						`import { readdirSync, readlinkSync } from "node:fs";
-import { connect } from ${JSON.stringify(INDEX)};
+const { connect } = await import(PUBLIC_MODULE);
 function sockets() {
 	if (process.platform === "linux") {
 		return readdirSync("/proc/self/fd").filter((fd) => {
 			try { return readlinkSync("/proc/self/fd/" + fd).startsWith("socket:"); } catch { return false; }
 		}).length;
 	}
-	const out = Bun.spawnSync(["lsof", "-a", "-p", String(process.pid), "-i", "UDP"]).stdout.toString().trim();
+	const probe = Bun.spawnSync(["lsof", "-nP", "-a", "-p", String(process.pid), "-i", "UDP"]);
+	const out = probe.stdout.toString().trim();
+	// lsof exits 1 with no output when there are no matching descriptors.
+	if (probe.exitCode !== 0 && !(probe.exitCode === 1 && !out && !probe.stderr.length)) {
+		throw new Error("lsof failed: " + probe.stderr.toString());
+	}
 	return out ? out.split("\\n").length - 1 : 0;
 }
 const url = "https://127.0.0.1:${server.address.port}/";
 const before = sockets();
+let live;
 const held = [];
 for (let i = 0; i < 20; i++) {
 	const s = await connect(url, { tls: { insecureSkipVerify: true } });
 	held.push(s);
+	if (i === 0) live = sockets();
 	if (${withStreams}) {
 		const bidi = await s.createBidirectionalStream();
 		const uni = await s.createUnidirectionalStream();
@@ -67,7 +67,7 @@ for (let i = 0; i < 20; i++) {
 		held.push(bidi, uni);
 	}
 	s.close();
-	await Promise.race([s.closed.catch(() => {}), Bun.sleep(2000)]);
+	await s.closed;
 }
 let after = sockets();
 const deadline = Date.now() + 5000;
@@ -75,31 +75,18 @@ while (after > before && Date.now() < deadline) {
 	await Bun.sleep(50);
 	after = sockets();
 }
-console.log(JSON.stringify({ before, after, held: held.length }));
-process.exit(0);
+report({ before, live, after, held: held.length });
 `,
+						{ WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1" },
+						30_000,
 					);
-					const child = Bun.spawn([process.execPath, script], {
-						env: {
-							...process.env,
-							WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "1",
-						},
-						stdout: "pipe",
-						stderr: "pipe",
-					});
-					const exited = await Promise.race([child.exited, Bun.sleep(30_000)]);
-					if (exited === undefined) child.kill();
-					expect(exited).toBe(0);
-					const line = (await new Response(child.stdout).text())
-						.trim()
-						.split("\n")
-						.at(-1);
-					const { before, after, held } = JSON.parse(line ?? "{}");
+					const { before, live, after, held } = childResult(run);
+					// A broken census must not pass just because it always returns zero.
+					expect(live).toBeGreaterThan(before);
 					// Every session is still referenced, so nothing here waits on a GC.
 					expect(held).toBe(withStreams ? 60 : 20);
 					expect(after).toBe(before);
 				} finally {
-					rmSync(dir, { recursive: true, force: true });
 					await server.close();
 				}
 			},

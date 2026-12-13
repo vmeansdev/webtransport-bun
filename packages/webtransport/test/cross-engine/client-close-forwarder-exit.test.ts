@@ -18,7 +18,16 @@ const wasm = await import(${JSON.stringify(wasmPkgPath)});
 const { createServer } = await import(${modulePath("../../src/wasm/server/wasm-create-server.ts")});
 const { BunUdpTransport } = await import(${modulePath("../../src/wasm/transport/bun-udp.ts")});
 const { WebTransport } = await import(PUBLIC_MODULE);
-const bounded = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what)), ms))]);
+const bounded = async (p, ms, what) => {
+	let timer;
+	try {
+		return await Promise.race([p, new Promise((_, reject) => {
+			timer = setTimeout(() => reject(new Error(what)), ms);
+		})]);
+	} finally {
+		clearTimeout(timer);
+	}
+};
 const cert = JSON.parse(wasm.wt_generate_cert("localhost", 14, Math.floor(Date.now() / 1000) - 60));
 const udp = await BunUdpTransport.bind("127.0.0.1", 0);
 const sessions = [];
@@ -50,6 +59,13 @@ describe.skipIf(!wasmAvailable)(
 			const run = await runChild(body, {}, 30_000);
 			const result = childResult(run);
 			expect(result.sessions).toBe(3);
+			// A muted warning must not hide a forwarder that always hits
+			// FORWARDER_EXIT_WAIT (1 s). Allow one scheduling outlier.
+			const elapsed: number[] = result.closedAfterMs;
+			expect(elapsed).toHaveLength(3);
+			expect(
+				elapsed.filter((ms) => ms >= 0 && ms < 1000).length,
+			).toBeGreaterThanOrEqual(2);
 			expect(run.stderr).not.toContain("forwarder did not signal exit");
 		}, 40_000);
 	},

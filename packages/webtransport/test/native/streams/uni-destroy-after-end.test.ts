@@ -17,7 +17,11 @@ import {
 	type GeneratedCert,
 	generateCertForNames,
 } from "../../helpers/certs.js";
-import { readWithTimeout, sleep, withTimeout } from "../../helpers/harness.js";
+import {
+	nextWithTimeout,
+	readWithTimeout,
+	withTimeout,
+} from "../../helpers/harness.js";
 
 const WAIT_MS = 5000;
 const SIZE = 64 * 1024;
@@ -31,67 +35,85 @@ beforeAll(() => {
 });
 afterAll(() => cert?.cleanup());
 
-async function readOutcome(readable: ReadableStream<Uint8Array>) {
+async function verifyOutcome(readable: ReadableStream<Uint8Array>, prefix = 0) {
 	const reader = readable.getReader();
-	let got = 0;
+	const chunks: Uint8Array[] = [];
 	try {
 		for (;;) {
 			const { done, value } = await readWithTimeout(reader, WAIT_MS, "read");
-			if (done) return `end ${got}`;
-			got += value.byteLength;
+			if (done) break;
+			chunks.push(value);
 		}
 	} catch (err) {
-		return `error after ${got}: ${(err as { code?: string }).code ?? err}`;
+		// In particular, a stalled read or session failure is not a reset.
+		expect(err).toMatchObject({ code: "E_STREAM_RESET", streamErrorCode: 0 });
+		return;
+	} finally {
+		reader.releaseLock();
 	}
+	expect(Buffer.concat(chunks).equals(Buffer.alloc(SIZE + prefix, 7))).toBe(
+		true,
+	);
 }
 
 describe("native uni end(data) then destroy()", () => {
 	it("never reads as a clean end of truncated data", async () => {
 		if (!cert) throw new Error("certificate generation failed");
-		const sessions: ServerSession[] = [];
+		const accepted = Promise.withResolvers<ServerSession>();
 		const server = createServer({
 			port: 0,
 			host: "127.0.0.1",
 			tls: { certPem: cert.certPem, keyPem: cert.keyPem },
 			onSession: (s) => {
-				sessions.push(s);
+				accepted.resolve(s);
 			},
 		});
 		const client = await connect(`https://127.0.0.1:${server.address.port}/`, {
 			tls: { insecureSkipVerify: true },
 		});
 		try {
-			await withTimeout(
-				(async () => {
-					while (sessions.length === 0) await sleep(5);
-				})(),
+			const session = await withTimeout(
+				accepted.promise,
 				WAIT_MS,
 				"server session",
 			);
-			const incoming = sessions[0]!.incomingUnidirectionalStreams.getReader();
-			const outcomes: string[] = [];
+			const incoming =
+				session.incomingUnidirectionalStreams[Symbol.asyncIterator]();
+
+			// Force one stream to be visible before the destroy race. Later
+			// rounds may legally reset before the application sees a header.
+			const control = (await client.createUnidirectionalStream()) as Writable;
+			control.on("error", () => {});
+			control.write(Buffer.of(7));
+			const first = await nextWithTimeout(incoming, WAIT_MS, "visible control");
+			if (first.done) throw new Error("session ended before control");
+			control.end(Buffer.alloc(SIZE, 7));
+			control.destroy();
+			await verifyOutcome(first.value, 1);
+
 			for (let i = 0; i < ROUNDS; i++) {
 				const stream = (await client.createUnidirectionalStream()) as Writable;
 				stream.on("error", () => {});
 				stream.end(Buffer.alloc(SIZE, 7));
 				stream.destroy();
 			}
-			// Judge every stream that reached the server; the accept that
-			// finds none left times out and ends the loop.
-			for (;;) {
-				const next = await readWithTimeout(
+			for (let i = 0; i < ROUNDS; i++) {
+				let elapsed = false;
+				const next = await nextWithTimeout(
 					incoming,
 					ARRIVAL_MS,
 					"incoming",
-				).catch(() => null);
-				if (!next?.value) break;
-				outcomes.push(await readOutcome(next.value));
+					() => {
+						elapsed = true;
+					},
+				).catch((error: unknown) => {
+					if (!elapsed) throw error;
+					return null;
+				});
+				if (next === null) break;
+				if (next.done) throw new Error("session ended during destroy race");
+				await verifyOutcome(next.value);
 			}
-			expect(outcomes.length).toBeGreaterThan(0);
-			const truncated = outcomes.filter(
-				(o) => o.startsWith("end ") && o !== `end ${SIZE}`,
-			);
-			expect(truncated).toEqual([]);
 		} finally {
 			client.close();
 			await withTimeout(server.close(), WAIT_MS, "server close");

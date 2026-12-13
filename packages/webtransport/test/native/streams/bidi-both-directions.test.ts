@@ -1,8 +1,9 @@
 import { describe, expect, it } from "bun:test";
+import { once } from "node:events";
 import type { Duplex } from "node:stream";
 import { connect, createServer } from "../../../src/index.js";
 import { generateCertForNames } from "../../helpers/certs.js";
-import { readWithTimeout } from "../../helpers/harness.js";
+import { readWithTimeout, withTimeout } from "../../helpers/harness.js";
 
 const TOTAL = 1024 * 1024;
 const CHUNK = 16 * 1024;
@@ -12,26 +13,28 @@ const CHUNK = 16 * 1024;
 // not reserve, nothing was read, and an echo of 1 MiB in 16 KiB writes stalled
 // at ~55 KB with E_BACKPRESSURE_TIMEOUT at default limits. With many busy
 // streams the shared session budget deadlocked the same way.
-async function echoThrough(stream: Duplex): Promise<number> {
-	let received = 0;
-	const done = new Promise<void>((resolve, reject) => {
-		stream.on("data", (chunk: Uint8Array) => {
-			received += chunk.byteLength;
-			if (received >= TOTAL) resolve();
-		});
-		stream.on("error", reject);
-	});
-	const chunk = new Uint8Array(CHUNK).fill(7);
-	for (let sent = 0; sent < TOTAL; sent += CHUNK) {
-		if (!stream.write(chunk)) {
-			await new Promise<void>((resolve, reject) => {
-				stream.once("drain", resolve);
-				stream.once("error", reject);
-			});
-		}
+async function echoThrough(stream: Duplex, id: number): Promise<number> {
+	const payload = Buffer.alloc(TOTAL);
+	for (let offset = 0; offset < TOTAL; offset += 4) {
+		payload.writeUInt32BE(id * TOTAL + offset, offset);
 	}
-	await Promise.race([done, Bun.sleep(20_000)]);
-	return received;
+	const chunks: Buffer[] = [];
+	stream.on("data", (chunk: Uint8Array) => {
+		chunks.push(Buffer.from(chunk));
+	});
+	const echoed = once(stream, "end");
+	const send = async () => {
+		for (let sent = 0; sent < TOTAL; sent += CHUNK) {
+			if (!stream.write(payload.subarray(sent, sent + CHUNK))) {
+				await once(stream, "drain");
+			}
+		}
+		stream.end();
+	};
+	await withTimeout(Promise.all([send(), echoed]), 20_000, `echo stream ${id}`);
+	const received = Buffer.concat(chunks);
+	expect(received.equals(payload)).toBe(true);
+	return received.length;
 }
 
 describe("bidi streams with both directions busy do not stall", () => {
