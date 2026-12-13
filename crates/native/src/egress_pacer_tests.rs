@@ -808,6 +808,51 @@ fn the_paced_drain_sends_every_target_once_in_order_one_clump_per_departure() {
     }
 }
 
+fn negligible_schedule_cost(cost: Duration, interval: Duration) -> bool {
+    cost < interval / 10
+}
+
+fn spacing_on_target(mean_ns: u64, interval: Duration) -> bool {
+    mean_ns >= interval.as_nanos() as u64 * 3 / 4
+}
+
+#[test]
+fn smoke_schedule_has_exact_slots_and_bounded_catchup() {
+    // Use fixed expectations independent of the production interval and horizon.
+    let tick = Duration::from_nanos(426_666);
+    let mut core = PacerCore::new(&cfg(75_000, 32));
+    let start = Instant::now();
+    for index in 0..2_000 {
+        let due = start + tick * index;
+        let jitter = Duration::from_nanos(u64::from(index % 7) * 41_000);
+        assert_eq!(core.next_txtime(due + jitter), due, "clump {index}");
+    }
+
+    // At exactly two ticks late the cursor owes two overdue slots plus
+    // the current one. The fourth clump must wait for the following tick.
+    let wake = start + tick * 2_002;
+    for index in 2_000..=2_003 {
+        assert_eq!(core.next_txtime(wake), start + tick * index);
+    }
+    assert_eq!(core.resets, 0);
+    let late = start + tick * 2_006 + Duration::from_nanos(1);
+    assert_eq!(core.next_txtime(late), late);
+    assert_eq!(core.next_txtime(late), late + tick);
+    assert_eq!(core.resets, 1);
+}
+
+#[test]
+fn smoke_schedule_thresholds_use_the_integer_nanosecond_boundaries() {
+    let tick = Duration::from_nanos(426_666);
+    assert!(negligible_schedule_cost(Duration::from_nanos(42_665), tick));
+    assert!(!negligible_schedule_cost(
+        Duration::from_nanos(42_666),
+        tick
+    ));
+    assert!(spacing_on_target(319_999, tick));
+    assert!(!spacing_on_target(319_998, tick));
+}
+
 /// Microbench: schedule overhead and achieved smoothness, no socket.
 ///
 /// Runs the real `PacerCore` and the real `wait_until` at the target shape
@@ -880,7 +925,7 @@ fn microbench_schedule_overhead_and_smoothness() {
 
     // The schedule itself must be free relative to the cadence it drives.
     assert!(
-        cost_per_clump < interval / 10,
+        negligible_schedule_cost(cost_per_clump, interval),
         "next_txtime cost {cost_per_clump:?} is not negligible against a {interval:?} cadence"
     );
     // Mean spacing is the property that matters: the cursor, not the sleep,
@@ -888,7 +933,7 @@ fn microbench_schedule_overhead_and_smoothness() {
     // One-sided — a descheduled run is *slower* than the target and that is
     // the pacer behaving, but it must never come out faster.
     assert!(
-        mean >= interval.as_nanos() as u64 * 3 / 4,
+        spacing_on_target(mean, interval),
         "mean spacing {mean} ns ran ahead of the {interval:?} target"
     );
     assert!(

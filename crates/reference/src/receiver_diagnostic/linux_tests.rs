@@ -1,6 +1,31 @@
 use super::*;
 use std::os::fd::IntoRawFd;
 
+// Count calls at the socket boundary while retaining the real kernel result.
+pub(super) struct CountedSocket {
+    inner: UnixDatagram,
+    attempts: usize,
+}
+
+impl CountedSocket {
+    pub(super) fn new(inner: UnixDatagram) -> Self {
+        Self { inner, attempts: 0 }
+    }
+
+    pub(super) fn send(&mut self, frame: &[u8]) -> io::Result<usize> {
+        self.attempts += 1;
+        self.inner.send(frame)
+    }
+}
+
+impl std::ops::Deref for CountedSocket {
+    type Target = UnixDatagram;
+
+    fn deref(&self) -> &UnixDatagram {
+        &self.inner
+    }
+}
+
 fn pair() -> (Channel, UnixDatagram) {
     let (child, parent) = UnixDatagram::pair().unwrap();
     parent.set_nonblocking(true).unwrap();
@@ -211,14 +236,23 @@ fn closure_saturation_and_unexpected_control_fail_without_retry() {
     assert!(channel.failed);
     let (mut channel, _parent) = pair();
     let began = std::time::Instant::now();
-    let mut failed = false;
-    for _ in 0..4096 {
-        if channel.send(&[0; 16384]).is_err() {
-            failed = true;
-            break;
+    let mut accepted = 0;
+    let frame = [0; 16384];
+    loop {
+        assert!(accepted < 4096, "socket never saturated");
+        match channel.send(&frame) {
+            Ok(()) => accepted += 1,
+            Err(error) => {
+                assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+                break;
+            }
         }
     }
-    assert!(failed && channel.failed);
+    assert!(accepted > 0);
+    assert!(channel.failed);
+    assert_eq!(channel.socket.attempts, accepted + 1);
+    assert!(channel.send(b"after saturation").is_err());
+    assert_eq!(channel.socket.attempts, accepted + 1);
     assert!(began.elapsed() < Duration::from_secs(1));
     let (mut channel, parent) = pair();
     parent.send(b"extra").unwrap();

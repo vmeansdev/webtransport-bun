@@ -117,6 +117,11 @@ fn phase_order_clocks_end_and_output_budgets() {
                 .as_bytes()
             );
         }
+        // The schedule is exhausted before END. A duplicate stop has
+        // valid clocks and room in both output budgets, even in storm mode.
+        let consumed = (p.phase, p.frames, p.bytes, p.last_ns);
+        assert!(p.phase("stop", 90, 91).is_err());
+        assert_eq!((p.phase, p.frames, p.bytes, p.last_ns), consumed);
         assert!(p.end(12).is_err());
         assert_eq!(
             p.end(100).unwrap(),
@@ -128,7 +133,11 @@ fn phase_order_clocks_end_and_output_budgets() {
             .as_bytes()
         );
         assert!(p.end(101).is_err());
+        // END is only reachable after every phase. This rejection has
+        // two valid reasons by construction, never an independent END guard.
+        let terminal = (p.phase, p.frames, p.bytes, p.last_ns);
         assert!(p.phase("stop", 101, 102).is_err());
+        assert_eq!((p.phase, p.frames, p.bytes, p.last_ns), terminal);
         assert_eq!(p.frames, phases.len() + 2);
         assert!(p.bytes <= 32_768);
     }

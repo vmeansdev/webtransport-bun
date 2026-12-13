@@ -4,7 +4,10 @@ use std::os::unix::net::UnixDatagram;
 use std::time::Duration;
 
 pub(super) struct Channel {
+    #[cfg(not(test))]
     socket: UnixDatagram,
+    #[cfg(test)]
+    socket: tests::CountedSocket,
     protocol: Protocol,
     armed: bool,
     failed: bool,
@@ -79,7 +82,10 @@ impl Channel {
         }
         socket.set_nonblocking(true)?;
         Ok(Self {
+            #[cfg(not(test))]
             socket,
+            #[cfg(test)]
+            socket: tests::CountedSocket::new(socket),
             protocol: Protocol::new(token, storm),
             armed: false,
             failed: false,
