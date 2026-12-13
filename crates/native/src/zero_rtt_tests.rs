@@ -18,7 +18,21 @@ fn kx_hints_are_stored_and_bounded() {
         store.kx_hint(&name("a.example")),
         Some(rustls::NamedGroup::X25519)
     );
+    for i in 1..256 {
+        store.set_kx_hint(
+            name(&format!("host{i}.example")),
+            rustls::NamedGroup::X25519,
+        );
+    }
+    assert_eq!(store.lock().kx_hints.len(), 256);
+    store.set_kx_hint(name("b.example"), rustls::NamedGroup::X25519);
     assert_eq!(store.kx_hint(&name("b.example")), None);
+    store.set_kx_hint(name("a.example"), rustls::NamedGroup::secp256r1);
+    assert_eq!(
+        store.kx_hint(&name("a.example")),
+        Some(rustls::NamedGroup::secp256r1)
+    );
+    assert_eq!(store.lock().kx_hints.len(), 256);
 }
 
 #[test]
@@ -109,8 +123,17 @@ fn identity_from_opts_json_rejects_bad_json_and_bad_pins() {
 #[test]
 fn absorb_respects_caps_with_empty_queues() {
     let store = ZeroRttTicketStore::default();
-    store.absorb(vec![(name("x.example"), TicketQueue::new())]);
-    assert_eq!(store.ticket_count(&name("x.example")), 0);
+    store.absorb(
+        (0..257)
+            .map(|i| (name(&format!("host{i}.example")), TicketQueue::new()))
+            .collect(),
+    );
+    let inner = store.lock();
+    assert_eq!(inner.tickets.len(), 256);
+    for i in 0..256 {
+        assert!(inner.tickets[&name(&format!("host{i}.example"))].is_empty());
+    }
+    assert!(!inner.tickets.contains_key(&name("host256.example")));
 }
 
 // -----------------------------------------------------------------------
@@ -222,10 +245,16 @@ fn drain_trims_early_takes_with_the_tickets() {
         inner.tickets.insert(name("a.example"), TicketQueue::new());
         inner.tickets.insert(name("b.example"), TicketQueue::new());
     }
-    let _ = store.drain_tickets(Some(&name("a.example")));
+    let first = store.drain_tickets(Some(&name("a.example")));
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0].0, name("a.example"));
+    assert!(store.drain_tickets(Some(&name("a.example"))).is_empty());
     assert_eq!(store.early_take_count(&name("a.example")), 0);
     assert_eq!(store.early_take_count(&name("b.example")), 1);
-    let _ = store.drain_tickets(None);
+    let rest = store.drain_tickets(None);
+    assert_eq!(rest.len(), 1);
+    assert_eq!(rest[0].0, name("b.example"));
+    assert!(store.drain_tickets(None).is_empty());
     assert_eq!(store.early_take_entries(), 0);
 }
 
@@ -403,4 +432,39 @@ async fn a_replaced_server_resumes_on_the_second_connect() {
         second,
         "the second connect must resume with the new server's ticket"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn imported_tickets_stay_at_eight_and_drain_to_empty() {
+    let (_shutdown, port) = start_0rtt_server();
+    let url = format!("https://127.0.0.1:{port}/");
+    let server = name("127.0.0.1");
+    let key = TlsIdentityKey::new(true, None, &[]);
+    let mut tickets = TicketQueue::new();
+    // Use real rustls values from independent handshakes. A single
+    // source store already enforces the cap before export.
+    for _ in 0..9 {
+        let (tls, source) = shared_tls_in(&small_cache(1), &key, None, &[]).unwrap();
+        let ep = wtransport::Endpoint::client(client_config_with_tls(tls)).unwrap();
+        let conn = ep.connect_0rtt(&url).await.unwrap();
+        assert!(conn.handshake_confirmed().await);
+        assert!(wait_for_ticket(&source, &server).await);
+        tickets.extend(source.drain_tickets(Some(&server)).pop().unwrap().1);
+        conn.close(wtransport::VarInt::from_u32(0), b"done");
+        if tickets.len() >= 9 {
+            break;
+        }
+    }
+    assert!(tickets.len() >= 9);
+    let target = ZeroRttTicketStore::default();
+    let overflow = tickets.split_off(8);
+    target.absorb(vec![(server.clone(), tickets)]);
+    assert_eq!(target.ticket_count(&server), 8);
+    target.absorb(vec![(server.clone(), overflow)]);
+    assert_eq!(target.ticket_count(&server), 8);
+    for remaining in (0..8).rev() {
+        assert!(target.take_tls13_ticket(&server).is_some());
+        assert_eq!(target.ticket_count(&server), remaining);
+    }
+    assert!(target.take_tls13_ticket(&server).is_none());
 }

@@ -746,3 +746,65 @@ fn update_tls_unknown_removal_echoes_the_normalized_name_like_native() {
         );
     }
 }
+
+#[test]
+fn ticket_storage_and_post_handshake_flush_require_opt_in() {
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let endpoint = |server, enabled, shared| {
+        WtEndpoint::new_with_limits_rate_limits_0rtt_and_ticket_share(
+            server,
+            if server { saddr } else { caddr },
+            if server { caddr } else { saddr },
+            WasmLimits::default(),
+            WasmRateLimits::default(),
+            enabled,
+            shared,
+        )
+        .unwrap()
+    };
+    let shared = endpoint(false, true, true).ticket_store.unwrap();
+    for server in [false, true] {
+        assert!(endpoint(server, false, false).ticket_store.is_none());
+        let private = endpoint(server, true, false).ticket_store.unwrap();
+        let other = endpoint(server, true, false).ticket_store.unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&private, &other));
+        assert!(!std::sync::Arc::ptr_eq(&private, &shared));
+        assert!(std::sync::Arc::ptr_eq(
+            &endpoint(server, true, true).ticket_store.unwrap(),
+            &shared
+        ));
+    }
+    for enabled in [false, true] {
+        let mut client = endpoint(false, enabled, false);
+        let mut server = endpoint(true, enabled, false);
+        let id = client.connect("localhost") as u32;
+        let h = client.id_to_handle[&id];
+        let mut connected = false;
+        for _ in 0..64 {
+            relay_client_to_server(&mut client, &mut server);
+            relay_server_to_client(&mut server, &mut client);
+            while let Some(event) = client.poll_event() {
+                if matches!(event,WtEvent::Connected{conn} if conn==id) {
+                    connected = true;
+                }
+            }
+            if connected {
+                break;
+            }
+        }
+        assert!(connected);
+        if !enabled {
+            assert!(client.nst_flush_remaining.is_empty());
+            continue;
+        }
+        assert_eq!(client.nst_flush_remaining.get(&h), Some(&64));
+        for remaining in (0..64).rev() {
+            client.poll_transmits(Instant::now(), &mut Vec::new());
+            assert_eq!(
+                client.nst_flush_remaining.get(&h).copied(),
+                (remaining != 0).then_some(remaining)
+            );
+        }
+    }
+}
