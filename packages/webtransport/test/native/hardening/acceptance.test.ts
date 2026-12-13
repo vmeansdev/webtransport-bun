@@ -181,20 +181,24 @@ describe("acceptance (Task gates)", () => {
 
 	it("P3-10: moderate load completes without panic", async () => {
 		const port = allocatePort(BASE_PORT, 500);
+		const echoes: Promise<void>[] = [];
 		const server = createServer({
 			port,
 			tls: { certPem: "", keyPem: "" },
-			onSession: async (s) => {
-				void (async () => {
-					await forEachWithTimeout(
-						s.incomingDatagrams(),
+			onSession: (session) => {
+				const echo = async () => {
+					const first = await nextWithTimeout(
+						session.incomingDatagrams()[Symbol.asyncIterator](),
 						5000,
-						"acceptance moderate load incoming datagram",
-						async (d) => {
-							await s.sendDatagram(d);
-						},
+						"moderate load server receive",
 					);
-				})().catch(() => {});
+					if (first.done)
+						throw new Error("session ended before the first datagram");
+					await session.sendDatagram(first.value);
+				};
+				const task = echo();
+				echoes.push(task);
+				return task;
 			},
 		});
 		const clients: Awaited<ReturnType<typeof connect>>[] = [];
@@ -216,12 +220,28 @@ describe("acceptance (Task gates)", () => {
 				"acceptance moderate load sessions visible",
 			);
 
+			const payloads = clients.map((_, i) => new Uint8Array(100).fill(i + 1));
 			await Promise.all(
-				clients.flatMap((c) =>
-					Array.from({ length: 20 }, () =>
-						c.sendDatagram(new Uint8Array(100)).catch(() => {}),
-					),
+				clients.flatMap((client, i) =>
+					Array.from({ length: 20 }, () => client.sendDatagram(payloads[i]!)),
 				),
+			);
+			await waitFor(
+				() => echoes.length,
+				(count) => count === clients.length,
+				3000,
+			);
+			await Promise.all(echoes);
+			await Promise.all(
+				clients.map(async (client, i) => {
+					const reply = await nextWithTimeout(
+						client.incomingDatagrams()[Symbol.asyncIterator](),
+						3000,
+						"moderate load echo",
+					);
+					expect(reply.done).toBe(false);
+					expect(reply.value).toEqual(payloads[i]);
+				}),
 			);
 		} finally {
 			for (const c of clients) c.close();

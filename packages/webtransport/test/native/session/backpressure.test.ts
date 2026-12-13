@@ -65,43 +65,59 @@ describe("backpressure (P0-C)", () => {
 		}
 	}, 10000);
 
-	it("rapid datagram sends eventually apply backpressure", async () => {
-		const port = nextPort(24460, 2000);
+	it("rapid datagram sends refuse a full client budget and recover after draining", async () => {
+		const payload = new Uint8Array(512).fill(0x61);
+		let peer!: ServerSessionForBackpressure;
 		const server = createServer({
-			port,
+			port: 0,
+			host: "127.0.0.1",
 			tls: { certPem: "", keyPem: "" },
-			onSession: async (s) => {
-				await forEachWithTimeout(
-					s.incomingDatagrams(),
-					5000,
-					"backpressure rapid send incoming datagram",
-					async () => undefined,
-				);
+			onSession: (session) => {
+				peer = session;
+				return session.sendDatagram(payload);
 			},
 		});
-
-		const client = await connectWithRetry(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await connectWithRetry(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+				limits: { maxQueuedBytesGlobal: 512, maxQueuedBytesPerSession: 512 },
+			},
+		);
 		try {
-			const dgram = new Uint8Array(100);
-			const sends = Array.from({ length: 400 }, () =>
-				client.sendDatagram(dgram).catch((e: Error) => e),
+			// The unread incoming datagram holds the client's shared byte budget.
+			await waitFor(
+				() => client.metricsSnapshot().queuedBytes,
+				(n) => n === 512,
 			);
-			const results = await Promise.all(sends);
-			const timeouts = results.filter(
-				(r) =>
-					r instanceof Error && r.message?.includes("E_BACKPRESSURE_TIMEOUT"),
+			const burst = await Promise.allSettled(
+				Array.from({ length: 16 }, () => client.sendDatagram(payload)),
 			);
-			const successes = results.filter((r) => !(r instanceof Error));
-
-			expect(successes.length).toBeGreaterThan(0);
-			if (timeouts.length > 0) {
-				expect(timeouts[0]).toBeInstanceOf(Error);
-				expect((timeouts[0] as Error).message).toContain(
-					E_BACKPRESSURE_TIMEOUT,
-				);
+			for (const result of burst) {
+				expect(result).toMatchObject({
+					status: "rejected",
+					reason: { code: E_QUEUE_FULL },
+				});
 			}
+			const incoming = client.incomingDatagrams()[Symbol.asyncIterator]();
+			const held = await nextWithTimeout(
+				incoming,
+				3000,
+				"client budget holder",
+			);
+			expect(held.value).toEqual(payload);
+			await waitFor(
+				() => client.metricsSnapshot().queuedBytes,
+				(n) => n === 0,
+			);
+			const recovery = new Uint8Array([0x42]);
+			await client.sendDatagram(recovery);
+			const received = await nextWithTimeout(
+				peer.incomingDatagrams()[Symbol.asyncIterator](),
+				3000,
+				"client send recovery",
+			);
+			expect(received.value).toEqual(recovery);
 		} finally {
 			client.close();
 			await server.close();
