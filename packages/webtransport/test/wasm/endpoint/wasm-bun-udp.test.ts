@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { connectWasm, createWasmServer } from "../../../src/wasm/api.js";
-import type { WasmModule } from "../../../src/wasm/endpoint/endpoint.js";
 import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
+import { waitFor } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
@@ -47,9 +47,9 @@ describe("wasm backend over real Bun UDP (P5)", () => {
 			session.onDatagram((d) => {
 				dgram = d.slice();
 			});
-			session.sendDatagram(new TextEncoder().encode("udp-dg"));
+			await session.sendDatagram(new TextEncoder().encode("udp-dg"));
 
-			let dl = Date.now() + 5000;
+			const dl = Date.now() + 5000;
 			while (dgram === null && Date.now() < dl) await Bun.sleep(10);
 			expect(dgram).not.toBeNull();
 			expect(new TextDecoder().decode(dgram as unknown as Uint8Array)).toBe(
@@ -57,18 +57,20 @@ describe("wasm backend over real Bun UDP (P5)", () => {
 			);
 
 			const stream = session.createBidirectionalStream();
-			let echo: Uint8Array | null = null;
+			const echo: Uint8Array[] = [];
 			stream.onData((data) => {
-				if (data.length > 0) echo = data.slice();
+				if (data.length > 0) echo.push(data.slice());
 			});
-			stream.write(new TextEncoder().encode("udp-stream"));
+			await stream.writeAll(new TextEncoder().encode("udp-stream"));
 
-			dl = Date.now() + 5000;
-			while (echo === null && Date.now() < dl) await Bun.sleep(10);
-			expect(echo).not.toBeNull();
-			expect(new TextDecoder().decode(echo as unknown as Uint8Array)).toBe(
-				"udp-stream",
+			await waitFor(
+				() => Buffer.concat(echo).length,
+				(n) => n >= 10,
+				5000,
+				10,
+				"stream echo",
 			);
+			expect(Buffer.concat(echo)).toEqual(Buffer.from("udp-stream"));
 
 			manager.close();
 			server.close();
@@ -109,33 +111,29 @@ describe("wasm backend over real Bun UDP (P5)", () => {
 				`127.0.0.1:${PORT}`,
 			);
 
-			let aEcho: Uint8Array | null = null;
-			let bEcho: Uint8Array | null = null;
+			const decoder = new TextDecoder();
+			const seenA: string[] = [];
+			const seenB: string[] = [];
 			a.onDatagram((d) => {
-				aEcho = d.slice();
+				seenA.push(decoder.decode(d));
 			});
 			b.onDatagram((d) => {
-				bEcho = d.slice();
+				seenB.push(decoder.decode(d));
 			});
-			a.sendDatagram(new TextEncoder().encode("alpha-payload"));
-			b.sendDatagram(new TextEncoder().encode("bravo-payload"));
-
-			const dl = Date.now() + 5000;
-			while ((aEcho === null || bEcho === null) && Date.now() < dl)
-				await Bun.sleep(10);
-
-			const dec = new TextDecoder();
-			expect(aEcho).not.toBeNull();
-			expect(bEcho).not.toBeNull();
-			expect(dec.decode(aEcho as unknown as Uint8Array)).toBe("alpha-payload");
-			expect(dec.decode(bEcho as unknown as Uint8Array)).toBe("bravo-payload");
-			// Isolation: each client only ever saw its own payload.
-			expect(dec.decode(aEcho as unknown as Uint8Array)).not.toBe(
-				"bravo-payload",
+			await Promise.all([
+				a.sendDatagram(new TextEncoder().encode("alpha-payload")),
+				b.sendDatagram(new TextEncoder().encode("bravo-payload")),
+			]);
+			await waitFor(
+				() => seenA.length > 0 && seenB.length > 0,
+				Boolean,
+				5000,
+				10,
+				"echoes on both sessions",
 			);
-			expect(dec.decode(bEcho as unknown as Uint8Array)).not.toBe(
-				"alpha-payload",
-			);
+			// Include earlier deliveries too, so a correct final echo cannot mask a misroute.
+			expect(seenA).toEqual(["alpha-payload"]);
+			expect(seenB).toEqual(["bravo-payload"]);
 
 			aMgr.close();
 			bMgr.close();

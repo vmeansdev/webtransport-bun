@@ -143,7 +143,7 @@ describe.skipIf(!wasmAvailable)("wasm close reason", () => {
 			const info = await withTimeout(serverB.closed, WAIT_MS, "B closed");
 			// The client's CONNECTION_CLOSE reason, as a native server reads it;
 			// never the text of the sibling's blocked writes.
-			expect(info.code ?? 0).toBe(0);
+			expect(info.code).toBe(0);
 			expect(info.reason).toBe("endpoint closed");
 		} finally {
 			h.cleanup();
@@ -153,12 +153,12 @@ describe.skipIf(!wasmAvailable)("wasm close reason", () => {
 	test("a clean session close after a sibling's blocked writes has an empty reason", async () => {
 		const h = await startServer();
 		try {
-			await bigWriteOnA(h);
+			expect((await bigWriteOnA(h)).blocked).toBeGreaterThan(0);
 			const { b, serverB } = await acceptB(h);
 			b.session.close();
 			const info = await withTimeout(serverB.closed, WAIT_MS, "B closed");
-			expect(info.code ?? 0).toBe(0);
-			expect(info.reason ?? "").toBe("");
+			expect(info.code).toBe(0);
+			expect(info.reason).toBe("");
 		} finally {
 			h.cleanup();
 		}
@@ -167,7 +167,7 @@ describe.skipIf(!wasmAvailable)("wasm close reason", () => {
 	test("an explicit close code and reason reach the peer unchanged", async () => {
 		const h = await startServer();
 		try {
-			await bigWriteOnA(h);
+			expect((await bigWriteOnA(h)).blocked).toBeGreaterThan(0);
 			const { b, serverB } = await acceptB(h);
 			b.session.close({ code: 42, reason: "bye" });
 			const info = await withTimeout(serverB.closed, WAIT_MS, "B closed");

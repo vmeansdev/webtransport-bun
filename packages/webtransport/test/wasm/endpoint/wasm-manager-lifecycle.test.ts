@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
 	normalizeWasmEndpointOptions,
-	WasmTransportManager,
 	type TicketStoreHost,
+	WasmTransportManager,
 } from "../../../src/wasm/api.js";
 import type { WasmModule } from "../../../src/wasm/endpoint/endpoint.js";
 import {
@@ -177,6 +177,7 @@ describe("WASM endpoint close completion", () => {
 		wasm.wt_close_endpoint = () => {
 			steps.push("free");
 		};
+		const releaseFailure = new Error("socket release refused");
 		const ticketFailure = new Error("ticket store refused");
 		let failPut!: (error: Error) => void;
 		let reentrant: Promise<void> | undefined;
@@ -194,7 +195,7 @@ describe("WASM endpoint close completion", () => {
 		});
 		udp.close = async () => {
 			steps.push("release");
-			throw new Error("socket release refused");
+			throw releaseFailure;
 		};
 		manager.ownTransport(udp);
 		manager.rememberAuthority("localhost");
@@ -206,17 +207,21 @@ describe("WASM endpoint close completion", () => {
 		expect(reentrant).toBe(closing);
 		expect(steps).toEqual(["dump", "put", "free", "release"]);
 		let settled = false;
-		closing.catch(() => {
+		const markSettled = () => {
 			settled = true;
-		});
+		};
+		void closing.then(markSettled, markSettled);
 		await Bun.sleep(0);
 		expect(settled).toBe(false);
 		failPut(ticketFailure);
-		await expect(closing).rejects.toMatchObject({
-			code: "E_INTERNAL",
-			message: expect.stringContaining("socket release refused"),
-		});
+		const rejection = await closing.then(
+			() => undefined,
+			(error: unknown) => error,
+		);
+		expect(rejection).toMatchObject({ code: "E_INTERNAL" });
+		expect((rejection as Error).message).toContain(releaseFailure.message);
 		expect(failures).toContain(ticketFailure);
+		expect(failures).toContain(rejection);
 		expect(failures).toHaveLength(2);
 		expect(manager.close()).toBe(closing);
 	});

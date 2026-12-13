@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	E_INVALID_ARGUMENT,
 	E_TLS,
+	E_UNSUPPORTED_ARGUMENT,
 	type WebTransportError,
 } from "../../../src/shared/errors.js";
 import {
@@ -56,12 +57,15 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 				"127.0.0.1:4481",
 			);
 			try {
-				const cases: unknown[] = [
+				const valid: unknown[] = [
+					{ bogus: 1 }, // Unknown Web IDL dictionary members are ignored.
 					undefined,
 					// As `new WebTransport(session, null)` on native: no options.
 					null,
 					{},
 					{ strictW3CErrors: true, datagramsReadableType: "bytes" },
+				];
+				const invalid: unknown[] = [
 					{ datagramsReadableType: "stream" },
 					{ strictW3CErrors: "yes" },
 					{ congestionControl: "low-latency" },
@@ -75,15 +79,16 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 						],
 					},
 					{ strictW3CErrors: true, congestionControl: "throughput" },
-					{ bogus: 1 },
 				];
-				for (const options of cases) {
+				for (const options of [...valid, ...invalid]) {
 					const viaValidator = outcome(() =>
 						validateWasmWebTransportOptions(options as never),
 					);
 					const viaConstructor = outcome(() => {
 						new WasmWebTransport(session, options as never).close();
 					});
+					if (valid.includes(options)) expect(viaValidator).toBe("accepted");
+					else expect(viaValidator).toMatchObject({ code: E_INVALID_ARGUMENT });
 					expect({ options, result: viaValidator }).toEqual({
 						options,
 						result: viaConstructor,
@@ -103,10 +108,10 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 						"E_INVALID_ARGUMENT: congestionControl cannot apply to an existing session; pass it when connecting",
 				});
 			} finally {
-				manager.close();
+				await manager.close();
 			}
 		} finally {
-			server.close();
+			await server.close();
 		}
 	});
 
@@ -147,9 +152,9 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 			const stats = await wt.getStats();
 			expect(stats.datagrams.droppedIncoming).toBe(0);
 			wt.close();
-			manager.close();
+			await manager.close();
 		} finally {
-			server.close();
+			await server.close();
 		}
 	});
 
@@ -193,7 +198,7 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 					}),
 				});
 				session.close();
-				manager.close();
+				await manager.close();
 				await expect(
 					dial(relay, 4471, 5572, {
 						limits: { handshakeTimeoutMs: 1000 },
@@ -203,12 +208,22 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 					}),
 				).rejects.toMatchObject({ code: E_TLS });
 			} finally {
-				server.close();
+				await server.close();
 			}
 		});
 
 		test("connect-time options are refused before anything is dialed, with the native messages", async () => {
-			const relay = new InMemoryRelay();
+			let packets = 0;
+			class CountingRelay extends InMemoryRelay {
+				override endpoint(addr: Parameters<InMemoryRelay["endpoint"]>[0]) {
+					const udp = super.endpoint(addr);
+					udp.send = () => {
+						packets++;
+					};
+					return udp;
+				}
+			}
+			const relay = new CountingRelay();
 			const pin = [
 				{ algorithm: "sha-256" as const, value: new Uint8Array(32) },
 			];
@@ -265,10 +280,17 @@ describe.skipIf(!wasmAvailable)("wasm facade options (Phase 5)", () => {
 					],
 				];
 			for (const [opts, message, strictName] of cases) {
-				await expect(dial(relay, 4472, 5573, opts)).rejects.toThrow(message);
+				await expect(dial(relay, 4472, 5573, opts)).rejects.toMatchObject({
+					code:
+						strictName === "NotSupportedError"
+							? E_UNSUPPORTED_ARGUMENT
+							: E_INVALID_ARGUMENT,
+					message: expect.stringMatching(message),
+				});
 				await expect(
 					dial(relay, 4472, 5573, { ...opts, strictW3CErrors: true }),
 				).rejects.toMatchObject({ name: strictName });
+				expect(packets).toBe(0);
 			}
 		});
 	});

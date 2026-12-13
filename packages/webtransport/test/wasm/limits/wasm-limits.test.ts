@@ -14,7 +14,7 @@ import {
 import { InMemoryRelay } from "../../../src/wasm/transport/wasm-relay.js";
 import { noopWasm, seededBytes } from "../../helpers/wasm-limits-setup.js";
 
-describe("wasm resource governor (Task 6 RED)", () => {
+describe("wasm resource governor (WASM limits)", () => {
 	test("exports authoritative v1 defaults", () => {
 		expect(DEFAULT_WASM_LIMITS.maxSessions).toBe(2000);
 		expect(DEFAULT_WASM_LIMITS.maxHandshakesInFlight).toBe(200);
@@ -60,41 +60,37 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			Uint8Array.of(6, 1, 2, 1, 0x40),
 			Uint8Array.of(255, 255, 255, 255, 255),
 		]) {
-			expect(() => {
-				const decoded = decodeWasmEvent(bytes);
-				if (decoded) {
-					dispatchDecodedWasmEvent(decoded, callbacks, () => false);
-				}
-			}).not.toThrow();
+			expect(decodeWasmEvent(bytes)).toBeNull();
 		}
 	});
 
-	test("WASM event decoder property harness preserves host-token release on dropped malformed events", () => {
-		let released = 0;
+	test("WASM event decoder property harness preserves host-token release on unhandled datagrams and null events", () => {
+		const released: number[] = [];
 		const decoded = decodeWasmEvent(
-			Uint8Array.of(3, 0x01, 0x00, 0x01, 0xaa, 0x01),
+			Uint8Array.of(3, 0x01, 0x00, 0x01, 0xaa, 0x2a),
 		);
 		expect(decoded?.type).toBe("datagram");
-		dispatchDecodedWasmEvent(decoded ?? null, {}, () => {
-			released += 1;
+		dispatchDecodedWasmEvent(decoded ?? null, {}, (token) => {
+			released.push(token);
 			return true;
 		});
-		expect(released).toBe(1);
+		expect(released).toEqual([42]);
 
-		released = 0;
+		released.length = 0;
 		expect(() =>
-			dispatchDecodedWasmEvent(null, {}, () => {
-				released += 1;
+			dispatchDecodedWasmEvent(null, {}, (token) => {
+				released.push(token);
 				return true;
 			}),
 		).not.toThrow();
-		expect(released).toBe(0);
+		expect(released).toEqual([]);
 	});
 
 	test("rejects invalid endpoint options before bind or allocation", async () => {
 		let bindCalls = 0;
 		const invalid = {
 			limits: {
+				maxQueuedBytesPerStream: 16,
 				maxQueuedBytesGlobal: 32,
 				maxQueuedBytesPerSession: 64,
 			},
@@ -164,6 +160,10 @@ describe("wasm resource governor (Task 6 RED)", () => {
 		expect(
 			normalizeWasmEndpointOptions({ wtMaxSessions: 4 }).wtMaxSessions,
 		).toBe(4);
+		for (const wtMaxSessions of [1, 256])
+			expect(
+				normalizeWasmEndpointOptions({ wtMaxSessions }).wtMaxSessions,
+			).toBe(wtMaxSessions);
 		expect(normalizeWasmEndpointOptions({}).wtMaxSessions).toBeUndefined();
 		expect(() => normalizeWasmEndpointOptions({ wtMaxSessions: 0 })).toThrow(
 			/wtMaxSessions must be a positive integer/,

@@ -6,7 +6,7 @@
  * once, the write failed at the FIN's offset and finish() resolved as
  * acknowledged, so the peer read a clean end of stream on truncated data.
  */
-import { SendHalf } from "../../../src/wasm/session/stream-send-half.js";
+
 import { describe, expect, test } from "bun:test";
 import {
 	normalizeWasmEndpointOptions,
@@ -14,12 +14,13 @@ import {
 	WasmStream,
 	WasmTransportManager,
 } from "../../../src/wasm/api.js";
+import { SendHalf } from "../../../src/wasm/session/stream-send-half.js";
 import { waitFor, withTimeout } from "../../helpers/harness.js";
+import { wasmAvailable } from "../../helpers/wasm-availability.js";
 import {
 	droppableTransportPair,
 	wasm,
 } from "../../helpers/wasm-limits-setup.js";
-import { wasmAvailable } from "../../helpers/wasm-availability.js";
 
 const WAIT_MS = 6000;
 const BIG = 4 * 1024 * 1024;
@@ -137,6 +138,7 @@ describe.skipIf(!wasmAvailable)(
 					(code) => code !== null,
 					WAIT_MS,
 				);
+				expect(peer.reset).toBe(0);
 				expect(peer.fin).toBe(false);
 			} finally {
 				close();
