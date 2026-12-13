@@ -23,9 +23,7 @@ import {
 	waitFor,
 	withTimeout,
 } from "../../helpers/harness.js";
-import { connectWithRetry, nextPort } from "../../helpers/network.js";
-
-const BASE_PORT = 18500;
+import { connectWithRetry } from "../../helpers/network.js";
 
 const harness = createHarness();
 
@@ -43,9 +41,8 @@ async function trackedConnect(...args: Parameters<typeof connect>) {
 
 describe("error-code mapping", () => {
 	it("client send_datagram after close returns E_SESSION_CLOSED", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await forEachWithTimeout(
@@ -57,9 +54,12 @@ describe("error-code mapping", () => {
 			},
 		});
 
-		const client = await trackedConnect(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await trackedConnect(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		await client.close();
 		await Bun.sleep(500);
 		try {
@@ -73,9 +73,8 @@ describe("error-code mapping", () => {
 	}, 10000);
 
 	it("client oversized datagram returns E_QUEUE_FULL", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await forEachWithTimeout(
@@ -87,9 +86,12 @@ describe("error-code mapping", () => {
 			},
 		});
 
-		const client = await trackedConnect(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await trackedConnect(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		try {
 			await client.sendDatagram(new Uint8Array(1500));
 			expect(true).toBe(false);
@@ -130,10 +132,9 @@ describe("error-code mapping", () => {
 
 describe("close-path promise settlement", () => {
 	it("server close settles all session closed promises", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		let serverSession: any = null;
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				serverSession = s;
@@ -146,9 +147,12 @@ describe("close-path promise settlement", () => {
 			},
 		});
 
-		const client = await trackedConnect(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await trackedConnect(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 
 		const closedPromise = client.closed;
 		await waitFor(
@@ -171,9 +175,8 @@ describe("close-path promise settlement", () => {
 	}, 15000);
 
 	it("client close resolves closed promise", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await forEachWithTimeout(
@@ -185,9 +188,12 @@ describe("close-path promise settlement", () => {
 			},
 		});
 
-		const client = await trackedConnect(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await trackedConnect(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 
 		const closedPromise = client.closed;
 		await client.close();
@@ -204,9 +210,8 @@ describe("close-path promise settlement", () => {
 
 describe("client metricsSnapshot", () => {
 	it("reflects datagram activity", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await forEachWithTimeout(
@@ -220,9 +225,12 @@ describe("client metricsSnapshot", () => {
 			},
 		});
 
-		const client = await trackedConnect(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await trackedConnect(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 
 		await client.sendDatagram(new Uint8Array([1, 2, 3]));
 		await waitFor(
@@ -245,9 +253,8 @@ describe("client metricsSnapshot", () => {
 	}, 10000);
 
 	it("tracks streamsActive and queuedBytes", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				await forEachWithTimeout(
@@ -272,9 +279,12 @@ describe("client metricsSnapshot", () => {
 			},
 		});
 
-		const client = await trackedConnect(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await trackedConnect(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 
 		const stream = await client.createBidirectionalStream();
 		await waitFor(
@@ -331,14 +341,13 @@ describe("client metricsSnapshot", () => {
 
 describe("metrics consistency after stress burst", () => {
 	it("queuedBytesGlobal, sessionTasksActive, streamTasksActive drain after close", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		const NUM_CLIENTS = 3;
 		const DATAGRAMS_PER_CLIENT = 5;
 		let sessionsReceived = 0;
 		const sessionClosed: Promise<unknown>[] = [];
 		const sessionTasks: Promise<unknown>[] = [];
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: (s) => {
 				sessionsReceived++;
@@ -360,7 +369,7 @@ describe("metrics consistency after stress burst", () => {
 		const clients = [];
 		for (let i = 0; i < NUM_CLIENTS; i++) {
 			clients.push(
-				await trackedConnect(`https://127.0.0.1:${port}`, {
+				await trackedConnect(`https://127.0.0.1:${server.address.port}`, {
 					tls: { insecureSkipVerify: true },
 				}),
 			);
@@ -443,7 +452,6 @@ describe("E_BACKPRESSURE_TIMEOUT error coding", () => {
 	});
 
 	it("backpressureTimeoutMs deterministically yields E_BACKPRESSURE_TIMEOUT when stream capacity never frees", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		const timeoutMs = 200;
 		let serverSession: any = null;
 		let resolveServerReady!: () => void;
@@ -451,7 +459,7 @@ describe("E_BACKPRESSURE_TIMEOUT error coding", () => {
 			resolveServerReady = resolve;
 		});
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			// One bidi stream per session, and a short capacity-wait budget: once the
 			// single slot is taken, any waitUntilAvailable open must time out.
@@ -472,9 +480,12 @@ describe("E_BACKPRESSURE_TIMEOUT error coding", () => {
 			},
 		});
 
-		const client = await trackedConnect(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await trackedConnect(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		await serverReady;
 		expect(serverSession).not.toBeNull();
 
@@ -510,7 +521,6 @@ describe("E_BACKPRESSURE_TIMEOUT error coding", () => {
 
 describe("server-created stream cap enforcement", () => {
 	it("createBidirectionalStream fails after maxStreamsPerSessionBidi", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		const cap = 2;
 		let serverSession: any = null;
 		let resolveServerReady!: () => void;
@@ -518,7 +528,7 @@ describe("server-created stream cap enforcement", () => {
 			resolveServerReady = resolve;
 		});
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxStreamsPerSessionBidi: cap, maxStreamsGlobal: 50000 },
 			onSession: async (s) => {
@@ -533,9 +543,12 @@ describe("server-created stream cap enforcement", () => {
 			},
 		});
 
-		const client = await trackedConnect(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await trackedConnect(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		await serverReady;
 		expect(serverSession).not.toBeNull();
 
@@ -558,7 +571,6 @@ describe("server-created stream cap enforcement", () => {
 	}, 15000);
 
 	it("createUnidirectionalStream fails after maxStreamsPerSessionUni", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		const cap = 2;
 		let serverSession: any = null;
 		let resolveServerReady!: () => void;
@@ -566,7 +578,7 @@ describe("server-created stream cap enforcement", () => {
 			resolveServerReady = resolve;
 		});
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			limits: { maxStreamsPerSessionUni: cap, maxStreamsGlobal: 50000 },
 			onSession: async (s) => {
@@ -581,9 +593,12 @@ describe("server-created stream cap enforcement", () => {
 			},
 		});
 
-		const client = await trackedConnect(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await trackedConnect(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 		await serverReady;
 		expect(serverSession).not.toBeNull();
 
@@ -608,11 +623,10 @@ describe("server-created stream cap enforcement", () => {
 
 describe("native memory release", () => {
 	it("releaseNativeMemory during active sessions does not disturb delivery", async () => {
-		const port = nextPort(BASE_PORT, 1000);
 		let received = 0;
 		const delivered = Promise.withResolvers<number[]>();
 		const server = trackedCreateServer({
-			port,
+			port: 0,
 			tls: { certPem: "", keyPem: "" },
 			onSession: async (s) => {
 				void (async () => {
@@ -652,9 +666,12 @@ describe("native memory release", () => {
 			},
 		});
 
-		const client = await trackedConnect(`https://127.0.0.1:${port}`, {
-			tls: { insecureSkipVerify: true },
-		});
+		const client = await trackedConnect(
+			`https://127.0.0.1:${server.address.port}`,
+			{
+				tls: { insecureSkipVerify: true },
+			},
+		);
 
 		for (let batch = 0; batch < 4; batch++) {
 			for (let i = 0; i < 5; i++) {
