@@ -229,3 +229,54 @@ test("pooling binds effective authority port and CA identity at dial time", asyn
 		factory.mockRestore();
 	}
 });
+
+test("pool take forgets stale managers and eviction tolerates synchronous close failure", async () => {
+	const pool = await import("../../src/wasm/client/wasm-endpoint-pool.js");
+	pool.__resetWasmClientPoolForTests();
+	pool.__setWasmClientPoolLimitForTests(1);
+	let closed = 0;
+	let staleCleanup = () => {};
+	const stale = {
+		isClosed: false,
+		activeSessionCount: 0,
+		onClosed(fn: () => void) {
+			staleCleanup = fn;
+		},
+	};
+	const replacement = {
+		isClosed: false,
+		activeSessionCount: 0,
+		onClosed() {},
+		close() {
+			closed++;
+			throw new Error("injected disposal failure");
+		},
+	};
+	try {
+		pool.wasmPoolPut("host", stale as never);
+		stale.isClosed = true;
+		expect(pool.wasmPoolTake("host")).toBeUndefined();
+		expect(pool.wasmClientPoolMetricsSnapshot()).toEqual({
+			hits: 0,
+			misses: 1,
+			evictions: 0,
+			size: 0,
+		});
+		pool.wasmPoolPut("host", replacement as never);
+		staleCleanup();
+		expect(pool.wasmPoolTake("host")).toBe(replacement as never);
+		pool.wasmPoolRelease(replacement as never);
+		pool.wasmPoolRelease(replacement as never);
+		pool.wasmPoolMakeRoom();
+		expect(closed).toBe(1);
+		expect(pool.wasmClientPoolMetricsSnapshot()).toEqual({
+			hits: 1,
+			misses: 1,
+			evictions: 1,
+			size: 0,
+		});
+	} finally {
+		pool.__setWasmClientPoolLimitForTests(undefined);
+		pool.__resetWasmClientPoolForTests();
+	}
+});

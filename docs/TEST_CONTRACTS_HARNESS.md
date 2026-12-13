@@ -176,3 +176,49 @@ count once and closes that session with code 4000.
   Direct reads have zero calibration residual. For the 50 ms sleep control,
   require over 40 ms elapsed and compare against a second monotonic clock
   within 100 ms to accommodate scheduler delays.
+
+### Repository workflow tests
+
+- Required steps must be present, unconditional and blocking. The workflow
+  tests parse YAML and inspect the specified shell commands. Hosted checks
+  establish whether those commands run. Local CI runs with strict shell
+  flags. Read Rust and cargo-audit versions from the release policy, export
+  the toolchain, format, audit both lockfiles, run the vendored suites and
+  build native before running package tests. Run WASM Rust, Bun and browser
+  interop locally. Invoke the repository NAPI CLI with the pinned Rust.
+- The installed Safari, Firefox and Chrome checks run independently on
+  macOS, with a matrix browser variable. Download the WASM job package
+  before these checks and the separate macOS WebKit run. Use fresh Firefox
+  and Chrome profiles, open Safari with the OS launcher, and race result
+  delivery against a finite timeout. Playwright defaults to Chromium and
+  selects WebKit or Firefox explicitly after installing the requested engine.
+- Disable direct root npm publication with a failing command. Select next
+  for prereleases and latest for stable versions, after validating the tag.
+  Reject an absent stage ID. Expose that ID as the job output and include
+  the approval command in the step summary. The supply-chain workflow
+  accepts only manual dispatch on a version tag, defaults to no permissions
+  and uses a read-only job without secrets or OIDC. Verify the exact version
+  is live, record installation with scripts disabled and record the
+  signature audit before uploading the records.
+- Schedule release record verification at 05:17 UTC daily. Stable gates
+  require the pending tag and ready verification. Candidate attachment
+  fetches this run's artifacts, redacts host paths, hands the same fragment
+  to upload and cannot create a new prerelease. Fail if a release identity
+  does not record the stamped package version.
+
+### Cleanup and late delivery
+
+- A server pin lookup without a default hash fails with E_TLS. When both
+  startup hash sources are empty, reject startup and close the endpoint
+  and transport exactly once. If receive registration fails before adoption,
+  attempt endpoint cleanup first, then release UDP even when that attempt
+  throws. Preserve the registration error. Completed server shutdown retains
+  the final TLS snapshot and default pin.
+- An already-dispatched datagram callback arriving after cancellation
+  releases its retained reservation once, records one drop and returns
+  without enqueueing. Closed endpoint connection statistics are null and
+  must not call the engine. A cleared weak stream owner is removed by
+  idle sampling even before finalization.
+- Windows file tickets use a path-based read and an exclusive string flag
+  without POSIX mode on temporary creation. The cross-platform subprocess
+  probe checks dispatch shape. Windows CI verifies filesystem behavior.

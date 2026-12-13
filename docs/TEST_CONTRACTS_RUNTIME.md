@@ -368,3 +368,27 @@ Require publisher sends of at least 90% of effective rate times drive
 duration and fewer than 10% skipped ticks out of skipped plus sent events.
 Forward at least 90% of arrivals times subscribers. No arrivals imply no
 forwarding obligation.
+
+## Runtime failure boundaries
+
+A failing session callback closes the peer with code 0 and E_INTERNAL. A
+throwing error hook cannot replace the original callback failure in the
+session_callback_failed log. Include the callback outcome, session ID and
+peer endpoint. Web module initialization failures preserve the cause and
+point to the build or reinstall remedy. Retry on the next call and cache
+only successful initialization.
+
+Release and read-ahead may race with an already settled byte controller.
+Attempt to deliver the original failure without letting a secondary
+controller error escape. Balance each outstanding pull once, even if the
+EOF hook throws, and reject that read with the hook error. Destroying a live
+send stream with an error resets it before best-effort disposal. Emit only
+the original error even if disposal fails.
+
+A missing Bun UDP API fails explicitly. Treat a thrown send as packet loss,
+tolerate a closed socket at teardown and suppress sends after close. Direct
+Sockets must retain FIFO order for a write arriving at drain completion and
+clear all queued bytes and packets without counting a successful delivery
+as dropped. Ignore a duplicate reader unlock at EOF. Rejection of the
+socket's closed promise does not confirm release. If close also fails,
+report E_INTERNAL with the operation, detail and original cause.

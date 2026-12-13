@@ -96,8 +96,13 @@ describe("wasm resource governor (WASM limits)", () => {
 			},
 		} satisfies { limits: WasmLimitsOptions };
 
+		const invalidBudget = {
+			code: "E_INVALID_ARGUMENT",
+			message:
+				"E_INVALID_ARGUMENT: limits.maxQueuedBytesPerSession must be <= limits.maxQueuedBytesGlobal",
+		};
 		expect(() => normalizeWasmEndpointOptions(invalid)).toThrow(
-			/maxQueuedBytesPerSession/,
+			expect.objectContaining(invalidBudget),
 		);
 
 		expect(() =>
@@ -109,7 +114,7 @@ describe("wasm resource governor (WASM limits)", () => {
 				"127.0.0.1:0",
 				invalid,
 			),
-		).toThrow(/maxQueuedBytesPerSession/);
+		).toThrow(expect.objectContaining(invalidBudget));
 
 		await expect(
 			serveOverUdp(
@@ -124,7 +129,7 @@ describe("wasm resource governor (WASM limits)", () => {
 					...invalid,
 				},
 			),
-		).rejects.toThrow(/maxQueuedBytesPerSession/);
+		).rejects.toMatchObject(invalidBudget);
 		expect(bindCalls).toBe(0);
 	});
 
@@ -166,10 +171,17 @@ describe("wasm resource governor (WASM limits)", () => {
 			).toBe(wtMaxSessions);
 		expect(normalizeWasmEndpointOptions({}).wtMaxSessions).toBeUndefined();
 		expect(() => normalizeWasmEndpointOptions({ wtMaxSessions: 0 })).toThrow(
-			/wtMaxSessions must be a positive integer/,
+			expect.objectContaining({
+				code: "E_INVALID_ARGUMENT",
+				message: "E_INVALID_ARGUMENT: wtMaxSessions must be a positive integer",
+			}),
 		);
 		expect(() => normalizeWasmEndpointOptions({ wtMaxSessions: 257 })).toThrow(
-			/wtMaxSessions exceeds/,
+			expect.objectContaining({
+				code: "E_INVALID_ARGUMENT",
+				message:
+					"E_INVALID_ARGUMENT: wtMaxSessions exceeds the supported WASM integer range",
+			}),
 		);
 	});
 

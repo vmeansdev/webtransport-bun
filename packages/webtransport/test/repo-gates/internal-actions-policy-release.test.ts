@@ -838,7 +838,7 @@ describe("GitHub Actions release policy", () => {
 		);
 		const workflow = parseWorkflow(supply);
 		expect(Object.keys(workflow.on ?? {})).toEqual(["workflow_dispatch"]);
-		expect(workflow).toMatchObject({ permissions: {} });
+		expect((workflow as { permissions?: unknown }).permissions).toEqual({});
 		const job = workflow.jobs?.["audit-signatures"];
 		expect(job?.if).toBe("startsWith(github.ref, 'refs/tags/v')");
 		expect((job as { permissions?: unknown })?.permissions).toEqual({

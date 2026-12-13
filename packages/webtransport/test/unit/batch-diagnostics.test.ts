@@ -183,3 +183,31 @@ test("stream counters exclude EOF and errors from mean bytes and reset every fie
 	expect(reset.elapsedMs).toBeLessThanOrEqual(performance.now() - beforeReset);
 	expect(reset).toEqual({ ...initial, elapsedMs: reset.elapsedMs });
 });
+
+for (const enabled of [false, true])
+	test(`legacy iteration stops between items on local close, diagnostics ${enabled}`, async () => {
+		const api = datagrams(enabled);
+		let closed = false;
+		let calls = 0;
+		const iterator = api.createIncomingDatagramIterator(
+			{
+				readDatagram: async () => {
+					calls++;
+					return Uint8Array.of(42);
+				},
+			},
+			() => closed,
+			0,
+			(error) => error,
+		);
+		expect(await read(iterator)).toEqual({
+			done: false,
+			value: Uint8Array.of(42),
+		});
+		closed = true;
+		expect((await read(iterator)).done).toBe(true);
+		expect(calls).toBe(1);
+		expect(api.datagramBatchDiagnosticsSnapshot().legacyReadCalls).toBe(
+			enabled ? 1 : 0,
+		);
+	});

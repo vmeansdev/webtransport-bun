@@ -13,7 +13,7 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | DICTS | SPEC.md | Accept ordinary and null-prototype option records. Reject arrays, class instances and unknown keys where the package owns the dictionary. | cross-engine/null-options cross-engine/option-container-shapes cross-engine/strict-option-values cross-engine/unknown-option-keys unit/contract-boundaries native/client/client-options-validation wasm/limits/wasm-option-errors |
 | LIMITS | SPEC.md | Enforce the inclusive integer floors and ceilings in Accepted limit ranges, default omitted fields and reject unsafe integers. Apply cross-field constraints separately. | cross-engine/default-limits cross-engine/engine-parity-options native/session/boundary-limits native/session/limit-ceilings unit/contract-boundaries rs/native/limits_tests wasm/limits/wasm-limit-ceilings wasm/limits/wasm-limits wasm/limits/wasm-limits-errors |
 | ADMISSION | SPEC.md | Reject excess sessions, handshakes and IP allocations without charging refused attempts as active sessions. Return capacity after teardown. | cross-engine/per-ip-session-cap native/session/max-sessions-admission native/session/handshake-timeout native/session/accept-error-codes native/session/session-accept native/client/client-admission-codes rs/native/rate_limit_tests rs/wasm/endpoint_tests/session_cap_refusal wasm/limits/wasm-limits-host-tokens wasm/limits/wasm-rate-limit-aliases |
-| ERRORS | SPEC.md | Preserve documented E_ strings and distinguish session termination, refused admission and stream errors at the public boundary. | cross-engine/server-error-codes unit/contract-boundaries native/session/error-codes native/internals/internal-error-propagation rs/native/error_tests |
+| ERRORS | SPEC.md | Preserve documented E_ strings and distinguish session termination, refused admission and stream errors at the public boundary. | cross-engine/server-error-codes unit/contract-boundaries native/session/error-codes native/internals/internal-error-propagation native/internals/close-boundaries rs/native/error_tests |
 | CONNECT | SPEC.md | Settle connection setup exactly once even when close wins during handshake. Release pending admission and socket owners on failure. | cross-engine/connect-racing-server-close cross-engine/connect-time-close native/client/connect-close-order native/client/connect-env-teardown native/client/internal-connect-race native/client/client-socket-release native/client/client-close-on-exit rs/wasm/endpoint_tests/connect_client rs/wasm/endpoint_tests/connect_server |
 | SESSION | SPEC.md | Expose the negotiated session, peer and readiness on success. Settle closed once on shutdown and stop forwarding after close. | cross-engine/engine-parity-session cross-engine/client-close-forwarder-exit cross-engine/server-close-session-closed cross-engine/server-close-in-onsession native/session/lifecycle native/session/liveness-close-contract native/client/client wasm/client/wasm-session-peer wasm/server/wasm-server-session-parity rs/native/session_tests rs/native/session_napi_tests |
 | DRAIN | SPEC.md | Stop admitting new work during drain, deliver the closing signal and close late accepts with the registered shutdown reason. | native/session/drain native/server/native-goaway native/server/server-close-late-accept rs/wasm/endpoint_tests/shutdown_close rs/wasm/endpoint_tests/session_lifecycle/closing |
@@ -126,9 +126,9 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | PANIC-DETAIL | OPERATIONS.md | Contain synchronous and task panics. Include diagnostic detail only on opt-in. | rs/native/panic_guard |
 | STEERING-OPTIONS | OPERATIONS.md | Steering requires both port reuse and QUIC-LB configuration. | rs/native/server_napi/init/opts rs/native/reuseport_steering/imp/tests |
 | SINK-FRAME | RFC_STREAM_SINK.md | Enforce framing capacity, wire flags and a single record loan. Preserve the number of skipped records. | rs/native/stream_sink/options sink/sink-reader-branches |
-| HOST-DIAGNOSTICS | TEST_CONTRACTS.md | Preserve known platform details and error causes, bound loader diagnostics, isolate user logger failures and cancel settled deadlines. | native/internals/native-fallback-contracts unit/runtime-boundaries unit/user-log-failure |
+| HOST-DIAGNOSTICS | TEST_CONTRACTS.md | Preserve known platform details and error causes, bound loader diagnostics, isolate user logger failures and cancel settled deadlines. | native/internals/native-fallback-contracts unit/runtime-boundaries unit/runtime-failure-boundaries unit/user-log-failure |
 | DIRECT-STREAM | SPEC.md | Keep direct reads active while waiting. A direct send failure must preserve receive delivery unless the session ends. | unit/bidi-send-failure unit/stream-activity-contract |
-| DISPATCH | TEST_CONTRACTS.md | Wait for complete headers, isolate queue admission, preserve error codes, count terminal crossings and release operation deadlines on settlement. | unit/dispatch-contracts rs/native/client/datagram_line |
+| DISPATCH | TEST_CONTRACTS.md | Wait for complete headers, isolate queue admission, preserve error codes, count terminal crossings and release operation deadlines on settlement. | unit/dispatch-contracts unit/transport-residual-paths unit/coverage-boundaries rs/native/client/datagram_line |
 | WASM-FAILURES | SPEC.md | Distinguish peer close from local termination, preserve directional warnings and map sink failures. Validate trust and retain unwritten bytes across waits. | unit/wasm-session-close-log unit/wasm-sink-clock wasm/client/wasm-option-and-write-contracts |
 
 See [runtime verification contracts](TEST_CONTRACTS_RUNTIME.md) and
@@ -443,7 +443,7 @@ initial limits fill only previously unspecified dimensions.
   the entry limit. To guarantee progress, take the first entry even if
   its payload exceeds the internal byte limit. Thereafter a nonempty
   payload must fit in the remaining bytes. A terminal costs zero bytes and
-  may still cross if there is an entry slot.
+  may still cross if there is an entry slot. Six distinct 1,000-byte entries already queued before JS resumes fit in one default crossing. Verify each payload against the same reader’s identity, independent of the order protocol upgrades complete.
 - Native transport policy clamps QUIC windows to 1 through 2⁶² − 1 bytes.
   The stream receive window uses its explicit value or the stream budget,
   raised to at least one maximum datagram. Each unspecified connection
@@ -643,7 +643,7 @@ initial limits fill only previously unspecified dimensions.
   returns −1 with `E_INTERNAL: client config unavailable`. When choosing
   the raw client's trust mode, treat a whitespace-only CA value as absent.
   Preserve the verifier's display text before mapping the outer error.
-- A closed endpoint returns a TLS snapshot with no default certificate.
+- A closed endpoint without a saved TLS snapshot reports no default certificate.
   On a live endpoint without snapshot support, the legacy fallback assumes
   the default is present. Both report no SNI names and reject unknown SNI.
   Updating a closed endpoint reports `E_SESSION_CLOSED`. Updating without
@@ -922,7 +922,7 @@ See [test harness and fixture contracts](TEST_CONTRACTS_HARNESS.md) for the wait
 
 ### WASM defaults and private probes
 
-- The WASM limits default to 2,000 sessions, 200 bidirectional and 200
+- The JS WASM defaults export allows 2,000 sessions, 200 bidirectional and 200
   unidirectional streams per session, a 1,200-byte maximum datagram, 2 MiB
   queued per session and 256 KiB queued per stream. Backpressure times out
   at 5,000 ms and idle sessions at 60,000 ms. Dynamic QPACK uses 4,096 bytes
@@ -954,3 +954,100 @@ See [test harness and fixture contracts](TEST_CONTRACTS_HARNESS.md) for the wait
 - A capsule value may contain up to 1,028 bytes, including an unknown type.
   An incomplete capsule retains fewer than 1,044 bytes including both
   variable-length integers. Protocol errors terminate parsing.
+
+### Internal lifecycle and evidence detail
+
+- A connect completion without an ID or retrievable session is
+  `E_INTERNAL`. A throwing late cleanup emits `late connect orphan cleanup
+  failed` with the cause. The process-exit probe explicitly closes all
+  twenty clients before exit and allows five seconds for server cleanup.
+- Try native binary candidates in base and candidate order. Trim an
+  override and ignore a blank one. Begin a failed search diagnostic with
+  `Native addon not loaded`. Quote a rejected bind hostname in its error.
+- Consume deferred write configuration on first use. A budgetless bridge
+  has no oversized-budget reset. A nonempty write granted no bytes by
+  a zero-sized budget rejects with `E_LIMIT_EXCEEDED`. A missing terminal
+  half without a recorded fault reports `E_STREAM_RESET`.
+- On a lazy send half wait until receive termination before watching for
+  STOP_SENDING. Install no watch once closed. Keep one watch per send
+  half, using less future and channel storage than a full write bridge.
+  A reserved session-gone stop alone must not terminate sibling streams.
+- Require absolute steering pin paths. Account for tracked accept tasks
+  separately from session tasks. The native development TLS server must
+  negotiate HTTP/3 via `h3`. Never include private key material in errors.
+- Reserve the final unsigned 32-bit WASM connection identifier for
+  exhaustion. This namespace is independent of endpoint handles. A
+  secondary open before peer settings reports `E_HANDSHAKE_TIMEOUT`.
+  Malformed pending CONNECT replies reset sending and stop receiving.
+- Map unclassified transport failures including reset, version mismatch,
+  protocol violation and connection ID exhaustion to code zero with empty
+  reason and no additional error. A missing QUIC connection makes no read
+  progress. Keep a retired primary routable for CONNECT replies but exclude it from live streams.
+- When extracting a TLS server name, remove a port suffix only for a
+  nonempty decimal port. This internal step does not validate the authority.
+- Count a queued output interval against its start phase, including when
+  it crosses phases. Measure kernel waits independently. Histogram slot
+  zero covers up to 1 µs. Subsequent upper bounds double each time.
+  Invoke receive-registration destructors outside the registration lock.
+
+### Native and WASM cleanup boundaries
+
+- A rejected session close fulfills the native draining signal when no
+  earlier drain has arrived. The original failure belongs to `closed`.
+  Once installed, the exit hook makes one native client close flush per
+  process with a 250 ms budget.
+- Without a native sink snapshot after release, report closed and zero
+  native counters. Preserve ring counters in the shared buffer.
+- If construction of the unified WASM facade fails, attempt session
+  close once and still dispose the unpooled manager if that attempt
+  throws. Reject with the original construction failure.
+
+### Session and stream adapter boundaries
+
+- Raw WASM endpoint `openSession(conn)` allocates on the requested
+  connection and then pumps once, including when allocation returns null.
+  Preserve the returned bigint exactly, including zero and values above
+  the unsigned 32-bit range. The manager has a separate registration step.
+- When native client close throws synchronously, propagate that same error
+  and forget the unsent close request. A later peer close with absent
+  metadata uses code zero and an empty reason.
+- Cancelling an incoming bidirectional stream reader while accept is
+  pending completes its waiting read and returns the underlying iterator
+  once. A direct bidirectional send failure attempts a sender reset. When
+  that reset itself throws, preserve the original write failure and leave
+  the receive half available through EOF.
+- Account send-group charges cumulatively under the selected group ID.
+  Updating one group leaves every other group's byte total unchanged.
+- For a WASM write failure without an engine diagnostic, a live connection
+  and session ID pair gives `E_STREAM_RESET`. An absent pair gives
+  `E_SESSION_CLOSED` even if a sibling remains open on the same connection.
+  With `waitUntilAvailable`, a plain error reporting
+  `E_BACKPRESSURE_TIMEOUT` can retry before the deadline. An unrelated
+  internal error propagates unchanged.
+
+### Transport adapter probes
+
+- Keep one native `DATAGRAM_MIRROR_MAX` definition in `datagram_mirror.rs`.
+  Empty target lists return before native dispatch and charge no mirror call.
+- Internally view a BufferSource through its original backing store, offset
+  and byte length, including shared memory. Detached buffers and their
+  views contribute zero bytes. For the Bun Node Writable compatibility
+  probe, require raw typed-array bytes followed by UTF-8 string bytes.
+- In the serialized read-group fixture, grant exactly one chunk before
+  each delivery, regardless of how many consumer requests are waiting.
+- A null store in the internal WASM pool key denotes an absent store.
+  Rate-limit diagnostics and aggregate snapshots omit peer IPs and ports.
+  An explicit `wtMaxSessions` must be an integer from 1 through 256.
+  Reject out-of-range values before allocation with `E_INVALID_ARGUMENT`.
+- A failed direct bidi send attempts a single sender reset with code zero.
+  Without a callback error reporter, the WASM manager logs once through
+  `console.error` with `wasm transport: event callback threw:` and the original error.
+  A session budget above the global budget rejects with `E_INVALID_ARGUMENT`
+  before endpoint construction or UDP bind, naming both limits.
+- A late native accept attempts shutdown even if the handle is gone, without
+  installing a resolver or entering onSession. Count pending onSession callbacks
+  individually. Only the final settlement releases and clears the drain waiter.
+- In both twenty-subscriber broadcast loopbacks require no silent subscriber,
+  more than half of expected deliveries, and agreement between reported delivery
+  and received divided by expected to five places. The unpaced mirror makes
+  one ordinary mirror call per tick and no paced calls.

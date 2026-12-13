@@ -228,6 +228,15 @@ describe("native stream sink buffer reference lifecycle", () => {
 		taskExited = true;
 		await sink.close();
 		expect(releases).toBe(1);
+		expect(sink.stats()).toEqual({
+			state: "closed",
+			bytesIn: 0,
+			records: 0,
+			droppedRecords: 0,
+			droppedBytes: 0,
+			ringHighWater: 0,
+			pendingPartialBytes: 0,
+		});
 		await sink.close();
 		await Promise.all([sink.close(), sink.close()]);
 		expect(releases).toBe(1);

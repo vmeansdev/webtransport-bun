@@ -283,7 +283,7 @@ it("reports an unsupported CPU separately from a missing explicit addon", () => 
 				`
  Object.defineProperty(process,"arch",{value:"fixture-cpu"});
  const addon=await import(${JSON.stringify(file)});
- try{addon.getNativeOrThrow();}catch(e){console.log(JSON.stringify({code:e.code,message:e.message}));}
+ try{addon.getNativeOrThrow();}catch(e){console.log(JSON.stringify({name:e.name,code:e.code,message:e.message}));}
  `,
 			],
 			{ env, timeout: 5000 },
@@ -295,9 +295,19 @@ it("reports an unsupported CPU separately from a missing explicit addon", () => 
 			expect(failure.message).toContain(missing);
 			expect(failure.message).not.toContain("unsupported platform");
 		} else {
+			expect(failure.name).toBe("WebTransportError");
 			expect(failure.code).toBe("E_INTERNAL");
 			expect(failure.message).toContain("unsupported platform");
-			expect(failure.message).toContain("fixture-cpu");
+			const target = `${process.platform}-fixture-cpu`;
+			expect(failure.message).toStartWith(
+				`Native addon not loaded: unsupported platform ${target}`,
+			);
+			expect(failure.message).toContain(
+				`no prebuilt addon is shipped for ${target}`,
+			);
+			if (process.platform === "linux") {
+				expect(failure.message).toMatch(/linux-fixture-cpu \((glibc|musl)\):/);
+			}
 			expect(failure.message).toContain("/wasm");
 		}
 	}

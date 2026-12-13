@@ -10,6 +10,7 @@ function serverPairs(
 	createBidiStream: () => Promise<object>,
 	wire: Promise<unknown>,
 	thresholdMs = 0,
+	isClosed = () => false,
 ) {
 	const handle = {
 		id: "s",
@@ -26,7 +27,7 @@ function serverPairs(
 	const streams = new ServerSessionStreams(
 		handle as never,
 		2000,
-		() => false,
+		isClosed,
 		idle,
 		wire,
 	);
@@ -156,3 +157,48 @@ test("either half of a server-opened bidi keeps its idle activity registered", a
 	streams.end();
 	idle.end();
 }, 12000);
+
+test("server refuses stream opens before allocation once its session ends", async () => {
+	let attempts = 0;
+	const { open } = serverPairs(
+		async () => {
+			attempts++;
+			return {};
+		},
+		Promise.resolve(),
+		0,
+		() => true,
+	);
+	await expect(open()).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
+	expect(attempts).toBe(0);
+});
+
+test("server disposal waits for wire close when a pending web stream open races shutdown", async () => {
+	let ended = false;
+	const wire = Promise.withResolvers<void>();
+	const pending = Promise.withResolvers<object>();
+	const opened = Promise.withResolvers<void>();
+	const { open } = serverPairs(
+		() => {
+			opened.resolve();
+			return pending.promise;
+		},
+		wire.promise,
+		0,
+		() => ended,
+	);
+	const result = open();
+	await withTimeout(opened.promise, 1000, "started native open");
+	ended = true;
+	let disposed = 0;
+	pending.resolve({
+		dispose() {
+			disposed++;
+		},
+	});
+	await expect(result).rejects.toMatchObject({ code: "E_SESSION_CLOSED" });
+	expect(disposed).toBe(0);
+	wire.resolve();
+	await Bun.sleep(0);
+	expect(disposed).toBe(1);
+});

@@ -315,3 +315,25 @@ test("secondary refusal reports its limit once and clears the deadline", async (
 		jest.useRealTimers();
 	}
 });
+
+test("endpoint errors use stderr when no callback reporter is installed", async () => {
+	const manager = managerFor(
+		fakeModuleWithHostTokens(new Set()),
+		new InMemoryRelay().a,
+	);
+	const failure = new Error("event probe");
+	const messages: unknown[][] = [];
+	const original = console.error;
+	try {
+		console.error = (...args: unknown[]) => {
+			messages.push(args);
+		};
+		manager.endpoint.onError?.(failure);
+	} finally {
+		console.error = original;
+		await manager.close();
+	}
+	expect(messages).toEqual([
+		["wasm transport: event callback threw:", failure],
+	]);
+});

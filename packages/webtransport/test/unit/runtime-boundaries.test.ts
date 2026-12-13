@@ -3,6 +3,7 @@ import {
 	buildNativeAddonLoadErrorMessage,
 	tryLoadNativeAddon,
 } from "../../src/native/addon.js";
+import { mapClientTlsOptions } from "../../src/native/client/client-tickets.js";
 import type { WebTransportState } from "../../src/native/facade/w3c-datagrams.js";
 import {
 	buildTransportConnectionStats,
@@ -377,4 +378,70 @@ test("portable server passes the requested module and maps WASM diagnostic detai
 	} finally {
 		spy.mockRestore();
 	}
+});
+
+test("late native acceptance already removed by shutdown cannot register a session", () => {
+	const state = createServerDispatchState();
+	state.closing = true;
+	const attempts: string[] = [];
+	class SessionHandle {
+		constructor(id: string) {
+			attempts.push(id);
+			throw new Error("session already gone");
+		}
+	}
+	const dispatch = createServerSessionDispatcher({
+		state,
+		native: { SessionHandle },
+	} as never);
+	dispatch([
+		{ name: "session", id: "late", peerIp: "127.0.0.1", peerPort: 4433 },
+	]);
+	expect(attempts).toEqual(["late"]);
+	expect(state.closedResolvers.size).toBe(0);
+	expect(state.activeOnSessionCallbacks).toBe(0);
+});
+
+test("only the final session callback resolves and removes the shutdown waiter", async () => {
+	const state = createServerDispatchState();
+	const first = Promise.withResolvers<void>();
+	const second = Promise.withResolvers<void>();
+	const callbacks = [first, second];
+	let index = 0;
+	class SessionHandle {}
+	const dispatch = createServerSessionDispatcher({
+		state,
+		native: { SessionHandle },
+		opts: { onSession: () => callbacks[index++]?.promise },
+	} as never);
+	for (const id of ["one", "two"])
+		dispatch([{ name: "session", id, peerIp: "127.0.0.1", peerPort: 4433 }]);
+	expect(state.activeOnSessionCallbacks).toBe(2);
+	state.closing = true;
+	let drains = 0;
+	state.onSessionDrainResolve = () => {
+		drains++;
+	};
+	first.resolve();
+	await Promise.resolve();
+	expect(drains).toBe(0);
+	expect(state.activeOnSessionCallbacks).toBe(1);
+	second.resolve();
+	await Promise.resolve();
+	expect(drains).toBe(1);
+	expect(state.onSessionDrainResolve).toBeNull();
+	expect(state.activeOnSessionCallbacks).toBe(0);
+	dispatch([
+		{ name: "session_closed", id: "one" },
+		{ name: "session_closed", id: "two" },
+	]);
+});
+
+test("native CA conversion decodes only the supplied byte view", () => {
+	const data = new TextEncoder().encode(
+		"!-----BEGIN CERTIFICATE-----\nZg==\n-----END CERTIFICATE-----?",
+	);
+	expect(mapClientTlsOptions({ caPem: data.subarray(1, -1) })?.caPem).toBe(
+		"-----BEGIN CERTIFICATE-----\nZg==\n-----END CERTIFICATE-----",
+	);
 });

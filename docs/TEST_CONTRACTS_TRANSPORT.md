@@ -34,7 +34,7 @@ interval from the first blocked send to the successful retry.
 ## Wire fixtures
 
 G6 snapshots use class 3 and a 1,150-byte datagram with the version-three
-stamp defined in [the reference contract](TEST_CONTRACTS.md#internal-verification-rules).
+stamp defined in [the reference contract](TEST_CONTRACTS.md#reference-latency-measurements-and-soak-tools).
 An acknowledgement uses class 2, carries the original sequence and echoes
 the client send time alongside the server send and hold times. Barrier file
 names are `<scan>.<party>.ready`. The role is the default party.
@@ -151,3 +151,50 @@ when the respective workload rate is positive. Inactive lanes may omit
 measurements. All supplied latency measurements, including zero, must be
 finite and nonnegative. Report missing observations separately from invalid
 ones and name the affected measurement.
+
+## Failure isolation
+
+A missing or broken Node WASM artifact must reject loading with an Error.
+Preserve the original cause, including primitive throws. Include its message
+or string value, the source checkout build command and reinstall guidance.
+
+When inspecting attached readers, remove dead weak registrations even if
+finalization has yet to run. An owner gone at first demand closes its
+readable without launching a feeder. Detach failed feeders before calling
+error hooks and isolate a throwing hook from other readers. After a
+connection settles, attempt disposal of each retained handle in order on
+both success and failure. Continue past a handle that throws.
+
+If a parked datagram retry throws, remove its byte and count charges,
+reject it with the original error and retry the next eligible send on
+the same wake. A failed retry must not consume capacity.
+
+Reject a missing WASM certificate generator with E_INVALID_ARGUMENT.
+If the rotation error callback throws, log the original failure once
+and retain the one-minute retry.
+
+A legacy histogram missing cumulative counts emits zero for unknown finite
+buckets. Preserve the observed total for the infinite bucket and count,
+and preserve the sum in seconds.
+
+## Datagram registration and ownership
+
+Drain requests without a connection ID never enter the capacity queue.
+Only a blocked drain may park. When event slots run out, park the mapped
+connection ID, independent of the internal transport handle.
+
+Reflector replies own a copy of the requested prefix. The input may be
+a view with a nonzero offset or a Buffer. Preserve the entire input backing
+store and prevent subsequent mutations in either direction from crossing
+the ownership boundary.
+
+### WASM controller boundaries
+
+After a sink takes ownership, a Web read fails with `E_SINK_ACTIVE`.
+A byte enqueue failure rejects with the original error, releases each pending
+reservation once and clears read activity. Register one live hook per readable.
+Attempt one terminal controller signal for FIN, reset or session end and detach
+even if it throws. If an incoming uni cannot become a readable, stop it with
+code zero without resuming it or exposing it to the waiting reader.
+Idle close attempts to error each incoming direction independently, even if
+the first controller throws.

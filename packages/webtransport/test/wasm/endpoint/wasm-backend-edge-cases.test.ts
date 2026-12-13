@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import {
-	logIfLimitOrRateLimited,
-	makeManagedEndpoint,
-} from "../../../src/wasm/manager/manager-ops.js";
-import {
-	accountedReservationBytes,
-	awaitClientReady,
-	parseCounterSnapshot,
-} from "../../../src/wasm/manager/reservations.js";
+	E_HANDSHAKE_TIMEOUT,
+	E_RATE_LIMITED,
+	E_SESSION_CLOSED,
+	E_UNSUPPORTED_ARGUMENT,
+	WebTransportError,
+} from "../../../src/shared/errors.js";
+import type { WebTransportLike } from "../../../src/shared/shared.js";
 import {
 	connectWasm,
 	connectWasmUnified,
@@ -23,19 +22,20 @@ import {
 	type WasmSessionEvents,
 } from "../../../src/wasm/endpoint/endpoint.js";
 import {
-	E_HANDSHAKE_TIMEOUT,
-	E_RATE_LIMITED,
-	E_SESSION_CLOSED,
-	E_UNSUPPORTED_ARGUMENT,
-	WebTransportError,
-} from "../../../src/shared/errors.js";
-import type { WebTransportLike } from "../../../src/shared/shared.js";
-import {
 	readConnPeer,
 	readConnStats,
 	readEndpointTlsSnapshot,
 	updateEndpointTls,
 } from "../../../src/wasm/endpoint/endpoint-helpers.js";
+import {
+	logIfLimitOrRateLimited,
+	makeManagedEndpoint,
+} from "../../../src/wasm/manager/manager-ops.js";
+import {
+	accountedReservationBytes,
+	awaitClientReady,
+	parseCounterSnapshot,
+} from "../../../src/wasm/manager/reservations.js";
 import type { UdpTransport } from "../../../src/wasm/transport/wasm-relay.js";
 import { readWithTimeout } from "../../helpers/harness.js";
 
@@ -393,53 +393,63 @@ describe("wasm backend modular edge cases", () => {
 		).rejects.toMatchObject({ code: E_HANDSHAKE_TIMEOUT });
 
 		expect(puts).toBe(1);
-		let readyToEmit = false;
-		let emittedEstablished = false;
-		let udpClosedOnWrapError = false;
-		const establishWasm = makeStubWasm({
-			wt_connect: () => 1,
-			wt_next_timeout_ms: () => (emittedEstablished ? -1 : 5),
-			wt_handle_timeout: () => {
-				readyToEmit = true;
-			},
-			wt_poll_event: () => {
-				if (!readyToEmit || emittedEstablished) return undefined;
-				emittedEstablished = true;
-				return new Uint8Array([2, 1, 0]);
-			},
-			wt_dump_client_ticket: () => new Uint8Array([1, 2, 3]),
-		});
-		const origOnDatagram = WasmSession.prototype.onDatagram;
-		WasmSession.prototype.onDatagram = () => {
-			throw new Error("facade wrap failed");
-		};
-		try {
-			await expect(
-				connectWasmUnified(
-					establishWasm,
-					makeStubUdp({
-						close: () => {
-							udpClosedOnWrapError = true;
-						},
-					}),
-					"127.0.0.1:4433",
-					"127.0.0.1:0",
-					"127.0.0.1:4433",
-					{
-						enable0Rtt: true,
-						ticketStore: {
-							get: async () => null,
-							take: async () => null,
-							put: async () => {
-								throw new Error("persist fail");
+		for (const closeThrows of [false, true]) {
+			let closeAttempts = 0;
+			let readyToEmit = false;
+			let emittedEstablished = false;
+			let udpClosedOnWrapError = false;
+			const establishWasm = makeStubWasm({
+				wt_connect: () => 1,
+				wt_next_timeout_ms: () => (emittedEstablished ? -1 : 5),
+				wt_handle_timeout: () => {
+					readyToEmit = true;
+				},
+				wt_poll_event: () => {
+					if (!readyToEmit || emittedEstablished) return undefined;
+					emittedEstablished = true;
+					return new Uint8Array([2, 1, 0]);
+				},
+				wt_dump_client_ticket: () => new Uint8Array([1, 2, 3]),
+			});
+			const origOnDatagram = WasmSession.prototype.onDatagram;
+			WasmSession.prototype.onDatagram = function (this: WasmSession) {
+				const close = this.close.bind(this);
+				this.close = () => {
+					closeAttempts++;
+					if (closeThrows) throw new Error("secondary close failure");
+					close();
+				};
+				throw new Error("facade wrap failed");
+			};
+			try {
+				await expect(
+					connectWasmUnified(
+						establishWasm,
+						makeStubUdp({
+							close: () => {
+								udpClosedOnWrapError = true;
+							},
+						}),
+						"127.0.0.1:4433",
+						"127.0.0.1:0",
+						"127.0.0.1:4433",
+						{
+							enable0Rtt: true,
+							ticketStore: {
+								get: async () => null,
+								take: async () => null,
+								put: async () => {
+									throw new Error("persist fail");
+								},
 							},
 						},
-					},
-				),
-			).rejects.toThrow("facade wrap failed");
-			expect(udpClosedOnWrapError).toBe(true);
-		} finally {
-			WasmSession.prototype.onDatagram = origOnDatagram;
+					),
+				).rejects.toThrow("facade wrap failed");
+				expect(closeAttempts).toBe(1);
+				expect(udpClosedOnWrapError).toBe(true);
+			} finally {
+				WasmSession.prototype.onDatagram = origOnDatagram;
+			}
 		}
 	});
 });
@@ -517,4 +527,18 @@ test("the facade returns the oldest reservation on overflow and the last on byte
 	expect(released).toEqual([1, 2]);
 	await reader.cancel();
 	expect(released).toEqual([1, 2, 3]);
+});
+
+test("the /wasm JavaScript helpers preserve unknown codes without inventing a browser name", async () => {
+	const { normalizeW3CBrowserName, createW3CMappedError } = await import(
+		"../../../src/wasm.js"
+	);
+	// @ts-expect-error A JavaScript caller can supply a code outside ErrorCode.
+	expect(normalizeW3CBrowserName("E_FUTURE")).toBeUndefined();
+	// @ts-expect-error Exercise the same unknown code through strict error creation.
+	expect(createW3CMappedError("E_FUTURE", "new failure", true)).toMatchObject({
+		code: "E_FUTURE",
+		name: "WebTransportError",
+		message: "new failure",
+	});
 });
