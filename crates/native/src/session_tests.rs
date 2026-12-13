@@ -191,7 +191,12 @@ async fn wait_phase_without_a_deadline_returns_once_the_session_closes() {
     });
 
     let mut outcome = StreamDiscardOutcome::default();
-    wait_for_stream_discard(sink.as_ref(), None, &mut outcome).await;
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        wait_for_stream_discard(sink.as_ref(), None, &mut outcome),
+    )
+    .await
+    .expect("session closure must unpark discard");
 
     assert_eq!(outcome.completed, 1);
     assert!(!outcome.timed_out, "a close is not a deadline expiry");
@@ -199,6 +204,21 @@ async fn wait_phase_without_a_deadline_returns_once_the_session_closes() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn unexpected_discard_errors_are_reported_but_never_shrink_the_count() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let stderr = crate::lib_tests::diagnostic_child(false);
+        assert!(stderr.contains(
+            "bidi discard completed 4 stream(s) with 1 error(s); first: E_INTERNAL: poisoned"
+        ));
+        assert!(!stderr.contains("uni discard"));
+        return;
+    }
+    let expected = StreamDiscardOutcome {
+        completed: 2,
+        errored: 1,
+        timed_out: false,
+        diagnostic: Some("E_STREAM_RESET".into()),
+    };
+    assert_eq!(finish_stream_discard("uni", expected), Some(2));
     let outcome = StreamDiscardOutcome {
         completed: 4,
         errored: 1,
@@ -311,8 +331,9 @@ async fn native_helpers_are_null_for_an_unknown_session() {
     );
 }
 
-#[tokio::test(flavor = "current_thread")]
+#[tokio::test(start_paused = true)]
 async fn wait_phase_reports_completed_count_on_deadline() {
+    let started = Instant::now();
     let sink = FakeDiscardSink::default();
     sink.record(Ok(()));
     sink.record(Err("E_STREAM_RESET".to_string()));
@@ -323,6 +344,7 @@ async fn wait_phase_reports_completed_count_on_deadline() {
         &mut outcome,
     )
     .await;
+    assert_eq!(started.elapsed(), Duration::from_millis(60));
     assert_eq!(outcome.completed, 1);
     assert!(outcome.timed_out);
     assert_eq!(outcome.diagnostic.as_deref(), Some("E_STREAM_RESET"));
@@ -335,7 +357,12 @@ async fn wait_phase_returns_count_when_session_closes() {
     sink.record(Ok(()));
     sink.closed.store(true, Ordering::Release);
     let mut outcome = StreamDiscardOutcome::default();
-    wait_for_stream_discard(&sink, None, &mut outcome).await;
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        wait_for_stream_discard(&sink, None, &mut outcome),
+    )
+    .await
+    .expect("already closed discard must not park");
     assert_eq!(outcome.completed, 1);
     assert!(!outcome.timed_out);
 }
@@ -659,11 +686,19 @@ async fn loopback_over_cap_bidi_refusal_puts_mapped_code_0_on_both_halves() {
         .expect("open bi")
         .await
         .expect("bi");
-    tx.write_all(b"x").await.expect("write");
-    let stopped = tokio::time::timeout(Duration::from_secs(5), tx.quic_stream_mut().stopped())
-        .await
-        .expect("stop timeout");
-    assert_eq!(stopped.ok().flatten(), Some(mapped_zero));
+    // The WebTransport stream header alone can trigger refusal before our
+    // payload write. Inspect the raw STOP_SENDING code in either ordering.
+    let send = tx.quic_stream_mut();
+    let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+        match send.write_all(b"x").await {
+            Err(wtransport::quinn::WriteError::Stopped(code)) => code,
+            Ok(()) => send.stopped().await.expect("stop").expect("peer stop"),
+            Err(error) => panic!("unexpected write error: {error:?}"),
+        }
+    })
+    .await
+    .expect("stop timeout");
+    assert_eq!(stopped, mapped_zero);
     let mut buf = [0u8; 8];
     let read = tokio::time::timeout(Duration::from_secs(5), rx.quic_stream_mut().read(&mut buf))
         .await
@@ -1980,4 +2015,67 @@ async fn a_batch_takes_its_place_in_line_at_the_call_and_sends_from_the_front() 
     .await;
     assert_eq!((result.sent, result.code.as_deref()), (2, None));
     assert_eq!(try_send_datagram_for_session(&id, b"later"), None);
+}
+
+#[test]
+fn uni_send_dispose_and_drop_release_exactly_one_live_handle() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        crate::lib_tests::diagnostic_child(false);
+        return;
+    }
+    use crate::client_stream::{ClientUniSendHandle, LIVE_UNI_SEND_HANDLES};
+    let (tx, _rx) = tokio::sync::mpsc::channel(1);
+    let before = LIVE_UNI_SEND_HANDLES.load(Ordering::Relaxed);
+    let handle = ClientUniSendHandle::new_with_budget(tx, None);
+    assert_eq!(LIVE_UNI_SEND_HANDLES.load(Ordering::Relaxed), before + 1);
+    handle.dispose().unwrap();
+    assert_eq!(LIVE_UNI_SEND_HANDLES.load(Ordering::Relaxed), before);
+    handle.dispose().unwrap();
+    drop(handle);
+    assert_eq!(LIVE_UNI_SEND_HANDLES.load(Ordering::Relaxed), before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn abandoned_stream_creation_reports_one_delivery_failure_per_kind() {
+    if std::env::var_os("WT_TEST_DIAGNOSTIC_CHILD").is_none() {
+        let stderr = crate::lib_tests::diagnostic_child(false);
+        for kind in ["bidi", "uni"] {
+            let msg =
+                format!("webtransport-native: create_{kind} response channel delivery failed");
+            assert_eq!(
+                stderr.lines().filter(|line| *line == msg).count(),
+                2,
+                "{stderr}"
+            );
+        }
+        return;
+    }
+    for cap in [0, 4] {
+        let limits = crate::limits::Limits {
+            max_streams_per_session_bidi: cap,
+            max_streams_per_session_uni: cap,
+            ..Default::default()
+        };
+        let session = start_loopback_session_with(unique_registry_owner(), &limits).await;
+        let (_, _, _, _, _, bidi, uni) = session_registry::get(&session.id).unwrap();
+        let before = crate::CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed);
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        drop(rx);
+        bidi.try_send(tx).expect("bidi request");
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        drop(rx);
+        uni.try_send(tx).expect("uni request");
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while crate::CHANNEL_DELIVERY_FAILURE_COUNT.load(Ordering::Relaxed) < before + 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("both response channels report abandonment");
+        assert_eq!(
+            session.metrics.limit_exceeded_count.load(Ordering::Relaxed),
+            if cap == 0 { 2 } else { 0 }
+        );
+        session_registry::close_session(&session.id, 0, "done");
+    }
 }
