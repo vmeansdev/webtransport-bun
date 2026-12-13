@@ -37,17 +37,24 @@ async function overCapPeerStream(engine: Engine) {
 		async (rig) => {
 			const client = await rig.open();
 			const session = await rig.session();
-			await session.createBidirectionalStream();
-			await session.createBidirectionalStream();
+			const held = [
+				await session.createBidirectionalStream(),
+				await session.createBidirectionalStream(),
+			];
+			expect(session.metricsSnapshot().streamsActive).toBe(held.length);
 			const stream = await client.createBidirectionalStream();
 			const writer = stream.writable.getWriter();
-			return streamOutcome(async () => {
+			const refused = await streamOutcome(async () => {
 				for (let i = 0; i < 100; i++) {
 					await withTimeout(writer.write(Uint8Array.of(i)), WAIT_MS, "write");
 					await sleep(20);
 				}
 				return "never refused";
 			});
+			// Retain the slot owners until the client observes the refusal.
+			expect(held.every((s) => !s.writable.locked)).toBe(true);
+			expect(session.metricsSnapshot().streamsActive).toBe(held.length);
+			return refused;
 		},
 	);
 }
