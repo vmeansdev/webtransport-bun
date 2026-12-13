@@ -138,7 +138,7 @@ describe("Getting Started samples", () => {
 			}
 			for (const run of runs) {
 				expect(run).toStartWith("exit 0\n");
-				expect(run).toContain("received: hello");
+				expect(run.split(/\r?\n/)).toContain("received: hello");
 				expect(run).not.toContain("unhandled");
 			}
 		} finally {

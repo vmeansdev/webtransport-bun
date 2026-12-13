@@ -96,9 +96,15 @@ describe("release evidence lifecycle", () => {
 		const locked = cli(fixture, "verify", "--require-ready");
 		expect(locked.status, locked.stderr).toBe(0);
 		// Rerunning a completed promotion re-verifies and changes nothing.
+		const records = () =>
+			["release-status.json", "release-evidence-manifest.json"].map((file) =>
+				readFileSync(join(fixture.root, "docs", file), "utf8"),
+			);
+		const original = records();
 		const again = run(fixture, PROMOTE, "--root", fixture.root);
 		expect(again.status, again.stderr).toBe(0);
 		expect(again.stdout).toContain("already promoted");
+		expect(records()).toEqual(original);
 	});
 
 	const statusPath = (fixture: Fixture) =>
@@ -129,7 +135,7 @@ describe("release evidence lifecycle", () => {
 		});
 		const completed = run(readyOnly, PROMOTE, "--root", readyOnly.root);
 		expect(completed.status, completed.stderr).toBe(0);
-		expect(manifest(readyOnly).promotion).not.toBeNull();
+		expect(manifest(readyOnly).promotion?.assets).toHaveLength(2);
 		expect(cli(readyOnly, "verify", "--require-ready").status).toBe(0);
 	}, 60_000);
 

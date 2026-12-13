@@ -67,7 +67,9 @@ for (const width of [1, 2, 4, 8] as const)
 				const low = endian === "le" ? 1 : width;
 				frame[low] = includes ? total : 3;
 				frame.set([1, 2, 3], header);
-				const wire = new Uint8Array([...frame, ...frame]);
+				const second = frame.slice();
+				second.set([4, 5, 6], header);
+				const wire = new Uint8Array([...frame, ...second]);
 				for (let split = 0; split <= wire.length; split++) {
 					const cutter = new FrameCutter(config);
 					const prefix = cutter.push(wire.subarray(0, split));
@@ -76,7 +78,7 @@ for (const width of [1, 2, 4, 8] as const)
 					expect(cutter.push(new Uint8Array())).toEqual([]);
 					expect([...prefix, ...cutter.push(wire.subarray(split))]).toEqual([
 						frame,
-						frame,
+						second,
 					]);
 					expect(cutter.pendingBytes).toBe(0);
 				}
