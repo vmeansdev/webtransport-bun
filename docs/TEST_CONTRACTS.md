@@ -170,3 +170,18 @@ These checks exercise implementation details outside the public API.
   the operating system's IPv6 default. With a requested UDP send-buffer size,
   require the effective size to reach the requested floor. Distinguish a
   startup timeout from a disconnected startup channel.
+- Native datagram reservations measure payload bytes. Treat 1,500 bytes as
+  the transport backing estimate. Copy payloads smaller than 750 bytes out
+  of that backing. At or above 750, retaining it costs at most twice the
+  payload under that estimate.
+- The reference G6 server publishes a single newline-terminated JSON object
+  by atomic rename, with schema `g6-rust-server-ready/1` and the bound port.
+  Remove the marker at shutdown. Pass configured limits and rates through
+  unchanged. The reference prefix burst governs admission tokens, distinct
+  from the public server's concurrent session cap.
+- In the MMO reference client the first tick occurs after
+  `(0.5 + clamp(phase, 0, 1)) × interval`. Lag is the positive part of actual
+  minus scheduled time. Subtract lag from the actual nanosecond timestamp
+  with saturation to recover intended time. Skip one tick per full interval
+  of lag. Count a due slice only once, and sever only indices below the
+  cohort cutoff.
