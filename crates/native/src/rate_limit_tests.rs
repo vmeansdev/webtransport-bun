@@ -70,7 +70,7 @@ fn test_per_prefix_burst() {
 #[test]
 fn test_stream_token_bucket() {
     let ip = unique_ip();
-    let rate = 10.0;
+    let rate = 0.0; // Test capacity independently of scheduler delays.
     let burst = 5.0;
     for _ in 0..5 {
         assert!(try_acquire_stream_open(1, ip, rate, burst));
@@ -190,7 +190,7 @@ fn test_rate_limits_defaults() {
 #[test]
 fn test_handshake_token_bucket() {
     let ip = unique_ip();
-    let rate = 5.0;
+    let rate = 0.0; // Refill is tested separately.
     let burst = 3.0;
     for _ in 0..3 {
         assert!(try_acquire_handshake(1, ip, rate, burst));
@@ -203,10 +203,19 @@ fn test_handshake_token_bucket_refill() {
     let ip = unique_ip();
     let rate = 1000.0;
     let burst = 1.0;
-    assert!(try_acquire_handshake(1, ip, rate, burst));
-    assert!(!try_acquire_handshake(1, ip, rate, burst));
-    std::thread::sleep(std::time::Duration::from_millis(5));
-    assert!(try_acquire_handshake(1, ip, rate, burst));
+    let sid = 9110;
+    assert!(try_acquire_handshake(sid, ip, rate, burst));
+    // At 1000/s even 1 ms of preemption can replenish the token. Set the
+    // refill origin explicitly instead of racing the scheduler.
+    let set_origin = |time| {
+        let entry = HANDSHAKE_BUCKETS.map.get(&(sid, ip)).unwrap();
+        entry.0.lock().unwrap().1 = time;
+    };
+    set_origin(Instant::now() + std::time::Duration::from_secs(60));
+    assert!(!try_acquire_handshake(sid, ip, rate, burst));
+    set_origin(Instant::now() - std::time::Duration::from_millis(5));
+    assert!(try_acquire_handshake(sid, ip, rate, burst));
+    cleanup_server_entries(sid);
 }
 
 #[test]
@@ -421,4 +430,64 @@ fn test_zero_burst_admits_nothing_in_both_limiters() {
     assert_eq!(rl.handshakes_burst_per_ip, 0);
     assert_eq!(rl.handshakes_burst, 0.0);
     cleanup_server_entries(sid);
+}
+
+/// Concurrent first arrivals must agree on one primary slot. A miss for
+/// the same key cannot draw a second token from the overflow bucket.
+fn check_concurrent_first_arrivals(same_peer: bool) {
+    const WORKERS: usize = 8;
+    let barrier = std::sync::Barrier::new(WORKERS);
+    let rounds: Vec<_> = (0..100)
+        .map(|_| (BucketTable::with_cap(1), AtomicU32::new(0)))
+        .collect();
+    std::thread::scope(|scope| {
+        for worker in 0..WORKERS {
+            let rounds = &rounds;
+            let barrier = &barrier;
+            scope.spawn(move || {
+                let last = if same_peer { 1 } else { worker as u8 + 1 };
+                let ip = IpAddr::V4(Ipv4Addr::new(192, 0, 2, last));
+                for (table, granted) in rounds {
+                    barrier.wait();
+                    if table.try_acquire(9001, ip, 0.0, 1.0) {
+                        granted.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    let overflow = usize::from(!same_peer);
+    for (round, (table, granted)) in rounds.into_iter().enumerate() {
+        assert_eq!(table.map.len(), 1, "primary occupancy in round {round}");
+        assert_eq!(table.overflow.len(), overflow, "overflow in round {round}");
+        assert_eq!(
+            granted.into_inner(),
+            1 + overflow as u32,
+            "one token per bucket in round {round}"
+        );
+    }
+}
+
+#[test]
+fn concurrent_distinct_keys_cannot_exceed_the_primary_cap() {
+    check_concurrent_first_arrivals(false);
+}
+
+#[test]
+fn concurrent_same_key_cannot_gain_an_overflow_token() {
+    check_concurrent_first_arrivals(true);
+}
+
+#[test]
+fn zero_primary_capacity_keeps_one_overflow_bucket_per_server() {
+    let table = BucketTable::with_cap(0);
+    let a = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+    let b = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+    assert!(table.try_acquire(1, a, 0.0, 1.0));
+    assert!(!table.try_acquire(1, b, 0.0, 1.0));
+    assert!(table.try_acquire(2, b, 0.0, 1.0));
+    assert!(!table.try_acquire(2, a, 0.0, 1.0));
+    assert!(table.map.is_empty());
+    assert_eq!(table.overflow.len(), 2);
+    assert_eq!(table.overflow_hits.load(Ordering::Relaxed), 4);
 }
