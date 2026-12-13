@@ -23,7 +23,20 @@ fn assert_usable(client: &mut WtEndpoint, server: &mut WtEndpoint, cid: u32) {
     assert!(s > 0, "{:?}", client.take_last_error());
     assert_eq!(client.stream_write(s as u32, b"alive"), 5);
     pump(client, server, 40);
-    let handle = opened_handle(&drain(server));
+    let events = drain(server);
+    let handle = opened_handle(&events);
+    server.stream_resume(handle);
+    pump(client, server, 40);
+    let payload: Vec<u8> = events
+        .into_iter()
+        .chain(drain(server))
+        .filter_map(|ev| match ev {
+            WtEvent::StreamData { stream, data, .. } if stream == handle => Some(data),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(payload, b"alive");
     server.stream_stop(handle, 0);
     server.stream_finish(handle);
     client.stream_finish(s as u32);
@@ -118,6 +131,7 @@ fn ops_after_the_recv_half_finished_or_the_send_half_ended_are_harmless() {
     for h in [fin, finished, reset] {
         assert_eq!(client.stream_write(h, b"x"), 1);
     }
+    let fin_id = client.stream_index[&fin].1;
     client.stream_finish(fin);
     pump(&mut client, &mut server, 40);
     let opened: Vec<u32> = drain(&mut server)
@@ -128,8 +142,17 @@ fn ops_after_the_recv_half_finished_or_the_send_half_ended_are_harmless() {
         })
         .collect();
     assert_eq!(opened.len(), 3);
-    server.stream_finish(opened[1]);
-    server.stream_reset(opened[2], 1);
+    // Delivery order does not identify which QUIC stream carried FIN.
+    let ended = *opened
+        .iter()
+        .find(|h| server.stream_index[h].1 == fin_id)
+        .unwrap();
+    server.stream_resume(ended);
+    pump(&mut client, &mut server, 40);
+    assert_ne!(server.half_done[&ended] & HALF_RECV, 0);
+    let others: Vec<_> = opened.iter().copied().filter(|h| *h != ended).collect();
+    server.stream_finish(others[0]);
+    server.stream_reset(others[1], 1);
     for h in &opened {
         poke(&mut server, *h);
         assert_released(&server, *h);
@@ -151,7 +174,7 @@ fn ops_after_the_peer_stopped_the_send_half_are_harmless() {
     settle(&mut client, &mut server);
     assert!(drain(&mut server)
         .iter()
-        .any(|ev| matches!(ev, WtEvent::StreamStopped { stream, .. } if *stream == h)));
+        .any(|ev| matches!(ev, WtEvent::StreamStopped { stream, code: 4, .. } if *stream == h)));
     poke(&mut server, h);
     assert_released(&server, h);
     client.stream_finish(peer);
@@ -209,7 +232,10 @@ fn ops_on_streams_whose_header_is_still_queued_are_harmless() {
     let bulk = exhaust_send_window(&mut server, sconn);
     let uni = server.open_stream(sconn, sid, false) as u32;
     let bidi = server.open_stream(sconn, sid, true) as u32;
-    assert!(has_pending_out(&server), "the new headers must be queued");
+    for handle in [uni, bidi] {
+        let (conn, stream) = server.stream_index[&handle];
+        assert!(!server.sessions[&conn].pending_out[&stream].buf.is_empty());
+    }
     poke(&mut server, uni);
     poke(&mut server, bidi);
     assert_released(&server, uni);
@@ -226,6 +252,10 @@ fn ops_on_an_unknown_handle_change_nothing() {
     let (mut server, mut client, cid, sconn, _sid) = pair();
     poke(&mut server, 4242);
     assert_eq!(server.stream_write(4242, b"x"), -1);
+    assert_eq!(
+        server.take_last_error().as_deref(),
+        Some("E_STREAM_RESET: unknown stream")
+    );
     assert!(
         server.paused.is_empty(),
         "an unknown handle is never paused"
