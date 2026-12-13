@@ -16,6 +16,10 @@ The tooling suite runs this check on Linux. For review, use `--json` to locate
 static test and assertion sites. Check expectations against the listed source
 and review generated inputs separately.
 
+Child-process tests drain both output streams concurrently. The deadline covers
+exit and output collection. A child still running at the deadline must be
+terminated before fixture cleanup. A timed-out child cannot supply a passing result.
+
 ### Unit tests
 - `bun test packages/` — must pass
 - Packages: webtransport (server, client, lifecycle, session-accept, backpressure, hardening, robustness, abuse, acceptance)

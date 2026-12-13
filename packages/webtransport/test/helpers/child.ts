@@ -53,20 +53,25 @@ export async function runChild(
 	});
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	try {
-		const exited = await Promise.race([
+		// Drain both pipes while the child runs. Waiting for EOF before
+		// terminating a timed-out child would defeat the deadline.
+		const completed = Promise.all([
 			proc.exited,
+			new Response(proc.stdout).text(),
+			new Response(proc.stderr).text(),
+		]);
+		const result = await Promise.race([
+			completed,
 			new Promise<"timeout">((resolve) => {
 				timer = setTimeout(() => resolve("timeout"), timeoutMs);
 			}),
 		]);
-		const stdout = await new Response(proc.stdout).text();
-		const stderr = await new Response(proc.stderr).text();
-		if (exited === "timeout") {
-			proc.kill();
-			throw new Error(
-				`child did not exit within ${timeoutMs}ms\nstdout:\n${stdout}\nstderr:\n${stderr}`,
-			);
+		if (result === "timeout") {
+			if (proc.exitCode === null) proc.kill("SIGKILL");
+			await proc.exited;
+			throw new Error("child did not exit within " + timeoutMs + "ms");
 		}
+		const [exited, stdout, stderr] = result;
 		const line = stdout
 			.split("\n")
 			.find((l) => l.startsWith("__RESULT__"))
