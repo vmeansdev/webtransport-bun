@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import ts from "typescript";
 import {
 	findPrivacyViolations,
 	REDACTED_VALUE,
@@ -98,8 +99,15 @@ describe("interop evidence security boundary", () => {
 
 	it("uses the current Bun executable instead of PATH lookup", () => {
 		const command = buildInteropWebServerCommand();
-		expect(command).toContain(resolveBunExecutable());
-		expect(command).not.toContain("bun run");
+		const bun = resolveBunExecutable();
+		expect(bun).toBe(process.execPath);
+		const quoted =
+			process.platform === "win32"
+				? `"${bun}"`
+				: `'${bun.replaceAll("'", "'\\''")}'`;
+		expect(command).toBe(
+			`${quoted} run prepare-certs.ts && ${quoted} run addon-server.ts`,
+		);
 	});
 
 	it("rejects inherited environment keys and host paths in evidence", () => {
@@ -520,41 +528,71 @@ describe("H7 interop test source constraints", () => {
 		"utf8",
 	);
 
-	/** A bare `test(` call at any indentation. The preceding-character guard,
-	 * rather than a column-zero anchor, is what excludes `test.beforeEach(` and
-	 * friends — so nesting or indenting the declaration cannot hide it. */
-	const DECLARATION = /(?<![.\w])test\(/;
-
-	it("declares exactly one test, under the title the verifier enforces", () => {
-		expect(source).toContain(H7_TEST_TITLE);
-		expect(source.match(new RegExp(DECLARATION, "g")) ?? []).toHaveLength(1);
-	});
-
-	// The reporter verifier is the authoritative executed/skipped count; this
-	// scan only stops the source from asking to be skipped in the first place.
-	// `.only` is here for the opposite reason: it does not skip this case, it
-	// silently deselects every other one in the run.
-	for (const construct of [
-		"test.skip",
-		"test.fixme",
-		"test.only",
-		"test.describe.skip",
-		"test.describe.fixme",
-		"test.describe.only",
-	]) {
-		it(`never uses ${construct}`, () => {
-			expect(source).not.toContain(construct);
-		});
+	const file = ts.createSourceFile(
+		"h7.ts",
+		source,
+		ts.ScriptTarget.Latest,
+		true,
+	);
+	const registrations: ts.CallExpression[] = [];
+	const controls: string[] = [];
+	function visit(node: ts.Node) {
+		if (
+			ts.isCallExpression(node) &&
+			ts.isIdentifier(node.expression) &&
+			node.expression.text === "test"
+		)
+			registrations.push(node);
+		if (
+			ts.isPropertyAccessExpression(node) &&
+			["skip", "fixme", "only"].includes(node.name.text)
+		)
+			controls.push(node.getText(file));
+		ts.forEachChild(node, visit);
 	}
-
-	it("has no early return that could silence the assertions", () => {
-		// Everything from the `test(` declaration onwards is the Playwright-side
-		// case body, where a `return` — conditional or not — would end the run
-		// before the expectations execute. The browser-side burst helper is
-		// hoisted above that point precisely so it can still return its counters.
-		const caseBody = source.slice(source.search(DECLARATION));
-		expect(caseBody).not.toMatch(/\breturn\b/);
-		expect(caseBody).toMatch(/\bexpect\(/);
+	visit(file);
+	it("declares exactly one test under the verified title without skip controls", () => {
+		expect(controls).toEqual([]);
+		expect(registrations).toHaveLength(1);
+		const title = registrations[0]?.arguments[0];
+		expect(title && ts.isStringLiteral(title) ? title.text : undefined).toBe(
+			H7_TEST_TITLE,
+		);
+	});
+	it("requires the complete H7 burst thresholds and unconditional checks", () => {
+		const numbers = new Map<string, number>();
+		for (const statement of file.statements) {
+			if (!ts.isVariableStatement(statement)) continue;
+			for (const d of statement.declarationList.declarations) {
+				if (d.initializer && ts.isNumericLiteral(d.initializer))
+					numbers.set(d.name.getText(file), Number(d.initializer.text));
+			}
+		}
+		expect(numbers.get("BURST_SIZE")).toBe(100);
+		expect(numbers.get("MIN_UNIQUE_ECHOES")).toBe(95);
+		expect(numbers.get("ECHO_WINDOW_MS")).toBe(10000);
+		const callback = registrations[0]?.arguments[1];
+		if (
+			!callback ||
+			!ts.isArrowFunction(callback) ||
+			!ts.isBlock(callback.body)
+		)
+			throw Error("missing H7 case body");
+		const statements = callback.body.statements.map((s) =>
+			s.getText(file).replace(/\s+/g, ""),
+		);
+		expect(statements[0]).toBe("awaitpage.goto(resolveInteropHealthUrl());");
+		expect(statements[1]).toContain(
+			"constoutcome=awaitpage.evaluate(runBurst,",
+		);
+		expect(statements.slice(2)).toEqual([
+			"expect(outcome.error).toBeNull();",
+			"expect(outcome.sent).toBe(BURST_SIZE);",
+			"expect(outcome.corrupt).toBe(0);",
+			"expect(outcome.duplicates).toBe(0);",
+			"expect(outcome.unique).toBeLessThanOrEqual(BURST_SIZE);",
+			"expect(outcome.unique).toBeGreaterThanOrEqual(MIN_UNIQUE_ECHOES);",
+		]);
 	});
 });
 

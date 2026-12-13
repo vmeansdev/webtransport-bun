@@ -12,6 +12,7 @@ import {
 	STAMP_BYTES_V1,
 	STAMP_MAGIC,
 	writeEchoActual,
+	writeReflection,
 } from "./latency-stamp.ts";
 
 describe("latency histogram", () => {
@@ -42,10 +43,9 @@ describe("latency histogram", () => {
 		// 1..10000 µs, uniform: p50 ≈ 5000 µs, p99 ≈ 9900 µs.
 		for (let i = 1; i <= 10_000; i += 1) h.record(i * 1_000);
 		expect(h.count).toBe(10_000);
-		expect(h.percentile(0.5) / 1_000).toBeGreaterThan(4_800);
-		expect(h.percentile(0.5) / 1_000).toBeLessThan(5_200);
-		expect(h.percentile(0.99) / 1_000).toBeGreaterThan(9_600);
-		expect(h.percentile(0.99) / 1_000).toBeLessThan(10_300);
+		// Rank 5000 is in a 16384 ns bucket, rank 9900 in a 32768 ns bucket.
+		expect(h.percentile(0.5)).toBe(5_005_312);
+		expect(h.percentile(0.99)).toBe(9_912_320);
 		expect(h.summary().maxNs).toBe(10_000_000);
 	});
 
@@ -55,7 +55,7 @@ describe("latency histogram", () => {
 		h.record(100);
 		expect(h.negative).toBe(1);
 		expect(h.count).toBe(1);
-		expect(h.summary().p50Ns).toBeGreaterThan(90);
+		expect(h.summary().p50Ns).toBe(100);
 	});
 
 	test("json round-trip preserves the summary", () => {
@@ -115,8 +115,53 @@ describe("latency stamp", () => {
 		});
 	});
 
+	test("writes and reflects an exact v3 stamp without touching adjacent bytes", () => {
+		const backing = new Uint8Array(50).fill(0xff);
+		const bytes = backing.subarray(1, 49);
+		const original = {
+			version: 3,
+			intendedNs: 2,
+			actualNs: 3,
+			sequence: 4,
+			echoActualNs: 5,
+			holdNs: 2 ** 32 + 6,
+			klass: 1,
+		};
+		encodeStamp(bytes, original);
+		expect([...bytes]).toEqual([
+			0x54, 0x4c, 3, 0, 2, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0,
+			0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+		]);
+		expect(decodeStamp(bytes)).toEqual(original);
+		const short = bytes.subarray(0, 47);
+		expect(decodeStamp(short)).toBeNull();
+		expect(() => encodeStamp(short, original)).toThrow(/48 bytes/);
+		const fields = {
+			echoActualNs: 3,
+			serverSendNs: 9,
+			sequence: 10,
+			holdNs: 11,
+			klass: 2,
+		};
+		expect(writeReflection(short, fields)).toBe(false);
+		expect(writeReflection(new Uint8Array(48), fields)).toBe(false);
+		expect(decodeStamp(bytes)).toEqual(original);
+		expect(writeReflection(bytes, fields)).toBe(true);
+		expect(decodeStamp(bytes)).toEqual({
+			version: 3,
+			intendedNs: 0,
+			actualNs: 9,
+			sequence: 10,
+			echoActualNs: 3,
+			holdNs: 11,
+			klass: 2,
+		});
+		expect([backing[0], backing[49]]).toEqual([255, 255]);
+	});
 	test("rejects short, unmagic and wrong-version payloads", () => {
-		expect(decodeStamp(new Uint8Array(STAMP_BYTES_V1 - 1))).toBeNull();
+		const shortV1 = new Uint8Array(STAMP_BYTES_V1 - 1);
+		shortV1.set([0x54, 0x4c, 1, 0]);
+		expect(decodeStamp(shortV1)).toBeNull();
 
 		const bytes = new Uint8Array(STAMP_BYTES);
 		encodeStamp(bytes, {
@@ -179,7 +224,9 @@ describe("latency stamp", () => {
 	});
 
 	test("echo stamping refuses payloads that cannot carry the field", () => {
-		expect(writeEchoActual(new Uint8Array(STAMP_BYTES - 1), 1)).toBe(false);
+		const shortV2 = new Uint8Array(STAMP_BYTES - 1);
+		shortV2.set([0x54, 0x4c, 2, 0]);
+		expect(writeEchoActual(shortV2, 1)).toBe(false);
 
 		const v1 = new Uint8Array(STAMP_BYTES);
 		const view = new DataView(v1.buffer);
@@ -187,7 +234,9 @@ describe("latency stamp", () => {
 		view.setUint16(2, 1, true);
 		expect(writeEchoActual(v1, 1)).toBe(false);
 
-		expect(writeEchoActual(new Uint8Array(STAMP_BYTES), 1)).toBe(false);
+		const invalidMagic = new Uint8Array(STAMP_BYTES);
+		invalidMagic[2] = 2;
+		expect(writeEchoActual(invalidMagic, 1)).toBe(false);
 	});
 
 	test("decodes and stamps at a non-zero byteOffset", () => {
@@ -210,13 +259,19 @@ describe("latency stamp", () => {
 describe("monotonic clock", () => {
 	test("advances, and agrees with itself across a sleep", async () => {
 		const clock = await createMonotonicClock();
+		const startedAt = performance.now();
 		const t0 = clock.now();
 		await Bun.sleep(50);
 		const t1 = clock.now();
 		const elapsedMs = (t1 - t0) / 1e6;
 		expect(elapsedMs).toBeGreaterThan(40);
-		expect(elapsedMs).toBeLessThan(500);
-		expect(clock.calibrationResidualNs).toBeLessThan(50_000);
+		expect(Math.abs(elapsedMs - (performance.now() - startedAt))).toBeLessThan(
+			100,
+		);
+		expect(clock.calibrationResidualNs).toBeLessThan(1_000);
+		if (clock.source === "bun-nanoseconds")
+			expect(clock.calibrationSpreadNs).toBeLessThan(50_000);
+		else expect(clock.calibrationResidualNs).toBe(0);
 	});
 
 	test("the forced-FFI path reports no calibration residual", async () => {

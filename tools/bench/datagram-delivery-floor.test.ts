@@ -340,21 +340,25 @@ describe("the artifact", () => {
 		});
 		expect(artifact.status).toBe("pass");
 		expect(artifact.failures).toEqual([]);
-		expect(artifact.gate.every((c) => c.pass)).toBe(true);
+		expect(artifact.gate.map((c) => [c.id, c.pass])).toEqual([
+			["minimum-generator-rate", true],
+			["median-speedup-over-batch-1", true],
+		]);
 	});
 
 	test("records every sample, the medians and the minimums", () => {
+		const samples = [80_000, 61_000, 90_000, 70_000, 72_000, 85_000, 100_000];
 		const artifact = buildArtifact({
 			identity,
 			diagnostics: { requested: false, resolved: false },
-			arms: arms({}),
+			arms: arms({ gate: [...samples] }),
 			rounds: [],
 			shuffleSeed: 1,
 		});
 		const gateArm = artifact.arms.find((a) => a.name === GATE_ARM);
-		expect(gateArm?.samples.length).toBe(7);
-		expect(gateArm?.median).toBe(200_000);
-		expect(gateArm?.min).toBe(200_000);
+		expect(gateArm?.samples).toEqual(samples);
+		expect(gateArm?.median).toBe(80_000);
+		expect(gateArm?.min).toBe(61_000);
 	});
 
 	test("records identity, command and both diagnostics states", () => {
@@ -381,7 +385,10 @@ describe("the artifact", () => {
 			shuffleSeed: 1,
 		});
 		expect(artifact.status).toBe("fail");
-		expect(artifact.gate.every((c) => c.pass)).toBe(true);
+		expect(artifact.gate.map((c) => [c.id, c.pass])).toEqual([
+			["minimum-generator-rate", true],
+			["median-speedup-over-batch-1", true],
+		]);
 	});
 
 	test("diagnostics enabled fails the artifact even with perfect numbers", () => {

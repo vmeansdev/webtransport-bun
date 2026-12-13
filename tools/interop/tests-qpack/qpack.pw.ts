@@ -77,77 +77,87 @@ test("session + datagram + bidi + uni echo under advertised QPACK capacity, no Q
 				const bin = Uint8Array.from(atob(h), (c) => c.charCodeAt(0));
 				opts.serverCertificateHashes = [{ algorithm: "sha-256", value: bin }];
 			}
-			try {
-				const wt = new WebTransport(url, opts);
-				await withTimeout(wt.ready, 5_000, "qpack ready");
+			const wt = new WebTransport(url, opts);
+			await withTimeout(wt.ready, 5_000, "qpack ready");
 
-				// Datagram echo.
-				const dgramText = "qpack-datagram";
-				const dgramWriter = wt.datagrams.writable.getWriter();
-				await dgramWriter.write(new TextEncoder().encode(dgramText));
-				dgramWriter.releaseLock();
-				const dgramReader = wt.datagrams.readable.getReader();
-				const dgram = await readWithTimeout(
-					dgramReader,
-					5000,
-					"qpack datagram read",
-				);
-				const dgramEcho = dgram.value
-					? new TextDecoder().decode(dgram.value)
-					: null;
+			// Datagram echo.
+			const dgramText = "qpack-datagram";
+			const dgramWriter = wt.datagrams.writable.getWriter();
+			await withTimeout(
+				dgramWriter.write(new TextEncoder().encode(dgramText)),
+				5000,
+				"qpack datagram write",
+			);
+			dgramWriter.releaseLock();
+			const dgramReader = wt.datagrams.readable.getReader();
+			const dgram = await readWithTimeout(
+				dgramReader,
+				5000,
+				"qpack datagram read",
+			);
+			const dgramEcho = dgram.value
+				? new TextDecoder().decode(dgram.value)
+				: null;
 
-				// Bidi stream echo.
-				const bidiText = "qpack-bidi";
-				const stream = await wt.createBidirectionalStream();
-				const bidiWriter = stream.writable.getWriter();
-				await bidiWriter.write(new TextEncoder().encode(bidiText));
-				await bidiWriter.close();
-				const bidiReader = stream.readable.getReader();
-				const bidi = await readWithTimeout(bidiReader, 5000, "qpack bidi read");
-				const bidiEcho = bidi.value
-					? new TextDecoder().decode(bidi.value)
-					: null;
-
-				// Uni stream echo (server replies on a new uni stream).
-				const uniText = "qpack-uni";
-				const writable = await wt.createUnidirectionalStream();
-				const uniWriter = writable.getWriter();
-				await uniWriter.write(new TextEncoder().encode(uniText));
-				await uniWriter.close();
-				const incoming = wt.incomingUnidirectionalStreams.getReader();
-				const incomingHandle = await readWithTimeout(
-					incoming,
-					5000,
-					"qpack incoming uni handle",
-				);
-				let uniEcho: string | null = null;
-				if (incomingHandle.value) {
-					const r = incomingHandle.value.getReader();
-					const uni = await readWithTimeout<Uint8Array>(
-						r,
-						5000,
-						"qpack uni read",
-					);
-					uniEcho = uni.value ? new TextDecoder().decode(uni.value) : null;
-				}
-
-				await wt.close();
-				return { ok: true, dgramEcho, bidiEcho, uniEcho };
-			} catch (e: unknown) {
-				return { ok: false, error: (e as Error).message };
-			}
+			// Bidi stream echo.
+			const bidiText = "qpack-bidi";
+			const stream = await withTimeout(
+				wt.createBidirectionalStream(),
+				5000,
+				"qpack bidi open",
+			);
+			const bidiWriter = stream.writable.getWriter();
+			await withTimeout(
+				bidiWriter.write(new TextEncoder().encode(bidiText)),
+				5000,
+				"qpack bidi write",
+			);
+			await withTimeout(bidiWriter.close(), 5000, "qpack bidi finish");
+			const bidiReader = stream.readable.getReader();
+			const bidiEcho = await globalThis.__wtReadEchoBytes(
+				bidiReader,
+				bidiText.length,
+			);
+			// Uni stream echo (server replies on a new uni stream).
+			const uniText = "qpack-uni";
+			const writable = await withTimeout(
+				wt.createUnidirectionalStream(),
+				5000,
+				"qpack uni open",
+			);
+			const uniWriter = writable.getWriter();
+			await withTimeout(
+				uniWriter.write(new TextEncoder().encode(uniText)),
+				5000,
+				"qpack uni write",
+			);
+			await withTimeout(uniWriter.close(), 5000, "qpack uni finish");
+			const incoming = wt.incomingUnidirectionalStreams.getReader();
+			const incomingHandle = await readWithTimeout(
+				incoming,
+				5000,
+				"qpack incoming uni handle",
+			);
+			if (!incomingHandle.value) throw new Error("Missing QPACK uni reply");
+			const uniEcho = await globalThis.__wtReadEchoBytes(
+				incomingHandle.value.getReader(),
+				uniText.length,
+			);
+			wt.close();
+			const closed = await withTimeout(wt.closed, 5000, "qpack close");
+			return { closed, dgramEcho, bidiEcho, uniEcho };
 		},
 		{ h: hashBase64, url: interopOrigin },
 	);
 
 	// Session established and every echo round-tripped: the connection did not
 	// fail QPACK under an advertised dynamic table.
-	expect(result.ok).toBe(true);
+	expect(result.closed.closeCode).toBe(0);
 	expect(result.dgramEcho).toBe("qpack-datagram");
-	expect(result.bidiEcho).toBe("qpack-bidi");
-	expect(result.uniEcho).toBe("qpack-uni");
-
-	// Belt-and-suspenders: no QPACK failure leaked into the surfaced error text.
-	const errText = "error" in result ? (result.error ?? "") : "";
-	expect(errText).not.toMatch(/QPACK/i);
+	expect(result.bidiEcho).toEqual(
+		Array.from(new TextEncoder().encode("qpack-bidi")),
+	);
+	expect(result.uniEcho).toEqual(
+		Array.from(new TextEncoder().encode("qpack-uni")),
+	);
 });
