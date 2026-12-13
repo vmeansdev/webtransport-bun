@@ -145,7 +145,9 @@ describe.skipIf(!wasmAvailable)(
 					// The bidi stream's other direction is still open on both sides.
 					expect(await activeStreams(mine, 1)).toBe(1);
 					expect(await activeStreams(theirs, 1)).toBe(1);
-					expect(streams.flatMap((s) => s.held)).toHaveLength(4);
+					const held = streams.flatMap((s) => s.held);
+					expect(new Set(held).size).toBe(4);
+					expect(streams.map((s) => s.kind)).toEqual(["bidi", "uni"]);
 				} finally {
 					await runCleanups(cleanups);
 				}
@@ -177,7 +179,9 @@ describe.skipIf(!wasmAvailable)(
 						});
 					}
 					expect(await activeStreams(mine, 1)).toBe(1);
-					expect(streams.flatMap((s) => s.held)).toHaveLength(4);
+					const held = streams.flatMap((s) => s.held);
+					expect(new Set(held).size).toBe(4);
+					expect(streams.map((s) => s.kind)).toEqual(["bidi", "uni"]);
 				} finally {
 					await runCleanups(cleanups);
 				}
