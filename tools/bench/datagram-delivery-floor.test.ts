@@ -20,8 +20,10 @@ import {
 	PRODUCTION_ITERATOR,
 	parseDiagnosticsRequest,
 	SAMPLE_COUNT,
+	SAMPLE_DURATION_MS,
 	shuffled,
 	summarizeArm,
+	WARMUP_MS,
 } from "./datagram-delivery-floor.ts";
 
 const GATE_ARM = generatorArmName(GATE_BATCH_SIZE);
@@ -29,7 +31,7 @@ const BASELINE_ARM = generatorArmName(BASELINE_BATCH_SIZE);
 
 /** Seven samples that all sit at `rate`, so a test moves exactly one number. */
 function flatSamples(rate: number): number[] {
-	return Array.from({ length: SAMPLE_COUNT }, () => rate);
+	return Array.from({ length: 7 }, () => rate);
 }
 
 function arms(options: {
@@ -61,6 +63,14 @@ describe("the arm under measurement", () => {
 		expect(PRODUCTION_ITERATOR).toBe(
 			__TESTING__.createIncomingDatagramIteratorForTests,
 		);
+	});
+
+	test("pins H7 thresholds and observation windows to TESTPLAN", () => {
+		expect(SAMPLE_COUNT).toBe(7);
+		expect(SAMPLE_DURATION_MS).toBe(2000);
+		expect(WARMUP_MS).toBe(1000);
+		expect(MIN_GENERATOR_RATE).toBe(50000);
+		expect(MIN_MEDIAN_SPEEDUP).toBe(2);
 	});
 
 	test("measures the intended default batch size against a batch of one", () => {
@@ -198,10 +208,10 @@ describe("sample validation fails closed", () => {
 describe("gate condition 1 — minimum rate at the default batch size", () => {
 	test("passes when the worst sample sits exactly on the floor", () => {
 		const samples = flatSamples(200_000);
-		samples[4] = MIN_GENERATOR_RATE;
+		samples[4] = 50_000;
 		const gate = evaluateGate(arms({ gate: samples }));
 		expect(gate.conditions[0]?.pass).toBe(true);
-		expect(gate.conditions[0]?.measured).toBe(MIN_GENERATOR_RATE);
+		expect(gate.conditions[0]?.measured).toBe(50_000);
 	});
 
 	test("fails when the worst sample sits just below the floor", () => {
@@ -226,10 +236,10 @@ describe("gate condition 2 — median speedup over batch=1", () => {
 		const gate = evaluateGate(
 			arms({
 				baseline: flatSamples(100_000),
-				gate: flatSamples(100_000 * MIN_MEDIAN_SPEEDUP),
+				gate: flatSamples(200_000),
 			}),
 		);
-		expect(gate.conditions[1]?.measured).toBe(MIN_MEDIAN_SPEEDUP);
+		expect(gate.conditions[1]?.measured).toBe(2);
 		expect(gate.conditions[1]?.pass).toBe(true);
 	});
 
@@ -342,7 +352,7 @@ describe("the artifact", () => {
 			shuffleSeed: 1,
 		});
 		const gateArm = artifact.arms.find((a) => a.name === GATE_ARM);
-		expect(gateArm?.samples.length).toBe(SAMPLE_COUNT);
+		expect(gateArm?.samples.length).toBe(7);
 		expect(gateArm?.median).toBe(200_000);
 		expect(gateArm?.min).toBe(200_000);
 	});
