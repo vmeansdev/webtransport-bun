@@ -889,6 +889,51 @@ describe("Task 14 distributed scale evidence", () => {
 		).toContain("server workload observed 3 stream exercise errors");
 	});
 
+	test("requires p99 evidence only for active traffic lanes", () => {
+		const input = {
+			datagramsPerSec: 1,
+			streamsPerSec: 1,
+			clientSummaries: [
+				{ ...validConfigClientSummary(), datagramsSent: 1, streamsOpened: 2 },
+			],
+			serverDatagramSends: 1,
+			serverBidiStreamsOpened: 1,
+			serverUniStreamsOpened: 1,
+			serverDatagramErrors: 0,
+			serverStreamErrors: 0,
+			p99HandshakeMs: 1,
+			p99DatagramEnqueueMs: 1,
+			p99StreamOpenMs: 1,
+		};
+		expect(evaluateWorkloadEvidence(input)).toEqual([]);
+		for (const [field, name, rate] of [
+			["p99HandshakeMs", "handshake", null],
+			["p99DatagramEnqueueMs", "datagram enqueue", "datagramsPerSec"],
+			["p99StreamOpenMs", "stream open", "streamsPerSec"],
+		] as const) {
+			expect(evaluateWorkloadEvidence({ ...input, [field]: 0 })).toEqual([]);
+			for (const value of [
+				null,
+				undefined,
+				Number.NaN,
+				Number.POSITIVE_INFINITY,
+				Number.NEGATIVE_INFINITY,
+				-1,
+			]) {
+				const sample = { ...input, [field]: value };
+				const problem = value == null ? "missing" : "invalid";
+				expect(evaluateWorkloadEvidence(sample), `${field}=${value}`).toEqual([
+					`${problem} ${name} p99 evidence`,
+				]);
+				if (rate)
+					expect(
+						evaluateWorkloadEvidence({ ...sample, [rate]: 0 }),
+						`disabled ${field}=${value}`,
+					).toEqual(value == null ? [] : [`invalid ${name} p99 evidence`]);
+			}
+		}
+	});
+
 	test("requires the workload to populate datagram and stream evidence before trusting p99s", () => {
 		expect(
 			evaluateWorkloadEvidence({

@@ -1682,8 +1682,16 @@ export function evaluateWorkloadEvidence(input: {
 			sum + (summary.loadStreamsOpened ?? summary.streamsOpened),
 		0,
 	);
-	if (input.p99HandshakeMs == null) {
-		failures.push("missing handshake p99 evidence");
+	for (const [name, value, required] of [
+		["handshake", input.p99HandshakeMs, true],
+		["datagram enqueue", input.p99DatagramEnqueueMs, input.datagramsPerSec > 0],
+		["stream open", input.p99StreamOpenMs, input.streamsPerSec > 0],
+	] as const) {
+		if (value == null) {
+			if (required) failures.push(`missing ${name} p99 evidence`);
+		} else if (!Number.isFinite(value) || value < 0) {
+			failures.push(`invalid ${name} p99 evidence`);
+		}
 	}
 	if (input.datagramsPerSec > 0 && totalDatagrams <= 0) {
 		failures.push(
@@ -3084,19 +3092,12 @@ async function runOneCampaign(
 				`handshake p99 ${p99Handshake.toFixed(3)}ms exceeded ${config.p99HandshakeMs.toFixed(3)}ms`,
 			);
 		}
-		if (config.datagramsPerSec > 0 && p99Datagram == null) {
-			failures.push("missing datagram enqueue p99 evidence");
-		} else if (
-			p99Datagram != null &&
-			p99Datagram > config.p99DatagramEnqueueMs
-		) {
+		if (p99Datagram != null && p99Datagram > config.p99DatagramEnqueueMs) {
 			failures.push(
 				`datagram enqueue p99 ${p99Datagram.toFixed(3)}ms exceeded ${config.p99DatagramEnqueueMs.toFixed(3)}ms`,
 			);
 		}
-		if (config.streamsPerSec > 0 && p99Stream == null) {
-			failures.push("missing stream open p99 evidence");
-		} else if (p99Stream != null && p99Stream > config.p99StreamOpenMs) {
+		if (p99Stream != null && p99Stream > config.p99StreamOpenMs) {
 			failures.push(
 				`stream open p99 ${p99Stream.toFixed(3)}ms exceeded ${config.p99StreamOpenMs.toFixed(3)}ms`,
 			);

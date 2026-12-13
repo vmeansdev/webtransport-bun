@@ -1,10 +1,8 @@
 /**
  * The 1→N fan-out shape's arithmetic and its two falsifiers, as pure functions.
  *
- * Registered by `docs/research/preregistrations/egress.md` amendment 8, which
- * replaced the retracted fan-out ladder. Every threshold in this file is a
- * transcription of a number that document fixed before any of this code existed;
- * none of it decides anything on its own.
+ * These are internal regression thresholds. The original preregistration
+ * is unavailable in the repository, so its provenance remains unverified.
  *
  * It lives apart from `bench-egress.ts` because a falsifier that only runs
  * inside a 45-second arm on a Linux runner cannot be shown to fire. Here the
@@ -14,7 +12,7 @@
  */
 
 /**
- * The two registered sweeps. `per-subscriber` holds each subscriber's rate
+ * The two workload sweeps. `per-subscriber` holds each subscriber's rate
  * constant while N grows, so aggregate forward load grows with N;
  * `constant-aggregate` pins the aggregate and divides it across N. An effect
  * that shows up in the first and not the second is a rate effect, not an N
@@ -116,7 +114,7 @@ export type IngestRealityInput = {
 
 export type IngestRealityVerdict = {
 	real: boolean;
-	/** Every condition that failed, in registered order. Empty when real. */
+	/** Every condition that failed, in evaluation order. Empty when real. */
 	reasons: Array<"lag-microsecond" | "cadence-absent" | "stamp-provenance">;
 	band: CadenceBand;
 };
@@ -197,8 +195,8 @@ export type PublisherHonestyInput = {
 
 /**
  * The publisher is a Rust process, so the ladder's JS `generator-saturation`
- * rule does not describe it. This is its registered replacement, in the same
- * two parts: did it offer the load, and did it hit its own grid.
+ * rule does not describe it. Check whether it offered the load
+ * and kept to its own schedule.
  */
 export function publisherShortfall(input: PublisherHonestyInput): boolean {
 	const expected = input.effectiveRatePerSec * input.driveWindowSec;

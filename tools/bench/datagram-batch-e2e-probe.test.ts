@@ -3,10 +3,8 @@ import {
 	ARMS,
 	type ArmRun,
 	REPS,
-	SATURATION_CEILING,
 	summarizeProbe,
 } from "./datagram-batch-e2e-probe.ts";
-import { MIN_MEDIAN_SPEEDUP } from "./datagram-delivery-floor.ts";
 
 /** One run with only the fields the verdict logic reads made interesting. */
 function run(
@@ -51,8 +49,8 @@ describe("the probe's shape", () => {
 
 describe("verdict: proceed / stop, both sides of the reference ratio", () => {
 	test("proceeds at exactly the reference ratio", () => {
-		const summary = summarizeProbe(runs(50_000, 50_000 * MIN_MEDIAN_SPEEDUP));
-		expect(summary.ratio).toBe(MIN_MEDIAN_SPEEDUP);
+		const summary = summarizeProbe(runs(50_000, 100_000));
+		expect(summary.ratio).toBe(2);
 		expect(summary.verdict).toBe("proceed");
 	});
 
@@ -122,15 +120,13 @@ describe("the stop rationale states the mechanism, not the precondition", () => 
 
 describe("verdict: inconclusive protects against measuring the sender", () => {
 	test("a legacy arm at exactly the saturation ceiling is inconclusive", () => {
-		const summary = summarizeProbe(runs(50_000, 200_000, SATURATION_CEILING));
+		const summary = summarizeProbe(runs(50_000, 200_000, 0.9));
 		expect(summary.verdict).toBe("inconclusive");
 		expect(summary.rationale).toContain("offered load");
 	});
 
 	test("just below the ceiling the measurement stands", () => {
-		const summary = summarizeProbe(
-			runs(50_000, 200_000, SATURATION_CEILING - 0.001),
-		);
+		const summary = summarizeProbe(runs(50_000, 200_000, 0.899));
 		expect(summary.verdict).toBe("proceed");
 	});
 

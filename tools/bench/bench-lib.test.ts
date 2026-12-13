@@ -525,14 +525,11 @@ describe("Task 14 scale proof contract", () => {
 		}
 	});
 
-	test("does not accept absent p99 metrics or opt-out RSS budgets", () => {
+	test("retains mandatory RSS budgets and explicit TLS credentials", () => {
 		const source = readFileSync(
 			resolve(ROOT, "tools/load/distributed-scale.ts"),
 			"utf8",
 		);
-		expect(source).toContain("missing handshake p99 evidence");
-		expect(source).toContain("missing datagram enqueue p99 evidence");
-		expect(source).toContain("missing stream open p99 evidence");
 		expect(source).not.toContain("requireRssBudget: boolean");
 		expect(source).not.toContain('tls: { certPem: "", keyPem: "" }');
 	});
