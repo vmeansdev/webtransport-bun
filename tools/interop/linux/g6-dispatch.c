@@ -124,6 +124,8 @@ static void exercise(struct fixture *f)
     memset(cid, 0, sizeof(cid));
     cid[2] = 1;
     probe(f, 0, 0xc0, cid, 11); // server ID 1, assigned slot 0
+    cid[2] = f->slots;
+    probe(f, f->slots - 1, 0xc0, cid, 11); // highest server ID, not slot zero
     cid[2] = 0;
     probe(f, -1, 0xc0, cid, 11); // missing server ID
 }
@@ -166,6 +168,10 @@ int main(int argc, char **argv)
     CHECK(f.sender >= 0);
     CHECK(connect(f.sender, (struct sockaddr *)&f.address, len) == 0);
     exercise(&f);
+    // Five fixed prefixes with five probes each, 64 bit flips, 512
+    // generated IDs and four length/server-ID boundary probes.
+    CHECK(f.sequence == 605);
+    CHECK(f.fallbacks == 2);
     printf("%s: %u UDP sockets, %u packets, %u steered, %u fallbacks\n",
            argv[1], f.slots, f.sequence, f.sequence - f.fallbacks, f.fallbacks);
     close(f.sender);

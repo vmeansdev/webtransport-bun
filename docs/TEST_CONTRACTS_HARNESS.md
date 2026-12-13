@@ -241,3 +241,8 @@ four-shard reference counts also pin the input corpora.
 | 0 | 8 | 4,096 | 1012, 1022, 1017, 1045 |
 | u64::MAX | 13 | 4,096 | 1031, 1009, 988, 1068 |
 | 916 | 20 | 4,096 | 991, 1056, 1032, 1017 |
+
+For each compiled filter, send five fixed opening prefixes five ways each,
+64 individual bit flips and 512 seeded opening IDs. Probe a seven-byte ID
+plus first, last and unmapped eleven-byte server IDs. Require 605 packets
+total and just two fallbacks, for the short and unmapped IDs.

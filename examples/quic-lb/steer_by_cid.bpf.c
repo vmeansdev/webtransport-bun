@@ -373,25 +373,9 @@ int steer_by_cid(struct sk_reuseport_md *reuse)
 		case QUIC_LONG_TYPE_0RTT:
 		case QUIC_LONG_TYPE_HANDSHAKE:
 		default:
-			// Initial and 0-RTT fall through to the same DCID check
-			// as Handshake, deliberately. Only the client's *first*
-			// Initial carries a destination CID the client invented
-			// (RFC 9000 §7.2); from the moment it sees the server's
-			// Initial or Retry it uses the server's Source
-			// Connection ID as the DCID "for subsequent packets,
-			// including any 0-RTT packets" (§7.2). Retransmitted
-			// Initials, the Initial that acknowledges the server's
-			// flight, and post-Initial 0-RTT therefore all carry OUR
-			// server ID and are routable. Rejecting the whole packet
-			// type would push every one of them onto the 4-tuple
-			// hash and stretch the unsteerable window well past
-			// where it actually ends.
-			//
-			// The genuinely unroutable case — the client's opening
-			// Initial — is not special-cased because it does not
-			// need to be: its DCID is random, so it fails the
-			// CID_LEN check, the rotation check, or the map lookup,
-			// and lands in the same fallback by the ordinary path.
+			// Opening Initials can use the prefix hash below. Once the
+			// client adopts a server-issued ID, the configured layout
+			// routes it via the server map, including later Initials.
 			//
 			// Residual risk, stated: a client-chosen random CID that
 			// is exactly CID_LEN octets AND whose top three bits
