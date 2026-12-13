@@ -262,7 +262,9 @@ fn open_wt_session_error_arms_without_quic() {
         .contains("primary session not established"));
 
     let (mut client, h, conn_id) = client_with_established_peer(2);
-    client.sessions.get_mut(&h).unwrap().peer_settings = None;
+    let session = client.sessions.get_mut(&h).unwrap();
+    session.peer_settings = None;
+    session.settings_received = false;
     assert_eq!(client.open_wt_session(conn_id), -1);
     assert!(client
         .take_last_error()

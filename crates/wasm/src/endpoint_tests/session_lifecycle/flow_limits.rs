@@ -43,40 +43,125 @@ fn the_servers_grants_follow_its_2xx_and_break_nothing() {
     assert!(only_conn(&server) == sconn);
 }
 
-#[test]
-fn only_the_first_settings_frame_applies() {
-    let caddr: SocketAddr = CADDR.parse().unwrap();
-    let saddr: SocketAddr = SADDR.parse().unwrap();
-    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
-    let h = ConnectionHandle(0);
-    server.handle_to_id.insert(h, 1);
-    server.id_to_handle.insert(1, h);
-    let frames = |max_sessions: u64| {
-        let preamble = h3::encode_control_preamble(max_sessions);
-        let (_stype, n) = crate::varint::decode(&preamble).unwrap();
-        preamble[n..].to_vec()
-    };
-    let sess = Session {
-        control_rx: frames(2),
-        ..Default::default()
-    };
-    server.sessions.insert(h, sess);
-    server.parse_control(h);
-    assert_eq!(
-        server.sessions[&h]
-            .peer_settings
-            .as_ref()
-            .unwrap()
-            .max_sessions,
-        2
+fn assert_control_close(server: &mut WtEndpoint, code: u32) {
+    let events = drain(server);
+    assert!(
+        matches!(events.as_slice(), [WtEvent::ConnectionClosed { conn: 1, code: actual, detail }] if *actual == code && detail.starts_with("E_PROTOCOL: ")),
+        "{events:?}"
     );
+}
 
-    server.sessions.get_mut(&h).unwrap().control_rx = frames(7);
-    server.parse_control(h);
-    let s = &server.sessions[&h];
-    assert_eq!(s.peer_settings.as_ref().unwrap().max_sessions, 2);
-    assert!(s.control_rx.is_empty(), "the second frame is consumed");
-    assert!(server.events.is_empty(), "and the connection survives it");
+fn settings_with_credit() -> Vec<u8> {
+    let preamble = h3::encode_control_preamble_with_extra(
+        2,
+        &h3::QpackLocalSettings {
+            max_table_capacity: 256,
+            max_blocked_streams: 1,
+        },
+        &multi_session_settings(),
+    );
+    let (_, n) = crate::varint::decode(&preamble).unwrap();
+    preamble[n..].to_vec()
+}
+
+#[test]
+fn second_settings_closes_once_without_replacing_credit_for_any_split() {
+    let first = settings_with_credit();
+    let second = [0x04, 0x00]; // legal empty SETTINGS in isolation
+    let frames = [first.as_slice(), &second].concat();
+    for split in 0..=frames.len() {
+        let (mut server, h, sid) = server_with_flow_session(2);
+        server.sessions.get_mut(&h).unwrap().qpack_encoder = h3::QpackEncoder::awaiting_peer(512);
+        server.sessions.get_mut(&h).unwrap().control_rx = frames[..split].to_vec();
+        server.parse_control(h);
+        if split < frames.len() {
+            assert!(server.events.is_empty(), "premature close at {split}");
+            let s = &server.sessions[&h];
+            if split < first.len() {
+                assert_eq!(s.control_rx, &first[..split]);
+                assert!(!s.settings_received);
+                assert!(s.peer_settings.is_none());
+                assert_eq!(s.qpack_encoder.table().max_capacity(), 0);
+                assert_eq!(limits(&s.flow[&sid]), (None, None, None));
+            } else {
+                assert_eq!(s.control_rx, &second[..split - first.len()]);
+                assert!(s.settings_received);
+            }
+            server
+                .sessions
+                .get_mut(&h)
+                .unwrap()
+                .control_rx
+                .extend_from_slice(&frames[split..]);
+            server.parse_control(h);
+        }
+        let s = &server.sessions[&h];
+        assert_eq!(s.peer_settings.as_ref().unwrap().max_sessions, 2);
+        assert_eq!(s.qpack_encoder.table().max_capacity(), 256);
+        assert_eq!(limits(&s.flow[&sid]), (Some(2), Some(3), Some(1000)));
+        assert!(s.control_rx.is_empty());
+        assert_control_close(&mut server, 0x105);
+    }
+}
+
+#[test]
+fn invalid_first_settings_never_commits_partial_state_or_accepts_a_later_frame() {
+    for tail in [&[0x40][..], &[0x21][..], &[0x21, 0x40][..]] {
+        let (mut server, h, sid) = server_with_flow_session(2);
+        let first = settings_with_credit();
+        let (_, ty) = crate::varint::decode(&first).unwrap();
+        let (_, width) = crate::varint::decode(&first[ty..]).unwrap();
+        let payload = &first[ty + width..];
+        let s = server.sessions.get_mut(&h).unwrap();
+        s.qpack_encoder = h3::QpackEncoder::awaiting_peer(512);
+        s.control_rx.push(0x04);
+        crate::varint::encode((payload.len() + tail.len()) as u64, &mut s.control_rx);
+        s.control_rx.extend_from_slice(payload);
+        s.control_rx.extend_from_slice(tail);
+        s.control_rx.extend_from_slice(&first);
+        server.parse_control(h);
+        assert!(server.locally_closed.contains(&h));
+        server.sessions.get_mut(&h).unwrap().control_rx = first;
+        server.parse_control(h);
+        let s = &server.sessions[&h];
+        assert!(s.settings_received);
+        assert!(s.peer_settings.is_none());
+        assert_eq!(s.qpack_encoder.table().max_capacity(), 0);
+        assert_eq!(limits(&s.flow[&sid]), (None, None, None));
+        assert!(s.control_rx.is_empty());
+        assert_control_close(&mut server, 0x106);
+    }
+}
+
+#[test]
+fn duplicate_settings_reaches_only_the_offending_peer() {
+    let (mut server, mut client, cid) = establish_pair(2);
+    let offending = only_conn(&server);
+    let ch = client.id_to_handle[&cid];
+    let ctrl = client.sessions[&ch].control_send_stream.unwrap();
+    let other_addr = "127.0.0.1:5566".parse().unwrap();
+    let (_other, _, sid) = establish_client_at(&mut server, other_addr, SADDR.parse().unwrap());
+    let other_id = *server
+        .id_to_handle
+        .keys()
+        .find(|&&id| id != offending)
+        .unwrap();
+    drain(&mut client);
+    drain(&mut server);
+    client.write_protocol(ch, ctrl, &[0x04, 0x00], false);
+    pump(&mut client, &mut server, 40);
+    let closes = |ep: &mut WtEndpoint| {
+        drain(ep)
+            .into_iter()
+            .filter_map(|event| match event {
+                WtEvent::ConnectionClosed { conn, code, .. } => Some((conn, code)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(closes(&mut server), vec![(offending, 0x105)]);
+    assert_eq!(closes(&mut client), vec![(cid, 0x105)]);
+    assert!(server.open_stream(other_id, sid, true) > 0);
 }
 
 #[test]

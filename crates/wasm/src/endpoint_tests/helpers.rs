@@ -113,6 +113,7 @@ pub(super) fn client_with_established_peer(
         established: true,
         connect_stream: Some(primary),
         authority: "localhost".into(),
+        settings_received: true,
         peer_settings: Some(h3::PeerSettings {
             max_sessions,
             ..h3::PeerSettings::default()

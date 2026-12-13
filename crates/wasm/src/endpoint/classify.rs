@@ -234,6 +234,9 @@ pub(super) const DATA_READ_BUF_CAP: usize = 16 * 1024;
 pub(super) const MAX_READ_BATCHES_PER_PUMP: usize = 64;
 /// Prevent one capacity change from waking every blocked connection at once.
 pub(super) const MAX_WAITERS_WOKEN_PER_CAPACITY_CHANGE: usize = 64;
+/// H3_FRAME_UNEXPECTED and H3_FRAME_ERROR (RFC 9114 §8.1).
+pub(super) const H3_FRAME_UNEXPECTED: u32 = 0x0105;
+pub(super) const H3_FRAME_ERROR: u32 = 0x0106;
 /// H3_EXCESSIVE_LOAD (RFC 9114 §8.1).
 pub(super) const H3_EXCESSIVE_LOAD: u32 = 0x0107;
 

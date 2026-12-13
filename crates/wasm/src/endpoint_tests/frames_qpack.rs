@@ -123,17 +123,11 @@ fn process_in_stream_routes_control_qpack_and_rejects_unknown_wt_session() {
     );
     server.sessions.insert(h, sess);
 
-    let mut ctrl_bytes = Vec::new();
-    crate::varint::encode(h3::stream_type::CONTROL, &mut ctrl_bytes);
-    ctrl_bytes.extend_from_slice(&h3::encode_control_preamble(2)[1..]); // body after type
-                                                                        // Full preamble includes stream type; process_in_stream expects type prefix.
     let preamble = h3::encode_control_preamble(2);
     server.process_in_stream(h, ctrl, &preamble, false, Instant::now());
-    assert!(
-        server.sessions.get(&h).unwrap().peer_settings.is_some()
-            || !server.sessions.get(&h).unwrap().control_rx.is_empty()
-            || server.sessions.get(&h).unwrap().peer_settings.is_none()
-    );
+    let session = &server.sessions[&h];
+    assert_eq!(session.peer_settings.as_ref().unwrap().max_sessions, 2);
+    assert!(session.control_rx.is_empty());
 
     let mut qe = Vec::new();
     crate::varint::encode(h3::stream_type::QPACK_ENCODER, &mut qe);
