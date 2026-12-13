@@ -677,6 +677,54 @@ describe("soak campaign integrity", () => {
 		).toBe("pass");
 	});
 
+	test("checks each sample gauge independently before summarizing", () => {
+		const base = segment(1);
+		const check = (patch: Record<string, unknown>) =>
+			aggregateSegments([
+				seal({
+					...base,
+					samples: h7Samples(3).map((row, i) =>
+						i === 1 ? { ...row, ...patch } : row,
+					),
+				}),
+				segment(2),
+			]);
+		const counts = [
+			"fd",
+			"sockets",
+			"sessions",
+			"streams",
+			"sessionTasks",
+			"streamTasks",
+			"queued",
+		];
+		const memory = ["rss", "heapUsedMb"];
+		const optional = [
+			"rawRssMb",
+			"rssAnonMb",
+			"vmSwapMb",
+			"committedMb",
+			"heapCapacityMb",
+			"privateDirtyMb",
+			"lazyFreeMb",
+			"anonymousMb",
+		];
+		for (const key of [...counts, ...memory, ...optional, "objectCount"]) {
+			const integer = counts.includes(key) || key === "objectCount";
+			for (const value of [
+				-1,
+				NaN,
+				Infinity,
+				null,
+				"0",
+				...(integer ? [0.1, Number.MAX_SAFE_INTEGER + 1] : []),
+				...(counts.includes(key) || memory.includes(key) ? [undefined] : []),
+			]) {
+				expect(() => check({ [key]: value })).toThrow("invalid sample." + key);
+			}
+			expect(check({ [key]: integer ? 0 : 0.25 }).status).toBe("pass");
+		}
+	});
 	test("aggregateSegments validates each independent cleanup bound", () => {
 		const base = segment(1);
 		const tolerance = {
@@ -1411,6 +1459,16 @@ describe("h7 hosted evidence contract", () => {
 		).not.toThrow();
 	});
 
+	test("rejects duplicate and reversed interior timestamps with intact endpoints", () => {
+		for (const offset of [0, -1]) {
+			const samples = h7Samples(H7_SAMPLE_COUNT);
+			samples[12]!.ts_ms = samples[11]!.ts_ms + offset;
+			const pair = writeH7Pair("order" + offset, h7Segment({ samples }));
+			expect(() =>
+				verifyH7Hosted(pair.aggregatePath, pair.segmentPath, H7_EXPECTATIONS),
+			).toThrow("strictly increasing");
+		}
+	});
 	test("rejects a sample series that does not actually cover the wall span", () => {
 		// All three of these carry a full 240-sample count and were accepted by
 		// the count-only floor. A count is not a density.

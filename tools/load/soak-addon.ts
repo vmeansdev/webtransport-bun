@@ -1343,13 +1343,42 @@ function validateSegment(segment: SegmentMetadata): void {
 		}
 	}
 	for (const sample of segment.samples) {
-		if (
-			!Number.isFinite(sample.heapUsedMb) ||
-			!Number.isFinite(sample.sockets)
-		) {
-			throw new Error(
-				`segment ${segment.segmentIndex} sample missing heap/socket metrics`,
-			);
+		for (const key of [
+			"fd",
+			"sockets",
+			"sessions",
+			"streams",
+			"sessionTasks",
+			"streamTasks",
+			"queued",
+			"objectCount",
+		] as const) {
+			const value = sample[key];
+			if (key === "objectCount" && value === undefined) continue;
+			if (value === undefined || !Number.isSafeInteger(value) || value < 0)
+				throw new Error(
+					`segment ${segment.segmentIndex} invalid sample.${key}`,
+				);
+		}
+		for (const key of [
+			"rss",
+			"heapUsedMb",
+			"rawRssMb",
+			"rssAnonMb",
+			"vmSwapMb",
+			"committedMb",
+			"heapCapacityMb",
+			"privateDirtyMb",
+			"lazyFreeMb",
+			"anonymousMb",
+		] as const) {
+			const value = sample[key];
+			if (key !== "rss" && key !== "heapUsedMb" && value === undefined)
+				continue;
+			if (value === undefined || !Number.isFinite(value) || value < 0)
+				throw new Error(
+					`segment ${segment.segmentIndex} invalid sample.${key}`,
+				);
 		}
 	}
 	if (
@@ -3409,6 +3438,12 @@ export function verifyH7Hosted(
 		throw new Error(
 			`segment sample series carries no elapsed time — all ${segment.samples.length} samples share one timestamp`,
 		);
+	}
+	let previous = -Infinity;
+	for (const { ts_ms } of segment.samples) {
+		if (ts_ms <= previous)
+			throw new Error("hosted sample timestamps must be strictly increasing");
+		previous = ts_ms;
 	}
 	const minimumSeriesSpanMs = wallSpanMs * H7_MIN_SAMPLE_DENSITY;
 	if (seriesSpanMs < minimumSeriesSpanMs) {
