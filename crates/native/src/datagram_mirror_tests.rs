@@ -51,12 +51,18 @@ fn failures_carry_their_own_index_and_code_in_target_order() {
 fn sent_and_failed_always_account_for_every_target() {
     for failing in [0usize, 1, 3, 8] {
         let result = fan_out(8, |index| {
-            if index % 3 == failing % 3 {
+            if index < failing {
                 Some("E_SESSION_CLOSED")
             } else {
                 None
             }
         });
+        assert_eq!(result.sent, 8 - failing);
+        assert_eq!(result.failed, (0..failing as u32).collect::<Vec<_>>());
+        assert_eq!(
+            result.codes,
+            vec![MirrorFailure::SessionClosed as u8; failing]
+        );
         assert_eq!(
             result.sent + result.failed.len(),
             8,
