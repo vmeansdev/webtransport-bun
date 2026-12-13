@@ -371,7 +371,7 @@ fn encode_connect_request_with_indexes_when_capacity_nonzero() {
     assert_eq!(n, encoded.encoder_stream.len());
     // Strip H3 HEADERS frame wrapper to get field section.
     let (ft, n0) = varint::decode(&encoded.headers_frame).unwrap();
-    assert_eq!(ft, frame::HEADERS);
+    assert_eq!(ft, 1);
     let rest = &encoded.headers_frame[n0..];
     let (len, n2) = varint::decode(rest).unwrap();
     let section = &rest[n2..n2 + len as usize];
@@ -681,7 +681,7 @@ fn dynamic_qpack_blocked_when_ric_exceeds_inserts() {
 fn connect_request_headers_roundtrip() {
     let f = encode_connect_request("example.com", "/chat");
     let (ft, n0) = varint::decode(&f).unwrap();
-    assert_eq!(ft, frame::HEADERS);
+    assert_eq!(ft, 1);
     let rest = &f[n0..];
     let (len, n1) = varint::decode(rest).unwrap();
     let payload = &rest[n1..n1 + len as usize];
@@ -754,7 +754,8 @@ fn decode_chromium_style_connect_request() {
 #[test]
 fn connect_response_status_200() {
     let f = encode_connect_response_ok();
-    let (_t, n0) = varint::decode(&f).unwrap();
+    let (tag, n0) = varint::decode(&f).unwrap();
+    assert_eq!(tag, 1);
     let rest = &f[n0..];
     let (len, n1) = varint::decode(rest).unwrap();
     let hdrs = decode_literal_headers(&rest[n1..n1 + len as usize]).unwrap();
@@ -769,6 +770,7 @@ fn datagram_quarter_id_roundtrip() {
     assert_eq!(payload, b"hello");
 
     let wrapped = wrap_datagram(8, b"x"); // stream 8 -> qsid 2
+    assert_eq!(wrapped, [2, b'x']);
     let (qsid, _) = unwrap_datagram(&wrapped).unwrap();
     assert_eq!(qsid, 2);
 }
@@ -793,11 +795,14 @@ fn datagram_prefix_len_matches_wrap() {
         4u64 << 30,
     ];
     for sid in cases {
-        assert_eq!(
-            datagram_prefix_len(sid),
-            wrap_datagram(sid, &[]).len(),
-            "session id {sid}"
-        );
+        let expected = match sid / 4 {
+            0..=63 => 1,
+            64..=16383 => 2,
+            16384..=1_073_741_823 => 4,
+            _ => 8,
+        };
+        assert_eq!(datagram_prefix_len(sid), expected, "session id {sid}");
+        assert_eq!(wrap_datagram(sid, &[]).len(), expected, "session id {sid}");
     }
 }
 
@@ -1052,7 +1057,7 @@ fn wasm_dynamic_qpack_roundtrip_after_rfc_base() {
 
     // Strip the H3 HEADERS frame wrapper.
     let (ft, n0) = varint::decode(&encoded.headers_frame).unwrap();
-    assert_eq!(ft, frame::HEADERS);
+    assert_eq!(ft, 1);
     let rest = &encoded.headers_frame[n0..];
     let (len, n1) = varint::decode(rest).unwrap();
     let section = &rest[n1..n1 + len as usize];
@@ -1194,6 +1199,9 @@ fn decoder_table_capacity_is_bounded_by_advertised_settings() {
         max_blocked_streams: 2,
     });
     assert_eq!(dec.known_received_count(), 0);
+    dec.table_mut().set_capacity(128).unwrap();
+    dec.table_mut().insert("x".into(), "1".into()).unwrap();
+    dec.table_mut().insert("x".into(), "2".into()).unwrap();
     dec.note_insert_count_increment(2);
     assert_eq!(dec.known_received_count(), 2);
 
@@ -1402,7 +1410,12 @@ fn invalid_value_bytes_on_the_encoder_stream_are_errors() {
         );
         // A dynamic-table name reference reads the value the same way.
         dec.table_mut().insert("x".into(), "y".into()).unwrap();
-        let wire = insert_name_ref_wire(false, 1, value);
+        let valid = insert_name_ref_wire(false, 0, string_literal(false, b"valid"));
+        let mut control = qpack_test_decoder();
+        control.table_mut().set_capacity(4096).unwrap();
+        control.table_mut().insert("x".into(), "y".into()).unwrap();
+        assert_eq!(feed_encoder_stream(&mut control, &valid), Ok(valid.len()));
+        let wire = insert_name_ref_wire(false, 0, value);
         assert_eq!(
             feed_encoder_stream(&mut dec, &wire),
             Err(QpackError::Invalid)
@@ -1534,7 +1547,7 @@ fn valid_instructions_fed_byte_by_byte_match_a_whole_feed() {
     let whole: Vec<u8> = instructions.iter().flatten().copied().collect();
     let mut expected = qpack_test_decoder();
     assert_eq!(feed_encoder_stream(&mut expected, &whole), Ok(whole.len()));
-    assert!(expected.table().insert_count() >= 6);
+    assert_eq!(expected.table().insert_count(), 7);
 
     let mut dec = qpack_test_decoder();
     for instruction in &instructions {
@@ -1560,11 +1573,18 @@ fn decoder_stream_instructions_fed_byte_by_byte_match_a_whole_feed() {
     qpack_int(0x40, 6, 1000, &mut cancel);
     let mut ici = Vec::new();
     qpack_int(0x00, 6, 1000, &mut ici);
-    for instruction in [ack, cancel, ici] {
+    for (instruction, expected) in [
+        (ack, DecoderInstruction::SectionAcknowledgement(1000)),
+        (cancel, DecoderInstruction::StreamCancellation(1000)),
+        (ici, DecoderInstruction::InsertCountIncrement(1000)),
+    ] {
         let whole = decoder_instructions(&instruction).unwrap();
-        assert_eq!(whole.0, instruction.len());
+        assert_eq!(whole, (instruction.len(), vec![expected]));
         for cut in 1..instruction.len() {
-            assert_eq!(decoder_instructions(&instruction[..cut]).unwrap().0, 0);
+            assert_eq!(
+                decoder_instructions(&instruction[..cut]).unwrap(),
+                (0, vec![])
+            );
         }
     }
 }
@@ -1616,6 +1636,7 @@ fn outstanding_sections_bound_known_and_blocking_references_without_changing_the
     let first = encode_status_response_with(&mut enc, 0, "200").unwrap();
     assert_eq!(first.ric, 1);
     enc.note_peer_ici(1).unwrap();
+    assert_eq!(encoder::MAX_OUTSTANDING_SECTIONS, 128);
     for stream in 1..encoder::MAX_OUTSTANDING_SECTIONS as u64 {
         let section = encode_status_response_with(&mut enc, stream * 4, "200").unwrap();
         assert_eq!(section.ric, 1);
