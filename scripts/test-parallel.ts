@@ -21,7 +21,7 @@
  * carry the function coverage that is floored: their files run in one
  * process (first job within the pool) and its counts are whole.
  *
- * Usage: bun scripts/test-parallel.ts [dir=packages] [--workers N]
+ * Usage: bun scripts/test-parallel.ts [dir=packages] [--workers N] [--timeout-ms N]
  *        [--coverage-dir DIR] [--together DIR]... [--ignore GLOB]...
  *        [-- bun test arguments]
  */
@@ -29,6 +29,7 @@ import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 import { Glob } from "bun";
+import { runAttempt } from "./test-attempt.js";
 import { mergeLcov } from "./lcov-merge.js";
 
 const argv = process.argv.slice(2);
@@ -43,13 +44,25 @@ const values = (name: string) => args.filter((_, i) => args[i - 1] === name);
 const together = values("--together");
 const ignored = values("--ignore").map((pattern) => new Glob(pattern));
 const flagValues = new Set([
-	...["--workers", "--coverage-dir"].map(flag).filter((v) => v !== undefined),
+	...["--workers", "--coverage-dir", "--timeout-ms"]
+		.map(flag)
+		.filter((v) => v !== undefined),
 	...together,
 	...values("--ignore"),
 ]);
 const workers = Number(
 	flag("--workers") ?? Math.max(2, availableParallelism() * 2),
 );
+const timeoutMs = args.includes("--timeout-ms")
+	? Number(flag("--timeout-ms"))
+	: 180_000;
+if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 180_000) {
+	console.error(
+		"test-parallel: --timeout-ms must be an integer from 1 to 180000",
+	);
+	process.exit(2);
+}
+const pool = new AbortController();
 const coverageDir = flag("--coverage-dir");
 const dir =
 	args.find((a) => !a.startsWith("--") && !flagValues.has(a)) ?? "packages";
@@ -88,23 +101,16 @@ async function run(paths: string[]): Promise<Run> {
 		? ["--coverage", "--coverage-reporter=lcov", `--coverage-dir=${attemptDir}`]
 		: [];
 	const exact = paths.map((p) => (p.startsWith("/") ? p : `./${p}`));
-	const proc = Bun.spawn(
+	const { code, output } = await runAttempt(
 		[process.execPath, "test", ...coverage, ...passthrough, ...exact],
-		{
-			stdout: "pipe",
-			stderr: "pipe",
-			env: process.env,
-		},
+		paths.join(", "),
+		timeoutMs,
+		pool,
 	);
-	const [out, err, code] = await Promise.all([
-		new Response(proc.stdout).text(),
-		new Response(proc.stderr).text(),
-		proc.exited,
-	]);
 	if (attemptDir && code !== 0) {
 		rmSync(attemptDir, { recursive: true, force: true });
 	}
-	const output = out + err;
+
 	const summary = [...output.matchAll(/^Ran (\d+) tests?\b/gm)].at(-1);
 	return {
 		code,
@@ -146,7 +152,11 @@ async function runAndRecord(job: string[]) {
 if (beforePool) await runAndRecord(beforePool);
 await Promise.all(
 	Array.from({ length: Math.min(workers, queue.length) }, async () => {
-		for (let job = queue.shift(); job; job = queue.shift()) {
+		for (
+			let job = queue.shift();
+			job && !pool.signal.aborted;
+			job = queue.shift()
+		) {
 			await runAndRecord(job);
 		}
 	}),
@@ -155,6 +165,7 @@ const poolSeconds = (performance.now() - started) / 1000;
 
 const exitCode = failed.length ? 1 : 0;
 for (const job of failed) {
+	if (pool.signal.aborted) break;
 	const name = job.length === 1 ? job[0] : together.join(" + ");
 	const again = await run(job);
 	tests += again.tests;

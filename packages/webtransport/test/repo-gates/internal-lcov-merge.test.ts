@@ -66,7 +66,12 @@ test("a passing retry preserves the failure and only its own coverage", () => {
 		symlinkSync(checkout, alias, "junction");
 		const scripts = join(checkout, "scripts");
 		mkdirSync(scripts);
-		for (const file of ["test-parallel.ts", "lcov-merge.ts"]) {
+		for (const file of [
+			"test-parallel.ts",
+			"lcov-merge.ts",
+			"process-tree.ts",
+			"test-attempt.ts",
+		]) {
 			copyFileSync(
 				resolve(import.meta.dir, "../../../../scripts", file),
 				join(scripts, file),
