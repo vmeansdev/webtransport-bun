@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { MemoryTicketStoreHost } from "../../../src/wasm/endpoint/endpoint-types.js";
 import * as fs from "node:fs";
 import {
 	mkdirSync,
@@ -360,3 +361,36 @@ describe("FileTicketStoreHost", () => {
 		},
 	);
 });
+for (const backend of ["memory", "indexedDB"] as const) {
+	for (const type of ["Buffer", "Uint8Array"] as const) {
+		test(`${backend} snapshots offset ${type} tickets before opening storage`, async () => {
+			if (backend === "indexedDB")
+				installScriptedIndexedDB({ opens: ["ok"], tx: "commit" });
+			const host =
+				backend === "indexedDB"
+					? new IndexedDBTicketStoreHost()
+					: new MemoryTicketStoreHost();
+			const bytes = [99, 1, 2, 98];
+			const input = (
+				type === "Buffer" ? Buffer.from(bytes) : Uint8Array.from(bytes)
+			).subarray(1, 3);
+			const write = host.put("origin", input);
+			input[0] = 77;
+			expect(await settle(write)).toEqual({ ok: true, value: undefined });
+			input[1] = 66;
+			const read = await settle(host.get("origin"));
+			if (!read.ok || !read.value) throw new Error("stored ticket missing");
+			expect([...read.value]).toEqual([1, 2]);
+			read.value[1] = 88;
+			expect(input[1]).toBe(66);
+			const taken = await settle(host.take("origin"));
+			if (!taken.ok || !taken.value)
+				throw new Error("ticket missing on first take");
+			expect([...taken.value]).toEqual([1, 2]);
+			expect(await settle(host.take("origin"))).toEqual({
+				ok: true,
+				value: null,
+			});
+		});
+	}
+}

@@ -129,14 +129,16 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 			const req = store.get(key);
 			return () => {
 				const value = req.result;
-				return value instanceof Uint8Array ? value.slice() : null;
+				return value instanceof Uint8Array ? new Uint8Array(value) : null;
 			};
 		});
 	}
 
 	async put(key: string, ticket: Uint8Array): Promise<void> {
+		// Opening the database can yield before IndexedDB clones the value.
+		const snapshot = new Uint8Array(ticket);
 		return this.run("readwrite", "indexedDB ticket write failed", (store) => {
-			store.put(ticket.slice(), key);
+			store.put(snapshot, key);
 			return () => undefined;
 		});
 	}
@@ -159,7 +161,7 @@ export class IndexedDBTicketStoreHost implements TicketStoreHost {
 					store.delete(key);
 					return;
 				}
-				taken = value.slice();
+				taken = new Uint8Array(value);
 				store.delete(key);
 			};
 			return () => taken;
