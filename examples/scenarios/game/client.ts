@@ -65,44 +65,56 @@ export async function runGameClients(
 	const rtts: number[] = [];
 	let actionsSent = 0;
 	let snapshotDatagrams = 0;
+	const starts: ReturnType<typeof setTimeout>[] = [];
 	const timers: ReturnType<typeof setInterval>[] = [];
 	const readers: Promise<void>[] = [];
 	const periodMs = 1000 / INPUT_HZ;
 	let measuring = true;
 	const startedAt = performance.now();
 
-	for (const session of sessions) {
-		readers.push(
-			(async () => {
-				for await (const datagram of session.incomingDatagrams()) {
-					const { kind, sentMs } = readStamp(datagram);
-					if (kind === Kind.Ack) rtts.push(performance.now() - sentMs);
-					else if (kind === Kind.Snapshot && measuring) snapshotDatagrams++;
-				}
-			})(),
-		);
-		let seq = 0;
-		const send = () => {
-			seq++;
-			const kind = seq % ACTION_EVERY === 0 ? Kind.Action : Kind.Input;
-			const input = new Uint8Array(INPUT_BYTES);
-			writeInput(input, kind, seq, performance.now());
-			if (kind === Kind.Action) actionsSent++;
-			session.sendDatagram(input).catch(() => {});
-		};
-		setTimeout(
-			() => timers.push(setInterval(send, periodMs)),
-			Math.random() * periodMs,
-		);
-	}
+	let elapsedS: number;
+	try {
+		try {
+			for (const session of sessions) {
+				readers.push(
+					(async () => {
+						for await (const datagram of session.incomingDatagrams()) {
+							const { kind, sentMs } = readStamp(datagram);
+							if (kind === Kind.Ack) rtts.push(performance.now() - sentMs);
+							else if (kind === Kind.Snapshot && measuring) snapshotDatagrams++;
+						}
+					})(),
+				);
+				let seq = 0;
+				const send = () => {
+					seq++;
+					const kind = seq % ACTION_EVERY === 0 ? Kind.Action : Kind.Input;
+					const input = new Uint8Array(INPUT_BYTES);
+					writeInput(input, kind, seq, performance.now());
+					if (kind === Kind.Action) actionsSent++;
+					session.sendDatagram(input).catch(() => {});
+				};
+				starts.push(
+					setTimeout(
+						() => timers.push(setInterval(send, periodMs)),
+						Math.random() * periodMs,
+					),
+				);
+			}
 
-	await Bun.sleep(opts.durationMs);
-	for (const timer of timers) clearInterval(timer);
-	measuring = false;
-	const elapsedS = (performance.now() - startedAt) / 1000;
-	await Bun.sleep(250); // let in-flight acks land
-	for (const session of sessions) session.close();
-	await Promise.race([Promise.allSettled(readers), Bun.sleep(2000)]);
+			await Bun.sleep(opts.durationMs);
+		} finally {
+			// Short runs can finish before a player's phase opens its interval.
+			for (const start of starts) clearTimeout(start);
+			for (const timer of timers) clearInterval(timer);
+			measuring = false;
+		}
+		elapsedS = (performance.now() - startedAt) / 1000;
+		await Bun.sleep(250); // let in-flight acks land
+	} finally {
+		for (const session of sessions) session.close();
+		await Promise.race([Promise.allSettled(readers), Bun.sleep(2000)]);
+	}
 
 	const expected = sessions.length * SNAPSHOT_HZ * SNAPSHOT_PARTS * elapsedS;
 	return {
