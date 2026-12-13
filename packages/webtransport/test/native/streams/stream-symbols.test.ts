@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { Readable } from "node:stream";
 import { bidiDirectReadOwner } from "../../../src/native/streams/stream-bidi-direct-read.js";
 import {
 	WT_DIRECT_READ_OWNER,
@@ -529,7 +530,8 @@ for (const kind of ["uni", "bidi"])
 			stream[WT_SESSION_END]();
 			stream[WT_SESSION_END]();
 			expect(stream.readableLength).toBe(0);
-			expect(stream.read()).toBeNull();
+			// Inspect the synchronous Node buffer directly, even after destroy.
+			expect(Readable.prototype.read.call(stream, 1)).toBeNull();
 			expect(Object.getOwnPropertyDescriptor(stream, "emit")).toEqual(before);
 			expect(stream.rawListeners("data")).toEqual(listeners);
 			await withTimeout(closed.promise, 1000, "discard close");
