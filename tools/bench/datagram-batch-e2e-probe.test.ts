@@ -183,3 +183,53 @@ describe("aggregation reports the worst case, not just the middle", () => {
 		expect(legacy?.maxSaturationRatio).toBe(0.8);
 	});
 });
+
+describe("probe sample validity", () => {
+	function invalid(sample: ArmRun[]) {
+		expect(summarizeProbe(sample)).toMatchObject({
+			verdict: "inconclusive",
+			ratio: null,
+		});
+	}
+	test("every arm and round is required exactly once in any order", () => {
+		const sample = runs(50000, 100000);
+		expect(summarizeProbe(sample.toReversed())).toMatchObject({
+			ratio: 2,
+			verdict: "proceed",
+		});
+		const rest = sample.slice(1);
+		for (const [arm, round] of [
+			[0, 2],
+			[64, 1],
+			[0, 0],
+			[0, 4],
+			[0, 1.5],
+			[1, 1],
+		] as const)
+			invalid([run(arm, round, 50000), ...rest]);
+		invalid(sample.map((r) => ({ ...r, arm: 0 })));
+		invalid([...sample, run(0, 1, 50000)]);
+		invalid(rest);
+	});
+	test("both arms require positive finite input metrics", () => {
+		for (const field of [
+			"receivedPerSec",
+			"offeredPerSec",
+			"saturationRatio",
+		] as const) {
+			for (const value of [0, -1, Number.NaN, Infinity, -Infinity]) {
+				for (const arm of ARMS) {
+					invalid(
+						runs(50000, 100000).map((r) =>
+							r.arm === arm && r.round === 2 ? { ...r, [field]: value } : r,
+						),
+					);
+				}
+			}
+		}
+	});
+	test("division overflow or underflow cannot produce a verdict", () => {
+		invalid(runs(1e-200, 1e200));
+		invalid(runs(1e200, 1e-200));
+	});
+});
