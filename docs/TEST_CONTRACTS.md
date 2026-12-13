@@ -260,3 +260,17 @@ per-address burst and refill rate by eight. A burst of 24 distinct IPv4
 addresses sharing one /24 at the same instant, with a one-token per-address
 burst and one token per second, must establish eight sessions and reject
 sixteen. At 125 ms the prefix can admit another address.
+
+### Ticket and interop fixtures
+
+Ticket stores snapshot the input view when `put` is invoked, including while
+IndexedDB is still opening. Mutating a returned ticket cannot affect stored
+bytes. One concurrent taker consumes a saved ticket and the others see null.
+
+The interop certificate must have CN `localhost`, DNS SAN `localhost` and
+IP SAN `127.0.0.1`. Compare complete fields. Check that the private key
+matches and uses named curve P-256. Reject certificates that are not yet
+valid or expire within one hour.
+
+The game smoke test runs 20 players for 2,500 ms. Require acknowledgements
+for at least 90% of actions and delivery of more than half the snapshots.

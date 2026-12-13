@@ -286,13 +286,12 @@ diagnostics, and a shorter soak do not substitute for it.
 
 ## Known load-sensitive flakes
 
-These pass in isolation and fail only intermittently under a loaded machine
-(e.g. concurrent cargo builds during a full-suite run). Re-run in isolation to
-confirm before treating a failure as a regression; none is a correctness defect
-in the code under test.
+These cases have failed intermittently under load. Preserve the failing
+trace and compare with isolated runs before assigning a cause.
 
-- **`runtime-portability` › `withDeadline` timeout/clear** — global timer-spy
-  counts get polluted by concurrently-running test files.
+- **`runtime-portability` › `withDeadline` timeout/clear** — the spy previously
+  counted unrelated timers. It now restores setTimeout synchronously and
+  records clears only for timers created inside the probe.
 - **`tools/load` › descendant-held pipes / timeout+drain metadata** — passes
   30/30 in isolation; full-suite-only.
 - **`hardening-regressions` › "Closed events survive a churn burst (>512

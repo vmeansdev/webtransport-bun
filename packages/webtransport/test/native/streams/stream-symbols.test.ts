@@ -1,10 +1,9 @@
-import { withTimeout } from "../../helpers/harness.js";
-import { bidiDirectReadOwner } from "../../../src/native/streams/stream-bidi-direct-read.js";
 import { describe, expect, it } from "bun:test";
+import { bidiDirectReadOwner } from "../../../src/native/streams/stream-bidi-direct-read.js";
 import {
 	WT_DIRECT_READ_OWNER,
-	WT_WRITE_ERROR,
 	WT_SESSION_END,
+	WT_WRITE_ERROR,
 } from "../../../src/native/streams/stream-common.js";
 import {
 	BidiStream,
@@ -13,13 +12,15 @@ import {
 	WT_RESET,
 	WT_STOP_SENDING,
 } from "../../../src/native/streams/streams.js";
+import { withTimeout } from "../../helpers/harness.js";
 
 describe("WT stream symbols", () => {
 	it("WT_RESET on BidiStream calls native reset and destroys stream", () => {
 		const calls: number[] = [];
+		const stops: number[] = [];
 		const native = {
 			reset: (code: number) => calls.push(code),
-			stopSending: (_code: number) => {},
+			stopSending: (code: number) => stops.push(code),
 			read: async () => null,
 			write: async (_chunk: Buffer) => {},
 			finish: () => {},
@@ -27,13 +28,14 @@ describe("WT stream symbols", () => {
 		const stream = new BidiStream({ handleId: 1, nativeHandle: native });
 		stream[WT_RESET](42);
 		expect(calls).toEqual([42]);
+		expect(stops).toEqual([42]);
 		expect(stream.destroyed).toBe(true);
 	});
 
 	it("WT_STOP_SENDING on BidiStream calls native stopSending", () => {
 		const calls: number[] = [];
 		const native = {
-			reset: (_code: number) => {},
+			reset: (code: number) => calls.push(code),
 			stopSending: (code: number) => calls.push(code),
 			read: async () => null,
 			write: async (_chunk: Buffer) => {},
@@ -42,6 +44,8 @@ describe("WT stream symbols", () => {
 		const stream = new BidiStream({ handleId: 2, nativeHandle: native });
 		stream[WT_STOP_SENDING](9);
 		expect(calls).toEqual([9]);
+		expect(stream.destroyed).toBe(false);
+		stream.destroy();
 	});
 
 	it("WT_RESET on SendStream calls native reset and destroys stream", () => {
@@ -110,7 +114,7 @@ describe("WT stream symbols", () => {
 	it("clean completion of both halves emits no reset/stopSending control frames", async () => {
 		const resetCalls: number[] = [];
 		const stopCalls: number[] = [];
-		let disposed = false;
+		let disposed = 0;
 		const bidi = new BidiStream({
 			handleId: 17,
 			nativeHandle: {
@@ -120,17 +124,17 @@ describe("WT stream symbols", () => {
 				write: async (_chunk: Buffer) => {},
 				finish: () => {},
 				dispose: () => {
-					disposed = true;
+					disposed++;
 				},
 			},
 		});
 		const closed = new Promise<void>((resolve) => bidi.once("close", resolve));
 		bidi.resume();
 		bidi.end();
-		await closed;
+		await withTimeout(closed, 5000, "clean bidi close");
 		expect(resetCalls).toEqual([]);
 		expect(stopCalls).toEqual([]);
-		expect(disposed).toBe(true);
+		expect(disposed).toBe(1);
 	});
 
 	it("destroy releases native stream resources before wrapper finalization", () => {
@@ -223,7 +227,9 @@ describe("WT stream symbols", () => {
 			console.warn = warn;
 		}
 		expect(
-			seen.some((s) => s.includes("bidi stream reset on destroy failed")),
+			seen.some((s) =>
+				s.includes("bidi stream reset on destroy failed: reset-fail"),
+			),
 		).toBe(true);
 	});
 
@@ -249,7 +255,9 @@ describe("WT stream symbols", () => {
 		}
 		expect(
 			seen.some((s) =>
-				s.includes("unidirectional send stream reset on destroy failed"),
+				s.includes(
+					"unidirectional send stream reset on destroy failed: reset-fail",
+				),
 			),
 		).toBe(true);
 	});
@@ -275,7 +283,9 @@ describe("WT stream symbols", () => {
 		}
 		expect(
 			seen.some((s) =>
-				s.includes("unidirectional recv stream stopSending on destroy failed"),
+				s.includes(
+					"unidirectional recv stream stopSending on destroy failed: stop-fail",
+				),
 			),
 		).toBe(true);
 	});

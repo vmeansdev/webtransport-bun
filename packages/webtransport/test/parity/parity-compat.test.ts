@@ -4,8 +4,7 @@
  * Linked to docs/PARITY_MATRIX.md rows.
  *
  * Option-validation + lifecycle cases honor WEBTRANSPORT_PARITY_BACKEND=wasm.
- * Native-only cases (loopback handshake timeout, synthetic native session) skip
- * under the wasm selector.
+ * Native uses a silent UDP socket for handshake timeouts, WASM a relay.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -52,24 +51,21 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 				expect((e as WebTransportError).name).toBe("NotSupportedError");
 				return;
 			}
-			expect(true).toBe(false);
+			throw new Error("expected pooled pin validation to fail");
 		});
 
 		test("option validation: invalid congestionControl throws with code (PARITY_MATRIX: congestionControl)", () => {
-			expect(() => {
-				harness.construct({
-					// @ts-expect-error invalid
-					congestionControl: "invalid",
-				});
-			}).toThrow(WebTransportError);
 			try {
 				harness.construct({
 					// @ts-expect-error invalid
 					congestionControl: "invalid",
 				});
 			} catch (e) {
+				expect(e).toBeInstanceOf(WebTransportError);
 				expect((e as WebTransportError).code).toBe(E_INVALID_ARGUMENT);
+				return;
 			}
+			throw new Error("expected invalid congestionControl to throw");
 		});
 
 		test("lifecycle ordering: ready resolves before closed (PARITY_MATRIX: Session lifecycle)", async () => {
@@ -105,11 +101,14 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 		test.if(isWasmParityBackend())(
 			"wasm handshake timeout is deterministic",
 			async () => {
+				const startedAt = performance.now();
 				const err = (await harness.handshakeTimeoutError({
 					strictW3CErrors: true,
 				})) as WebTransportError;
 				// The wasm relay drops packets for an unbound address, so the
 				// deadline is the only possible outcome here.
+				// The harness sets 150 ms. Allow a millisecond of timer quantization.
+				expect(performance.now() - startedAt).toBeGreaterThanOrEqual(149);
 				expect(err.code).toBe(E_HANDSHAKE_TIMEOUT);
 				expect(err.name).toBe("TimeoutError");
 			},
@@ -169,6 +168,7 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			wt.close();
 			await expect(wt.closed).rejects.toMatchObject({
 				code: "E_SESSION_CLOSED",
+				source: "session",
 			});
 		});
 	},

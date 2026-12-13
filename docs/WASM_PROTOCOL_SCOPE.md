@@ -74,8 +74,8 @@ These are **1.0 requirements**, not permanent product omissions. Treat
   `CONNECTION_REFUSED` to `E_LIMIT_EXCEEDED`. Unit tests:
   `endpoint_tests/session_cap_refusal.rs`.
 - Client certificate pinning via `serverCertificateHashes` (ECDSA P-256,
-  ≤ 14-day validity — enforced in `verify.rs`). This is the default and the
-  only path with end-to-end proof.
+  ≤ 14-day validity — enforced in `verify.rs`). The pinned handshake and CA-root
+  handshake both have end-to-end coverage.
 - Client CA-root trust via `caPem` (user-supplied roots) is **implemented and
   end-to-end verified**. `wasm-ca-trust.test.ts` runs a server holding a
   CA-issued leaf against a client trusting only that CA over the in-memory
