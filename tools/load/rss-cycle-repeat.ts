@@ -61,17 +61,26 @@ export function evaluateCycleRepeat(
 	}
 	const first = cycles[0] as { postCloseRssMb: number };
 	const last = cycles[CYCLES - 1] as { postCloseRssMb: number };
-	if (!(first.postCloseRssMb > 0)) {
+	if (!Number.isFinite(maxRatio) || maxRatio <= 0)
 		return {
 			ratioCycle3ToCycle1: null,
-			failures: ["cycle-1 post-close RSS was not a positive sample"],
+			failures: ["invalid maximum RSS ratio"],
 		};
+	for (const [index, sample] of cycles.entries()) {
+		if (!Number.isFinite(sample.postCloseRssMb) || sample.postCloseRssMb <= 0)
+			return {
+				ratioCycle3ToCycle1: null,
+				failures: [
+					`cycle-${index + 1} post-close RSS was not a positive sample`,
+				],
+			};
 	}
-	const ratio = Number((last.postCloseRssMb / first.postCloseRssMb).toFixed(4));
+	const rawRatio = last.postCloseRssMb / first.postCloseRssMb;
+	const ratio = Number(rawRatio.toFixed(4));
 	return {
 		ratioCycle3ToCycle1: ratio,
 		failures:
-			ratio > maxRatio
+			rawRatio > maxRatio
 				? [
 						`cycle-3 post-close RSS ${last.postCloseRssMb.toFixed(3)}MB exceeded cycle-1 ${first.postCloseRssMb.toFixed(3)}MB * ${maxRatio} (ratio ${ratio})`,
 					]

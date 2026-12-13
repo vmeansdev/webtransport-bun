@@ -36,6 +36,7 @@ import {
 import { type CycleSample, evaluateCycleRepeat } from "./rss-cycle-repeat.ts";
 
 const TEMP_ROOTS: string[] = [];
+const expectedHostCap = process.platform === "linux" ? 13.1 : 6.1;
 
 afterEach(() => {
 	for (const root of TEMP_ROOTS.splice(0)) {
@@ -101,7 +102,12 @@ describe("Task 14 distributed scale evidence", () => {
 		expect(policy.streamReceiveWindowBytes).toBe(262_144);
 		expect(policy.receiveWindowBytes).toBe(2 * 1024 * 1024);
 		expect(policy.sendWindowBytes).toBe(2 * 1024 * 1024);
-		expect(policy.datagramReceiveBufferBytes).toBe(64 * 1024);
+		expect(policy.datagramReceiveBufferBytes).toBe(256 * 1024);
+		expect(policy.maxDatagramSizeBytes).toBe(1200);
+		expect(policy.revision).toBe(
+			process.env.LOAD_SCALE_TRANSPORT_POLICY_REVISION?.trim() ||
+				"native-h1a-flow-control-h1b-datagram-rx256k-tx64k",
+		);
 		expect(policy.datagramSendBufferBytes).toBe(64 * 1024);
 		expect(policy.datagramChannelCapacity).toBe(2048);
 		expect(policy.datagramChannelPolicy).toBe("fixed-h2-candidate-disproved");
@@ -199,13 +205,13 @@ describe("Task 14 distributed scale evidence", () => {
 			// the verdict this fixture expects is whatever the host platform's
 			// pre-registered cap says.
 			coldStartDiagnostic: {
-				status: coldResidencyDeltaCapMb() >= 11 ? "pass" : "review-required",
+				status: expectedHostCap >= 11 ? "pass" : "review-required",
 				deltaMb: 11,
-				capMb: coldResidencyDeltaCapMb(),
+				capMb: expectedHostCap,
 				ratio: 1.254,
 				threshold: 1.25,
 				reason:
-					coldResidencyDeltaCapMb() >= 11
+					expectedHostCap >= 11
 						? "cold-start residency delta stayed within the pre-registered platform-floor cap"
 						: "cold-start residency delta exceeded the pre-registered platform-floor cap and requires explicit release review",
 			},
@@ -239,10 +245,11 @@ describe("Task 14 distributed scale evidence", () => {
 		);
 		expect(memory.coldStartDiagnostic.status).toBe("pass");
 		expect(memory.coldStartDiagnostic.deltaMb).toBe(5);
-		expect(memory.coldStartDiagnostic.capMb).toBe(coldResidencyDeltaCapMb());
+		expect(memory.coldStartDiagnostic.capMb).toBe(expectedHostCap);
 	});
 
 	test("cold residency cap is pre-registered per platform", () => {
+		expect(coldResidencyDeltaCapMb()).toBe(expectedHostCap);
 		expect(coldResidencyDeltaCapMb("darwin")).toBe(6.1);
 		expect(coldResidencyDeltaCapMb("linux")).toBe(13.1);
 		// Unmeasured platforms are judged by the tightest registered cap rather
@@ -252,7 +259,7 @@ describe("Task 14 distributed scale evidence", () => {
 	});
 
 	test("cold diagnostic flags a delta just over the host platform cap", () => {
-		const cap = coldResidencyDeltaCapMb();
+		const cap = expectedHostCap;
 		const withFp = (physFootprintMb: number) => ({
 			rssMb: physFootprintMb * 2,
 			heapUsedMb: 1,
@@ -364,7 +371,7 @@ describe("Task 14 distributed scale evidence", () => {
 		});
 		// Sized off the host platform's cap so the over-cap case stays over it
 		// wherever the suite runs.
-		const overCapDelta = coldResidencyDeltaCapMb() + 1;
+		const overCapDelta = expectedHostCap + 1;
 		const input = {
 			coldStart: sample(40),
 			serviceReady: sample(50),
@@ -524,6 +531,69 @@ describe("Task 14 distributed scale evidence", () => {
 		expect(proof.sourceIdentityCount).toBe(2);
 	});
 
+	test("deduplicates equivalent IPv6 identities before judging source diversity", () => {
+		const loopback = buildSourceIdentityProof([
+			"::1",
+			"0:0:0:0:0:0:0:1",
+			"[::1]",
+		]);
+		expect(loopback.identities).toEqual(["::1"]);
+		expect(loopback.environment).toBe("loopback-only");
+		expect(evaluateSourceIdentityProof(loopback, 2)).toContain(
+			"server-observed sourceIdentityCount 1 below required 2",
+		);
+		const external = buildSourceIdentityProof([
+			"2001:DB8::1",
+			"2001:db8:0:0:0:0:0:1",
+			"2001:db8::2",
+			"::ffff:10.20.30.40",
+			"::ffff:a14:1e28",
+			"10.20.30.40",
+		]);
+		expect(external.identities).toEqual([
+			"10.20.30.40",
+			"2001:db8::1",
+			"2001:db8::2",
+		]);
+		expect(external.prefixes).toEqual(["10.20.30.0/24", "2001:db8:0:0::/64"]);
+		expect(external.sourcePrefixCount).toBe(2);
+		expect(evaluateSourceIdentityProof(external, 3)).toEqual([]);
+	});
+	test("invalid addresses cannot establish an external peer", () => {
+		const invalid = buildSourceIdentityProof([
+			"",
+			"bad-address",
+			"999.1.1.1",
+			":::::",
+			"[::1",
+			"::1]",
+			"[::1]:80",
+			"[127.0.0.1]",
+			"fe80::1%lo0",
+		]);
+		expect(invalid.environment).toBe("none-observed");
+		expect(invalid.sourceIdentityCount).toBe(0);
+		expect(invalid.sourcePrefixCount).toBe(0);
+	});
+	test("rejects inconsistent identity evidence and invalid thresholds", () => {
+		const proof = buildSourceIdentityProof(["192.0.2.1", "192.0.2.2"]);
+		for (const change of [
+			{ sourceIdentityCount: 3 },
+			{ sourcePrefixCount: 2 },
+			{ environment: "none-observed" as const },
+			{ prefixes: [] },
+			{ identities: ["bad", "peer"] },
+			{ kind: "client" as typeof proof.kind },
+		]) {
+			expect(evaluateSourceIdentityProof({ ...proof, ...change }, 2)).toContain(
+				"inconsistent server-observed source identity proof",
+			);
+		}
+		for (const value of [0, -1, 1.2, NaN, Infinity])
+			expect(evaluateSourceIdentityProof(proof, value)).toContain(
+				"invalid minimum source identity count",
+			);
+	});
 	test("marks loopback-only diversity as requiring an external environment", () => {
 		const proof = buildSourceIdentityProof(["127.0.0.1", "::1"]);
 		const failures = evaluateSourceIdentityProof(proof, 2);
@@ -702,6 +772,31 @@ describe("Task 14 distributed scale evidence", () => {
 		});
 	});
 
+	test("rejects unusable cycle data at any position", () => {
+		for (const index of [0, 1, 2])
+			for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+				const cycles = [60, 61, 62].map((n, i) => ({
+					postCloseRssMb: i === index ? bad : n,
+				}));
+				const verdict = evaluateCycleRepeat(cycles);
+				expect(
+					verdict.failures.length,
+					`cycle ${index + 1} value ${bad}`,
+				).toBeGreaterThan(0);
+				expect(verdict.ratioCycle3ToCycle1).toBeNull();
+			}
+	});
+	test("compares the RSS repeat before rounding its displayed ratio", () => {
+		const repeat = (last: number, max = 1.05) =>
+			evaluateCycleRepeat(
+				[60, 61, last].map((postCloseRssMb) => ({ postCloseRssMb })),
+				max,
+			);
+		expect(repeat(63).failures).toEqual([]);
+		expect(repeat(63.001).failures).toHaveLength(1);
+		for (const max of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+			expect(repeat(60, max).failures.length).toBeGreaterThan(0);
+	});
 	test("rejects non-finite scale config values from env-derived input", () => {
 		const failures = validateScaleCampaignConfig({
 			...validConfig(),
@@ -723,13 +818,13 @@ describe("Task 14 distributed scale evidence", () => {
 				...validConfig(),
 				streamsPerSec: 0,
 			}),
-		).not.toContain("streamsPerSec must be a finite integer greater than 0");
+		).toEqual([]);
 		expect(
 			validateScaleCampaignConfig({
 				...validConfig(),
 				datagramsPerSec: 0,
 			}),
-		).not.toContain("datagramsPerSec must be a finite integer greater than 0");
+		).toEqual([]);
 		const failures = validateScaleCampaignConfig({
 			...validConfig(),
 			datagramsPerSec: 0,
@@ -773,7 +868,25 @@ describe("Task 14 distributed scale evidence", () => {
 				serverDatagramsReceived: 95,
 				serverDatagramsReceivedByPort: { "4433": 95 },
 			}),
-		).not.toContain("server datagram delivery ratio 0.9500 fell below 0.9500");
+		).toEqual([]);
+		expect(
+			evaluateWorkloadEvidence({
+				...input,
+				serverDatagramsReceived: 95,
+				serverDatagramsReceivedByPort: { "4433": 94 },
+			}),
+		).toEqual([
+			"server datagram delivery ratio for port 4433 0.9400 fell below 0.9500",
+		]);
+		expect(
+			evaluateWorkloadEvidence({ ...input, p99HandshakeMs: null }),
+		).toContain("missing handshake p99 evidence");
+		expect(
+			evaluateWorkloadEvidence({ ...input, serverDatagramErrors: 2 }),
+		).toContain("server workload observed 2 datagram exercise errors");
+		expect(
+			evaluateWorkloadEvidence({ ...input, serverStreamErrors: 3 }),
+		).toContain("server workload observed 3 stream exercise errors");
 	});
 
 	test("requires the workload to populate datagram and stream evidence before trusting p99s", () => {
@@ -847,7 +960,7 @@ import { writeSync } from "node:fs";
 if (process.argv[2] === "grandchild") {
 	process.stdout.write("grandchild stdout\\n");
 	process.stderr.write("grandchild stderr\\n");
-	setInterval(() => {}, 1_000);
+	setTimeout(() => process.exit(0), 8_000);
 } else {
 	const grandchild = spawn(process.execPath, [process.argv[1], "grandchild"], {
 		detached: false,

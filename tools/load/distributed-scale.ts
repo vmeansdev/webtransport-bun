@@ -2,6 +2,8 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isIP } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import { dirname, resolve } from "node:path";
 import {
 	__TESTING__,
@@ -1017,12 +1019,20 @@ async function exerciseServerStreamProbe(
 }
 
 function normalizeObservedPeerIp(peerIp: string): string {
-	const normalized = peerIp
-		.trim()
-		.replace(/^\[|\]$/g, "")
-		.toLowerCase();
-	if (normalized.startsWith("::ffff:")) return normalized.slice(7);
-	return normalized;
+	const raw = peerIp.trim();
+	const bracketed = raw.startsWith("[") && raw.endsWith("]");
+	const ip = bracketed ? raw.slice(1, -1) : raw;
+	const version = isIP(ip);
+	if (version === 4 && !bracketed) return ip;
+	if (version !== 6 || ip.includes("%")) return "";
+	const canonical = new URL("http://[" + ip + "]/").hostname.slice(1, -1);
+	if (!canonical.startsWith("::ffff:")) return canonical;
+	const groups = expandIpv6(canonical);
+	if (!groups || groups[5] !== 65535) return canonical;
+	return groups
+		.slice(6)
+		.flatMap((word) => [word >>> 8, word & 255])
+		.join(".");
 }
 
 function expandIpv6(ip: string): number[] | null {
@@ -1091,6 +1101,14 @@ export function evaluateSourceIdentityProof(
 	proof: SourceIdentityProof,
 	minimumIdentityCount: number,
 ): string[] {
+	if (!Number.isSafeInteger(minimumIdentityCount) || minimumIdentityCount < 1)
+		return ["invalid minimum source identity count"];
+	if (
+		!Array.isArray(proof.identities) ||
+		!proof.identities.every((ip) => typeof ip === "string") ||
+		!isDeepStrictEqual(proof, buildSourceIdentityProof(proof.identities))
+	)
+		return ["inconsistent server-observed source identity proof"];
 	const failures: string[] = [];
 	if (proof.sourceIdentityCount < minimumIdentityCount) {
 		failures.push(
@@ -1938,11 +1956,11 @@ export function nativeTransportPolicySnapshot() {
 	return {
 		revision:
 			process.env.LOAD_SCALE_TRANSPORT_POLICY_REVISION?.trim() ||
-			"native-h1a-flow-control-h1b-datagram-64k",
+			"native-h1a-flow-control-h1b-datagram-rx256k-tx64k",
 		streamReceiveWindowBytes: DEFAULT_LIMITS.maxQueuedBytesPerStream,
 		receiveWindowBytes: DEFAULT_LIMITS.maxQueuedBytesPerSession,
 		sendWindowBytes: DEFAULT_LIMITS.maxQueuedBytesPerSession,
-		datagramReceiveBufferBytes: 64 * 1024,
+		datagramReceiveBufferBytes: 256 * 1024,
 		datagramSendBufferBytes: 64 * 1024,
 		datagramChannelCapacity: 2048,
 		datagramChannelPolicy: "fixed-h2-candidate-disproved",
