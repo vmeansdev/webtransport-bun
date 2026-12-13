@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 //
 // ============================================================================
-// EXAMPLE — COMPILES ONLY; NEVER LOADED, NEVER ATTACHED, NEVER TESTED
+// QUIC-LB steering example for SK_REUSEPORT
 // ============================================================================
 //
-// This file is a reference for operators writing their own SK_REUSEPORT
-// steering program. It is not built by this repository, not run by any test,
-// and not shipped in the npm package. Read it, port it, verify it yourself.
+// This operator example is excluded from the npm package. The Linux dispatch
+// harness loads the compiled filter and observes receiving sockets. See
+// README.md for the tested configurations and campaign history.
 //
 // Written against Linux **7.0.0-30-generic** (the campaign's bare-metal box) as
 // the reference target. The maps are declared in libbpf's BTF style
@@ -16,22 +16,7 @@
 // through `BPF_CORE_READ`, and so is compiled against one kernel's ABI rather
 // than relocated onto whatever kernel loads it.
 //
-// Exactly one thing has been established about it: on 2026-08-21, on that box,
-// `clang -target bpf -O2 -g -c steer_by_cid.bpf.c` compiled it clean against
-// that kernel's headers with libbpf-dev installed — zero diagnostics, a
-// 15,984-byte object. That is a syntax and types result and nothing more.
-//
-// UPDATE (same day): the CURRENT text — with every review fix below — was
-// recompiled clean on the same box, same command, at tip f7c9058. The
-// original 2026-08-21 object was built
-// from the revision before the review fixes below (short-header fixed-bit test
-// removed; Initial/0-RTT routed by DCID; `steer_stats` moved to a per-CPU
-// array). The re-compile on the box is OWED and has not been run — treat the
-// clean-compile claim as applying to the earlier revision until it is redone.
-//
-// It has NEVER been submitted to a verifier, NEVER attached to a socket, and
-// NEVER carried a packet. Verifier acceptance and runtime behavior on any
-// kernel you target — including that one — remain entirely yours to establish.
+// Verify compilation, verifier acceptance and routing on each target kernel.
 //
 // ----------------------------------------------------------------------------
 // THE CONFIGURATION MUST MATCH THE SERVER, BYTE FOR BYTE

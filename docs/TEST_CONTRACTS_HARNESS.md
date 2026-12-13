@@ -222,3 +222,22 @@ count once and closes that session with code 4000.
 - Windows file tickets use a path-based read and an exclusive string flag
   without POSIX mode on temporary creation. The cross-platform subprocess
   probe checks dispatch shape. Windows CI verifies filesystem behavior.
+
+### Compiled socket dispatch
+
+On a privileged Linux loopback host, exercise the compiled reuseport filter
+with 4 and 24 sockets. Check the actual receiving socket and steering
+counter for each independent placement vector. Include 7, 8, 11 and 20 byte
+IDs, varied suffixes and repeated packets. Record the kernel and object
+identity. A successful build alone cannot establish dispatch behavior.
+
+Generate little-endian IDs with SplitMix64. Check every ID against the
+independent zero-based routing rule for 1, 3, 4, 24 and 64 shards. The
+four-shard reference counts also pin the input corpora.
+
+| Seed | ID bytes | Draws | Counts in socket order |
+| --- | ---: | ---: | --- |
+| 7 | 20 | 40,000 | 10036, 9985, 9959, 10020 |
+| 0 | 8 | 4,096 | 1012, 1022, 1017, 1045 |
+| u64::MAX | 13 | 4,096 | 1031, 1009, 988, 1068 |
+| 916 | 20 | 4,096 | 991, 1056, 1032, 1017 |

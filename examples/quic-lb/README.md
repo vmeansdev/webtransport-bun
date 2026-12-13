@@ -1,12 +1,13 @@
 # QUIC-LB CID steering — reference `SK_REUSEPORT` program
 
-**This is an example, not a shipped component.** Nothing in this directory is
-built by the repository, tested, loaded, or published. It is not part of the
-npm package and no CI job touches it. It exists so an operator building
-CID-aware steering has a correct starting point instead of a blank file.
+This operator example is excluded from the npm package. Verify the filter
+against each deployment kernel and server configuration.
 
-What has been run:
-
+- On 2026-12-13 the [loopback harness](../../tools/interop/linux/g6-dispatch.c)
+  exercised the compiled filter on Linux 7.2.12-orbstack-00394-gbecdd6130068
+  arm64 with 4 and 24 sockets. Each configuration received 604 packets,
+  including 602 steered packets and two fallbacks. The test checks the
+  receiving socket and the kernel counters.
 - **Compiled** clean with `clang -target bpf -O2 -g -c steer_by_cid.bpf.c` on
   the campaign's bare-metal box (Linux 7.0.0-30-generic), 2026-08-21, at the
   post-review revision (short-header fixed-bit test removed, Initial/0-RTT

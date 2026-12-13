@@ -14,6 +14,36 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  g6-dispatch:
+    name: G6 Linux reuseport dispatch
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Install Linux filter toolchain
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang libbpf-dev
+      - name: Verify G6 placement on loopback sockets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          uname -rmo
+          clang --version
+          cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -O2 tools/interop/linux/g6-dispatch.c -lbpf -o "$RUNNER_TEMP/g6-dispatch"
+          for slots in 4 24; do
+            object="$RUNNER_TEMP/steer-$slots.o"
+            clang -target bpf -O2 -g -I"/usr/include/$(gcc -dumpmachine)" -DMAX_INSTANCES="$slots" -c examples/quic-lb/steer_by_cid.bpf.c -o "$object"
+            sha256sum "$object"
+            sudo -n timeout 30s "$RUNNER_TEMP/g6-dispatch" "$object" "$slots"
+          done
   parity:
     name: Parity (W3C facade)
     runs-on: ubuntu-24.04

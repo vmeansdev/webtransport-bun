@@ -72,7 +72,15 @@ fn fnv_vectors_match_the_c_reference_bit_for_bit() {
     assert_eq!(server_id_for_slot(0), 1);
     assert_eq!(server_id_for_slot(23), 24);
     assert_eq!(fnv1a_first8(&[0u8; 7]), None);
-    assert_eq!(placement_slot(&[0u8; 20], 0), None);
+}
+
+#[test]
+fn no_shard_has_no_placement_even_for_a_complete_prefix() {
+    for len in [8, 9, 20] {
+        let cid = vec![0x71; len];
+        assert_eq!(placement_slot(&cid, 0), None);
+        assert_eq!(placement_slot(&cid, 1), Some(0));
+    }
 }
 
 #[test]
@@ -104,7 +112,7 @@ fn targeted_draws_land_on_the_target_slot_with_the_registered_length() {
                 let draws = (1..=4096)
                     .find(|_| {
                         replay.fill(&mut expected);
-                        placement_slot(&expected, shard_count) == Some(target)
+                        reference_hash(&expected) % shard_count == target
                     })
                     .expect("seeded stream reaches target");
                 assert_eq!(attempts, draws);
@@ -115,22 +123,52 @@ fn targeted_draws_land_on_the_target_slot_with_the_registered_length() {
     }
 }
 
+// A widened multiply and explicit reduction, independent of the product's
+// wrapping arithmetic and constants. Only valid opening IDs are supplied.
+fn reference_hash(cid: &[u8]) -> u32 {
+    cid[..8].iter().fold(2_166_136_261_u64, |value, byte| {
+        ((value ^ u64::from(*byte)) * 16_777_619) % (1 << 32)
+    }) as u32
+}
+
 #[test]
 fn untargeted_draws_spread_uniformly_over_slots() {
-    let rng = DcidRng::seeded(7);
-    let plan = DcidPlan {
-        len: REGISTERED_DCID_LEN,
-        shard_count: 4,
-        target_slot: None,
-    };
-    let mut counts = [0u32; 4];
-    for _ in 0..40_000 {
-        let (dcid, attempts) = plan.draw(&rng);
-        assert_eq!(attempts, 1);
-        counts[placement_slot(&dcid, 4).unwrap() as usize] += 1;
-    }
-    for count in counts {
-        assert!((9_400..=10_600).contains(&count), "{counts:?}");
+    // Exact four-slot counts computed outside the crate from indexed
+    // SplitMix64 words (ceil(len / 8) words per ID) and the FNV-1a spec.
+    for (seed, len, draws, expected) in [
+        (7, 20, 40_000, [10_036, 9_985, 9_959, 10_020]),
+        (0, 8, 4096, [1012, 1022, 1017, 1045]),
+        (u64::MAX, 13, 4096, [1031, 1009, 988, 1068]),
+        (916, 20, 4096, [991, 1056, 1032, 1017]),
+    ] {
+        let rng = DcidRng::seeded(seed);
+        let plan = DcidPlan {
+            len,
+            shard_count: 4,
+            target_slot: None,
+        };
+        let mut counts = [0u32; 4];
+        for i in 0..draws {
+            let (dcid, attempts) = plan.draw(&rng);
+            assert_eq!(attempts, 1);
+            assert_eq!(dcid.len(), len);
+            let hash = reference_hash(&dcid);
+            assert_eq!(fnv1a_first8(&dcid), Some(hash), "seed={seed} draw={i}");
+            for shards in [1, 3, 4, 24, 64] {
+                assert_eq!(
+                    placement_slot(&dcid, shards),
+                    Some(hash % shards),
+                    "seed={seed} draw={i} shards={shards}"
+                );
+            }
+            counts[(hash % 4) as usize] += 1;
+        }
+        assert_eq!(counts, expected, "seed={seed}");
+        if seed == 7 {
+            for count in counts {
+                assert!((9_400..=10_600).contains(&count), "{counts:?}");
+            }
+        }
     }
 }
 
@@ -211,6 +249,25 @@ fn cohort_shares_are_exact_and_equal_the_global_index_rule() {
             }
         }
     }
-    assert_eq!(cohort_share(10, 0, 0), 0);
-    assert_eq!(cohort_share(10, 2, 2), 0);
+}
+
+#[test]
+fn no_workers_receive_no_assignments() {
+    for cohort in [0, 10, usize::MAX] {
+        for index in [0, 1, usize::MAX] {
+            assert_eq!(cohort_share(cohort, 0, index), 0);
+        }
+        assert_eq!(cohort_share(cohort, 1, 0), cohort);
+    }
+}
+
+#[test]
+fn invalid_worker_indices_receive_no_assignments() {
+    for workers in [1, 2, 7, 64] {
+        let cohort = workers * 5;
+        assert_eq!(cohort_share(cohort, workers, workers - 1), 5);
+        for index in [workers, workers + 1, usize::MAX] {
+            assert_eq!(cohort_share(cohort, workers, index), 0);
+        }
+    }
 }
