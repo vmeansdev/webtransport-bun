@@ -77,3 +77,42 @@ workspace and standalone WASM Rust suites, the optimized ignored remap
 sweep, formatting, Clippy, documentation, structural checks, bounded
 waits and tracked-file hygiene. Use the PR checks for hosted status.
 The official candidate ledger and 13.1 MiB cold-start limit are unchanged.
+
+## Follow-up through `1dc3b4de`
+
+The Ubuntu pool exposed a peer-cap test that opened two writers before
+identifying the admitted stream. The test now retains the first writer,
+observes its byte before the next open and requires `E_STOP_SENDING`.
+It passed 24 runs and caught a forced cap of two. The Linux WASM job
+also observed a UDP relay send to a closed port. Ticket priming now goes
+directly to the same server and return forwarding stops before teardown.
+Both early-dispatch substitutions still fail. The runner explicitly calls
+Bun's Glob matcher and the old CodeQL #72 exception was removed.
+
+Two unmutated Rust controls observed server occupancy zero while session
+occupancy was still one. The test now subscribes before releasing the slot
+and checks both counts after the notification that follows abandonment
+accounting. Each of the two affected inversions failed ten paired runs
+with passing controls.
+
+The completed replay combines focused suites, broader survivor checks and
+targeted retests across the round. It is not a full-suite run per mutant.
+
+| Observation | TypeScript | Rust including WASM |
+| --- | ---: | ---: |
+| Triggered with test failure | 667 | 644 |
+| Survived | 143 | 59 |
+| Mixed on repeat | 1 | 0 |
+| Unreached or no attributed trace | 456 | 154 |
+| Test or process timeout | 107 | 28 |
+| Crash | 0 | 1 |
+| Excluded | 0 | 18 |
+
+Of the 236 earlier survivors, 34 showed failures, 199 survived, two timed
+out and the session-event filter inversion gave mixed results. All eight
+additional behavioral substitutions failed with passing controls. The
+updated register has 11,491 assertion sites with 130 focused comparisons
+and 11,361 pending reviews. Two subsequent package runs each observed
+335 of the 636 tracked lines. Keep 301 open, including a stream-open
+closure path observed intermittently. These counts supersede the
+intermediate snapshots above.
