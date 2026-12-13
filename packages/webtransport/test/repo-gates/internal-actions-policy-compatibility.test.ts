@@ -30,11 +30,36 @@ describe("CI compatibility and release gates", () => {
 				(s) => s.name === name,
 			);
 			expect(step?.run).toContain("bun scripts/test-parallel.ts packages");
-			expect(step?.["timeout-minutes"]).toBe(12);
+			expect(step?.["timeout-minutes"]).toBe(10);
 			expect(step).not.toHaveProperty("continue-on-error");
 			expect(step).not.toHaveProperty("if");
 		});
 	}
+
+	it("caps each PR runner job at ten minutes including reusable prebuilds", () => {
+		for (const file of [
+			"test",
+			"coverage",
+			"mutations",
+			"codeql",
+			"trivy",
+			"build-prebuilds",
+		]) {
+			const jobs = workflow(`${file}.yml`).jobs ?? {};
+			expect(Object.keys(jobs).length).toBeGreaterThan(0);
+			for (const [name, job] of Object.entries(jobs)) {
+				if (file === "test" && name === "linux-glibc-floor-build") continue;
+				const limit = (job as Record<string, unknown>)["timeout-minutes"];
+				const capped =
+					typeof limit === "number"
+						? Number.isInteger(limit) && limit >= 1 && limit <= 10
+						: /^\$\{\{ github\.event_name == 'pull_request' && 10 \|\| [1-9]\d* \}\}$/.test(
+								String(limit),
+							);
+				expect(capped, `${file}/${name}: ${limit}`).toBe(true);
+			}
+		}
+	});
 
 	it("runs the tooling and release gate tests on Linux", () => {
 		const steps = parseWorkflow(TEST_WORKFLOW).jobs?.test?.steps ?? [];

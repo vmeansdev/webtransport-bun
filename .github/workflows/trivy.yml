@@ -16,7 +16,7 @@ concurrency:
 jobs:
   trivy-fs:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
     permissions:
       contents: read
     steps:
@@ -35,7 +35,7 @@ jobs:
 
   trivy-deps:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
     permissions:
       contents: read
     steps:

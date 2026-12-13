@@ -47,7 +47,7 @@ jobs:
   parity:
     name: Parity (W3C facade)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
     permissions:
       contents: read
     env:
@@ -82,7 +82,7 @@ jobs:
         run: bun run test:parity
   soak:
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 18 }}
     permissions:
       contents: read
     env:
@@ -135,7 +135,7 @@ jobs:
   wasm:
     name: WASM backend + Chromium interop
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 35 }}
     permissions:
       contents: read
     env:
@@ -277,7 +277,7 @@ jobs:
         with:
           bun-version: "1.3.14"
       - name: Full package suite on the minimum supported Bun
-        timeout-minutes: 12
+        timeout-minutes: 10
         env:
           WEBTRANSPORT_REQUIRE_WASM: "1"
           WEBTRANSPORT_REQUIRE_WASM_DIST: "1"
@@ -291,7 +291,7 @@ jobs:
     name: WASM backend + WebKit interop (macOS)
     needs: [wasm]
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 15 }}
     permissions:
       contents: read
     env:
@@ -367,7 +367,7 @@ jobs:
     # its whole unit suite on a 32-bit target (debug profile: overflow checks on).
     name: WASM crate tests (32-bit i686)
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 20 }}
     permissions:
       contents: read
     steps:
@@ -394,7 +394,7 @@ jobs:
     # matrix's own evidence record.
     name: Seeded UDP fault matrix (Chromium)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 30 }}
     permissions:
       contents: read
     env:
@@ -456,7 +456,7 @@ jobs:
 
   windows-forks:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 40 }}
     permissions:
       contents: read
     defaults:
@@ -485,7 +485,7 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 40 }}
     permissions:
       contents: read
     defaults:
@@ -596,7 +596,7 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
       - name: Unit tests
-        timeout-minutes: 12
+        timeout-minutes: 10
         # Wasm Bun suites are ubuntu-only (wasm job). Exclude them here so
         # existsSync(pkg) skipIf cannot false-green the OS/bun matrix.
         # Recorded as release evidence (native-local-gates, cross-platform-matrix).
@@ -660,7 +660,7 @@ jobs:
   load:
     name: Load and stress campaigns
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 30 }}
     permissions:
       contents: read
     defaults:
@@ -723,7 +723,7 @@ jobs:
   package-consumers:
     name: Exact package consumers (${{ matrix.os }} / Node ${{ matrix.node-version }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 10 || 45 }}
     permissions:
       contents: read
     defaults:
