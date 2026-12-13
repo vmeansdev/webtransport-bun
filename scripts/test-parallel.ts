@@ -9,6 +9,7 @@
  * slowest file. The default is two workers per core: the tests wait far more
  * than they compute. A diagnostic rerun helps identify contention.
  * Any first failure fails the gate, including when the rerun succeeds.
+ * Print that first output before starting the isolated attempts.
  *
  * With --coverage-dir each process writes its own LCOV report and the
  * reports from successful attempts are merged into <dir>/lcov.info. Line hits are summed per line,
