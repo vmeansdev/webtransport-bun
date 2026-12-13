@@ -463,7 +463,13 @@ async function writeCodesAfterClose(
 		bidi: await opener.createBidirectionalStream(),
 		uni: await opener.createUnidirectionalStream(),
 	};
-	if (accepted !== undefined) streams.accepted = accepted.server;
+	if (accepted !== undefined) {
+		streams.accepted = accepted.server;
+		// Exercise collection between acceptance and the first reverse write.
+		Bun.gc(true);
+		await Bun.sleep(1);
+		Bun.gc(true);
+	}
 	const before: Record<string, Outcome> = {};
 	for (const [kind, stream] of Object.entries(streams)) {
 		before[kind] = await outcome(() => writeOnce(stream));

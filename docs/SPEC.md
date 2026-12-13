@@ -777,6 +777,16 @@ export interface ClientSession extends CommonSession {
 }
 ```
 
+### Stream ownership and directional errors
+
+Keep a reference to each native stream half while relying on it. If the
+application abandons a receive half, collection may cancel reception. A
+peer write can then fail with `E_STOP_SENDING` even while the session is
+open. Collection timing is unspecified. A write already admitted locally
+can succeed before the stop arrives. A reset of the opposite direction
+affects the reader and reports `E_STREAM_RESET`. See
+[stream termination](https://www.rfc-editor.org/rfc/rfc9000.html#section-3.5).
+
 ### Stream control extensions
 
 All outgoing streams must additionally expose:

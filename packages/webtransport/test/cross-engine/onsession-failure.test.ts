@@ -5,19 +5,16 @@
  * `log` callback only, never on the wire, and the server keeps serving.
  */
 import { describe, expect, spyOn, test } from "bun:test";
-import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
-import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
 import {
 	createServer as createNativeRootServer,
 	WebTransport,
 } from "../../src/index.js";
 import { createServer as createPortableServer } from "../../src/portable.js";
+import { onSessionFailureEvent } from "../../src/shared/onsession-failure.js";
+import { connectWasm, WasmWebTransport } from "../../src/wasm/api.js";
 import { createServer as createWasmRootServer } from "../../src/wasm/server/wasm-create-server.js";
-import {
-	ONSESSION_FAILED_CLOSE_CODE,
-	ONSESSION_FAILED_CLOSE_REASON,
-} from "../../src/shared/onsession-failure.js";
-import { withTimeout } from "../helpers/harness.js";
+import { BunUdpTransport } from "../../src/wasm/transport/bun-udp.js";
+import { waitFor, withTimeout } from "../helpers/harness.js";
 import { loadWasmModule, wasmAvailable } from "../helpers/wasm-availability.js";
 
 type Engine = "native" | "wasm";
@@ -25,6 +22,8 @@ type Surface = "root" | "portable";
 type Failure = "throw" | "reject";
 type CloseInfo = { code?: number; reason?: string };
 type ServerSession = {
+	readonly id: string;
+	readonly peer: { ip: string; port: number };
 	closed: Promise<CloseInfo>;
 	close(info?: CloseInfo): void;
 };
@@ -143,10 +142,12 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 				for (const failure of FAILURES) {
 					test(`${surface}: ${clientEngine} client → ${serverEngine} server, onSession ${failure === "throw" ? "throws" : "rejects"}`, async () => {
 						const logs: LogEvent[] = [];
+						let failed!: Pick<ServerSession, "id" | "peer">;
 						const sessions: ServerSession[] = [];
 						const onSession = (s: ServerSession) => {
 							sessions.push(s);
 							if (sessions.length > 1) return;
+							failed = { id: s.id, peer: { ...s.peer } };
 							const err = new Error(SECRET);
 							if (failure === "throw") throw err;
 							return Promise.reject(err);
@@ -172,8 +173,8 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 							expect(closed).toEqual({
 								ok: true,
 								value: {
-									closeCode: ONSESSION_FAILED_CLOSE_CODE,
-									reason: ONSESSION_FAILED_CLOSE_REASON,
+									closeCode: 0,
+									reason: "E_INTERNAL",
 								},
 							});
 
@@ -183,14 +184,20 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 								"failing session closed",
 							);
 							expect({ code: own.code, reason: own.reason }).toEqual({
-								code: ONSESSION_FAILED_CLOSE_CODE,
-								reason: ONSESSION_FAILED_CLOSE_REASON,
+								code: 0,
+								reason: "E_INTERNAL",
 							});
 
 							const errors = logs.filter(
 								(e) => e.level === "error" && String(e.msg).includes(SECRET),
 							);
 							expect(errors).toHaveLength(1);
+							expect(failed.peer.port).toBeGreaterThan(0);
+							expect(errors[0]).toMatchObject({
+								sessionId: failed.id,
+								peerIp: failed.peer.ip,
+								peerPort: failed.peer.port,
+							});
 							expect(errors[0]?.msg).toBe(
 								`E_INTERNAL: onSession callback ${failure === "throw" ? "threw" : "rejected"}: ${SECRET}`,
 							);
@@ -200,11 +207,11 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 								server.port,
 								cleanups,
 							);
-							await withTimeout(
-								(async () => {
-									while (sessions.length < 2) await Bun.sleep(5);
-								})(),
+							await waitFor(
+								() => sessions.length,
+								(n) => n === 2,
 								WAIT_MS,
+								5,
 								"second session accepted",
 							);
 							sessions[1]!.close({ code: 7, reason: "bye" });
@@ -269,4 +276,20 @@ describe.skipIf(!wasmAvailable)("onSession failure", () => {
 			}
 		});
 	}
+});
+
+test("onSession logs a non-Error rejection with its exact peer", () => {
+	expect(
+		onSessionFailureEvent("rejected", 17, {
+			sessionId: "s",
+			peerIp: "::1",
+			peerPort: 83,
+		}),
+	).toEqual({
+		level: "error",
+		msg: "E_INTERNAL: onSession callback rejected: 17",
+		sessionId: "s",
+		peerIp: "::1",
+		peerPort: 83,
+	});
 });
