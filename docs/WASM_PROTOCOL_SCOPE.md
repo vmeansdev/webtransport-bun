@@ -130,11 +130,19 @@ shaped by what browsers do rather than by one draft:
   `IndexedDBTicketStoreHost`; Bun/Node file durability via `FileTicketStoreHost`.
   Tickets auto-dump on manager close when a store is configured.
 
+## Datagram accounting
+
+Both the configured maximum and the QUIC path limit constrain outgoing
+datagrams. On receive, drive the endpoint connection that owns the packet.
+Unknown packets do not authorize a scan of all live connections. For a live
+server session, check ingress rate before the configured size and event
+budget. Size and queue rejection have separate drop counters. The server
+may defer reads for budget pressure. A client keeps pulling and drops
+unaffordable datagrams. See [the receive overflow policy](SPEC.md) for
+limits, transport-buffer eviction and the permanently undersized case.
+
 ## Still out of 1.0 scope (non-goals)
 
-- **No WebTransport-layer datagram-size or flow accounting** beyond quinn's
-  transport limits and the H3 frame cap above. Application datagram size is
-  bounded by the QUIC path MTU / quinn datagram limits.
 - Porting `wtransport` into wasm32 (Tokio / native UDP).
 - Browser server outside Chromium Isolated Web App + Direct Sockets.
 - Treating `scale-10k-multisource` as a GA blocker (`gaRequired: false`).

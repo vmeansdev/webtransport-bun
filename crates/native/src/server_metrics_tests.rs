@@ -191,7 +191,8 @@ fn only_the_first_abandoned_stream_is_logged_and_all_are_counted() {
 
     let event = rx.try_recv().expect("the first one is logged");
     assert_eq!(event.level, "warn");
-    assert_eq!(event.msg, super::ABANDONED_STREAM_WARNING);
+    assert!(event.msg.contains("released by garbage collection"));
+    assert!(event.msg.contains("streamsAbandoned"));
     assert_eq!(metrics.snapshot(None).streams_abandoned, Some(1.0));
     metrics.record_stream_abandoned();
     assert!(matches!(
@@ -402,9 +403,13 @@ fn skip_queue_full_does_not_count_as_datagram_drop() {
 }
 
 #[test]
-fn handshake_rate_limit_does_not_count_as_datagram_drop() {
+fn snapshot_distinguishes_aggregate_limits_from_datagram_drops() {
     let metrics = ServerMetrics::default();
     metrics.rate_limited_count.fetch_add(1, Ordering::Relaxed);
+    let initial = metrics.snapshot(None);
+    assert_eq!(initial.rate_limited_count, 1.0);
+    assert_eq!(initial.datagrams_dropped, 0.0);
+    assert_eq!(initial.datagrams_dropped_rate_limited, Some(0.0));
     assert_eq!(metrics.datagrams_dropped.load(Ordering::Relaxed), 0);
     assert_eq!(
         metrics
@@ -466,6 +471,35 @@ fn reflector_counters_export_zero_and_no_histogram_until_observed() {
         .datagram_reflect_hold
         .expect("histogram after one observation");
     assert_eq!(hold.count, 1.0);
+    assert!((hold.sum_secs - 0.000040).abs() < 1e-12);
+
+    // Distinct nonzero values catch swaps and hardcoded zeroes.
+    metrics.record_reflect_send_error(ReflectSendErrorReason::NotConnected);
+    metrics.record_reflect_send_error(ReflectSendErrorReason::NotConnected);
+    for _ in 0..3 {
+        metrics.record_reflect_send_error(ReflectSendErrorReason::UnsupportedByPeer);
+    }
+    metrics
+        .datagram_reflect_queue_full
+        .fetch_add(4, Ordering::Relaxed);
+    metrics
+        .datagram_reflect_hits
+        .fetch_add(9, Ordering::Relaxed);
+    let updated = metrics.snapshot(None);
+    assert_eq!(updated.datagram_reflect_hits, Some(12.0));
+    assert_eq!(updated.datagram_reflect_queue_full, Some(4.0));
+    assert_eq!(updated.datagram_reflect_send_errors, Some(6.0));
+    let reasons = updated
+        .datagram_reflect_send_errors_by_reason
+        .expect("updated reasons");
+    assert_eq!(
+        (
+            reasons.not_connected,
+            reasons.unsupported_by_peer,
+            reasons.too_large
+        ),
+        (2.0, 3.0, 1.0)
+    );
 }
 
 #[test]
