@@ -833,3 +833,54 @@ fn a_close_flush_wait_scales_with_the_round_trip_and_is_capped() {
     );
     assert_eq!(flush_wait(Duration::from_secs(10)), Duration::from_secs(3));
 }
+
+#[test]
+fn send_line_cancellation_preserves_fifo_charges_and_wakes_only_on_head_change() {
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let sm = Arc::new(SessionMetrics::default());
+        let notify = Arc::new(Notify::new());
+        let mut places = [1, 2, 4].map(|bytes| {
+            let place = SendLinePlace::join(&sm, &notify);
+            assert_eq!(place.charge(bytes, 7), Ok(()));
+            Some(place)
+        });
+        let extra = SendLinePlace::join(&sm, &notify);
+        for (bytes, cap) in [(1, 7), (u64::MAX, u64::MAX)] {
+            assert_eq!(
+                extra.charge(bytes, cap),
+                Err(DatagramCapacityError::QueueFull)
+            );
+            assert_eq!(sm.datagram_bytes_waiting.load(Ordering::Relaxed), 7);
+        }
+        drop(extra);
+        let mut remaining = vec![0usize, 1, 2];
+        for index in order {
+            assert!(!sm.datagram_send_line.is_empty());
+            for &i in &remaining {
+                assert_eq!(places[i].as_ref().unwrap().is_front(), i == remaining[0]);
+            }
+            let head = index == remaining[0];
+            let mut waits = [(); 2].map(|_| Box::pin(notify.notified()));
+            for wait in &mut waits {
+                assert!(!wait.as_mut().enable());
+            }
+            drop(places[index].take());
+            for mut wait in waits {
+                assert_eq!(is_ready(wait.as_mut()), head);
+            }
+            remaining.retain(|&i| i != index);
+            assert_eq!(
+                sm.datagram_bytes_waiting.load(Ordering::Relaxed),
+                remaining.iter().map(|&i| 1u64 << i).sum::<u64>()
+            );
+        }
+        assert!(sm.datagram_send_line.is_empty());
+    }
+}
