@@ -844,7 +844,8 @@ describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 			const native = await c.run("native");
 			const wasm = await c.run("wasm");
 			expect(wasm).toStrictEqual(native);
-			if ("expected" in c) expect(native).toStrictEqual(c.expected);
+			expect(c).toHaveProperty("expected");
+			expect(native).toStrictEqual(c.expected);
 		}, 30_000);
 	}
 });

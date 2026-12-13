@@ -258,6 +258,7 @@ describe("backpressure (P0-C)", () => {
 			port,
 			tls: { certPem: "", keyPem: "" },
 			limits: {
+				maxDatagramSize: inbound.byteLength,
 				maxQueuedBytesGlobal: inbound.byteLength,
 				maxQueuedBytesPerSession: inbound.byteLength,
 				backpressureTimeoutMs: 1000,
@@ -279,6 +280,15 @@ describe("backpressure (P0-C)", () => {
 				(queued) => queued === inbound.byteLength,
 			);
 
+			// Exact per-session capacity leaves no slack for another receive.
+			// Observe a park before freeing the reservation, not a packet drop.
+			await waitFor(
+				() => server.metricsSnapshot().datagramsSkippedQueueFull,
+				(parks) => parks !== undefined && parks >= 1,
+			);
+			expect(
+				server.metricsSnapshot().datagramsSkippedQueueFull,
+			).toBeGreaterThanOrEqual(1);
 			const serverSend = serverSession.sendDatagram(outbound);
 			expect(await expectPending(serverSend, 150)).toBe("pending");
 
@@ -345,13 +355,13 @@ describe("backpressure (P0-C)", () => {
 			);
 
 			const before = server.metricsSnapshot();
-			const startedAt = Date.now();
+			const startedAt = performance.now();
 			await expect(
 				serverSession.sendDatagram(new Uint8Array([0x99])),
 			).rejects.toMatchObject({
 				code: E_BACKPRESSURE_TIMEOUT,
 			});
-			expect(Date.now() - startedAt).toBeGreaterThanOrEqual(75);
+			expect(performance.now() - startedAt).toBeGreaterThanOrEqual(99);
 
 			const after = server.metricsSnapshot();
 			expect(after.backpressureWaitCount).toBe(

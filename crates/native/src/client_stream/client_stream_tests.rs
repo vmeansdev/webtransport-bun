@@ -2400,3 +2400,31 @@ async fn direct_batch_requires_exclusive_ownership_and_restores_the_deferred_rea
     .await
     .expect("bounded direct read");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_deferred_uni_installs_one_receiver_even_when_ensured_twice() {
+    let lb = loopback_pair().await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let mut peer = lb.client.open_uni().await.unwrap().await.unwrap();
+        peer.write_all(&[0x42]).await.unwrap();
+        let recv = lb.server.accept_uni().await.unwrap();
+        let (_slot, guard) = server_slot(false);
+        let handle = ClientUniRecvHandle::new_deferred(recv, guard, None);
+        assert!(handle.read_rx.lock().unwrap().is_none());
+        handle.ensure_deferred_read_bridge().await.unwrap();
+        let installed = handle
+            .read_rx
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("installed receive bridge");
+        handle.ensure_deferred_read_bridge().await.unwrap();
+        assert!(Arc::ptr_eq(
+            &installed,
+            handle.read_rx.lock().unwrap().as_ref().unwrap()
+        ));
+        assert!(installed.lock().await.recv().await.is_some());
+    })
+    .await
+    .expect("deferred uni bridge must deliver the first peer chunk");
+}

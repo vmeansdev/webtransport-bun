@@ -590,6 +590,7 @@ fn zero_payload_frames_advance_without_looping() {
 }
 
 struct TaskHarness {
+    stopped: tokio::sync::oneshot::Receiver<u32>,
     tx: tokio::sync::mpsc::Sender<std::result::Result<bytes::Bytes, SinkWireError>>,
     counters: std::sync::Arc<SinkCounters>,
     stop: std::sync::Arc<SinkStop>,
@@ -623,8 +624,9 @@ fn spawn_task_harness(
         idle_timeout,
         base_offset: 0,
     };
+    let (observed, stopped) = tokio::sync::oneshot::channel();
     let task = tokio::spawn(run_sink_task(
-        SinkSource::Test(rx),
+        SinkSource::Test(rx, Some(observed)),
         ring,
         config,
         std::sync::Arc::clone(&counters),
@@ -633,6 +635,7 @@ fn spawn_task_harness(
         (),
     ));
     TaskHarness {
+        stopped,
         tx,
         counters,
         stop,
@@ -663,6 +666,10 @@ async fn task_raw_mode_records_chunks_and_eof() {
     }
     drop(harness.tx); // channel close = EOF
     harness.task.await.unwrap();
+    assert!(
+        harness.stopped.await.is_err(),
+        "EOF must not stop a finished peer"
+    );
     assert!(harness.exited.fired());
     assert_eq!(harness.counters.records.load(Ordering::Relaxed), 3);
     assert_eq!(harness.counters.bytes_in.load(Ordering::Relaxed), 150);
@@ -764,6 +771,7 @@ async fn task_block_mode_stalls_without_consumer_heartbeat() {
         std::time::Duration::from_millis(80),
         None,
     );
+    let started = std::time::Instant::now();
     // More bytes than the ring holds, and nobody drains.
     for seq in 0..16u64 {
         if harness
@@ -775,7 +783,21 @@ async fn task_block_mode_stalls_without_consumer_heartbeat() {
             break;
         }
     }
-    harness.task.await.unwrap();
+    let mut task = harness.task;
+    match tokio::time::timeout(std::time::Duration::from_secs(3), &mut task).await {
+        Ok(done) => done.unwrap(),
+        Err(_) => {
+            // Join before releasing the borrowed ring storage.
+            task.abort();
+            let _ = task.await;
+            panic!("full ring never reported a stall");
+        }
+    }
+    assert!(
+        started.elapsed() >= std::time::Duration::from_millis(80),
+        "fullness alone must not trigger an early stall"
+    );
+    assert_eq!(harness.stopped.await.unwrap(), 0);
     assert_eq!(
         harness.counters.task_state.load(Ordering::Acquire),
         TASK_STALLED
@@ -812,6 +834,7 @@ async fn task_stop_commits_closed_terminal() {
         .unwrap();
     harness.stop.fire();
     harness.task.await.unwrap();
+    assert_eq!(harness.stopped.await.unwrap(), 0);
     assert_eq!(
         harness.counters.task_state.load(Ordering::Acquire),
         TASK_CLOSED
@@ -876,7 +899,7 @@ async fn task_exit_callback_runs_once_when_the_future_is_cancelled() {
     let calls = std::sync::Arc::new(AtomicU32::new(0));
     let exited = std::sync::Arc::new(SinkStop::new());
     let task = tokio::spawn(run_sink_task(
-        SinkSource::Test(rx),
+        SinkSource::Test(rx, None),
         ring,
         SinkTaskConfig {
             clock: SinkClock::Monotonic,
@@ -914,7 +937,7 @@ async fn task_exit_callback_runs_once_after_eof() {
     let calls = std::sync::Arc::new(AtomicU32::new(0));
     let exited = std::sync::Arc::new(SinkStop::new());
     let task = tokio::spawn(run_sink_task(
-        SinkSource::Test(rx),
+        SinkSource::Test(rx, None),
         ring,
         SinkTaskConfig {
             clock: SinkClock::Monotonic,

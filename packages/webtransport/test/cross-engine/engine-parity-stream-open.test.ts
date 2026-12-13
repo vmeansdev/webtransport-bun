@@ -560,15 +560,11 @@ const cases: StreamOpenCase[] = [
 
 describe.skipIf(!wasmAvailable)("engine parity (native vs wasm)", () => {
 	for (const c of cases) {
-		test(
-			c.name,
-			async () => {
-				const native = await c.run("native");
-				const wasm = await c.run("wasm");
-				expect(wasm).toStrictEqual(native);
-				expect(native).toStrictEqual(c.expected);
-			},
-			30_000,
-		);
+		test(c.name, async () => {
+			const native = await c.run("native");
+			const wasm = await c.run("wasm");
+			expect(wasm).toStrictEqual(native);
+			expect(native).toStrictEqual(c.expected);
+		}, 30_000);
 	}
 });

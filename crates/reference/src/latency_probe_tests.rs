@@ -201,3 +201,32 @@ fn histogram_counts_negatives_apart() {
     assert_eq!(json["count"], 1);
     assert_eq!(json["buckets"], serde_json::json!([[756, 1]]));
 }
+
+#[test]
+fn stamps_use_the_interoperable_little_endian_layout() {
+    let mut stamp = [0xff; 48];
+    write_stamp_v3(&mut stamp, 11, 22, 33, CLASS_ACTION);
+    let mut expected = [0u8; 48];
+    expected[..4].copy_from_slice(&[0x54, 0x4c, 3, 0]);
+    expected[4] = 11;
+    expected[12] = 22;
+    expected[20] = 33;
+    expected[44] = 1;
+    assert_eq!(stamp, expected);
+    expected[28] = 44;
+    expected[36] = 55;
+    expected[44] = 2;
+    let reflected = read_stamp(&expected).unwrap();
+    assert_eq!(reflected.echo_actual_ns, 44);
+    assert_eq!(reflected.hold_ns, 55);
+    assert_eq!(reflected.class, CLASS_ACK);
+    for (version, len) in [(1, 28), (2, 36), (3, 48)] {
+        expected[2] = version;
+        assert!(read_stamp(&expected[..len - 1]).is_none());
+        let decoded = read_stamp(&expected[..len]).unwrap();
+        assert_eq!(decoded.sequence, 33);
+        assert_eq!(decoded.class, if version == 3 { 2 } else { 0 });
+    }
+    expected[2] = 4;
+    assert!(read_stamp(&expected).is_none());
+}

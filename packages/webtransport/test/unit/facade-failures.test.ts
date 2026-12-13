@@ -78,5 +78,5 @@ test("certificate bytes accept bounded views but reject array-like impostors", (
 	]);
 	expect(() =>
 		bufferSourceToUint8([31, 42] as unknown as BufferSource),
-	).toThrow("E_INVALID_ARGUMENT");
+	).toThrow(expect.objectContaining({ code: "E_INVALID_ARGUMENT" }));
 });

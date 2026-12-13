@@ -99,11 +99,13 @@ describe("wasm backend modular edge cases", () => {
 		expect(readConnStats(minimalWasm, 1, 1, 0n)).toBeNull();
 
 		const closedTls = JSON.parse(updateEndpointTls(minimalWasm, 1, true, "{}"));
-		expect(closedTls.error).toContain("E_SESSION_CLOSED");
+		expect(closedTls.error).toBe("E_SESSION_CLOSED: endpoint is closed");
 		const missingTls = JSON.parse(
 			updateEndpointTls(minimalWasm, 1, false, "{}"),
 		);
-		expect(missingTls.error).toContain("E_UNSUPPORTED_ARGUMENT");
+		expect(missingTls.error).toBe(
+			"E_UNSUPPORTED_ARGUMENT: live TLS resolver unavailable on this endpoint",
+		);
 
 		const closedSnap = JSON.parse(
 			readEndpointTlsSnapshot(minimalWasm, 1, true),
@@ -269,7 +271,12 @@ describe("wasm backend modular edge cases", () => {
 			"test",
 			new WebTransportError(E_RATE_LIMITED, "rate limited"),
 		);
-		expect(logs.some((l) => l.type === "rate_limited")).toBe(true);
+		expect(logs).toEqual([
+			{
+				type: "rate_limited",
+				fields: { context: "test", detail: "rate limited" },
+			},
+		]);
 
 		const wasm = makeStubWasm();
 		const udp = makeStubUdp();
@@ -298,9 +305,9 @@ describe("wasm backend modular edge cases", () => {
 			options,
 		);
 		const stalledSession = new WasmSession(mgr, 1, 0n, 1200);
-		await expect(awaitClientReady(stalledSession, mgr, false)).rejects.toThrow(
-			E_HANDSHAKE_TIMEOUT,
-		);
+		await expect(
+			awaitClientReady(stalledSession, mgr, false),
+		).rejects.toMatchObject({ code: E_HANDSHAKE_TIMEOUT });
 		await mgr.close();
 
 		await expect(
@@ -315,7 +322,7 @@ describe("wasm backend modular edge cases", () => {
 					certHashBase64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
 				},
 			),
-		).rejects.toThrow(E_UNSUPPORTED_ARGUMENT);
+		).rejects.toMatchObject({ code: E_UNSUPPORTED_ARGUMENT });
 
 		let closedUdp = false;
 		const badWasm = makeStubWasm({
@@ -347,7 +354,7 @@ describe("wasm backend modular edge cases", () => {
 				"127.0.0.1:4433",
 				{ limits: { handshakeTimeoutMs: 100 } },
 			),
-		).rejects.toThrow(E_HANDSHAKE_TIMEOUT);
+		).rejects.toMatchObject({ code: E_HANDSHAKE_TIMEOUT });
 
 		const sentinel = {
 			ready: Promise.resolve(),
@@ -358,6 +365,7 @@ describe("wasm backend modular edge cases", () => {
 		});
 		expect(nativeResult).toBe(sentinel);
 
+		let puts = 0;
 		const rejectStoreWasm = makeStubWasm({
 			wt_connect: () => 1,
 			wt_dump_client_ticket: () => new Uint8Array([1, 2, 3]),
@@ -376,13 +384,15 @@ describe("wasm backend modular edge cases", () => {
 						get: async () => null,
 						take: async () => null,
 						put: async () => {
+							puts++;
 							throw new Error("disk full");
 						},
 					},
 				},
 			),
-		).rejects.toThrow(E_HANDSHAKE_TIMEOUT);
+		).rejects.toMatchObject({ code: E_HANDSHAKE_TIMEOUT });
 
+		expect(puts).toBe(1);
 		let readyToEmit = false;
 		let emittedEstablished = false;
 		let udpClosedOnWrapError = false;

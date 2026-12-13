@@ -221,7 +221,7 @@ describe.skipIf(!wasmAvailable)(
 						"silent peer timeout",
 					);
 					expect(outcome.result).toBe("E_HANDSHAKE_TIMEOUT");
-					expect(outcome.ms).toBeGreaterThan(PROMPT_MS);
+					expect(outcome.ms).toBeGreaterThanOrEqual(HANDSHAKE_TIMEOUT_MS - 50);
 				} finally {
 					silent.close();
 				}

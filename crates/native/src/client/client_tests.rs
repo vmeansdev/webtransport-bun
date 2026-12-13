@@ -2206,3 +2206,31 @@ async fn connect_dispatch_retains_only_the_requested_endpoint_owner() {
         assert_eq!(ticket.is_some(), early);
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn client_receive_retains_only_large_payloads_below_queue_depth_cap() {
+    let (client, _client_endpoint, _, accepted) = loopback_client_connection().await;
+    let timeout = std::time::Duration::from_secs(5);
+    let (_server_endpoint, server) = tokio::time::timeout(timeout, accepted)
+        .await
+        .unwrap()
+        .unwrap();
+    let enabled = std::env::var("WEBTRANSPORT_CLIENT_DATAGRAM_RETAIN").as_deref() != Ok("0");
+    for (len, depth, retained) in [(749, 63, false), (750, 63, enabled), (750, 64, false)] {
+        let bytes = vec![0x42; len];
+        server.send_datagram(&bytes).unwrap();
+        let packet = tokio::time::timeout(timeout, client.receive_datagram())
+            .await
+            .unwrap()
+            .unwrap();
+        // Keep a clone alive so an allocator cannot recycle the old address.
+        let original = packet.payload();
+        let output = super::datagrams::client_recv_payload(packet, depth);
+        assert_eq!(output.as_ref(), bytes.as_slice());
+        assert_eq!(
+            output.as_ptr() == original.as_ptr(),
+            retained,
+            "length={len} depth={depth}"
+        );
+    }
+}

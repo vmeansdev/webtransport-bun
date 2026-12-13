@@ -200,15 +200,33 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			}).not.toThrow();
 			expect(() =>
 				harness.construct({
+					strictW3CErrors: true,
 					allowPooling: true,
 					serverCertificateHashes: [
 						{ algorithm: "sha-256", value: new Uint8Array(32) },
 					],
 				}),
-			).toThrow(/cannot be used with allowPooling=true/);
+			).toThrow(
+				expect.objectContaining({
+					code: "E_UNSUPPORTED_ARGUMENT",
+					name: "NotSupportedError",
+					message: expect.stringMatching(
+						/cannot be used with allowPooling=true/,
+					),
+				}),
+			);
 			// An empty array is a silent pinning downgrade — must be rejected.
-			expect(() => harness.construct({ serverCertificateHashes: [] })).toThrow(
-				/must be a non-empty array/,
+			expect(() =>
+				harness.construct({
+					strictW3CErrors: true,
+					serverCertificateHashes: [],
+				}),
+			).toThrow(
+				expect.objectContaining({
+					code: "E_INVALID_ARGUMENT",
+					name: "TypeError",
+					message: expect.stringMatching(/must be a non-empty array/),
+				}),
 			);
 		});
 
@@ -217,23 +235,37 @@ describe.skipIf(skipWasmParityIfUnavailable)(
 			// with these entries through connectWasm.
 			expect(() =>
 				harness.construct({
+					strictW3CErrors: true,
 					tls: {},
 					serverCertificateHashes: [
 						{ algorithm: "sha-384" as "sha-256", value: new Uint8Array(32) },
 					],
 				}),
-			).toThrow(/only supports algorithm "sha-256"/);
+			).toThrow(
+				expect.objectContaining({
+					code: "E_UNSUPPORTED_ARGUMENT",
+					name: "NotSupportedError",
+					message: expect.stringMatching(/only supports algorithm "sha-256"/),
+				}),
+			);
 			// A SHA-256 digest is exactly 32 bytes. Previously an empty value passed
 			// validation.
 			for (const size of [0, 16, 31, 33]) {
 				expect(() =>
 					harness.construct({
+						strictW3CErrors: true,
 						tls: {},
 						serverCertificateHashes: [
 							{ algorithm: "sha-256", value: new Uint8Array(size) },
 						],
 					}),
-				).toThrow(/must be exactly 32 bytes/);
+				).toThrow(
+					expect.objectContaining({
+						code: "E_INVALID_ARGUMENT",
+						name: "TypeError",
+						message: expect.stringMatching(/must be exactly 32 bytes/),
+					}),
+				);
 			}
 		});
 

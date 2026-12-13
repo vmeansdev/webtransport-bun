@@ -151,8 +151,9 @@ describe("egressPacer option", () => {
 	it("leaves the pacer off with neither, and says how to turn it on", async () => {
 		const { code, stdout, stderr } = await child(null);
 		expect(code, stderr).toBe(0);
-		expect(stdout).toContain("pacedError=E_UNSUPPORTED_ARGUMENT");
-		expect(stdout).toContain("egressPacer");
+		expect(stdout).toMatch(
+			/^pacedError=E_UNSUPPORTED_ARGUMENT [^\r\n]*egressPacer[^\r\n]*WEBTRANSPORT_PACER_PPS/m,
+		);
 	}, 30_000);
 
 	it("a failed first createServer does not consume the configuration", async () => {
@@ -170,7 +171,9 @@ describe("egressPacer option", () => {
 			WEBTRANSPORT_PACER_PPS: "30000pps",
 		});
 		expect(code, stderr).toBe(0);
-		expect(stdout).toContain("pacedError=E_UNSUPPORTED_ARGUMENT");
+		expect(stdout).toMatch(
+			/^pacedError=E_UNSUPPORTED_ARGUMENT [^\r\n]*egressPacer[^\r\n]*WEBTRANSPORT_PACER_PPS/m,
+		);
 		expect(stderr).toContain(
 			"webtransport-native: warning: WEBTRANSPORT_PACER_PPS must be an integer 0..=1000000, got '30000pps'; ignoring it and using the default (0, pacer off)",
 		);

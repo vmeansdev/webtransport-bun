@@ -678,7 +678,7 @@ describe("wasm server ticketStore", () => {
 					`${LOCAL}:0`,
 					{ ticketStore: new ScriptedTicketStore({}) },
 				),
-			).toThrow(/E_UNSUPPORTED_ARGUMENT/);
+			).toThrow(expect.objectContaining({ code: "E_UNSUPPORTED_ARGUMENT" }));
 		},
 	);
 

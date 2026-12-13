@@ -101,7 +101,14 @@ describe("a native session whose worker is torn down", () => {
 					new URL("../../helpers/worker-teardown-child.ts", import.meta.url),
 				),
 			],
-			{ stdout: "pipe", stderr: "pipe", env: process.env },
+			{
+				stdout: "pipe",
+				stderr: "pipe",
+				env: {
+					...process.env,
+					WEBTRANSPORT_SUPPRESS_INSECURE_SKIP_VERIFY_WARN: "0",
+				},
+			},
 		);
 		const exited = await withTimeout(child.exited, 30_000, "child exits").catch(
 			(error) => {

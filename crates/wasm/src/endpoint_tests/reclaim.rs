@@ -615,3 +615,58 @@ fn servicing_a_handle_that_is_not_closing_changes_nothing() {
     assert!(server.closing.is_empty());
     assert_eq!(server.inner.open_connections(), before);
 }
+
+#[test]
+fn retirement_forwards_identifier_requests_behind_the_reset_token() {
+    use quinn_proto::{
+        ConnectionId, ConnectionIdGenerator, Endpoint, EndpointConfig, RandomConnectionIdGenerator,
+    };
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+
+    struct CountedIds(Arc<AtomicUsize>, RandomConnectionIdGenerator);
+    impl ConnectionIdGenerator for CountedIds {
+        fn generate_cid(&mut self) -> ConnectionId {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            self.1.generate_cid()
+        }
+        fn cid_len(&self) -> usize {
+            self.1.cid_len()
+        }
+        fn cid_lifetime(&self) -> Option<Duration> {
+            None
+        }
+    }
+
+    // Quinn queues ResetToken before NeedIdentifiers during the client
+    // handshake. The latter is observable through the actual endpoint's CID
+    // generator even though retirement discards the returned identifiers.
+    let generated = Arc::new(AtomicUsize::new(0));
+    let counter = generated.clone();
+    let mut config = EndpointConfig::default();
+    config.cid_generator(move || {
+        Box::new(CountedIds(
+            counter.clone(),
+            RandomConnectionIdGenerator::default(),
+        ))
+    });
+    let caddr: SocketAddr = CADDR.parse().unwrap();
+    let saddr: SocketAddr = SADDR.parse().unwrap();
+    let mut server = WtEndpoint::new(true, saddr, caddr).unwrap();
+    let mut client = WtEndpoint::new(false, caddr, saddr).unwrap();
+    client.inner = Endpoint::new(Arc::new(config), None, true, None);
+    let id = client.connect("localhost");
+    pump(&mut client, &mut server, 600);
+    assert!(client.sessions.values().any(|session| session.established));
+    let before = generated.load(Ordering::Relaxed);
+    let now = Instant::now();
+    client.close_conn(id as u32, 0, b"", now);
+    tick(&mut client, now, 4);
+    assert_eq!(client.inner.open_connections(), 0);
+    assert!(
+        generated.load(Ordering::Relaxed) > before,
+        "skipped queued identifier request"
+    );
+}

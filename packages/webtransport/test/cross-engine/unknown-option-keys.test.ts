@@ -116,8 +116,10 @@ describe("native createServer", () => {
 
 describe("native server TLS updates", () => {
 	let server: WebTransportServer;
+	let baseline: ReturnType<WebTransportServer["tlsSnapshot"]>;
 	beforeAll(() => {
 		server = createServer(serverBase());
+		baseline = structuredClone(server.tlsSnapshot());
 	});
 	afterAll(() => server.close());
 
@@ -152,7 +154,7 @@ describe("native server TLS updates", () => {
 		);
 	});
 	test("the refused updates changed nothing", () => {
-		expect(server.tlsSnapshot().sniServerNames).toEqual([]);
+		expect(server.tlsSnapshot()).toEqual(baseline);
 	});
 });
 
@@ -220,8 +222,10 @@ describe("native connect", () => {
 
 describe("new WebTransport() ignores unknown keys", () => {
 	let server: WebTransportServer;
+	let baseline: ReturnType<WebTransportServer["tlsSnapshot"]>;
 	beforeAll(() => {
 		server = createServer(serverBase());
+		baseline = structuredClone(server.tlsSnapshot());
 	});
 	afterAll(() => server.close());
 
@@ -553,6 +557,7 @@ describe.skipIf(!wasmAvailable)("wasm server TLS updates", () => {
 			onSession: () => {},
 		});
 		try {
+			const baseline = structuredClone(server.tlsSnapshot());
 			await expectUnknownKey(
 				() => server.updateTls(loose({ unknownSniPolicy: "reject", bogus: 1 })),
 				"bogus",
@@ -574,7 +579,7 @@ describe.skipIf(!wasmAvailable)("wasm server TLS updates", () => {
 				() => server.replaceSniCerts(loose([{ ...sniEntry, bogus: 1 }])),
 				"sni[0].bogus",
 			);
-			expect(server.tlsSnapshot().sniServerNames).toEqual([]);
+			expect(server.tlsSnapshot()).toEqual(baseline);
 		} finally {
 			await server.close();
 		}

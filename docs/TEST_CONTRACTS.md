@@ -68,7 +68,7 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | RECLAIM | ARCHITECTURE.md | Release unread datagrams, background tasks and registry entries on shutdown even when handles outlive the session. | native/datagrams/datagram-unread-session-release rs/native/session/registry_lifecycle_tests rs/native/spawn_tracked_tests rs/native/native_memory rs/native/transport_memory_tests rs/wasm/endpoint_tests/reclaim rs/wasm/endpoint_tests/stream_release |
 | READ | ARCHITECTURE.md | Preserve exclusive read ownership, chunk order and terminal signals across group and batch reads. | native/recv/native-read-group-stress native/recv/native-read-group native/recv/native-readable native/recv/stream-chunk-batch-reset native/recv/stream-chunk-batch rs/native/read_group_tests rs/native/read_ownership rs/native/payload_buffer/napi_transfer_tests rs/native/payload_buffer_tests |
 | SERVER | ARCHITECTURE.md | Bind the selected host, report the actual address and isolate server workers and shutdown from process lifetime. | native/server/server-bind-host native/server/server-unreferenced-lifetime native/server/server-worker-threads native/server/server rs/native/server_napi_tests rs/native/server_spawn_tests rs/native/server_tests rs/native/lib_tests rs/native/quic_runtime rs/native/client/client_tests |
-| UDP | ARCHITECTURE.md | Respect receive runtime, driver, ACK cadence, socket buffer and batch settings without changing packet boundaries. | native/server/server-ack-cadence native/server/server-datagram-driver native/server/server-recv-runtime native/server/server-udp-send-batch native/server/server-udp-send-buffer rs/native/ack_cadence rs/native/datagram_driver rs/native/udp_send_batch/linux_tests rs/native/udp_send_batch_tests rs/native/udp_send_batch/socket |
+| UDP | ARCHITECTURE.md | Respect receive runtime, driver, ACK cadence, socket buffer and batch settings without changing packet boundaries. | native/server/server-ack-cadence native/server/server-datagram-driver native/server/server-recv-runtime native/server/server-udp-send-batch native/server/server-udp-send-buffer rs/native/ack_cadence rs/native/datagram_driver rs/native/udp_send_batch/linux_tests rs/native/udp_send_batch_tests rs/native/udp_send_batch/socket rs/native/udp_send_batch/flusher_tests |
 | ROUTING | ARCHITECTURE.md | Preserve connection routing across workers, validate reuse-port steering and decode configured server identifiers. | native/server/native-quic-lb native/server/native-reuse-port-steering native/server/native-reuse-port rs/native/quic_lb_tests rs/native/reuseport_steering_tests |
 | STATS | ARCHITECTURE.md | Report transport counters with stable labels and session scope. Keep diagnostic events bounded. | native/server/prometheus-labels native/internals/internal-quic-stats rs/native/event_batcher_tests rs/native/metrics_tests rs/native/server_metrics_tests rs/native/send_path_diagnostics_tests |
 | DEFENSE | ARCHITECTURE.md | Refuse malformed and excessive work without losing service for admitted peers or bypassing configured budgets. | native/hardening/abuse native/hardening/acceptance native/hardening/adversarial-protocol native/hardening/adversarial native/hardening/hardening-regressions native/hardening/hardening native/hardening/robustness wasm/limits/wasm-abuse rs/wasm/governor_tests |
@@ -130,6 +130,10 @@ The gate checks tracked TypeScript test, spec and Playwright files, package help
 | DIRECT-STREAM | SPEC.md | Keep direct reads active while waiting. A direct send failure must preserve receive delivery unless the session ends. | unit/bidi-send-failure unit/stream-activity-contract |
 | DISPATCH | TEST_CONTRACTS.md | Wait for complete headers, isolate queue admission, preserve error codes, count terminal crossings and release operation deadlines on settlement. | unit/dispatch-contracts rs/native/client/datagram_line |
 | WASM-FAILURES | SPEC.md | Distinguish peer close from local termination, preserve directional warnings and map sink failures. Validate trust and retain unwritten bytes across waits. | unit/wasm-session-close-log unit/wasm-sink-clock wasm/client/wasm-option-and-write-contracts |
+
+See [runtime verification contracts](TEST_CONTRACTS_RUNTIME.md) and
+[transport verification contracts](TEST_CONTRACTS_TRANSPORT.md) for
+internal limits, message formats and observable failure behavior.
 
 ## Internal verification rules
 
@@ -467,13 +471,13 @@ initial limits fill only previously unspecified dimensions.
   sample reads below an earlier one, report a zero delta for that counter.
 
 - A native client send may resolve before the native worker reaches QUIC.
-  Once both queues drain, accepted sends equal transmitted DATAGRAM frames
-  plus outgoing evictions. UDP can lose transmitted frames before receipt.
+  On a live connection after both queues drain, accepted sends equal transmitted DATAGRAM frames
+  plus outgoing evictions. Shutdown can discard queued sends. UDP can lose transmitted frames before receipt.
   Server delivery and server drops together cannot exceed transmitted frames.
 - Native datagram waiters must recheck their FIFO position after a wake.
   A stale notification alone never grants admission. On Linux, poll after
   EAGAIN and retry an interrupted poll within the same congestion interval.
-- Sink readers park on the tail at byte offset 16. With producer notification
+- Sink readers park on the tail at byte offset 64 (32-bit word 16). With producer notification
   (flag 8) cap waits at 1,000 ms. Otherwise poll at 0.5 ms. An exhausted
   deadline never parks.
 - A WASM handshake has a host fallback at the configured timeout plus 500 ms.
@@ -518,3 +522,217 @@ initial limits fill only previously unspecified dimensions.
   Expect 65 admitted, 35 dropped and 65,000 retained bytes. Verify all 65
   distinct payloads, then zero retained bytes. Reading while packets are
   still arriving measures cumulative delivery instead of queue capacity.
+
+### Stream and endpoint boundary checks
+
+- A pending native sink exit returns false at its deadline. A previously
+  signalled exit returns true even with zero time left. On receive EOF for a
+  lazy bidirectional stream, start one send-side idle watch, including for
+  batch reads. A closing event batcher never emits an empty batch.
+- Native clients share one process exit hook across sessions. A failed
+  steering pin lookup names both the pin role and the configured path.
+- At the raw WASM certificate bridge, require finite integral Unix seconds
+  in signed 64-bit range. Report `E_INTERNAL` for invalid `notBeforeUnix`,
+  distinguishing nonfinite input from invalid integer conversion.
+- Reject truncated or unknown WASM events as null. Dispatching null does
+  nothing. Return an unhandled datagram's host token exactly once.
+  Memoize a successful web module load until the test reset replaces the
+  loader. The first subsequent call initializes it again.
+- For a WASM datagram send without error detail, report `E_QUEUE_FULL` only
+  if that connection and session pair is live. Otherwise report
+  `E_SESSION_CLOSED`. Only limit and rate refusals trigger throttling logs.
+  Emit one log naming the failed operation and carrying its original detail.
+  On concurrent ticket and owned transport failures, report both to the
+  callback and reject close with the transport error.
+- A secondary CONNECT that ends before a response closes without establishment
+  and reports `E_SESSION_CLOSED: CONNECT ended before a response`. A 200 and
+  FIN in one read establish then close that session with empty detail in
+  the same pump. Stop reading on FIN. Release rejected blocked requests
+  along with their QPACK slots.
+- Interop setup and startup use the current Bun executable when running
+  under Bun, including Windows `bun.exe`. Quote the executable for the host
+  shell in both commands. The H7 browser test navigates to the health page
+  before running its burst and checks the result unconditionally.
+
+### Internal error and ownership probes
+
+- Native diagnostics can contain stable error codes as whole tokens within
+  untyped text. Keep a leading non-wrapper code. Otherwise prefer the last
+  non-wrapper code. Without a recognized token use `E_INTERNAL`.
+- On the first batched receive, a missing native batch method reports
+  `E_INTERNAL`, identifies a native addon/JavaScript version mismatch and
+  recommends rebuilding the matching prebuild. Do not retry a legacy read.
+- A parked native receiver may transfer to the sink if neither a bridge nor
+  an active direct read owns it. This internal transition does not reopen
+  public sink eligibility after the first pull. Closing an idle sink while
+  the peer remains open produces an in-band `E_SINK_CLOSED` error and
+  leaves the handle closed. Repeating close is harmless.
+- Worker teardown also closes a live client session held by that worker
+  with code zero and an empty reason. Teardown emits no further diagnostics.
+- The raw WASM server constructor rejects nonfinite `notBeforeUnix` with
+  `E_INTERNAL`. The JSON options constructor requires a finite integer.
+  Empty, malformed or wrong-length raw certificate pins fail with `E_TLS`.
+  Rejected constructors consume no endpoint handle. Successful server and
+  client constructors share the same sequence.
+- After manager shutdown, the WASM peer fallback is IP `0.0.0.0` and port
+  zero. In the engine's wire tests, `WT_FLOW_CONTROL_ERROR` is
+  `0x045d4487`. Refusal at the connection's session cap reports one server
+  close event with code 3992 identifying `E_LIMIT_EXCEEDED` and `maxSessions`.
+  Refusing a bidirectional stream at its cap sends both STOP_SENDING and
+  RESET_STREAM with application zero mapped to QUIC value `0x52e4a40fa8db`.
+
+### Reference latency measurements and soak tools
+
+- Measure elapsed time with a monotonic clock in nanoseconds. The five
+  millisecond sleep fixture allows one millisecond of tolerance on the low
+  side. Only compare readings from compatible clock domains.
+- Rust and TypeScript share one little-endian latency stamp. Start with
+  bytes `54 4c` (hex) and a 16-bit version. Version one requires 28 bytes.
+  Unsigned 64-bit intended time, actual send time and sequence begin at
+  offsets 4, 12 and 20. Version two requires 36 bytes and adds an unsigned
+  64-bit echo time at 28. Version three requires 48 bytes and adds a 64-bit
+  hold duration at 36, a class byte at 44 and three zero padding bytes.
+  Reject wrong magic, unknown versions and truncated stamps. Extra payload
+  is permitted. Omitted times and initial echo and hold values are zero.
+  Move is class 0, including legacy traffic. Action is 1 and acknowledgement
+  is 2. A reflected action records server dwell and changes class to 2.
+- Histogram format 2 uses 8 subdivision bits. Map 0 through 255 ns to
+  their exact indices. For each octave from 8 through 45, split the range
+  from 2ⁿ inclusive to 2ⁿ⁺¹ exclusive into 256 equal bins. Index bins in
+  increasing order, saturating at slot 9,983. In range, logarithmic bin
+  width divided by the reading is at most 1/256, below 0.4%.
+- Emit only nonempty histogram bins, in ascending index order, as pairs
+  of index and multiplicity. Set `count` to the sum of those multiplicities.
+  `recordedTotal` is sampled separately and can lead a concurrent snapshot.
+  Count negative readings in `negative` only.
+- The long soak workflow must set Rust 1.95.0, Node 22.23.1 and Bun 1.4.5
+  on the respective setup actions. Use one pinned setup action per tool.
+  Keep these versions in sync with the release toolchain inventory.
+
+### Stream lifecycle probes
+
+- The native direct batch reader requires exclusive access. A competing
+  read returns no batch and leaves the active owner in place. A successful
+  nonterminal read restores the deferred reader. An already stopped reader
+  reports `E_STREAM_RESET` and becomes consumed.
+- Native panic containment emits one diagnostic per failure. Prefix synchronous
+  reports with `webtransport-native: panic contained` and task reports with
+  `webtransport-native: QUIC task panicked (contained)`. Return `E_INTERNAL`
+  for caught synchronous panics, using `panic (redacted)` without opt-in.
+- Explicit WASM sink close ends an active sink with `E_SINK_CLOSED` at its
+  current byte offset and stops the input once. Late data returns its
+  reservation without changing counters. Failed release terminates the
+  sink with `E_INTERNAL` and stops the source.
+
+### WASM endpoint and facade control cases
+
+- The engine opens the HTTP/3 control stream first, then the QPACK encoder
+  stream and then the QPACK decoder stream on each side. This order is a
+  local regression check. HTTP/3 peers may choose another order.
+- Flush earlier protocol bytes before later writes and send FIN last. A
+  per-stream protocol backlog above 65,536 bytes closes the connection
+  locally with `E_LIMIT_EXCEEDED: protocol write backlog`. A peer must
+  receive an ordered close capsule even across separate queued writes.
+- On each capacity change, consider only connections queued at entry,
+  subject to the wake limit. A connection that parks again cannot consume
+  a second turn in that pass. Remove outstanding ticket flush work when
+  its connection is gone. Without pending deadlines the timeout query
+  returns −1, with an expired deadline it returns zero.
+- Saturate raw unsigned varint conversions to 32 bits at 4,294,967,295.
+  A raw server endpoint has no client TLS configuration. Dialing from it
+  returns −1 with `E_INTERNAL: client config unavailable`. When choosing
+  the raw client's trust mode, treat a whitespace-only CA value as absent.
+  Preserve the verifier's display text before mapping the outer error.
+- A closed endpoint returns a TLS snapshot with no default certificate.
+  On a live endpoint without snapshot support, the legacy fallback assumes
+  the default is present. Both report no SNI names and reject unknown SNI.
+  Updating a closed endpoint reports `E_SESSION_CLOSED`. Updating without
+  the required export reports `E_UNSUPPORTED_ARGUMENT`.
+- On a received unidirectional WASM stream, `finish()` and `writeAll()`
+  reject with `E_STREAM_RESET` when no send half exists. Reject non-BufferSource
+  stream and datagram writes with `TypeError`, including server datagram
+  sends. Reject a BYOB datagram read into an undersized view with `RangeError`.
+- A WASM sink processing fault without a stable code produces one
+  `E_SINK_INTERNAL` terminal and attempts STOP_SENDING with code zero.
+  Preserve an existing stable fault code.
+
+### Raw stream and callback probes
+
+- Opening an admitted WASM stream yields a positive handle. With available
+  credit a short write returns the accepted byte count, including on the
+  reverse side of a bidirectional stream. A terminal write returns -1.
+  A reset and end replay once to a late subscriber. The first peer stop
+  code remains available to each later observer.
+- A native callback delivery failure increments the failure tally once,
+  including when the environment closes. Expected closing is silent unless
+  opted in. Other failures identify the callback and status. Successful
+  delivery emits no warning. Consume a startup sender even on failure.
+- Native discard drains count completed operations separately from failures.
+  A timeout releases its permit without synthesizing a reset or counting a
+  completion. A failed drain preserves the original reset. A waiting task
+  must hold its permit before testing progress of independent drains.
+- A legacy native handle without one or both pacer diagnostic exports must
+  omit precisely those keys. Snapshot and JSON availability are independent.
+- Server close waits for admitted callbacks up to the configured callback
+  deadline. Concurrent calls share the in-flight promise. On native failure,
+  notify owned sessions of shutdown and reject the attempt. Permit a retry
+  with the same shutdown details. Memoize successful completion.
+- Native worker overrides outside the accepted range or grammar warn once,
+  naming the offending setting, supplied value and default of two.
+
+### Native phase accounting
+
+- The cut gate is exclusive against mutation. Outstanding intervals and
+  reservations prevent a final cut. A failed cut leaves the registry open.
+  A successful cut seals all components together. Later admissions fail,
+  increment the diagnostic error count and do not acquire resources.
+  Repeated finalization returns the same snapshot.
+- Components begin at the current phase without invented earlier history.
+  Track four gauges, each unsigned 30-bit, and the maximum in each phase.
+  Carry the current value across a cut as the initial maximum. Invalid
+  changes leave the entire gauge intact. A disabled collector remains
+  unarmed but still checks phase names. A finalized collector cannot reopen.
+- Attribute each completed interval to its starting phase. Count crossings
+  separately. Cancellation and rejection release ownership and have separate
+  counts, with no latency observation. Include each completion in exactly one
+  histogram bucket. Report outstanding operations separately from completions.
+
+### Fault proxy reproducibility
+
+- Preserve the ordered release profiles and their hexadecimal seeds.
+  Seeded loss uses 1a2b3c4d, duplication 2a3b4c5d, reordering 3a4b5c6d,
+  fixed delay 4a5b6c7d, jitter 5a6b7c8d, burst loss 6a7b8c9d and recovery
+  7a8b9cad. Identical seeds, directions and arrival times must reproduce
+  both delivery schedules and per-cause totals, counting every copy.
+- Count burst packet positions from one independently per direction. A
+  black hole includes its start and excludes its end relative to the proxy
+  epoch. Both kinds of drop schedule no deliveries. Validate probabilities
+  within zero through one, nonnegative jitter and positive outage duration.
+- An empty or short-header packet cannot claim the initial client binding.
+  Once established, ignore unrelated peers before counting impairments.
+  Reply to the original client with the upstream bytes intact.
+
+### Native batch, loader and lifetime checks
+
+- Preserve FIFO order across event batches. Use the configured channel
+  capacity and distinguish a full queue from a disconnected one. Flush on
+  reaching the batch cap, the interval from the first dequeued event or
+  sender closure, whichever comes first.
+- The allocation probe allows one allocation for the initial promotion of
+  a vector-backed shared slice. Later slices and both owned and pre-shared
+  payload conversions must allocate nothing.
+- Example stream collection defaults to 256 KiB cumulatively and accepts
+  an explicit lower bound. Keep chunks in order at equality. Above the
+  bound, return the iterator and reject with a `RangeError` naming the byte limit.
+- Remember the canonical path only after successful native addon loading.
+  Allow the same file through aliases. Before loading any other copy, reject
+  it with a diagnostic identifying both paths and the duplicate addon.
+- Shared bind validation must work without Node builtins. Strip IPv6
+  brackets and refuse zone identifiers with the original input in the error.
+  Keep each successfully started native server alive independently of
+  JavaScript references until close. Failed starts retain no extra handle.
+- Clamp native stream batch targets to at least one byte and at most
+  1 MiB or the smaller receive window. A probe of a pending reader returns
+  immediately without an item. Pending and EOF both end the current batch.
+- The WASM loopback handshake probe returns an `OK` prefix only after both
+  peers report successful connection.

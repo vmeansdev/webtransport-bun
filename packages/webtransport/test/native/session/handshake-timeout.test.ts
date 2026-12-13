@@ -115,12 +115,43 @@ describe("handshakeLatency", () => {
 			rateLimits: OPEN_RATE_LIMITS,
 			onSession: () => {},
 		});
+		const port = server.address.port;
+		let peer = 0;
+		const replies: Buffer[] = [];
+		let hold = true;
+		const relay = await Bun.udpSocket({
+			hostname: "127.0.0.1",
+			port: 0,
+			socket: {
+				data(socket, data, sourcePort) {
+					if (sourcePort !== port) {
+						peer = sourcePort;
+						socket.send(data, port, "127.0.0.1");
+					} else if (hold) {
+						if (replies.length < 128) replies.push(Buffer.from(data));
+					} else {
+						socket.send(data, peer, "127.0.0.1");
+					}
+				},
+			},
+		});
 		try {
 			const started = performance.now();
+			const pending = connect(`https://127.0.0.1:${relay.port}/`, {
+				tls: { insecureSkipVerify: true },
+				limits: { handshakeTimeoutMs: 3000 },
+			});
+			pending.catch(() => {});
+			// Block only the TLS return flight. CONNECT cannot start yet.
+			while (!replies.length && performance.now() - started < 2000)
+				await Bun.sleep(5);
+			expect(replies.length).toBeGreaterThan(0);
+			expect(server.metricsSnapshot().handshakeLatency?.count ?? 0).toBe(0);
+			await Bun.sleep(120);
+			hold = false;
+			for (const reply of replies) relay.send(reply, peer, "127.0.0.1");
 			const session = await Promise.race([
-				connect(`https://127.0.0.1:${server.address.port}/`, {
-					tls: { insecureSkipVerify: true },
-				}),
+				pending,
 				Bun.sleep(5000).then(() => {
 					throw new Error("connect hung");
 				}),
@@ -131,9 +162,10 @@ describe("handshakeLatency", () => {
 			const h = server.metricsSnapshot().handshakeLatency;
 			expect(h?.count).toBe(1);
 			const serverMs = (h?.sumSecs ?? 0) * 1000;
-			expect(serverMs).toBeGreaterThan(0.1);
+			expect(serverMs).toBeGreaterThanOrEqual(110);
 			expect(serverMs).toBeLessThanOrEqual(clientMs);
 		} finally {
+			relay.close();
 			await server.close();
 			cert.cleanup();
 		}

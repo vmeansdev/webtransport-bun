@@ -1534,3 +1534,44 @@ fn disconnected_ring_clears_only_a_restored_priority_mark() {
         }
     }
 }
+
+#[test]
+fn flusher_honors_sticky_failure_before_dequeue_and_nonzero_batch_wait() {
+    let packet = Transmit {
+        destination: "127.0.0.1:1234".parse().unwrap(),
+        ecn: None,
+        contents: &[1],
+        segment_size: None,
+        src_ip: None,
+    };
+    for already_failed in [true, false] {
+        let backpressure = Backpressure::default();
+        let (tx, rx) = sync_channel(2);
+        tx.send(QueuedTransmit::new(&packet, None)).unwrap();
+        // Keep the sender connected only for the timed receive. Disconnect
+        // before testing sticky failure so a broken guard cannot spin.
+        let mut sender = Some(tx);
+        if already_failed {
+            backpressure.fail(io::ErrorKind::BrokenPipe.into());
+            sender.take();
+        }
+        let wait = Duration::from_millis(40);
+        let start = Instant::now();
+        let mut batches = Vec::new();
+        run_flusher(rx, 2, wait, &backpressure, |batch| {
+            batches.push((batch.len(), start.elapsed()));
+            sender.take();
+            Ok(())
+        });
+        if already_failed {
+            assert!(batches.is_empty(), "terminal output must never flush");
+        } else {
+            assert_eq!(batches.len(), 1);
+            assert_eq!(batches[0].0, 1);
+            assert!(
+                batches[0].1 >= wait,
+                "partial batch flushed before its wait elapsed"
+            );
+        }
+    }
+}
