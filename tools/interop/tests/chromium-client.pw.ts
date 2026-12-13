@@ -148,12 +148,11 @@ test.describe("Chromium WebTransport client", () => {
 				const reader = stream.readable.getReader();
 
 				const enc = new TextEncoder();
-				await writer.write(enc.encode("chunk1"));
+				await writer.write(enc.encode("\uFEFFchunk1"));
 				await writer.write(enc.encode("chunk2"));
 				await writer.close();
 
-				const chunks: string[] = [];
-				const dec = new TextDecoder();
+				const bytes: number[] = [];
 				while (true) {
 					const { done, value } = await readWithTimeout(
 						reader,
@@ -161,11 +160,11 @@ test.describe("Chromium WebTransport client", () => {
 						"chromium client bidi echo read",
 					);
 					if (done) break;
-					chunks.push(dec.decode(value));
+					for (const byte of value) bytes.push(byte);
 				}
 				await wt.close();
 
-				return chunks.join("");
+				return bytes;
 			},
 			{
 				h: hashBase64,
@@ -173,6 +172,6 @@ test.describe("Chromium WebTransport client", () => {
 			},
 		);
 
-		expect(result).toBe("chunk1chunk2");
+		expect(result).toEqual([...new TextEncoder().encode("\uFEFFchunk1chunk2")]);
 	});
 });

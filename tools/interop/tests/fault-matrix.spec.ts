@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import {
@@ -46,8 +46,8 @@ test("seeded UDP fault matrix recovers without privileged network mutation", asy
 	await page.goto(resolveInteropHealthUrl());
 	const sourceCommit =
 		process.env.GITHUB_SHA ?? process.env.WT_CANDIDATE_SHA ?? "local-unbound";
-	if (process.env.CI === "true") {
-		expect(sourceCommit).not.toBe("local-unbound");
+	if (process.env.CI === "true" || sourceCommit !== "local-unbound") {
+		expect(sourceCommit).toMatch(/^[a-f0-9]{40}$/i);
 	}
 	const evidence: {
 		schemaVersion: number;
@@ -152,7 +152,7 @@ test("seeded UDP fault matrix recovers without privileged network mutation", asy
 							15_000,
 							`fault matrix ${profileName} closed`,
 						);
-						return new TextDecoder().decode(joined);
+						return Array.from(joined);
 					},
 					{
 						hash: getCertHashBase64(),
@@ -162,12 +162,12 @@ test("seeded UDP fault matrix recovers without privileged network mutation", asy
 					},
 				);
 				const expected = `fault-matrix-${profile.name}`;
-				expect(result).toBe(expected);
+				expect(result).toEqual([...new TextEncoder().encode(expected)]);
 				const snapshot = proxy.engine.evidence();
 				const scenario = {
 					profile: { ...profile },
 					stats: snapshot.stats,
-					payload: result,
+					payload: expected,
 					durationMs: Date.now() - started,
 				};
 				assertEffectWasInjected(scenario);
@@ -188,6 +188,9 @@ test("seeded UDP fault matrix recovers without privileged network mutation", asy
 		await writeFile(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
 	}
 
-	expect(evidence.status).toBe("passed");
-	expect(evidence.scenarios).toHaveLength(RELEASE_FAULT_PROFILES.length);
+	const saved = JSON.parse(await readFile(evidencePath, "utf8"));
+	expect(saved).toMatchObject({ status: "passed", sourceCommit });
+	expect(saved.scenarios.map((row: ScenarioEvidence) => row.profile)).toEqual(
+		RELEASE_FAULT_PROFILES,
+	);
 });
