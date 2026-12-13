@@ -17,7 +17,7 @@ fn an_explicit_qpack_capacity_wins_over_the_boolean() {
         })),
         h3::QpackLocalSettings {
             max_table_capacity: 8192,
-            max_blocked_streams: h3::DEFAULT_QPACK_BLOCKED_STREAMS,
+            max_blocked_streams: 16,
         }
     );
 
@@ -28,21 +28,31 @@ fn an_explicit_qpack_capacity_wins_over_the_boolean() {
             "enableDynamicQpack": true,
             "qpackMaxTableCapacity": 0,
         })),
-        h3::QpackLocalSettings::disabled()
+        h3::QpackLocalSettings {
+            max_table_capacity: 0,
+            max_blocked_streams: 0
+        }
     );
 
     assert_eq!(
         parse_qpack_settings(&serde_json::json!({ "enableDynamicQpack": true })),
-        h3::QpackLocalSettings::default()
+        h3::QpackLocalSettings {
+            max_table_capacity: 4096,
+            max_blocked_streams: 16
+        }
     );
 
     assert_eq!(
         parse_qpack_settings(&serde_json::json!({})),
-        h3::QpackLocalSettings::disabled()
+        h3::QpackLocalSettings {
+            max_table_capacity: 0,
+            max_blocked_streams: 0
+        }
     );
 }
 
-/// Both bounds hold whichever option asked for the capacity.
+/// The public options validator rejects oversized settings. This exercises
+/// the internal bridge's defensive bounds if that validation is bypassed.
 #[test]
 fn qpack_settings_stay_within_the_hard_caps() {
     assert_eq!(
@@ -51,8 +61,8 @@ fn qpack_settings_stay_within_the_hard_caps() {
             "qpackBlockedStreams": u64::MAX,
         })),
         h3::QpackLocalSettings {
-            max_table_capacity: super::QPACK_MAX_TABLE_CAPACITY_HARD_CAP,
-            max_blocked_streams: super::QPACK_MAX_BLOCKED_STREAMS_HARD_CAP,
+            max_table_capacity: 65_536,
+            max_blocked_streams: 128,
         }
     );
 }

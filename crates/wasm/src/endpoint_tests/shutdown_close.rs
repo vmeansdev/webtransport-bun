@@ -6,18 +6,9 @@ fn lose_transmits(ep: &mut WtEndpoint) {
     ep.poll_transmits(Instant::now(), &mut pkts);
 }
 
-fn client_saw_close(events: &[WtEvent]) -> bool {
-    events.iter().any(|ev| {
-        matches!(
-            ev,
-            WtEvent::ConnectionClosed { .. } | WtEvent::SessionClosed { .. }
-        )
-    })
-}
-
 #[test]
 fn close_all_sends_the_connection_close_while_stream_data_waits_on_congestion() {
-    let (mut server, mut client, _cid) = establish_pair(2);
+    let (mut server, mut client, cid) = establish_pair(2);
     drain(&mut client);
     drain(&mut server);
     let sconn = conn(&server);
@@ -26,10 +17,13 @@ fn close_all_sends_the_connection_close_while_stream_data_waits_on_congestion() 
     // the rest of the stream data stays queued.
     lose_transmits(&mut server);
 
-    server.close_all(0, b"endpoint closed", Instant::now());
+    server.close_all(73, b"endpoint closed", Instant::now());
     relay_server_to_client(&mut server, &mut client);
     assert!(
-        client_saw_close(&drain(&mut client)),
+        drain(&mut client).iter().any(|event| matches!(
+            event,
+            WtEvent::ConnectionClosed { conn, code: 73, .. } if *conn == cid
+        )),
         "the client must receive the CONNECTION_CLOSE"
     );
 }

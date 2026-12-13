@@ -2,17 +2,15 @@
 // per-session close semantics, close-code propagation, and IPv6 addressing.
 
 import { describe, expect, test } from "bun:test";
+import { E_TLS } from "../../../src/shared/errors.js";
 import {
 	connectWasm,
 	serveOverUdp,
 	type WasmSession,
 } from "../../../src/wasm/api.js";
-import {
-	formatAddr,
-	type WasmModule,
-} from "../../../src/wasm/endpoint/endpoint.js";
+import { formatAddr } from "../../../src/wasm/endpoint/endpoint.js";
 import { BunUdpTransport } from "../../../src/wasm/transport/bun-udp.js";
-import { E_TLS } from "../../../src/shared/errors.js";
+import { withTimeout } from "../../helpers/harness.js";
 import {
 	loadWasmModule,
 	wasmAvailable,
@@ -80,9 +78,9 @@ describe("cert pinning (serverCertificateHashes model)", () => {
 			const got = new Promise<string>((res) =>
 				ok.session.onDatagram((d) => res(dec.decode(d))),
 			);
-			ok.session.sendDatagram(enc.encode("pinned-ok"));
-			expect(await got).toBe("pinned-ok");
-			ok.manager.close();
+			await ok.session.sendDatagram(enc.encode("pinned-ok"));
+			expect(await withTimeout(got, 5000, "pinned echo")).toBe("pinned-ok");
+			await ok.manager.close();
 			udpOk.close();
 
 			// Wrong pin: the TLS handshake must fail and connectWasm reject with
@@ -102,13 +100,12 @@ describe("cert pinning (serverCertificateHashes model)", () => {
 				(error: unknown) => error,
 			);
 			expect((rejected as { code?: string }).code).toBe(E_TLS);
-			expect(String(rejected)).toContain(
-				"E_TLS: handshake failed with TLS alert",
-			);
+			expect(rejected).toMatchObject({
+				message: "E_TLS: handshake failed with TLS alert 49",
+			});
 			udpBad.close();
 
-			srv.manager.close();
-			srv.udp.close();
+			await srv.manager.close();
 		},
 		30_000,
 	);
@@ -118,17 +115,35 @@ describe("connection lifecycle", () => {
 	test.skipIf(!wasmAvailable)(
 		"ready rejects when the server is unreachable",
 		async () => {
-			// Nothing listens on this port; the idle timeout must reject ready.
-			const udp = await BunUdpTransport.connect("127.0.0.1", 47859);
-			const t0 = Date.now();
-			await expect(
-				connectWasm(wasm, udp, "localhost", "127.0.0.1:0", "127.0.0.1:47859", {
-					limits: { handshakeTimeoutMs: 100, idleTimeoutMs: 1000 },
-				}),
-			).rejects.toThrow(/E_HANDSHAKE_TIMEOUT/);
-			// The configured handshake deadline bounds an unreachable peer.
-			expect(Date.now() - t0).toBeLessThan(1_000);
-			udp.close();
+			// Keep the peer port reserved and discard every handshake packet.
+			const sink = await BunUdpTransport.bind("127.0.0.1", 0);
+			try {
+				const port = sink.localPort as number;
+				const udp = await BunUdpTransport.connect("127.0.0.1", port);
+				try {
+					const t0 = performance.now();
+					await expect(
+						connectWasm(
+							wasm,
+							udp,
+							"localhost",
+							"127.0.0.1:0",
+							`127.0.0.1:${port}`,
+							{
+								limits: { handshakeTimeoutMs: 100, idleTimeoutMs: 1000 },
+							},
+						),
+					).rejects.toMatchObject({ code: "E_HANDSHAKE_TIMEOUT" });
+					const elapsed = performance.now() - t0;
+					// Allow one millisecond of timer quantization.
+					expect(elapsed).toBeGreaterThanOrEqual(99);
+					expect(elapsed).toBeLessThan(1_000);
+				} finally {
+					udp.close();
+				}
+			} finally {
+				sink.close();
+			}
 		},
 		30_000,
 	);
@@ -164,7 +179,7 @@ describe("connection lifecycle", () => {
 			// promptly (not after a 10s idle timeout).
 			const t0 = Date.now();
 			srv.sessions[0]?.close({ code: 42, reason: "kick" });
-			const aClosed = await a.session.closed;
+			const aClosed = await withTimeout(a.session.closed, 5000, "peer close");
 			expect(aClosed.code).toBe(42);
 			expect(aClosed.reason).toBe("kick");
 			expect(Date.now() - t0).toBeLessThan(5_000);
@@ -173,15 +188,16 @@ describe("connection lifecycle", () => {
 			const echoed = new Promise<string>((res) =>
 				b.session.onDatagram((d) => res(dec.decode(d))),
 			);
-			b.session.sendDatagram(enc.encode("b-alive"));
-			expect(await echoed).toBe("b-alive");
+			await b.session.sendDatagram(enc.encode("b-alive"));
+			expect(await withTimeout(echoed, 5000, "live session echo")).toBe(
+				"b-alive",
+			);
 
-			a.manager.close();
-			b.manager.close();
+			await a.manager.close();
+			await b.manager.close();
 			udpA.close();
 			udpB.close();
-			srv.manager.close();
-			srv.udp.close();
+			await srv.manager.close();
 		},
 		30_000,
 	);
@@ -201,20 +217,27 @@ describe("connection lifecycle", () => {
 				{ certHashBase64: srv.certHashBase64 },
 			);
 
+			let draining = false;
+			void c.session.draining.then(() => {
+				draining = true;
+			});
+			await Bun.sleep(0);
+			expect(draining).toBe(false);
 			expect(srv.sessions[0]?.drain()).toBe(true);
-			await c.session.draining;
+			await withTimeout(c.session.draining, 5000, "session drain");
 
 			// Draining is advisory: the session still works afterwards.
 			const echoed = new Promise<string>((res) =>
 				c.session.onDatagram((d) => res(dec.decode(d))),
 			);
-			c.session.sendDatagram(enc.encode("still-here"));
-			expect(await echoed).toBe("still-here");
+			await c.session.sendDatagram(enc.encode("still-here"));
+			expect(await withTimeout(echoed, 5000, "live session echo")).toBe(
+				"still-here",
+			);
 
-			c.manager.close();
+			await c.manager.close();
 			udp.close();
-			srv.manager.close();
-			srv.udp.close();
+			await srv.manager.close();
 		},
 		30_000,
 	);
@@ -234,13 +257,18 @@ describe("connection lifecycle", () => {
 				{ certHashBase64: srv.certHashBase64 },
 			);
 
+			let draining = false;
+			void c.session.draining.then(() => {
+				draining = true;
+			});
+			await Bun.sleep(0);
+			expect(draining).toBe(false);
 			c.session.close({ code: 7, reason: "local" });
-			await c.session.draining;
+			await withTimeout(c.session.draining, 5000, "session drain");
 
-			c.manager.close();
+			await c.manager.close();
 			udp.close();
-			srv.manager.close();
-			srv.udp.close();
+			await srv.manager.close();
 		},
 		30_000,
 	);

@@ -99,11 +99,14 @@ describe("serveOverUdp endpoint cleanup", () => {
 
 	test("does not free the endpoint when startup succeeds", async () => {
 		const closed: number[] = [];
+		let udpCloses = 0;
 		const transport: UdpTransport = {
 			localPort: 4433,
 			send() {},
 			onPacket() {},
-			close() {},
+			close() {
+				udpCloses++;
+			},
 		};
 		const started = await serveOverUdp(
 			fakeWasm(closed),
@@ -115,7 +118,14 @@ describe("serveOverUdp endpoint cleanup", () => {
 			},
 		);
 		// Ownership transferred to the manager; serveOverUdp must not free it.
-		expect(closed).toEqual([]);
-		expect(started.localPort).toBe(4433);
+		try {
+			expect(closed).toEqual([]);
+			expect(udpCloses).toBe(0);
+			expect(started.localPort).toBe(4433);
+		} finally {
+			await started.manager.close();
+		}
+		expect(closed).toEqual([77]);
+		expect(udpCloses).toBe(1);
 	});
 });
