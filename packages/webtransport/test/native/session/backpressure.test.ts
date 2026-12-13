@@ -223,13 +223,16 @@ describe("backpressure (P0-C)", () => {
 		try {
 			const queued = await waitFor(
 				() => client.metricsSnapshot().queuedBytes,
-				(value) => value > 0,
+				(value) => value >= 512,
 				3000,
-				50,
+				10,
 				"backpressure client receive queued bytes",
 			);
-			expect(queued).toBeGreaterThan(0);
-			expect(queued).toBeLessThanOrEqual(512);
+			expect(queued).toBe(512);
+			for (let i = 0; i < 10; i++) {
+				await Bun.sleep(10);
+				expect(client.metricsSnapshot().queuedBytes).toBe(512);
+			}
 		} finally {
 			client.close();
 			await server.close();

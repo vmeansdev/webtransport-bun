@@ -267,42 +267,80 @@ describe("native 0-RTT", () => {
 		HANDSHAKE_TEST_TIMEOUT_MS,
 	);
 
-	it(
-		"allowEarlySession still establishes a working resumed session",
-		async () => {
-			const port = nextPort(24360, 2000);
-			const name = "early.test";
-			let sessionCount = 0;
-			const server = createServer({
-				port,
-				tls: { certPem: "", keyPem: "" },
-				enable0Rtt: true,
-				allowEarlySession: true,
-				onSession: () => {
-					sessionCount++;
-				},
-			});
-			try {
-				await primeTicket(port, name);
-
-				const second = await connect(
-					`https://127.0.0.1:${port}`,
-					clientOpts(name, true),
-				);
-				expect(second.has0Rtt).toBe(true);
-				expect(await waitUntil(() => second.handshakeConfirmed, 3000)).toBe(
-					true,
-				);
-				expect(second.accepted0Rtt).toBe(true);
-				expect(await waitUntil(() => sessionCount === 2, 3000)).toBe(true);
-				second.close();
-				await second.closed;
-			} finally {
-				await server.close();
-			}
-		},
-		HANDSHAKE_TEST_TIMEOUT_MS,
-	);
+	for (const allowEarlySession of [false, true])
+		it(
+			`resumed dispatch while handshake replies are held (allowEarlySession=${allowEarlySession})`,
+			async () => {
+				const port = nextPort(24360, 2000);
+				const name = `early-${allowEarlySession}.test`;
+				const confirmations: boolean[] = [];
+				const server = createServer({
+					port,
+					tls: { certPem: "", keyPem: "" },
+					enable0Rtt: true,
+					allowEarlySession,
+					onSession(session) {
+						confirmations.push(session.handshakeConfirmed);
+					},
+				});
+				let peer = 0;
+				let hold = false;
+				const replies: Buffer[] = [];
+				// Hold only the return leg during resumption. The server sees the early request,
+				// but the client cannot complete the handshake until replies are released.
+				const relay = await Bun.udpSocket({
+					hostname: "127.0.0.1",
+					port: 0,
+					socket: {
+						data(socket, data, sourcePort) {
+							if (sourcePort === port) {
+								if (!peer) return;
+								if (hold) {
+									if (replies.length < 128) replies.push(Buffer.from(data));
+									return;
+								}
+								socket.send(data, peer, "127.0.0.1");
+							} else {
+								peer = sourcePort;
+								socket.send(data, port, "127.0.0.1");
+							}
+						},
+					},
+				});
+				try {
+					await primeTicket(relay.port, name);
+					hold = true;
+					const pending = connect(
+						`https://127.0.0.1:${relay.port}`,
+						clientOpts(name, true),
+					);
+					pending.catch(() => {});
+					const early = await waitUntil(() => confirmations.length === 2, 1500);
+					hold = false;
+					for (const bytes of replies) relay.send(bytes, peer, "127.0.0.1");
+					const second = await pending;
+					try {
+						expect(second.has0Rtt).toBe(true);
+						expect(await waitUntil(() => second.handshakeConfirmed, 3000)).toBe(
+							true,
+						);
+						expect(second.accepted0Rtt).toBe(true);
+						expect(early).toBe(allowEarlySession);
+						expect(
+							await waitUntil(() => confirmations.length === 2, 3000),
+						).toBe(true);
+						expect(confirmations).toEqual([true, !allowEarlySession]);
+					} finally {
+						second.close();
+						await second.closed;
+					}
+				} finally {
+					relay.close();
+					await server.close();
+				}
+			},
+			HANDSHAKE_TEST_TIMEOUT_MS,
+		);
 
 	it(
 		"vault export/import is an opaque, consume-once, process-local round trip",

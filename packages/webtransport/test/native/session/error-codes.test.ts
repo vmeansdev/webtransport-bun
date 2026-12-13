@@ -214,7 +214,8 @@ describe("P0.2 stable error codes", () => {
 			if (!err) await Promise.race([errPromise, Bun.sleep(500)]);
 			expect(err).toBeDefined();
 			expect(err).toBeInstanceOf(Error);
-			expect((err as Error).message).toContain(E_STOP_SENDING);
+			expect(err).toBeInstanceOf(WebTransportError);
+			expect(err).toMatchObject({ code: E_STOP_SENDING });
 		});
 	}, 15000);
 
@@ -265,7 +266,8 @@ describe("P0.2 stable error codes", () => {
 			await Promise.race([errPromise, Bun.sleep(3000)]);
 
 			expect(err).toBeDefined();
-			expect(String((err as Error).message ?? err)).toContain(E_STREAM_RESET);
+			expect(err).toBeInstanceOf(WebTransportError);
+			expect(err).toMatchObject({ code: E_STREAM_RESET });
 		});
 	}, 15000);
 });

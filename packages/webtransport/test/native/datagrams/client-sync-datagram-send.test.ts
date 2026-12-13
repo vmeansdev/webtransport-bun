@@ -17,6 +17,7 @@
 import { describe, expect, it } from "bun:test";
 import { connect, createServer } from "../../../src/index.js";
 import { __TESTING__ } from "../../../src/internal.js";
+import { sendNativeDatagram } from "../../../src/native/session/session-common.js";
 import { generateCertForNames } from "../../helpers/certs.js";
 import { forEachWithTimeout } from "../../helpers/harness.js";
 
@@ -37,7 +38,7 @@ describe("client promise-free datagram send", () => {
 		);
 	});
 
-	it("carries real client datagrams without the parking path", async () => {
+	it("delivers a majority of loopback datagrams", async () => {
 		const cert = generateCertForNames(["localhost", "127.0.0.1"]);
 		expect(cert).not.toBeNull();
 
@@ -84,4 +85,30 @@ describe("client promise-free datagram send", () => {
 			cert.cleanup();
 		}
 	}, 30_000);
+});
+
+it("takes the sync path on success and parks once on would-block", async () => {
+	for (const status of [undefined, "E_WOULD_BLOCK"]) {
+		const calls: string[] = [];
+		await sendNativeDatagram(
+			{
+				trySendDatagram(bytes: Buffer) {
+					calls.push(`try ${bytes.toString("hex")}`);
+					return status;
+				},
+				async sendDatagram(bytes: Buffer) {
+					calls.push(`park ${bytes.toString("hex")}`);
+				},
+			} as never,
+			false,
+			Uint8Array.of(42),
+		);
+		expect(calls).toEqual(
+			process.env.WEBTRANSPORT_DATAGRAM_SEND_SYNC === "0"
+				? ["park 2a"]
+				: status
+					? ["try 2a", "park 2a"]
+					: ["try 2a"],
+		);
+	}
 });

@@ -58,7 +58,8 @@ async function tryConnectOnce(
 ): Promise<Awaited<ReturnType<typeof connect>> | null> {
 	try {
 		return await connect(url, opts);
-	} catch {
+	} catch (error) {
+		if ((error as { code?: string })?.code !== "E_RATE_LIMITED") throw error;
 		return null;
 	}
 }
@@ -175,7 +176,7 @@ describe("fairness and abuse resistance (P2.3)", () => {
 		}
 	}, 15000);
 
-	it("per-IP burst: at most burst connections succeed, excess rejected with rate limit", async () => {
+	it("per-IP burst: successes respect the burst plus elapsed refill periods, excess rejected with rate limit", async () => {
 		const burst = 3;
 		const { port, server } = trackedCreateServerWithPortRetry(
 			12100,
@@ -193,6 +194,7 @@ describe("fairness and abuse resistance (P2.3)", () => {
 			}),
 		);
 
+		const started = performance.now();
 		const results = await Promise.all(
 			Array.from({ length: burst + 5 }, () =>
 				tryConnectOnce(`https://127.0.0.1:${port}`, {
@@ -204,7 +206,9 @@ describe("fairness and abuse resistance (P2.3)", () => {
 		const succeeded = results.filter((r) => r !== null).length;
 		const rejected = results.filter((r) => r === null).length;
 
-		expect(succeeded).toBeLessThanOrEqual(burst + 1);
+		const refills = Math.floor((performance.now() - started) / 1000);
+		expect(succeeded).toBeGreaterThan(0);
+		expect(succeeded).toBeLessThanOrEqual(burst + refills);
 		expect(rejected).toBeGreaterThanOrEqual(1);
 
 		const m = server.metricsSnapshot();

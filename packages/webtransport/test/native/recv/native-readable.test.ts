@@ -247,3 +247,64 @@ describe("direct native readable (fix B)", () => {
 		expect((await end).done).toBe(true);
 	});
 });
+
+describe("direct pull lifecycle on owner failure", () => {
+	for (const phase of ["before pull", "during pull"]) {
+		it("preserves the release cause " + phase, async () => {
+			const h = scriptedHandle();
+			const o = ownerFor(h.handle);
+			const cause = Error("session closed");
+			const pulls: string[] = [];
+			o.owner.onPullStart = () => pulls.push("start");
+			o.owner.onPullEnd = () => pulls.push("end");
+			o.owner.releasedError = () => cause;
+			if (phase === "before pull") o.release();
+			const reader = __TESTING__
+				.createNativeByteReadableForTests(o.owner)
+				.getReader();
+			const pending = readWithTimeout(reader, READ_MS, "release failure");
+			if (phase === "during pull") {
+				await tick();
+				expect(h.reads).toBe(1);
+				o.release();
+				h.settle(Error("late native rejection"));
+			}
+			await expect(pending).rejects.toBe(cause);
+			await tick();
+			expect(pulls).toEqual(["start", "end"]);
+			expect(o.events).toEqual([]);
+		});
+	}
+	for (const phase of ["pull", "read ahead"]) {
+		it("surfaces synchronous owner failures during " + phase, async () => {
+			const h = scriptedHandle();
+			const o = ownerFor(h.handle);
+			const cause = Error("cannot begin read");
+			let attempts = 0;
+			let ends = 0;
+			o.owner.onRead = () => {
+				attempts++;
+				if (attempts === (phase === "pull" ? 1 : 2)) throw cause;
+			};
+			o.owner.onPullEnd = () => {
+				ends++;
+			};
+			const reader = __TESTING__
+				.createNativeByteReadableForTests(o.owner)
+				.getReader();
+			const pending = readWithTimeout(reader, READ_MS, "owner failure");
+			if (phase === "pull") await expect(pending).rejects.toBe(cause);
+			else {
+				await tick();
+				h.settle(Uint8Array.of(9));
+				expect((await pending).value).toEqual(Uint8Array.of(9));
+				await expect(
+					readWithTimeout(reader, READ_MS, "late failure"),
+				).rejects.toBe(cause);
+			}
+			await tick();
+			expect(ends).toBe(1);
+			expect(h.reads).toBe(phase === "pull" ? 0 : 1);
+		});
+	}
+});

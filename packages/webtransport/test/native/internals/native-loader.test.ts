@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { existsSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import {
 	candidateAddonPaths,
@@ -185,10 +186,17 @@ describe("candidateAddonPaths", () => {
 
 describe("real loader", () => {
 	const root = resolve(import.meta.dir, "../../../../..");
-	const supported = (SUPPORTED_NATIVE_TARGETS as readonly string[]).includes(
-		`${process.platform}-${process.arch}`,
-	);
-
+	const supported = resolveNativeTarget(
+		process.platform,
+		process.arch,
+		detectLibc(
+			process.platform,
+			(process as unknown as { report?: Parameters<typeof detectLibc>[1] })
+				.report,
+			existsSync,
+			process.arch,
+		),
+	).supported;
 	async function runScript(code: string, env: Record<string, string> = {}) {
 		const proc = Bun.spawn(["bun", "-e", code], {
 			cwd: root,
