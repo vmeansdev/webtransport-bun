@@ -2,6 +2,7 @@
 
 # ID -> (file, unique context, boolean expression within that context).
 TARGETS = {
+    1506: ("crates/native/src/spawn_tracked.rs", None, "            f();"),
     12: ('crates/native/src/client/config.rs', None, 'ca_pem.is_some() || !pinned_hashes.is_empty()'),
     65: ('crates/native/src/client/tls.rs', None, '!pinned_hashes.is_empty()'),
     142: ('crates/native/src/client_stream/send_admission_server.rs', None, 'session.stream_send_line.offer_front(ticket, &session, self) == Offer::Woken'),
@@ -23,6 +24,7 @@ TARGETS = {
 
 # (test name, required failure fragments). One explicit equivalent case.
 RUST = {
+    1506: ("spawn_tracked::tests::drop_guard_releases_exactly_one_slot_unless_the_callback_was_taken", ["armed guard must release once"]),
     142: ("client_stream::send_admission_server_tests::a_session_joining_behind_an_ineligible_front_removes_it",
           ["b is the front now"]),
     150: ("client_stream::send_admission_server::offer_front_wakes_only_the_current_ticket",
@@ -70,8 +72,9 @@ import owner_cases
 import platform_cases
 import ring_cases
 import ts_cases
+import source_cases
 
-for cases in (bidi_cases, owner_cases, platform_cases, ring_cases, ts_cases):
+for cases in (bidi_cases, owner_cases, platform_cases, ring_cases, ts_cases, source_cases):
     if TARGETS.keys() & cases.TARGETS.keys():
         raise ValueError(f"duplicate target in {cases.__name__}")
     TARGETS.update(cases.TARGETS)

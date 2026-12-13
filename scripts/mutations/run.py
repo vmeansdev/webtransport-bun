@@ -11,6 +11,7 @@ import tempfile
 from build import ROOT, compile_target, environment, instrument, run, snapshot
 from targets import ADDON, RUST, TARGETS, CONTAINED
 from aggregate import supported_ids
+import source_cases
 
 PHASES = ("original", "inverted", "restored")
 
@@ -80,7 +81,7 @@ def probe(number, binary, work, output, revision):
         results.append(evaluate(code, log.read_text(errors="replace"),
                                 trace.read_text() if trace.exists() else "",
                                 number, name, inverted, fragments))
-    return dict(revision=revision, host=sys.platform, id=number, contained=number in CONTAINED, test=name, target=TARGETS[number][0],
+    return dict(revision=revision, host=sys.platform, id=number, structural=number in source_cases.TARGETS, contained=number in CONTAINED, test=name, target=TARGETS[number][0],
                 phases=dict(zip(PHASES, results)), disposition=disposition(number, results))
 
 
@@ -96,8 +97,8 @@ def main():
         print(f"Requires another host: {sorted(unavailable)}", flush=True)
     if unavailable.intersection(ids):
         parser.error("requested mutation is unavailable on this host")
-    if len(TARGETS) != 49:
-        parser.error("expected 49 targets")
+    if len(TARGETS) != 55:
+        parser.error("expected 55 targets")
     if set(TARGETS) != RUST.keys() | ADDON.keys() or RUST.keys() & ADDON.keys():
         parser.error("manifest mismatch")
     if len(set(ids)) != len(ids) or set(ids) - TARGETS.keys():

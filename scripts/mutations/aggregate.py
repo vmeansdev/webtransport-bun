@@ -13,7 +13,7 @@ WINDOWS = {252, 393}
 REQUIRED = {
     12, 40, 65, 82, 91, 142, 150, 161, 166, 231, 260, 261, 262,
     275, 286, 295, 356, 357, 360, 367, 368, 369, *range(482, 499),
-    520, 678, 722, 792, 794,
+    520, 678, 722, 792, 794, *range(1501, 1507),
 } | LINUX | WINDOWS
 
 
@@ -52,6 +52,8 @@ def validate_row(row, revision):
         raise ValueError(f"{number}: incorrect target or test")
     if row.get("contained") is not (number in CONTAINED):
         raise ValueError(f"{number}: incorrect containment classification")
+    if row.get("structural") is not (1501 <= number <= 1505):
+        raise ValueError(f"{number}: incorrect structural classification")
     equivalent = number == 678
     phases = {"original": "pass", "inverted": "pass" if equivalent else "detected",
               "restored": "pass"}

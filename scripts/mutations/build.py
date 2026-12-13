@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tarfile
 
+import source_cases
 from targets import CONTAINED, RUST, TARGETS, ring_cases, ts_cases
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -76,6 +77,7 @@ def instrument(work, ids):
     if set(ids) & ts_cases.TARGETS.keys():
         ts_cases.instrument(work, [n for n in ids if n in ts_cases.TARGETS])
     ids = [n for n in ids if n not in ts_cases.TARGETS]
+    source_cases.prepare(work, ids)
     if set(ids) & ring_cases.TARGETS.keys():
         ring_cases.prepare(work, ids)
     guards = "\n".join(
@@ -87,7 +89,16 @@ def instrument(work, ids):
         path, context, expression = TARGETS[number]
         file = work / path
         crates.add(work.joinpath(*Path(path).parts[:2]))
+        if number in source_cases.TARGETS:
+            continue
         text = file.read_text()
+        if number == 1506:
+            # Drop the captured callback without invoking it only in this test.
+            anchor = expression
+            if text.count(anchor) != 1:
+                raise ValueError("ambiguous or missing DropGuard callback")
+            file.write_text(text.replace(anchor, "            if crate::mutation_probe(1506, true) { f(); }"))
+            continue
         # A change in surrounding control flow invalidates the 678 proof.
         if number == 678 and hashlib.sha256(text.encode()).hexdigest() != (
             "f14bef5c7d00bfb3deeeb116f211ebe590b079490ada568819cfa0a98f51d07d"

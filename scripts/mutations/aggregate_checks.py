@@ -15,6 +15,7 @@ def fixture(number):
     return {
         "id": number,
         "revision": REVISION,
+        "structural": 1501 <= number <= 1505,
         "contained": number in (40, 161, 260, 261, 262) or 482 <= number <= 498,
         "host": "win32" if number in (252, 393) else "linux",
         "target": TARGETS[number][0],
@@ -44,9 +45,15 @@ class AggregateChecks(unittest.TestCase):
     def test_complete_ledgers_in_reverse_order(self):
         self.write()
         results = aggregate(REVISION, reversed(self.directories))
-        self.assertEqual(len(results), 49)
+        self.assertEqual(len(results), 55)
         self.assertEqual([r["id"] for r in results], sorted(TARGETS))
         self.assertEqual([r["id"] for r in results if r["disposition"] == "equivalent"], [678])
+
+    def test_structural_detection_cannot_be_counted_as_execution(self):
+        self.rows[1501]["structural"] = False
+        self.write()
+        with self.assertRaisesRegex(ValueError, "incorrect structural classification"):
+            aggregate(REVISION, self.directories)
 
     def test_platform_partition(self):
         self.assertEqual(supported_ids("win32"), {252, 393})

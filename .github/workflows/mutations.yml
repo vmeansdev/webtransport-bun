@@ -51,7 +51,7 @@ jobs:
           retention-days: 7
 
   reconcile:
-    name: Verify all 49 mutation probes
+    name: Verify all 55 mutation probes
     needs: probes
     runs-on: ubuntu-24.04
     timeout-minutes: 5
