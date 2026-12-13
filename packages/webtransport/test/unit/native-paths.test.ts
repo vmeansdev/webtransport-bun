@@ -370,3 +370,33 @@ test("an empty addon search is distinct from a missing second copy", () => {
 	const request = resolve(import.meta.dir, "absent-copy.node");
 	expect(() => requireNativeAddon(request)).toThrow(request);
 });
+
+test("the active addon's batch snapshots isolate overlapping input views", () => {
+	const config = __TESTING__.datagramBatchConfigForTests();
+	expect(Object.isFrozen(config)).toBe(true);
+	expect(config.defaultBatchSize).toBe(64);
+	expect(config.maxBatchSize).toBe(256);
+	expect(config.diagnosticsEnabled).toBe(
+		process.env.WEBTRANSPORT_DATAGRAM_BATCH_DIAGNOSTICS === "1",
+	);
+	const mode = __TESTING__.nativePayloadDeliveryModeForTests();
+	expect(mode).toBe(
+		process.env.WEBTRANSPORT_PAYLOAD_DELIVERY === "buffer-copy"
+			? "buffer-copy"
+			: "arraybuffer",
+	);
+	expect(__TESTING__.nativePayloadEngineOwnedMaxBytesForTests()).toBe(262144);
+
+	const source = Buffer.from([91, 1, 2, 3, 92]);
+	const batch = __TESTING__.materializePayloadBatchForTests([
+		source.subarray(1, 3),
+		new Uint8Array(source.buffer, source.byteOffset + 2, 2),
+	]);
+	if (!batch || batch.length !== 2) throw new Error("expected two payloads");
+	source.fill(0);
+	expect(Array.from(batch[0]!)).toEqual([1, 2]);
+	expect(Array.from(batch[1]!)).toEqual([2, 3]);
+	batch[0]![1] = 77;
+	expect(batch[1]![0]).toBe(2);
+	expect(source[2]).toBe(0);
+});

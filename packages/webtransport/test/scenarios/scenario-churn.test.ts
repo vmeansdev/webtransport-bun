@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { runChurnClients } from "../../../../examples/scenarios/churn/client.js";
 import { startChurnServer } from "../../../../examples/scenarios/churn/server.js";
 import { generateDevTls } from "../../../../examples/scenarios/shared/dev-tls.js";
+import { type ClientSession, connect } from "../../src/index.js";
 
 // Keeps docs/scenarios/connection-churn.md's example runnable. It checks that
 // the example works end to end at a small scale, not how fast it is: the
@@ -54,7 +55,10 @@ describe("scenario example: connection churn", () => {
 			expect(report.achievedPerSec).toBeGreaterThan(10);
 			expect(report.basePingsSent).toBeGreaterThan(0);
 			expect(report.baseDelivery).toBeGreaterThan(0.9);
+			expect(report.baseDelivery).toBeLessThanOrEqual(1);
 			expect(Number.isFinite(report.baseRttP99Ms)).toBe(true);
+			expect(report.baseRttP50Ms).toBeGreaterThanOrEqual(0);
+			expect(report.baseRttP99Ms).toBeGreaterThanOrEqual(report.baseRttP50Ms);
 			expect(activeAfterChurn).toBe(base);
 			expect(churn.accepted).toBe(base + report.churnEstablished);
 
@@ -81,31 +85,48 @@ describe("scenario example: connection churn", () => {
 			host: "127.0.0.1",
 			tls,
 			rateLimits: openRateLimits,
-			// One handshake at a time: any overlap is refused with QUIC
-			// CONNECTION_REFUSED and has to come back through the backoff.
-			limits: { maxHandshakesInFlight: 1 },
+			// Two reserved slots force a refusal before all 20 base sessions
+			// can be admitted, even when handshakes never overlap.
+			limits: { maxHandshakesInFlight: 1, maxSessions: 21 },
 		});
+		const reserved: ClientSession[] = [];
+		const url = `https://127.0.0.1:${churn.port}/`;
 		try {
-			const report = await runChurnClients({
-				url: `https://127.0.0.1:${churn.port}/`,
+			for (let i = 0; i < 2; i++)
+				reserved.push(await connect(url, { tls: { caPem: tls.caPem } }));
+			const running = runChurnClients({
+				url,
 				caPem: tls.caPem,
 				baseSessions: 20,
 				churnPerSec: 30,
 				durationMs: 2000,
 				retry: { attempts: 8, baseMs: 50, maxMs: 1000 },
 			});
+			const release = waitFor(
+				() => churn.server.metricsSnapshot().limitExceededCount > 0,
+				5000,
+			).then((observed) => {
+				for (const session of reserved.splice(0)) session.close();
+				return observed;
+			});
+			const [report, refused] = await Promise.all([running, release]);
+			expect(refused).toBe(true);
 			const failures = Object.values(report.connectFailures).reduce(
 				(a, b) => a + b,
 				0,
 			);
 			expect(report.baseConnected).toBe(20);
+			expect(report.churnLaunched).toBeGreaterThan(0);
 			expect(report.churnGaveUp).toBe(0);
 			expect(report.churnEstablished).toBe(report.churnLaunched);
 			// Every failed dial was retried (none gave up), and each one the
 			// client saw was a refusal the server counted.
+			expect(failures).toBeGreaterThan(0);
+			expect(report.connectFailures).toEqual({ E_LIMIT_EXCEEDED: failures });
 			expect(report.connectRetries).toBe(failures);
 			expect(churn.server.metricsSnapshot().limitExceededCount).toBe(failures);
 		} finally {
+			for (const session of reserved) session.close();
 			await churn.close();
 		}
 	}, 30_000);

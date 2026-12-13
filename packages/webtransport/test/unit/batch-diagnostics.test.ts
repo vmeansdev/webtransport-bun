@@ -4,14 +4,14 @@ import { nextWithTimeout, withTimeout } from "../helpers/harness.js";
 
 // Load a distinct instance synchronously. No other task can observe these
 // temporary settings and no shared counter needs resetting after the test.
-let sequence = 0;
+
 function fresh<T>(path: string, settings: Record<string, string>): T {
 	const previous = Object.keys(settings).map(
 		(key) => [key, process.env[key]] as const,
 	);
 	try {
 		Object.assign(process.env, settings);
-		return require(`${path}?diagnostics-${++sequence}`) as T;
+		return require(`${path}?diagnostics-${crypto.randomUUID()}`) as T;
 	} finally {
 		for (const [key, value] of previous) {
 			if (value === undefined) delete process.env[key];
@@ -162,6 +162,8 @@ test("stream counters exclude EOF and errors from mean bytes and reset every fie
 		expect(result).toBe(value);
 	}
 	await api.readStreamChunk({ read: async () => new Uint8Array(2) });
+	// Separate the first crossing and the snapshot by a measurable interval.
+	await Bun.sleep(5);
 	const { elapsedMs, crossingsPerSecond, ...counts } =
 		api.streamBatchDiagnosticsSnapshot();
 	expect(counts).toEqual({
@@ -172,11 +174,12 @@ test("stream counters exclude EOF and errors from mean bytes and reset every fie
 		meanBytesPerCrossing: 5,
 		maxBatchBytes: 8,
 	});
-	expect(elapsedMs).toBeGreaterThanOrEqual(0);
-	expect(crossingsPerSecond).toBe(elapsedMs > 0 ? 4000 / elapsedMs : 0);
+	expect(elapsedMs).toBeGreaterThan(0);
+	expect(crossingsPerSecond).toBe(4000 / elapsedMs);
+	const beforeReset = performance.now();
 	api.resetStreamBatchDiagnostics();
-	expect(api.streamBatchDiagnosticsSnapshot()).toEqual({
-		...initial,
-		elapsedMs: expect.any(Number),
-	});
+	const reset = api.streamBatchDiagnosticsSnapshot();
+	expect(reset.elapsedMs).toBeGreaterThanOrEqual(0);
+	expect(reset.elapsedMs).toBeLessThanOrEqual(performance.now() - beforeReset);
+	expect(reset).toEqual({ ...initial, elapsedMs: reset.elapsedMs });
 });
