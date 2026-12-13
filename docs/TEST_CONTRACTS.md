@@ -322,3 +322,91 @@ Grant when twice the remaining credit is at most the window. For stream
 counts take the smaller of 2⁶⁰ and released plus window, and send only
 an increase. A zero window never grants credit. Counters saturate. Late
 initial limits fill only previously unspecified dimensions.
+
+### Native delivery and discard controls
+
+- Stream discard drains queued handles until 100 ms of inactivity or the
+  caller's deadline, whichever comes first. The subsequent wait checks for
+  closure before expiry and polls at intervals of at most 50 ms, shortened
+  to the remaining deadline. Queue acquisition shares this deadline. Keep
+  completed handles in the count through errors and timeouts. Report null
+  when there is no session or the drain recorded nothing.
+- Count each failed discard and keep the first diagnostic. Session closure
+  ends the drain. A stream reset permits further draining. Both are expected
+  and silent. For another first error, write the stream kind, completion and
+  error counts and first diagnostic to stderr.
+- When the requester drops the reply channel for a native stream creation,
+  report one delivery failure for that stream kind whether admission succeeded
+  or failed. Repeated disposal and finalization of one uni send handle subtract
+  exactly one live handle in total.
+- A bidi or uni echo probe that reports a reply must deliver the original
+  bytes to its peer. For outgoing mirror failures, preserve the original
+  target index and return the closure code for a missing session.
+- The live datagram batching fixture sends 40 distinct payloads and requires
+  more than half back in order without duplication. This loopback test needs
+  enough observations to compare ordering. UDP has no delivery guarantee.
+
+### Soak evidence verification
+
+- Each segment declares each required operation exactly once in any order.
+  Require a positive safe integer count for datagram echo, uni echo, bidi
+  echo, stream reset, stop sending, idle peers, overload, reconnect churn and
+  certificate rotation. Unknown or repeated classes invalidate the segment.
+- Baseline, samples and final metrics must include nonnegative safe integer
+  counts for file descriptors, sockets, sessions, streams, session tasks,
+  stream tasks and queued bytes. Require finite nonnegative RSS and heap
+  measurements. Additional sample memory fields follow the same numeric rule
+  when present. Optional object counts must be nonnegative safe integers.
+- A procfs scan may skip a descriptor that disappeared after enumeration
+  (`ENOENT` on that link). Directory errors and other read errors fail the
+  measurement. When using `lsof`, bound both output collection and exit.
+  Reject stderr, partial output, malformed reports and unsuccessful exits.
+  Only the socket filter may treat exit 1 with both pipes empty as zero
+  matches. Terminate timed-out probes even if their pipes already closed.
+- During each phase's recovery, compare medians with steady state. Allow the
+  larger of 4 descriptors or 15% above baseline, 2 sessions or 25%, and
+  1 socket or 100%. Check each independently. Active streams fluctuate during
+  ongoing traffic, so apply their count limit at final drain. Evaluate memory
+  drift over the whole run against the warm middle third. Default thresholds
+  require growth above both 30% and 32 MB for charged memory or both 30%
+  and 64 MB for heap.
+- At final drain, allow at most 4 additional descriptors, 1 socket, 1 task
+  of each kind and 65,536 queued bytes over the respective baselines.
+  Sessions and streams must each return to baseline or lower.
+- H7's declared 7,200 seconds require 7,200–7,500 seconds of elapsed wall
+  time, inclusive. Sample timestamps must be finite, strictly increasing
+  and inside the run. At the 30-second target interval, require at least
+  192 samples covering at least 80% of the actual wall interval. Require
+  at least 500,000 datagrams sent per declared hour (one million for H7)
+  and received divided by sent of at least 0.95 in both evidence records.
+  See [the hosted test plan](TESTPLAN.md#hosted-2-hour-soak-closure) for
+  candidate, runner, memory and delivery settings.
+
+### Internal scheduling, limits and diagnostics
+
+- G6 placement uses 32-bit FNV-1a on the first eight destination connection
+  ID bytes, modulo the shard count. Source comparison supplements reference
+  vectors. It cannot establish that the deployed steering program works.
+- The raw WASM governor accepts zero byte budgets and millisecond deadlines
+  below the public option floors. Charge at least one logical byte for an
+  empty datagram or nonterminal event. A standalone stream FIN costs zero.
+  The global capacity queue holds each connection ID once in FIFO order.
+  Requeue a serviced ID at the tail. The pinned IP table holds twice the
+  default session limit, currently 4,000 entries.
+- When both WebTransport maximum-session settings are present, select the
+  greater draft-07 or draft-13 value. A write to an unknown raw WASM stream
+  reports `E_STREAM_RESET: unknown stream`. A known stream missing a send
+  half is a separate condition.
+- Relay delivery copies the submitted bytes and schedules a macrotask.
+  Use a zero-delay timer when `setImmediate` is unavailable. Successful
+  accept delivery must never emit a dropped-accept diagnostic.
+- Native owner diagnostics list nonzero lanes in declaration order as
+  space-separated `kind=count` pairs. Return `none` for no pending work.
+  Allocator relief reports the action taken without claiming a measured
+  number of released bytes.
+- Native send diagnostics register up to 64 components. Advance from
+  unarmed through connect, steady, drain and idle in order. Repeating the
+  active phase is idempotent. Close only from idle after quiescence. Each
+  phase records separate gauges and histograms. Bucket indices 0 through
+  30 have inclusive upper bounds of 1,000 × 2ⁱ nanoseconds. Larger values
+  go to overflow.

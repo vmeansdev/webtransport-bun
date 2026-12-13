@@ -379,6 +379,21 @@ stable cut requires both campaigns on the frozen candidate.
 5. Find the run by its unique display title `soak-long-<campaign_seed>` together with the candidate SHA, then download the segment and aggregate artifacts by that exact immutable run ID rather than by name alone.
 6. Acceptance is fail-closed re-verification, not a green checkmark: run `bun tools/load/soak-addon.ts verify-h7-hosted <aggregate.json> <segment.json> --sha <candidate-sha> --batch 64 --rss-ceil-mb 1750 --duration-seconds 7200 --seed <campaign_seed> --continuity-token <token> --workflow-ref refs/tags/h7-batch-delivery-<candidate-sha>`. It re-derives the aggregate from its segment and pins runner type, runner mode, profile, rates, thresholds, debug knobs, and the resolved delivery knobs.
 
+The hosted H7 wall span must be 7,200–7,500 seconds inclusive. At the
+30-second polling interval require at least 192 samples in strictly
+increasing timestamp order inside the run, spanning at least 80% of the
+actual wall interval. This checks count and span, without certifying
+uniform spacing. Require at least 500,000 datagrams sent per configured
+hour (1,000,000 for H7). Validate every sample before aggregation.
+Counts and queued bytes must be nonnegative safe integers. Memory
+readings must be finite and nonnegative. Apply the same rules to
+optional telemetry when present.
+
+At segment end allow increases over baseline of at most four file
+descriptors, one socket, one task of each kind and 65,536 queued bytes.
+Allow no increase in sessions or streams. Phase recovery allows
+transient stream churn and has its own trend checks.
+
 ## Evidence links (auditable)
 
 Per release:
