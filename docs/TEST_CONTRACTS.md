@@ -1063,10 +1063,10 @@ Before JS normalization, an unclassified connection failure, including QUIC
 PROTOCOL_VIOLATION, preserves the wtransport ConnectingError type and its
 full display diagnostic. Malformed internal client options JSON yields
 `E_INTERNAL` and identifies the client options JSON. Native connect delivery
-failures other than Closing close with `E_INTERNAL`, naming the connect
+failures other than Closing remove the handle and close with code zero and `E_INTERNAL`, naming the connect
 callback and N-API status. At the native JSON boundary, omitted or null
 `quicLb` selects default opaque IDs. Reject other nonobjects. Public null
-validation remains unchanged. WASM option diagnostics identify the offending
+validation remains unchanged. Invalid option values raise WebTransportError with `E_INVALID_ARGUMENT`. WASM option diagnostics identify the offending
 key and both keys for relational failures. No universal wording or code
 prefix is required.
 
@@ -1082,3 +1082,13 @@ Raw pre-CONNECT traffic and refused attempts contribute zero. A session
 task may run before CONNECT completes. Use the cumulative histogram to
 detect transient admissions, and report sampled active task gauges only
 as observations. Isolate rate and capacity refusals in separate workloads.
+
+Require the adversary fixture to exit zero and print `adversary: all attacks sent`.
+The default-headroom control requires a successful victim connection. Only
+the capped run permits an explicit refusal with a matching limit increase.
+Discarding a paused Node receive buffer preserves the original `emit` property
+descriptor, including inherited and locked methods, and all registered
+listeners, including once wrappers. Emit neither data nor end while discarding.
+Native pacer priority diagnostics set `knobMalformed` for an invalid
+`WEBTRANSPORT_PACER_NICE` such as `typo` and clear it for a valid zero.
+Repeated reads preserve the result without issuing another warning.
