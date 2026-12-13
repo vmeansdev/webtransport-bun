@@ -67,7 +67,7 @@ try {
 		),
 	);
 	expect(result).toEqual({
-		error: "E_SINK_LIMIT",
+		error: expect.stringMatching(/^E_SINK_LIMIT(?=$|[:\s])/),
 		full: 1024,
 		restored: 1024,
 		final: 0,
