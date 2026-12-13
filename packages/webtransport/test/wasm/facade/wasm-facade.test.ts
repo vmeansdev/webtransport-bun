@@ -186,9 +186,17 @@ describe("wasm backend facade (P3)", () => {
 				"127.0.0.1:5544",
 				{ enable0Rtt: true, enableDynamicQpack: true },
 			);
-			const { transport } = await createUnifiedClient({
+			const configs: unknown[] = [];
+			const observed: WasmModule = {
+				...wasm,
+				wt_new_endpoint_with_options(json) {
+					configs.push(JSON.parse(json));
+					return wasm.wt_new_endpoint_with_options(json);
+				},
+			};
+			const { transport, manager } = await createUnifiedClient({
 				kind: "wasm",
-				wasm,
+				wasm: observed,
 				udp: relay.endpoint({ address: "127.0.0.1", port: 5544 }),
 				authority: "localhost",
 				addr: "127.0.0.1:5544",
@@ -197,9 +205,22 @@ describe("wasm backend facade (P3)", () => {
 				shareProcess0RttTicketStore: true,
 				enableDynamicQpack: true,
 			});
-			await withTimeout(transport.ready, 5000, "unified.ready");
-			transport.close();
-			await server.close();
+			try {
+				await withTimeout(transport.ready, 5000, "unified.ready");
+				expect(configs).toEqual([
+					expect.objectContaining({
+						isServer: false,
+						enable0Rtt: true,
+						shareProcess0RttTicketStore: true,
+						qpackMaxTableCapacity: 4096,
+						qpackBlockedStreams: 16,
+					}),
+				]);
+			} finally {
+				transport.close();
+				await manager.close();
+				await server.close();
+			}
 		},
 	);
 });

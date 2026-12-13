@@ -73,7 +73,7 @@ fn client_connect_deadline_fails_unanswered_handshake() {
     assert!(client
         .events
         .iter()
-        .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 4, .. })));
+        .any(|e| matches!(e, WtEvent::ConnectionClosed { conn: 4, detail, .. } if detail.starts_with("E_HANDSHAKE_TIMEOUT"))));
 }
 
 /// A malformed :status (non-numeric, e.g. "1") is a bad response, not an
@@ -176,8 +176,11 @@ fn pinned_cert_client_accepts_matching_and_rejects_wrong_hash() {
         while server2.poll_event().is_some() {}
         while let Some(ev) = client2.poll_event() {
             match ev {
-                WtEvent::Connected { .. } => connected = true,
-                WtEvent::ConnectionClosed { .. } => closed = true,
+                WtEvent::Connected { .. } | WtEvent::SessionEstablished { .. } => connected = true,
+                WtEvent::ConnectionClosed { detail, .. } => {
+                    assert!(detail.starts_with("E_TLS"), "{detail}");
+                    closed = true;
+                }
                 _ => {}
             }
         }
@@ -489,38 +492,53 @@ fn parse_client_connect_blocked_fail_closed() {
 #[test]
 fn pending_connect_peer_fin_before_200_emits_session_closed() {
     let (mut server, mut client, cid) = establish_pair(2);
-    let secondary = client.open_wt_session(cid);
-    assert!(
-        secondary >= 0,
-        "open secondary: {:?}",
-        client.take_last_error()
+    // Send only the HEADERS frame type. A complete CONNECT would make our
+    // loopback server automatically send 200 before the injected FIN.
+    let h = client.id_to_handle[&cid];
+    let conn = client.conns.get_mut(&h).expect("live connection");
+    let stream = conn
+        .streams()
+        .open(quinn_proto::Dir::Bi)
+        .expect("secondary");
+    client
+        .sessions
+        .get_mut(&h)
+        .unwrap()
+        .pending_client_connects
+        .insert(
+            stream,
+            PendingClientConnect {
+                rx: Vec::new(),
+                deadline: None,
+            },
+        );
+    assert_eq!(
+        conn.send_stream(stream).write(&[1]).expect("HEADERS type"),
+        1
     );
-    let secondary = secondary as u64;
-
-    // Deliver the client's CONNECT bidi to the server, then FIN the server
-    // send half with no HEADERS so the client sees Finished while still pending.
+    let secondary = u64::from(stream);
     let mut finished_peer = false;
     for _ in 0..400 {
         let _ = relay_client_to_server(&mut client, &mut server);
         let _ = relay_server_to_client(&mut server, &mut client);
         while server.poll_event().is_some() {}
-        while client.poll_event().is_some() {}
+        while let Some(event) = client.poll_event() {
+            assert!(
+                !matches!(event, WtEvent::SessionEstablished { session_id, .. } if session_id == secondary),
+                "peer already accepted secondary CONNECT before FIN"
+            );
+        }
 
-        if !finished_peer {
-            for (&h, sess) in server.sessions.iter() {
-                let primary = sess.connect_stream;
-                let targets: Vec<_> = sess
-                    .in_streams
-                    .iter()
-                    .filter(|(sid, st)| st.is_bidi && Some(**sid) != primary)
-                    .map(|(sid, _)| *sid)
-                    .collect();
-                if let Some(conn) = server.conns.get_mut(&h) {
-                    for sid in targets {
-                        let _ = conn.send_stream(sid).finish();
-                        finished_peer = true;
-                    }
-                }
+        for (&handle, session) in &server.sessions {
+            if session.in_streams.contains_key(&stream) {
+                server
+                    .conns
+                    .get_mut(&handle)
+                    .expect("live peer")
+                    .send_stream(stream)
+                    .finish()
+                    .expect("FIN secondary CONNECT");
+                finished_peer = true;
             }
         }
         if finished_peer {
@@ -537,8 +555,20 @@ fn pending_connect_peer_fin_before_200_emits_session_closed() {
         let _ = relay_client_to_server(&mut client, &mut server);
         let _ = relay_server_to_client(&mut server, &mut client);
         while let Some(ev) = client.poll_event() {
-            if let WtEvent::SessionClosed { session_id, .. } = ev {
+            assert!(
+                !matches!(ev, WtEvent::SessionEstablished { session_id, .. } if session_id == secondary),
+                "secondary CONNECT established despite early FIN"
+            );
+            if let WtEvent::SessionClosed {
+                conn,
+                session_id,
+                detail,
+                ..
+            } = ev
+            {
                 if session_id == secondary {
+                    assert_eq!(conn, cid);
+                    assert_eq!(detail, "E_SESSION_CLOSED: CONNECT ended before a response");
                     closed = true;
                 }
             }
@@ -553,7 +583,7 @@ fn pending_connect_peer_fin_before_200_emits_session_closed() {
     }
     assert!(
         closed,
-        "Finished pending CONNECT must emit SessionClosed (read_one 1656 path)"
+        "FIN before final headers must close the pending CONNECT"
     );
 }
 
@@ -580,7 +610,12 @@ fn parse_pending_failure_resets_live_quic_stream() {
         .get_mut(&pending_sid)
         .unwrap()
         .rx = h3::encode_status_response("404");
+    let before = client.conns[&h].stats().frame_tx;
     client.parse_pending_client_connect(h, pending_sid);
+    client.poll_transmits(Instant::now(), &mut Vec::new());
+    let after = client.conns[&h].stats().frame_tx;
+    assert_eq!(after.reset_stream, before.reset_stream + 1);
+    assert_eq!(after.stop_sending, before.stop_sending + 1);
     assert!(client.events.iter().any(|e| matches!(
         e,
         WtEvent::SessionClosed { session_id, .. } if *session_id == u64::from(pending_sid)
