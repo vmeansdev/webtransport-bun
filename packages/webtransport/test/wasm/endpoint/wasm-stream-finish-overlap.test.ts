@@ -6,11 +6,12 @@
  * once, the write failed at the FIN's offset and finish() resolved as
  * acknowledged, so the peer read a clean end of stream on truncated data.
  */
+import { SendHalf } from "../../../src/wasm/session/stream-send-half.js";
 import { describe, expect, test } from "bun:test";
 import {
 	normalizeWasmEndpointOptions,
 	type WasmSession,
-	type WasmStream,
+	WasmStream,
 	WasmTransportManager,
 } from "../../../src/wasm/api.js";
 import { waitFor, withTimeout } from "../../helpers/harness.js";
@@ -143,3 +144,85 @@ describe.skipIf(!wasmAvailable)(
 		}, 20_000);
 	},
 );
+
+test("an immediate FIN submission fault rejects the original finish promise exactly once", async () => {
+	const cause = new Error("fixture FIN fault");
+	const calls: number[] = [];
+	const manager = {
+		endpoint: {
+			streamFinish(handle: number) {
+				calls.push(handle);
+				throw cause;
+			},
+		},
+	} as unknown as WasmTransportManager;
+	const stream = new WasmStream(manager, 1, 7, true);
+	const first = stream.finish();
+	expect(stream.finish()).toBe(first);
+	await expect(withTimeout(first, 500, "immediate FIN failure")).rejects.toBe(
+		cause,
+	);
+	expect(calls).toEqual([7]);
+});
+
+test("a held FIN failure preserves preceding write success and rejects later writes before submission", async () => {
+	const half = new SendHalf(false);
+	let unblock!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		unblock = resolve;
+	});
+	const events: string[] = [];
+	const reset = () => {
+		events.push("reset");
+	};
+	const writing = half.write(
+		() => false,
+		async () => {
+			await gate;
+			events.push("written");
+		},
+		reset,
+	);
+	const cause = new Error("deferred FIN fault");
+	const fin = half.finish(false, () => {
+		events.push("fin");
+		throw cause;
+	});
+	try {
+		await expect(
+			withTimeout(
+				half.write(
+					() => false,
+					async () => {
+						events.push("late");
+					},
+					reset,
+				),
+				500,
+				"late write",
+			),
+		).rejects.toMatchObject({ code: "E_STREAM_RESET" });
+		expect(events).toEqual([]);
+	} finally {
+		unblock();
+	}
+	await withTimeout(writing, 500, "preceding write");
+	await expect(withTimeout(fin, 500, "held FIN")).rejects.toBe(cause);
+	expect(half.finish(false, () => events.push("retry"))).toBe(fin);
+	expect(events).toEqual(["written", "fin"]);
+	expect(half.done).toBe(false);
+	half.sessionEnded();
+	expect(half.done).toBe(true);
+});
+
+test("acknowledged send half requires no further FIN", async () => {
+	const half = new SendHalf(false);
+	half.acked();
+	let attempts = 0;
+	await withTimeout(
+		half.finish(false, () => attempts++),
+		500,
+		"prior ACK",
+	);
+	expect(attempts).toBe(0);
+});

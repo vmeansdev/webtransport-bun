@@ -891,7 +891,10 @@ wait is not bounded by `backpressureTimeoutMs`. If the peer stops the half
 before acknowledging it, the finish rejects with `E_STOP_SENDING` and the
 peer's code (also when it is called after the stop); if the session ends first
 (either side closes it, the idle timeout, a lost connection) with
-`E_SESSION_CLOSED`; after a local reset with `E_STREAM_RESET`. A wasm finish
+`E_SESSION_CLOSED`; after a local reset with `E_STREAM_RESET`. If the WASM endpoint throws during FIN submission, the original finish
+promise rejects with that error. Repeated calls return the same promise
+without retrying submission. The exception alone does not confirm delivery
+or release the stream slot. A wasm finish
 on a session that the application closed locally rejects at once, a native
 one when the connection has closed. So after `await writer.close()` the peer's
 transport has the whole stream, although a session closed right after still
