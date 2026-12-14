@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
 	checkRegister,
+	checkRejections,
 	checkReverse,
 	sites,
 	verify,
@@ -69,5 +70,33 @@ test("test-only Rust assertion helpers are indexed without a test attribute", ()
 		const path = suites.get(alias);
 		if (!path) throw Error(`Missing helper ${alias}`);
 		expect(sites(path).some((site) => site.kind === "assertion")).toBe(true);
+	}
+});
+
+test("rejection checks distinguish watchdogs from the intended failure", () => {
+	for (const matcher of [
+		"toBeDefined()",
+		"toBeTruthy()",
+		"toThrow()",
+		"toThrow(Error)",
+		"toThrow(/.*/)",
+		"toBeInstanceOf(Error)",
+	]) {
+		expect(() =>
+			checkRejections(
+				"example.ts",
+				`await expect(withTimeout(write(),1000,"write")).rejects.
+${matcher}`,
+			),
+		).toThrow(/example.ts:1: broad rejection/);
+	}
+	for (const source of [
+		"expect(p).rejects.toBe(failure)",
+		"expect(p).rejects.toThrow(/refused/)",
+		"expect(p).rejects.toBeInstanceOf(TypeError)",
+		'"expect(p).rejects.toBeDefined()"',
+		"// expect(p).rejects.toThrow()",
+	]) {
+		expect(() => checkRejections("example.ts", source)).not.toThrow();
 	}
 });

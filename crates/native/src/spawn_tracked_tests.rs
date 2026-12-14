@@ -177,7 +177,7 @@ async fn stream_and_session_tasks_complete_and_decrement_gauges() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn panic_scopes_are_contained() {
+async fn panicked_tasks_release_gauges_and_abort_handles() {
     let _guard = lock_env().await;
     clear_stall_env();
     std::env::remove_var("WEBTRANSPORT_VERBOSE_PANICS");
@@ -414,8 +414,12 @@ async fn panic_conn_scope_closes_connection() {
 
     wait_for(|| tracked_idle(&tracked_metrics, &[99])).await;
 
-    let _closed = tokio::time::timeout(Duration::from_secs(2), client_conn.closed())
+    let closed = tokio::time::timeout(Duration::from_secs(2), client_conn.closed())
         .await
         .expect("connection close timeout");
+    assert!(matches!(
+        closed,
+        wtransport::error::ConnectionError::LocallyClosed
+    ));
     drop(_shutdown);
 }

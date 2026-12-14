@@ -41,6 +41,27 @@ pub fn spawn_tracked<F>(
 ) where
     F: std::future::Future<Output = ()> + Send + 'static,
 {
+    drop(spawn_with_watcher(
+        metrics,
+        owner_server_id,
+        kind,
+        scope,
+        fut,
+    ));
+}
+
+// The public path detaches this handle. Tests can join the same watcher
+// because OWNER_ABORTS removal happens before panic dispatch.
+pub(crate) fn spawn_with_watcher<F>(
+    metrics: Arc<ServerMetrics>,
+    owner_server_id: u64,
+    kind: TaskKind,
+    scope: panic_guard::PanicScope,
+    fut: F,
+) -> JoinHandle<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
     match kind {
         TaskKind::Session => {
             metrics.session_tasks_active.fetch_add(1, Ordering::Relaxed);
@@ -79,7 +100,7 @@ pub fn spawn_tracked<F>(
     };
     let handle = tokio::task::spawn(wrapped);
     OWNER_ABORTS.insert((owner_server_id, task_id), handle.abort_handle());
-    spawn_tracked_watcher(handle, owner_server_id, task_id, scope);
+    spawn_tracked_watcher(handle, owner_server_id, task_id, scope)
 }
 
 fn spawn_tracked_watcher(
@@ -87,7 +108,7 @@ fn spawn_tracked_watcher(
     owner_server_id: u64,
     task_id: u64,
     scope: panic_guard::PanicScope,
-) {
+) -> JoinHandle<()> {
     tokio::task::spawn(async move {
         let result = handle.await;
         OWNER_ABORTS.remove(&(owner_server_id, task_id));
@@ -115,7 +136,7 @@ fn spawn_tracked_watcher(
                 }
             }
         }
-    });
+    })
 }
 
 pub fn abort_server_tasks(server_id: u64) -> usize {

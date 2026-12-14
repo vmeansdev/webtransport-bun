@@ -67,7 +67,9 @@ for (const engine of ["native", "wasm"] as const) {
 				await writer.close();
 				expect(initial).toEqual({ bytesWritten: 0 });
 				expect(await uni.getStats()).toEqual({ bytesWritten: 3 });
-				await expect(writer.write(Uint8Array.of(1))).rejects.toBeDefined();
+				await expect(writer.write(Uint8Array.of(1))).rejects.toBeInstanceOf(
+					TypeError,
+				);
 				expect(await uni.getStats()).toEqual({ bytesWritten: 3 });
 				const w = bidi.writable.getWriter();
 				await w.write(Uint8Array.of(7, 8));
@@ -184,30 +186,119 @@ for (const engine of ["native", "wasm"] as const) {
 }
 
 test("failed underlying writes never increment bytesWritten", async () => {
-	const failure = new Error("refused write");
-	const native = nodeWritableToWebWritable(
-		new Writable({
-			write(_chunk, _encoding, callback) {
-				callback(failure);
-			},
-		}),
-	);
-	const wasm = streamWritable(
-		{
-			async writeAll() {
-				throw failure;
-			},
-		} as unknown as WasmStream,
-		false,
-	);
-	for (const stream of [native, wasm]) {
-		await expect(
-			withTimeout(
-				stream.getWriter().write(Uint8Array.of(1, 2)),
-				WAIT_MS,
-				"write rejection",
+	const failure = new Error("E_STREAM_RESET: refused write");
+	for (const kind of ["native", "wasm"]) {
+		const calls: number[] = [];
+		const stream =
+			kind === "native"
+				? nodeWritableToWebWritable(
+						new Writable({
+							write(chunk, _encoding, callback) {
+								calls.push(chunk.byteLength);
+								callback(calls.length === 1 ? undefined : failure);
+							},
+						}),
+					)
+				: streamWritable(
+						{
+							async writeAll(bytes: Uint8Array) {
+								calls.push(bytes.byteLength);
+								if (calls.length > 1) throw failure;
+							},
+						} as unknown as WasmStream,
+						false,
+					);
+		const writer = stream.getWriter();
+		await withTimeout(writer.write(Uint8Array.of(7)), WAIT_MS, "seed write");
+		expect(await stream.getStats()).toEqual({ bytesWritten: 1 });
+		const error = await withTimeout(
+			writer.write(Uint8Array.of(1, 2)).then(
+				() => {
+					throw Error("write succeeded");
+				},
+				(reason: unknown) => reason,
 			),
-		).rejects.toBeDefined();
-		expect(await stream.getStats()).toEqual({ bytesWritten: 0 });
+			WAIT_MS,
+			"write rejection",
+		);
+		if (kind === "native")
+			expect(error).toMatchObject({
+				code: "E_STREAM_RESET",
+				message: failure.message,
+			});
+		else expect(error).toBe(failure);
+		expect(calls).toEqual([1, 2]);
+		expect(await stream.getStats(), "only accepted writes count").toEqual({
+			bytesWritten: 1,
+		});
+	}
+});
+
+test("in-flight dispatch stays pending exactly once while later work changes priority", async () => {
+	for (const engine of ["wasm", "native"]) {
+		const scheduler = new SendScheduler();
+		const policy = { groupId: 1, sendOrder: 0 };
+		const starts: string[] = [];
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let entered!: () => void;
+		const started = new Promise<void>((resolve) => {
+			entered = resolve;
+		});
+		const writeAll = async (bytes: Uint8Array) => {
+			starts.push(`write ${bytes[0]}`);
+			entered();
+			await gate;
+		};
+		const stream =
+			engine === "wasm"
+				? streamWritable(
+						{ writeAll } as unknown as WasmStream,
+						false,
+						scheduler,
+						policy,
+					)
+				: nodeWritableToWebWritable(
+						new Writable({
+							write(bytes, _encoding, callback) {
+								void writeAll(bytes).then(() => callback(), callback);
+							},
+						}),
+						scheduler,
+						policy,
+					);
+		let finished = false;
+		const writer = stream.getWriter();
+		const first = writer.write(Uint8Array.of(1)).then(() => {
+			finished = true;
+		});
+		try {
+			await withTimeout(started, 1000, "write started");
+			const queue = (name: string, p: typeof policy) =>
+				scheduler.enqueue(p, async () => {
+					starts.push(name);
+				});
+			const pending = Promise.all([
+				queue("medium", { groupId: 1, sendOrder: 3 }),
+				queue("raised", policy),
+			]);
+			stream.sendOrder = 8;
+			await withTimeout(pending, 1000, "later dispatch");
+			expect(starts, "dispatch must start once").toEqual([
+				"write 1",
+				"raised",
+				"medium",
+			]);
+			expect(finished).toBe(false);
+			expect(await stream.getStats()).toEqual({ bytesWritten: 0 });
+		} finally {
+			release();
+		}
+		await withTimeout(first, 1000, "original write");
+		await withTimeout(writer.write(Uint8Array.of(2)), 1000, "next write");
+		expect(starts).toEqual(["write 1", "raised", "medium", "write 2"]);
+		expect(await stream.getStats()).toEqual({ bytesWritten: 2 });
 	}
 });

@@ -45,7 +45,7 @@ class AggregateChecks(unittest.TestCase):
     def test_complete_ledgers_in_reverse_order(self):
         self.write()
         results = aggregate(REVISION, reversed(self.directories))
-        self.assertEqual(len(results), 55)
+        self.assertEqual(len(results), 65)
         self.assertEqual([r["id"] for r in results], sorted(TARGETS))
         self.assertEqual([r["id"] for r in results if r["disposition"] == "equivalent"], [678])
 

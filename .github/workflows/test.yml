@@ -612,6 +612,14 @@ jobs:
           WEBTRANSPORT_PACER_CLUMP: '32'
         run: bun test ./packages/webtransport/test/native/datagrams/native-datagram-mirror-paced.test.ts -t 'on the schedule'
         timeout-minutes: 4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4 resolved 2026-07-22
+        if: runner.os == 'Linux'
+        with:
+          node-version: "24.17.0"
+      - name: Node 24 stream progress controls
+        if: runner.os == 'Linux'
+        run: node scripts/verify-stream-progress.mjs
+        timeout-minutes: 1
       - name: Tooling and release gate unit tests
         if: runner.os == 'Linux'
         run: bun test scripts/ tools/load/ tools/bench/ tools/fuzz/ tools/interop/tests/*.test.ts
