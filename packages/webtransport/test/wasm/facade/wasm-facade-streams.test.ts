@@ -279,6 +279,8 @@ describe("wasm facade incoming streams", () => {
 		const writer = value.writable.getWriter();
 		await writer.write(new Uint8Array([9]));
 		expect(incoming.writes).toEqual([new Uint8Array([9])]);
+		expect(await value.writable.getStats()).toEqual({ bytesWritten: 1 });
+		expect(await value.readable.getStats()).toEqual({ bytesRead: 3 });
 		await writer.close();
 		expect(incoming.calls.at(-1)).toBe("finish");
 	});

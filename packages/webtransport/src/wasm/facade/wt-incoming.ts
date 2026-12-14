@@ -3,7 +3,9 @@ import {
 	isIdleTimeoutReason,
 	type WebTransportError,
 } from "../../shared/errors.js";
+import type { FacadeReceiveStream } from "../../shared/facade-streams.js";
 import { createW3CMappedError } from "../../shared/options/w3c-client-options.js";
+import type { SendScheduler } from "../../shared/send-scheduler.js";
 import type { WebTransportCloseInfo } from "../../shared/types.js";
 import type { WasmSession, WasmStream } from "../api.js";
 import { beginTransfer, finishTransfer } from "./incoming-transfer.js";
@@ -110,9 +112,10 @@ export function wireWasmIncomingStreams(
 	mapError: (err: unknown) => WebTransportError,
 	live: Set<() => void>,
 	serverRole: boolean,
+	scheduler?: SendScheduler,
 ): {
 	incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
-	incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
+	incomingUnidirectionalStreams: ReadableStream<FacadeReceiveStream>;
 } {
 	let incomingStarted = false;
 	const startIncoming = () => {
@@ -124,7 +127,7 @@ export function wireWasmIncomingStreams(
 	};
 	const bidi = createIncomingStreamQueue(
 		session,
-		(stream) => toBidi(stream, strictW3CErrors, live),
+		(stream) => toBidi(stream, strictW3CErrors, live, scheduler),
 		(stream) => {
 			stream.stop(0);
 			stream.reset(0);

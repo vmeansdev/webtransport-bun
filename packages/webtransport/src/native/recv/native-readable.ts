@@ -1,3 +1,4 @@
+import type { ReceiveProgress } from "../../shared/receive-progress.js";
 /**
  * The receive half of a native stream as a WHATWG byte stream that pulls the
  * addon directly: one `pull` is one `readStreamChunk` crossing (`readBatch`
@@ -237,7 +238,9 @@ function pull(
 
 export function createNativeByteReadable(
 	owner: NativeReadableOwner,
+	stats?: ReceiveProgress,
 ): ReadableStream<Uint8Array> {
+	let tracked: ByteController | undefined;
 	// Bun's `UnderlyingSource` type does not model `type: "bytes"` sources and
 	// this package's tsconfig omits the DOM lib that defines
 	// `UnderlyingByteSource`; the runtime supports it (see the datagram
@@ -254,7 +257,9 @@ export function createNativeByteReadable(
 			// Settle when the owner releases the handle, so a chunk read ahead
 			// into the queue is not served after the session ended, unless a
 			// read was waiting as the session ended (see `released`).
-			start: (controller: ByteController) => {
+			start: (source: ByteController) => {
+				tracked = stats?.controller(source);
+				const controller = tracked ?? source;
 				owner.released = () => {
 					if (state.cancelled || state.ended) return false;
 					if (
@@ -270,8 +275,9 @@ export function createNativeByteReadable(
 					return false;
 				};
 			},
-			pull: (controller: ByteController) => pull(owner, controller, state),
+			pull: (source: ByteController) => pull(owner, tracked ?? source, state),
 			cancel: (reason: unknown) => {
+				stats?.cancelled();
 				state.cancelled = true;
 				owner.onCancel(reason);
 			},

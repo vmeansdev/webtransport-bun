@@ -4,6 +4,10 @@ Canonical release truth: `docs/release-status.json`. The suites below are the ev
 
 ## Required suites and pass criteria
 
+### W3C stream priority and statistics
+
+Run `WEBTRANSPORT_REQUIRE_WASM=1 bun test packages/webtransport/test/cross-engine/facade-stream-stats.test.ts` with both engines built. Check dispatch order across peer and locally opened streams, stable FIFO ties, conversion errors, rejected writes and byte counts through FIN. Run `node scripts/verify-stream-progress.mjs` with Node 24 for the byte-stream controls, including partial BYOB reads with a minimum size, lock release, error, cancellation and pipe failure. A pending read must not advance the count. If discard makes the count unknowable, the member must be absent.
+
 ### Dashboard rendering
 
 Exercise the compose dashboard with peer-controlled strings in session and

@@ -33,6 +33,7 @@ export { WT_RESET, WT_STOP_SENDING } from "./native/streams/streams.js";
 export type { CloseInfo, ErrorCode, ExperimentalSinkErrorCode, RateLimitOptions, WebTransportCloseInfo, WebTransportCongestionControl, } from "./shared/types.js";
 export { nativeToWebTransportLike } from "./native/facade/webtransport-like-native.js";
 export declare function toWebTransport(session: ClientSession): WebTransport;
+export type { FacadeReceiveStream, WebTransportReceiveStreamStats, WebTransportSendStream, WebTransportSendStreamStats, } from "./shared/facade-streams.js";
 
 // native/addon.d.ts
 import type { StreamSinkHandle as StreamSinkHandleType, StreamSinkOptions as StreamSinkOptionsType } from "../sink/sink.js";
@@ -145,6 +146,7 @@ export type FacadeStreamCreateOptions = {
 };
 
 // native/facade/webtransport-facade.d.ts
+import type { FacadeBidi, FacadeReceiveStream, WebTransportSendStream } from "../../shared/facade-streams.js";
 import type { WebTransportCloseInfo, WebTransportCongestionControl } from "../../shared/types.js";
 import type { WebTransportClientOptions, WebTransportWrapOptions } from "../types/types-client-options.js";
 import type { WebTransportConnectionStats } from "../types/types-metrics.js";
@@ -162,16 +164,10 @@ export declare class WebTransport {
     get congestionControl(): WebTransportCongestionControl;
     createSendGroup(): WebTransportSendGroup;
     get datagrams(): WebTransportDatagramDuplexStream;
-    get incomingBidirectionalStreams(): ReadableStream<{
-        readable: ReadableStream<Uint8Array>;
-        writable: WritableStream<Uint8Array>;
-    }>;
-    get incomingUnidirectionalStreams(): ReadableStream<ReadableStream<Uint8Array>>;
-    createBidirectionalStream(options?: FacadeStreamCreateOptions): Promise<{
-        readable: ReadableStream<Uint8Array>;
-        writable: WritableStream<Uint8Array>;
-    }>;
-    createUnidirectionalStream(options?: FacadeStreamCreateOptions): Promise<WritableStream<Uint8Array>>;
+    get incomingBidirectionalStreams(): ReadableStream<FacadeBidi>;
+    get incomingUnidirectionalStreams(): ReadableStream<FacadeReceiveStream>;
+    createBidirectionalStream(options?: FacadeStreamCreateOptions): Promise<FacadeBidi>;
+    createUnidirectionalStream(options?: FacadeStreamCreateOptions): Promise<WebTransportSendStream>;
     getStats(): Promise<WebTransportConnectionStats>;
     close(info?: WebTransportCloseInfo): void;
 }
@@ -202,6 +198,7 @@ export declare function quicLbOptionsToJson(opts: QuicLbOptions): {
 };
 
 // native/recv/native-readable.d.ts
+import type { ReceiveProgress } from "../../shared/receive-progress.js";
 import { type ByteController, closeByteStream } from "../../shared/byte-stream.js";
 import { type BatchableRecvHandle } from "./stream-chunk-batch.js";
 export type NativeReadableOwner = {
@@ -218,7 +215,7 @@ export type NativeReadableOwner = {
 };
 export declare function settleReleased(owner: NativeReadableOwner, controller: ByteController): void;
 export declare function closeQuietly(controller: ByteController): void;
-export declare function createNativeByteReadable(owner: NativeReadableOwner): ReadableStream<Uint8Array>;
+export declare function createNativeByteReadable(owner: NativeReadableOwner, stats?: ReceiveProgress): ReadableStream<Uint8Array>;
 export { type ByteController, closeByteStream };
 
 // native/recv/stream-chunk-batch.d.ts
@@ -693,6 +690,28 @@ export declare function isPeerStreamReset(err: unknown): boolean;
 export declare function unwrapNativeValue<T>(result: T | string): T;
 export declare function unwrapNativeVoid(result: string | null | undefined): void;
 
+// shared/facade-streams.d.ts
+export interface WebTransportSendStreamStats {
+    bytesWritten: number;
+    bytesSent?: number;
+    bytesAcknowledged?: number;
+}
+export interface WebTransportReceiveStreamStats {
+    bytesRead?: number;
+    bytesReceived?: number;
+}
+export interface WebTransportSendStream extends WritableStream<Uint8Array> {
+    sendOrder: number;
+    getStats(): Promise<WebTransportSendStreamStats>;
+}
+export interface FacadeReceiveStream extends ReadableStream<Uint8Array> {
+    getStats(): Promise<WebTransportReceiveStreamStats>;
+}
+export interface FacadeBidi {
+    readable: FacadeReceiveStream;
+    writable: WebTransportSendStream;
+}
+
 // shared/metrics-types.d.ts
 export type HistogramSnapshot = {
     le: number[];
@@ -797,6 +816,17 @@ export type W3CWrapOptions = {
     datagramsReadableType?: W3CDatagramsReadableType;
 };
 export declare function validateW3CWrapOptions(opts?: W3CWrapOptions): void;
+
+// shared/receive-progress.d.ts
+import type { ByteController } from "./byte-stream.js";
+import type { FacadeReceiveStream } from "./facade-streams.js";
+export declare class ReceiveProgress {
+    #private;
+    delivered(n: number): void;
+    controller(source: ByteController): ByteController;
+    cancelled(): void;
+    attach(stream: ReadableStream<Uint8Array>): FacadeReceiveStream;
+}
 
 // shared/shared.d.ts
 export type { WebTransportLike, WtBidiStream, WtCloseInfo, } from "./types.js";

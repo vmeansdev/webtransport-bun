@@ -277,3 +277,10 @@ export const __TESTING__ = {
 	materializePayloadBatchForTests: (payloads: (Buffer | Uint8Array)[]) =>
 		native?.materializePayloadBatchForTests?.(payloads),
 };
+
+export type {
+	FacadeReceiveStream,
+	WebTransportReceiveStreamStats,
+	WebTransportSendStream,
+	WebTransportSendStreamStats,
+} from "./shared/facade-streams.js";

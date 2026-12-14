@@ -7,8 +7,12 @@ export declare function createServer(opts: PortableCreateServerOptions): Promise
 
 // portable/portable-types.d.ts
 import type { BackendKind } from "../wasm/api.js";
+import type { WasmWebTransportOptions } from "../wasm/facade/wasm-webtransport.js";
 import type { UdpTransport } from "../wasm/transport/wasm-relay.js";
-import type { WasmWebTransportOptions, WebTransportBidirectionalStream } from "../wasm/facade/wasm-webtransport.js";
+interface WebTransportBidirectionalStream {
+    readonly readable: ReadableStream<Uint8Array>;
+    readonly writable: WritableStream<Uint8Array>;
+}
 export type PortableWasmModule = object;
 export type PortableStreamOpenOptions = {
     waitUntilAvailable?: boolean;
@@ -84,6 +88,7 @@ export interface PortableServer {
     readonly certHashBase64?: string;
     close(): Promise<void>;
 }
+export {};
 
 // shared/errors.d.ts
 import type { ErrorCode } from "./types.js";
@@ -126,6 +131,28 @@ export declare function peerStreamErrorCode(message: string): number | null;
 export declare function isPeerStreamReset(err: unknown): boolean;
 export declare function unwrapNativeValue<T>(result: T | string): T;
 export declare function unwrapNativeVoid(result: string | null | undefined): void;
+
+// shared/facade-streams.d.ts
+export interface WebTransportSendStreamStats {
+    bytesWritten: number;
+    bytesSent?: number;
+    bytesAcknowledged?: number;
+}
+export interface WebTransportReceiveStreamStats {
+    bytesRead?: number;
+    bytesReceived?: number;
+}
+export interface WebTransportSendStream extends WritableStream<Uint8Array> {
+    sendOrder: number;
+    getStats(): Promise<WebTransportSendStreamStats>;
+}
+export interface FacadeReceiveStream extends ReadableStream<Uint8Array> {
+    getStats(): Promise<WebTransportReceiveStreamStats>;
+}
+export interface FacadeBidi {
+    readable: FacadeReceiveStream;
+    writable: WebTransportSendStream;
+}
 
 // shared/metrics-types.d.ts
 export type HistogramSnapshot = {
@@ -241,6 +268,7 @@ export type SendPolicy = {
 export declare class SendScheduler {
     #private;
     enqueue(policy: SendPolicy, run: () => Promise<void>): Promise<void>;
+    reprioritize(policy: SendPolicy): void;
 }
 
 // shared/shared.d.ts
@@ -755,9 +783,10 @@ import type { DecodedWasmEvent } from "./event-decode.js";
 export declare function dispatchDecodedWasmEvent(decoded: DecodedWasmEvent | null, events: WasmSessionEvents, releaseHostReservation?: (token: number) => boolean): void;
 
 // wasm/facade/wasm-webtransport.d.ts
-import type { WasmConnectionStats, WasmSession } from "../api.js";
-import type { WebTransportCloseInfo } from "../../shared/types.js";
+import type { FacadeReceiveStream, WebTransportSendStream } from "../../shared/facade-streams.js";
 import { type W3CCongestionControl } from "../../shared/options/w3c-client-options.js";
+import type { WebTransportCloseInfo } from "../../shared/types.js";
+import type { WasmConnectionStats, WasmSession } from "../api.js";
 import { DATAGRAM_QUEUE_MAX_BYTES, DATAGRAM_QUEUE_MAX_ITEMS } from "./wt-datagrams.js";
 import { type StreamOpenOptions, type WasmWebTransportOptions, WasmWebTransportSendGroup, type WebTransportBidirectionalStream, type WebTransportDatagramDuplexStream } from "./wt-open.js";
 export { validateWasmWebTransportOptions } from "./wt-open.js";
@@ -770,7 +799,7 @@ export declare class WasmWebTransport {
     readonly draining: Promise<undefined>;
     readonly datagrams: WebTransportDatagramDuplexStream;
     readonly incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
-    readonly incomingUnidirectionalStreams: ReadableStream<ReadableStream<Uint8Array>>;
+    readonly incomingUnidirectionalStreams: ReadableStream<FacadeReceiveStream>;
     constructor(session: WasmSession, options?: WasmWebTransportOptions,
     /** @internal */
     serverRole?: boolean);
@@ -779,7 +808,7 @@ export declare class WasmWebTransport {
     close(info?: WebTransportCloseInfo): void;
     getStats(): Promise<WasmConnectionStats>;
     createBidirectionalStream(options?: StreamOpenOptions): Promise<WebTransportBidirectionalStream>;
-    createUnidirectionalStream(options?: StreamOpenOptions): Promise<WritableStream<Uint8Array>>;
+    createUnidirectionalStream(options?: StreamOpenOptions): Promise<WebTransportSendStream>;
 }
 
 // wasm/facade/wt-datagrams.d.ts
@@ -797,10 +826,11 @@ export declare function createDatagramReadable(session: WasmSession, readableTyp
 export declare function createDatagramWritable(wt: WasmWebTransport, policy: SendPolicy): WritableStream<Uint8Array>;
 
 // wasm/facade/wt-open.d.ts
+import type { FacadeReceiveStream, WebTransportSendStream } from "../../shared/facade-streams.js";
 import { type W3CWrapOptions } from "../../shared/options/w3c-client-options.js";
 export interface WebTransportBidirectionalStream {
-    readonly readable: ReadableStream<Uint8Array>;
-    readonly writable: WritableStream<Uint8Array>;
+    readonly readable: FacadeReceiveStream;
+    readonly writable: WebTransportSendStream;
 }
 export type WebTransportDatagramDuplexStream = {
     readonly readable: ReadableStream<Uint8Array>;

@@ -115,16 +115,19 @@ describe.skipIf(skipWasmParityIfUnavailable)("parity streams (P3)", () => {
 		wt.close();
 	});
 
-	test("aborting the writer rejects closed and stream extensions are absent", async () => {
+	test("aborting the writer rejects closed and preserves the successful byte count", async () => {
 		const wt = await harness.open();
 		const { readable, writable } = await wt.createBidirectionalStream();
 		const writer = writable.getWriter();
 		await writer.write(new Uint8Array([1]));
-		expect("sendOrder" in writable).toBe(false);
-		expect("getStats" in writable).toBe(false);
-		expect("getStats" in readable).toBe(false);
+		expect(writable.sendOrder).toBe(0);
+		writable.sendOrder = 17;
+		expect(writable.sendOrder).toBe(17);
+		expect(await writable.getStats()).toEqual({ bytesWritten: 1 });
+		expect(await readable.getStats()).toEqual({ bytesRead: 0 });
 		await writer.abort(42);
 		await expect(writer.closed).rejects.toBe(42);
+		expect(await writable.getStats()).toEqual({ bytesWritten: 1 });
 		wt.close();
 	});
 

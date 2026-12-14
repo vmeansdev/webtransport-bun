@@ -135,3 +135,10 @@ export {
 	InMemoryRelay,
 	type UdpTransport,
 } from "./wasm/transport/wasm-relay.js";
+
+export type {
+	FacadeReceiveStream,
+	WebTransportReceiveStreamStats,
+	WebTransportSendStream,
+	WebTransportSendStreamStats,
+} from "./shared/facade-streams.js";
