@@ -67,7 +67,14 @@ def instrument(work, ids):
         elif number in (1608, 1609):
             replacement = f"if ({active}) progress.bytesWritten += length; " + anchor
         elif number == 1610:
-            replacement = f"if ({active}) void task.run(); " + anchor
+            # Replay a handed-off write only when its own priority changes.
+            # Ordinary dispatch and unrelated policy changes remain untouched.
+            setter = "reprioritize(policy: SendPolicy) {"
+            if text.count(setter) != 1:
+                raise ValueError("ambiguous or missing priority change")
+            text = text.replace(setter, setter + f" if ({active}) void dispatched.get(policy)?.();")
+            text += "\nconst dispatched = new WeakMap<SendPolicy, ScheduledTask['run']>();\n"
+            replacement = "dispatched.set(task.policy, task.run); " + anchor
         else:
             replacement = anchor.replace(expression, f"mutationProbe({number}, {expression})")
         file.write_text(text.replace(anchor, replacement) + ("" if HELPER in text else HELPER))

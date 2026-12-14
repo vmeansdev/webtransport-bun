@@ -273,7 +273,8 @@ async function facadeErrorShapes(engine: Engine, strict: boolean) {
 			readWithTimeout(openReader, WAIT_MS, "read across close"),
 		);
 		session.close({ code: 2 });
-		await withTimeout(client.closed, WAIT_MS, "client closed").catch(() => {});
+		const closed = await withTimeout(client.closed, WAIT_MS, "client closed");
+		expect(closed).toMatchObject({ closeCode: 2 });
 		out.readAcrossClose = await pendingRead;
 		out.streamWriteAfterClose = await shape(() =>
 			openWriter.write(Uint8Array.of(1)),

@@ -414,8 +414,12 @@ async fn panic_conn_scope_closes_connection() {
 
     wait_for(|| tracked_idle(&tracked_metrics, &[99])).await;
 
-    let _closed = tokio::time::timeout(Duration::from_secs(2), client_conn.closed())
+    let closed = tokio::time::timeout(Duration::from_secs(2), client_conn.closed())
         .await
         .expect("connection close timeout");
+    assert!(matches!(
+        closed,
+        wtransport::error::ConnectionError::LocallyClosed
+    ));
     drop(_shutdown);
 }

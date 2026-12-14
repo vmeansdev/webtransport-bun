@@ -484,7 +484,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 				reader,
 				3_000,
 				"wasm limits real incoming stream next pull",
-			).catch(() => undefined);
+			).catch((error: unknown) => error);
 			await waitForSnapshot(
 				pair.clientManager,
 				(snapshot) =>
@@ -494,7 +494,7 @@ describe("wasm resource governor (Task 6 RED)", () => {
 			);
 			pair.clientManager.close();
 			pair.serverManager.close();
-			await next;
+			expect(await next).toMatchObject({ code: "E_SESSION_CLOSED" });
 		},
 		10_000,
 	);
