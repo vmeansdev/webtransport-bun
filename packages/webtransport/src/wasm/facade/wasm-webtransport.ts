@@ -1,13 +1,10 @@
-import type { WasmConnectionStats, WasmSession } from "../api.js";
 import { toUint8Array } from "../../shared/buffer-source.js";
-import { validateCloseInfo } from "../../shared/options/close-info.js";
 import { E_SESSION_CLOSED, WebTransportError } from "../../shared/errors.js";
-import {
-	type SendPolicy,
-	SendScheduler,
-	webIdlLongLong,
-} from "../../shared/send-scheduler.js";
-import type { WebTransportCloseInfo } from "../../shared/types.js";
+import type {
+	FacadeReceiveStream,
+	WebTransportSendStream,
+} from "../../shared/facade-streams.js";
+import { validateCloseInfo } from "../../shared/options/close-info.js";
 import {
 	createW3CMappedError,
 	validateW3CWrapOptions,
@@ -15,6 +12,13 @@ import {
 	type W3CDatagramsReadableType,
 	withW3CBrowserName,
 } from "../../shared/options/w3c-client-options.js";
+import {
+	type SendPolicy,
+	SendScheduler,
+	webIdlLongLong,
+} from "../../shared/send-scheduler.js";
+import type { WebTransportCloseInfo } from "../../shared/types.js";
+import type { WasmConnectionStats, WasmSession } from "../api.js";
 import {
 	createDatagramReadable,
 	createDatagramWritable,
@@ -42,20 +46,16 @@ export {
 	type WebTransportBidirectionalStream,
 	type WebTransportDatagramDuplexStream,
 };
-
 /** Presents a `WasmSession` through the W3C `WebTransport` contract. */
 export class WasmWebTransport {
 	/** Static: QUIC/WebTransport always supports unreliable delivery. */
 	static readonly supportsReliableOnly = false;
-
 	readonly ready: Promise<void>;
 	readonly closed: Promise<WebTransportCloseInfo>;
 	readonly draining: Promise<undefined>;
 	readonly datagrams: WebTransportDatagramDuplexStream;
 	readonly incomingBidirectionalStreams: ReadableStream<WebTransportBidirectionalStream>;
-	readonly incomingUnidirectionalStreams: ReadableStream<
-		ReadableStream<Uint8Array>
-	>;
+	readonly incomingUnidirectionalStreams: ReadableStream<FacadeReceiveStream>;
 	readonly #session: WasmSession;
 	#resolveDraining!: () => void;
 	readonly #congestionControl: W3CCongestionControl;
@@ -65,7 +65,6 @@ export class WasmWebTransport {
 	/** Stream readables not yet settled, each ended when the session closes. */
 	readonly #liveReadables = new Set<() => void>();
 	#nextSendGroupId = 1;
-
 	constructor(
 		session: WasmSession,
 		options?: WasmWebTransportOptions,
@@ -83,7 +82,6 @@ export class WasmWebTransport {
 		this.#strictW3CErrors = options?.strictW3CErrors === true;
 		const datagramsReadableType: W3CDatagramsReadableType =
 			options?.datagramsReadableType ?? "default";
-
 		this.ready = session.ready;
 		this.draining = new Promise<undefined>((resolve) => {
 			this.#resolveDraining = () => resolve(undefined);
@@ -139,6 +137,7 @@ export class WasmWebTransport {
 			(err) => this.#mapError(err),
 			this.#liveReadables,
 			serverRole,
+			this.#sendScheduler,
 		);
 		this.incomingBidirectionalStreams = incoming.incomingBidirectionalStreams;
 		this.incomingUnidirectionalStreams = incoming.incomingUnidirectionalStreams;
@@ -261,7 +260,7 @@ export class WasmWebTransport {
 
 	async createUnidirectionalStream(
 		options?: StreamOpenOptions,
-	): Promise<WritableStream<Uint8Array>> {
+	): Promise<WebTransportSendStream> {
 		const policy = this._resolveSendPolicy(options);
 		const stream = await openStreamWithWait(
 			() => this.#session.createUnidirectionalStream(),

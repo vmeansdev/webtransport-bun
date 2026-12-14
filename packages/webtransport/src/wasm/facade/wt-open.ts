@@ -6,6 +6,10 @@ import {
 	E_SESSION_CLOSED,
 	WebTransportError,
 } from "../../shared/errors.js";
+import type {
+	FacadeReceiveStream,
+	WebTransportSendStream,
+} from "../../shared/facade-streams.js";
 import {
 	createW3CMappedError,
 	validateW3CWrapOptions,
@@ -14,8 +18,8 @@ import {
 import type { WasmWebTransport } from "./wasm-webtransport.js";
 
 export interface WebTransportBidirectionalStream {
-	readonly readable: ReadableStream<Uint8Array>;
-	readonly writable: WritableStream<Uint8Array>;
+	readonly readable: FacadeReceiveStream;
+	readonly writable: WebTransportSendStream;
 }
 
 export type WebTransportDatagramDuplexStream = {

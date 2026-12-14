@@ -1,13 +1,18 @@
-import { validateCloseInfo } from "../../shared/options/close-info.js";
 import type { WebTransportError } from "../../shared/errors.js";
 import { E_SESSION_CLOSED } from "../../shared/errors.js";
+import type {
+	FacadeBidi,
+	FacadeReceiveStream,
+	WebTransportSendStream,
+} from "../../shared/facade-streams.js";
+import { validateCloseInfo } from "../../shared/options/close-info.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import { type SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
 import type {
 	ErrorCode,
 	WebTransportCloseInfo,
 	WebTransportCongestionControl,
 } from "../../shared/types.js";
-import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import { connectNativeClient } from "../client/client-connect.js";
 import { toCloseInfo, toWebTransportError } from "../error-helpers.js";
 import type {
@@ -60,7 +65,7 @@ export class WebTransport {
 	#datagramsCache: WebTransportDatagramDuplexStream | null = null;
 	#incomingBidiCache: ReturnType<typeof createIncomingBidiStreams> | null =
 		null;
-	#incomingUniCache: ReadableStream<ReadableStream<Uint8Array>> | null = null;
+	#incomingUniCache: ReadableStream<FacadeReceiveStream> | null = null;
 	readonly #sendScheduler = new SendScheduler();
 	#nextSendGroupId = 1;
 	readonly #traffic = new FacadeTraffic();
@@ -151,27 +156,22 @@ export class WebTransport {
 		return this.#datagramsCache;
 	}
 
-	get incomingBidirectionalStreams(): ReadableStream<{
-		readable: ReadableStream<Uint8Array>;
-		writable: WritableStream<Uint8Array>;
-	}> {
-		this.#incomingBidiCache ??= createIncomingBidiStreams(this);
+	get incomingBidirectionalStreams(): ReadableStream<FacadeBidi> {
+		this.#incomingBidiCache ??= createIncomingBidiStreams(
+			this,
+			this.#sendScheduler,
+		);
 		return this.#incomingBidiCache;
 	}
 
-	get incomingUnidirectionalStreams(): ReadableStream<
-		ReadableStream<Uint8Array>
-	> {
+	get incomingUnidirectionalStreams(): ReadableStream<FacadeReceiveStream> {
 		this.#incomingUniCache ??= createIncomingUniStreams(this);
 		return this.#incomingUniCache;
 	}
 
 	async createBidirectionalStream(
 		options?: FacadeStreamCreateOptions,
-	): Promise<{
-		readable: ReadableStream<Uint8Array>;
-		writable: WritableStream<Uint8Array>;
-	}> {
+	): Promise<FacadeBidi> {
 		const policy = this._resolveSendPolicy(options);
 		return openFacadeBidiStream({
 			state: this.#state,
@@ -187,7 +187,7 @@ export class WebTransport {
 
 	async createUnidirectionalStream(
 		options?: FacadeStreamCreateOptions,
-	): Promise<WritableStream<Uint8Array>> {
+	): Promise<WebTransportSendStream> {
 		const policy = this._resolveSendPolicy(options);
 		return openFacadeUniStream({
 			state: this.#state,

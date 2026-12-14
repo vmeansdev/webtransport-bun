@@ -2,11 +2,13 @@
 // no `node:*` import, static or dynamic.
 
 import type { BackendKind } from "../wasm/api.js";
+import type { WasmWebTransportOptions } from "../wasm/facade/wasm-webtransport.js";
 import type { UdpTransport } from "../wasm/transport/wasm-relay.js";
-import type {
-	WasmWebTransportOptions,
-	WebTransportBidirectionalStream,
-} from "../wasm/facade/wasm-webtransport.js";
+
+interface WebTransportBidirectionalStream {
+	readonly readable: ReadableStream<Uint8Array>;
+	readonly writable: WritableStream<Uint8Array>;
+}
 
 /**
  * An initialized wasm module, as `loadWasmModule()` or `loadWasmWebModule()`

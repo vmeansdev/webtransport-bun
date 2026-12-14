@@ -2,13 +2,17 @@ import {
 	E_SESSION_CLOSED,
 	type WebTransportError,
 } from "../../shared/errors.js";
+import type {
+	FacadeReceiveStream,
+	WebTransportSendStream,
+} from "../../shared/facade-streams.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import {
 	type SendPolicy,
 	type SendScheduler,
 	webIdlLongLong,
 } from "../../shared/send-scheduler.js";
 import type { ErrorCode, WebTransportCloseInfo } from "../../shared/types.js";
-import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
 import {
 	SUPPRESS_READY_REJECTION_WARN,
 	toCloseInfo,
@@ -225,8 +229,8 @@ export async function openFacadeBidiStream(params: {
 	onReceived: (bytes: number) => void;
 	strictW3CErrors: boolean;
 }): Promise<{
-	readable: ReadableStream<Uint8Array>;
-	writable: WritableStream<Uint8Array>;
+	readable: FacadeReceiveStream;
+	writable: WebTransportSendStream;
 }> {
 	ensureTransportOpenForStream(params.state, params.strictW3CErrors);
 	const s = await params.sessionPromise;
@@ -254,7 +258,7 @@ export async function openFacadeUniStream(params: {
 	options?: { waitUntilAvailable?: boolean };
 	onSent: (bytes: number) => void;
 	strictW3CErrors: boolean;
-}): Promise<WritableStream<Uint8Array>> {
+}): Promise<WebTransportSendStream> {
 	ensureTransportOpenForStream(params.state, params.strictW3CErrors);
 	const s = await params.sessionPromise;
 	const writable = await s

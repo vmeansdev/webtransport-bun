@@ -4,18 +4,23 @@ import {
 	isIdleTimeoutReason,
 	teardownStreamErrorCode,
 } from "../../shared/errors.js";
-import { createNativeByteReadable } from "../recv/native-readable.js";
+import type {
+	FacadeReceiveStream,
+	WebTransportSendStream,
+} from "../../shared/facade-streams.js";
+import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
+import { ReceiveProgress } from "../../shared/receive-progress.js";
 import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
 import { activityOf } from "../../shared/stream-idle.js";
+import type { ErrorCode } from "../../shared/types.js";
+import { toWebTransportError } from "../error-helpers.js";
+import { createNativeByteReadable } from "../recv/native-readable.js";
 import {
 	type DirectReadable,
 	type StopSendable,
 	WT_DIRECT_READ_OWNER,
 	WT_STOP_SENDING,
 } from "../streams/streams.js";
-import type { ErrorCode } from "../../shared/types.js";
-import { createW3CMappedError as createMappedError } from "../../shared/options/w3c-client-options.js";
-import { toWebTransportError } from "../error-helpers.js";
 import type { ClientSession } from "../types/types-session.js";
 import {
 	adoptNodeStreamErrors,
@@ -53,9 +58,10 @@ export async function endIncomingStreams(
 /** @internal */
 export function createIncomingBidiStreams(
 	wt: WebTransportStreamHost,
+	scheduler?: SendScheduler,
 ): ReadableStream<{
-	readable: ReadableStream<Uint8Array>;
-	writable: WritableStream<Uint8Array>;
+	readable: FacadeReceiveStream;
+	writable: WebTransportSendStream;
 }> {
 	// Pull-based: accept from the session only as fast as the consumer reads.
 	let iter: AsyncIterator<Duplex> | null = null;
@@ -73,7 +79,7 @@ export function createIncomingBidiStreams(
 			controller.enqueue(
 				await nodeDuplexToWebBidi(
 					duplex,
-					undefined,
+					scheduler,
 					undefined,
 					undefined,
 					(bytes) => {
@@ -92,7 +98,7 @@ export function createIncomingBidiStreams(
 /** @internal */
 export function createIncomingUniStreams(
 	wt: WebTransportStreamHost,
-): ReadableStream<ReadableStream<Uint8Array>> {
+): ReadableStream<FacadeReceiveStream> {
 	// Pull-based: accept from the session only as fast as the consumer reads.
 	let iter: AsyncIterator<Readable> | null = null;
 	return new ReadableStream({
@@ -132,8 +138,8 @@ export function nodeDuplexToWebBidi(
 	strictW3CErrors = false,
 	destroyOnReadableCancel = false,
 ): Promise<{
-	readable: ReadableStream<Uint8Array>;
-	writable: WritableStream<Uint8Array>;
+	readable: FacadeReceiveStream;
+	writable: WebTransportSendStream;
 }> {
 	const readable = nodeReadableToWebReadable(
 		duplex,
@@ -163,7 +169,7 @@ export function directNativeReadable(
 	onReadBytes: ((bytes: number) => void) | undefined,
 	strictW3CErrors: boolean,
 	destroyOnCancel: boolean,
-): ReadableStream<Uint8Array> | null {
+): FacadeReceiveStream | null {
 	const owner = (r as unknown as Partial<DirectReadable>)[WT_DIRECT_READ_OWNER];
 	if (typeof owner !== "function") return null;
 	const direct = owner.call(r, {
@@ -186,7 +192,8 @@ export function directNativeReadable(
 		direct.onPullStart = () => activity.engage();
 		direct.onPullEnd = () => activity.disengage();
 	}
-	return createNativeByteReadable(direct);
+	const stats = new ReceiveProgress();
+	return stats.attach(createNativeByteReadable(direct, stats));
 }
 
 /** @internal */
@@ -195,7 +202,7 @@ export function nodeReadableToWebReadable(
 	onReadBytes?: (bytes: number) => void,
 	strictW3CErrors = false,
 	destroyOnCancel = true,
-): ReadableStream<Uint8Array> {
+): FacadeReceiveStream {
 	adoptNodeStreamErrors(r);
 	const direct = directNativeReadable(
 		r,
@@ -210,33 +217,43 @@ export function nodeReadableToWebReadable(
 	// which lets QUIC flow control push back on the peer. The previous eager
 	// start() loop buffered a fast sender unboundedly.
 	const iter = r[Symbol.asyncIterator]();
-	return new ReadableStream<Uint8Array>({
-		async pull(controller) {
-			try {
-				const { value: chunk, done } = await iter.next();
-				if (done) {
-					controller.close();
-					return;
-				}
-				const bytes =
-					chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-				if (onReadBytes) onReadBytes(bytes.byteLength);
-				controller.enqueue(bytes);
-			} catch (err) {
-				controller.error(toWebTransportError(err, strictW3CErrors));
-			}
-		},
-		async cancel(reason) {
-			const { code, error } = teardownStreamErrorCode(reason);
-			const fn = stopSendable[WT_STOP_SENDING];
-			if (typeof fn === "function") fn.call(r, code);
-			// Abort the Node/native stream before asking its async iterator to
-			// return. A pending iterator.next() owns the N-API stream handle; if
-			// return() runs first, cancellation can wait on that read while the
-			// native stop/reset signal is still queued behind it.
-			if (destroyOnCancel && !r.destroyed) r.destroy();
-			await iter.return?.();
-			if (error) throw error;
-		},
-	});
+	const stats = new ReceiveProgress();
+	let cancelled = false;
+	return stats.attach(
+		new ReadableStream<Uint8Array>(
+			{
+				async pull(controller) {
+					try {
+						const { value: chunk, done } = await iter.next();
+						if (cancelled) return;
+						if (done) {
+							controller.close();
+							return;
+						}
+						const bytes =
+							chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+						if (onReadBytes) onReadBytes(bytes.byteLength);
+						controller.enqueue(bytes);
+						stats.delivered(bytes.byteLength);
+					} catch (err) {
+						controller.error(toWebTransportError(err, strictW3CErrors));
+					}
+				},
+				async cancel(reason) {
+					cancelled = true;
+					const { code, error } = teardownStreamErrorCode(reason);
+					const fn = stopSendable[WT_STOP_SENDING];
+					if (typeof fn === "function") fn.call(r, code);
+					// Abort the Node/native stream before asking its async iterator to
+					// return. A pending iterator.next() owns the N-API stream handle; if
+					// return() runs first, cancellation can wait on that read while the
+					// native stop/reset signal is still queued behind it.
+					if (destroyOnCancel && !r.destroyed) r.destroy();
+					await iter.return?.();
+					if (error) throw error;
+				},
+			},
+			{ highWaterMark: 0 },
+		),
+	);
 }

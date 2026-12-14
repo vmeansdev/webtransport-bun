@@ -8,7 +8,9 @@ import {
 	E_STREAM_RESET,
 	teardownStreamErrorCode,
 } from "../../shared/errors.js";
+import type { FacadeReceiveStream } from "../../shared/facade-streams.js";
 import { createW3CMappedError } from "../../shared/options/w3c-client-options.js";
+import { ReceiveProgress } from "../../shared/receive-progress.js";
 import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
 import {
 	type StreamSinkHandle,
@@ -24,13 +26,13 @@ import type { WasmPayloadReservation, WasmStream } from "../api.js";
 import { onAbandon } from "./incoming-transfer.js";
 import type { WebTransportBidirectionalStream } from "./wt-open.js";
 import { streamWritable } from "./wt-writable.js";
-
 /** Pause the WASM receive side on backpressure and resume on byte-stream pull. */
 export function streamReadable(
 	stream: WasmStream,
 	strictW3CErrors: boolean,
 	live?: Set<() => void>,
-): ReadableStream<Uint8Array> {
+): FacadeReceiveStream {
+	const stats = new ReceiveProgress();
 	let cancelled = false;
 	// A read may be waiting. pull() sets it; Bun pulls a byte stream once for
 	// several waiting reads and never again after serving one (the spec pulls
@@ -64,7 +66,6 @@ export function streamReadable(
 		stream._activity.disengage();
 		resolve();
 	};
-
 	const releaseQueued = () => {
 		for (const reservation of queued) reservation.release();
 		queued.length = 0;
@@ -162,7 +163,6 @@ export function streamReadable(
 			delivering = false;
 		}
 	};
-
 	const abandon = () => {
 		if (cancelled) return;
 		cancelled = true;
@@ -176,7 +176,7 @@ export function streamReadable(
 		{
 			type: "bytes",
 			start(sourceController: ByteController) {
-				controller = sourceController;
+				controller = stats.controller(sourceController);
 				onAbandon(stream, abandon);
 				try {
 					stream.onData(
@@ -234,6 +234,7 @@ export function streamReadable(
 				return answered;
 			},
 			cancel(reason: unknown) {
+				stats.cancelled();
 				abandon();
 				// STOP_SENDING carries the cancel reason's application code, the same
 				// mapping the native facade applies to `readable.cancel()`.
@@ -276,9 +277,8 @@ export function streamReadable(
 			openWasmReadSink(stream, opts, handover),
 		);
 	};
-	return readable;
+	return stats.attach(readable);
 }
-
 export function toBidi(
 	stream: WasmStream,
 	strictW3CErrors: boolean,

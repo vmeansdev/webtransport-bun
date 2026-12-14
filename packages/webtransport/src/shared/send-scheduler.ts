@@ -22,6 +22,7 @@ export type SendPolicy = {
 };
 
 type ScheduledTask = {
+	policy: SendPolicy;
 	groupId: number;
 	sendOrder: number;
 	seq: number;
@@ -40,6 +41,7 @@ export class SendScheduler {
 	enqueue(policy: SendPolicy, run: () => Promise<void>): Promise<void> {
 		return new Promise<void>((resolve, reject) => {
 			const task: ScheduledTask = {
+				policy,
 				groupId: policy.groupId,
 				sendOrder: policy.sendOrder,
 				seq: this.#seq++,
@@ -59,6 +61,14 @@ export class SendScheduler {
 		});
 	}
 
+	// Only stream setters call this. Datagram submissions retain their snapshots.
+	reprioritize(policy: SendPolicy) {
+		const queue = this.#queues.get(policy.groupId);
+		if (!queue) return;
+		for (const task of queue)
+			if (task.policy === policy) task.sendOrder = policy.sendOrder;
+		queue.sort((a, b) => b.sendOrder - a.sendOrder || a.seq - b.seq);
+	}
 	async #drain(): Promise<void> {
 		if (this.#running) return;
 		this.#running = true;

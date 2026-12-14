@@ -5,7 +5,13 @@ import {
 	teardownStreamErrorCode,
 	WebTransportError,
 } from "../../shared/errors.js";
+import {
+	exposeSendStream,
+	type WebTransportSendStream,
+} from "../../shared/facade-streams.js";
 import type { SendPolicy, SendScheduler } from "../../shared/send-scheduler.js";
+import type { ErrorCode } from "../../shared/types.js";
+import { toWebTransportError } from "../error-helpers.js";
 import {
 	type Resettable,
 	type SendAbortable,
@@ -14,8 +20,6 @@ import {
 	WT_RESET,
 	WT_WRITE_ERROR,
 } from "../streams/streams.js";
-import type { ErrorCode } from "../../shared/types.js";
-import { toWebTransportError } from "../error-helpers.js";
 
 /**
  * Node refuses a write on a destroyed stream with `ERR_STREAM_DESTROYED`
@@ -61,15 +65,17 @@ export function adoptNodeStreamErrors(stream: Writable | Readable): void {
 export function nodeWritableToWebWritable(
 	w: Writable,
 	scheduler?: SendScheduler,
-	policy?: SendPolicy,
+	policy: SendPolicy = { groupId: 0, sendOrder: 0 },
 	onWriteBytes?: (bytes: number) => void,
 	strictW3CErrors = false,
-): WritableStream<Uint8Array> {
+): WebTransportSendStream {
+	const progress = { bytesWritten: 0 };
 	adoptNodeStreamErrors(w);
 	const resettable = w as unknown as Partial<Resettable>;
 	const writable = new WritableStream<Uint8Array>({
 		async write(chunk) {
 			const bytes = toUint8Array(chunk);
+			const length = bytes.byteLength;
 			const run = () =>
 				new Promise<void>((resolve, reject) => {
 					w.write(Buffer.from(bytes), (err: Error | null | undefined) =>
@@ -77,7 +83,7 @@ export function nodeWritableToWebWritable(
 					);
 				});
 			try {
-				if (scheduler && policy) {
+				if (scheduler) {
 					await scheduler.enqueue(policy, run);
 				} else {
 					await run();
@@ -85,7 +91,8 @@ export function nodeWritableToWebWritable(
 			} catch (err) {
 				throw toWebTransportError(err, strictW3CErrors);
 			}
-			if (onWriteBytes) onWriteBytes(bytes.byteLength);
+			progress.bytesWritten += length;
+			onWriteBytes?.(length);
 		},
 		close() {
 			// Node never calls back an `end()` on a destroyed stream.
@@ -118,5 +125,5 @@ export function nodeWritableToWebWritable(
 		},
 	});
 	nodeWritables.set(writable, w);
-	return writable;
+	return exposeSendStream(writable, policy, progress, scheduler);
 }
