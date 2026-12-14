@@ -12,17 +12,25 @@ import { readWithTimeout, withTimeout } from "../helpers/harness.js";
 
 test("Node fallback forwards bytes, reports read sizes and closes at EOF", async () => {
 	const sizes: number[] = [];
-	const reader = nodeReadableToWebReadable(
+	const readable = nodeReadableToWebReadable(
 		Readable.from([Uint8Array.of(3), Uint8Array.of(4, 5).buffer]),
 		(n) => sizes.push(n),
-	).getReader();
+	);
+	expect(await readable.getStats()).toEqual({ bytesRead: 0 });
+	const reader = readable.getReader();
+	let consumed = 0;
 	for (const data of [[3], [4, 5]]) {
 		const item = await readWithTimeout(reader, 1000, "fallback bytes");
 		expect(item.done).toBe(false);
 		expect(item.value).toEqual(Uint8Array.from(data));
+		consumed += data.length;
+		expect(await readable.getStats(), "fallback delivery count").toEqual({
+			bytesRead: consumed,
+		});
 	}
 	expect((await readWithTimeout(reader, 1000, "fallback EOF")).done).toBe(true);
 	expect(sizes).toEqual([1, 2]);
+	expect(await readable.getStats()).toEqual({ bytesRead: 3 });
 });
 test("Node fallback forwards a stream read failure", async () => {
 	const source = new Readable({

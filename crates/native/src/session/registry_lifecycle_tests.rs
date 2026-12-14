@@ -254,3 +254,81 @@ async fn close_after_datagram_delivery_stops(peer_closes: bool) {
     .await
     .expect("datagram and close events must finish");
 }
+
+#[tokio::test]
+async fn panic_watcher_isolates_live_sessions_by_scope() {
+    use crate::panic_guard::PanicScope;
+    use crate::spawn_tracked::{spawn_with_watcher, TaskKind};
+    async fn panic_at(owner: u64, scope: PanicScope) {
+        let metrics = Arc::new(crate::server_metrics::ServerMetrics::default());
+        spawn_with_watcher(metrics, owner, TaskKind::Stream, scope, async {
+            panic!("scope test");
+        })
+        .await
+        .expect("watcher must survive task panic");
+    }
+    async fn verify_close(session: &LoopbackSession) {
+        match session.conn.closed().await {
+            wtransport::error::ConnectionError::ApplicationClosed(close) => {
+                assert_eq!(close.code().into_inner(), 0);
+                assert_eq!(close.reason(), b"panic teardown");
+            }
+            other => panic!("expected panic close, got {other:?}"),
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let owner = unique_registry_owner();
+        let other_owner = unique_registry_owner();
+        let target = start_loopback_session(unique_registry_owner()).await;
+        let sibling = start_loopback_session(unique_registry_owner()).await;
+        let second = start_loopback_session(unique_registry_owner()).await;
+        let control = start_loopback_session(other_owner).await;
+        let a = register_for_close_test(&target, owner);
+        let b = register_for_close_test(&sibling, owner);
+        let c = register_for_close_test(&second, owner);
+        struct Cleanup([String; 3]);
+        impl Drop for Cleanup {
+            fn drop(&mut self) {
+                for id in &self.0 {
+                    session_registry::remove(id);
+                }
+            }
+        }
+        let _cleanup = Cleanup([a.clone(), b.clone(), c.clone()]);
+        panic_at(owner, PanicScope::LogOnly).await;
+        for id in [&a, &b, &c, &control.id] {
+            assert!(
+                session_registry::get(id).is_some(),
+                "log-only affected {id}"
+            );
+        }
+        panic_at(owner, PanicScope::Session(a.clone().into())).await;
+        assert!(
+            session_registry::get(&a).is_none(),
+            "session panic must remove target"
+        );
+        for id in [&b, &c, &control.id] {
+            assert!(
+                session_registry::get(id).is_some(),
+                "session panic affected {id}"
+            );
+        }
+        verify_close(&target).await;
+        panic_at(owner, PanicScope::Server(owner)).await;
+        for id in [&b, &c] {
+            assert!(
+                session_registry::get(id).is_none(),
+                "server panic must remove each sibling"
+            );
+        }
+        verify_close(&sibling).await;
+        verify_close(&second).await;
+        assert_eq!(session_registry::owner_of(&control.id), Some(other_owner));
+        control
+            .conn
+            .send_datagram(vec![7])
+            .expect("other owner stays live");
+    })
+    .await
+    .expect("bounded live panic teardown");
+}

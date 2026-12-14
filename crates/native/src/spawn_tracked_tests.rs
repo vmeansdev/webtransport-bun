@@ -177,7 +177,7 @@ async fn stream_and_session_tasks_complete_and_decrement_gauges() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn panic_scopes_are_contained() {
+async fn panicked_tasks_release_gauges_and_abort_handles() {
     let _guard = lock_env().await;
     clear_stall_env();
     std::env::remove_var("WEBTRANSPORT_VERBOSE_PANICS");

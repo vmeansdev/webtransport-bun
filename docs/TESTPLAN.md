@@ -6,7 +6,7 @@ Canonical release truth: `docs/release-status.json`. The suites below are the ev
 
 ### W3C stream priority and statistics
 
-Run `WEBTRANSPORT_REQUIRE_WASM=1 bun test packages/webtransport/test/cross-engine/facade-stream-stats.test.ts` with both engines built. Check dispatch order across peer and locally opened streams, stable FIFO ties, conversion errors, rejected writes and byte counts through FIN. Run `node scripts/verify-stream-progress.mjs` with Node 24 for the byte-stream controls, including partial BYOB reads with a minimum size, lock release, error, cancellation and pipe failure. A pending read must not advance the count. If discard makes the count unknowable, the member must be absent.
+Run `WEBTRANSPORT_REQUIRE_WASM=1 bun test packages/webtransport/test/cross-engine/facade-stream-stats.test.ts` with both engines built. Check dispatch order across peer and locally opened streams, stable FIFO ties, conversion errors, rejected writes and byte counts through FIN. Linux CI runs `node scripts/verify-stream-progress.mjs` with Node 24 for the byte-stream controls, including partial BYOB reads with a minimum size, lock release, error, cancellation and pipe failure. A pending read must not advance the count. If discard makes the count unknowable, the member must be absent.
 
 ### Dashboard rendering
 
@@ -315,7 +315,7 @@ the installed addon. Allow up to 20 minutes per build and 45 seconds per
 test process. Each run prints a new evidence directory under
 `.release-evidence/`. Use `--output PATH` to choose a new directory.
 
-The manifest in `scripts/mutations/targets.py` selects 55 probes from the
+The manifest in `scripts/mutations/targets.py` selects 65 probes from the
 release audit. The JSON Lines ledger records the commit, ID, test, source
 file, three phase results and disposition. The adjacent logs and activation
 traces include subprocess results. Each phase runs one selected test in a
@@ -327,6 +327,11 @@ failure fails the suite.
 
 | IDs | Required observation |
 | --- | --- |
+| 1601–1602 | Join the watcher and check live session and server panic isolation, peer code and reason. |
+| 1603–1605 | A successful process needs stdout EOF, stderr EOF and exit, even when each arrives last. |
+| 1606–1607 | Count fallback reads through EOF and exclude buffered sink frames. |
+| 1608–1609 | Verify the actual refusal and preserve earlier accepted bytes on both writers. |
+| 1610 | An in-flight dispatch must start once even across reprioritization. |
 | 40 | Register one cleanup hook per environment. Roll back failed registration so another attempt can succeed. |
 | 82, 91 | A successful sink handoff arms the idle-send watch. Reset signals a parked writer even with a full queue. |
 | 161 | Retain the sink pin until producer exit, even after stop. |
@@ -365,14 +370,14 @@ returns `None`. Falling through reaches the next `!st.sid_read` check with
 no intervening write and returns the same value. Inverting `!finished`
 therefore changes neither state nor result. The runner requires both inputs
 in each phase and invalidates this proof when the source file changes.
-The combined expected result is 54 detected mutations and this one equivalent case.
+The combined expected result is 64 detected mutations and this one equivalent case.
 This focused suite supplements the broader audit inventory.
 
 ### Platform reconciliation
 
 The default run executes all supported IDs and lists the others. Explicit
-requests for an unsupported ID fail. Linux covers 53 IDs, including 389,
-390 and 535. macOS covers 50. Windows runs the two Windows-specific Rust
+requests for an unsupported ID fail. Linux covers 63 IDs, including 389,
+390 and 535. macOS covers 60. Windows runs the two Windows-specific Rust
 tests with `python -B scripts/mutations/run.py` and needs no JavaScript
 installation. The same-repository PR workflow builds from the head SHA
 with read-only access. It retains separate Linux and Windows artifacts.

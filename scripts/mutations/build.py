@@ -92,12 +92,12 @@ def instrument(work, ids):
         if number in source_cases.TARGETS:
             continue
         text = file.read_text()
-        if number == 1506:
-            # Drop the captured callback without invoking it only in this test.
+        if number in (1506, 1601, 1602):
+            # Suppress one callback or panic action only for the selected probe.
             anchor = expression
             if text.count(anchor) != 1:
-                raise ValueError("ambiguous or missing DropGuard callback")
-            file.write_text(text.replace(anchor, "            if crate::mutation_probe(1506, true) { f(); }"))
+                raise ValueError("ambiguous or missing action")
+            file.write_text(text.replace(anchor, f"if crate::mutation_probe({number}, true) {{ {anchor} }}"))
             continue
         # A change in surrounding control flow invalidates the 678 proof.
         if number == 678 and hashlib.sha256(text.encode()).hexdigest() != (

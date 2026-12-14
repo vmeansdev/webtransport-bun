@@ -8,6 +8,14 @@ import {
 const TAIL = 128 * 1024;
 type Attempt = { code: number; output: string; unsafeToContinue: boolean };
 
+function spawnAttempt(command: string[]) {
+	return spawn(command[0]!, command.slice(1), {
+		detached: process.platform !== "win32",
+		stdio: ["ignore", "pipe", "pipe"] as const,
+		windowsHide: true,
+	});
+}
+
 // A test can exit while a descendant still holds its output descriptors.
 // Keep the deadline armed until the child and both streams have finished.
 export function runAttempt(
@@ -16,6 +24,7 @@ export function runAttempt(
 	timeoutMs: number,
 	pool: AbortController,
 	terminate = terminateCommandProcessTree,
+	start = spawnAttempt,
 ): Promise<Attempt> {
 	const { signal } = pool;
 	const started = performance.now();
@@ -25,15 +34,9 @@ export function runAttempt(
 		unsafeToContinue: false,
 	});
 	if (signal.aborted) return Promise.resolve(failure("pool stopped"));
-	const start = () =>
-		spawn(command[0]!, command.slice(1), {
-			detached: process.platform !== "win32",
-			stdio: ["ignore", "pipe", "pipe"] as const,
-			windowsHide: true,
-		});
 	let child: ReturnType<typeof start>;
 	try {
-		child = start();
+		child = start(command);
 	} catch (error) {
 		return Promise.resolve(failure(`spawn failed: ${error}`));
 	}

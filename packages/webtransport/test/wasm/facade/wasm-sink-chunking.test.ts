@@ -154,6 +154,7 @@ async function withPair<T>(
 }
 
 type SinkReadable = {
+	getStats(): Promise<{ bytesRead?: number }>;
 	openReadSink(opts?: StreamSinkOptions): StreamSinkHandle;
 };
 
@@ -358,6 +359,7 @@ for (const split of [false, true]) {
 		) as unknown as SinkReadable;
 		stream._pushData(Uint8Array.of(5, 9), !split);
 		if (split) stream._pushData(new Uint8Array(), true);
+		expect(await readable.getStats()).toEqual({ bytesRead: 0 });
 		const handle = readable.openReadSink({ ringBytes: RING_64K });
 		try {
 			expect(live.size).toBe(0);
@@ -367,6 +369,10 @@ for (const split of [false, true]) {
 				"eof",
 			]);
 			expect(concatData(result.records)).toEqual(Uint8Array.of(5, 9));
+			expect(
+				await readable.getStats(),
+				"sink frames are not Web reads",
+			).toEqual({ bytesRead: 0 });
 			expect(result.ended).toBe(true);
 			expect(() => readable.openReadSink()).toThrow("E_SINK_READ_ACTIVE");
 		} finally {

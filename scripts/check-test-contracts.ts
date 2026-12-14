@@ -180,8 +180,48 @@ export function inventory() {
 	}
 	return { paths, suites };
 }
+
+// A watchdog or unrelated transport failure must not satisfy a rejection oracle.
+// Inspect executable matcher calls, ignoring comments and fixture source strings.
+export function checkRejections(path: string, source: string) {
+	if (!source.includes("rejects")) return;
+	const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+	function walk(node: ts.Node) {
+		if (
+			ts.isCallExpression(node) &&
+			ts.isPropertyAccessExpression(node.expression)
+		) {
+			const matcher = node.expression;
+			const chain = matcher.expression;
+			if (
+				ts.isPropertyAccessExpression(chain) &&
+				chain.name.text === "rejects"
+			) {
+				const name = matcher.name.text;
+				const argument = node.arguments[0]?.getText(file);
+				if (
+					["toBeDefined", "toBeTruthy"].includes(name) ||
+					(["toThrow", "toThrowError"].includes(name) &&
+						(!argument ||
+							["Error", '""', "''", "/.*/", "/.+/"].includes(argument))) ||
+					(name === "toBeInstanceOf" && argument === "Error")
+				) {
+					const line =
+						file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+					throw Error(
+						`${path}:${line}: broad rejection matcher can accept a timeout; assert the intended failure`,
+					);
+				}
+			}
+		}
+		ts.forEachChild(node, walk);
+	}
+	walk(file);
+}
 export function verify() {
 	const { paths, suites } = inventory();
+	for (const path of suites.values())
+		if (path.endsWith(".ts")) checkRejections(path, read(path));
 	return {
 		...checkRegister(read("docs/TEST_CONTRACTS.md"), suites, paths),
 		suites,

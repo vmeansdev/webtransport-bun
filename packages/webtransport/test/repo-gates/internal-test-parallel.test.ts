@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import {
+	ChildProcess,
+	type ChildProcessByStdio,
+	spawnSync,
+} from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PassThrough } from "node:stream";
 import {
 	liveness,
 	terminateCommandProcessTree,
@@ -28,7 +33,7 @@ function pool(body: string) {
 	}
 }
 
-test("a successful child closes both streams and preserves its test count", () => {
+test("the pool preserves a successful child test count", () => {
 	const result = pool("expect(42).toBe(42);");
 	expect(result.status, result.stderr).toBe(0);
 	expect(result.stdout).toContain(
@@ -188,3 +193,50 @@ test("every grouped file needs a result even when a nested summary looks success
 		rmSync(dir, { recursive: true, force: true });
 	}
 }, 35000);
+
+for (const last of ["stdout", "stderr", "exit"] as const) {
+	test(`successful attempt waits for final ${last}`, async () => {
+		const stdout = new PassThrough(),
+			stderr = new PassThrough();
+		const child = Object.defineProperties(new ChildProcess(), {
+			stdout: { value: stdout },
+			stderr: { value: stderr },
+			stdin: { value: null },
+		}) as ChildProcessByStdio<null, PassThrough, PassThrough>;
+		const done = runAttempt(
+			["fixture"],
+			"controlled EOF",
+			2000,
+			new AbortController(),
+			undefined,
+			() => child,
+		);
+		let settled = false;
+		void done.then(() => {
+			settled = true;
+		});
+		const events = {
+			exit: () => child.emit("exit", 0, null),
+			stdout: () => {
+				stdout.emit("data", "late-out");
+				stdout.emit("end");
+			},
+			stderr: () => {
+				stderr.emit("data", "late-err");
+				stderr.emit("end");
+			},
+		};
+		for (const name of ["exit", "stdout", "stderr"] as const) {
+			if (name === last) continue;
+			events[name]();
+			await Promise.resolve();
+			expect(settled, `premature completion before ${last}`).toBe(false);
+		}
+		events[last]();
+		expect(await done).toEqual({
+			code: 0,
+			output: "late-outlate-err",
+			unsafeToContinue: false,
+		});
+	});
+}

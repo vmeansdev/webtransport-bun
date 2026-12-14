@@ -97,8 +97,8 @@ def main():
         print(f"Requires another host: {sorted(unavailable)}", flush=True)
     if unavailable.intersection(ids):
         parser.error("requested mutation is unavailable on this host")
-    if len(TARGETS) != 55:
-        parser.error("expected 55 targets")
+    if len(TARGETS) != 65:
+        parser.error("expected 65 targets")
     if set(TARGETS) != RUST.keys() | ADDON.keys() or RUST.keys() & ADDON.keys():
         parser.error("manifest mismatch")
     if len(set(ids)) != len(ids) or set(ids) - TARGETS.keys():
