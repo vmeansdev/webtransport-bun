@@ -1,4 +1,4 @@
-"""Finite membership and rotation probes for the JavaScript scheduling loops."""
+"""Focused probes for scheduling, stream accounting and child completion."""
 
 SRC = "packages/webtransport/src/"
 STATS = "cross-engine/facade-stream-stats.test.ts"
@@ -7,7 +7,7 @@ WRITE = (STATS, "failed underlying writes never increment bytesWritten", ["only 
 TARGETS = {
     1603: ("scripts/test-attempt.ts", None, "!outDone || !errDone || !claim()"),
     1604: ("scripts/test-attempt.ts", None, "!errDone || !claim()"),
-    1605: ("scripts/test-attempt.ts", None, "if (exit === undefined || "),
+    1605: ("scripts/test-attempt.ts", "function complete() {\n\t\t\tif (exit === undefined || ", "exit === undefined"),
     1606: (SRC + "native/facade/web-streams-node.ts", None, "stats.delivered(bytes.byteLength);"),
     1607: (SRC + "wasm/facade/wt-streams.ts", None, "const handover: CapturedWasmChunk[] = pending.splice(0);"),
     1608: (SRC + "native/facade/web-streams-node-writable.ts", None, "throw toWebTransportError(err, strictW3CErrors);"),
@@ -48,7 +48,8 @@ function mutationProbe(id: number, value: boolean): boolean {
 
 
 def instrument(work, ids):
-    for number in ids:
+    # The stdout anchor contains the stderr guard. Instrument it first.
+    for number in sorted(ids):
         path, context, expression = TARGETS[number]
         file = work / path
         text = file.read_text()
@@ -57,7 +58,7 @@ def instrument(work, ids):
             raise ValueError(f"{number}: ambiguous or missing target in {path}")
         active = f"mutationProbe({number}, false)"
         if number in (1603, 1604, 1605):
-            condition = expression.removeprefix("if (").split(" ||")[0]
+            condition = expression.split(" ||")[0]
             replacement = anchor.replace(condition, f"({condition} && !{active})", 1)
         elif number == 1606:
             replacement = f"if (!{active}) {{ {anchor} }}"
